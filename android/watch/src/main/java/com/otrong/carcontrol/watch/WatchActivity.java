@@ -240,6 +240,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private int reconnectAttempt;
     private boolean reconnectScheduled;
     private boolean receiptShowing;
+    private WatchProtocol.LockResult lastLockResult;
+    private boolean lockResultPending;
     private boolean interruptedExecution;
     private boolean statusOnly;
     private String connectionError = "";
@@ -539,7 +541,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean functionPending = controlStates != null
                 && mapped.stream().anyMatch(action -> "loading".equals(controlStates.optString(action)));
         long delay = phoneConfirmation ? PHONE_CONFIRM_INTERVAL_MS
-                : (controlPending || functionPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS;
+                : (controlPending || functionPending || lockResultPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS;
         main.postDelayed(pollTask, delay);
     }
 
@@ -603,6 +605,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if ("prepare".equals(type)) request.put("brand", brand);
             if ("execute".equals(type) && features != null && features.contains(WatchProtocol.COMPACT_EXECUTE_ACK)) {
                 request.put("compactAck", true);
+            }
+            if (("status".equals(type) || "execute".equals(type)) && features != null
+                    && features.contains(WatchProtocol.LOCK_RESULT_FEATURE)) {
+                request.put("lockResult", true);
             }
             recordEvent("send", req, "");
             client.send(request.toString(), () -> {
@@ -711,7 +717,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             controlNotice = "";
             statusOnly = true;
             String status = reply.optString("status");
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"), request.command());
+            showExecutionReply(request, reply, status, reply.optString("message"));
             renderAll();
             syncStatus();
             return;
@@ -866,6 +872,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean lynkTargetUnavailable = "prepare".equals(request.type()) && "LYNKCO".equals(brand)
                 && !available.contains(request.action());
 
+        boolean showingLockResult = "status".equals(request.type()) && showLockResult(reply, null);
         if ("prepare".equals(request.type()) && "confirm".equals(status) && request.action().equals(replyAction)
                 && !directionChanged && !lynkTargetUnavailable && token.length() == 36 && !message.isEmpty()) {
             clearToast();
@@ -881,7 +888,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             main.removeCallbacks(confirmTimeoutTask);
             main.postDelayed(confirmTimeoutTask, CONFIRM_TIMEOUT_MS);
         } else if ("execute".equals(request.type()) && "live".equals(mode)) {
-            showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
+            showExecutionReply(request, reply, status, message);
         } else if (!"status".equals(request.type())) {
             boolean dispatched = "execute".equals(request.type()) && "dispatched".equals(status);
             String toastMessage = message;
@@ -893,7 +900,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             showToast(toastMessage);
             if (dispatched) vibrateShort();
             else if ("prepare".equals(request.type()) || "execute".equals(request.type())) vibrateFailure();
-        } else if ((!receiptShowing || phoneConfirmation)
+        } else if (!showingLockResult && (!receiptShowing || phoneConfirmation)
                 && (firstReply || !previousNotice.equals(controlNotice) || wasControlPending != controlPending)) {
             clearToast();
             if (!controlPending || phoneConfirmation) showToast(controlNotice);
@@ -901,7 +908,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         renderAll();
         syncActionIconMetadata(reply.optJSONObject("actionIcons"));
         boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type());
-        if (statusReply && !controlPending && confirmTitle.isEmpty()) {
+        if (statusReply && !controlPending && !lockResultPending && confirmTitle.isEmpty()) {
             themeChunksSinceStatus = 0;
             String imgHash = reply.optString("carImageHash");
             int imgChunks = reply.optInt("carImageChunks", 0);
@@ -1377,6 +1384,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         String next = normalizeBrand(value);
         if (brand.equals(next)) return;
         brand = next;
+        lastLockResult = null;
+        lockResultPending = false;
         clearConfirmationState();
         failedCarImageHash = "";
         mapped = new ArrayList<>();
@@ -1464,6 +1473,31 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         receiptShowing = false;
         main.removeCallbacks(toastTask);
         toastBox.setVisibility(View.GONE);
+    }
+
+    private boolean showLockResult(JSONObject reply, String executeId) {
+        WatchProtocol.LockResult result = features != null && features.contains(WatchProtocol.LOCK_RESULT_FEATURE)
+                ? WatchProtocol.lockResult(reply, executeId) : null;
+        if (result == null) {
+            if (executeId == null) lockResultPending = false;
+            return false;
+        }
+        lockResultPending = result.pending();
+        if (!result.equals(lastLockResult)) {
+            lastLockResult = result;
+            showToast(result.text());
+            receiptShowing = true;
+        }
+        return true;
+    }
+
+    private void showExecutionReply(PendingRequest request, JSONObject reply, String status, String message) {
+        if (showLockResult(reply, request.id())) {
+            if ("dispatched".equals(status)) vibrateShort();
+            else if ("unknown".equals(status)) vibrateFailure();
+        } else {
+            showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
+        }
     }
 
     private void showExecutionReceipt(String status, String message, String command) {

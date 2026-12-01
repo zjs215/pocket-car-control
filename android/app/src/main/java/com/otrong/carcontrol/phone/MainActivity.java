@@ -115,6 +115,7 @@ public final class MainActivity extends Activity {
     private TextView lockGuideStatus;
     private TextView setupStatus;
     private TextView controlStatus;
+    private TextView lockResultStatus;
     private TextView linkStatus;
     private TextView connectedDevices;
     private ScrollView logScroll;
@@ -417,6 +418,10 @@ public final class MainActivity extends Activity {
         phoneConfirmation = button("处理银河官方确认".replace("银河", app.brand.name), this::showOfficialConfirmation);
         phoneConfirmation.setActivated(true);
         add(controlPanel, phoneConfirmation, 8);
+        lockResultStatus = text("", 14, MUTED, false);
+        lockResultStatus.setVisibility(View.GONE);
+        lockResultStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(controlPanel, lockResultStatus, 8);
         add(screen, controlPanel, 14);
 
         galaxyKeyPanel = buildGalaxyKeyPanel();
@@ -1177,6 +1182,9 @@ public final class MainActivity extends Activity {
                 : "车控已授权 · 可用米家语音或穿戴端控车";
         controlStatus.setText(armed ? armedHint
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
+        String lockResult = app.actions.latestLockResultText();
+        lockResultStatus.setVisibility(lockResult.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!lockResult.contentEquals(lockResultStatus.getText())) lockResultStatus.setText(lockResult);
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);

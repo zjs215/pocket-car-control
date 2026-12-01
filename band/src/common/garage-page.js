@@ -33,6 +33,7 @@ const TOAST_DURATION_MS = 2800
 const PROTOCOL = 1
 const MIN_PHONE_APP = '0.1.14'
 const COMPACT_EXECUTE_ACK = 'compact_execute_ack'
+const LOCK_RESULT_FEATURE = 'lock_result'
 const HELLO_TIMEOUT_MS = 2000
 const READ_RETRY_MS = 500
 const MAX_REPLY_BYTES = 2048
@@ -526,6 +527,8 @@ export function createGaragePage(options = {}) {
     this.reconnectAttempt = 0
     this.statusOnly = false
     this.receiptShowing = false
+    this.lastLockResult = null
+    this.lockResultPending = false
     this.interruptedExecution = false
     this.toastTimer = null
     this.focusTimer = null
@@ -851,7 +854,7 @@ export function createGaragePage(options = {}) {
       this.syncStatus()
     }, !this.handshakeComplete ? CONNECT_WAIT_INTERVAL_MS
       : this.phoneConfirmation ? PHONE_CONFIRM_INTERVAL_MS
-      : (this.controlPending || functionPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS)
+      : (this.controlPending || functionPending || this.lockResultPending) ? CONTROL_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS)
   },
 
   cancelReconnect() {
@@ -1627,6 +1630,33 @@ export function createGaragePage(options = {}) {
     this.receiptShowing = false
   },
 
+  showLockResult(reply, executeId = null) {
+    const result = this.features && this.features.includes(LOCK_RESULT_FEATURE) && reply.lockResult
+    if (!Array.isArray(result) || result.length !== 3 || typeof result[0] !== 'string'
+        || !/^[a-zA-Z0-9_-]{6,48}$/.test(result[0]) || (executeId !== null && result[0] !== executeId)
+        || typeof result[1] !== 'string' || !result[1].trim() || result[1].length > 64
+        || typeof result[2] !== 'boolean') {
+      if (executeId === null) this.lockResultPending = false
+      return false
+    }
+    this.lockResultPending = result[2]
+    if (!this.lastLockResult || result.some((field, index) => field !== this.lastLockResult[index])) {
+      this.lastLockResult = result
+      this.showToast(result[1])
+      this.receiptShowing = true
+    }
+    return true
+  },
+
+  showExecutionReply(reply, request, command) {
+    if (this.showLockResult(reply, request.id)) {
+      if (reply.status === 'dispatched') this.vibrateShort()
+      else if (reply.status === 'unknown') this.vibrateFailure()
+    } else {
+      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
+    }
+  },
+
   showExecutionReceipt(status, message, command = '') {
     let text = typeof message === 'string' ? message : ''
     if (status === 'dispatched' && ['', '指令已发送', '已发送命令', '命令已发送'].includes(text)) {
@@ -1841,6 +1871,9 @@ export function createGaragePage(options = {}) {
     if (action) request.action = action
     if (token) request.token = token
     if (type === 'execute' && this.features && this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
+    if ((type === 'status' || type === 'execute') && this.features && this.features.includes(LOCK_RESULT_FEATURE)) {
+      request.lockResult = true
+    }
     if (type === 'prepare') {
       request.brand = this.brand
       if (this.controlDirections[action]) request.controlDirection = this.controlDirections[action]
@@ -1908,6 +1941,8 @@ export function createGaragePage(options = {}) {
     const brand = this.normalizeBrand(value)
     if (brand === this.brand) return
     this.brand = brand
+    this.lastLockResult = null
+    this.lockResultPending = false
     this.clearConfirmation()
     this.carImageUri = ""
     this.carImageFromCache = false
@@ -1986,7 +2021,7 @@ export function createGaragePage(options = {}) {
       this.available = []
       this.statusOnly = true
       this.updateRows()
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
+      this.showExecutionReply(reply, request, command)
       this.syncStatus()
       return
     }
@@ -2133,6 +2168,7 @@ export function createGaragePage(options = {}) {
       return
     }
     const lynkTargetUnavailable = request.type === 'prepare' && this.brand === 'LYNKCO' && !this.available.includes(request.action)
+    const showingLockResult = request.type === 'status' && this.showLockResult(reply)
     if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged && !lynkTargetUnavailable
         && typeof reply.token === 'string' && reply.token.length === 36
         && typeof reply.message === 'string' && reply.message) {
@@ -2152,7 +2188,7 @@ export function createGaragePage(options = {}) {
         this.vibrateFailure()
       }, 13000)
     } else if (request.type === 'execute' && this.mode === 'live') {
-      this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
+      this.showExecutionReply(reply, request, command)
     } else if (request.type !== 'status') {
       const dispatched = request.type === 'execute' && reply.status === 'dispatched'
       let message = reply.message
@@ -2164,12 +2200,13 @@ export function createGaragePage(options = {}) {
       this.showToast(typeof message === 'string' ? message : '')
       if (dispatched) this.vibrateShort()
       else if (request.type === 'prepare' || request.type === 'execute') this.vibrateFailure()
-    } else if ((!this.receiptShowing || this.phoneConfirmation)
+    } else if (!showingLockResult && (!this.receiptShowing || this.phoneConfirmation)
         && (firstReply || previousNotice !== this.controlNotice || wasControlPending !== this.controlPending)) {
       this.clearToast()
       if (!this.controlPending || this.phoneConfirmation) this.showToast(this.controlNotice)
     }
-    if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending && !this.confirmTitle) {
+    if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending
+        && !this.lockResultPending && !this.confirmTitle) {
       this.themeChunksSinceStatus = 0
       const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
       const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0

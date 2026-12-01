@@ -9,6 +9,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.otrong.carcontrol.phone.MiHomeVoiceStatus.ControlStage;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /** The phone core is the only caller allowed to dispatch a resolved control. */
@@ -27,6 +29,9 @@ final class ActionRouter {
     private static final String UNMAPPED = "请在手机核对银河小组件配置";
     private static final String DISPATCHED = "已发送命令";
     private static final long CONTROL_WAIT_MS = 5_000;
+    private static final long LOCK_READBACK_MS = 12_000;
+    private static final long LOCK_CONFIRM_MS = 60_000;
+    private static final long LOCK_RESULT_VISIBLE_MS = 120_000;
 
     enum ControlPause {
         NONE("", ""),
@@ -76,7 +81,34 @@ final class ActionRouter {
         boolean ready() { return widget != null || notice != null; }
     }
     private record RequestKey(ModuleRegistry.Wear transport, String device, String id) {}
-    private record Receipt(BandMessage request, String state, String note) {}
+    private record Receipt(BandMessage request, String state, String note, LockOperation lock) {}
+    private record LockPeer(ModuleRegistry.Wear transport, String node) {
+        static LockPeer of(WearTransport.Session session) {
+            return new LockPeer(session.transport(), session.node());
+        }
+    }
+
+    private static final class LockOperation {
+        final GalaxyWidgets.Card card;
+        final String slot;
+        final LockPeer peer;
+        final long sequence;
+        LockResult result;
+        LockResult.Reading before;
+        boolean sawLoading;
+        long changedAt;
+        long deadline;
+
+        LockOperation(GalaxyWidgets.Card card, String slot, LockPeer peer, long sequence,
+                      LockResult result, LockResult.Reading before) {
+            this.card = card;
+            this.slot = slot;
+            this.peer = peer;
+            this.sequence = sequence;
+            this.result = result;
+            this.before = before;
+        }
+    }
 
     private final GarageApp app;
     private final Handler main;
@@ -84,6 +116,12 @@ final class ActionRouter {
     private final LegacyLynkConfirmation legacyLynk;
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
     private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
+    private final Map<LockPeer, LockOperation> wearLockResults = new LinkedHashMap<>();
+    private final Runnable lockTimeout = () -> finishLock(LockResult.Stage.UNKNOWN);
+    private LockOperation activeLock;
+    private LockOperation phoneLockResult;
+    private LockOperation latestLockResult;
+    private long lockSequence;
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -95,6 +133,7 @@ final class ActionRouter {
     }
 
     void revoke() {
+        finishLock(LockResult.Stage.UNKNOWN);
         confirmations.clearWearable();
         confirmations.clearMiHome();
         confirmations.clearOppoPage();
@@ -107,6 +146,11 @@ final class ActionRouter {
     }
 
     void onBrandChanged() {
+        main.removeCallbacks(lockTimeout);
+        activeLock = null;
+        latestLockResult = null;
+        phoneLockResult = null;
+        wearLockResults.clear();
         for (PendingControl pending : inFlight.snapshot()) main.removeCallbacks(pending.timeout);
         inFlight.clear();
         receipts.clear();
@@ -125,6 +169,7 @@ final class ActionRouter {
         if (handledConfirmation == id && !confirming) {
             handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
         }
+        observeLockResult(id, confirming);
         if (confirming) {
             for (PendingControl flight : confirmationCandidates(id)) {
                 if (!flight.sharedConfirmation) finishControlObservation(flight, false);
@@ -135,7 +180,8 @@ final class ActionRouter {
                 Map<CarAction, BrandAdapter.Control> current = app.activeBrand().resolve();
                 for (PendingControl flight : flights) {
                     Dispatch sent = flight.dispatch;
-                    if (sent.cardId() == id && targetChanged(current.get(sent.action()), sent)) {
+                    if (sent.cardId() == id && !isTrackedLock(flight)
+                            && targetChanged(current.get(sent.action()), sent)) {
                         finishControlObservation(flight, true);
                     }
                 }
@@ -372,9 +418,12 @@ final class ActionRouter {
         }
         LynkConfirmation expected = lynkConfirmation(target);
         DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.WEAR, session, request.action(),
-                target, expected, null));
+                target, expected, null), request.id());
+        LockOperation lock = wearLockResults.get(LockPeer.of(session));
+        if (lock != latestLockResult || lock == null || !request.id().equals(lock.result.id())
+                || !("dispatched".equals(result.state()) || "unknown".equals(result.state()))) lock = null;
         String note = result.note();
-        if ("dispatched".equals(result.state())) {
+        if (lock == null && "dispatched".equals(result.state())) {
             String command = target.title();
             if (target.brand() == BrandConfig.Brand.LYNKCO) {
                 String label = expected == null ? target.lynkShortLabel() : expected.label;
@@ -382,14 +431,14 @@ final class ActionRouter {
             }
             note = "已发送「" + command + "」";
         }
-        receipt(session, request, result.state(), note);
+        receipt(session, request, result.state(), note, lock);
     }
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
         if (!canUseGalaxyPhoneKey()) {
             return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开蓝牙钥匙试用页");
         }
-        String blocked = liveControlNotice(controlPause(), false);
+        String blocked = liveControlNotice(controlPause(CarAction.LOCK.id, true), false);
         if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
         return app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
     }
@@ -404,7 +453,8 @@ final class ActionRouter {
         } else {
             DispatchResult result = dispatchControl(new AuthorizedTarget(LegacyEntry.PHONE_KEY, null,
                     CarAction.LOCK, reviewed, null, null));
-            note = result.state().equals("dispatched") ? "已点按官方小组件，请核对实车锁态" : result.note();
+            if ("dispatched".equals(result.state()) || "unknown".equals(result.state())) return result.note();
+            note = result.note();
         }
         app.setResult("蓝牙钥匙 · " + reviewed.title() + " · " + note);
         return note;
@@ -422,7 +472,7 @@ final class ActionRouter {
                 || !proximity.matchesAuthorizedCard(selected)) {
             return new ProximityLockCheck("自动车锁授权或当前卡片已变化");
         }
-        String blocked = liveControlNotice(controlPause(), false);
+        String blocked = liveControlNotice(controlPause(CarAction.LOCK.id, true), false);
         if (!blocked.isEmpty()) return new ProximityLockCheck(blocked);
         if (confirmations.pendingMiHome() != null) {
             return new ProximityLockCheck("已有语音车控在等待确认");
@@ -462,6 +512,7 @@ final class ActionRouter {
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
                                                          GalaxyKeyNotifications.Button button) {
+        finishLock(LockResult.Stage.UNKNOWN);
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
@@ -478,6 +529,10 @@ final class ActionRouter {
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
+        return dispatchControl(authorized, null);
+    }
+
+    private DispatchResult dispatchControl(AuthorizedTarget authorized, String requestId) {
         boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME;
         GalaxyProximity proximity = app.loadedCarKey();
         boolean sourceReady = switch (authorized.entry()) {
@@ -513,26 +568,156 @@ final class ActionRouter {
         };
         Dispatch dispatch = new Dispatch(target.cardId(), action, target.slot(), target.key(), attempt, voice,
                 phoneLock, authorized.entry());
+        boolean lockFunction = CarAction.LOCK.id.equals(function);
+        LockOperation lock = lockFunction ? prepareLockResult(authorized, requestId) : null;
         try {
             if (!app.widgets.clickAuthorizedControl(action, target)) {
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
         } catch (RuntimeException unavailable) {
+            if (lockFunction) finishLock(LockResult.Stage.UNKNOWN);
             if (!exclusive) observeControl(dispatch, function, false, false);
+            if (lock != null) return publishLock(lock, "unknown", LockResult.Stage.UNKNOWN);
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
         }
-        observeControl(dispatch, function, exclusive, true);
+        if (lockFunction) finishLock(LockResult.Stage.UNKNOWN);
+        observeControl(dispatch, function, exclusive, true, lock == null ? CONTROL_WAIT_MS : LOCK_READBACK_MS);
         confirmations.clearWearable();
         confirmations.clearMiHome();
+        if (lock != null) return publishLock(lock, "dispatched", LockResult.Stage.SENT);
         String note = authorized.entry() != LegacyEntry.PROXIMITY ? DISPATCHED
                 : "已点按官方小组件，等待锁态回读";
         return new DispatchResult("dispatched", note);
     }
 
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
+        observeControl(dispatch, function, exclusive, clicked, CONTROL_WAIT_MS);
+    }
+
+    private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked, long waitMs) {
         PendingControl pending = new PendingControl(dispatch, function, exclusive, clicked);
         inFlight.add(function, pending, exclusive);
-        main.postDelayed(pending.timeout, CONTROL_WAIT_MS);
+        main.postDelayed(pending.timeout, waitMs);
+    }
+
+    private boolean isTrackedLock(PendingControl pending) {
+        return activeLock != null && pending.dispatch.cardId() == activeLock.card.id
+                && pending.dispatch.slot().equals(activeLock.slot) && CarAction.LOCK.id.equals(pending.function);
+    }
+
+    private LockOperation prepareLockResult(AuthorizedTarget authorized, String requestId) {
+        if (authorized.entry() != LegacyEntry.PHONE_KEY && authorized.entry() != LegacyEntry.WEAR) return null;
+        BrandAdapter.Target target = authorized.target();
+        GalaxyWidgets.Card card = app.widgets.primary();
+        if (card == null || card.id != target.cardId()) return null;
+        ControlDirection direction = CarAction.LOCK.acceptsDirection(target.direction()) ? target.direction() : null;
+        LockPeer peer = authorized.session() == null ? null : LockPeer.of(authorized.session());
+        String id = requestId == null ? UUID.randomUUID().toString() : requestId;
+        return new LockOperation(card, target.slot(), peer, ++lockSequence,
+                new LockResult(id, direction, LockResult.Stage.SENT), app.widgets.lockReading(card, target.slot()));
+    }
+
+    private DispatchResult publishLock(LockOperation lock, String state, LockResult.Stage stage) {
+        latestLockResult = lock;
+        if (lock.peer == null) phoneLockResult = lock;
+        else {
+            wearLockResults.remove(lock.peer);
+            wearLockResults.put(lock.peer, lock);
+            if (wearLockResults.size() > 24) wearLockResults.remove(wearLockResults.keySet().iterator().next());
+        }
+        if (stage == LockResult.Stage.SENT) {
+            activeLock = lock;
+            waitForLock(lock, LOCK_READBACK_MS);
+        }
+        updateLock(lock, stage);
+        return new DispatchResult(state, lock.result.text());
+    }
+
+    private void waitForLock(LockOperation lock, long duration) {
+        lock.deadline = SystemClock.elapsedRealtime() + duration;
+        main.removeCallbacks(lockTimeout);
+        main.postDelayed(lockTimeout, duration);
+    }
+
+    private void updateLock(LockOperation lock, LockResult.Stage stage) {
+        lock.result = new LockResult(lock.result.id(), lock.result.direction(), stage);
+        lock.changedAt = SystemClock.elapsedRealtime();
+        app.appendEvent("车锁操作", lock.result.text(), stage == LockResult.Stage.UNKNOWN);
+        app.changed();
+    }
+
+    private void finishLock(LockResult.Stage stage) {
+        LockOperation lock = activeLock;
+        if (lock == null) return;
+        activeLock = null;
+        main.removeCallbacks(lockTimeout);
+        updateLock(lock, stage);
+    }
+
+    private void observeLockResult(int cardId, boolean confirming) {
+        LockOperation lock = activeLock;
+        if (lock == null) return;
+        if (!app.isArmed() || lock.card != app.widgets.primary() || cardId == AppWidgetManager.INVALID_APPWIDGET_ID
+                || SystemClock.elapsedRealtime() >= lock.deadline) {
+            finishLock(LockResult.Stage.UNKNOWN);
+            return;
+        }
+        if (lock.card.id != cardId || app.widgets.revision(lock.card) <= lock.before.revision()) return;
+        if (confirming) {
+            if (handledConfirmation == cardId || lock.result.stage() == LockResult.Stage.PHONE_CONFIRM) return;
+            List<PendingControl> candidates = confirmationCandidates(cardId);
+            if (candidates.size() == 1 && !candidates.get(0).sharedConfirmation && isTrackedLock(candidates.get(0))) {
+                waitForLock(lock, LOCK_CONFIRM_MS);
+                updateLock(lock, LockResult.Stage.PHONE_CONFIRM);
+            } else {
+                finishLock(LockResult.Stage.UNKNOWN);
+            }
+            return;
+        }
+        if (lock.result.stage() == LockResult.Stage.PHONE_CONFIRM) {
+            finishLock(LockResult.Stage.UNKNOWN);
+            return;
+        }
+        LockResult.Reading reading = app.widgets.lockReading(lock.card, lock.slot);
+        if (reading.loading()) lock.sawLoading = true;
+        else if (LockResult.verifies(lock.result.direction(), lock.before, reading, lock.sawLoading)) {
+            finishLock(LockResult.Stage.VERIFIED);
+        }
+    }
+
+    private void lockConfirmationHandled(int cardId, boolean accepted) {
+        LockOperation lock = activeLock;
+        if (lock == null || lock.card.id != cardId || lock.result.stage() != LockResult.Stage.PHONE_CONFIRM) return;
+        if (SystemClock.elapsedRealtime() >= lock.deadline) {
+            finishLock(LockResult.Stage.UNKNOWN);
+        } else if (!accepted) {
+            finishLock(LockResult.Stage.CANCELLED);
+        } else {
+            LockResult.Reading current = app.widgets.lockReading(lock.card, lock.slot);
+            lock.before = new LockResult.Reading(current.revision(),
+                    Math.max(current.updatedAt(), lock.before.updatedAt()), false, lock.before.nextAction());
+            lock.sawLoading = false;
+            waitForLock(lock, LOCK_READBACK_MS);
+            updateLock(lock, LockResult.Stage.SENT);
+        }
+    }
+
+    String latestLockResultText() {
+        return latestLockResult == null || latestLockResult.card != app.widgets.primary()
+                ? "" : latestLockResult.result.text();
+    }
+
+    LockResult lockResultFor(WearTransport.Session session, BandMessage request) {
+        if (!request.lockResult()) return null;
+        if ("execute".equals(request.type())) {
+            Receipt receipt = receipts.get(receiptKey(session, request));
+            return receipt != null && receipt.request().equals(request) && receipt.lock() != null
+                    ? receipt.lock().result : null;
+        }
+        LockOperation lock = wearLockResults.get(LockPeer.of(session));
+        if (phoneLockResult != null && (lock == null || phoneLockResult.sequence > lock.sequence)) lock = phoneLockResult;
+        return lock != null && lock.card == app.widgets.primary()
+                && SystemClock.elapsedRealtime() - lock.changedAt <= LOCK_RESULT_VISIBLE_MS ? lock.result : null;
     }
 
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
@@ -556,6 +741,7 @@ final class ActionRouter {
     }
 
     void finishControlObservation() {
+        if (activeLock != null && activeLock.peer != null) finishLock(LockResult.Stage.UNKNOWN);
         for (PendingControl pending : inFlight.snapshot()) finishControlObservation(pending, false);
     }
 
@@ -576,6 +762,7 @@ final class ActionRouter {
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
                     handledConfirmation = finished.cardId();
+                    lockConfirmationHandled(finished.cardId(), true);
                     updateConfirmationNotice();
                     String note = "已提交领克官方确认，等待车况回传";
                     if (voice == null) app.setResult(note);
@@ -591,12 +778,12 @@ final class ActionRouter {
                 && app.widgets.hasValidReading(finished.cardId())
                 && app.widgets.read().updatedAt() > voice.previousReadingAt()) {
             app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片返回新车况");
-        } else if (finished.phoneLockDirection() != null && app.isArmed()) {
+        } else if (finished.entry() == LegacyEntry.PROXIMITY && finished.phoneLockDirection() != null && app.isArmed()) {
             BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
                     && observed.direction() != finished.phoneLockDirection()) {
-                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "蓝牙钥匙";
-                app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
+                app.setResult("银河自动车锁 · 官方卡片回读"
+                        + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
                 app.changed();
             }
@@ -616,10 +803,10 @@ final class ActionRouter {
                 && !target.key().equals(dispatched.targetKey());
     }
 
-    private void receipt(WearTransport.Session session, BandMessage request, String state, String note) {
-        receipts.put(receiptKey(session, request), new Receipt(request, state, note));
+    private void receipt(WearTransport.Session session, BandMessage request, String state, String note, LockOperation lock) {
+        receipts.put(receiptKey(session, request), new Receipt(request, state, note, lock));
         if (receipts.size() > 24) receipts.remove(receipts.keySet().iterator().next());
-        app.setResult(note);
+        if (lock == null) app.setResult(note);
         dispatchReply(session, request, state, note);
     }
 
@@ -646,10 +833,15 @@ final class ActionRouter {
         }
         try {
             boolean clicked = (accept ? current.accept() : current.cancel()).performClick();
-            if (clicked) handledConfirmation = card.id;
+            if (clicked) {
+                handledConfirmation = card.id;
+                lockConfirmationHandled(card.id, accept);
+            }
             updateConfirmationNotice();
             app.setResult(clicked ? "已点击" + app.brand.name + "的" + (accept ? "确认" : "取消") : "官方确认按钮当前不可点击");
         } catch (RuntimeException unavailable) {
+            if (activeLock != null && activeLock.card == card
+                    && activeLock.result.stage() == LockResult.Stage.PHONE_CONFIRM) finishLock(LockResult.Stage.UNKNOWN);
             app.setResult("操作结果未知，请打开" + app.brand.appName + " App 查看");
         }
     }
@@ -711,7 +903,7 @@ final class ActionRouter {
             return card.id == handledConfirmation ? ControlPause.WIDGET_UPDATE : ControlPause.PHONE_CONFIRM;
         }
         return switch (inFlight.block(function, exclusive)) {
-            case NONE -> ControlPause.NONE;
+            case NONE -> activeLock != null && CarAction.LOCK.id.equals(function) ? ControlPause.FUNCTION : ControlPause.NONE;
             case FUNCTION -> ControlPause.FUNCTION;
             case ALL -> ControlPause.DISPATCH;
         };

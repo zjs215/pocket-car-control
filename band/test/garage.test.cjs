@@ -630,6 +630,56 @@ test('a compact execution acknowledgment shows the result while a separate reque
   }
 })
 
+test('lock results follow the execute ID from dispatch through confirmation and official readback', () => {
+  const link = start()
+  link.hello({ features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack', 'lock_result'] })
+  const ready = { mapped: ['lock'], available: ['lock'], controlDirections: { lock: 'lock' } }
+  assert.equal(link.sent.at(-1).data.lockResult, true)
+  link.reply(ready)
+  link.page.select('lock')
+  link.reply({ ...ready, status: 'confirm', action: 'lock', message: '上锁车门',
+    token: '12345678-1234-1234-1234-123456789012' })
+  link.page.execute()
+  const { id, lockResult } = link.sent.at(-1).data
+  assert.equal(lockResult, true)
+  link.receive({ v: 1, type: 'execute_ack', id, status: 'dispatched', message: '已发送命令',
+    lockResult: ['wrong-123', '已上锁（官方卡片）', false] })
+  assert.equal(link.page.toastText, '已发送「上锁车门」')
+
+  const sent = [id, '上锁 · 已转交官方', true]
+  link.reply({ ...ready, lockResult: sent })
+  assert.equal(link.page.toastText, sent[1])
+  link.advance(1500)
+  const confirm = [id, '上锁 · 待手机确认', true]
+  link.reply({ ...ready, phoneConfirmation: true, lockResult: confirm })
+  assert.equal(link.page.toastText, confirm[1])
+  link.advance(2500)
+  const verified = [id, '已上锁（官方卡片）', false]
+  link.reply({ ...ready, controlDirections: { lock: 'unlock' }, lockResult: verified })
+  assert.equal(link.page.toastText, verified[1])
+  assert.equal(link.page.lockResultPending, false)
+
+  link.advance(12000)
+  link.reply({ ...ready, lockResult: verified })
+  assert.equal(link.page.toastText, '')
+})
+
+test('lock status advances after a cancelled or timed-out operation without using the vehicle refresh as proof', () => {
+  for (const resultText of ['解锁 · 已取消', '解锁 · 结果待核实']) {
+    const link = start()
+    link.hello({ features: ['confirm', 'refresh', 'lock_result'] })
+    const sent = ['phone-123', '解锁 · 已转交官方', true]
+    link.reply({ lockResult: sent })
+    link.advance(1500)
+    link.reply({ vehicle: { totalKm: 120, updatedLabel: '12:02' }, lockResult: sent })
+    assert.equal(link.page.toastText, sent[1])
+    link.advance(1500)
+    link.reply({ lockResult: ['phone-123', resultText, false] })
+    assert.equal(link.page.toastText, resultText)
+    assert.equal(link.page.lockResultPending, false)
+  }
+})
+
 test('Galaxy allows another confirmed command while related controls are still processing', () => {
   const link = start()
   link.hello({ brand: 'GALAXY', features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack'] })

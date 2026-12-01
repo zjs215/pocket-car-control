@@ -626,6 +626,27 @@ class GalaxyWidgets implements BrandAdapter {
         PhoneLockCheck(Target target, String reason) { this(target, reason, false); }
     }
 
+    LockResult.Reading lockReading(Card card, String slot) {
+        if (card == null || card != primary() || !hasNormalLayout(card)) {
+            return new LockResult.Reading(-1, 0, false, null);
+        }
+        boolean loading = tree.loading(card.view);
+        ControlDirection direction = null;
+        if (!loading && !tree.confirmationVisible(card.view) && config != BrandConfig.LYNKCO) {
+            for (WidgetTree.Button button : buttons(card)) {
+                if (!button.role().isEmpty() || button.match() == null || button.match().action() != CarAction.LOCK) continue;
+                if (direction != null || !slot.equals(button.slot())) {
+                    direction = null;
+                    break;
+                }
+                direction = ControlDirection.forLockState(button.match().lockState());
+                if (direction == null) break;
+            }
+        }
+        return new LockResult.Reading(card.view.revision, card.validReading ? card.latest.updatedAt() : 0,
+                loading, direction);
+    }
+
     String galaxyKeyCardSignature() {
         if (config != BrandConfig.GALAXY) return "";
         CarImage.Packaged image = carImage();

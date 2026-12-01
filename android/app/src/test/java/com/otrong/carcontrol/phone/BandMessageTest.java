@@ -43,6 +43,16 @@ public final class BandMessageTest {
         assertEquals("[\"confirm\",\"cancel\",\"refresh\",\"car_image\",\"theme_v1\",\"band_display\",\"control_icons\",\"theme_asset\"]", reply.getJSONArray("features").toString());
     }
 
+    @Test public void lockResultsAreOptInOnStatusAndExecute() throws Exception {
+        JSONObject input = new JSONObject().put("v", 1).put("id", "test-123").put("type", "status");
+        assertEquals(false, decode(input).lockResult());
+        assertEquals(false, decode(input.put("lockResult", "true")).lockResult());
+        assertTrue(decode(input.put("lockResult", true)).lockResult());
+        assertTrue(decode(input.put("type", "execute").put("action", "lock")
+                .put("token", "11111111-1111-1111-1111-111111111111")).lockResult());
+        assertEquals(false, decode(input.put("type", "refresh")).lockResult());
+    }
+
     @Test public void bandDisplayAcceptsOnlyTheCurrentRevisionAndIgnoresMalformedUpdates() throws Exception {
         JSONObject message = new JSONObject().put("v", 1).put("id", "test-123").put("type", "status");
         BandDisplay first = BandDisplay.INITIAL.accept(decode(message.put("bandDisplay", new BandDisplay(true, 0).json())).bandDisplay());

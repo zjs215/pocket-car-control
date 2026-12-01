@@ -14,10 +14,12 @@ import java.util.regex.Pattern;
 final class WatchProtocol {
     static final int PROTOCOL = 1;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
+    static final String LOCK_RESULT_FEATURE = "lock_result";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final int HOME_ACTIONS = 4;
     static final String MIN_PHONE_APP = "0.1.14";
     private static final Pattern VERSION_PATTERN = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
+    private static final Pattern OPERATION_ID = Pattern.compile("[a-zA-Z0-9_-]{6,48}");
 
     private static final Map<String, String> ACTION_LABELS = new LinkedHashMap<>();
     private static final Map<String, String> SWITCH_LABELS = new LinkedHashMap<>();
@@ -314,6 +316,17 @@ final class WatchProtocol {
                     case "dispatched", "unknown", "blocked", "phone_confirm" -> true;
                     default -> false;
                 };
+    }
+
+    record LockResult(String id, String text, boolean pending) {}
+
+    static LockResult lockResult(JSONObject reply, String executeId) {
+        JSONArray result = reply.optJSONArray("lockResult");
+        if (result == null || result.length() != 3 || !(result.opt(0) instanceof String id)
+                || !OPERATION_ID.matcher(id).matches() || executeId != null && !id.equals(executeId)
+                || !(result.opt(1) instanceof String text) || text.trim().isEmpty() || text.length() > 64
+                || !(result.opt(2) instanceof Boolean pending)) return null;
+        return new LockResult(id, text, pending);
     }
 
     static String dispatchedMessage(String message, String command) {

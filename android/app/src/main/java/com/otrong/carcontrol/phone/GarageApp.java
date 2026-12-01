@@ -567,7 +567,7 @@ public final class GarageApp extends Application {
                             .put("haptics", wearableHaptics)
                             .put("theme", wearableThemeReply());
                     if (session.transport() == ModuleRegistry.Wear.VELA) hello.put("bandDisplay", bandDisplay.json());
-                    hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK);
+                    hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.LOCK_RESULT_FEATURE);
                     return hello;
                 });
                 case "status" -> {
@@ -595,10 +595,17 @@ public final class GarageApp extends Application {
         if ("refresh".equals(request.type())) {
             note(note, "手环刷新", !"refreshed".equals(state));
         }
-        if ("execute".equals(request.type()) && request.compactAck()) {
-            sendReply(session, request.id(), () -> BandMessage.executeAck(request.id(), state, note));
+        LockResult lock = actions.lockResultFor(session, request);
+        boolean compact = "execute".equals(request.type()) && request.compactAck();
+        BandMessage.ReplyBuilder builder = () -> {
+            JSONObject reply = compact ? BandMessage.executeAck(request.id(), state, note)
+                    : BandMessage.reply(request.id(), state, note);
+            return lock == null ? reply : reply.put("lockResult", lock.json());
+        };
+        if (compact) {
+            sendReply(session, request.id(), builder);
         } else {
-            send(session, request.id(), () -> BandMessage.reply(request.id(), state, note));
+            send(session, request.id(), builder);
         }
     }
 

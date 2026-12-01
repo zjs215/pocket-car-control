@@ -99,6 +99,14 @@ function startLite(options = {}) {
   return { page, sent, stored, pulses, advance, receive, hello, reply }
 }
 
+test('Lite displays the shared official lock result from the phone', () => {
+  const link = startLite()
+  link.hello({ features: ['confirm', 'refresh', 'lock_result'] })
+  assert.equal(link.sent.at(-1).data.lockResult, true)
+  link.reply({ lockResult: ['phone-123', '解锁 · 结果待核实', false] })
+  assert.equal(link.page.toastText, '解锁 · 结果待核实')
+})
+
 test('lite targets rect and capsule layouts and clamps watch shapes to rect', () => {
   const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480 } })
   assert.equal(rect.page.layoutProfile, 'rect')

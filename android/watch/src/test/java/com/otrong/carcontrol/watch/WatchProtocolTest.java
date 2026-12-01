@@ -8,6 +8,8 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class WatchProtocolTest {
@@ -43,6 +45,17 @@ public final class WatchProtocolTest {
         assertEquals("已发送「解锁车门」", WatchProtocol.dispatchedMessage("已发送命令", "解锁车门"));
         assertEquals("已发送「关闭车窗」", WatchProtocol.dispatchedMessage("", "关闭车窗"));
         assertEquals("指令已发送", WatchProtocol.dispatchedMessage("", ""));
+    }
+
+    @Test public void lockResultMustMatchTheExecuteRequestAndHaveAnExplicitPendingFlag() throws Exception {
+        JSONObject reply = new JSONObject().put("lockResult",
+                new JSONArray().put("lock-123").put("上锁 · 待手机确认").put(true));
+        assertEquals(new WatchProtocol.LockResult("lock-123", "上锁 · 待手机确认", true),
+                WatchProtocol.lockResult(reply, "lock-123"));
+        assertNull(WatchProtocol.lockResult(reply, "lock-456"));
+        assertNotNull(WatchProtocol.lockResult(reply, null));
+        reply.getJSONArray("lockResult").put(2, "true");
+        assertNull(WatchProtocol.lockResult(reply, null));
     }
 
     @Test public void lynkDistinguishesUnverifiedCategoryFromUnverifiedVehicleState() throws Exception {

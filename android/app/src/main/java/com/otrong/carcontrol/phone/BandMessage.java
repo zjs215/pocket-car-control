@@ -13,13 +13,13 @@ import java.util.regex.Pattern;
 
 record BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                    String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
-                   Boolean themeDay, ThemeAssetRequest themeAsset) {
+                   Boolean themeDay, ThemeAssetRequest themeAsset, boolean lockResult) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
                 Boolean themeDay) {
-        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null);
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null, false);
     }
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -40,6 +40,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String THEME_ASSET_FEATURE = "theme_asset";
+    static final String LOCK_RESULT_FEATURE = "lock_result";
     private static final Pattern THEME_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{6,48}");
     private static final Pattern HASH = Pattern.compile("[a-zA-Z0-9_-]{6,32}");
@@ -62,7 +63,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             case "hello", "refresh": return new BandMessage(id, type, null, "", null);
             case "status": return new BandMessage(id, type, null, "", null, "", -1, "",
                     BandDisplay.parse(input.optJSONObject("bandDisplay")), false,
-                    input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null);
+                    input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null, null,
+                    Boolean.TRUE.equals(input.opt("lockResult")));
             case "prepare":
                 if (action == null) return null;
                 String desired = input.optString("controlDirection");
@@ -84,7 +86,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             case "execute":
                 return action == null || token.length() != 36 ? null
                         : new BandMessage(id, type, action, token, null, "", -1, "", null,
-                        Boolean.TRUE.equals(input.opt("compactAck")));
+                        Boolean.TRUE.equals(input.opt("compactAck")), null, null,
+                        Boolean.TRUE.equals(input.opt("lockResult")));
             case "cancel": return token.length() != 36 ? null : new BandMessage(id, type, null, token, null);
             case THEME_ASSET_FEATURE:
                 String themeId = input.optString("themeId");
@@ -93,7 +96,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 Asset role = Asset.fromKey(input.optString("role"));
                 if (!THEME_ID.matcher(themeId).matches() || revision < 1 || role == null || chunk < 0 || chunk >= 250) return null;
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null,
-                        new ThemeAssetRequest(themeId, revision, role, chunk));
+                        new ThemeAssetRequest(themeId, revision, role, chunk), false);
             case "car_image", "control_icon":
                 String hash = input.optString("hash");
                 int index = input.optInt("index", -1);
@@ -171,6 +174,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
+            if (reply.remove("lockResult") != null && fits(reply.toString())) return reply.toString();
             return errorReply(id, "too_large");
         } catch (JSONException | RuntimeException invalid) {
             onError.accept(invalid);
