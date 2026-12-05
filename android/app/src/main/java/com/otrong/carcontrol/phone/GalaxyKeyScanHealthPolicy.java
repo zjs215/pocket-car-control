@@ -35,6 +35,58 @@ final class GalaxyKeyScanHealthPolicy {
         void started(long now) { starts.addLast(now); }
     }
 
+    /** Temporarily boosts balanced scans to fast mode on generic Geely hints or unconfirmed reconnects. */
+    static final class DiscoveryBoost {
+        static final long DURATION_MS = 6_000L;
+        static final long HINT_COOLDOWN_MS = 25_000L;
+        static final long RECONNECT_COOLDOWN_MS = 12_000L;
+
+        private long boostUntilMs;
+        private long lastHintBoostAtMs = -1L;
+        private long lastReconnectBoostAtMs = -1L;
+
+        boolean onDiscoveryHint(long nowMs, boolean waitingForOwnSignal, boolean fastOrPinned) {
+            if (!waitingForOwnSignal || fastOrPinned) return false;
+            if (lastHintBoostAtMs >= 0L && nowMs >= lastHintBoostAtMs
+                    && nowMs - lastHintBoostAtMs < HINT_COOLDOWN_MS) {
+                return false;
+            }
+            lastHintBoostAtMs = nowMs;
+            boostUntilMs = Math.max(boostUntilMs, nowMs + DURATION_MS);
+            return true;
+        }
+
+        boolean onMatchedReconnect(long nowMs, boolean waitingForOwnSignal, boolean hasCandidate,
+                                   boolean fastOrPinned) {
+            if (!waitingForOwnSignal || hasCandidate || fastOrPinned) return false;
+            if (lastReconnectBoostAtMs >= 0L && nowMs >= lastReconnectBoostAtMs
+                    && nowMs - lastReconnectBoostAtMs < RECONNECT_COOLDOWN_MS) {
+                return false;
+            }
+            lastReconnectBoostAtMs = nowMs;
+            boostUntilMs = Math.max(boostUntilMs, nowMs + DURATION_MS);
+            return true;
+        }
+
+        boolean active(long nowMs) {
+            return boostUntilMs > 0L && nowMs < boostUntilMs;
+        }
+
+        long boostUntilMs() {
+            return boostUntilMs;
+        }
+
+        void clearWindow() {
+            boostUntilMs = 0L;
+        }
+
+        void reset() {
+            boostUntilMs = 0L;
+            lastHintBoostAtMs = -1L;
+            lastReconnectBoostAtMs = -1L;
+        }
+    }
+
     private GalaxyKeyScanHealthPolicy() {}
 
     static boolean requiresHardReset(int errorCode) {

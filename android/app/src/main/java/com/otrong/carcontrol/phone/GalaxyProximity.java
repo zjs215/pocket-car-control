@@ -28,6 +28,7 @@ final class GalaxyProximity {
     private static final String LEGACY_WAKE_OFFICIAL = "galaxyProximity.wakeOfficial";
     private static final String POCKET_UNLOCK = "galaxyProximity.pocketUnlock";
     private static final String MONITORING = "galaxyProximity.monitoring";
+    private static final long AUTO_CONFIRM_FALLBACK_MS = 30_000L;
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
@@ -58,6 +59,7 @@ final class GalaxyProximity {
     private GalaxyKeyAddresses addresses;
     private GalaxyKeyAddresses reviewedReturnPeers;
     private long nextReturnNoticeCheck;
+    private long autoConfirmWaitSince = -1L;
     private KeyAddressObservation nameObservation;
     private long session;
     private long revision;
@@ -237,19 +239,25 @@ final class GalaxyProximity {
                                        String advertisedNamedAddress) {
         KeyAddressObservation previousName = nameObservation;
         clearAddressObservation();
-        if (!matchesAuthorizedCard(selected)) return new AddressCheck("车辆授权已变化，请重新核对绑定");
+        if (!matchesAuthorizedCard(selected)) {
+            autoConfirmWaitSince = -1L;
+            return new AddressCheck("车辆授权已变化，请重新核对绑定");
+        }
         CarKeyConnections snapshot = connections.get();
         if (snapshot.state() != CarKeyConnections.State.READY
                 && snapshot.state() != CarKeyConnections.State.NO_GATT_CONNECTION) {
+            autoConfirmWaitSince = -1L;
             return new AddressCheck(snapshot.state().detail);
         }
         CarKeyConnections.Candidate live = snapshot.candidate(GalaxyKeyPeer.Names.GALAXY);
         if (live.state() == CarKeyConnections.State.MULTIPLE_VEHICLES) {
+            autoConfirmWaitSince = -1L;
             return new AddressCheck("检测到多个车机连接，等待唯一的本车连接");
         }
         GalaxyKeyPeer peer = live.peer();
         boolean selectedInSnapshot = snapshot.includes(selected.address());
         if (selectedInSnapshot || peer == null && hasConnectedKey(selected.address())) {
+            autoConfirmWaitSince = -1L;
             if (peer != null && (!selected.address().equalsIgnoreCase(peer.address()) || conflictsWithBoundName(peer.name()))) {
                 return new AddressCheck("连接信息与档案不符，请核对车辆");
             }
@@ -258,11 +266,13 @@ final class GalaxyProximity {
         peer = resolveConnectedAdvertisedPeer(snapshot, peer, selected.address(), savedDeviceName(),
                 advertisedNamedAddress, this::hasConnectedKey);
         if (peer == null) {
+            autoConfirmWaitSince = -1L;
             String waitDetail = snapshot.state() == CarKeyConnections.State.NO_GATT_CONNECTION
                     ? "等待绑定车机重新连接" : "等待绑定车机连接";
             return new AddressCheck(waitDetail, GalaxyKeyAcl.GattState.ABSENT, "", false, true);
         }
         if (conflictsWithBoundName(peer.name())) {
+            autoConfirmWaitSince = -1L;
             return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
         }
         boolean officialConfirmsAddress = app.voiceListenerConnected()
@@ -271,9 +281,14 @@ final class GalaxyProximity {
         boolean knownAddress = addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress);
         boolean sameName = peer.matchesFullVehicleName(savedDeviceName());
         if (!officialConfirmsAddress && !matchesVehicleBeacon) {
-            return new AddressCheck("等待核对新地址的本车广播，或在「自动车锁方案」中核对车机",
-                    GalaxyKeyAcl.GattState.ABSENT);
+            if (autoConfirmWaitSince < 0L || now < autoConfirmWaitSince) autoConfirmWaitSince = now;
+            boolean fallbackPrompt = app.phoneVisible() && now - autoConfirmWaitSince >= AUTO_CONFIRM_FALLBACK_MS;
+            String detail = fallbackPrompt
+                    ? "检测到车机地址更新，信号确认较慢，可在「自动车锁方案」中核对车机"
+                    : "检测到车机地址更新，正在自动确认信号";
+            return new AddressCheck(detail, GalaxyKeyAcl.GattState.ABSENT, "", true, false);
         }
+        autoConfirmWaitSince = -1L;
         if (!knownAddress && !sameName) {
             if (hasSystemBond(selected.address())) {
                 return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address(), false);
@@ -331,6 +346,7 @@ final class GalaxyProximity {
 
     private void activateAddress(GalaxyKeyPeer peer, boolean independentlyReviewed) {
         clearAddressObservation();
+        autoConfirmWaitSince = -1L;
         nextReturnNoticeCheck = 0L;
         signal = null;
         addresses = new GalaxyKeyAddresses(peer.address(), addresses.encode());
@@ -379,6 +395,7 @@ final class GalaxyProximity {
         if (!reviewedPeer.equals(candidate.peer())) return "车机连接已变化，请重新核对绑定";
         stop();
         clearAddressObservation();
+        autoConfirmWaitSince = -1L;
         binding = new Binding(card.id, signature, address);
         nextReturnNoticeCheck = 0L;
         addresses = new GalaxyKeyAddresses(address, "");
@@ -497,6 +514,7 @@ final class GalaxyProximity {
     void revoke() {
         stop();
         clearAddressObservation();
+        autoConfirmWaitSince = -1L;
         if (binding == null) {
             revokeSavedBinding(prefs, unlockProfiles);
             return;
@@ -527,6 +545,7 @@ final class GalaxyProximity {
         scanState = ScanState.STOPPED;
         signal = null;
         clearAddressObservation();
+        autoConfirmWaitSince = -1L;
         matchingProfile = "";
         monitoringDetails = "";
         app.galaxyProximityChanged();

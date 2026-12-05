@@ -542,4 +542,23 @@ public final class CarProximityEngineTest {
                     true, true, () -> profile));
         }
     }
+
+    @Test public void recordsThrottledBeaconDiagnosticsWithoutSpammingTransitions() {
+        var engine = new CarProximityEngine();
+        assertFalse(engine.recordBeaconDecision(
+                new VehicleBeaconVerifier.Evaluation(VehicleBeaconVerifier.Verdict.CACHED,
+                        VehicleBeaconVerifier.Reason.CACHED), true, -70, 1_000L));
+        assertTrue(engine.recordBeaconDecision(
+                new VehicleBeaconVerifier.Evaluation(VehicleBeaconVerifier.Verdict.DISCOVERY_HINT,
+                        VehicleBeaconVerifier.Reason.HINT_GENERIC_NAME), false, -84, 1_000L));
+        assertFalse(engine.recordBeaconDecision(
+                new VehicleBeaconVerifier.Evaluation(VehicleBeaconVerifier.Verdict.DISCOVERY_HINT,
+                        VehicleBeaconVerifier.Reason.HINT_GENERIC_NAME), false, -82, 2_000L));
+        assertTrue(engine.recordBeaconDecision(
+                new VehicleBeaconVerifier.Evaluation(VehicleBeaconVerifier.Verdict.MATCHED,
+                        VehicleBeaconVerifier.Reason.MATCH_VENDOR_TAIL), false, -76, 2_500L));
+        assertEquals(2, engine.recentTransitions().size());
+        assertEquals("BEACON:UNBOUND", engine.recentTransitions().get(1).fromState());
+        assertEquals("MATCH_VENDOR_TAIL", engine.recentTransitions().get(1).toState());
+    }
 }

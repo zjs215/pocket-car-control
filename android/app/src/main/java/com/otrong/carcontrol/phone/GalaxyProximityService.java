@@ -26,6 +26,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Log;
 
 import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
 import com.otrong.carcontrol.phone.GalaxyProximity.ScanState;
@@ -60,6 +61,9 @@ public final class GalaxyProximityService extends Service {
     private static final String SCANNING_NOTICE = "正在监测已绑定的蓝牙钥匙";
     private static final GalaxyKeyScanHealthPolicy.StartBudget SCAN_START_BUDGET =
             new GalaxyKeyScanHealthPolicy.StartBudget();
+    private final GalaxyKeyScanHealthPolicy.DiscoveryBoost discoveryBoost =
+            new GalaxyKeyScanHealthPolicy.DiscoveryBoost();
+    private boolean hardwareScanFilterFallback;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::evaluate;
@@ -232,6 +236,7 @@ public final class GalaxyProximityService extends Service {
 
     private void selectRangingTarget(GalaxyProximity.Binding target, boolean verifiedAddressChange) {
         stopRanging();
+        discoveryBoost.clearWindow();
         engine.cancelPocketDeparture();
         boolean sameCard = selected != null && selected.cardId() == target.cardId()
                 && selected.cardSignature().equals(target.cardSignature());
@@ -531,6 +536,10 @@ public final class GalaxyProximityService extends Service {
 
                 @Override public void onScanFailed(int errorCode) {
                     if (callback != this || !proximity.current(session)) return;
+                    if (errorCode == ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES
+                            && !hardwareScanFilterFallback && !scanReconnectName.isEmpty()) {
+                        hardwareScanFilterFallback = true;
+                    }
                     scheduleScanRecovery(errorCode, switching, previousFast);
                     requestEvaluation();
                 }
@@ -546,7 +555,9 @@ public final class GalaxyProximityService extends Service {
             scanRetryAtMs = 0L;
             scanErrorCode = 0;
             SCAN_START_BUDGET.started(startedAt);
-            scanner.startScan(BleCarTransport.scanFilters(selected.address(), reconnectName), settings, attempt);
+            scanner.startScan(
+                    BleCarTransport.galaxyScanFilters(selected.address(), reconnectName, !hardwareScanFilterFallback),
+                    settings, attempt);
             if (firstStart && callback == attempt) {
                 app.note("银河自动车锁监测已启动", "等待已绑定钥匙的蓝牙样本", false);
             }
@@ -621,16 +632,27 @@ public final class GalaxyProximityService extends Service {
                 return;
             }
             boolean bound = selected.address().equals(address);
-            var verdict = BleCarTransport.verifyGalaxyBeacon(vehicleBeacons, result, address, proximity.savedDeviceName(), bound);
-            if (verdict == VehicleBeaconVerifier.Verdict.CACHED) return;
+            var evaluation = BleCarTransport.evaluateGalaxyBeacon(vehicleBeacons, result, address, proximity.savedDeviceName(), bound);
+            if (evaluation.verdict() == VehicleBeaconVerifier.Verdict.CACHED) return;
             lastScanCallbackAtMs = now;
             consecutiveStaleRestarts = 0;
             scanRecovery = GalaxyKeyScanHealthPolicy.Action.NONE;
-            if (verdict != VehicleBeaconVerifier.Verdict.MATCHED) return;
+            if (engine.recordBeaconDecision(evaluation, bound, result.getRssi(), now)) {
+                Log.d("GalaxyProximity", "beacon " + (bound ? "bound" : "unbound")
+                        + " reason=" + evaluation.reason()
+                        + " verdict=" + evaluation.verdict()
+                        + " rssi=" + result.getRssi());
+            }
+            if (evaluation.verdict() == VehicleBeaconVerifier.Verdict.DISCOVERY_HINT) {
+                onDiscoveryHint(now);
+                return;
+            }
+            if (evaluation.verdict() != VehicleBeaconVerifier.Verdict.MATCHED) return;
             if (!bound) {
                 recordReconnectAdvertisement(result, address, sampledAtMs, now);
                 return;
             }
+            discoveryBoost.clearWindow();
             if (result.getScanRecord() != null && proximity.conflictsWithBoundName(result.getScanRecord().getDeviceName())) {
                 engine.resetRanging(SystemClock.elapsedRealtime());
                 pocket.reset();
@@ -663,14 +685,37 @@ public final class GalaxyProximityService extends Service {
         }
     }
 
+    private void onDiscoveryHint(long now) {
+        boolean waitingForOwnSignal = !sampleFresh(now) && !hasLiveKeyLink()
+                && (connectedRssi == null || !connectedRssi.connected());
+        if (discoveryBoost.onDiscoveryHint(now, waitingForOwnSignal, fastScan || scanModePinned)) {
+            requestEvaluation();
+        }
+    }
+
     private void recordReconnectAdvertisement(ScanResult result, String address, long at, long now) {
-        if (!KeyReconnectDiscovery.matchesName(scanReconnectName, BleCarTransport.advertisedName(result))
-                || keyAcl.recentlyConnected(now) || signatureState() != GalaxyProximity.SignatureState.MATCHED
+        if (keyAcl.recentlyConnected(now) || signatureState() != GalaxyProximity.SignatureState.MATCHED
                 || (!canWakeOfficialKey(LocalDateTime.now())
                         && !GalaxyKeyPeer.Names.GALAXY.isFullName(proximity.savedDeviceName()))) {
             return;
         }
+        if (!hasLiveKeyLink()) {
+            long previousActivity = lastVehicleActivityAtMs;
+            lastVehicleActivityAtMs = now;
+            lastVehicleScanResult = result;
+            if (canWakeOfficialKey(LocalDateTime.now())
+                    && GalaxyKeyWakePolicy.shouldWakeOnBeacon(
+                            false, false, result.getRssi(), previousActivity, lastWakeAttemptAtMs, now)) {
+                wakeOfficialKey(result, now);
+            }
+        }
         String previousCandidate = reconnectDiscovery.candidate(now);
+        boolean waitingForOwnSignal = !sampleFresh(now)
+                && (connectedRssi == null || !connectedRssi.connected());
+        if (discoveryBoost.onMatchedReconnect(now, waitingForOwnSignal, !previousCandidate.isEmpty(),
+                fastScan || scanModePinned)) {
+            requestEvaluation();
+        }
         if (reconnectDiscovery.observe(address, result.getRssi(), at, now) && !address.equals(previousCandidate)) {
             nextWaitingLinkCheckAt = 0;
             requestEvaluation();
@@ -1048,7 +1093,11 @@ public final class GalaxyProximityService extends Service {
             lastVehicleScanResult = null;
             pocket.reset();
         }
-        boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
+        if (sampleFresh(lastEvaluatedAt) && hasLiveKeyLink()) {
+            discoveryBoost.clearWindow();
+        }
+        boolean discoveryBoostActive = discoveryBoost.active(lastEvaluatedAt);
+        boolean awayIdle = !discoveryBoostActive && GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(), engine.observed() != null || pendingDisconnectLock != null,
                 lastVehicleActivityAtMs, screenOffSinceMs, lastEvaluatedAt);
         evaluateScanHealth(false, lastEvaluatedAt);
@@ -1057,7 +1106,8 @@ public final class GalaxyProximityService extends Service {
             scanModePinned = false;
             scanModePinnedUntilMs = 0L;
         }
-        boolean desiredFast = scanModePinned ? fastScan : !awayIdle && lastEvaluatedAt < fastScanUntil;
+        boolean desiredFast = scanModePinned ? fastScan
+                : (discoveryBoostActive || !awayIdle && lastEvaluatedAt < fastScanUntil);
         String reconnectName = (nameRecoveryAllowed || fullNameDiscovery) && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
         long scanNow = SystemClock.elapsedRealtime();
@@ -1166,6 +1216,9 @@ public final class GalaxyProximityService extends Service {
             if (!sampleFresh(lastEvaluatedAt) && nextWaitingLinkCheckAt > lastEvaluatedAt) {
                 delay = Math.min(delay, Math.max(1L, nextWaitingLinkCheckAt - lastEvaluatedAt));
             }
+            if (discoveryBoostActive) {
+                delay = Math.min(delay, Math.max(1L, discoveryBoost.boostUntilMs() - lastEvaluatedAt));
+            }
             if (scanNeedsStart(desiredFast, reconnectName)) {
                 scanNow = SystemClock.elapsedRealtime();
                 delay = Math.min(delay, Math.max(1L, nextScanStartAt(scanNow) - scanNow));
@@ -1183,7 +1236,8 @@ public final class GalaxyProximityService extends Service {
             syncSettings();
         }
         waitingLink = check.detail();
-        nextWaitingLinkCheckAt = lastEvaluatedAt + (check.checkingName() ? KeyAddressObservation.RECHECK_MS : 5_000L);
+        nextWaitingLinkCheckAt = lastEvaluatedAt
+                + (check.checkingName() || !discoveredNamed.isEmpty() ? KeyAddressObservation.RECHECK_MS : 5_000L);
         if (!connectedRssi.checkingOriginalBond()) {
             engine.observeBoundLink(keyAcl.observeGatt(check.boundLink(), lastEvaluatedAt), lastEvaluatedAt);
         } else if (bondFromAdvertisement) {
@@ -1203,7 +1257,7 @@ public final class GalaxyProximityService extends Service {
                 bondFromAdvertisement = true;
                 waitingLink = "发现同名广播，正在核对原配对连接";
             } else if (!named.isEmpty() && candidate.isEmpty() && check.waitingForOfficial()) {
-                waitingLink = "发现同名广播，等待官方钥匙连接";
+                waitingLink = "发现本车广播，等待官方钥匙连接";
             }
         }
         connectedRssi.observeRotationCandidate(candidate, !candidate.isEmpty() && candidate.equals(discoveredNamed));
@@ -1693,7 +1747,11 @@ public final class GalaxyProximityService extends Service {
 
     private String waitingForSamples() {
         boolean failedProbe = connectedRssi.hasRotationCandidate() && connectedRssi.triedOriginalBond() && !connectedRssi.measuring();
-        String details = "蓝牙链路 · " + (failedProbe ? "原配对连接未恢复，请在「自动车锁方案」中核对车机" : waitingLink);
+        String linkText = failedProbe
+                ? (waitingLink.contains("正在自动") ? "原配对连接未恢复，正在尝试自动确认信号"
+                        : "原配对连接未恢复，请在「自动车锁方案」中核对车机")
+                : waitingLink;
+        String details = "蓝牙链路 · " + linkText;
         if (!hasNotificationRoute(LocalDateTime.now())) return details;
         String notice = app.voiceListenerConnected() ? app.galaxyKeyNotifications.status()
                 : MiHomeNotificationListener.hasAccess(this) ? "口袋车控通知监听未连接" : "请开启口袋车控通知使用权";
@@ -1712,7 +1770,9 @@ public final class GalaxyProximityService extends Service {
                     || now - lastScanCallbackAtMs >= GalaxyKeyScanHealthPolicy.STALE_CALLBACK_MS) {
                 details.add("扫描暂无回调");
             } else if (!recentSignal(lastAcceptedBroadcastAtMs, now)) {
-                details.add("扫描有回调，等待本车有效样本");
+                details.add(discoveryBoost.active(now)
+                        ? "扫描已收到通用车机广播，正在快扫确认本车身份"
+                        : "扫描有回调，等待本车有效样本");
             }
         }
         if (connectedRssi.measuring() && !recentSignal(lastConnectedSampleAtMs, now)) {
@@ -1762,6 +1822,7 @@ public final class GalaxyProximityService extends Service {
     private void stopScan() {
         wakeBackoff.reset();
         vehicleBeacons.clear();
+        discoveryBoost.reset();
         charging.stop(this);
         peerEncryption.stop(this);
         chargingPaused = false;
@@ -1812,6 +1873,7 @@ public final class GalaxyProximityService extends Service {
 
     private void stopRanging() {
         if (pocket != null) pocket.reset();
+        discoveryBoost.clearWindow();
         engine.clearPocketApproach();
         preScan.clear();
         clearNamedReconnect();

@@ -1,5 +1,14 @@
 # pocket-car-control 更新日志
 
+## 手机端 0.5.62
+
+- 修复车机 BLE 随机地址（RPA MAC）轮换后需要掏出手机手动核对才能恢复测距的问题，恢复全后台无感自动换址与唤醒体验：
+  - 重构 `VehicleBeaconVerifier` 为「冲突优先拒收、无冲突时单强特征放行」：只要出现明确他车名称或他车厂商 VIN 尾号立即拒收为 `OTHER_VEHICLE` 防串车；无冲突时，新地址命中厂商 VIN 尾号（含匿名及 `GeelyAuto` 广播）、精确本车名（无厂商载荷）或已绑定地址无冲突短帧均直接放行 `MATCHED`，仅纯通用名且无 VIN 证据时输出 `DISCOVERY_HINT`。
+  - 新增 `DISCOVERY_HINT` 与未确认新地址的 6 秒临时快扫提频机制（`DiscoveryBoost`，通用名提示 25 秒冷却、自动旁路休眠闲置窗口），在平衡扫描下主动拉回完整广播与 Scan Response，并配合 `BleCarTransport.galaxyScanFilters`（补充通用名与厂商 VIN 尾号掩码过滤，支持硬件槽位受限自动回退）保证锁屏放口袋也能收到轮换地址广播。
+  - 修复 `GalaxyProximityService.recordReconnectAdvertisement` 对合法匿名/`GeelyAuto` 厂商匹配帧的二次拦截，补充在旧地址失联时携新地址 `ScanResult` 主动唤醒官方钥匙并在 1 秒级间隔加快链路复核，避免长时间停在「等待核对新地址的本车广播，或在「自动车锁方案」中核对车机」。
+  - 在 `CarProximityEngine` 中补充节流脱敏的广播判定来源记录（`MATCH_VENDOR_TAIL`、`MATCH_EXACT_NAME`、`MATCH_BOUND_FALLBACK`、`HINT_GENERIC_NAME`、`REJECT_OTHER_VEHICLE`），便于后续诊断包分析。
+- 手机端构建号为 150。
+
 ## 手机端 0.5.58
 
 - 修复银河（及领克共享扫描连接检查）在车机切换到未配对/无系统缓存名称或双模类型的 GATT 连接后，持续停在「发现同名广播，等待官方钥匙连接」无法识别并测距的问题：
