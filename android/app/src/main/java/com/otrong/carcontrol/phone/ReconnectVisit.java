@@ -91,6 +91,20 @@ final class ReconnectVisit {
         transientGaps = change.transientGaps();
     }
 
+    /** Carries an enrolled departure forward across automatic RPA MAC rotations. */
+    void migrateAddress(String newAddress) {
+        if (newAddress == null || newAddress.isEmpty()) return;
+        if (offline != null && !offline.address().equalsIgnoreCase(newAddress)
+                && offline.rotationCount() < MAX_ADDRESS_ROTATIONS) {
+            offline = new Departure(newAddress, offline.plan(), offline.selectionRevision(),
+                    offline.rotationCount() + 1);
+        } else if (far != null && !far.address().equalsIgnoreCase(newAddress)
+                && far.rotationCount() < MAX_ADDRESS_ROTATIONS) {
+            far = new Departure(newAddress, far.plan(), far.selectionRevision(),
+                    far.rotationCount() + 1);
+        }
+    }
+
     void interruptSamples() {
         if (confirming() && lastSampleAt >= 0L) transientGap();
     }

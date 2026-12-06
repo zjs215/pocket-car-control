@@ -12,7 +12,13 @@ final class ControlPolicy {
 
     static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,
                                        boolean voiceEnabled, boolean armed) {
-        return screenVisible || wearServiceRunning || (voiceEnabled && armed);
+        return shouldListenWidgets(screenVisible, wearServiceRunning, voiceEnabled, false, armed);
+    }
+
+    static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,
+                                       boolean voiceEnabled, boolean keyMonitoringRunning,
+                                       boolean armed) {
+        return screenVisible || wearServiceRunning || ((voiceEnabled || keyMonitoringRunning) && armed);
     }
 
     static String liveControlNotice(String pauseMessage, boolean requireWearService,

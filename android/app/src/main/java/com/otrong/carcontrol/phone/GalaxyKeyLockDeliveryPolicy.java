@@ -9,7 +9,7 @@ final class GalaxyKeyLockDeliveryPolicy {
     static final long RETRY_DELAY_MS = 6_000L;
     static final long MAX_RETRY_WINDOW_MS = 15_000L;
     static final long MAX_CONFIRMED_LOCK_AGE_MS = 90_000L;
-    static final long UNLOCK_REFRESH_WAIT_MS = 3_500L;
+    static final long UNLOCK_REFRESH_WAIT_MS = 2_000L;
     static final long PRE_REFRESH_COOLDOWN_MS = 20_000L;
 
     record LockEvidence(boolean known, boolean locked, boolean conflict, long observedWallMs) {

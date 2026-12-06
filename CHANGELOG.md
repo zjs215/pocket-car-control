@@ -1,5 +1,14 @@
 # pocket-car-control 更新日志
 
+## 手机端 0.5.63
+
+- 重构蓝牙钥匙解锁验证与息屏保活链路，消除「小组件停留在 45 秒外 / 锁屏后停止监听 / 必须亮屏或先收远场样本才能解锁」等核心卡点，实现全自动无感乐观直解：
+  - **通知栏独立按键 0ms 本地直解优先**：重构 `ActionRouter.checkGalaxyProximityLock` 与 `OfficialKeyNotifications`（新增 `hasDedicatedAction` / `isExplicitlyUnlocked`），只要系统通知监听已连接且存在官方钥匙常驻通知的独立「解锁」按键（本地直连车机蓝牙），解锁时跳过所有小组件网络刷新与车况等待，0 毫秒直接触发；并在解锁策略页补充通知使用权直解引导。
+  - **息屏持续保持小组件监听（关键修复）**：修复 `ControlPolicy.shouldListenWidgets` 与 `GarageApp.updateWidgetListening`，在屏幕熄灭、穿戴服务与语音开关均未运行的情况下，只要蓝牙钥匙服务已运行或处于受控监测状态（`keyMonitoringRunning && armed`），后台强制保持 `AppWidgetHost` 监听不断流。
+  - **乐观离车状态机与渐进弱信号接力**：在 `CarProximityEngine` 中新增不依赖远场样本的持续离车失联判定（`confirmedAbsentSinceMs`，25 秒无连接且无本车广播即确立 `inferredLocked`，并在长离车及 RPA MAC 轮换时持续保留），到车后电梯口直进近场只需 2 帧 / 800ms 即可触发 `OPTIMISTIC_RETURN` 乐观解锁；45 秒车端自动回锁后保持同轮锁存（`unlockConsumedForVisit`）防止死循环；`LateConnectionApproach` 新增渐进弱信号下降段（`<= unlockDbm - 8 dB`）接力确认。
+  - **2 秒超短刷新宽限与跨夜/残留快照兜底**：将 `KeyLockRefreshCoordinator` 与 `GalaxyKeyLockDeliveryPolicy` 解锁刷新等待压缩至 `2.0 秒`；放开常规靠近解锁 90 秒历史时间戳上限（仅保留 `quickRelock` 短离车回解 90 秒限制）；修复小组件 `loading` 期间 `cachedLockObservedAt` / `lastLockTarget` 被清空导致卡死（新增 `WidgetTree.slotClickTarget` 槽位兜底点击与 `SignatureState.LOADING` 放行）；并严格区分「离车前或跨夜残留的旧已解锁快照（结合 `inferredLocked` 兜底放行）」与「本次接近期间刚刷回的新鲜已解锁快照（严防误锁反锁）」。
+- 手机端构建号为 151。
+
 ## 手机端 0.5.62
 
 - 修复车机 BLE 随机地址（RPA MAC）轮换后需要掏出手机手动核对才能恢复测距的问题，恢复全后台无感自动换址与唤醒体验：

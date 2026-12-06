@@ -110,6 +110,14 @@ final class WidgetTree {
         return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
     }
 
+    /** Locates an already-bound lock slot click view even when only the card header spinner is refreshing. */
+    View slotClickTarget(ViewGroup root, String slotName) {
+        if (root == null || slotName == null || slotName.isEmpty() || confirmationVisible(root)) return null;
+        View slot = named(root, slotName);
+        if (slot == null || slotLoading(slot)) return null;
+        return unique(slot, view -> clickable(view, root, false));
+    }
+
     boolean slotLoading(View root, String slotName) {
         return slotLoading(named(root, slotName));
     }

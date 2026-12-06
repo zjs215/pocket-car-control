@@ -561,4 +561,135 @@ public final class CarProximityEngineTest {
         assertEquals("BEACON:UNBOUND", engine.recentTransitions().get(1).fromState());
         assertEquals("MATCH_VENDOR_TAIL", engine.recentTransitions().get(1).toState());
     }
+
+    @Test public void ut01OptimisticUnlockAfterAbsenceWithoutFarSamples() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 0L);
+        engine.onSignalTick(0L, false, 0L, 1_000_000L);
+        engine.onSignalTick(30_000L, false, 0L, 1_030_000L);
+        assertTrue(engine.confirmedAbsentSinceMs() > 0L);
+        assertTrue(engine.isInferredLocked());
+
+        // Enter near field directly without any far samples (e.g. exiting elevator next to the car).
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_000L, 31_000L, "ble_scan"),
+                true, true, false, false, () -> profile));
+        assertTrue(engine.shouldPreRefreshForUnlock(31_000L));
+        assertNull(engine.nextProposal(31_000L));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_800L, 31_800L, "ble_scan"),
+                true, true, false, false, () -> profile));
+
+        var proposal = engine.nextProposal(31_800L);
+        assertNotNull(proposal);
+        assertEquals(ControlDirection.UNLOCK, proposal.direction());
+        assertEquals(GalaxyProximityPolicy.ProposalSource.OPTIMISTIC_RETURN, proposal.source());
+    }
+
+    @Test public void ut02SingleFarBeaconThenConnectedNearHandoffUnlocks() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 0L);
+        engine.onSignalTick(0L, false, 0L, 1_000_000L);
+        engine.onSignalTick(30_000L, false, 0L, 1_030_000L);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -92, 30_200L, 30_200L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        engine.changeSampleSource();
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -68, 30_600L, 30_600L, "connection"),
+                false, true, true, false, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -68, 31_500L, 31_500L, "connection"),
+                false, true, true, false, () -> profile));
+
+        var proposal = engine.nextProposal(31_500L);
+        assertNotNull(proposal);
+        assertEquals(ControlDirection.UNLOCK, proposal.direction());
+    }
+
+    @Test public void ut03LongAbsencePreservesArmedAndInferredLockAcrossRpaRotation() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 0L);
+        engine.onSignalTick(0L, false, 0L, 1_000_000L);
+        engine.onSignalTick(25_000L, false, 0L, 1_025_000L);
+        assertTrue(engine.confirmedAbsentSinceMs() > 0L);
+        assertTrue(engine.isInferredLocked());
+
+        var visit = engine.returnForAddressChange("11:22:33:44:55:01", "11:22:33:44:55:02", true);
+        engine.resetRangingForAddressChange(2L, 1_200_000L, "11:22:33:44:55:02");
+        engine.restoreDisconnectedVisit(visit);
+
+        assertTrue(engine.confirmedAbsentSinceMs() > 0L);
+        assertTrue(engine.isInferredLocked());
+
+        assertTrue(engine.recordSample(new CarTransport.Sample("11:22:33:44:55:02", -65, 1_200_500L, 1_200_500L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("11:22:33:44:55:02", -65, 1_201_400L, 1_201_400L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        var proposal = engine.nextProposal(1_201_400L);
+        assertNotNull(proposal);
+        assertEquals(ControlDirection.UNLOCK, proposal.direction());
+    }
+
+    @Test public void ut04FortyFiveSecondAutoRelockDoesNotTriggerLoopWhileRemainingNear() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 0L);
+        engine.onSignalTick(0L, false, 0L, 1_000_000L);
+        engine.onSignalTick(30_000L, false, 0L, 1_030_000L);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_000L, 31_000L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_900L, 31_900L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        var unlocked = engine.nextProposal(31_900L);
+        assertNotNull(unlocked);
+        engine.consumeProposal(unlocked);
+        engine.markUnlocked();
+        engine.onUnlockCompleted();
+        assertFalse(engine.isInferredLocked());
+        assertTrue(engine.unlockConsumedForVisit());
+
+        // Stay stationary at -65 dBm for 120 seconds (past official 45s auto-relock): must not loop.
+        for (long t = 33_000L; t <= 153_000L; t += 1_000L) {
+            engine.onSignalTick(t, true, t, 1_000_000L + t);
+            assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, t, t, "ble_scan"),
+                    true, true, false, false, () -> profile));
+            assertNull(engine.nextProposal(t));
+        }
+
+        // Only after walking away (>= 25s absence) can another optimistic unlock fire.
+        engine.onSignalTick(154_000L, false, 153_000L, 1_154_000L);
+        engine.onSignalTick(185_000L, false, 153_000L, 1_185_000L);
+        assertTrue(engine.confirmedAbsentSinceMs() > 0L);
+        assertFalse(engine.unlockConsumedForVisit());
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 186_000L, 186_000L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 186_900L, 186_900L, "ble_scan"),
+                false, true, false, false, () -> profile));
+        assertNotNull(engine.nextProposal(186_900L));
+    }
+
+    @Test public void ut05ColdStartBesideCarNeverUnlocksWithoutDeparture() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 1_000L);
+        for (long t = 1_000L; t <= 15_000L; t += 1_000L) {
+            assertTrue(engine.recordSample(new CarTransport.Sample("bound", -62, t, t, "ble_scan"),
+                    false, true, false, false, () -> profile));
+            assertNull(engine.nextProposal(t));
+        }
+        assertEquals(0L, engine.confirmedAbsentSinceMs());
+        assertFalse(engine.isInferredLocked());
+    }
+
+    @Test public void ut09ChargingBlocksOptimisticReturnUnlockEvenWhenAbsentAndNear() {
+        var profile = GalaxyUnlockProfiles.fallback(-75);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 0L);
+        engine.onSignalTick(0L, false, 0L, 1_000_000L);
+        engine.onSignalTick(30_000L, false, 0L, 1_030_000L);
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_000L, 31_000L, "ble_scan"),
+                false, true, false, true, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_900L, 31_900L, "ble_scan"),
+                false, true, false, true, () -> profile));
+        assertNull(engine.nextProposal(31_900L));
+    }
 }
