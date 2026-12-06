@@ -164,17 +164,60 @@ final class BleCarTransport implements CarTransport {
                 : List.of(bound, new ScanFilter.Builder().setDeviceName(reconnectName).build());
     }
 
+    /**
+     * Adds generic Geely names and manufacturer VIN-tail filters alongside full-name discovery so
+     * Android keeps delivering rotatable-MAC primary frames while the screen is off.
+     */
+    static List<ScanFilter> galaxyScanFilters(String address, String reconnectName, boolean extendedFilters) {
+        var bound = new ScanFilter.Builder().setDeviceAddress(address).build();
+        if (reconnectName == null || reconnectName.isBlank()) return List.of(bound);
+        String trimmedName = reconnectName.trim();
+        List<ScanFilter> filters = new ArrayList<>();
+        filters.add(bound);
+        filters.add(new ScanFilter.Builder().setDeviceName(trimmedName).build());
+        if (!extendedFilters) return List.copyOf(filters);
+        if (!"GeelyAuto".equalsIgnoreCase(trimmedName)) {
+            filters.add(new ScanFilter.Builder().setDeviceName("GeelyAuto").build());
+        }
+        if (!"Geely_Auto".equalsIgnoreCase(trimmedName)) {
+            filters.add(new ScanFilter.Builder().setDeviceName("Geely_Auto").build());
+        }
+        byte[] data = galaxyManufacturerTailData(trimmedName);
+        if (data != null) {
+            byte[] mask = galaxyManufacturerTailMask();
+            filters.add(new ScanFilter.Builder().setManufacturerData(VehicleBeaconVerifier.GEELY, data, mask).build());
+            filters.add(new ScanFilter.Builder().setManufacturerData(VehicleBeaconVerifier.COMPAT, data, mask).build());
+            filters.add(new ScanFilter.Builder().setManufacturerData(VehicleBeaconVerifier.LEGACY, data, mask).build());
+        }
+        return List.copyOf(filters);
+    }
+
+    static byte[] galaxyManufacturerTailData(String savedName) {
+        String tail2 = VehicleBeaconVerifier.vinTail2(savedName);
+        if (tail2.length() != 2) return null;
+        return new byte[]{0, 0, 0, 0, (byte) tail2.charAt(0), (byte) tail2.charAt(1)};
+    }
+
+    static byte[] galaxyManufacturerTailMask() {
+        return new byte[]{0, 0, 0, 0, (byte) 0xFF, (byte) 0xFF};
+    }
+
     static String advertisedName(ScanResult result) {
         return result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
     }
 
-    static VehicleBeaconVerifier.Verdict verifyGalaxyBeacon(VehicleBeaconVerifier verifier, ScanResult result,
-                                                            String address, String boundName, boolean bound) {
+    static VehicleBeaconVerifier.Evaluation evaluateGalaxyBeacon(VehicleBeaconVerifier verifier, ScanResult result,
+                                                                 String address, String boundName, boolean bound) {
         var record = result.getScanRecord();
-        return verifier.verifyGalaxy(address, result.getTimestampNanos(), boundName, advertisedName(result), bound,
+        return verifier.evaluateGalaxy(address, result.getTimestampNanos(), boundName, advertisedName(result), bound,
                 record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.GEELY),
                 record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.COMPAT),
                 record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.LEGACY));
+    }
+
+    static VehicleBeaconVerifier.Verdict verifyGalaxyBeacon(VehicleBeaconVerifier verifier, ScanResult result,
+                                                            String address, String boundName, boolean bound) {
+        return evaluateGalaxyBeacon(verifier, result, address, boundName, bound).verdict();
     }
 
     boolean scanning() { return scanCallback != null; }

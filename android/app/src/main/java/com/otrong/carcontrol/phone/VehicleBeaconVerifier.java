@@ -16,6 +16,19 @@ final class VehicleBeaconVerifier {
 
     enum Verdict { MATCHED, DISCOVERY_HINT, OTHER_VEHICLE, REJECTED, CACHED }
 
+    enum Reason {
+        CACHED,
+        REJECT_OTHER_VEHICLE,
+        MATCH_VENDOR_AND_NAME,
+        MATCH_VENDOR_TAIL,
+        MATCH_EXACT_NAME,
+        MATCH_BOUND_FALLBACK,
+        HINT_GENERIC_NAME,
+        REJECT_UNRECOGNIZED
+    }
+
+    record Evaluation(Verdict verdict, Reason reason) {}
+
     boolean newTimestamp(String address, long timestampNanos) {
         if (timestampNanos <= 0L) return false;
         Long previous = seenNanos.get(address);
@@ -28,38 +41,99 @@ final class VehicleBeaconVerifier {
 
     Verdict verifyGalaxy(String address, long timestampNanos, String savedName, String advertisedName,
                          boolean boundAddress, byte[]... manufacturerPayloads) {
-        if (!newTimestamp(address, timestampNanos)) return Verdict.CACHED;
-        boolean genericName = "Geely_Auto".equalsIgnoreCase(advertisedName) || "GeelyAuto".equalsIgnoreCase(advertisedName);
-        String expected = nameTail(savedName);
-        String advertised = nameTail(advertisedName);
-        if (expected.isEmpty()) return genericName ? Verdict.DISCOVERY_HINT : Verdict.REJECTED;
-        if (advertised.isEmpty() && !genericName && advertisedName != null && !advertisedName.isBlank()) return Verdict.REJECTED;
-        if (!advertised.isEmpty() && !expected.endsWith(advertised) && !advertised.endsWith(expected)) {
-            return Verdict.OTHER_VEHICLE;
-        }
-        String tail = expected.substring(expected.length() - 2);
-        boolean found = false;
-        for (byte[] payload : manufacturerPayloads) {
-            if (payload == null || payload.length < 6 || payload[0] != 6 || payload[1] == 0
-                    || !asciiVin(payload[4]) || !asciiVin(payload[5])) continue;
-            if (tail.charAt(0) != Character.toUpperCase((char) payload[4])
-                    || tail.charAt(1) != Character.toUpperCase((char) payload[5])) return Verdict.OTHER_VEHICLE;
-            found = true;
-        }
-        if (!found || !boundAddress && (advertised.length() != 3 || !advertised.equals(expected))) {
-            return genericName ? Verdict.DISCOVERY_HINT : Verdict.REJECTED;
-        }
-        return Verdict.MATCHED;
+        return evaluateGalaxy(address, timestampNanos, savedName, advertisedName, boundAddress, manufacturerPayloads)
+                .verdict();
     }
 
-    private static String nameTail(String name) {
+    /**
+     * Rejects any explicit other-vehicle conflict first, then admits packets matching at least one
+     * strong own-vehicle signal (manufacturer VIN tail2 or exact vehicle name) or bare frames on a
+     * currently bound address.
+     */
+    Evaluation evaluateGalaxy(String address, long timestampNanos, String savedName, String advertisedName,
+                              boolean boundAddress, byte[]... manufacturerPayloads) {
+        if (!newTimestamp(address, timestampNanos)) return new Evaluation(Verdict.CACHED, Reason.CACHED);
+
+        String trimmedSaved = savedName == null ? "" : savedName.trim();
+        String trimmedAdvertised = advertisedName == null ? "" : advertisedName.trim();
+        String expectedTail = extractTail(trimmedSaved);
+        String expectedTail2 = expectedTail.length() >= 2
+                ? expectedTail.substring(expectedTail.length() - 2)
+                : "";
+        String adTail = extractTail(trimmedAdvertised);
+        boolean genericName = isGenericGeelyName(trimmedAdvertised);
+        boolean savedGenericName = isGenericGeelyName(trimmedSaved);
+        boolean exactNameMatch = !expectedTail.isEmpty()
+                ? (!adTail.isEmpty() && adTail.equalsIgnoreCase(expectedTail))
+                : (!trimmedSaved.isEmpty() && !savedGenericName && !genericName
+                        && trimmedSaved.equalsIgnoreCase(trimmedAdvertised));
+        boolean otherNameConflict = !expectedTail.isEmpty() && !adTail.isEmpty() && !exactNameMatch;
+        if (otherNameConflict) {
+            return new Evaluation(Verdict.OTHER_VEHICLE, Reason.REJECT_OTHER_VEHICLE);
+        }
+
+        boolean vendorTailMatched = false;
+        if (manufacturerPayloads != null && !expectedTail2.isEmpty()) {
+            for (byte[] payload : manufacturerPayloads) {
+                if (!isValidGalaxyVendorPayload(payload)) continue;
+                if (Character.toUpperCase(expectedTail2.charAt(0)) != Character.toUpperCase((char) payload[4])
+                        || Character.toUpperCase(expectedTail2.charAt(1)) != Character.toUpperCase((char) payload[5])) {
+                    return new Evaluation(Verdict.OTHER_VEHICLE, Reason.REJECT_OTHER_VEHICLE);
+                }
+                vendorTailMatched = true;
+            }
+        }
+
+        boolean unrelatedExplicitName = !trimmedAdvertised.isEmpty() && !genericName
+                && adTail.isEmpty() && !exactNameMatch;
+        if (unrelatedExplicitName) {
+            return new Evaluation(Verdict.REJECTED, Reason.REJECT_UNRECOGNIZED);
+        }
+
+        if (vendorTailMatched && exactNameMatch) {
+            return new Evaluation(Verdict.MATCHED, Reason.MATCH_VENDOR_AND_NAME);
+        }
+        if (vendorTailMatched) {
+            return new Evaluation(Verdict.MATCHED, Reason.MATCH_VENDOR_TAIL);
+        }
+        if (exactNameMatch) {
+            return new Evaluation(Verdict.MATCHED, Reason.MATCH_EXACT_NAME);
+        }
+        if (genericName) {
+            return new Evaluation(Verdict.DISCOVERY_HINT, Reason.HINT_GENERIC_NAME);
+        }
+        if (boundAddress && !trimmedSaved.isEmpty()) {
+            return new Evaluation(Verdict.MATCHED, Reason.MATCH_BOUND_FALLBACK);
+        }
+        return new Evaluation(Verdict.REJECTED, Reason.REJECT_UNRECOGNIZED);
+    }
+
+    static String vinTail2(String name) {
+        String tail = extractTail(name);
+        return tail.length() >= 2 ? tail.substring(tail.length() - 2) : "";
+    }
+
+    private static String extractTail(String name) {
         if (name == null) return "";
         var match = NAME.matcher(name.trim());
         return match.matches() ? match.group(1).toUpperCase(Locale.ROOT) : "";
     }
 
-    private static boolean asciiVin(byte value) {
-        return value >= '0' && value <= '9' || value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z';
+    private static boolean isGenericGeelyName(String name) {
+        if (name == null) return false;
+        String trimmed = name.trim();
+        return "Geely_Auto".equalsIgnoreCase(trimmed) || "GeelyAuto".equalsIgnoreCase(trimmed);
+    }
+
+    private static boolean isValidGalaxyVendorPayload(byte[] payload) {
+        return payload != null && payload.length >= 6
+                && (payload[0] & 0xFF) == 6 && (payload[1] & 0xFF) > 0
+                && isAsciiAlnum(payload[4]) && isAsciiAlnum(payload[5]);
+    }
+
+    private static boolean isAsciiAlnum(byte value) {
+        int c = value & 0xFF;
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
     void clear() { seenNanos.clear(); }

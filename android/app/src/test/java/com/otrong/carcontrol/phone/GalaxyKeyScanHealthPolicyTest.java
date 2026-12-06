@@ -46,4 +46,32 @@ public final class GalaxyKeyScanHealthPolicyTest {
         assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
                 GalaxyKeyScanHealthPolicy.evaluate(true, true, true, true, 50_000L, 10_000L, 0L, 0L, 0));
     }
+
+    @Test public void discoveryBoostTriggersOncePerCooldownWindowAndExpiresAfterSixSeconds() {
+        var boost = new GalaxyKeyScanHealthPolicy.DiscoveryBoost();
+        assertFalse(boost.onDiscoveryHint(1_000L, false, false));
+        assertFalse(boost.onDiscoveryHint(1_000L, true, true));
+
+        // Works even shortly after boot (< 25s) and lasts exactly 6 seconds.
+        assertTrue(boost.onDiscoveryHint(1_000L, true, false));
+        assertTrue(boost.active(6_999L));
+        assertFalse(boost.active(7_000L));
+
+        // Cooldown holds for 25 seconds from trigger even after window expires.
+        assertFalse(boost.onDiscoveryHint(25_999L, true, false));
+        assertTrue(boost.onDiscoveryHint(26_000L, true, false));
+        assertTrue(boost.active(31_999L));
+
+        boost.clearWindow();
+        assertFalse(boost.active(27_000L));
+        assertFalse(boost.onDiscoveryHint(30_000L, true, false));
+
+        // Matched unbound reconnect also unlocks 6s fast boost while awaiting second sample.
+        assertFalse(boost.onMatchedReconnect(30_000L, true, true, false));
+        assertTrue(boost.onMatchedReconnect(30_000L, true, false, false));
+        assertTrue(boost.active(35_999L));
+        boost.reset();
+        assertFalse(boost.active(31_000L));
+        assertTrue(boost.onDiscoveryHint(31_000L, true, false));
+    }
 }

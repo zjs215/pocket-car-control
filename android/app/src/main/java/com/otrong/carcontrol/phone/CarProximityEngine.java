@@ -4,7 +4,9 @@ import com.otrong.carcontrol.phone.GalaxyKeyAcl.GattState;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -63,6 +65,11 @@ final class CarProximityEngine {
     private long linkLostAt = -1L;
     private long retainedGapCount;
     private long expiredLockStateCount;
+    private final Map<VehicleBeaconVerifier.Reason, Long> beaconReasonCounts =
+            new EnumMap<>(VehicleBeaconVerifier.Reason.class);
+    private VehicleBeaconVerifier.Reason lastBeaconReason;
+    private boolean lastBeaconBound;
+    private long lastBeaconLogAtMs = -1L;
 
     CarProximityEngine() {
         this(GalaxyProximityPolicy.Tuning.DEFAULT);
@@ -194,6 +201,32 @@ final class CarProximityEngine {
 
     void recordExpiredLockState() {
         recordTransition("PROPOSAL:UNLOCK", "STALE_LOCK_REJECTED", "cached_lock_age_outside_90s, count=" + ++expiredLockStateCount);
+    }
+
+    /** Records throttled, sanitized beacon filter verdicts for diagnostics without flooding transitions. */
+    boolean recordBeaconDecision(VehicleBeaconVerifier.Evaluation evaluation, boolean bound,
+                                 int rssi, long nowElapsedMs) {
+        if (evaluation == null || evaluation.reason() == VehicleBeaconVerifier.Reason.CACHED) return false;
+        var reason = evaluation.reason();
+        long count = beaconReasonCounts.getOrDefault(reason, 0L) + 1L;
+        beaconReasonCounts.put(reason, count);
+        boolean changed = reason != lastBeaconReason || bound != lastBeaconBound;
+        boolean priorityEvent = reason == VehicleBeaconVerifier.Reason.REJECT_OTHER_VEHICLE
+                || reason == VehicleBeaconVerifier.Reason.HINT_GENERIC_NAME
+                || (!bound && evaluation.verdict() == VehicleBeaconVerifier.Verdict.MATCHED);
+        boolean minGapElapsed = lastBeaconLogAtMs < 0L || nowElapsedMs < lastBeaconLogAtMs
+                || nowElapsedMs - lastBeaconLogAtMs >= (priorityEvent ? 5_000L : 30_000L);
+        if (!changed && !minGapElapsed) return false;
+        if (changed && !priorityEvent && lastBeaconLogAtMs >= 0L
+                && nowElapsedMs >= lastBeaconLogAtMs && nowElapsedMs - lastBeaconLogAtMs < 5_000L) {
+            return false;
+        }
+        lastBeaconReason = reason;
+        lastBeaconBound = bound;
+        lastBeaconLogAtMs = nowElapsedMs;
+        recordTransition("BEACON:" + (bound ? "BOUND" : "UNBOUND"), reason.name(),
+                "verdict=" + evaluation.verdict().name() + ", rssi=" + rssi + ", count=" + count);
+        return true;
     }
 
     private FarEvidence recentFarForAddressChange(long now) {
@@ -889,6 +922,10 @@ final class CarProximityEngine {
         linkLostAt = -1L;
         retainedGapCount = 0L;
         expiredLockStateCount = 0L;
+        beaconReasonCounts.clear();
+        lastBeaconReason = null;
+        lastBeaconBound = false;
+        lastBeaconLogAtMs = -1L;
         clearUnlockPath();
         pocketPlan = null;
         pocketSuppressed = false;
