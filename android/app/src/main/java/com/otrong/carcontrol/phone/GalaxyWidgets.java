@@ -67,6 +67,7 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean validReading;
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
+        private Target lastLockTarget;
         private String lockReadingSignature = "";
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
@@ -296,6 +297,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
+            card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
@@ -461,6 +463,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
+            card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
@@ -789,22 +792,36 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
-        return checkGalaxyPhoneLock(now, (ControlDirection) null);
+        return checkGalaxyPhoneLock(now, null, false);
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now, ControlDirection allowStaleDirection) {
+        return checkGalaxyPhoneLock(now, allowStaleDirection, false);
+    }
+
+    PhoneLockCheck checkGalaxyPhoneLock(long now, ControlDirection allowStaleDirection,
+                                        boolean allowInferredStaleUnlock) {
         Card card = primary();
         if (config != BrandConfig.GALAXY || card == null) {
             return new PhoneLockCheck(null, "请先绑定银河官方小组件");
         }
         long observedAtWallMs = freshLockObservedAt(card, now);
         long cachedAt = cachedLockObservedAt(now);
+        boolean allowUnboundedStale = allowStaleDirection == ControlDirection.UNLOCK;
         boolean fallbackValidReading = observedAtWallMs <= 0L
-                && KeyLockRefreshCoordinator.canFallbackToStaleState(allowStaleDirection, now, cachedAt);
+                && (KeyLockRefreshCoordinator.canFallbackToStaleState(
+                        allowStaleDirection, allowUnboundedStale, now, cachedAt)
+                        || allowUnboundedStale && allowInferredStaleUnlock);
         if (observedAtWallMs <= 0L && !fallbackValidReading) {
             return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
         }
         Control control = resolve().get(CarAction.LOCK);
+        if (control != null && "loading".equals(control.slotState())) {
+            if (allowUnboundedStale && allowInferredStaleUnlock && card.lastLockTarget != null) {
+                return new PhoneLockCheck(card.lastLockTarget, "", false, cachedAt, card.lastLockTarget.revision());
+            }
+            return new PhoneLockCheck(null, "官方卡片正在获取车况", true);
+        }
         if (control == null || !control.ready() || control.target() == null) {
             return new PhoneLockCheck(null, "官方卡片的车锁按钮当前不可用");
         }
@@ -822,8 +839,9 @@ class GalaxyWidgets implements BrandAdapter {
                 || !button.slot().equals(target.slot()) || !button.fingerprint().equals(target.fingerprint())) {
             return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
         }
+        card.lastLockTarget = target;
         if (observedAtWallMs <= 0L) {
-            if (liveDirection != allowStaleDirection) {
+            if (liveDirection != allowStaleDirection && !(allowUnboundedStale && allowInferredStaleUnlock)) {
                 return new PhoneLockCheck(null,
                         allowStaleDirection == ControlDirection.UNLOCK
                                 ? "请刷新银河车况后重新核对解锁状态" : "请刷新银河车况后重新核对上锁状态",
@@ -834,6 +852,11 @@ class GalaxyWidgets implements BrandAdapter {
         return new PhoneLockCheck(target, "", false, observedAtWallMs, card.view.revision);
     }
 
+    Target lastKnownLockTarget() {
+        Card card = primary();
+        return card == null ? null : card.lastLockTarget;
+    }
+
     long freshLockObservedAt(Card card, long now) {
         return card.validReading ? lockObservedAt(card.latest.updatedAt(), card.confirmedReadingWall,
                 card.confirmedReadingElapsed, now, SystemClock.elapsedRealtime()) : 0L;
@@ -841,7 +864,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     long cachedLockObservedAt(long now) {
         Card card = primary();
-        if (card == null || !card.validReading) return 0L;
+        if (card == null || showsUnavailable(card) || card.latest.updatedAt() <= 0L) return 0L;
         long report = card.latest.updatedAt();
         long age = SystemClock.elapsedRealtime() - card.confirmedReadingElapsed;
         return card.confirmedReadingElapsed >= 0L && age >= 0L
@@ -860,12 +883,24 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     boolean clickAuthorizedControl(CarAction action, Target authorized) {
+        return clickAuthorizedControl(action, authorized, false);
+    }
+
+    boolean clickAuthorizedControl(CarAction action, Target authorized, boolean allowLoadingFallback) {
         Card card = primary();
-        if (card == null || card.id != authorized.cardId() || card.view.revision != authorized.revision()) return false;
+        if (card == null || card.id != authorized.cardId()) return false;
         Control current = resolve().get(action);
-        if (current == null || !current.ready() || !authorized.equals(current.target())) return false;
-        WidgetTree.Button button = findButton(buttons(card), authorized);
-        return button != null && button.view().performClick();
+        if (current != null && current.ready() && authorized.equals(current.target())
+                && card.view.revision == authorized.revision()) {
+            WidgetTree.Button button = findButton(buttons(card), authorized);
+            return button != null && button.view().performClick();
+        }
+        if (allowLoadingFallback && action == CarAction.LOCK && current != null && "loading".equals(current.slotState())
+                && card.lastLockTarget != null && card.lastLockTarget.slot().equals(authorized.slot())) {
+            View slotView = tree.slotClickTarget(card.view, authorized.slot());
+            return slotView != null && slotView.performClick();
+        }
+        return false;
     }
 
     record LynkSample(JSONObject details, Map<CarAction, Control> controls) {}

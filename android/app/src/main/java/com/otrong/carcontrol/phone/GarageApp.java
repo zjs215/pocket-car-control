@@ -556,12 +556,12 @@ public final class GarageApp extends Application {
 
     void updateWidgetListening() {
         if (widgets == null) return;
-        boolean armed = isArmed();
-        boolean monitoringKey = armed || hasDeferredControlAuthorization();
+        boolean armed = isArmed() || hasDeferredControlAuthorization();
+        boolean keyMonitoringRunning = (carKey != null && (carKey.running() || carKey.wantsMonitoring()))
+                || lynkKey.run() != null || lynkKey.wantsMonitoring();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
-                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed)
-                || monitoringKey && (carKey != null && (carKey.running() || carKey.wantsMonitoring())
-                || lynkKey.run() != null || lynkKey.wantsMonitoring()));
+                screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
+                keyMonitoringRunning, armed));
     }
 
     void galaxyProximityChanged() {

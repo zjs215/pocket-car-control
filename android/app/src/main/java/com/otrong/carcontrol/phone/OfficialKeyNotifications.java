@@ -159,6 +159,15 @@ final class OfficialKeyNotifications {
         return notice == null ? null : notice.button(direction);
     }
 
+    boolean hasDedicatedAction(ControlDirection direction) {
+        return button(direction) != null;
+    }
+
+    boolean isExplicitlyUnlocked() {
+        KeyNotice notice = singleNotice();
+        return notice != null && Boolean.FALSE.equals(notice.lockState());
+    }
+
     long postedAt() {
         KeyNotice notice = singleNotice();
         return notice == null ? 0L : notice.postedAt();
@@ -171,6 +180,11 @@ final class OfficialKeyNotifications {
 
     private KeyNotice singleNotice() {
         return notices.size() == 1 ? notices.values().iterator().next() : null;
+    }
+
+    void putNoticeForTest(String key, KeyNotice notice) {
+        notices.put(key, notice);
+        officialPosts.add(key);
     }
 
     static ControlDirection direction(CharSequence text) {

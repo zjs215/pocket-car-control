@@ -114,14 +114,22 @@ public class LateConnectionApproachTest {
         assertEquals("", engine.unlockEndReason());
     }
 
-    @Test public void strongConnectedReadingsStillNeedConfirmedFar() {
+    @Test public void coldStrongConnectedReadingsStillNeedConfirmedDeparture() {
         var engine = new CarProximityEngine();
-        for (long at = 0; at <= 1_000; at += 500) recordBroadcast(engine, engine, PLAN, -97, at);
-        engine.resetDistanceEvidence();
         connect(engine, PLAN, BOUND, 14_000);
         assertNull(engine.nextProposal(16_000));
         assertTrue(BluetoothKeyDisplay.distanceStatus(engine, 16_000, false, true)
-                .contains("缺少已确认的远场记录"));
+                .contains("未经历离车"));
+    }
+
+    @Test public void progressiveWeakToNearConnectedReadingsCanUnlock() {
+        var engine = new CarProximityEngine();
+        recordConnected(engine, PLAN, BOUND, 10_000, -84);
+        recordConnected(engine, PLAN, BOUND, 10_500, -84);
+        connect(engine, PLAN, BOUND, 11_000);
+        var proposal = engine.nextProposal(13_000);
+        assertNotNull(proposal);
+        assertTrue(proposal.lateConnection());
     }
 
     @Test public void ignoresExpiredApproachesDifferentAddressesAndNewPlans() {

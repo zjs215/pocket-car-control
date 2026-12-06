@@ -95,8 +95,8 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
 
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, false, true, 1_000L, 5_000L));
         assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(false, true, true, 1_000L, 5_000L));
-        assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 4_499L));
-        assertTrue(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 4_500L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 2_999L));
+        assertTrue(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 3_000L));
         assertTrue(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, true, 1_000L, 1_500L));
     }
 }

@@ -121,6 +121,9 @@ final class GalaxyUnlockProfileDialogs {
             }), 6);
         }
         add(key, button(galaxy ? "通知授权" : "打开领克 App", keyUtility), 6);
+        if (galaxy) {
+            add(key, summary("开启官方 App 蓝牙钥匙常驻通知与通知使用权后，靠近优先走本地蓝牙秒解。"), 3);
+        }
         add(content, key, 18);
 
         LinearLayout keyWake = surface();

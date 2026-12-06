@@ -61,8 +61,8 @@ final class GalaxyProximityPolicy {
     }
     private record Sample(long at, int rssi) {}
     enum ProposalSource {
-        STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, RECONNECTED_RETURN, POCKET_UNLOCK, POCKET_RESUME,
-        POCKET_DEPARTURE, QUICK_RELOCK_RETURN
+        STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, RECONNECTED_RETURN, OPTIMISTIC_RETURN,
+        POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE, QUICK_RELOCK_RETURN
     }
     record Proposal(ControlDirection direction, long at, ProposalSource source, long readbackSince) {
         Proposal(ControlDirection direction, long at, ProposalSource source) { this(direction, at, source, at); }
@@ -76,7 +76,8 @@ final class GalaxyProximityPolicy {
         boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
         boolean quickRelock() { return source == ProposalSource.QUICK_RELOCK_RETURN; }
         long maxAge(Tuning tuning, boolean waitingForLock) {
-            return waitingForLock && source == ProposalSource.STANDARD ? LOCK_READBACK_WAIT_MS : tuning.requestAgeMs();
+            return waitingForLock && (source == ProposalSource.STANDARD || source == ProposalSource.OPTIMISTIC_RETURN)
+                    ? LOCK_READBACK_WAIT_MS : tuning.requestAgeMs();
         }
     }
 

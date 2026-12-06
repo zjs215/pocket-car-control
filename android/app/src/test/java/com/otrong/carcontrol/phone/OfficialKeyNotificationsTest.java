@@ -70,4 +70,21 @@ public final class OfficialKeyNotificationsTest {
         assertNull(OfficialKeyNotifications.viewDirection("notif_tv_unlock", "上锁"));
         assertEquals(ControlDirection.UNLOCK, OfficialKeyNotifications.viewDirection("notif_tv_unlock", "解锁"));
     }
+
+    @Test public void ut06DedicatedUnlockActionWorksOvernightRegardlessOfPostAgeAndTracksExplicitUnlocked() {
+        var tracker = new OfficialKeyNotifications();
+        var unlockBtn = new OfficialKeyNotifications.Button(null, null);
+        long tenHoursAgo = 1_000L;
+        tracker.putNoticeForTest("k1", new OfficialKeyNotifications.KeyNotice(
+                unlockBtn, null, true, "AA:BB:CC:DD:EE:FF", tenHoursAgo, null));
+        assertTrue(tracker.ready());
+        assertTrue(tracker.hasDedicatedAction(ControlDirection.UNLOCK));
+        assertFalse(tracker.hasDedicatedAction(ControlDirection.LOCK));
+        assertSame(unlockBtn, tracker.button(ControlDirection.UNLOCK));
+        assertFalse(tracker.isExplicitlyUnlocked());
+
+        tracker.putNoticeForTest("k1", new OfficialKeyNotifications.KeyNotice(
+                unlockBtn, null, true, "AA:BB:CC:DD:EE:FF", tenHoursAgo, Boolean.FALSE));
+        assertTrue(tracker.isExplicitlyUnlocked());
+    }
 }

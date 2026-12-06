@@ -66,16 +66,23 @@ final class LynkWidgets extends GalaxyWidgets {
     }
 
     LockCheck checkAutomaticLock(long now) {
-        return checkAutomaticLock(now, (ControlDirection) null);
+        return checkAutomaticLock(now, null, false);
     }
 
     LockCheck checkAutomaticLock(long now, ControlDirection allowStaleDirection) {
+        return checkAutomaticLock(now, allowStaleDirection, false);
+    }
+
+    LockCheck checkAutomaticLock(long now, ControlDirection allowStaleDirection, boolean allowInferredStaleUnlock) {
         Card card = primary();
         if (card == null) return new LockCheck("请先在首页绑定领克官方小组件", false);
         long observedAt = freshLockObservedAt(card, now);
         long cachedAt = cachedLockObservedAt(now);
+        boolean allowUnboundedStale = allowStaleDirection == ControlDirection.UNLOCK;
         boolean fallbackValidReading = (observedAt <= 0 || observedAt > now)
-                && KeyLockRefreshCoordinator.canFallbackToStaleState(allowStaleDirection, now, cachedAt);
+                && (KeyLockRefreshCoordinator.canFallbackToStaleState(
+                        allowStaleDirection, allowUnboundedStale, now, cachedAt)
+                        || allowUnboundedStale && allowInferredStaleUnlock);
         if ((observedAt <= 0 || observedAt > now) && !fallbackValidReading) {
             return new LockCheck("等待领克小组件返回新车况", true);
         }
@@ -93,12 +100,12 @@ final class LynkWidgets extends GalaxyWidgets {
                 if (!target.slot().equals(button.slot()) || !target.fingerprint().equals(button.fingerprint())) continue;
                 var reading = automaticLockReading(target.direction(), button.label(), button.lynkLockAppearance());
                 if (observedAt <= 0 || observedAt > now) {
-                    if (reading.direction() != allowStaleDirection) {
+                    if (reading.direction() != allowStaleDirection && !(allowUnboundedStale && allowInferredStaleUnlock)) {
                         return new LockCheck("等待领克小组件返回新车况", true);
                     }
                     observedAt = cachedAt;
                 }
-                if (fallbackValidReading && !Boolean.TRUE.equals(reading.locked())) {
+                if (fallbackValidReading && !Boolean.TRUE.equals(reading.locked()) && !allowInferredStaleUnlock) {
                     return new LockCheck("等待领克小组件确认车辆已锁", true);
                 }
                 return new LockCheck(action, target, reading.direction(), reading.locked(), observedAt, false,
