@@ -680,7 +680,7 @@ public final class InstallerActivity extends Activity {
                     try (InputStream input = getContentResolver().openInputStream(uri)) {
                         if (input == null) throw new InstallFailure("无法读取所选文件，请重新选择。");
                         operation.attach(input);
-                        return installPackages.readLocal(target, name, input);
+                        return installPackages.readLocal(name, input);
                     }
                 }, local -> {
                     if (target.isRpk()) bandPackage = local;
@@ -784,10 +784,6 @@ public final class InstallerActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void chooseRpkDestination() {
         if (packages == null || current != null || selectedWearable == null || !selectedWearable.target.isRpk()) return;
-        if (bandPackage != null && bandPackage.target() != selectedWearable.target) {
-            setStatus(getString(R.string.local_rpk_mismatch, getString(packageLabel(selectedWearable.target))));
-            return;
-        }
         pendingExport = selectedWearable.target;
         pendingLocalExport = bandPackage != null;
         Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -1226,17 +1222,23 @@ public final class InstallerActivity extends Activity {
                 session.trace.event("install.package", "version_code", selected.versionCode(), "bytes", selected.bytes().length,
                         "source", selected.source());
                 String installedKey = "bandVersion:" + session.address;
+                String installedNameKey = "bandVersionName:" + session.address;
                 int lastConfirmed = deviceSettings().getInt(installedKey, 0);
-                if (selected.versionCode() < lastConfirmed) {
+                if (!selected.isLocal() && selected.versionCode() < lastConfirmed) {
                     throw new InstallFailure("该设备上次确认安装的构建号为 #" + lastConfirmed + "。本次安装包 v"
                             + selected.version() + " 的构建号为 #" + selected.versionCode() + "，低于上次记录。");
                 }
-                BandProtocol.Result result = session.protocol.install(selected.bytes(), operation::report);
+                String packageName = installPackages.rpkPackageName(selected);
+                BandProtocol.Result result = session.protocol.install(selected.bytes(), packageName, operation::report);
                 session.trace.event("install.finished", "result", result);
                 SharedPreferences.Editor settings = deviceSettings().edit().putString("target", InstallTarget.BAND.name());
                 if (result == BandProtocol.Result.CONFIRMED) {
-                    settings.putInt(installedKey, selected.versionCode())
-                            .putString("bandVersionName:" + session.address, selected.version());
+                    if (selected.isLocal() && InstallTarget.BAND.packageName.equals(packageName)) {
+                        settings.remove(installedKey).remove(installedNameKey);
+                    } else if (!selected.isLocal()) {
+                        settings.putInt(installedKey, selected.versionCode())
+                                .putString(installedNameKey, selected.version());
+                    }
                 }
                 settings.apply();
                 return result;
@@ -1245,9 +1247,11 @@ public final class InstallerActivity extends Activity {
                 throw failure;
             }
         }, result -> {
-            String label = getString(packageLabel(target)) + " · " + selected.label() + "\n";
+            String label = (selected.isLocal() ? selected.label()
+                    : getString(packageLabel(target)) + " · " + selected.label()) + "\n";
             if (result == BandProtocol.Result.CONFIRMED) {
-                showWearableInstallComplete(label + getString(R.string.band_confirmed));
+                showWearableInstallComplete(label + getString(
+                        selected.isLocal() ? R.string.band_local_confirmed : R.string.band_confirmed));
             } else {
                 setStatus(label + getString(R.string.band_sent));
             }
@@ -1297,10 +1301,6 @@ public final class InstallerActivity extends Activity {
         if (detected != null && detected != selectedWearable) {
             deviceSettings().edit().putString("bandProfile:" + mac, detected.name()).apply();
             changeWearable(detected, mac);
-        }
-        if (installAfter && bandPackage != null && bandPackage.target() != selectedWearable.target) {
-            setStatus(getString(R.string.local_rpk_mismatch, getString(packageLabel(selectedWearable.target))));
-            return;
         }
         if (readLatest && manual.isEmpty() && logFolder != null && !usingPickedZip) {
             readLog(logFolder, true, () -> prepareBand(false, installAfter));
@@ -2022,9 +2022,7 @@ public final class InstallerActivity extends Activity {
         AppUpdate update = AppUpdate.compare(bundled, updates.forTarget(target), target, installed);
         if (local != null) {
             String detail = getString(R.string.local_package_selected, installedLabel, local.selected().label(), local.name());
-            boolean matches = local.target() == target;
-            if (!matches) detail += "\n" + getString(R.string.local_rpk_mismatch, getString(packageLabel(target)));
-            label.setTextColor(matches ? COLOR_ACCENT : COLOR_SECONDARY);
+            label.setTextColor(COLOR_ACCENT);
             label.setText(detail);
             return update;
         }

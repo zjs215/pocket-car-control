@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 final class InstallPackages {
@@ -30,10 +29,11 @@ final class InstallPackages {
     private static final int MAX_LOCAL_BYTES = 24 * 1024 * 1024;
 
     record Selected(byte[] bytes, String version, int versionCode, String source) {
-        String label() { return source + " · v" + version; }
+        boolean isLocal() { return versionCode == 0; }
+        String label() { return isLocal() ? source : source + " · v" + version; }
     }
 
-    record LocalPackage(InstallTarget target, String name, Selected selected) {}
+    record LocalPackage(String name, Selected selected) {}
 
     private record Version(String name, int code) {}
 
@@ -47,27 +47,45 @@ final class InstallPackages {
         this.bundled = bundled;
     }
 
-    LocalPackage readLocal(InstallTarget target, String name, InputStream input) throws IOException {
+    LocalPackage readLocal(String name, InputStream input) throws IOException {
         try {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             byte[] bytes = GitHubRelease.readBounded(input, MAX_LOCAL_BYTES, deadline);
-            Version version = target.isRpk() ? validateRpk(target, bytes) : validateApk(target, bytes, null);
-            return new LocalPackage(target, name, new Selected(bytes, version.name, version.code, "本地文件"));
-        } catch (LegacyPackage legacy) {
-            throw new InstallFailure("所选文件仍使用旧包名，请选择新版腕上车控安装包。", legacy);
-        } catch (ZipException invalid) {
-            throw new InstallFailure("所选文件不是有效的 RPK。", invalid);
+            return new LocalPackage(name, new Selected(bytes, "", 0, "本地文件"));
         } catch (IOException invalid) {
             throw new InstallFailure("无法使用所选文件。" + invalid.getMessage(), invalid);
+        }
+    }
+
+    String rpkPackageName(Selected selected) {
+        if (selected.isLocal()) {
+            try {
+                File file = writeTemporary(selected.bytes(), ".rpk");
+                try {
+                    String name = readRpkPackageName(file);
+                    if (!name.isEmpty()) return name;
+                } finally {
+                    deleteTemporary(file);
+                }
+            } catch (IOException ignored) {
+                // The wearable decides whether it can install the file.
+            }
+        }
+        return InstallTarget.BAND.packageName;
+    }
+
+    static String readRpkPackageName(File file) throws IOException {
+        try (ZipFile zip = new ZipFile(file)) {
+            ZipEntry manifest = zip.getEntry("manifest.json");
+            if (manifest == null) return "";
+            String name = readRpkManifest(zip, manifest).optString("package", "");
+            return name.length() <= 256 ? name : "";
         }
     }
 
     Selected resolve(InstallTarget target, GitHubRelease.Release release, LocalPackage local,
                      BandProtocol.Progress progress) throws IOException, InterruptedException {
         if (local == null) return resolve(target, release, progress);
-        if (local.target() != target) {
-            throw new InstallFailure("本地 RPK 类型与所选设备不匹配，请重新选择 RPK 或恢复自动选包。");
-        }
         return local.selected();
     }
 
@@ -114,10 +132,8 @@ final class InstallPackages {
             if (hasThemes != (target == InstallTarget.BAND)) {
                 throw new IOException("所选 RPK 与当前设备所需的普通版或 Lite 版不匹配");
             }
-            try (InputStream input = zip.getInputStream(manifest)) {
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                byte[] data = GitHubRelease.readBounded(input, 64 * 1024, deadline);
-                JSONObject info = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            try {
+                JSONObject info = readRpkManifest(zip, manifest);
                 JSONArray devices = info.getJSONArray("deviceTypeList");
                 boolean wearable = false;
                 for (int i = 0; i < devices.length(); i++) wearable |= "watch".equals(devices.optString(i));
@@ -129,6 +145,16 @@ final class InstallPackages {
             }
         } finally {
             deleteTemporary(file);
+        }
+    }
+
+    private static JSONObject readRpkManifest(ZipFile zip, ZipEntry entry) throws IOException {
+        try (InputStream input = zip.getInputStream(entry)) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            byte[] data = GitHubRelease.readBounded(input, 64 * 1024, deadline);
+            return new JSONObject(new String(data, StandardCharsets.UTF_8));
+        } catch (JSONException invalid) {
+            throw new IOException("RPK 清单无效", invalid);
         }
     }
 
@@ -147,7 +173,7 @@ final class InstallPackages {
             throw new IOException("APK 目标设备或应用入口不符");
         }
         Set<Signature> apkSigners = signers(apk);
-        if (reference != null && !apkSigners.equals(signers(readApk(reference)))) {
+        if (!apkSigners.equals(signers(readApk(reference)))) {
             throw new IOException("APK 签名与内置包不符");
         }
         return version(apk.versionName, apk.getLongVersionCode());

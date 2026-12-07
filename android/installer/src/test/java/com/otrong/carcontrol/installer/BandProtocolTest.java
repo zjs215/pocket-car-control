@@ -65,6 +65,14 @@ public class BandProtocolTest {
     }
 
     @Test(timeout = 10000)
+    public void sendsAndReadsBackTheSelectedRpkPackageName() throws Exception {
+        BandProtocol.InstallRejected result = assertThrows(BandProtocol.InstallRejected.class,
+                () -> exchange(2, false, false, IdleProbe.NONE, "com.example.custom"));
+        assertTrue(result.getMessage().contains("代码 2"));
+        assertTrue(result.getMessage().contains("版本号为 49"));
+    }
+
+    @Test(timeout = 10000)
     public void reportsOnlyTransmissionWhenBandClosesWithoutReceipt() throws Exception {
         assertEquals(BandProtocol.Result.SENT, exchange(false, false));
     }
@@ -133,6 +141,11 @@ public class BandProtocolTest {
 
     private static BandProtocol.Result exchange(int receiptCode, boolean rejectOnePart, boolean emptyConfirmation,
                                                 IdleProbe idleProbe) throws Exception {
+        return exchange(receiptCode, rejectOnePart, emptyConfirmation, idleProbe, VELA_PACKAGE);
+    }
+
+    private static BandProtocol.Result exchange(int receiptCode, boolean rejectOnePart, boolean emptyConfirmation,
+                                                IdleProbe idleProbe, String packageName) throws Exception {
         byte[] rpkFixture = new byte[2500];
         new Random(5).nextBytes(rpkFixture);
         ExecutorService band = Executors.newSingleThreadExecutor();
@@ -147,7 +160,7 @@ public class BandProtocolTest {
             Future<?> hardware = band.submit(() -> {
                 try (PipedOutputStream output = bandOut) {
                     emulateBand(new DataInputStream(bandIn), output, rpkFixture, receiptCode, rejectOnePart, emptyConfirmation,
-                            authenticated, idleAcknowledged, idleProbe);
+                            authenticated, idleAcknowledged, idleProbe, packageName);
                 }
                 return null;
             });
@@ -158,7 +171,7 @@ public class BandProtocolTest {
                 assertEquals(idleProbe == IdleProbe.REPLY, protocol.keepSessionAlive());
             }
             try {
-                BandProtocol.Result result = protocol.install(rpkFixture, (stage, percent) -> {});
+                BandProtocol.Result result = protocol.install(rpkFixture, packageName, (stage, percent) -> {});
                 hardware.get(2, TimeUnit.SECONDS);
                 return result;
             } catch (BandProtocol.InstallRejected rejection) {
@@ -173,7 +186,8 @@ public class BandProtocolTest {
 
     private static void emulateBand(DataInputStream input, PipedOutputStream output, byte[] rpk, int receiptCode,
                                     boolean rejectOnePart, boolean emptyConfirmation,
-                                    CountDownLatch authenticated, CountDownLatch idleAcknowledged, IdleProbe idleProbe)
+                                    CountDownLatch authenticated, CountDownLatch idleAcknowledged, IdleProbe idleProbe,
+                                    String packageName)
             throws Exception {
         byte[] greeting = new byte[11];
         input.readFully(greeting);
@@ -223,7 +237,7 @@ public class BandProtocolTest {
                 assertEquals(78, probeAck.sequence());
             }
         }
-        assertArrayEquals(BandMessages.prepareApp(VELA_PACKAGE, rpk.length),
+        assertArrayEquals(BandMessages.prepareApp(packageName, rpk.length),
                 decrypted(nextData(input), toBand));
         reply(output, 4, hex(rejectOnePart ? "08141001b201061a0408001060" : "08141001b201041a020800"), toPhone);
         byte[] contentId = MessageDigest.getInstance("MD5").digest(rpk);
@@ -275,7 +289,7 @@ public class BandProtocolTest {
         if (receiptCode > 0) {
             assertArrayEquals(BandMessages.requestInstalledApps(), decrypted(nextData(input), toBand));
             byte[] target = BandMessages.join(BandMessages.bytes(1,
-                    VELA_PACKAGE.getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 49));
+                    packageName.getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 49));
             byte[] legacy = BandMessages.join(BandMessages.bytes(1,
                     "com.garage.bandcontrol".getBytes(StandardCharsets.UTF_8)), BandMessages.number(3, 99));
             byte[] appList = BandMessages.join(BandMessages.bytes(1, legacy), BandMessages.bytes(1, target));
