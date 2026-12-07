@@ -64,6 +64,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
         if (!Arrays.asList(response.replace("\r", "").split("\n")).contains("Success")) {
             throw new InstallFailure(describeInstallFailure(response));
         }
+        if (versionCode == 0) return new Result(model, false);
         try {
             return new Result(model, installedCode(command(LIST_APP)) == versionCode);
         } catch (IOException readbackUnavailable) {
@@ -134,11 +135,11 @@ final class WatchAdb extends AbsAdbConnectionManager {
     }
 
     static String describeInstallFailure(String response) {
-        if (response.contains("UPDATE_INCOMPATIBLE")) return "安装失败，手表上已有不同签名的腕上车控";
-        if (response.contains("VERSION_DOWNGRADE")) return "安装失败，手表上的腕上车控版本更高";
+        if (response.contains("UPDATE_INCOMPATIBLE")) return "安装失败，手表上已有不同签名的同名应用";
+        if (response.contains("VERSION_DOWNGRADE")) return "安装失败，手表上已装应用的版本更高";
         if (response.contains("INSUFFICIENT_STORAGE")) return "安装失败，手表存储空间不足";
         if (response.contains("USER_RESTRICTED")) return "安装失败，请查看手表上的系统安装限制";
-        return "手表未确认安装成功，请在手表上检查腕上车控的安装状态";
+        return "手表未确认安装成功，请在手表上检查应用的安装状态";
     }
 
     static String localIp(String text) throws IOException {

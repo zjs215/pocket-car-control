@@ -31,9 +31,8 @@
     <string name="install_or_update">安装或更新</string>
     <string name="choose_local_rpk">选择本地 RPK</string>
     <string name="choose_local_watch_apk">选择本地手表 APK</string>
-    <string name="reading_local_package">正在读取并检查所选安装包…</string>
+    <string name="reading_local_package">正在读取所选文件…</string>
     <string name="local_package_selected">%1$s\n%2$s\n%3$s</string>
-    <string name="local_rpk_mismatch">当前设备需要 %1$s，请重新选择 RPK 或恢复自动选包。</string>
     <string name="reset_local_package">恢复自动选包</string>
     <string name="band_10_pro">小米手环 10 Pro</string>
     <string name="band_8_pro">小米手环 8 Pro</string>
@@ -127,8 +126,9 @@
     <string name="open_companion">打开口袋车控</string>
     <string name="asset_error">内置安装包清单不可用，请重新安装助手。</string>
     <string name="band_confirmed">手环已确认安装。打开小米运动健康恢复连接，再在手环上打开腕上车控并刷新车况。</string>
+    <string name="band_local_confirmed">手环已确认安装。请在设备应用列表查看所安装的应用。</string>
     <string name="band_sent">RPK 已传完，设备尚未返回安装结果。请先查看穿戴设备的应用列表，再打开小米运动健康恢复连接。</string>
     <string name="watch_paired">已与手表配对。回到手表的无线调试首页，填写该页显示的连接端口。</string>
     <string name="watch_confirmed">%1$s 已安装腕上车控。请在手表应用列表中打开并验证与口袋车控的连接。</string>
-    <string name="watch_accepted">手表报告安装成功。请在手表应用列表检查腕上车控。</string>
+    <string name="watch_accepted">手表报告安装成功。请在手表应用列表查看所安装的应用。</string>
 </resources>

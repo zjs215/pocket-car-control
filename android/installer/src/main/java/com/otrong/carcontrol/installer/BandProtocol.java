@@ -79,7 +79,7 @@ final class BandProtocol implements AutoCloseable {
         this.trace = trace;
     }
 
-    Result install(byte[] rpk, Progress progress) throws Exception {
+    Result install(byte[] rpk, String packageName, Progress progress) throws Exception {
         transferCompleted = false;
         trace.event("install.begin", "bytes", rpk.length, "authenticated", authenticated,
                 "wire_open", wire.isOpen(), "ms_since_auth", timeSinceAuth());
@@ -91,14 +91,13 @@ final class BandProtocol implements AutoCloseable {
         Stage stage = Stage.APP_PREPARE;
         try {
             progress.report("正在请求设备安装 RPK", -1);
-            sendEncrypted(BandMessages.prepareApp(InstallTarget.BAND.packageName, rpk.length));
+            sendEncrypted(BandMessages.prepareApp(packageName, rpk.length));
             BandMessages.Response app = awaitResponse(BandMessages.APP, BandMessages.PREPARE_APP, 30,
                     "等待手环准备安装超时");
             trace.event("install.app_prepare", "status", app.status(), "slice_hint", app.sliceLength());
             requireAccepted(app, "手环拒绝安装");
 
-            // MD5 is the transfer identifier expected by the watch. The RPK
-            // itself is verified with SHA-256 against the bundled build manifest.
+            // MD5 is the transfer identifier expected by the wearable.
             byte[] contentId = MessageDigest.getInstance("MD5").digest(rpk);
             stage = Stage.MASS_PREPARE;
             sendEncrypted(BandMessages.prepareTransfer(contentId, rpk.length));
@@ -124,7 +123,7 @@ final class BandProtocol implements AutoCloseable {
                 return Result.SENT;
             }
             trace.event("install.receipt", "status", result.status());
-            if (result.status() != 0) throw rejectedInstall(result.status());
+            if (result.status() != 0) throw rejectedInstall(result.status(), packageName);
             return Result.CONFIRMED;
         } catch (SessionRestarted restarted) {
             trace.failure("install.failed", restarted, "stage", stage);
@@ -144,7 +143,7 @@ final class BandProtocol implements AutoCloseable {
         return transferCompleted;
     }
 
-    private InstallRejected rejectedInstall(int code) throws InterruptedException {
+    private InstallRejected rejectedInstall(int code, String packageName) throws InterruptedException {
         String result = code == 2 ? "RPK 已传完，手环报告校验失败（代码 2）。"
                 : "RPK 已传完，手环报告安装失败（代码 " + code + "）。";
         try {
@@ -152,11 +151,11 @@ final class BandProtocol implements AutoCloseable {
             sendEncrypted(BandMessages.requestInstalledApps());
             BandMessages.InstalledApp installed = await(2, "设备未返回应用列表", frame -> {
                 byte[] body = protobufBody(frame, true);
-                return body == null ? null : BandMessages.installedApp(body, InstallTarget.BAND.packageName);
+                return body == null ? null : BandMessages.installedApp(body, packageName);
             });
             trace.event("install.readback", "present", installed.present(), "version_code", installed.versionCode());
             if (installed.present() && installed.versionCode() >= 0) {
-                result += "\n手环应用列表中的腕上车控版本号为 " + installed.versionCode() + "。";
+                result += "\n手环应用列表中的对应应用版本号为 " + installed.versionCode() + "。";
             } else if (installed.present()) {
                 result += "\n手环应用列表里有腕上车控。";
             } else {
