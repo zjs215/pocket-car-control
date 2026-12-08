@@ -89,7 +89,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final long CONTROL_STATUS_INTERVAL_MS = 1_500;
     private static final long PHONE_CONFIRM_INTERVAL_MS = 2_500;
     private static final long TOAST_DURATION_MS = 2_800;
-    private static final long HELLO_TIMEOUT_MS = 2_000;
+    private static final long HELLO_TIMEOUT_MS = BuildConfig.WATCH_HELLO_TIMEOUT_MS;
     private static final long CONFIRM_TIMEOUT_MS = 13_000;
     private static final long FAILURE_PULSE_GAP_MS = 200;
     private static final int BT_PERMISSION_REQUEST = 41;
@@ -1635,11 +1635,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void renderMeta() {
         vehicleNameView.setText(vehicleName);
+        String readingTime = updatedLabel;
+        if (!linked && !updatedLabel.equals("等待车况") && !updatedLabel.startsWith("上次 ")) {
+            readingTime = "上次 " + updatedLabel;
+        }
         String refreshText = phoneConfirmation ? "请在手机确认"
                 : controlPending ? "同步中…"
                 : pending != null && !"status".equals(pending.type()) && !"car_image".equals(pending.type())
                 && !"control_icon".equals(pending.type()) ? "请稍候…"
-                : updatedLabel;
+                : readingTime;
         connectionLabel.setText(modeLabel);
         vehicleMotionView.setText(motionLabel);
         vehicleMotionGroup.setVisibility(motionLabel.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1647,7 +1651,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         String pullText = homePager.pullRefreshText();
         controlsRefreshView.setText(pullText.isEmpty() ? refreshText : pullText);
         if (singleRefreshView != null) {
-            singleRefreshView.setText(refreshText);
+            singleRefreshView.setText(linked ? refreshText : modeLabel + " · " + refreshText);
         }
         if (singleRangeView != null) {
             singleRangeView.setText(singleRangeSummary);

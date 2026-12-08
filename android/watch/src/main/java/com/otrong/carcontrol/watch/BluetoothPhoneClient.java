@@ -79,8 +79,9 @@ final class BluetoothPhoneClient {
             list.add(new PairedDevice(device.getAddress(), name == null || name.isEmpty() ? device.getAddress() : name, phone));
         }
         list.sort((a, b) -> {
-            if (a.address().equals(preferredAddress)) return -1;
-            if (b.address().equals(preferredAddress)) return 1;
+            boolean aPreferred = a.address().equals(preferredAddress);
+            boolean bPreferred = b.address().equals(preferredAddress);
+            if (aPreferred != bPreferred) return aPreferred ? -1 : 1;
             if (a.phoneLikely() != b.phoneLikely()) return a.phoneLikely() ? -1 : 1;
             return a.name().compareToIgnoreCase(b.name());
         });
