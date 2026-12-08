@@ -20,6 +20,7 @@ android {
         targetSdk 35
         versionCode 123
         versionName '0.5.36'
+        buildConfigField 'long', 'WATCH_HELLO_TIMEOUT_MS', '2000L'
         testInstrumentationRunner 'com.otrong.carcontrol.watch.WatchThemeInstrumentation'
     }
 
@@ -36,6 +37,10 @@ android {
         debug {
             signingConfig signingConfigs.localPair
         }
+        oppoPreview {
+            initWith debug
+            buildConfigField 'long', 'WATCH_HELLO_TIMEOUT_MS', '8000L'
+        }
     }
     buildFeatures {
         buildConfig = true
@@ -47,11 +52,21 @@ android {
         def localRes = new File(workspace, '.local/android-res')
         if (localRes.isDirectory()) {
             debug.res.srcDir localRes
+            oppoPreview.res.srcDir localRes
         }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('oppoPreview')) { variant ->
+        variant.outputs.each {
+            it.versionCode.set(124)
+            it.versionName.set('0.5.37')
+        }
     }
 }
 
