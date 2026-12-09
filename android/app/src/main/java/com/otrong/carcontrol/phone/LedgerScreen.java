@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 final class LedgerScreen {
+    static final int FAB_SIZE_DP = 54;
     private static final int IMPORT_REQUEST = 4022;
     private static final int EXPORT_REQUEST = 4023;
     private static final DateTimeFormatter MONTH_TEXT = DateTimeFormatter.ofPattern("uuuu 年 M 月", Locale.ROOT);
@@ -46,9 +47,10 @@ final class LedgerScreen {
 
     private final LedgerUi ui;
     private final LedgerStore store;
-    private final LinearLayout homePanel, homeEntries, homeEmptyActions, page;
+    private final LinearLayout homePanel, homeEntries, page;
     private final TextView homeTotal, homeCount, homeEmpty, monthTotal, monthCount, monthStatus;
-    private final Button monthSelector, categorySelector, importButton, exportButton, floatingButton;
+    private final Button monthSelector, categorySelector, importButton, exportButton;
+    private final View floatingButton;
     private final EntriesAdapter adapter;
     private final LinearLayout distribution;
     private final TextView distributionLabel;
@@ -64,32 +66,31 @@ final class LedgerScreen {
     LedgerScreen(Activity activity, ThemeStyles styles, ThemeDialogs dialogs, Runnable open, Runnable close) {
         ui = new LedgerUi(activity, styles, dialogs);
         store = new LedgerStore(activity);
-        floatingButton = ui.button("＋ 记一笔", LedgerUi.Action.PRIMARY, () -> openEditor(null));
-        floatingButton.setContentDescription("记一笔");
+        floatingButton = ui.addButton("记一笔", FAB_SIZE_DP, () -> openEditor(null));
         floatingButton.setElevation(ui.dp(5));
         floatingButton.setVisibility(View.GONE);
-        floatingButton.setPadding(ui.dp(15), ui.dp(6), ui.dp(15), ui.dp(6));
 
-        homePanel = ui.panel(true);
+        homePanel = ui.panel(false);
         LinearLayout header = ui.row();
-        ui.weight(header, ui.heading("用车账本", 18), 0);
-        header.addView(ui.button("查看账本 ›", LedgerUi.Action.NORMAL, open));
+        header.addView(ui.walletIcon(), new LinearLayout.LayoutParams(ui.dp(21), ui.dp(21)));
+        ui.weight(header, ui.heading("用车账本", 18), 7);
+        header.addView(ui.button("查看账本 ›", LedgerUi.Action.QUIET, open));
         ui.add(homePanel, header, 0);
-        homeTotal = ui.text("—", 31, LedgerUi.Tone.ACCENT, true);
-        homeCount = ui.text("", 13, LedgerUi.Tone.MUTED, false);
-        addTotal(homePanel, "本月实付", homeTotal, homeCount);
+        homeTotal = ui.text("—", 29, LedgerUi.Tone.ACCENT, true);
+        homeCount = ui.text("", 12, LedgerUi.Tone.MUTED, false);
+        LinearLayout overview = ui.row();
+        LinearLayout overviewLabel = ui.column();
+        ui.add(overviewLabel, ui.text("本月实付", 12, LedgerUi.Tone.MUTED, false), 0);
+        ui.add(overviewLabel, homeCount, 2);
+        ui.weight(overview, overviewLabel, 0);
+        overview.addView(homeTotal);
+        LinearLayout summaryTile = ui.panel(true);
+        ui.add(summaryTile, overview, 0);
+        ui.add(homePanel, summaryTile, 0);
         homeEntries = ui.column();
-        ui.add(homePanel, homeEntries, 3);
+        ui.add(homePanel, homeEntries, 7);
         homeEmpty = ui.text("正在加载账目…", 13, LedgerUi.Tone.MUTED, false);
-        ui.add(homePanel, homeEmpty, 8);
-        homeEmptyActions = ui.row();
-        ui.weight(homeEmptyActions, ui.button("记一笔", LedgerUi.Action.NORMAL, () -> openEditor(null)), 0);
-        ui.weight(homeEmptyActions, ui.button("导入 CSV", LedgerUi.Action.NORMAL, () -> {
-            open.run();
-            pickCsv(false);
-        }), 6);
-        ui.add(homePanel, homeEmptyActions, 5);
-        homeEmptyActions.setVisibility(View.GONE);
+        ui.add(homePanel, homeEmpty, 4);
         homePanel.setVisibility(View.GONE);
 
         page = ui.column();
@@ -101,9 +102,8 @@ final class LedgerScreen {
         FrameLayout toolbar = new FrameLayout(activity);
         toolbar.addView(ui.button("返回", LedgerUi.Action.NORMAL, close), new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
         toolbar.addView(ui.heading("用车账本", 21), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        Button addEntry = ui.button("＋", LedgerUi.Action.PRIMARY, () -> openEditor(null));
-        addEntry.setContentDescription("记一笔");
-        toolbar.addView(addEntry, new FrameLayout.LayoutParams(ui.dp(48), -2, Gravity.END | Gravity.CENTER_VERTICAL));
+        View addEntry = ui.addButton("记一笔", 48, () -> openEditor(null));
+        toolbar.addView(addEntry, new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
         ui.add(page, toolbar, 2);
 
         ListView list = new ListView(activity);
@@ -111,7 +111,7 @@ final class LedgerScreen {
         list.setClipToPadding(false);
         LinearLayout listHeader = ui.column();
         LinearLayout summary = ui.panel(true);
-        monthSelector = ui.button("", LedgerUi.Action.NORMAL, this::chooseMonth);
+        monthSelector = ui.button("", LedgerUi.Action.QUIET, this::chooseMonth);
         monthSelector.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         ui.add(summary, monthSelector, 0);
         monthTotal = ui.text("—", 32, LedgerUi.Tone.ACCENT, true);
@@ -231,15 +231,13 @@ final class LedgerScreen {
             homeCount.setText(ui.activity.getString(R.string.ledger_display_count, summary.count()));
             homeEntries.removeAllViews();
             for (LedgerEntry entry : summary.recent()) {
-                ui.divider(homeEntries);
+                if (homeEntries.getChildCount() > 0) ui.divider(homeEntries);
                 TransactionRow row = new TransactionRow(false);
                 row.bind(entry);
                 ui.add(homeEntries, row.root, 0);
             }
-            homeEmpty.setText("还没有账目");
-            int emptyVisibility = summary.recent().isEmpty() ? View.VISIBLE : View.GONE;
-            homeEmpty.setVisibility(emptyVisibility);
-            homeEmptyActions.setVisibility(emptyVisibility);
+            homeEmpty.setText("还没有账目，点右下角「＋」记一笔");
+            homeEmpty.setVisibility(summary.recent().isEmpty() ? View.VISIBLE : View.GONE);
         }, message -> {
             if (request == homeRequest) {
                 homeEmpty.setText(message);
@@ -516,6 +514,7 @@ final class LedgerScreen {
     private final class TransactionRow {
         final LinearLayout root;
         final TextView title, date, amount;
+        final LedgerUi.CategoryBadge badge;
         final boolean detailed;
 
         TransactionRow(boolean detailed) {
@@ -523,6 +522,9 @@ final class LedgerScreen {
             root = ui.row();
             root.setMinimumHeight(ui.dp(detailed ? 57 : 44));
             if (detailed) root.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
+            badge = ui.new CategoryBadge(detailed ? 7 : 6);
+            int badgeSize = ui.dp(detailed ? 34 : 29);
+            root.addView(badge, new LinearLayout.LayoutParams(badgeSize, badgeSize));
             LinearLayout copy = detailed ? ui.column() : ui.row();
             title = ui.text("", 14, LedgerUi.Tone.INK, true);
             date = ui.text("", 12, LedgerUi.Tone.MUTED, false);
@@ -534,13 +536,14 @@ final class LedgerScreen {
                 date.setPadding(ui.dp(8), 0, 0, 0);
                 copy.addView(date);
             }
-            ui.weight(root, copy, 0);
+            ui.weight(root, copy, 9);
             amount = ui.text("", 15, LedgerUi.Tone.INK, true);
             root.addView(amount);
             root.setTag(this);
         }
 
         void bind(LedgerEntry entry) {
+            badge.setCategory(entry.category());
             title.setText(entry.category().label);
             String label = entry.when().format(SHORT_DATE);
             if (detailed) {

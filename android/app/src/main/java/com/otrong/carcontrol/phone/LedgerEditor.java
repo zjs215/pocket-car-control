@@ -165,7 +165,7 @@ final class LedgerEditor {
             for (int index = start; index < start + 5; index++) {
                 LedgerEntry.Category value = options[index];
                 String label = value == LedgerEntry.Category.TOLL ? "高速" : value.label;
-                Button button = ui.button(label, LedgerUi.Action.SELECTABLE, () -> {
+                Button button = ui.categoryButton(label, value, () -> {
                     categoryChanged |= category != value;
                     if (category.hasQuantity() && category != value) quantity.setText("");
                     category = value;

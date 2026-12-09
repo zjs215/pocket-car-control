@@ -4,12 +4,15 @@ import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -21,7 +24,7 @@ final class LedgerUi {
             0xff28383e, 0xff223b34, 0xffeff6f7, 0xffa4b7bd, 0xff9ae8ce, 0xff405952);
 
     enum Tone { INK, MUTED, ACCENT }
-    enum Action { NORMAL, PRIMARY, SELECTABLE }
+    enum Action { NORMAL, PRIMARY, SELECTABLE, QUIET }
 
     final Activity activity;
     final ThemeStyles theme;
@@ -87,20 +90,130 @@ final class LedgerUi {
         button.setStateListAnimator(null);
         theme.bind(button, (target, palette) -> {
             ThemeStyles.Palette colors = colors(palette);
-            int text = type == Action.PRIMARY ? palette == ThemeStyles.DAY ? Color.WHITE : colors.background() : colors.ink();
+            int text = switch (type) {
+                case PRIMARY -> palette == ThemeStyles.DAY ? Color.WHITE : colors.background();
+                case QUIET -> colors.accent();
+                default -> colors.ink();
+            };
             ((TextView) target).setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {},},
                     new int[]{colors.muted(), text}));
-            GradientDrawable normal = shape(type == Action.PRIMARY ? colors.accent() : colors.control(), 12, 0);
+            int fill = switch (type) {
+                case PRIMARY -> colors.accent();
+                case QUIET -> Color.TRANSPARENT;
+                default -> colors.control();
+            };
+            GradientDrawable normal = shape(fill, 12, 0);
             StateListDrawable backgrounds = new StateListDrawable();
             backgrounds.addState(new int[]{-android.R.attr.state_enabled}, shape(colors.control(), 12, 0));
             if (type == Action.SELECTABLE) {
                 backgrounds.addState(new int[]{android.R.attr.state_activated}, shape(colors.primary(), 12, colors.accent()));
             }
             backgrounds.addState(new int[0], normal);
-            target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30789e8f), backgrounds, null));
+            target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30789e8f), backgrounds,
+                    type == Action.QUIET ? shape(Color.WHITE, 12, 0) : null));
         });
         button.setOnClickListener(view -> click.run());
         return button;
+    }
+
+    ImageButton addButton(String description, int size, Runnable click) {
+        ImageButton button = new ImageButton(activity);
+        button.setContentDescription(description);
+        button.setTooltipText(description);
+        button.setImageResource(R.drawable.ic_ledger_add);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        button.setStateListAnimator(null);
+        theme.bind(button, (view, palette) -> {
+            ThemeStyles.Palette colors = colors(palette);
+            ((ImageButton) view).setImageTintList(ColorStateList.valueOf(palette == ThemeStyles.DAY ? Color.WHITE : colors.background()));
+            view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x320a5045), shape(colors.accent(), size / 2, 0), null));
+        });
+        button.setOnClickListener(view -> click.run());
+        return button;
+    }
+
+    ImageView walletIcon() {
+        ImageView view = new ImageView(activity);
+        view.setImageResource(R.drawable.ic_ledger_wallet);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        theme.bind(view, (target, palette) -> ((ImageView) target).setImageTintList(ColorStateList.valueOf(colors(palette).accent())));
+        return view;
+    }
+
+    Button categoryButton(String label, LedgerEntry.Category category, Runnable click) {
+        Button button = button(label, Action.SELECTABLE, click);
+        button.setMinimumHeight(dp(56));
+        button.setTextSize(12);
+        button.setCompoundDrawablePadding(dp(3));
+        theme.bind(button, (view, palette) -> {
+            Drawable icon = activity.getDrawable(categoryIcon(category)).mutate();
+            icon.setBounds(0, 0, dp(19), dp(19));
+            icon.setTint(categoryTint(category, palette));
+            ((Button) view).setCompoundDrawablesRelative(null, icon, null, null);
+        });
+        return button;
+    }
+
+    final class CategoryBadge extends ImageView {
+        private LedgerEntry.Category category;
+        private ThemeStyles.Palette palette;
+
+        CategoryBadge(int padding) {
+            super(activity);
+            setScaleType(ScaleType.FIT_CENTER);
+            setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            theme.bind(this, (target, newPalette) -> ((CategoryBadge) target).applyPalette(newPalette));
+        }
+
+        void setCategory(LedgerEntry.Category value) {
+            if (category == value) return;
+            category = value;
+            setImageResource(categoryIcon(value));
+            applyPalette(palette);
+        }
+
+        private void applyPalette(ThemeStyles.Palette newPalette) {
+            palette = newPalette;
+            if (category == null) return;
+            int tint = categoryTint(category, palette);
+            setImageTintList(ColorStateList.valueOf(tint));
+            int background = (tint & 0x00ffffff) | (palette == ThemeStyles.DAY ? 0x14000000 : 0x24000000);
+            setBackground(shape(background, 10, 0));
+        }
+    }
+
+    private static int categoryIcon(LedgerEntry.Category category) {
+        return switch (category) {
+            case FUEL -> R.drawable.ic_ledger_fuel;
+            case CHARGE -> R.drawable.ic_ledger_charge;
+            case WASH -> R.drawable.ic_ledger_wash;
+            case PARKING -> R.drawable.ic_ledger_parking;
+            case SERVICE -> R.drawable.ic_ledger_service;
+            case REPAIR -> R.drawable.ic_ledger_repair;
+            case TOLL -> R.drawable.ic_ledger_toll;
+            case INSPECTION -> R.drawable.ic_ledger_inspection;
+            case INSURANCE -> R.drawable.ic_ledger_insurance;
+            case OTHER -> R.drawable.ic_ledger_other;
+        };
+    }
+
+    private static int categoryTint(LedgerEntry.Category category, ThemeStyles.Palette palette) {
+        if (palette != ThemeStyles.DAY) return category.barColor;
+        return switch (category) {
+            case FUEL -> 0xff85521d;
+            case CHARGE -> 0xff165c8b;
+            case WASH -> 0xff17696e;
+            case PARKING -> 0xff1f6b55;
+            case SERVICE -> 0xff4b651d;
+            case REPAIR -> 0xff963e35;
+            case TOLL -> 0xff7c5920;
+            case INSPECTION -> 0xff534d8a;
+            case INSURANCE -> 0xff744487;
+            case OTHER -> 0xff45626a;
+        };
     }
 
     LinearLayout panel(boolean highlight) {

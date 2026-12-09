@@ -99,6 +99,7 @@ public final class MainActivity extends Activity {
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
     private static final String HOME_FEATURE_ORDER = "order";
+    private static final String HOME_LEDGER_VISIBLE = "ledger";
     private static final String GALAXY_KEY_INFO_COLLAPSED = "galaxyKeyInfoCollapsed";
     private static final String LYNK_KEY_INFO_COLLAPSED = "lynkKeyInfoCollapsed";
     private static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
@@ -111,7 +112,6 @@ public final class MainActivity extends Activity {
         BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
         VOICE("voice", "语音助手"),
         WEARABLE("wearable", "穿戴设备"),
-        LEDGER("ledger", "用车账本"),
         LOGS("logs", "运行日志");
 
         final String key;
@@ -403,14 +403,16 @@ public final class MainActivity extends Activity {
         LinearLayout screen = column();
         int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
         View ledgerButton = ledger.floatingButton();
-        FrameLayout.LayoutParams ledgerButtonBounds = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
+        int ledgerButtonSize = dp(LedgerScreen.FAB_SIZE_DP);
+        FrameLayout.LayoutParams ledgerButtonBounds = new FrameLayout.LayoutParams(ledgerButtonSize, ledgerButtonSize,
+                Gravity.END | Gravity.BOTTOM);
         ledgerButtonBounds.setMarginEnd(horizontal);
         ledgerButtonBounds.bottomMargin = dp(14);
         homeRoot.addView(ledgerButton, ledgerButtonBounds);
         Runnable updateLedgerSpacing = () -> {
             int navigation = navigationShade.getLayoutParams().height;
             screen.setPadding(horizontal, dp(14), horizontal,
-                    dp(showsHomeFeature(HomeFeature.LEDGER) ? 80 : 24) + navigation);
+                    dp(showsHomeLedger() ? 84 : 24) + navigation);
         };
         ledgerSpacing = updateLedgerSpacing;
         updateLedgerSpacing.run();
@@ -479,6 +481,8 @@ public final class MainActivity extends Activity {
         addWidget.setActivated(true);
         add(setupPanel, addWidget, 12);
         add(screen, setupPanel, 18);
+        add(screen, ledger.homePanel(), 12);
+        ledger.setEnabled(showsHomeLedger());
 
         controlPanel = panel();
         LinearLayout controlHeader = row();
@@ -622,7 +626,6 @@ public final class MainActivity extends Activity {
         logBounds.topMargin = dp(6);
         logs.addView(logScroll, logBounds);
         addHomeFeature(HomeFeature.LOGS, logs);
-        addHomeFeature(HomeFeature.LEDGER, ledger.homePanel());
         for (HomeFeature feature : homeFeatureOrder) add(homeFeatures, homeFeaturePanels.get(feature), 12);
 
         return homeRoot;
@@ -668,40 +671,27 @@ public final class MainActivity extends Activity {
         launcherIconSetting = addSettingsRow(appearance, "桌面图标", "", this::openLauncherIcons);
 
         LinearLayout homeDisplayGroup = addSettingsGroup(fields, "首页功能展示", 12);
-        add(homeDisplayGroup, text("按住右侧把手拖动排序", 13, MUTED, false), 4);
+        add(homeDisplayGroup, buildLedgerDisplaySetting(), 5);
+        add(homeDisplayGroup, text("按住右侧把手拖动下方功能排序", 13, MUTED, false), 8);
         homeFeatureSettings = new ReorderableRows(this, scroll, this::moveHomeFeature);
         add(homeDisplayGroup, homeFeatureSettings, 6);
         for (HomeFeature feature : homeFeatureOrder) {
             LinearLayout item = row();
             bindSurface(item, PANEL, 10);
-            if (feature == HomeFeature.LEDGER) {
-                LinearLayout labels = column();
-                add(labels, text(feature.label, 15, INK, true), 0);
-                add(labels, text("在首页显示账本卡片和「记一笔」", 12, MUTED, false), 3);
-                labels.setPadding(dp(8), dp(5), 0, dp(5));
-                item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-                Switch option = styledSwitch(feature.label);
-                option.setMinimumHeight(dp(48));
-                option.setChecked(showsHomeFeature(feature));
-                option.setOnCheckedChangeListener((view, checked) -> setHomeFeature(feature, checked));
-                labels.setOnClickListener(view -> option.toggle());
-                item.addView(option, new LinearLayout.LayoutParams(-2, -2));
-            } else {
-                CheckBox option = new CheckBox(this);
-                option.setText(feature.label);
-                option.setTextSize(15);
-                option.setMinimumHeight(dp(48));
-                option.setCompoundDrawablePadding(dp(6));
-                option.setChecked(showsHomeFeature(feature));
-                themeStyles.bind(option, (view, palette) -> {
-                    CheckBox check = (CheckBox) view;
-                    check.setTextColor(foreground(INK, palette));
-                    check.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                            new int[]{foreground(MINT, palette), foreground(MUTED, palette)}));
-                });
-                option.setOnCheckedChangeListener((view, checked) -> setHomeFeature(feature, checked));
-                item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
-            }
+            CheckBox option = new CheckBox(this);
+            option.setText(feature.label);
+            option.setTextSize(15);
+            option.setMinimumHeight(dp(48));
+            option.setCompoundDrawablePadding(dp(6));
+            option.setChecked(showsHomeFeature(feature));
+            themeStyles.bind(option, (view, palette) -> {
+                CheckBox check = (CheckBox) view;
+                check.setTextColor(foreground(INK, palette));
+                check.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{foreground(MINT, palette), foreground(MUTED, palette)}));
+            });
+            option.setOnCheckedChangeListener((view, checked) -> setHomeFeature(feature, checked));
+            item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
             ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
                     () -> chooseHomeFeaturePosition(feature));
             themeStyles.bind(handle, (view, palette) -> view.setBackground(null));
@@ -721,8 +711,33 @@ public final class MainActivity extends Activity {
         return page;
     }
 
+    private View buildLedgerDisplaySetting() {
+        LinearLayout item = row();
+        bindSurface(item, PANEL, 10);
+        LinearLayout labels = column();
+        add(labels, text("用车账本", 15, INK, true), 0);
+        add(labels, text("在车况下方显示摘要，同时开启悬浮记账按钮", 12, MUTED, false), 3);
+        labels.setPadding(dp(8), dp(5), dp(6), dp(5));
+        item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch option = styledSwitch("用车账本");
+        option.setMinimumHeight(dp(48));
+        option.setChecked(showsHomeLedger());
+        option.setOnCheckedChangeListener((view, checked) -> {
+            homeDisplay.edit().putBoolean(HOME_LEDGER_VISIBLE, checked).apply();
+            ledger.setEnabled(checked);
+            ledgerSpacing.run();
+        });
+        labels.setOnClickListener(view -> option.toggle());
+        item.addView(option, new LinearLayout.LayoutParams(-2, -2));
+        return item;
+    }
+
+    private boolean showsHomeLedger() {
+        return homeDisplay.getBoolean(HOME_LEDGER_VISIBLE, false);
+    }
+
     private boolean showsHomeFeature(HomeFeature feature) {
-        return homeDisplay.getBoolean(feature.key, feature != HomeFeature.LEDGER);
+        return homeDisplay.getBoolean(feature.key, true);
     }
 
     private void setHomeFeature(HomeFeature feature, boolean checked) {
@@ -739,7 +754,6 @@ public final class MainActivity extends Activity {
                 if (feature.key.equals(key) && !order.contains(feature)) order.add(feature);
             }
         }
-        if (!order.contains(HomeFeature.LEDGER)) order.add(0, HomeFeature.LEDGER);
         for (HomeFeature feature : defaults) {
             if (!order.contains(feature)) order.add(feature);
         }
@@ -781,11 +795,6 @@ public final class MainActivity extends Activity {
     private void updateHomeFeature(HomeFeature feature) {
         if (feature == HomeFeature.BLUETOOTH_KEY) {
             if (renderKeyPanel != null) renderKeyPanel.run();
-            return;
-        }
-        if (feature == HomeFeature.LEDGER) {
-            ledger.setEnabled(showsHomeFeature(feature));
-            ledgerSpacing.run();
             return;
         }
         homeFeaturePanels.get(feature).setVisibility(showsHomeFeature(feature) ? View.VISIBLE : View.GONE);
