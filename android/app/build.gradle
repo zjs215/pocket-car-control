@@ -15,6 +15,19 @@ def themeCatalog = providers.gradleProperty('themePreviewPort').map { port ->
     return "http://127.0.0.1:${port}/themes/catalog.json"
 }.getOrElse('https://otrong.com/themes/catalog.json')
 
+def huaweiWatchBundle = 'com.otrong.carcontrol.phone'
+def huaweiConfig = new Properties()
+def huaweiConfigFile = new File(workspace, '.local/huawei-watch-status.properties')
+if (huaweiConfigFile.isFile()) {
+    huaweiConfigFile.withReader('UTF-8') { huaweiConfig.load(it) }
+}
+def huaweiWatchFingerprint = huaweiConfig.getProperty('watchFingerprint', '').trim()
+if (huaweiWatchFingerprint && (!huaweiWatchFingerprint.startsWith(huaweiWatchBundle + '_') ||
+        huaweiWatchFingerprint.getBytes('UTF-8').length > 127 ||
+        !(huaweiWatchFingerprint.substring(huaweiWatchBundle.length() + 1) ==~ /[A-Za-z0-9+\/]+={0,2}/))) {
+    throw new GradleException('Use the Huawei HAP signing fingerprint: <watch bundle name>_<Base64 public key>.')
+}
+
 android {
     namespace 'com.otrong.carcontrol.phone'
     compileSdk 36
@@ -43,6 +56,13 @@ android {
             buildConfigField 'String', 'THEME_CATALOG_URL', '"' + themeCatalog + '"'
             signingConfig signingConfigs.localPair
         }
+        huaweiPreview {
+            initWith debug
+            versionNameSuffix '-huawei-preview'
+            resValue 'string', 'huawei_wear_app_id', '120082997'
+            buildConfigField 'String', 'HUAWEI_WATCH_BUNDLE', groovy.json.JsonOutput.toJson(huaweiWatchBundle)
+            buildConfigField 'String', 'HUAWEI_WATCH_FINGERPRINT', groovy.json.JsonOutput.toJson(huaweiWatchFingerprint)
+        }
     }
     buildFeatures {
         buildConfig = true
@@ -51,6 +71,9 @@ android {
         main.java.srcDir '../shared/src/main/java'
         main.assets.srcDir '../shared/src/main/assets'
         debug.res.srcDir new File(workspace, '.local/android-res')
+        debug.java.srcDir 'src/noHuawei/java'
+        release.java.srcDir 'src/noHuawei/java'
+        huaweiPreview.res.srcDir new File(workspace, '.local/android-res')
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -58,7 +81,16 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType('huaweiPreview')) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(android.defaultConfig.versionCode + 1)
+        }
+    }
+}
+
 dependencies {
+    huaweiPreviewImplementation 'com.huawei.hms:wearengine:5.0.3.304'
     implementation files(new File(workspace, '.local/xms-wearable-lib_1.4_release.aar'))
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'

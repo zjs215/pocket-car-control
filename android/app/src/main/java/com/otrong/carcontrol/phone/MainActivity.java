@@ -210,10 +210,15 @@ public final class MainActivity extends Activity {
     private Button bandDisplayButton;
     private Button autoExitButton;
     private Switch hapticsToggle;
+    private HuaweiWatchPreview huaweiPreview;
+    private TextView huaweiStatus;
+    private Button huaweiCommunication;
+    private Button huaweiAuthorize;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         app = (GarageApp) getApplication();
+        huaweiPreview = HuaweiWatchPreview.open(app, new android.os.Handler(getMainLooper()), this::updateHuaweiPreview);
         homeDisplay = getSharedPreferences("home_display", MODE_PRIVATE);
         homeFeatureOrder = readHomeFeatureOrder();
         if (state != null) pendingBind = state.getInt(BIND_ID, NO_WIDGET);
@@ -313,6 +318,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         themeClock.start();
         app.setScreen(true, this::updateScreen);
+        if (huaweiPreview != null) huaweiPreview.setForeground(true);
         updateScreen();
         handleConfirmationIntent(getIntent());
     }
@@ -356,6 +362,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        if (huaweiPreview != null) huaweiPreview.setForeground(false);
         themeClock.stop();
         voiceStatus.removeCallbacks(refreshVoiceTest);
         app.setScreen(false, null);
@@ -557,6 +564,18 @@ public final class MainActivity extends Activity {
         add(bandPanel, connection, 12);
         authorize = button("授权小米设备通信", () -> app.link.authorize());
         add(bandPanel, authorize, 8);
+        if (huaweiPreview != null) {
+            huaweiStatus = text("", 14, MUTED, false);
+            add(bandPanel, huaweiStatus, 12);
+            huaweiCommunication = button("启动华为手表车况预览", () -> {
+                if (huaweiPreview.active()) huaweiPreview.stop();
+                else huaweiPreview.start();
+            });
+            add(bandPanel, huaweiCommunication, 8);
+            huaweiAuthorize = button("授权华为手表通信", () -> huaweiPreview.authorize(this));
+            add(bandPanel, huaweiAuthorize, 8);
+            updateHuaweiPreview();
+        }
         add(bandPanel, buildWearableThemePreview(), 8);
         bandDisplayButton = button("手环布局", this::chooseBandDisplay);
         add(bandPanel, bandDisplayButton, 8);
@@ -1119,6 +1138,12 @@ public final class MainActivity extends Activity {
         String summary = config.wearableSummary(active);
         themeSummary.setText(summary);
         themePreview.setContentDescription("穿戴主题，" + summary);
+    }
+
+    private void updateHuaweiPreview() {
+        huaweiStatus.setText(huaweiPreview.status());
+        huaweiCommunication.setText(huaweiPreview.active() ? "停止华为手表车况预览" : "启动华为手表车况预览");
+        huaweiAuthorize.setVisibility(huaweiPreview.canAuthorize() ? View.VISIBLE : View.GONE);
     }
 
     private void updateScreen() {

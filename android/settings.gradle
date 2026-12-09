@@ -10,6 +10,15 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository {
+                maven { url = uri('https://developer.huawei.com/repo/') }
+            }
+            filter {
+                includeModule('com.huawei.hms', 'wearengine')
+                includeModule('com.huawei.hmf', 'tasks')
+            }
+        }
     }
 }
 rootProject.name = 'pocket-car-control'

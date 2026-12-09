@@ -704,6 +704,15 @@ public final class GarageApp extends Application {
         changed();
     }
 
+    HuaweiStatusProtocol.Snapshot huaweiWatchSnapshot() {
+        if (widgets == null) return new HuaweiStatusProtocol.Snapshot(VehicleStatus.EMPTY, true, "");
+        VehicleStatus reading = widgets.read();
+        boolean cached = widgets.showsLastReading();
+        BrandAdapter.Control lock = cached ? null : widgets.resolve().get(CarAction.LOCK);
+        return new HuaweiStatusProtocol.Snapshot(reading, cached,
+                lock != null && lock.ready() ? lock.target().lockState() : "");
+    }
+
     private void onBandMessage(WearTransport.Session session, byte[] data) {
         if (widgets == null || !link.isCurrent(session)) return;
         try {
