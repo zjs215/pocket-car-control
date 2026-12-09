@@ -21,6 +21,11 @@ band/sign/
 *.keystore
 *.apk
 *.rpk
+*.hap
+*.p7b
+huawei/**/.hvigor/
+huawei/**/oh_modules/
+huawei/**/build/
 *.aar
 .env
 .env.*

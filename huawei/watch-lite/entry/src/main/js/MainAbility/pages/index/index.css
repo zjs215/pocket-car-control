@@ -1,0 +1,55 @@
+.screen {
+    width: 466px;
+    height: 466px;
+    background-color: #101827;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+}
+
+.connection {
+    color: #76DCC2;
+    font-size: 26px;
+    height: 34px;
+}
+
+.range {
+    color: #F3F6FD;
+    font-size: 62px;
+    height: 82px;
+}
+
+.energy {
+    color: #C5D4E9;
+    font-size: 26px;
+    height: 35px;
+}
+
+.lock {
+    color: #C5D4E9;
+    font-size: 23px;
+    height: 32px;
+}
+
+.updated {
+    color: #9FB0C8;
+    font-size: 22px;
+    height: 34px;
+}
+
+.refresh {
+    width: 184px;
+    height: 50px;
+    margin-top: 14px;
+    color: #F3F6FD;
+    font-size: 24px;
+    background-color: #2455A4;
+    border-radius: 25px;
+}
+
+.notice {
+    color: #9FB0C8;
+    font-size: 21px;
+    height: 30px;
+    margin-top: 8px;
+}

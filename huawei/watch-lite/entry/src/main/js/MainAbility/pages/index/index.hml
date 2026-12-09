@@ -1,0 +1,9 @@
+<div class="screen">
+    <text class="connection">{{ connection }}</text>
+    <text class="range">{{ range }}</text>
+    <text class="energy" if="{{ energy != '' }}">{{ energy }}</text>
+    <text class="lock" if="{{ lock != '' }}">{{ lock }}</text>
+    <text class="updated">{{ updated }}</text>
+    <input class="refresh" type="button" value="{{ refreshText }}" onclick="refresh"></input>
+    <text class="notice" if="{{ notice != '' }}">{{ notice }}</text>
+</div>
