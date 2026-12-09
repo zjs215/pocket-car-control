@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
         BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
         VOICE("voice", "语音助手"),
         WEARABLE("wearable", "穿戴设备"),
+        LEDGER("ledger", "用车账本"),
         LOGS("logs", "运行日志");
 
         final String key;
@@ -136,11 +137,14 @@ public final class MainActivity extends Activity {
     private TextView vehicleNameText;
     private TextView homeBrand;
     private View settingsPage;
+    private boolean settingsOpen;
+    private LedgerScreen ledger;
+    private Runnable ledgerSpacing;
     private TextView brandSetting;
     private TextView vehicleNameSetting;
     private TextView phoneThemeSetting;
     private TextView launcherIconSetting;
-    private Object settingsBackCallback;
+    private Object pageBackCallback;
     private Switch hideFromRecentsSwitch;
     private TextView lockGuideStatus;
     private TextView setupStatus;
@@ -218,14 +222,17 @@ public final class MainActivity extends Activity {
             getWindow().setStatusBarContrastEnforced(false);
             getWindow().setNavigationBarContrastEnforced(false);
         }
+        ledger = new LedgerScreen(this, themeStyles, dialogs, () -> setLedgerOpen(true), () -> setLedgerOpen(false));
         FrameLayout content = new FrameLayout(this);
         content.addView(buildScreen());
         settingsPage = buildSettingsScreen();
         settingsPage.setVisibility(View.GONE);
         content.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(ledger.page(), new FrameLayout.LayoutParams(-1, -1));
         setContentView(content);
         themeClock = new ThemeClock(this, List.of(app::phoneTheme, app::wearableTheme), this::renderThemes);
         if (state != null && state.getBoolean(SETTINGS_OPEN)) setSettingsOpen(true);
+        if (ledger.restoreState(state)) setLedgerOpen(true);
         if (app.needsBrandSelection()) chooseBrand();
     }
 
@@ -313,6 +320,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        ledger.refresh();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         showBrandIcon(homeBrand, app.brand, 22);
@@ -354,15 +362,22 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
+    @Override protected void onDestroy() {
+        ledger.destroy();
+        super.onDestroy();
+    }
+
     @Override protected void onSaveInstanceState(Bundle state) {
+        ledger.saveState(state);
         state.putInt(BIND_ID, pendingBind);
-        state.putBoolean(SETTINGS_OPEN, settingsPage.getVisibility() == View.VISIBLE);
+        state.putBoolean(SETTINGS_OPEN, settingsOpen);
         super.onSaveInstanceState(state);
     }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (settingsPage.getVisibility() == View.VISIBLE) setSettingsOpen(false);
+        if (ledger.pageOpen()) setLedgerOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
         else super.onBackPressed();
     }
 
@@ -387,17 +402,36 @@ public final class MainActivity extends Activity {
         layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout screen = column();
         int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
-        screen.setPadding(horizontal, dp(14), horizontal, dp(24));
+        View ledgerButton = ledger.floatingButton();
+        FrameLayout.LayoutParams ledgerButtonBounds = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
+        ledgerButtonBounds.setMarginEnd(horizontal);
+        ledgerButtonBounds.bottomMargin = dp(14);
+        homeRoot.addView(ledgerButton, ledgerButtonBounds);
+        Runnable updateLedgerSpacing = () -> {
+            int navigation = navigationShade.getLayoutParams().height;
+            screen.setPadding(horizontal, dp(14), horizontal,
+                    dp(showsHomeFeature(HomeFeature.LEDGER) ? 80 : 24) + navigation);
+        };
+        ledgerSpacing = updateLedgerSpacing;
+        updateLedgerSpacing.run();
         if (Build.VERSION.SDK_INT >= 30) {
             layout.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 layout.setPadding(bounds.left, bounds.top, bounds.right, 0);
-                screen.setPadding(horizontal, dp(14), horizontal, dp(24) + bounds.bottom);
                 ViewGroup.LayoutParams shade = navigationShade.getLayoutParams();
                 if (shade.height != bounds.bottom) {
                     shade.height = bounds.bottom;
                     navigationShade.setLayoutParams(shade);
                 }
+                int endInset = layout.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? bounds.left : bounds.right;
+                int end = horizontal + endInset;
+                int bottom = dp(14) + bounds.bottom;
+                if (ledgerButtonBounds.getMarginEnd() != end || ledgerButtonBounds.bottomMargin != bottom) {
+                    ledgerButtonBounds.setMarginEnd(end);
+                    ledgerButtonBounds.bottomMargin = bottom;
+                    ledgerButton.setLayoutParams(ledgerButtonBounds);
+                }
+                updateLedgerSpacing.run();
                 return insets;
             });
         }
@@ -588,6 +622,7 @@ public final class MainActivity extends Activity {
         logBounds.topMargin = dp(6);
         logs.addView(logScroll, logBounds);
         addHomeFeature(HomeFeature.LOGS, logs);
+        addHomeFeature(HomeFeature.LEDGER, ledger.homePanel());
         for (HomeFeature feature : homeFeatureOrder) add(homeFeatures, homeFeaturePanels.get(feature), 12);
 
         return homeRoot;
@@ -639,23 +674,34 @@ public final class MainActivity extends Activity {
         for (HomeFeature feature : homeFeatureOrder) {
             LinearLayout item = row();
             bindSurface(item, PANEL, 10);
-            CheckBox option = new CheckBox(this);
-            option.setText(feature.label);
-            option.setTextSize(15);
-            option.setMinimumHeight(dp(48));
-            option.setCompoundDrawablePadding(dp(6));
-            option.setChecked(showsHomeFeature(feature));
-            themeStyles.bind(option, (view, palette) -> {
-                CheckBox check = (CheckBox) view;
-                check.setTextColor(foreground(INK, palette));
-                check.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                        new int[]{foreground(MINT, palette), foreground(MUTED, palette)}));
-            });
-            option.setOnCheckedChangeListener((view, checked) -> {
-                homeDisplay.edit().putBoolean(feature.key, checked).apply();
-                updateHomeFeature(feature);
-            });
-            item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
+            if (feature == HomeFeature.LEDGER) {
+                LinearLayout labels = column();
+                add(labels, text(feature.label, 15, INK, true), 0);
+                add(labels, text("在首页显示账本卡片和「记一笔」", 12, MUTED, false), 3);
+                labels.setPadding(dp(8), dp(5), 0, dp(5));
+                item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+                Switch option = styledSwitch(feature.label);
+                option.setMinimumHeight(dp(48));
+                option.setChecked(showsHomeFeature(feature));
+                option.setOnCheckedChangeListener((view, checked) -> setHomeFeature(feature, checked));
+                labels.setOnClickListener(view -> option.toggle());
+                item.addView(option, new LinearLayout.LayoutParams(-2, -2));
+            } else {
+                CheckBox option = new CheckBox(this);
+                option.setText(feature.label);
+                option.setTextSize(15);
+                option.setMinimumHeight(dp(48));
+                option.setCompoundDrawablePadding(dp(6));
+                option.setChecked(showsHomeFeature(feature));
+                themeStyles.bind(option, (view, palette) -> {
+                    CheckBox check = (CheckBox) view;
+                    check.setTextColor(foreground(INK, palette));
+                    check.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                            new int[]{foreground(MINT, palette), foreground(MUTED, palette)}));
+                });
+                option.setOnCheckedChangeListener((view, checked) -> setHomeFeature(feature, checked));
+                item.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
+            }
             ImageButton handle = addHeaderIcon(item, R.drawable.ic_drag_handle, "调整" + feature.label + "顺序",
                     () -> chooseHomeFeaturePosition(feature));
             themeStyles.bind(handle, (view, palette) -> view.setBackground(null));
@@ -663,6 +709,9 @@ public final class MainActivity extends Activity {
             homeFeatureSettings.bindHandle(item, handle);
             add(homeFeatureSettings, item, 0);
         }
+
+        LinearLayout data = addSettingsGroup(fields, "数据管理", 12);
+        addSettingsRow(data, "账本管理", "查看记录、导入或导出", () -> setLedgerOpen(true));
 
         LinearLayout background = addSettingsGroup(fields, "后台运行", 12);
         add(background, buildHideFromRecentsSetting(), 8);
@@ -673,7 +722,12 @@ public final class MainActivity extends Activity {
     }
 
     private boolean showsHomeFeature(HomeFeature feature) {
-        return homeDisplay.getBoolean(feature.key, true);
+        return homeDisplay.getBoolean(feature.key, feature != HomeFeature.LEDGER);
+    }
+
+    private void setHomeFeature(HomeFeature feature, boolean checked) {
+        homeDisplay.edit().putBoolean(feature.key, checked).apply();
+        updateHomeFeature(feature);
     }
 
     private List<HomeFeature> readHomeFeatureOrder() {
@@ -685,6 +739,7 @@ public final class MainActivity extends Activity {
                 if (feature.key.equals(key) && !order.contains(feature)) order.add(feature);
             }
         }
+        if (!order.contains(HomeFeature.LEDGER)) order.add(0, HomeFeature.LEDGER);
         for (HomeFeature feature : defaults) {
             if (!order.contains(feature)) order.add(feature);
         }
@@ -726,6 +781,11 @@ public final class MainActivity extends Activity {
     private void updateHomeFeature(HomeFeature feature) {
         if (feature == HomeFeature.BLUETOOTH_KEY) {
             if (renderKeyPanel != null) renderKeyPanel.run();
+            return;
+        }
+        if (feature == HomeFeature.LEDGER) {
+            ledger.setEnabled(showsHomeFeature(feature));
+            ledgerSpacing.run();
             return;
         }
         homeFeaturePanels.get(feature).setVisibility(showsHomeFeature(feature) ? View.VISIBLE : View.GONE);
@@ -797,24 +857,44 @@ public final class MainActivity extends Activity {
     }
 
     private void setSettingsOpen(boolean open) {
-        settingsPage.setVisibility(open ? View.VISIBLE : View.GONE);
-        homeRoot.setVisibility(open ? View.GONE : View.VISIBLE);
+        settingsOpen = open;
+        updatePageVisibility();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (open && settingsBackCallback == null) {
-                OnBackInvokedCallback callback = () -> setSettingsOpen(false);
-                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-                settingsBackCallback = callback;
-            } else if (!open && settingsBackCallback != null) {
-                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) settingsBackCallback);
-                settingsBackCallback = null;
-            }
-        }
+        updatePageBackCallback();
         if (open) {
             updateSettingsSummary();
             settingsPage.requestApplyInsets();
         }
         themeClock.refresh();
+    }
+
+    private void setLedgerOpen(boolean open) {
+        ledger.showPage(open);
+        updatePageVisibility();
+        updatePageBackCallback();
+        themeClock.refresh();
+    }
+
+    private void updatePageVisibility() {
+        int visiblePage = ledger.pageOpen() ? View.INVISIBLE : View.VISIBLE;
+        settingsPage.setVisibility(settingsOpen ? visiblePage : View.GONE);
+        homeRoot.setVisibility(settingsOpen ? View.GONE : visiblePage);
+    }
+
+    private void updatePageBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        boolean nestedPage = ledger.pageOpen() || settingsOpen;
+        if (nestedPage && pageBackCallback == null) {
+            OnBackInvokedCallback callback = () -> {
+                if (ledger.pageOpen()) setLedgerOpen(false);
+                else setSettingsOpen(false);
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            pageBackCallback = callback;
+        } else if (!nestedPage && pageBackCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) pageBackCallback);
+            pageBackCallback = null;
+        }
     }
 
     private void updateSettingsSummary() {
@@ -1006,10 +1086,10 @@ public final class MainActivity extends Activity {
             navigationShade.setBackgroundColor(BG);
         }
         phoneThemeSetting.setText(config.summary(active, ThemeConfig.SYSTEM_LABEL));
-        boolean settingsOpen = settingsPage.getVisibility() == View.VISIBLE;
+        boolean solidPage = settingsOpen || ledger.pageOpen();
         int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT
-                : settingsOpen && themed ? palette.background() : BG;
-        ThemeStyles.applySystemBars(getWindow(), barColor, settingsOpen && palette == ThemeStyles.DAY);
+                : solidPage && themed ? palette.background() : BG;
+        ThemeStyles.applySystemBars(getWindow(), barColor, solidPage && palette == ThemeStyles.DAY);
         return palette;
     }
 
@@ -2377,6 +2457,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
+        if (ledger.onActivityResult(request, resultCode, data)) return;
         if (request == GalaxyWidgets.BIND_REQUEST && pendingBind != NO_WIDGET) {
             int id = pendingBind;
             pendingBind = NO_WIDGET;
