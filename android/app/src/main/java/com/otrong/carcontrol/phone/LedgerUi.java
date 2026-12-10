@@ -116,6 +116,34 @@ final class LedgerUi {
         return button;
     }
 
+    Button chip(String title, Runnable click) {
+        Button chip = button(title, Action.SELECTABLE, click);
+        chip.setMinHeight(dp(36));
+        chip.setMinimumHeight(dp(36));
+        chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+        chip.setTextSize(12);
+        return chip;
+    }
+
+    Button compactButton(String title, String description, Runnable click) {
+        Button button = button(title, Action.NORMAL, click);
+        button.setContentDescription(description);
+        button.setMinWidth(dp(40));
+        button.setMinimumWidth(dp(40));
+        button.setMinHeight(dp(40));
+        button.setMinimumHeight(dp(40));
+        button.setPadding(dp(8), dp(2), dp(8), dp(2));
+        button.setTextSize(15);
+        return button;
+    }
+
+    void clickable(View view, int radius, Runnable click) {
+        view.setClickable(true);
+        view.setFocusable(true);
+        view.setForeground(new RippleDrawable(ColorStateList.valueOf(0x28789e8f), null, shape(Color.WHITE, radius, 0)));
+        view.setOnClickListener(target -> click.run());
+    }
+
     ImageButton addButton(String description, int size, Runnable click) {
         ImageButton button = new ImageButton(activity);
         button.setContentDescription(description);
