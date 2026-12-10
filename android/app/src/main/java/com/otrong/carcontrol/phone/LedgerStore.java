@@ -24,8 +24,9 @@ final class LedgerStore extends SQLiteOpenHelper {
     private static final String NEWEST = "recorded_at DESC, rowid DESC";
     private static final DateTimeFormatter DB_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT);
 
-    record Summary(long cents, int count, List<LedgerEntry> recent) {}
-
+    record Summary(long cents, int count, long allCents, int allCount, List<LedgerEntry> recent) {}
+    record Totals(long cents, int count) {}
+    record MonthSummary(List<LedgerEntry> entries, Totals all) {}
     LedgerStore(Context context) { super(context.getApplicationContext(), "vehicle-ledger.db", null, 1); }
 
     @Override public void onCreate(SQLiteDatabase db) {
@@ -44,10 +45,23 @@ final class LedgerStore extends SQLiteOpenHelper {
         try (Cursor cursor = db.query(TABLE, new String[]{"COALESCE(SUM(cents), 0)", "COUNT(*)"},
                 "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null, null, null)) {
             cursor.moveToFirst();
-            return new Summary(cursor.getLong(0), cursor.getInt(1), query(db, null, null, "3"));
+            Totals all = totals(db);
+            return new Summary(cursor.getLong(0), cursor.getInt(1), all.cents(), all.count(), query(db, null, null, "3"));
         }
     }
 
+    MonthSummary monthSummary(YearMonth month) {
+        SQLiteDatabase db = getReadableDatabase();
+        return new MonthSummary(query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null), totals(db));
+    }
+
+    private static Totals totals(SQLiteDatabase db) {
+        try (Cursor cursor = db.query(TABLE, new String[]{"COALESCE(SUM(cents), 0)", "COUNT(*)"},
+                null, null, null, null, null)) {
+            cursor.moveToFirst();
+            return new Totals(cursor.getLong(0), cursor.getInt(1));
+        }
+    }
     List<YearMonth> months() {
         List<YearMonth> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(

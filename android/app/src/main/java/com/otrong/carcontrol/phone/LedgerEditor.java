@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -22,6 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.EnumMap;
 import java.util.UUID;
@@ -40,14 +42,14 @@ final class LedgerEditor {
     private final TextView amountView;
     private final TextView errorView;
     private final EditText quantity, odometer, discount, note;
-    private final LinearLayout fuelFlags;
+    private final LinearLayout sheet, fields, morePanel, fuelFlags, keypadPanel;
     private final CheckBox fullTank, lowFuel;
-    private final Button date, savedButton, nextButton;
+    private final Button todayChip, yesterdayChip, date, moreToggle, savedButton, nextButton;
     private UUID id;
     private LedgerEntry.Category category;
     private LocalDateTime when;
     private String amount;
-    private boolean keypadChanged, dateChanged, categoryChanged, saving;
+    private boolean keypadChanged, dateChanged, categoryChanged, moreExpanded, saving;
 
     LedgerEditor(LedgerUi ui, LedgerEntry original, Save save, Runnable dismissed) {
         this.ui = ui;
@@ -67,7 +69,7 @@ final class LedgerEditor {
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(ignored -> dismissed.run());
 
-        LinearLayout sheet = ui.column();
+        sheet = ui.column();
         ui.background(sheet, 20);
         sheet.setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(10));
         sheet.setAccessibilityPaneTitle(original == null ? "记一笔" : "编辑账目");
@@ -79,45 +81,70 @@ final class LedgerEditor {
 
         ScrollView scroll = new ScrollView(ui.activity);
         scroll.setFillViewport(false);
-        LinearLayout fields = ui.column();
+        fields = ui.column();
         fields.setFocusableInTouchMode(true);
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
         LinearLayout amountPanel = ui.panel(true);
         LinearLayout amountRow = ui.row();
-        ui.weight(amountRow, ui.text("实付金额 · CNY", 12, LedgerUi.Tone.MUTED, false), 0);
+        ui.weight(amountRow, ui.text("实付金额 · CNY（点击输金额）", 12, LedgerUi.Tone.MUTED, false), 0);
         amountView = ui.text("", 31, LedgerUi.Tone.ACCENT, true);
         amountRow.addView(amountView);
         ui.add(amountPanel, amountRow, 0);
+        ui.clickable(amountPanel, 18, () -> showKeypad(true));
         ui.add(fields, amountPanel, 6);
 
         addCategories(fields);
+        LinearLayout dateRow = ui.row();
+        todayChip = ui.chip("今天", () -> setQuickDate(LocalDate.now()));
+        yesterdayChip = ui.chip("昨天", () -> setQuickDate(LocalDate.now().minusDays(1)));
         date = ui.button(dateLabel(), LedgerUi.Action.NORMAL, this::pickWhen);
-        date.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        ui.add(fields, date, 5);
+        date.setMinHeight(ui.dp(36));
+        date.setMinimumHeight(ui.dp(36));
+        date.setPadding(ui.dp(10), dp(4), ui.dp(10), dp(4));
+        date.setGravity(Gravity.CENTER);
+        dateRow.addView(todayChip);
+        LinearLayout.LayoutParams yesterdayBounds = new LinearLayout.LayoutParams(-2, -2);
+        yesterdayBounds.setMarginStart(ui.dp(5));
+        dateRow.addView(yesterdayChip, yesterdayBounds);
+        ui.weight(dateRow, date, 5);
+        ui.add(fields, dateRow, 6);
 
         quantity = input("加油量 (L)", original == null ? "" : LedgerEntry.decimal(original.quantity()), true);
         odometer = input("仪表里程 (km)", original == null ? "" : LedgerEntry.decimal(original.odometer()), true);
         discount = input("优惠金额", original == null || original.discountCents() == null ? ""
                 : LedgerEntry.amount(original.discountCents()), true);
-        note = input("备注", original == null ? "" : original.note(), false);
+        note = input("备注（可选）", original == null ? "" : original.note(), false);
+        ui.add(fields, note, 6);
+
+        moreToggle = ui.button("", LedgerUi.Action.QUIET, () -> setMoreExpanded(!moreExpanded));
+        moreToggle.setMinHeight(ui.dp(36));
+        moreToggle.setMinimumHeight(ui.dp(36));
+        moreToggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        ui.add(fields, moreToggle, 2);
+
+        morePanel = ui.column();
         LinearLayout quantities = ui.row();
         ui.weight(quantities, quantity, 0);
         ui.weight(quantities, odometer, 5);
-        ui.add(fields, quantities, 5);
-        LinearLayout extras = ui.row();
-        ui.weight(extras, discount, 0);
-        ui.weight(extras, note, 5);
-        ui.add(fields, extras, 5);
+        ui.add(morePanel, quantities, 2);
+        ui.add(morePanel, discount, 5);
 
         fuelFlags = ui.row();
         fullTank = check("已加满", original != null && original.fullTank());
         lowFuel = check("亮红灯", original != null && original.lowFuel());
         fuelFlags.addView(fullTank);
         fuelFlags.addView(lowFuel);
-        ui.add(fields, fuelFlags, 0);
-        addKeypad(fields);
+        ui.add(morePanel, fuelFlags, 0);
+        ui.add(fields, morePanel, 0);
 
+        keypadPanel = ui.column();
+        addKeypad(keypadPanel);
+        Button hideKeypad = ui.button("收起数字键盘", LedgerUi.Action.QUIET, () -> showKeypad(false));
+        hideKeypad.setMinHeight(ui.dp(34));
+        hideKeypad.setMinimumHeight(ui.dp(34));
+        ui.add(keypadPanel, hideKeypad, 2);
+        ui.add(fields, keypadPanel, 4);
         errorView = ui.text("", 13, LedgerUi.Tone.INK, false);
         errorView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         errorView.setVisibility(View.GONE);
@@ -138,9 +165,13 @@ final class LedgerEditor {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         }
+        boolean hasExtra = original != null && (original.quantity() != null || original.odometer() != null
+                || original.discountCents() != null || original.fullTank() || original.lowFuel());
+        setMoreExpanded(hasExtra);
         updateCategory();
+        updateDateChips();
         updateAmount();
-        fields.requestFocus();
+        showKeypad(true);
     }
 
     void show() {
@@ -189,6 +220,30 @@ final class LedgerEditor {
         quantity.setContentDescription(quantityLabel);
         quantity.setVisibility(category.hasQuantity() ? View.VISIBLE : View.GONE);
         fuelFlags.setVisibility(category == LedgerEntry.Category.FUEL ? View.VISIBLE : View.GONE);
+        updateMoreToggleLabel();
+    }
+
+    private void setMoreExpanded(boolean expanded) {
+        moreExpanded = expanded;
+        morePanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        updateMoreToggleLabel();
+    }
+
+    private void updateMoreToggleLabel() {
+        String detail = category == LedgerEntry.Category.FUEL ? "加油量/里程/优惠"
+                : category == LedgerEntry.Category.CHARGE ? "充电量/里程/优惠" : "里程/优惠";
+        moreToggle.setText((moreExpanded ? "收起更多（" : "展开更多（") + detail + (moreExpanded ? "）▴" : "）▾"));
+    }
+
+    private void showKeypad(boolean visible) {
+        keypadPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) {
+            fields.requestFocus();
+            InputMethodManager imm = (InputMethodManager) ui.activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && sheet.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(sheet.getWindowToken(), 0);
+            }
+        }
     }
 
     private EditText input(String label, String value, boolean numeric) {
@@ -202,8 +257,13 @@ final class LedgerEditor {
         ui.dialogs.styleInput(field);
         field.setTextSize(13);
         field.setText(value);
+        field.setOnFocusChangeListener((view, hasFocus) -> {
+            if (hasFocus) showKeypad(false);
+        });
         return field;
     }
+
+    private int dp(float value) { return ui.dp(value); }
 
     private CheckBox check(String label, boolean initial) {
         CheckBox box = new CheckBox(ui.dialogs.context());
@@ -213,14 +273,34 @@ final class LedgerEditor {
         return box;
     }
 
-    private String dateLabel() { return "日期时间   " + when.format(LedgerEntry.DISPLAY_TIME); }
+    private String dateLabel() {
+        return when.format(LedgerEntry.DISPLAY_TIME) + " ▾";
+    }
+
+    private void setQuickDate(LocalDate target) {
+        when = LocalDateTime.of(target, when.toLocalTime());
+        dateChanged = true;
+        updateDateChips();
+    }
+
+    private void updateDateChips() {
+        LocalDate today = LocalDate.now();
+        LocalDate selected = when.toLocalDate();
+        boolean isToday = selected.equals(today);
+        boolean isYesterday = selected.equals(today.minusDays(1));
+        todayChip.setActivated(isToday);
+        todayChip.setSelected(isToday);
+        yesterdayChip.setActivated(isYesterday);
+        yesterdayChip.setSelected(isYesterday);
+        date.setText(dateLabel());
+    }
 
     private void pickWhen() {
         new DatePickerDialog(ui.dialogs.context(), (picker, year, month, day) ->
                 new TimePickerDialog(ui.dialogs.context(), (time, hour, minute) -> {
                     when = LocalDateTime.of(year, month + 1, day, hour, minute);
                     dateChanged = true;
-                    date.setText(dateLabel());
+                    updateDateChips();
                 }, when.getHour(), when.getMinute(), true).show(),
                 when.getYear(), when.getMonthValue() - 1, when.getDayOfMonth()).show();
     }
@@ -293,8 +373,11 @@ final class LedgerEditor {
             note.setText("");
             fullTank.setChecked(false);
             lowFuel.setChecked(false);
+            when = LocalDateTime.now().withSecond(0).withNano(0);
             keypadChanged = dateChanged = categoryChanged = false;
+            updateDateChips();
             updateAmount();
+            showKeypad(true);
         }, problem -> {
             setSaving(false);
             showError(problem);
