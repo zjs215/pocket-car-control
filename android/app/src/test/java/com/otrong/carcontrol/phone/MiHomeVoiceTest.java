@@ -6,10 +6,12 @@ import java.util.EnumSet;
 
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.FIND;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK_TOGGLE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TEST;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.UNLOCK;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_CLOSE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_TOGGLE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_VENT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -99,7 +101,7 @@ public final class MiHomeVoiceTest {
         EnumSet<CarAction> galaxy = EnumSet.allOf(CarAction.class);
         galaxy.removeIf(action -> action.id.startsWith("lynk_"));
         assertEquals(galaxy, mapped);
-        assertEquals(14, MiHomeVoice.commands("GALAXY_V1").length);
+        assertEquals(16, MiHomeVoice.commands("GALAXY_V1").length);
     }
 
     @Test public void oldAndNewGalaxyCodesShareOneAuthorizedNamespaceAndRepeatWindow() {
@@ -150,6 +152,45 @@ public final class MiHomeVoiceTest {
         for (BrandConfig brand : java.util.List.of(BrandConfig.LYNKCO, BrandConfig.GEELY, BrandConfig.ZEEKR)) {
             assertNull(proposal(brand, brand.namespace + ":WINDOW_CLOSE"));
         }
+    }
+
+    @Test public void toggleCommandsPreserveExplicitOpenCloseAndSupportBidirectionalSwitching() {
+        for (String code : new String[]{"GALAXY_V1:LOCK_TOGGLE", "GARAGE_V1:LOCK_TOGGLE"}) {
+            VoiceAdapter.Proposal lockToggle = proposal(BrandConfig.GALAXY, code);
+            assertNotNull(code, lockToggle);
+            assertEquals(CarAction.LOCK, lockToggle.action());
+            assertNull(lockToggle.direction());
+            assertNull(lockToggle.toggle());
+            assertEquals("", lockToggle.directionBlock(ControlDirection.LOCK));
+            assertEquals("", lockToggle.directionBlock(ControlDirection.UNLOCK));
+        }
+        VoiceAdapter.Proposal geelyLockToggle = proposal(BrandConfig.GEELY, "GEELY_V1:LOCK_TOGGLE");
+        assertNotNull(geelyLockToggle);
+        assertEquals(CarAction.LOCK, geelyLockToggle.action());
+        assertNull(geelyLockToggle.direction());
+        assertEquals("", geelyLockToggle.directionBlock(ControlDirection.LOCK));
+        assertEquals("", geelyLockToggle.directionBlock(ControlDirection.UNLOCK));
+        assertNull(proposal(BrandConfig.GEELY, "GEELY_V1:WINDOW_TOGGLE"));
+        assertNull(proposal(BrandConfig.ZEEKR, "ZEEKR_V1:LOCK_TOGGLE"));
+        assertNull(proposal(BrandConfig.ZEEKR, "ZEEKR_V1:WINDOW_TOGGLE"));
+
+        for (String code : new String[]{"GALAXY_V1:WINDOW_TOGGLE", "GARAGE_V1:WINDOW_TOGGLE"}) {
+            VoiceAdapter.Proposal windowToggle = proposal(BrandConfig.GALAXY, code);
+            assertNotNull(code, windowToggle);
+            assertEquals(CarAction.WINDOW_OPEN, windowToggle.action());
+            assertNull(windowToggle.direction());
+            assertNull(windowToggle.toggle());
+            assertEquals("", windowToggle.directionBlock(ControlDirection.OPEN));
+            assertEquals("", windowToggle.directionBlock(ControlDirection.CLOSE));
+        }
+
+        VoiceIngress ingress = new VoiceIngress();
+        long now = 60_000;
+        assertNotNull(receive(ingress, "lock", now, now, 0, LOCK));
+        assertNotNull(receive(ingress, "unlock", now + 1, now + 1, 1, UNLOCK));
+        assertNotNull(receive(ingress, "lock-toggle", now + 2, now + 2, 2, LOCK_TOGGLE));
+        assertNull(receive(ingress, "lock-toggle-repeat", now + 3, now + 3, 3, LOCK_TOGGLE));
+        assertNotNull(receive(ingress, "window-toggle", now + 4, now + 4, 4, WINDOW_TOGGLE));
     }
 
     @Test public void closingAndOpeningHaveSeparateRepeatWindows() {

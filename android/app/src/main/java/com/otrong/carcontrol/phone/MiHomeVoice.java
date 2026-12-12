@@ -6,8 +6,8 @@ final class MiHomeVoice implements VoiceAdapter {
 
     enum Command {
         TEST(null, "测试", null),
-        LOCK_TOGGLE(CarAction.LYNK_UNLOCK, "切换车锁", null),
-        WINDOW_TOGGLE(CarAction.LYNK_WINDOW, "切换车窗", null),
+        LOCK_TOGGLE(CarAction.LOCK, "切换车锁", null),
+        WINDOW_TOGGLE(CarAction.WINDOW_OPEN, "切换车窗", null),
         TRUNK_TOGGLE(CarAction.TRUNK, "切换后备箱", null),
         LOCK(CarAction.LOCK, "上锁", ControlDirection.LOCK),
         UNLOCK(CarAction.LOCK, "解锁", ControlDirection.UNLOCK),
@@ -50,7 +50,7 @@ final class MiHomeVoice implements VoiceAdapter {
     static boolean enabled(String namespace, Command command) {
         if ("ZEEKR_V1".equals(namespace)) return command == Command.TEST;
         if ("GEELY_V1".equals(namespace)) return switch (command) {
-            case TEST, LOCK, UNLOCK, CLIMATE, FIND -> true;
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
             default -> false;
         };
         if ("LYNKCO_V1".equals(namespace)) return switch (command) {
@@ -59,7 +59,7 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         return BrandConfig.GALAXY_NAMESPACE.equals(BrandConfig.canonicalVoiceNamespace(namespace))
-                && command != Command.WINDOW_TOGGLE && command != Command.LOCK_TOGGLE && command != Command.TRUNK_TOGGLE
+                && command != Command.TRUNK_TOGGLE
                 && command != Command.ENGINE && command != Command.SUNROOF;
     }
 

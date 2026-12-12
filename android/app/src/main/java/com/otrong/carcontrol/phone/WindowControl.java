@@ -30,6 +30,21 @@ final class WindowControl {
         return full == null && vent != null ? WINDOW_VENT : WINDOW_OPEN;
     }
 
+    static CarAction preferredToggleAction(Map<CarAction, BrandAdapter.Control> controls) {
+        BrandAdapter.Control full = controls.get(WINDOW_OPEN);
+        BrandAdapter.Control vent = controls.get(WINDOW_VENT);
+        if (canClose(full)) return WINDOW_OPEN;
+        if (canClose(vent)) return WINDOW_VENT;
+        if (canOpen(full)) return WINDOW_OPEN;
+        if (canOpen(vent)) return WINDOW_VENT;
+        return full == null && vent != null ? WINDOW_VENT : WINDOW_OPEN;
+    }
+
+    private static boolean canOpen(BrandAdapter.Control control) {
+        return control != null && control.ready() && control.target() != null
+                && control.target().direction() == OPEN;
+    }
+
     private static boolean canClose(BrandAdapter.Control control) {
         return control != null && control.ready() && control.target() != null
                 && control.target().direction() == CLOSE;

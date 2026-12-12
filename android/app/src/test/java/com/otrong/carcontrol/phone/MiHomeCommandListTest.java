@@ -20,6 +20,7 @@ public final class MiHomeCommandListTest {
         var before = MiHomeCommandList.read(brand, CARD, true, Set.of(first),
                 Map.of(CarAction.LOCK, control(brand, CARD, first, ControlDirection.UNLOCK, null)));
         assertEquals(List.of("车锁"), before.functions());
+        assertEquals("已配置", status(before, "GALAXY_V1:LOCK_TOGGLE"));
         assertEquals("已配置", status(before, "GALAXY_V1:UNLOCK"));
         assertEquals("已配置 · 当前方向不可用", status(before, "GALAXY_V1:LOCK"));
         assertEquals("未配置", status(before, "GALAXY_V1:FIND"));
@@ -27,6 +28,7 @@ public final class MiHomeCommandListTest {
         var after = MiHomeCommandList.read(brand, CARD, true, Set.of(first),
                 Map.of(CarAction.FIND, control(brand, CARD, first, null, null)));
         assertEquals(List.of("寻车"), after.functions());
+        assertEquals("未配置", status(after, "GALAXY_V1:LOCK_TOGGLE"));
         assertEquals("未配置", status(after, "GALAXY_V1:UNLOCK"));
         assertEquals("已配置", status(after, "GALAXY_V1:FIND"));
     }
@@ -42,16 +44,19 @@ public final class MiHomeCommandListTest {
 
         var vented = MiHomeCommandList.read(brand, CARD, true, Set.of(vent),
                 Map.of(CarAction.WINDOW_VENT, ventClose));
+        assertEquals("已配置", status(vented, "GALAXY_V1:WINDOW_TOGGLE"));
         assertEquals("已配置", status(vented, "GALAXY_V1:WINDOW_CLOSE"));
         assertEquals("已配置 · 当前方向不可用", status(vented, "GALAXY_V1:WINDOW_VENT"));
         assertEquals("未配置", status(vented, "GALAXY_V1:WINDOW_OPEN"));
 
         var fullyOpen = MiHomeCommandList.read(brand, CARD, true, Set.of(vent, full),
                 Map.of(CarAction.WINDOW_VENT, ventOpen, CarAction.WINDOW_OPEN, fullClose));
+        assertEquals("已配置", status(fullyOpen, "GALAXY_V1:WINDOW_TOGGLE"));
         assertEquals("已配置", status(fullyOpen, "GALAXY_V1:WINDOW_CLOSE"));
 
         var closed = MiHomeCommandList.read(brand, CARD, true, Set.of(vent, full),
                 Map.of(CarAction.WINDOW_VENT, ventOpen, CarAction.WINDOW_OPEN, fullOpen));
+        assertEquals("已配置", status(closed, "GALAXY_V1:WINDOW_TOGGLE"));
         assertEquals("已配置 · 当前方向不可用", status(closed, "GALAXY_V1:WINDOW_CLOSE"));
         assertEquals("已配置", status(closed, "GALAXY_V1:WINDOW_OPEN"));
         assertEquals("已配置", status(closed, "GALAXY_V1:WINDOW_VENT"));
@@ -65,14 +70,17 @@ public final class MiHomeCommandListTest {
                 CarAction.CLIMATE, new BrandAdapter.Control(null, "加载中"));
         var partial = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second), live);
         assertEquals(MiHomeCommandList.CardState.PARTIAL, partial.state());
+        assertEquals("已配置 · 当前方向待确认", status(partial, "GEELY_V1:LOCK_TOGGLE"));
         assertEquals("已配置 · 当前方向待确认", status(partial, "GEELY_V1:LOCK"));
         assertEquals("配置待确认", status(partial, "GEELY_V1:CLIMATE"));
 
         var unreadable = MiHomeCommandList.read(brand, CARD, false, Set.of(first), live);
         assertEquals(MiHomeCommandList.CardState.UNREADABLE, unreadable.state());
         assertTrue(unreadable.functions().isEmpty());
+        assertEquals("配置待确认", status(unreadable, "GEELY_V1:LOCK_TOGGLE"));
         assertEquals("配置待确认", status(unreadable, "GEELY_V1:LOCK"));
         var unbound = MiHomeCommandList.read(brand, AppWidgetManager.INVALID_APPWIDGET_ID, false, Set.of(), Map.of());
+        assertEquals("未绑定小组件", status(unbound, "GEELY_V1:LOCK_TOGGLE"));
         assertEquals("未绑定小组件", status(unbound, "GEELY_V1:LOCK"));
         assertEquals("仅测试通知接收", status(unbound, "GEELY_V1:TEST"));
     }
@@ -98,6 +106,7 @@ public final class MiHomeCommandListTest {
         var geely = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second), stale);
         assertTrue(geely.functions().isEmpty());
         assertTrue(geely.rows().stream().allMatch(row -> row.code().startsWith("GEELY_V1:")));
+        assertTrue(geely.rows().stream().anyMatch(row -> row.code().equals("GEELY_V1:LOCK_TOGGLE")));
 
         String zeekrSlot = BrandConfig.ZEEKR.slots.get(0);
         var zeekr = MiHomeCommandList.read(BrandConfig.ZEEKR, CARD, true, Set.of(zeekrSlot),
