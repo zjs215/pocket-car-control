@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import java.util.UUID;
 
 import com.otrong.carcontrol.phone.GalaxyProximityPolicy.Band;
 
@@ -17,26 +19,56 @@ final class GalaxyLiveIsland {
     static final String OPEN = "com.otrong.carcontrol.phone.OPEN_GALAXY_KEY";
     static final int ID = 70570;
     private static final String CHANNEL = "galaxy_key_live";
-    private Band previous;
+    static final String CONTROL = "com.otrong.carcontrol.phone.GALAXY_NOTICE_CONTROL";
+    private static final String TOKEN = "noticeToken";
+    private static final String DIRECTION = "noticeDirection";
+    private static final long LEASE_MS = 120_000L;
+    private final Controls controls = new Controls();
+    private Display shown;
+    private long postedAt;
+
+    record Display(Band band, int progress, String feedback, boolean actionable, long session) {
+        boolean needsUpdate(Display old, long elapsed) {
+            return old == null || band != old.band || session != old.session || actionable != old.actionable
+                    || !feedback.equals(old.feedback) || elapsed >= LEASE_MS / 2
+                    || elapsed >= 2000 && Math.abs(progress - old.progress) >= 3;
+        }
+    }
+
+    // One authorization per continuous near visit, replaced after either action or loss of eligibility.
+    static final class Controls {
+        private String token;
+        private long session;
+
+        String sync(long current, boolean allowed) {
+            if (!allowed || current == 0) token = null;
+            else if (current != session || token == null) token = UUID.randomUUID().toString();
+            session = current;
+            return token;
+        }
+
+        ControlDirection consume(long current, String presented, String direction) {
+            if (session != current || token == null || !token.equals(presented)) return null;
+            ControlDirection target = ControlDirection.fromId(direction);
+            if (target != ControlDirection.LOCK && target != ControlDirection.UNLOCK) return null;
+            token = null;
+            return target;
+        }
+    }
+
+    ControlDirection consume(Intent intent, long current) {
+        if (shown == null || !shown.actionable() || SystemClock.elapsedRealtime() - postedAt >= LEASE_MS) return null;
+        return controls.consume(current, intent.getStringExtra(TOKEN), intent.getStringExtra(DIRECTION));
+    }
 
     static int percent(int dbm) {
         return Math.round((Math.min(-66, Math.max(-100, dbm)) + 100) * 100f / 34);
     }
 
-    String transition(Band band) {
-        if (previous == band) return null;
-        Band from = previous;
-        previous = band;
-        return switch (band) {
-            case NEAR -> "已靠近";
-            case MIDDLE -> "缓冲区";
-            case FAR -> from == null ? "待命" : "离车中";
-        };
-    }
-
     void clear(Context context) {
-        if (previous == null) return;
-        previous = null;
+        controls.sync(0, false);
+        if (shown == null) return;
+        shown = null;
         cancel(context);
     }
 
@@ -49,44 +81,82 @@ final class GalaxyLiveIsland {
     }
 
     @SuppressLint("MissingPermission")
-    void update(Context context, Band band, int dbm, String body) {
-        if (Build.VERSION.SDK_INT < 36) return;
-        String status = transition(band);
-        if (status == null) return;
+    void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        boolean actionable = band == Band.NEAR && matched && feedback.isEmpty();
+        int progress = band == null ? 0 : percent(dbm);
+        Display next = new Display(band, progress, feedback, actionable, session);
+        long now = SystemClock.elapsedRealtime();
+        if (!next.needsUpdate(shown, now - postedAt)) return;
+        String token = controls.sync(session, actionable);
+        String status = band == null ? "已连接" : switch (band) {
+            case NEAR -> "已靠近";
+            case MIDDLE -> "缓冲区";
+            case FAR -> "远场";
+        };
         try {
             NotificationManager manager = context.getSystemService(NotificationManager.class);
-            if (!manager.areNotificationsEnabled()) return;
+            if (!manager.areNotificationsEnabled()) {
+                clear(context);
+                return;
+            }
             NotificationChannel channel = new NotificationChannel(CHANNEL, "银河钥匙实况通知",
                     NotificationManager.IMPORTANCE_DEFAULT);
             channel.setSound(null, null);
             manager.createNotificationChannel(channel);
-            int progress = percent(dbm);
-            try {
+            String text = feedback.isEmpty() ? body : feedback;
+            boolean posted = false;
+            if (Build.VERSION.SDK_INT >= 36) try {
                 // API 36.0 lacks the named 36.1 builder setter. Older systems ignore the extra.
                 Bundle extras = new Bundle();
                 extras.putBoolean("android.requestPromotedOngoing", true);
                 Notification.ProgressStyle style = new Notification.ProgressStyle()
                         .setProgressStartIcon(Icon.createWithResource(context, R.drawable.ic_key_bluetooth))
                         .setProgressEndIcon(Icon.createWithResource(context, R.drawable.ic_key_lock))
-                        .setProgress(progress);
-                manager.notify(ID, base(context, status, body).addExtras(extras)
+                        .setProgress(progress).setProgressIndeterminate(band == null);
+                manager.notify(ID, base(context, status, text, token).addExtras(extras)
                         .setShortCriticalText(status).setStyle(style).build());
+                posted = true;
             } catch (RuntimeException | LinkageError unsupported) {
-                manager.notify(ID, base(context, status, body).setProgress(100, progress, false).build());
+                // Some vendor builds only accept the standard progress style.
             }
+            if (!posted) manager.notify(ID, base(context, status, text, token)
+                    .setProgress(100, progress, band == null).build());
+            shown = next;
+            postedAt = now;
         } catch (RuntimeException ignored) {
+            clear(context);
             // Notification restrictions must not interrupt key monitoring.
         }
     }
 
-    private Notification.Builder base(Context context, String status, String body) {
+    private Notification.Action action(Context context, ControlDirection direction, String token) {
+        if (Build.VERSION.SDK_INT < 31) throw new IllegalStateException("Android 12 required");
+        boolean lock = direction == ControlDirection.LOCK;
+        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(CONTROL)
+                .putExtra(TOKEN, token).putExtra(DIRECTION, direction.id);
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT;
+        // PendingIntent identity ignores extras. Never update a previous visit's buttons in place.
+        intent.setIdentifier(token);
+        PendingIntent click = PendingIntent.getService(context, lock ? ID + 1 : ID + 2, intent, flags);
+        return new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_lock),
+                lock ? "上锁" : "解锁", click).setAuthenticationRequired(true).build();
+    }
+
+    private Notification.Builder base(Context context, String status, String body, String token) {
         Intent open = new Intent(context, MainActivity.class).setAction(OPEN)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        return new Notification.Builder(context, CHANNEL)
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_key_bluetooth)
                 .setContentTitle("银河蓝牙钥匙 · " + status).setContentText(body)
                 .setContentIntent(PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
-                .setOngoing(true).setTimeoutAfter(5000);
+                // Renew while monitoring. A killed process cannot leave permanent controls behind.
+                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(LEASE_MS);
+        if (token != null && Build.VERSION.SDK_INT >= 31) {
+            builder.addAction(action(context, ControlDirection.LOCK, token));
+            builder.addAction(action(context, ControlDirection.UNLOCK, token));
+        }
+        return builder;
     }
 }

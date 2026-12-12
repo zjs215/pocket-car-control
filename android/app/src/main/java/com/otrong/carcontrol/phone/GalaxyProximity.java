@@ -136,26 +136,8 @@ final class GalaxyProximity {
         };
     }
 
-    private static final String LIVE_ISLAND = "galaxyProximity.liveIsland";
-
-    boolean liveIsland() {
-        return Build.VERSION.SDK_INT >= 36 && prefs.getBoolean(LIVE_ISLAND, false);
-    }
-
-    void setLiveIsland(boolean live) {
-        if (Build.VERSION.SDK_INT < 36 || live == liveIsland()) return;
-        prefs.edit().putBoolean(LIVE_ISLAND, live).apply();
-        if (!live) GalaxyLiveIsland.cancel(app);
-        if (!live && !ProximityDynamicIslandOverlay.canDraw(app)) setNearQuickNoticeEnabled(false);
-        else {
-            recheckMonitoring();
-            app.changed();
-        }
-    }
-
     boolean nearQuickNoticeEnabled() {
-        return binding != null && prefs.getBoolean(NEAR_QUICK_NOTICE, false)
-                && (liveIsland() || ProximityDynamicIslandOverlay.canDraw(app));
+        return supported() && binding != null && prefs.getBoolean(NEAR_QUICK_NOTICE, false);
     }
 
     boolean hasEnabledAction() {
@@ -401,7 +383,7 @@ final class GalaxyProximity {
     void setNearQuickNoticeEnabled(boolean value) {
         if (binding == null || prefs.getBoolean(NEAR_QUICK_NOTICE, false) == value) return;
         prefs.edit().putBoolean(NEAR_QUICK_NOTICE, value).apply();
-        if (!value && liveIsland()) GalaxyLiveIsland.cancel(app);
+        if (!value) GalaxyLiveIsland.cancel(app);
         revision++;
         if (!hasEnabledAction()) stop();
         else recheckMonitoring();
@@ -489,7 +471,7 @@ final class GalaxyProximity {
     String start(Activity activity) {
         if (!supported()) return "后台蓝牙钥匙监测需要 Android 12 或更新版本";
         if (running()) return "监测已启动";
-        if (!hasEnabledAction()) return "请先开启自动动作或近距离灵动岛";
+        if (!hasEnabledAction()) return "请先开启自动动作或近距离车锁通知";
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
         session = ++nextSession;

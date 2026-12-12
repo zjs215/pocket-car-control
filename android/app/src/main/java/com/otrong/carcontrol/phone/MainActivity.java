@@ -2036,7 +2036,7 @@ public final class MainActivity extends Activity {
         boolean quickNoticeOn = !lynk && proximity.nearQuickNoticeEnabled();
         String currentStatus = lynk ? app.lynkKey.status() : proximity.status();
         String detail = switch (step) {
-            case READY -> !unlockOn && !lockOn && !quickNoticeOn ? "开启要使用的自动动作或近距离灵动岛后即可启用监测。"
+            case READY -> !unlockOn && !lockOn && !quickNoticeOn ? "开启要使用的自动动作或近距离车锁通知后即可启用监测。"
                     : "监测已暂停".equals(currentStatus) ? "" : currentStatus;
             case MONITORING -> lynk ? currentStatus : proximity.monitoringSummary();
             case UNSUPPORTED -> "自动监测需要支持低功耗蓝牙的 Android 12 或更新版本手机。";
@@ -2242,54 +2242,18 @@ public final class MainActivity extends Activity {
 
     private Switch addNearQuickNoticeSwitch(LinearLayout content, GalaxyProximity proximity) {
         LinearLayout line = row();
-        line.addView(text("近距离灵动岛", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-        Switch toggle = styledSwitch("近距离灵动岛");
+        line.addView(text("近距离车锁通知", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch toggle = styledSwitch("近距离车锁通知");
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (renderingKeySwitches) return;
-            if (checked && !proximity.liveIsland() && !ProximityDynamicIslandOverlay.canDraw(this)) {
-                button.setChecked(false);
-                dialogs.builder()
-                        .setTitle("需要悬浮窗权限")
-                        .setMessage("在屏幕顶部显示仿灵动岛快捷控车胶囊，需要开启“显示在其他应用上层”权限。授权后请返回并重新打开此开关。")
-                        .setNegativeButton("暂不开启", null)
-                        .setPositiveButton("去开启", (dialog, which) -> {
-                            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:" + getPackageName()));
-                            try {
-                                startActivity(intent);
-                            } catch (ActivityNotFoundException | SecurityException unavailable) {
-                                Toast.makeText(this, "请在系统设置中手动允许悬浮窗", Toast.LENGTH_LONG).show();
-                            }
-                        })
-                        .show();
-                return;
-            }
             if (proximity != null && app.loadedCarKey() == proximity) {
                 proximity.setNearQuickNoticeEnabled(checked);
             }
         });
         line.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
         add(content, line, 0);
-        android.widget.RadioGroup modes = new android.widget.RadioGroup(this);
-        modes.setOrientation(LinearLayout.HORIZONTAL);
-        android.widget.RadioButton overlay = new android.widget.RadioButton(this);
-        android.widget.RadioButton live = new android.widget.RadioButton(this);
-        overlay.setText("悬浮窗");
-        live.setText("实况通知");
-        for (var option : new android.widget.RadioButton[]{overlay, live}) {
-            option.setId(View.generateViewId());
-            option.setTextColor(INK);
-            modes.addView(option, new LinearLayout.LayoutParams(0, dp(48), 1));
-        }
-        live.setEnabled(Build.VERSION.SDK_INT >= 36);
-        if (!live.isEnabled()) live.setAlpha(0.45f);
-        modes.check(proximity.liveIsland() ? live.getId() : overlay.getId());
-        modes.setOnCheckedChangeListener((group, id) -> {
-            if (app.loadedCarKey() == proximity) proximity.setLiveIsland(id == live.getId());
-        });
-        add(content, modes, 0);
-        add(content, text(live.isEnabled() ? "实况通知无需悬浮窗权限，区域变化时显示约 5 秒。快捷车锁仅限悬浮窗。"
-                : "实况通知需要 Android 16 及以上，当前可使用悬浮窗。", 12, MUTED, false), 2);
+        add(content, text("蓝牙范围内持续显示，靠近后展开通知可上锁、解锁。操作前需要解锁手机。"
+                + (Build.VERSION.SDK_INT >= 36 ? "支持实况通知。" : ""), 12, MUTED, false), 2);
         return toggle;
     }
 
