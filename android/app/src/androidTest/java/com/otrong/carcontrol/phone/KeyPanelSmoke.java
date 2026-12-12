@@ -182,11 +182,11 @@ final class KeyPanelSmoke {
                 context.getSharedPreferences("key_panel_display_fixture", Context.MODE_PRIVATE));
         String identity = "Lynk&CoVehicle007 · 地址尾号 10:01";
         var unbound = new MainActivity.KeyCardContent(MainActivity.KeyStep.KEY, "", "", GalaxyProximity.ScanState.STOPPED,
-                null, false, false, false);
+                null, false, false, false, false);
         var waiting = show(activity, null, unbound);
         require(find(waiting, "绑定蓝牙钥匙") != null && find(waiting, "靠近自动解锁") == null, "unbound actions");
         var ready = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
-                null, false, true, true);
+                null, false, true, true, false);
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
         require(find(panel, identity) != null && find(panel, "自动车锁方案") != null, "key details");
@@ -196,13 +196,13 @@ final class KeyPanelSmoke {
         require(find(panel, "展开蓝牙钥匙信息").performClick() && find(panel, identity) != null, "expand");
         save(panel, context, "key-ready-fixture.png");
         var lockOnly = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
-                null, false, false, true);
+                null, false, false, true, false);
         require(find(show(activity, null, lockOnly), "允许唤醒官方钥匙") == null, "lock-only wake switch");
         String status = "靠近解锁 · 已确认远场，等待稳定靠近\n离开上锁 · 等待确认近场\n解锁方案 · 默认方案 · -70 dBm"
                 + "\n官方唤醒 · 领克钥匙服务已响应\n蓝牙链路 · 等待已核对的本车连接";
         var radio = new MainActivity.KeyCardContent(MainActivity.KeyStep.MONITORING, identity, status,
                 GalaxyProximity.ScanState.BALANCED, new GalaxyProximity.Signal(false, -88, GalaxyProximityPolicy.Band.FAR),
-                false, true, true);
+                false, true, true, false);
         panel = show(activity, null, radio);
         require(find(panel, "监测中 · 平衡扫描") != null && find(panel, "广播信号 · -88 dBm · 远场") != null, "broadcast status");
         require(find(panel, "停止监测") != null && find(panel, status) != null, "progress and profile");
@@ -214,7 +214,7 @@ final class KeyPanelSmoke {
         require(viewport.getScrollY() > 0, "could not scroll to the link status");
         var connected = new MainActivity.KeyCardContent(MainActivity.KeyStep.MONITORING, identity, status,
                 GalaxyProximity.ScanState.CONNECTED, new GalaxyProximity.Signal(true, -62, GalaxyProximityPolicy.Band.NEAR),
-                false, true, true);
+                false, true, true, false);
         require(find(show(activity, null, connected), "连接态信号 · -62 dBm · 近场") != null, "connection sample");
         panel = show(activity, galaxy, radio);
         require(find(panel, "广播信号 · -88 dBm · 远场") != null
