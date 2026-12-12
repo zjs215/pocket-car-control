@@ -1,103 +1,70 @@
 package com.otrong.carcontrol.phone;
 
 import android.app.Instrumentation;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.TextView;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.atomic.AtomicInteger;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.provider.Settings;
 
-/** Uses only synthetic lock states and local callbacks. */
+import com.otrong.carcontrol.phone.GalaxyProximityPolicy.Band;
+
+/** Tests notification rendering and intent identity only. Never sends a vehicle command. */
 final class IslandSmoke {
-    private static View find(View view, String text) {
-        if (view.getVisibility() != View.VISIBLE) return null;
-        if (view instanceof TextView label && text.contentEquals(label.getText())) return view;
-        if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View result = find(group.getChildAt(i), text);
-                if (result != null) return result;
-            }
-        }
-        return null;
-    }
-
-    private static android.app.Notification active(android.app.NotificationManager manager) {
+    private static Notification active(NotificationManager manager) {
         for (var item : manager.getActiveNotifications()) {
             if (item.getId() == GalaxyLiveIsland.ID) return item.getNotification();
         }
         return null;
     }
 
+    @android.annotation.TargetApi(31)
+    private static PendingIntent check(Notification notification, int index, String label) {
+        var action = notification.actions[index];
+        if (!label.contentEquals(action.title) || !action.isAuthenticationRequired()
+                || !action.actionIntent.isImmutable() || !action.actionIntent.isService()) {
+            throw new AssertionError(label);
+        }
+        return action.actionIntent;
+    }
+
     @android.annotation.TargetApi(36)
     static String live(Instrumentation runner) throws Exception {
         var context = runner.getTargetContext();
-        var manager = context.getSystemService(android.app.NotificationManager.class);
-        if (ProximityDynamicIslandOverlay.canDraw(context)) throw new AssertionError("disable overlay first");
+        var manager = context.getSystemService(NotificationManager.class);
+        if (Settings.canDrawOverlays(context)) throw new AssertionError("disable overlay first");
         var island = new GalaxyLiveIsland();
         try {
-            island.update(context, GalaxyProximityPolicy.Band.MIDDLE, -83, "广播信号 · -83 dBm");
-            Thread.sleep(700);
+            island.update(context, Band.NEAR, -67, "广播信号 · -67 dBm", "", true, 1);
+            Thread.sleep(6200);
             var n = active(manager);
-            if (n == null || n.contentIntent == null || n.actions != null && n.actions.length != 0
-                    || n.getTimeoutAfter() != 5000 || !n.extras.getBoolean("android.requestPromotedOngoing")
+            if (n == null || n.contentIntent == null || n.actions == null || n.actions.length != 2
+                    || (n.flags & Notification.FLAG_ONGOING_EVENT) == 0
+                    || !n.extras.getBoolean("android.requestPromotedOngoing")
                     || !n.hasPromotableCharacteristics()) throw new AssertionError("live notification " + n);
-            island.update(context, GalaxyProximityPolicy.Band.MIDDLE, -82, "不应更新");
-            Thread.sleep(300);
-            if (!active(manager).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("-83"))
-                throw new AssertionError("duplicate update");
-            island.clear(context);
-            Thread.sleep(350);
-            if (active(manager) != null) throw new AssertionError("cancel");
-            island.update(context, GalaxyProximityPolicy.Band.NEAR, -66, "广播信号 · -66 dBm");
+            var lock = check(n, 0, "上锁");
+            var unlock = check(n, 1, "解锁");
+            if (lock.equals(unlock)) throw new AssertionError("same intent");
+            island.update(context, Band.MIDDLE, -83, "广播信号 · -83 dBm", "", true, 1);
             Thread.sleep(600);
-            if (active(manager) == null) throw new AssertionError("reentry");
-            Thread.sleep(5000);
-            if (active(manager) != null) throw new AssertionError("timeout");
-            return "PASS live notification without overlay, promotion eligibility, dedup, cancellation and timeout";
+            n = active(manager);
+            if (n == null || n.actions != null && n.actions.length != 0) throw new AssertionError("buffer");
+            island.update(context, null, 0, "蓝牙已连接 · 等待测距", "", true, 1);
+            Thread.sleep(600);
+            n = active(manager);
+            if (n == null || n.actions != null && n.actions.length != 0) throw new AssertionError("stale");
+            island.update(context, Band.NEAR, -66, "广播信号 · -66 dBm", "", true, 1);
+            Thread.sleep(600);
+            if (check(active(manager), 1, "解锁").equals(unlock)) throw new AssertionError("reused token");
+            island.update(context, Band.NEAR, -66, "广播信号 · -66 dBm", "", false, 1);
+            Thread.sleep(600);
+            n = active(manager);
+            if (n == null || n.actions != null && n.actions.length != 0) throw new AssertionError("card mismatch");
+            island.clear(context);
+            Thread.sleep(500);
+            if (active(manager) != null) throw new AssertionError("cancel");
+            return "PASS ongoing live notification, authenticated distinct buttons, stale signal, reentry and cancel";
         } finally {
             island.clear(context);
-        }
-    }
-
-    static String exercise(Instrumentation runner) throws Exception {
-        AtomicInteger clicks = new AtomicInteger();
-        FutureTask<ProximityDynamicIslandOverlay> create = new FutureTask<>(() -> {
-            var context = runner.getTargetContext();
-            if (!ProximityDynamicIslandOverlay.canDraw(context)) throw new AssertionError("overlay permission");
-            var overlay = new ProximityDynamicIslandOverlay(context, new ProximityDynamicIslandOverlay.ActionHandler() {
-                public void onControl(ControlDirection direction) {
-                    clicks.addAndGet(direction == ControlDirection.UNLOCK ? 1 : 10);
-                }
-                public void onDismiss() { clicks.addAndGet(100); }
-            });
-            overlay.showOrUpdate("测试车辆", KeyLockRefreshCoordinator.LockState.LOCKED, "", true);
-            return overlay;
-        });
-        runner.runOnMainSync(create);
-        var overlay = create.get();
-        try {
-            runner.waitForIdleSync();
-            FutureTask<String> check = new FutureTask<>(() -> {
-                var field = ProximityDynamicIslandOverlay.class.getDeclaredField("root");
-                field.setAccessible(true);
-                View root = (View) field.get(overlay);
-                if (!root.isAttachedToWindow() || find(root, "已闭锁") == null) throw new AssertionError("attach");
-                find(root, "解锁").performClick();
-                if (clicks.get() != 1) throw new AssertionError("unlock");
-                overlay.showOrUpdate("测试车辆", KeyLockRefreshCoordinator.LockState.UNLOCKED, "模拟反馈", false);
-                if (find(root, "模拟反馈") == null) throw new AssertionError("feedback");
-                find(root, "上锁").performClick();
-                find(root, "收起").performClick();
-                if (find(root, "上锁") != null) throw new AssertionError("collapse");
-                ((View) find(root, "控车").getParent()).performClick();
-                find(root, "✕").performClick();
-                if (clicks.get() != 111) throw new AssertionError("callbacks");
-                return "PASS island attach, lock/unlock callbacks, feedback, collapse, expand, dismiss";
-            });
-            runner.runOnMainSync(check);
-            return check.get();
-        } finally {
-            runner.runOnMainSync(overlay::hide);
         }
     }
 }

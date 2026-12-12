@@ -169,11 +169,9 @@ public final class GalaxyProximityService extends Service {
     private String lastSignatureProviderIdentity;
     private GalaxyProximity.SignatureState cachedSignatureState = GalaxyProximity.SignatureState.LOADING;
     private boolean confirmedSignatureThisBinding;
-    private final ProximityQuickNoticePolicy quickNoticePolicy = new ProximityQuickNoticePolicy();
     private GalaxyProximityPolicy quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
     private String quickControlFeedback = "";
     private long quickControlFeedbackUntilMs;
-    private ProximityDynamicIslandOverlay islandOverlay;
     private final GalaxyLiveIsland liveIsland = new GalaxyLiveIsland();
     private boolean foregroundChannelCreated;
 
@@ -182,6 +180,14 @@ public final class GalaxyProximityService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (intent != null && GalaxyLiveIsland.CONTROL.equals(intent.getAction())) {
+            if (session == 0) {
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+            executeQuickIslandControl(intent);
+            return START_STICKY;
         }
         GalaxyProximity loaded = app.loadedCarKey();
         if (loaded == null) loaded = app.openCarKey();
@@ -517,93 +523,70 @@ public final class GalaxyProximityService extends Service {
     }
     private void hideQuickControlNotice() {
         liveIsland.clear(this);
-        quickNoticePolicy.reset();
         quickControlFeedback = "";
         quickControlFeedbackUntilMs = 0L;
-        if (islandOverlay != null) islandOverlay.hide();
     }
 
-    private void updateQuickControlNotice(boolean unlock, boolean lock, GalaxyProximity.SignatureState cardState,
-                                          KeyLockRefreshCoordinator.LockState lockState) {
-        if (lastEvaluatedAt >= quickControlFeedbackUntilMs) quickControlFeedback = "";
-        GalaxyProximityPolicy signal = unlock && engine.effectiveUnlockProfile() != null
+    private GalaxyProximityPolicy noticeSignal(boolean unlock, boolean lock) {
+        return unlock && engine.effectiveUnlockProfile() != null
                 ? engine.activePolicy(ControlDirection.UNLOCK)
                 : lock ? engine.activePolicy(ControlDirection.LOCK) : quickNoticeRssi;
-        GalaxyProximityPolicy.Band band = signal.signalBand();
-        if (proximity != null && proximity.liveIsland()) {
-            quickNoticePolicy.reset();
-            if (islandOverlay != null) islandOverlay.hide();
-            if (proximity.nearQuickNoticeEnabled() && proximity.current(session) && !chargingPaused
-                    && cardState != GalaxyProximity.SignatureState.CHANGED && proximity.matchesAuthorizedCard(selected)
-                    && sampleFresh(lastEvaluatedAt) && band != null && signal.smoothedRssi() != Integer.MIN_VALUE) {
-                liveIsland.update(this, band, signal.smoothedRssi(),
-                        new GalaxyProximity.Signal(sampleSource == SampleSource.CONNECTION, engine.lastRssi(), band).label());
-            } else liveIsland.clear(this);
-            return;
-        }
-        liveIsland.clear(this);
-        boolean overlayAllowed = !isPhoneLocked();
-        ProximityQuickNoticePolicy.Decision decision = quickNoticePolicy.evaluate(new ProximityQuickNoticePolicy.State(
-                proximity != null && proximity.nearQuickNoticeEnabled() && overlayAllowed,
-                proximity != null && proximity.current(session) && !chargingPaused,
-                cardState != GalaxyProximity.SignatureState.CHANGED
-                        && proximity != null && proximity.matchesAuthorizedCard(selected),
-                sampleFresh(lastEvaluatedAt),
-                hasLiveKeyLink() || connectedRssi.connected() || keyAcl.recentlyConnected(lastEvaluatedAt),
-                band,
-                lockState,
-                quickControlFeedback
-        ));
-        switch (decision.action()) {
-            case CANCEL -> {
-                if (islandOverlay != null) islandOverlay.hide();
-            }
-            case SHOW, UPDATE -> showOrUpdateQuickIsland(decision.lockState(), decision.feedbackText(), decision.firstFloat());
-            case NONE -> {}
-        }
     }
 
-    private void showOrUpdateQuickIsland(KeyLockRefreshCoordinator.LockState lockState,
-                                           String feedback, boolean firstFloat) {
-        if (proximity == null || selected == null || !ProximityDynamicIslandOverlay.canDraw(this)) {
-            if (islandOverlay != null) islandOverlay.hide();
+    private void updateQuickControlNotice(boolean unlock, boolean lock, GalaxyProximity.SignatureState cardState) {
+        if (!proximity.nearQuickNoticeEnabled() || chargingPaused || selected == null
+                || cardState == GalaxyProximity.SignatureState.CHANGED || !proximity.matchesAuthorizedCard(selected)) {
+            hideQuickControlNotice();
             return;
         }
-        if (islandOverlay == null) {
-            islandOverlay = new ProximityDynamicIslandOverlay(this, new ProximityDynamicIslandOverlay.ActionHandler() {
-                @Override public void onControl(ControlDirection direction) { executeQuickIslandControl(direction); }
-                @Override public void onDismiss() { quickNoticePolicy.dismissCurrentVisit(); }
-            });
+        GalaxyProximityPolicy signal = noticeSignal(unlock, lock);
+        boolean fresh = sampleFresh(lastEvaluatedAt) && signal.hasFreshSample(lastEvaluatedAt)
+                && signal.signalBand() != null
+                && signal.smoothedRssi() != Integer.MIN_VALUE;
+        if (!fresh && !hasLiveKeyLink()) {
+            hideQuickControlNotice();
+            return;
         }
-        islandOverlay.showOrUpdate(proximity.savedKeyLabel(), lockState, feedback, firstFloat);
+        if (lastEvaluatedAt >= quickControlFeedbackUntilMs) quickControlFeedback = "";
+        var band = fresh ? signal.signalBand() : null;
+        String body = fresh ? new GalaxyProximity.Signal(sampleSource == SampleSource.CONNECTION,
+                engine.lastRssi(), band).label() : "蓝牙已连接 · 等待测距";
+        liveIsland.update(this, band, signal.smoothedRssi(), body, quickControlFeedback,
+                cardState == GalaxyProximity.SignatureState.MATCHED, session);
     }
 
     private boolean isPhoneLocked() {
         var keyguard = getSystemService(android.app.KeyguardManager.class);
-        return !screenOn || keyguard == null || keyguard.isKeyguardLocked();
+        return !screenOn || keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked();
+    }
+
+    private boolean currentNearSignal(long now) {
+        var signal = noticeSignal(canMonitorUnlock(LocalDateTime.now()), proximity.enabled(ControlDirection.LOCK));
+        return signal.hasFreshSample(now) && signal.signalBand() == GalaxyProximityPolicy.Band.NEAR;
     }
 
     private long nextIslandControlAt;
 
-    private void executeQuickIslandControl(ControlDirection direction) {
+    private void executeQuickIslandControl(Intent intent) {
         long now = SystemClock.elapsedRealtime();
-        if (now < nextIslandControlAt) return;
-        if (!quickNoticePolicy.isVisible() || isPhoneLocked() || chargingPaused
-                || !sampleFresh(now) || quickNoticeRssi.signalBand() == GalaxyProximityPolicy.Band.FAR
-                || proximity == null || selected == null || selected != proximity.binding()) {
+        ControlDirection direction = liveIsland.consume(intent, session);
+        if (direction == null) return;
+        if (now < nextIslandControlAt || isPhoneLocked() || chargingPaused
+                || charging.blocksAutomation(app.pauseKeyWhileCharging()) || proximity == null
+                || !proximity.current(session) || !proximity.nearQuickNoticeEnabled()
+                || selected == null || selected != proximity.binding() || !sampleFresh(now)
+                || !currentNearSignal(now)
+                || signatureState() != GalaxyProximity.SignatureState.MATCHED) {
             hideQuickControlNotice();
+            requestEvaluation();
             return;
         }
         nextIslandControlAt = now + 2000L;
-        if (proximity == null || !proximity.current(session) || proximity.liveIsland() || !proximity.nearQuickNoticeEnabled()) {
-            hideQuickControlNotice();
-            return;
-        }
         ActionRouter.DispatchResult result = app.actions.executeGalaxyQuickNoticeControl(
                 selected, direction);
         boolean warning = "blocked".equals(result.state()) || "unknown".equals(result.state());
         if (warning) {
-            String label = direction == ControlDirection.UNLOCK ? "灵动岛解锁" : "灵动岛上锁";
+            String label = direction == ControlDirection.UNLOCK ? "通知解锁" : "通知上锁";
             app.note(label, result.note(), true);
         }
         quickControlFeedback = result.note();
@@ -1194,6 +1177,7 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         if (preparingWindow) {
+            updateQuickControlNotice(unlock, lock, cardState);
             scanBeforeWindow(now);
             return;
         }
@@ -1249,6 +1233,7 @@ public final class GalaxyProximityService extends Service {
         }
         if (!proximity.current(session)) return;
         if (adapter == null) {
+            hideQuickControlNotice();
             String recovering = scanErrorCode == 0 ? "等待扫描启动预算" : "蓝牙扫描恢复中（错误 " + scanErrorCode + "）";
             showStatus(recovering);
             updateScanNotice(recovering);
@@ -1256,7 +1241,7 @@ public final class GalaxyProximityService extends Service {
             scheduleEvaluation(now, Math.max(1L, nextScanStartAt(scanNow) - scanNow));
             return;
         }
-        String scanNotice = !lock && !unlock && quickNotice ? "正在监测近距离灵动岛"
+        String scanNotice = !lock && !unlock && quickNotice ? "正在监测近距离车锁通知"
                 : (lock && !unlock ? "仅监测离开上锁" : SCANNING_NOTICE);
         updateScanNotice(scanNotice);
         if ((unlock || hasNotificationRoute(now.toLocalDateTime())) && app.voiceListenerConnected()
@@ -1298,8 +1283,7 @@ public final class GalaxyProximityService extends Service {
         if (watch) engine.updatePocketCover(pocket.coveredSince());
         else engine.clearPocketApproach();
         long nowWall = System.currentTimeMillis();
-        WidgetSnapshot quickSnapshot = cardState == GalaxyProximity.SignatureState.MATCHED
-                ? observeCurrentWidgetSnapshot(nowWall) : null;
+        if (cardState == GalaxyProximity.SignatureState.MATCHED) observeCurrentWidgetSnapshot(nowWall);
         boolean needRelockCheck = unlock && engine.unlockedThisVisit()
                 && engine.activePolicy(ControlDirection.UNLOCK).visit() == GalaxyProximityPolicy.Visit.NEAR
                 && lastUnlockDispatchedWallMs > 0L;
@@ -1347,16 +1331,7 @@ public final class GalaxyProximityService extends Service {
             evaluateProposal(proposal, cardState);
         }
         if (proximity.current(session)) {
-            KeyLockRefreshCoordinator.LockState quickLockState = quickSnapshot != null
-                    ? quickSnapshot.state() : KeyLockRefreshCoordinator.LockState.UNKNOWN;
-            if (quickLockState == KeyLockRefreshCoordinator.LockState.UNKNOWN
-                    && app.voiceListenerConnected()
-                    && app.galaxyKeyNotifications.identifies(selected.address(), nowWall)) {
-                Boolean explicitLock = app.galaxyKeyNotifications.explicitLockState();
-                if (Boolean.TRUE.equals(explicitLock)) quickLockState = KeyLockRefreshCoordinator.LockState.LOCKED;
-                else if (Boolean.FALSE.equals(explicitLock)) quickLockState = KeyLockRefreshCoordinator.LockState.UNLOCKED;
-            }
-            updateQuickControlNotice(unlock, lock, cardState, quickLockState);
+            updateQuickControlNotice(unlock, lock, cardState);
             boolean activeRanging = sampleFresh(lastEvaluatedAt) || connectedRssi.measuring()
                     || keyAcl.recentlyConnected(lastEvaluatedAt) || pendingDisconnectLock != null;
             updateWakeLock(activeRanging && !awayIdle, proposal != null || pendingDisconnectLock != null,
@@ -2112,6 +2087,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void stopRanging() {
+        hideQuickControlNotice();
         if (pocket != null) pocket.reset();
         discoveryBoost.clearWindow();
         engine.clearPocketApproach();
