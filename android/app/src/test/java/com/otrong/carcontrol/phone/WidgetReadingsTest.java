@@ -12,6 +12,36 @@ public final class WidgetReadingsTest {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final long NOW = Instant.parse("2026-11-24T01:16:00Z").toEpochMilli();
 
+    @Test public void vehiclePlugRequiresAnExplicitStatus() {
+        for (String value : new String[]{"已插枪", " 已插枪(交流) ", "已插枪（直流）", "充电枪已连接", "充电中", "正在充电"}) {
+            org.junit.Assert.assertTrue(value, VehiclePlugState.indicatesPlug(value));
+        }
+        for (String value : new String[]{"", "未插枪", "已拔枪", "充电口已打开", "充电中断", "预约充电", "充电完成", "行驶中"}) {
+            org.junit.Assert.assertFalse(value, VehiclePlugState.indicatesPlug(value));
+        }
+    }
+
+    @Test public void alternatingWarningsDoNotResumeAutomation() {
+        var card = new VehiclePlugState();
+        assertEquals(true, card.observe("已插枪(交流)", 0));
+        for (int i = 1; i <= 90; i++) {
+            String status = switch (i % 4) {
+                case 0 -> "已插枪";
+                case 1 -> "已驻车";
+                case 2 -> "车门未关";
+                default -> "已解锁";
+            };
+            assertEquals(true, card.observe(status, i * 3000L));
+        }
+        assertEquals(false, new VehiclePlugState().observe("已驻车", 270000));
+        assertEquals(true, card.observe("", 271000));
+        assertEquals(true, card.observe("已驻车", 370000));
+        assertEquals(true, card.observe("已解锁", 500000));
+        for (int i = 1; i < 12; i++) assertEquals(true, card.observe("已驻车", 500000 + i * 5000L));
+        assertEquals(false, card.observe("已驻车", 560000));
+        assertEquals(true, card.observe("已插枪", 561000));
+    }
+
     @Test public void zeekrRequiresAProviderTimeAndPreservesExplicitUnits() {
         assertEquals(VehicleStatus.EMPTY, WidgetReadings.parse(BrandConfig.ZEEKR, distance("277", "km"),
                 energy("666", "km", null), energy("666", "km", null), "", "", NOW, SHANGHAI));

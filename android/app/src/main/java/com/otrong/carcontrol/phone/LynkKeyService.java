@@ -865,12 +865,14 @@ public final class LynkKeyService extends Service {
         var result = app.actions.executeLynkAutoLock(requestedRun, ControlDirection.LOCK,
                 false, 0L,
                 () -> !charging.blocksAutomation(app.pauseKeyWhileCharging())
-                        && pendingDisconnectLock == grace && app.lynkKey.current(requestedRun)
+                        && pendingDisconnectLock == grace && !profiles.pausedByPlug(grace.plan())
+                        && app.lynkKey.current(requestedRun)
                         && run == requestedRun && !manualOverride
                         && SystemClock.elapsedRealtime() <= grace.deadlineElapsedMs()
                         && !vehicleDriving() && app.lynkKey.readyForDisconnectLock(requestedRun),
                 () -> !charging.blocksAutomation(app.pauseKeyWhileCharging())
-                        && pendingDisconnectLock == grace && app.lynkKey.current(requestedRun)
+                        && pendingDisconnectLock == grace && !profiles.pausedByPlug(grace.plan())
+                        && app.lynkKey.current(requestedRun)
                         && run == requestedRun && selectionRevision == profiles.selectionRevision()
                         && grace.manualDispatchSeq() == app.actions.nonProximityDispatchSeq()
                         && !vehicleDriving() && app.lynkKey.readyForDisconnectLock(requestedRun),
@@ -904,7 +906,8 @@ public final class LynkKeyService extends Service {
         }
         var choice = engine.activePolicy(ControlDirection.UNLOCK).sensitivity();
         var current = profiles.choose(location.current(), now);
-        if (engine.unlockSelectionRevision() != profiles.selectionRevision() || current == null) return false;
+        if (engine.unlockSelectionRevision() != profiles.selectionRevision() || current == null
+                || profiles.pausedByPlug(choice)) return false;
         if (choice.activeAt(now) && Objects.equals(choice, current)) return true;
         return choice.fallback() && !current.fallback() && current.activeAt(now)
                 && engine.smoothedRssi(ControlDirection.UNLOCK) >= current.dbm()

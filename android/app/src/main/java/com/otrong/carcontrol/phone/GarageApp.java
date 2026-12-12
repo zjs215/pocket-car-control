@@ -233,6 +233,10 @@ public final class GarageApp extends Application {
 
     boolean hideFromRecents() { return prefs.getBoolean(HIDE_FROM_RECENTS_KEY, false); }
 
+    boolean vehiclePluggedIn() {
+        return widgets != null && widgets.vehiclePluggedIn();
+    }
+
     boolean pauseKeyWhileCharging() { return prefs.getBoolean("bluetoothKey.pauseWhileCharging", true); }
 
     void setPauseKeyWhileCharging(boolean enabled) {

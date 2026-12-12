@@ -83,6 +83,9 @@ final class BluetoothKeyDisplay {
             return profiles.hasEnabledPlaces(direction) ? "时段外，暂无生效方案" : "暂无启用的方案";
         }
         if (match != null) return profileLabel(match);
+        if (profiles.pausedAt(direction, location == null ? null : location.current(), now)) {
+            return "车辆已插枪，本方案已暂停";
+        }
         if (!GalaxyUnlockLocation.allowed(context)) return "等待定位权限";
         if (location.locating()) return "正在定位";
         return location.current() == null ? "等待可用位置" : "无唯一匹配的地点方案";

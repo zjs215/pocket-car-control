@@ -181,12 +181,18 @@ public final class GalaxyProximityService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (intent != null && GalaxyLiveIsland.CONTROL.equals(intent.getAction())) {
+        if (intent != null && (GalaxyLiveIsland.CONTROL.equals(intent.getAction())
+                || GalaxyLiveIsland.DISMISS.equals(intent.getAction()))) {
             if (session == 0) {
                 stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
-            executeQuickIslandControl(intent);
+            if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
+                if (proximity != null && proximity.current(session) && liveIsland.dismiss(this, intent, session)) {
+                    proximity.setNoticeDismissed(true);
+                    hideQuickControlNotice();
+                }
+            } else executeQuickIslandControl(intent);
             return START_STICKY;
         }
         GalaxyProximity loaded = app.loadedCarKey();
@@ -534,7 +540,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void updateQuickControlNotice(boolean unlock, boolean lock, GalaxyProximity.SignatureState cardState) {
-        if (!proximity.nearQuickNoticeEnabled() || chargingPaused || selected == null
+        if (!proximity.nearQuickNoticeEnabled() || proximity.noticeDismissed() || chargingPaused || selected == null
                 || cardState == GalaxyProximity.SignatureState.CHANGED || !proximity.matchesAuthorizedCard(selected)) {
             hideQuickControlNotice();
             return;
@@ -1001,7 +1007,7 @@ public final class GalaxyProximityService extends Service {
 
     private boolean canDispatchUnlock(GalaxyUnlockProfiles.Choice choice, LocalDateTime now) {
         GalaxyUnlockProfiles.Choice current = chooseUnlockProfile(now);
-        if (choice == null || current == null) return false;
+        if (choice == null || current == null || proximity.unlockProfiles().pausedByPlug(choice)) return false;
         if (choice.equals(current)) return true;
         return choice.fallback() && !current.fallback() && current.activeAt(now)
                 && engine.smoothedRssi(ControlDirection.UNLOCK) >= current.dbm()
@@ -1196,6 +1202,10 @@ public final class GalaxyProximityService extends Service {
         long evalWall = System.currentTimeMillis();
         engine.onSignalTick(lastEvaluatedAt, hasLiveKeyLink() || keyAcl.recentlyConnected(lastEvaluatedAt),
                 lastAcceptedBroadcastAtMs, evalWall);
+        if (proximity.noticeDismissed() && engine.currentlyAbsentForVisit(lastEvaluatedAt)
+                && callback != null && !sampleFresh(lastEvaluatedAt)) {
+            proximity.setNoticeDismissed(false);
+        }
         if (engine.resetAfterSignalLoss(lastEvaluatedAt, this::hasLiveKeyLink)) {
             clearDisconnectLockGrace();
             cancelLockRetry();
@@ -1526,7 +1536,7 @@ public final class GalaxyProximityService extends Service {
                                 SystemClock.elapsedRealtime(), proposal, LocalDateTime.now())
                          && (direction == ControlDirection.LOCK ? canDispatchLock() : engine.unlockSelectionRevision()
                                 == proximity.unlockProfiles().selectionRevision()
-                                 && (proposal.pocketUnlock() || canDispatchUnlock(policy.sensitivity(), LocalDateTime.now()))),
+                                 && (proposal.pocketUnlock() ? pocketUnlockRangeValid() : canDispatchUnlock(policy.sensitivity(), LocalDateTime.now()))),
                         widgetStaleAllowed, allowInferredStaleUnlock);
         refreshCoordinator.resetAll();
         long postDispatchElapsedMs = SystemClock.elapsedRealtime();
@@ -1687,7 +1697,8 @@ public final class GalaxyProximityService extends Service {
                 () -> proximity != null && proximity.running() && proximity.matchesAuthorizedCard(selected)
                         && !proximity.hasConflictingVehicle(selected, false),
                 () -> !charging.blocksAutomation(app.pauseKeyWhileCharging())
-                        && pendingDisconnectLock == grace && keyAcl.disconnected()
+                        && pendingDisconnectLock == grace && !proximity.unlockProfiles().pausedByPlug(grace.plan())
+                        && keyAcl.disconnected()
                         && SystemClock.elapsedRealtime() <= grace.deadlineElapsedMs());
         if ("waiting".equals(result.state())) return;
         clearDisconnectLockGrace();

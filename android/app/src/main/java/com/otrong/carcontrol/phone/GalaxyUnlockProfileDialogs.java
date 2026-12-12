@@ -130,7 +130,7 @@ final class GalaxyUnlockProfileDialogs {
         Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
         wake.setEnabled(reviewVehicle != null);
         wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
-        Switch charging = addActionToggle(keyWake, "充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
+        Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
         if (galaxy) {
             Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
@@ -485,11 +485,11 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     private record ActionEditor(Switch unlock, SeekBar unlockDistance, Switch lock, SeekBar lockDistance,
-                                Switch pocket, Switch notification) {
+                                Switch pocket, Switch notification, Switch plugged) {
         GalaxyUnlockProfiles.Actions value() {
             return new GalaxyUnlockProfiles.Actions(unlock.isChecked(), GalaxyUnlockProfiles.MIN_DBM + unlockDistance.getProgress(),
                     lock.isChecked(), GalaxyUnlockProfiles.MIN_LOCK_DBM + lockDistance.getProgress(),
-                    pocket.isChecked(), notification != null && notification.isChecked());
+                    pocket.isChecked(), notification != null && notification.isChecked(), plugged.isChecked());
         }
     }
 
@@ -512,6 +512,8 @@ final class GalaxyUnlockProfileDialogs {
         add(content, lockDistance, 0);
         TextView gap = summary("同时启用时，上锁信号需比解锁弱至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm。");
         add(content, gap, 4);
+        Switch plugged = addActionToggle(content, "车辆已插枪时暂停本方案", settings.pauseWhenPlugged());
+        add(content, summary("官方卡片轮播出现已插枪或充电中时暂停自动解锁和上锁。连续观察 60 秒未再出现后恢复。"), 3);
         LinearLayout route = group();
         Switch notification = null;
         if (galaxy) {
@@ -529,7 +531,7 @@ final class GalaxyUnlockProfileDialogs {
         unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         showDistances.run();
-        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, notification);
+        return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, notification, plugged);
     }
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
@@ -554,6 +556,7 @@ final class GalaxyUnlockProfileDialogs {
         }
         if (actions.lock()) labels.add("上锁 " + thresholdLabel(actions.lockDbm()));
         if (!labels.isEmpty() && actions.preferNotification()) labels.add("优先官方通知");
+        if (!labels.isEmpty() && actions.pauseWhenPlugged()) labels.add("插枪时暂停");
         return labels.isEmpty() ? "未启用自动动作" : String.join(" · ", labels);
     }
 
