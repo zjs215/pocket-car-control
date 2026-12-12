@@ -41,6 +41,22 @@ public final class WindowControlTest {
         assertFalse(MiHomeVoice.Command.WINDOW_CLOSE.directionBlock(selected.target().direction()).isEmpty());
     }
 
+    @Test public void togglePrefersClosingOpenWindowAndFallsBackToAvailableSlot() {
+        var open = control(OPEN, "");
+        var close = control(CLOSE, "");
+        var loadingClose = control(CLOSE, "加载中");
+        assertEquals(WINDOW_VENT, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, open)));
+        assertEquals(WINDOW_VENT, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, close)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredToggleAction(Map.of(WINDOW_OPEN, open)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredToggleAction(Map.of(WINDOW_OPEN, close)));
+        assertEquals(WINDOW_VENT, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, close, WINDOW_OPEN, open)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, open, WINDOW_OPEN, close)));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, open, WINDOW_OPEN, open)));
+        assertEquals(WINDOW_VENT, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, close, WINDOW_OPEN, loadingClose)));
+        assertEquals(WINDOW_VENT, WindowControl.preferredToggleAction(Map.of(WINDOW_VENT, control(null, "请刷新银河卡片，核对车窗状态"))));
+        assertEquals(WINDOW_OPEN, WindowControl.preferredToggleAction(Map.of()));
+    }
+
     private static BrandAdapter.Control control(ControlDirection direction, String blockedReason) {
         var target = new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 1, 1, "window", "", "", "",
                 direction, null, 0);

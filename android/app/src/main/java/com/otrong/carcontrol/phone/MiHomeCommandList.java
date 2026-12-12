@@ -64,11 +64,18 @@ final class MiHomeCommandList {
             if (matches > 1) return "已配置 · 有多个同类按钮";
             return matches == 1 ? "已配置" : missing;
         }
-        CarAction action = command == MiHomeVoice.Command.WINDOW_CLOSE
-                ? WindowControl.preferredCloseAction(controls) : MiHomeVoice.action(brand.namespace, command);
+        CarAction action = switch (command) {
+            case WINDOW_CLOSE -> WindowControl.preferredCloseAction(controls);
+            case WINDOW_TOGGLE -> WindowControl.preferredToggleAction(controls);
+            default -> MiHomeVoice.action(brand.namespace, command);
+        };
         BrandAdapter.Control control = controls.get(action);
         if (control == null) return missing;
         BrandAdapter.Target target = control.target();
+        if (target.direction() == null && (command == MiHomeVoice.Command.LOCK_TOGGLE
+                || command == MiHomeVoice.Command.WINDOW_TOGGLE)) {
+            return "已配置 · 当前方向待确认";
+        }
         if (command.directionBlock(target.direction()).isEmpty()) return "已配置";
         return target.direction() == null ? "已配置 · 当前方向待确认" : "已配置 · 当前方向不可用";
     }

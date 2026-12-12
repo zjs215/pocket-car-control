@@ -239,8 +239,12 @@ final class ActionRouter {
         } else {
             Map<CarAction, BrandAdapter.Control> controls = app.activeBrand().resolve();
             action = proposal.action();
-            if (action == CarAction.WINDOW_OPEN && proposal.direction() == ControlDirection.CLOSE) {
-                action = WindowControl.preferredCloseAction(controls);
+            if (action == CarAction.WINDOW_OPEN) {
+                if (proposal.direction() == ControlDirection.CLOSE) {
+                    action = WindowControl.preferredCloseAction(controls);
+                } else if (proposal.direction() == null) {
+                    action = WindowControl.preferredToggleAction(controls);
+                }
             }
             control = controls.get(action);
         }
