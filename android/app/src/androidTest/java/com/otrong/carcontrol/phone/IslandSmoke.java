@@ -30,7 +30,7 @@ final class IslandSmoke {
     private static PendingIntent close(Notification n, int count) {
         if (n == null || n.actions == null || n.actions.length != count) throw new AssertionError("actions");
         var action = n.actions[count - 1];
-        if (!"×".contentEquals(action.title) || !action.actionIntent.isImmutable()
+        if (!"× 本轮不再显示".contentEquals(action.title) || !action.actionIntent.isImmutable()
                 || !action.actionIntent.isService()) throw new AssertionError("dismiss");
         return action.actionIntent;
     }

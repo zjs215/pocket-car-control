@@ -258,6 +258,10 @@ final class KeyPanelSmoke {
         var plugged = new AtomicBoolean(true);
         var restored = new GalaxyUnlockProfiles(prefs, 0, false, plugged::get);
         var now = java.time.LocalDateTime.now();
+        require(!restored.hasActiveNoticePlan(false, false, null, now), "disabled actions must not post waiting");
+        require(!restored.hasActiveNoticePlan(true, true, place.point(), now), "plug pause suppresses waiting");
+        require(restored.hasActiveNoticePlan(false, true, null, now), "active lock plan permits waiting");
+        require(restored.hasActiveNoticePlan(true, false, null, now), "active unlock plan permits waiting");
         require(restored.choose(place.point(), now) == null
                 && restored.chooseLock(place.point(), now, null, null) == null, "plugged place cannot fall back");
         require(restored.choose(null, now) != null && restored.chooseLock(null, now, null, null) != null,
@@ -274,6 +278,13 @@ final class KeyPanelSmoke {
                 .contains("车辆已插枪"), "plug pause shows before location hints");
         require(reloaded.choose(null, now) == null && reloaded.chooseLock(null, now, null, null) == null,
                 "default pause persists");
+        restored.setDefaults(new GalaxyUnlockProfiles.Actions(false, -75, false, -85));
+        plugged.set(false);
+        require(!restored.hasActiveNoticePlan(true, true, null, now), "no location match or default");
+        require(restored.hasActiveNoticePlan(true, true, place.point(), now), "active place");
+        restored.setEnabled(place.id(), false);
+        require(!restored.hasActiveNoticePlan(true, true, place.point(), now), "disabled place");
+        restored.setEnabled(place.id(), true);
         restored.setDefaults(profiles.defaults());
         var sharedWake = new AtomicBoolean();
         var plans = new GalaxyUnlockProfileDialogs(activity, new ThemeDialogs(activity, new ThemeStyles()), profiles,

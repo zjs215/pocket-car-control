@@ -336,6 +336,11 @@ final class GalaxyUnlockProfiles {
         for (var offset : zone.getValidOffsets(time)) boundaries.add(time.toInstant(offset));
     }
 
+    boolean hasActiveNoticePlan(boolean unlock, boolean lock, Point location, LocalDateTime time) {
+        return (unlock && chooseFor(ControlDirection.UNLOCK, location, time) != null)
+                || (lock && chooseFor(ControlDirection.LOCK, location, time) != null);
+    }
+
     Choice choose(Point location, LocalDateTime time) {
         return chooseFor(ControlDirection.UNLOCK, location, time);
     }

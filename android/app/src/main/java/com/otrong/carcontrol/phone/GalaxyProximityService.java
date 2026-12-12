@@ -549,7 +549,10 @@ public final class GalaxyProximityService extends Service {
         boolean fresh = sampleFresh(lastEvaluatedAt) && signal.hasFreshSample(lastEvaluatedAt)
                 && signal.signalBand() != null
                 && signal.smoothedRssi() != Integer.MIN_VALUE;
-        if (!fresh && !hasLiveKeyLink()) {
+        // A live link alone is not a reason to post a waiting notice. Fresh readings
+        // still support manual controls independently of automatic lock settings.
+        if (!fresh && (!hasLiveKeyLink() || !proximity.unlockProfiles().hasActiveNoticePlan(
+                unlock, lock, location.current(), LocalDateTime.now()))) {
             hideQuickControlNotice();
             return;
         }
