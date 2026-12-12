@@ -49,6 +49,18 @@ final class WidgetIcons {
         return match;
     }
 
+    // Geely uses distinct wind and ventilate assets. Neither name proves the next action.
+    static Match geelyWindow(String label) {
+        return switch (label) {
+            case "微开车窗", "开启车窗通风", "打开车窗通风" ->
+                    new Match(CarAction.WINDOW_VENT, "", ControlDirection.OPEN);
+            case "关闭车窗通风", "关闭车窗", "关窗" ->
+                    new Match(CarAction.WINDOW_VENT, "", ControlDirection.CLOSE);
+            case "车窗微开", "车窗通风" -> new Match(CarAction.WINDOW_VENT, "");
+            default -> null;
+        };
+    }
+
     private List<Icon> load(Resources resources) {
         List<Icon> icons = new ArrayList<>();
         if (config == BrandConfig.ZEEKR) {
@@ -68,6 +80,8 @@ final class WidgetIcons {
                     "black_air_opened", "white_air_opened");
             add(icons, resources, new Match(CarAction.FIND, ""),
                     "black_findcar", "white_findcar", "black_findcar_opened", "white_findcar_opened");
+            add(icons, resources, new Match(CarAction.WINDOW_VENT, ""),
+                    "black_ventilate", "white_ventilate", "black_ventilate_opened", "white_ventilate_opened");
             return icons;
         }
         add(icons, resources, new Match(CarAction.LOCK, WidgetTree.LOCKED),

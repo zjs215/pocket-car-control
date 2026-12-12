@@ -48,9 +48,10 @@ final class MiHomeVoice implements VoiceAdapter {
     }
 
     static boolean enabled(String namespace, Command command) {
-        if ("ZEEKR_V1".equals(namespace)) return command == Command.TEST;
-        if ("GEELY_V1".equals(namespace)) return switch (command) {
+        if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
+            case TRUNK, TRUNK_TOGGLE -> "ZEEKR_V1".equals(namespace);
+            case WINDOW_TOGGLE, WINDOW_VENT, WINDOW_CLOSE -> "GEELY_V1".equals(namespace);
             default -> false;
         };
         if ("LYNKCO_V1".equals(namespace)) return switch (command) {

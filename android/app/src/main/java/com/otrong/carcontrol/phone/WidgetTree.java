@@ -225,6 +225,10 @@ final class WidgetTree {
                 if (click == null) continue;
                 String label = description(click);
                 if (label.isEmpty()) label = description(icon);
+                if (config == BrandConfig.GEELY && (match == null || match.action() == CarAction.WINDOW_VENT)) {
+                    WidgetIcons.Match window = WidgetIcons.geelyWindow(label);
+                    if (window != null) match = window;
+                }
                 String identity = providerVersion + "|" + slotName + "|" + resource(click) + "|" + label;
                 buttons.add(new Button(click, slotName, fingerprint(icon, identity), bounds(root, click), label, "",
                         match, null, icon));

@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class BrandConfigTest {
+    @Test public void geelyWindowRequiresActionTextForDirection() {
+        assertNull(WidgetIcons.geelyWindow("通风"));
+        assertNull(WidgetIcons.geelyWindow("车窗已关闭"));
+        assertNull(WidgetIcons.geelyWindow("车窗通风").direction());
+        assertEquals(ControlDirection.OPEN, WidgetIcons.geelyWindow("微开车窗").direction());
+        assertEquals(ControlDirection.CLOSE, WidgetIcons.geelyWindow("关闭车窗").direction());
+    }
+
     @Test public void zeekrHasIndependentBindingAndAnOrderedDynamicSlotCatalog() {
         BrandConfig zeekr = BrandConfig.fromId("ZEEKR");
         assertSame(BrandConfig.ZEEKR, zeekr);
@@ -21,7 +29,7 @@ public final class BrandConfigTest {
         }
         assertTrue(zeekr.recognizedIconsOnly());
         assertEquals(MiHomeVoice.Command.TEST, MiHomeVoice.match(zeekr.namespace, "ZEEKR_V1:TEST", null, null).command());
-        assertNull(MiHomeVoice.match(zeekr.namespace, "ZEEKR_V1:LOCK", null, null));
+        assertEquals(MiHomeVoice.Command.LOCK, MiHomeVoice.match(zeekr.namespace, "ZEEKR_V1:LOCK", null, null).command());
     }
 
     @Test public void geelyUsesItsOwnProviderAndStorage() {
@@ -39,7 +47,7 @@ public final class BrandConfigTest {
         }
         assertEquals(MiHomeVoice.Command.FIND, MiHomeVoice.match(geely.namespace, "GEELY_V1:FIND", null, null).command());
         assertNull(MiHomeVoice.match(geely.namespace, "GARAGE_V1:FIND", null, null));
-        assertNull(MiHomeVoice.match(geely.namespace, "GEELY_V1:WINDOW_VENT", null, null));
+        assertEquals(MiHomeVoice.Command.WINDOW_VENT, MiHomeVoice.match(geely.namespace, "GEELY_V1:WINDOW_VENT", null, null).command());
     }
 
     @Test public void legacyGalaxyStorageAndHostStayStable() {

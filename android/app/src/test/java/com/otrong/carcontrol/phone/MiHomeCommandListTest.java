@@ -12,6 +12,27 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public final class MiHomeCommandListTest {
+    @Test public void fourVisibleSlotsAndCommandsStayAligned() {
+        for (var brand : List.of(BrandConfig.GEELY, BrandConfig.ZEEKR)) {
+            var slots = brand.slots;
+            var fourth = brand == BrandConfig.GEELY ? CarAction.WINDOW_VENT : CarAction.TRUNK;
+            var snapshot = MiHomeCommandList.read(brand, CARD, true, Set.copyOf(slots), Map.of(
+                    CarAction.LOCK, control(brand, CARD, slots.get(0), ControlDirection.LOCK, null),
+                    CarAction.CLIMATE, control(brand, CARD, slots.get(1), ControlDirection.OPEN, null),
+                    CarAction.FIND, control(brand, CARD, slots.get(2), null, null),
+                    fourth, control(brand, CARD, slots.get(3), brand == BrandConfig.GEELY ? ControlDirection.CLOSE : null, null)));
+            assertEquals(4, snapshot.functions().size());
+            for (String code : List.of("LOCK", "LOCK_TOGGLE", "CLIMATE", "FIND",
+                    brand == BrandConfig.GEELY ? "WINDOW_TOGGLE" : "TRUNK_TOGGLE")) {
+                assertEquals("已配置", status(snapshot, brand.namespace + ":" + code));
+            }
+            if (brand == BrandConfig.GEELY) {
+                assertEquals("已配置 · 当前方向不可用", status(snapshot, "GEELY_V1:WINDOW_VENT"));
+                assertEquals("已配置", status(snapshot, "GEELY_V1:WINDOW_CLOSE"));
+            }
+        }
+    }
+
     private static final int CARD = 17;
 
     @Test public void rereadReplacesConfigurationAndSeparatesLockDirectionFromPresence() {
@@ -112,7 +133,8 @@ public final class MiHomeCommandListTest {
         var zeekr = MiHomeCommandList.read(BrandConfig.ZEEKR, CARD, true, Set.of(zeekrSlot),
                 Map.of(CarAction.FIND, control(BrandConfig.ZEEKR, CARD, zeekrSlot, null, null)));
         assertEquals(List.of("寻车"), zeekr.functions());
-        assertEquals(List.of("ZEEKR_V1:TEST"), zeekr.rows().stream().map(MiHomeCommandList.Row::code).toList());
+        assertEquals("已配置", status(zeekr, "ZEEKR_V1:FIND"));
+        assertEquals("未配置", status(zeekr, "ZEEKR_V1:LOCK"));
         assertEquals("仅测试通知接收", status(zeekr, "ZEEKR_V1:TEST"));
     }
 
