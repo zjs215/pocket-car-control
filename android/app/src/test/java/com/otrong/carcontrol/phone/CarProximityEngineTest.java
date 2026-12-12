@@ -13,6 +13,20 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class CarProximityEngineTest {
+    @Test public void dismissedNoticeNeedsContinuousAbsenceNotAnOldReturnFlag() {
+        var engine = new CarProximityEngine();
+        engine.onSignalTick(1000, true, 1000);
+        engine.onSignalTick(7000, false, 1000);
+        assertFalse(engine.currentlyAbsentForVisit(7000));
+        engine.onSignalTick(12000, true, 12000);
+        assertFalse(engine.currentlyAbsentForVisit(12000));
+        engine.onSignalTick(18000, false, 12000);
+        engine.onSignalTick(45000, false, 12000);
+        assertTrue(engine.currentlyAbsentForVisit(45000));
+        engine.onSignalTick(47000, false, 47000);
+        assertFalse(engine.currentlyAbsentForVisit(47000));
+    }
+
     @Test public void twentySecondsWithoutOwnBroadcastOrLinkClearsTheConfirmedApproach() {
         var engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
         engine.markUnlocked();

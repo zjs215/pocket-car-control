@@ -64,6 +64,7 @@ class GalaxyWidgets implements BrandAdapter {
         private Map<String, CarAction> lastMapped = Map.of();
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
+        private final VehiclePlugState plug = new VehiclePlugState();
         private boolean validReading;
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
@@ -294,6 +295,7 @@ class GalaxyWidgets implements BrandAdapter {
     void recheckAfterConfiguration() {
         Card card = primary();
         if (card != null) {
+            card.plug.observe(null, SystemClock.elapsedRealtime());
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
@@ -363,6 +365,14 @@ class GalaxyWidgets implements BrandAdapter {
         persist();
         onChange.accept(card.id);
         return true;
+    }
+
+    boolean vehiclePluggedIn() {
+        Card card = primary();
+        if (card == null) return false;
+        // A ViewFlipper can change pages without a RemoteViews update.
+        boolean readable = card.validReading && hasNormalLayout(card) && !tree.loading(card.view);
+        return card.plug.observe(readable ? tree.plugObservation(card.view) : null, SystemClock.elapsedRealtime());
     }
 
     @Override public VehicleStatus read() {
@@ -460,6 +470,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private StatusPush recordReading(Card card, long receivedAt) {
         if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
+            card.plug.observe(null, SystemClock.elapsedRealtime());
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
@@ -476,6 +487,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (normal && primaryKeyCard) watchPrimaryRefresh(card);
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
         if (normal && tree.loading(card.view)) {
+            card.plug.observe(null, SystemClock.elapsedRealtime());
             if (responding) {
                 refresh.sawLoading = tree.refreshLoading(card.view);
                 if (refresh.waitingForButton && refresh.sawLoading) waitForRefreshResult();
@@ -492,6 +504,7 @@ class GalaxyWidgets implements BrandAdapter {
         String previousLockSignature = card.lockReadingSignature;
         card.validReading = update.updatedAt() != 0 && update.updatedAt() >= previousTime;
         if (!card.validReading) {
+            card.plug.observe(null, SystemClock.elapsedRealtime());
             if (responding) retryLynkRefreshButton(card);
             return null;
         }
@@ -500,6 +513,9 @@ class GalaxyWidgets implements BrandAdapter {
                 && !lockSignature.equals(previousLockSignature);
         card.lockReadingSignature = lockSignature;
         card.latest = update;
+        if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
+            card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
+        }
         boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
         if (!responding) {
             boolean newReading = lockStateFlipped

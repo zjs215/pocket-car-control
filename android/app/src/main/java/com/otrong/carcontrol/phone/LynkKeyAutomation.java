@@ -209,7 +209,8 @@ final class LynkKeyAutomation {
 
     GalaxyUnlockProfiles unlockProfiles() {
         if (unlockProfiles == null) {
-            unlockProfiles = new GalaxyUnlockProfiles(planPreferences(), prefs.getInt(POCKET_UNLOCK, 0));
+            unlockProfiles = new GalaxyUnlockProfiles(planPreferences(), prefs.getInt(POCKET_UNLOCK, 0),
+                    false, app::vehiclePluggedIn);
         }
         return unlockProfiles;
     }

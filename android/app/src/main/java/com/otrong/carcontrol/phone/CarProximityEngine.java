@@ -243,6 +243,11 @@ final class CarProximityEngine {
         return inferredLocked;
     }
 
+    boolean currentlyAbsentForVisit(long now) {
+        // confirmedAbsentSinceMs can stay armed through re-entry. Only use the ongoing absence.
+        return absentStartedAtMs >= 0L && now - absentStartedAtMs >= ABSENT_CONFIRM_MS;
+    }
+
     long confirmedAbsentSinceMs() {
         return confirmedAbsentSinceMs;
     }

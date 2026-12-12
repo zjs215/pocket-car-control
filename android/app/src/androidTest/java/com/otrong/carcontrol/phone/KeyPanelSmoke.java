@@ -238,12 +238,43 @@ final class KeyPanelSmoke {
     private static void checkPlanDialog(MainActivity activity, Context context, boolean galaxy) {
         var prefs = context.getSharedPreferences("key_plan_display_fixture_" + galaxy, Context.MODE_PRIVATE);
         prefs.edit().clear().apply();
+        var carousel = new android.widget.ViewFlipper(context);
+        for (String label : List.of("已驻车", "已插枪", "车门未关", "已解锁")) {
+            var page = new TextView(context);
+            page.setText(label);
+            carousel.addView(page);
+        }
+        var tree = new WidgetTree(galaxy ? BrandConfig.GALAXY : BrandConfig.LYNKCO);
+        carousel.setDisplayedChild(2);
+        require(VehiclePlugState.indicatesPlug(tree.alarmObservation(carousel)), "plug on inactive page");
+        carousel.removeViewAt(1);
+        require(!VehiclePlugState.indicatesPlug(tree.alarmObservation(carousel)), "plug page removed");
         var profiles = new GalaxyUnlockProfiles(prefs);
         profiles.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false));
         var place = new GalaxyUnlockProfiles.Profile("pocket-on", "试验地点",
                 new GalaxyUnlockProfiles.Point(31, 120, 20),
-                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true, galaxy), List.of(), "附近小区", true);
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, true, galaxy, true), List.of(), "附近小区", true);
         profiles.save(place);
+        var plugged = new AtomicBoolean(true);
+        var restored = new GalaxyUnlockProfiles(prefs, 0, false, plugged::get);
+        var now = java.time.LocalDateTime.now();
+        require(restored.choose(place.point(), now) == null
+                && restored.chooseLock(place.point(), now, null, null) == null, "plugged place cannot fall back");
+        require(restored.choose(null, now) != null && restored.chooseLock(null, now, null, null) != null,
+                "independent default remains usable");
+        plugged.set(false);
+        var unlocked = restored.choose(place.point(), now);
+        var locked = restored.chooseLock(place.point(), now, unlocked, null);
+        require(unlocked != null && locked != null && !unlocked.fallback() && !locked.fallback(), "unplug resumes");
+        plugged.set(true);
+        require(restored.pausedByPlug(unlocked) && restored.pausedByPlug(locked), "invalidate pending controls");
+        restored.setDefaults(new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false, false, true));
+        var reloaded = new GalaxyUnlockProfiles(prefs, 0, false, plugged::get);
+        require(BluetoothKeyDisplay.planMatchStatus(ControlDirection.LOCK, true, reloaded, null, null, context, now)
+                .contains("车辆已插枪"), "plug pause shows before location hints");
+        require(reloaded.choose(null, now) == null && reloaded.chooseLock(null, now, null, null) == null,
+                "default pause persists");
+        restored.setDefaults(profiles.defaults());
         var sharedWake = new AtomicBoolean();
         var plans = new GalaxyUnlockProfileDialogs(activity, new ThemeDialogs(activity, new ThemeStyles()), profiles,
                 () -> {}, galaxy, () -> {}, () -> {}, sharedWake::get, sharedWake::set);
@@ -274,6 +305,8 @@ final class KeyPanelSmoke {
             var toggle = find(root, "口袋补偿", Switch.class);
             require(leftAligned(find(root, "口袋补偿", TextView.class)), "pocket switch label alignment");
             require(toggle != null && toggle.isChecked(), "place plan shows its saved pocket switch");
+            var plug = find(root, "车辆已插枪时暂停本方案", Switch.class);
+            require(plug != null && plug.isChecked(), "place plan plug switch");
             require(find(root, "允许唤醒官方钥匙", Switch.class) == null, "place plan shares the list wake switch");
             var route = find(root, "优先官方通知", Switch.class);
             require(galaxy ? route != null && route.isChecked() : route == null, "notification route is Galaxy-only");
@@ -284,6 +317,8 @@ final class KeyPanelSmoke {
         try {
             var root = defaults.getWindow().getDecorView();
             require(leftAligned(find(root, "默认方案", TextView.class)), "default editor heading");
+            var plug = find(root, "车辆已插枪时暂停本方案", Switch.class);
+            require(plug != null && !plug.isChecked(), "default plug switch");
             var toggle = find(root, "口袋补偿", Switch.class);
             require(toggle != null && !toggle.isChecked(), "default switch is independent of the place plan");
             require(find(root, "允许唤醒官方钥匙", Switch.class) == null, "default plan shares the list wake switch");

@@ -81,12 +81,38 @@ final class WidgetTree {
         lynkIcons = config == BrandConfig.LYNKCO ? new LynkWidgetIcons() : null;
     }
 
+    private View motionView(View alarm) {
+        View motion = named(alarm, config.motion);
+        return motion == null ? unique(alarm, view -> view instanceof TextView) : motion;
+    }
+
+    String plugObservation(View root) {
+        return alarmObservation(named(root, config.alarm));
+    }
+
+    String alarmObservation(View alarm) {
+        // Only inspect inactive pages belonging to the actual status carousel, never hidden controls.
+        if (unique(alarm, view -> view instanceof android.widget.ViewFlipper)
+                instanceof android.widget.ViewFlipper pages) {
+            for (int i = 0; i < pages.getChildCount(); i++) {
+                View page = pages.getChildAt(i);
+                View label = page instanceof TextView ? page : null;
+                if (page instanceof ViewGroup group) {
+                    for (int j = 0; j < group.getChildCount(); j++) {
+                        View child = motionView(group.getChildAt(j));
+                        if (VehiclePlugState.indicatesPlug(text(child))) return text(child);
+                    }
+                }
+                if (VehiclePlugState.indicatesPlug(text(label))) return text(label);
+            }
+        }
+        return text(motionView(alarm));
+    }
+
     VehicleStatus read(View root, long now, ZoneId zone) {
         if (loading(root) || showsZeekrGuest(root)) return VehicleStatus.EMPTY;
         View mileage = named(root, config.mileage);
-        View alarm = named(root, config.alarm);
-        View motion = named(alarm, config.motion);
-        if (motion == null) motion = unique(alarm, view -> view instanceof TextView);
+        View motion = motionView(named(root, config.alarm));
         return WidgetReadings.parse(config, distance(mileage, config.mileageValue, config.mileageUnit),
                 energy(root, config.electric, config.electricBar),
                 energy(root, config.oil, config.oilBar),

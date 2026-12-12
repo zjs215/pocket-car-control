@@ -19,6 +19,8 @@ final class GalaxyLiveIsland {
     static final String OPEN = "com.otrong.carcontrol.phone.OPEN_GALAXY_KEY";
     static final int ID = 70570;
     private static final String CHANNEL = "galaxy_key_live";
+    static final String DISMISS = "com.otrong.carcontrol.phone.DISMISS_GALAXY_NOTICE";
+    private String dismissToken;
     static final String CONTROL = "com.otrong.carcontrol.phone.GALAXY_NOTICE_CONTROL";
     private static final String TOKEN = "noticeToken";
     private static final String DIRECTION = "noticeDirection";
@@ -66,10 +68,25 @@ final class GalaxyLiveIsland {
     }
 
     void clear(Context context) {
+        dismissToken = null;
         controls.sync(0, false);
         if (shown == null) return;
         shown = null;
         cancel(context);
+    }
+
+    Intent dismissIntent(Context context) {
+        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(DISMISS)
+                .putExtra(TOKEN, dismissToken);
+        if (Build.VERSION.SDK_INT >= 31) intent.setIdentifier(dismissToken);
+        return intent;
+    }
+
+    boolean dismiss(Context context, Intent intent, long current) {
+        if (shown == null || shown.session() != current || dismissToken == null
+                || !DISMISS.equals(intent.getAction()) || !dismissToken.equals(intent.getStringExtra(TOKEN))) return false;
+        clear(context);
+        return true;
     }
 
     static void cancel(Context context) {
@@ -88,6 +105,7 @@ final class GalaxyLiveIsland {
         Display next = new Display(band, progress, feedback, actionable, session);
         long now = SystemClock.elapsedRealtime();
         if (!next.needsUpdate(shown, now - postedAt)) return;
+        if (shown == null || shown.session() != session) dismissToken = UUID.randomUUID().toString();
         String token = controls.sync(session, actionable);
         String status = band == null ? "已连接" : switch (band) {
             case NEAR -> "已靠近";
@@ -157,6 +175,10 @@ final class GalaxyLiveIsland {
             builder.addAction(action(context, ControlDirection.LOCK, token));
             builder.addAction(action(context, ControlDirection.UNLOCK, token));
         }
+        PendingIntent dismiss = PendingIntent.getService(context, ID + 3, dismissIntent(context),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+        builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_close),
+                "×", dismiss).build());
         return builder;
     }
 }
