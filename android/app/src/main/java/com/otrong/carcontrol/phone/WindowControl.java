@@ -12,7 +12,7 @@ final class WindowControl {
 
     private static final Decision OPEN_WINDOW = new Decision(OPEN, "");
     private static final Decision CLOSE_WINDOW = new Decision(CLOSE, "");
-    private static final Decision UNKNOWN = new Decision(null, "请刷新银河卡片，核对车窗状态");
+    private static final Decision UNKNOWN = new Decision(null, "请刷新官方卡片，核对车窗状态");
 
     private WindowControl() {}
 

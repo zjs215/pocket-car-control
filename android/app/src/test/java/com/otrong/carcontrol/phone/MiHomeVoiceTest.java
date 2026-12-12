@@ -149,7 +149,11 @@ public final class MiHomeVoiceTest {
             assertFalse(close.directionBlock(ControlDirection.OPEN).isEmpty());
             assertFalse(close.directionBlock(null).isEmpty());
         }
-        for (BrandConfig brand : java.util.List.of(BrandConfig.LYNKCO, BrandConfig.GEELY, BrandConfig.ZEEKR)) {
+        var closeGeely = proposal(BrandConfig.GEELY, "GEELY_V1:WINDOW_CLOSE");
+        assertEquals(ControlDirection.CLOSE, closeGeely.direction());
+        assertFalse(closeGeely.directionBlock(ControlDirection.OPEN).isEmpty());
+        assertFalse(closeGeely.directionBlock(null).isEmpty());
+        for (BrandConfig brand : java.util.List.of(BrandConfig.LYNKCO, BrandConfig.ZEEKR)) {
             assertNull(proposal(brand, brand.namespace + ":WINDOW_CLOSE"));
         }
     }
@@ -170,8 +174,11 @@ public final class MiHomeVoiceTest {
         assertNull(geelyLockToggle.direction());
         assertEquals("", geelyLockToggle.directionBlock(ControlDirection.LOCK));
         assertEquals("", geelyLockToggle.directionBlock(ControlDirection.UNLOCK));
-        assertNull(proposal(BrandConfig.GEELY, "GEELY_V1:WINDOW_TOGGLE"));
-        assertNull(proposal(BrandConfig.ZEEKR, "ZEEKR_V1:LOCK_TOGGLE"));
+        assertEquals(CarAction.WINDOW_OPEN, proposal(BrandConfig.GEELY, "GEELY_V1:WINDOW_TOGGLE").action());
+        assertEquals(CarAction.TRUNK, proposal(BrandConfig.ZEEKR, "ZEEKR_V1:TRUNK_TOGGLE").action());
+        assertNull(proposal(BrandConfig.GEELY, "GEELY_V1:TRUNK"));
+        assertNull(proposal(BrandConfig.ZEEKR, "GEELY_V1:WINDOW_VENT"));
+        assertEquals(CarAction.LOCK, proposal(BrandConfig.ZEEKR, "ZEEKR_V1:LOCK_TOGGLE").action());
         assertNull(proposal(BrandConfig.ZEEKR, "ZEEKR_V1:WINDOW_TOGGLE"));
 
         for (String code : new String[]{"GALAXY_V1:WINDOW_TOGGLE", "GARAGE_V1:WINDOW_TOGGLE"}) {

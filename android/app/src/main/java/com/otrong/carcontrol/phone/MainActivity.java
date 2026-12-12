@@ -1206,7 +1206,6 @@ public final class MainActivity extends Activity {
             voiceStatus.setText(status);
             return;
         }
-        if (app.brand == BrandConfig.ZEEKR) status.append("\n极氪目前开放 TEST");
         var attempt = app.miHomeVoiceStatus.testAttempt(app.brand);
         if (attempt != null) {
             long remaining = attempt.timeRemaining(System.currentTimeMillis());
@@ -1435,10 +1434,6 @@ public final class MainActivity extends Activity {
                 15, INK, false), 0);
         TextView summary = text("", 15, MUTED, false);
         add(header, summary, 10);
-        if (brand == BrandConfig.ZEEKR) {
-            add(header, text("极氪当前仅提供 TEST 通知接收测试，车控功能暂无米家指令码。",
-                    15, MUTED, false), 8);
-        }
         list.addHeaderView(header, null, false);
         List<MiHomeCommandList.Row> rows = new ArrayList<>();
         ArrayAdapter<MiHomeCommandList.Row> adapter =
@@ -1586,11 +1581,23 @@ public final class MainActivity extends Activity {
                 if (icon != null && !recognized.contains(icon.label())) recognized.add(icon.label());
             }
         }
+        if (app.brand.recognizedIconsOnly()) {
+            for (String slot : app.brand.slots) {
+                String label = "待识别";
+                for (var entry : controls.entrySet()) {
+                    var target = entry.getValue().target();
+                    if (target != null && slot.equals(target.slot())) {
+                        label = entry.getKey().label + (entry.getValue().ready() ? "" : "（待确认）");
+                        break;
+                    }
+                }
+                recognized.add((recognized.size() + 1) + " " + label);
+            }
+        }
         lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
         if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         String setupHint = "请刷新车况或在" + app.brand.appName + " App 核对小组件按钮";
-        String armedHint = app.brand == BrandConfig.ZEEKR ? "车控已授权 · 可用穿戴端控车"
-                : "车控已授权 · 可用米家语音或穿戴端控车";
+        String armedHint = "车控已授权 · 可用米家语音或穿戴端控车";
         controlStatus.setText(armed ? armedHint
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
         liveControl.setText(armed ? "关闭车控" : "允许车控");
