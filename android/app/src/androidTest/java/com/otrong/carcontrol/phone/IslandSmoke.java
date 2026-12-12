@@ -21,6 +21,44 @@ final class IslandSmoke {
         return null;
     }
 
+    private static android.app.Notification active(android.app.NotificationManager manager) {
+        for (var item : manager.getActiveNotifications()) {
+            if (item.getId() == GalaxyLiveIsland.ID) return item.getNotification();
+        }
+        return null;
+    }
+
+    @android.annotation.TargetApi(36)
+    static String live(Instrumentation runner) throws Exception {
+        var context = runner.getTargetContext();
+        var manager = context.getSystemService(android.app.NotificationManager.class);
+        if (ProximityDynamicIslandOverlay.canDraw(context)) throw new AssertionError("disable overlay first");
+        var island = new GalaxyLiveIsland();
+        try {
+            island.update(context, GalaxyProximityPolicy.Band.MIDDLE, -83, "广播信号 · -83 dBm");
+            Thread.sleep(700);
+            var n = active(manager);
+            if (n == null || n.contentIntent == null || n.actions != null && n.actions.length != 0
+                    || n.getTimeoutAfter() != 5000 || !n.extras.getBoolean("android.requestPromotedOngoing")
+                    || !n.hasPromotableCharacteristics()) throw new AssertionError("live notification " + n);
+            island.update(context, GalaxyProximityPolicy.Band.MIDDLE, -82, "不应更新");
+            Thread.sleep(300);
+            if (!active(manager).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("-83"))
+                throw new AssertionError("duplicate update");
+            island.clear(context);
+            Thread.sleep(350);
+            if (active(manager) != null) throw new AssertionError("cancel");
+            island.update(context, GalaxyProximityPolicy.Band.NEAR, -66, "广播信号 · -66 dBm");
+            Thread.sleep(600);
+            if (active(manager) == null) throw new AssertionError("reentry");
+            Thread.sleep(5000);
+            if (active(manager) != null) throw new AssertionError("timeout");
+            return "PASS live notification without overlay, promotion eligibility, dedup, cancellation and timeout";
+        } finally {
+            island.clear(context);
+        }
+    }
+
     static String exercise(Instrumentation runner) throws Exception {
         AtomicInteger clicks = new AtomicInteger();
         FutureTask<ProximityDynamicIslandOverlay> create = new FutureTask<>(() -> {

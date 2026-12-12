@@ -456,7 +456,7 @@ final class ActionRouter {
             return new DispatchResult("blocked", "请先核对银河官方卡片并开启允许车控");
         }
         GalaxyProximity proximity = app.loadedCarKey();
-        if (proximity == null || !proximity.running() || !proximity.nearQuickNoticeEnabled()
+        if (proximity == null || !proximity.running() || !proximity.nearQuickNoticeEnabled() || proximity.liveIsland()
                 || !proximity.matchesAuthorizedCard(selected)) {
             return new DispatchResult("blocked", "近距离快捷通知或车辆绑定已变化");
         }
@@ -762,7 +762,8 @@ final class ActionRouter {
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
             case QUICK_ISLAND -> app.brand == BrandConfig.GALAXY && proximity != null && proximity.running()
-                    && proximity.nearQuickNoticeEnabled() && proximity.matchesAuthorizedCard(proximity.binding());
+                    && proximity.nearQuickNoticeEnabled() && !proximity.liveIsland()
+                    && proximity.matchesAuthorizedCard(proximity.binding());
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
         };

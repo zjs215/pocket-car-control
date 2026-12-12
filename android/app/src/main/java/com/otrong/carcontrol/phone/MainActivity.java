@@ -170,6 +170,7 @@ public final class MainActivity extends Activity {
     private final Runnable checkVoiceListener = this::updateMiHomeVoiceStatus;
     private long voiceListenerConnectDeadline;
     private LinearLayout keyPanel;
+    private boolean visitingKeyFromNotification;
     private Runnable renderKeyPanel;
     private boolean renderingKeySwitches;
     private record LynkBindingReview(String previous, LynkKeyAutomation.ReviewedWidget card,
@@ -332,6 +333,16 @@ public final class MainActivity extends Activity {
         }
         OppoVoiceShortcut.sync(this, app.oppoEnabled());
         Intent entry = getIntent();
+        if (entry != null && GalaxyLiveIsland.OPEN.equals(entry.getAction())) {
+            entry.setAction(null);
+            if (app.brand == BrandConfig.GALAXY) {
+                visitingKeyFromNotification = true;
+                if (ledger.pageOpen()) setLedgerOpen(false);
+                setSettingsOpen(false);
+                keyPanel.post(() -> keyPanel.requestRectangleOnScreen(
+                        new Rect(0, 0, keyPanel.getWidth(), dp(96)), true));
+            }
+        }
         if (entry != null && SHOW_OPPO_CONFIRMATION.equals(entry.getAction())) {
             entry.setAction(null);
             showOppoConfirmation(entry.getData() == null ? null : entry.getData().getSchemeSpecificPart());
@@ -356,6 +367,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        visitingKeyFromNotification = false;
         themeClock.stop();
         voiceStatus.removeCallbacks(refreshVoiceTest);
         app.setScreen(false, null);
@@ -741,6 +753,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setHomeFeature(HomeFeature feature, boolean checked) {
+        if (feature == HomeFeature.BLUETOOTH_KEY) visitingKeyFromNotification = false;
         homeDisplay.edit().putBoolean(feature.key, checked).apply();
         updateHomeFeature(feature);
     }
@@ -2126,7 +2139,7 @@ public final class MainActivity extends Activity {
         add(card, configure, 4);
 
         renderKeyPanel = () -> {
-            if (!showsHomeFeature(HomeFeature.BLUETOOTH_KEY)) {
+            if (!visitingKeyFromNotification && !showsHomeFeature(HomeFeature.BLUETOOTH_KEY)) {
                 card.setVisibility(View.GONE);
                 return;
             }
@@ -2233,7 +2246,7 @@ public final class MainActivity extends Activity {
         Switch toggle = styledSwitch("近距离灵动岛");
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (renderingKeySwitches) return;
-            if (checked && !ProximityDynamicIslandOverlay.canDraw(this)) {
+            if (checked && !proximity.liveIsland() && !ProximityDynamicIslandOverlay.canDraw(this)) {
                 button.setChecked(false);
                 dialogs.builder()
                         .setTitle("需要悬浮窗权限")
@@ -2257,6 +2270,26 @@ public final class MainActivity extends Activity {
         });
         line.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
         add(content, line, 0);
+        android.widget.RadioGroup modes = new android.widget.RadioGroup(this);
+        modes.setOrientation(LinearLayout.HORIZONTAL);
+        android.widget.RadioButton overlay = new android.widget.RadioButton(this);
+        android.widget.RadioButton live = new android.widget.RadioButton(this);
+        overlay.setText("悬浮窗");
+        live.setText("实况通知");
+        for (var option : new android.widget.RadioButton[]{overlay, live}) {
+            option.setId(View.generateViewId());
+            option.setTextColor(INK);
+            modes.addView(option, new LinearLayout.LayoutParams(0, dp(48), 1));
+        }
+        live.setEnabled(Build.VERSION.SDK_INT >= 36);
+        if (!live.isEnabled()) live.setAlpha(0.45f);
+        modes.check(proximity.liveIsland() ? live.getId() : overlay.getId());
+        modes.setOnCheckedChangeListener((group, id) -> {
+            if (app.loadedCarKey() == proximity) proximity.setLiveIsland(id == live.getId());
+        });
+        add(content, modes, 0);
+        add(content, text(live.isEnabled() ? "实况通知无需悬浮窗权限，区域变化时显示约 5 秒。快捷车锁仅限悬浮窗。"
+                : "实况通知需要 Android 16 及以上，当前可使用悬浮窗。", 12, MUTED, false), 2);
         return toggle;
     }
 
