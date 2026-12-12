@@ -136,9 +136,26 @@ final class GalaxyProximity {
         };
     }
 
+    private static final String LIVE_ISLAND = "galaxyProximity.liveIsland";
+
+    boolean liveIsland() {
+        return Build.VERSION.SDK_INT >= 36 && prefs.getBoolean(LIVE_ISLAND, false);
+    }
+
+    void setLiveIsland(boolean live) {
+        if (Build.VERSION.SDK_INT < 36 || live == liveIsland()) return;
+        prefs.edit().putBoolean(LIVE_ISLAND, live).apply();
+        if (!live) GalaxyLiveIsland.cancel(app);
+        if (!live && !ProximityDynamicIslandOverlay.canDraw(app)) setNearQuickNoticeEnabled(false);
+        else {
+            recheckMonitoring();
+            app.changed();
+        }
+    }
+
     boolean nearQuickNoticeEnabled() {
         return binding != null && prefs.getBoolean(NEAR_QUICK_NOTICE, false)
-                && ProximityDynamicIslandOverlay.canDraw(app);
+                && (liveIsland() || ProximityDynamicIslandOverlay.canDraw(app));
     }
 
     boolean hasEnabledAction() {
@@ -384,6 +401,7 @@ final class GalaxyProximity {
     void setNearQuickNoticeEnabled(boolean value) {
         if (binding == null || prefs.getBoolean(NEAR_QUICK_NOTICE, false) == value) return;
         prefs.edit().putBoolean(NEAR_QUICK_NOTICE, value).apply();
+        if (!value && liveIsland()) GalaxyLiveIsland.cancel(app);
         revision++;
         if (!hasEnabledAction()) stop();
         else recheckMonitoring();

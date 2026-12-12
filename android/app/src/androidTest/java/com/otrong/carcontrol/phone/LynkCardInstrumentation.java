@@ -42,6 +42,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
     private Bundle themeSmoke;
+    private boolean liveSmoke;
     private boolean islandSmoke;
     private boolean keyPanelSmoke;
     private boolean pocketDetectorSmoke;
@@ -52,6 +53,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
+        liveSmoke = arguments != null && "true".equals(arguments.getString("liveIsland"));
         islandSmoke = arguments != null && "true".equals(arguments.getString("island"));
         keyPanelSmoke = arguments != null && "true".equals(arguments.getString("keyPanel"));
         pocketDetectorSmoke = arguments != null && "true".equals(arguments.getString("pocketDetector"));
@@ -64,10 +66,11 @@ public final class LynkCardInstrumentation extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
-        if (islandSmoke || keyPanelSmoke || pocketDetectorSmoke || widgetClickSmoke || wakeSmoke || themeSmoke != null) {
+        if (liveSmoke || islandSmoke || keyPanelSmoke || pocketDetectorSmoke || widgetClickSmoke || wakeSmoke || themeSmoke != null) {
             try {
                 String output;
-                if (islandSmoke) output = IslandSmoke.exercise(this);
+                if (liveSmoke) output = IslandSmoke.live(this);
+                else if (islandSmoke) output = IslandSmoke.exercise(this);
                 else if (wakeSmoke) output = KeyPanelSmoke.exerciseWake(this);
                 else if (keyPanelSmoke) output = KeyPanelSmoke.exercise(this);
                 else if (pocketDetectorSmoke) output = KeyPanelSmoke.exercisePocketDetector(this);

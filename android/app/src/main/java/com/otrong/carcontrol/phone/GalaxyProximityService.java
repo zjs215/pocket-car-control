@@ -174,6 +174,7 @@ public final class GalaxyProximityService extends Service {
     private String quickControlFeedback = "";
     private long quickControlFeedbackUntilMs;
     private ProximityDynamicIslandOverlay islandOverlay;
+    private final GalaxyLiveIsland liveIsland = new GalaxyLiveIsland();
     private boolean foregroundChannelCreated;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -515,6 +516,7 @@ public final class GalaxyProximityService extends Service {
                 .build();
     }
     private void hideQuickControlNotice() {
+        liveIsland.clear(this);
         quickNoticePolicy.reset();
         quickControlFeedback = "";
         quickControlFeedbackUntilMs = 0L;
@@ -524,14 +526,22 @@ public final class GalaxyProximityService extends Service {
     private void updateQuickControlNotice(boolean unlock, boolean lock, GalaxyProximity.SignatureState cardState,
                                           KeyLockRefreshCoordinator.LockState lockState) {
         if (lastEvaluatedAt >= quickControlFeedbackUntilMs) quickControlFeedback = "";
-        GalaxyProximityPolicy.Band band;
-        if (unlock && engine.effectiveUnlockProfile() != null) {
-            band = engine.activePolicy(ControlDirection.UNLOCK).signalBand();
-        } else if (lock) {
-            band = engine.activePolicy(ControlDirection.LOCK).signalBand();
-        } else {
-            band = quickNoticeRssi.signalBand();
+        GalaxyProximityPolicy signal = unlock && engine.effectiveUnlockProfile() != null
+                ? engine.activePolicy(ControlDirection.UNLOCK)
+                : lock ? engine.activePolicy(ControlDirection.LOCK) : quickNoticeRssi;
+        GalaxyProximityPolicy.Band band = signal.signalBand();
+        if (proximity != null && proximity.liveIsland()) {
+            quickNoticePolicy.reset();
+            if (islandOverlay != null) islandOverlay.hide();
+            if (proximity.nearQuickNoticeEnabled() && proximity.current(session) && !chargingPaused
+                    && cardState != GalaxyProximity.SignatureState.CHANGED && proximity.matchesAuthorizedCard(selected)
+                    && sampleFresh(lastEvaluatedAt) && band != null && signal.smoothedRssi() != Integer.MIN_VALUE) {
+                liveIsland.update(this, band, signal.smoothedRssi(),
+                        new GalaxyProximity.Signal(sampleSource == SampleSource.CONNECTION, engine.lastRssi(), band).label());
+            } else liveIsland.clear(this);
+            return;
         }
+        liveIsland.clear(this);
         boolean overlayAllowed = !isPhoneLocked();
         ProximityQuickNoticePolicy.Decision decision = quickNoticePolicy.evaluate(new ProximityQuickNoticePolicy.State(
                 proximity != null && proximity.nearQuickNoticeEnabled() && overlayAllowed,
@@ -585,7 +595,7 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         nextIslandControlAt = now + 2000L;
-        if (proximity == null || !proximity.current(session) || !proximity.nearQuickNoticeEnabled()) {
+        if (proximity == null || !proximity.current(session) || proximity.liveIsland() || !proximity.nearQuickNoticeEnabled()) {
             hideQuickControlNotice();
             return;
         }
