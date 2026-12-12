@@ -49,7 +49,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, PROXIMITY, LYNK_PROXIMITY }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, PROXIMITY, LYNK_PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
@@ -448,6 +448,45 @@ final class ActionRouter {
         return note;
     }
 
+    DispatchResult executeGalaxyQuickNoticeControl(GalaxyProximity.Binding selected, ControlDirection direction) {
+        if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
+            return new DispatchResult("blocked", "不支持的车控方向");
+        }
+        if (app.brand != BrandConfig.GALAXY || app.widgets == null || !app.isArmed()) {
+            return new DispatchResult("blocked", "请先核对银河官方卡片并开启允许车控");
+        }
+        GalaxyProximity proximity = app.loadedCarKey();
+        if (proximity == null || !proximity.running() || !proximity.nearQuickNoticeEnabled()
+                || !proximity.matchesAuthorizedCard(selected)) {
+            return new DispatchResult("blocked", "近距离快捷通知或车辆绑定已变化");
+        }
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked() || !proximity.matchesCardSignature(selected)) {
+            return new DispatchResult("blocked", "请解锁手机并核对车辆绑定");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new DispatchResult("blocked", blocked);
+        if (confirmations.pendingMiHome() != null) {
+            return new DispatchResult("blocked", "已有语音车控在等待确认");
+        }
+        if (app.voiceListenerConnected() && proximity.hasUniqueConnectedVehicle(selected)
+                && app.galaxyKeyNotifications.identifies(selected.address(), System.currentTimeMillis())) {
+            OfficialKeyNotifications.Button direct = app.galaxyKeyNotifications.button(direction);
+            if (direct != null) {
+                return dispatchGalaxyKeyNotification(selected, direction, direct, false);
+            }
+        }
+        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
+        if (evidence.target() == null) {
+            return new DispatchResult("blocked", evidence.reason());
+        }
+        if (evidence.target().direction() != direction) {
+            return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
+        }
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
+                CarAction.LOCK, evidence.target(), null, null));
+    }
+
     private long nextLynkKeyActionAt;
     private Dispatch lastLynkAutoDispatch;
 
@@ -722,6 +761,8 @@ final class ActionRouter {
             case MI_HOME -> app.miHomeReady();
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
+            case QUICK_ISLAND -> app.brand == BrandConfig.GALAXY && proximity != null && proximity.running()
+                    && proximity.nearQuickNoticeEnabled() && proximity.matchesAuthorizedCard(proximity.binding());
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
         };
@@ -730,7 +771,8 @@ final class ActionRouter {
         if (!sourceReady || !app.isArmed() || target.brand() != app.brand.brand) {
             return new DispatchResult("blocked", "车控授权或连接已变化");
         }
-        boolean exclusive = authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
+        boolean exclusive = authorized.entry() == LegacyEntry.QUICK_ISLAND
+                || authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
                 || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
                 || lynkRequiresExclusive(target, authorized.expected());
         String function = ControlDispatches.function(action, target, "");
@@ -755,7 +797,7 @@ final class ActionRouter {
         VoiceObservation voice = fromVoice
                 ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
         ControlDirection phoneLock = switch (authorized.entry()) {
-            case PHONE_KEY -> target.direction();
+            case PHONE_KEY, QUICK_ISLAND -> target.direction();
             case PROXIMITY, LYNK_PROXIMITY -> authorized.proximityDirection() != null
                     ? authorized.proximityDirection() : target.direction();
             default -> null;

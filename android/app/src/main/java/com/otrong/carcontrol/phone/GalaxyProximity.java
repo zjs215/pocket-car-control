@@ -28,6 +28,7 @@ final class GalaxyProximity {
     private static final String LEGACY_WAKE_OFFICIAL = "galaxyProximity.wakeOfficial";
     private static final String POCKET_UNLOCK = "galaxyProximity.pocketUnlock";
     private static final String MONITORING = "galaxyProximity.monitoring";
+    private static final String NEAR_QUICK_NOTICE = "galaxyProximity.nearQuickNotice";
     private static final long AUTO_CONFIRM_FALLBACK_MS = 30_000L;
     private static long nextSession;
 
@@ -135,7 +136,14 @@ final class GalaxyProximity {
         };
     }
 
-    boolean hasEnabledAction() { return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK); }
+    boolean nearQuickNoticeEnabled() {
+        return binding != null && prefs.getBoolean(NEAR_QUICK_NOTICE, false)
+                && ProximityDynamicIslandOverlay.canDraw(app);
+    }
+
+    boolean hasEnabledAction() {
+        return enabled(ControlDirection.UNLOCK) || enabled(ControlDirection.LOCK) || nearQuickNoticeEnabled();
+    }
 
     boolean officialWakeEnabled() {
         return GalaxyUnlockProfiles.sharedOfficialWake(prefs, prefs, WAKE_OFFICIAL, LEGACY_WAKE_OFFICIAL);
@@ -373,6 +381,15 @@ final class GalaxyProximity {
         app.changed();
     }
 
+    void setNearQuickNoticeEnabled(boolean value) {
+        if (binding == null || prefs.getBoolean(NEAR_QUICK_NOTICE, false) == value) return;
+        prefs.edit().putBoolean(NEAR_QUICK_NOTICE, value).apply();
+        revision++;
+        if (!hasEnabledAction()) stop();
+        else recheckMonitoring();
+        app.changed();
+    }
+
     void setMonitoringObserver(Runnable observer) { monitoringObserver = observer; }
 
     void recheckMonitoring() {
@@ -405,6 +422,7 @@ final class GalaxyProximity {
                 .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
                 .putString(REVIEWED_RETURN_PEERS, reviewedReturnPeers.encode())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).putBoolean(WAKE_OFFICIAL, false)
+                .putBoolean(NEAR_QUICK_NOTICE, false)
                 .remove(POCKET_UNLOCK).apply();
         unlockProfiles().clearPocketUnlock();
         revision++;
@@ -453,7 +471,7 @@ final class GalaxyProximity {
     String start(Activity activity) {
         if (!supported()) return "后台蓝牙钥匙监测需要 Android 12 或更新版本";
         if (running()) return "监测已启动";
-        if (!hasEnabledAction()) return "请先开启需要的自动动作";
+        if (!hasEnabledAction()) return "请先开启自动动作或近距离灵动岛";
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
         session = ++nextSession;
@@ -534,6 +552,7 @@ final class GalaxyProximity {
         if (!prefs.contains(CARD) && !prefs.contains(MONITORING)) return;
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES).remove(REVIEWED_RETURN_PEERS)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(LEGACY_WAKE_OFFICIAL)
+                .remove(NEAR_QUICK_NOTICE)
                 .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).remove(MONITORING).apply();
         (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();
     }

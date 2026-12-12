@@ -2010,7 +2010,8 @@ public final class MainActivity extends Activity {
     }
 
     record KeyCardContent(KeyStep step, String identity, String detail, GalaxyProximity.ScanState scan,
-                          GalaxyProximity.Signal signal, boolean missingOfficialApp, boolean unlock, boolean lock) {}
+                          GalaxyProximity.Signal signal, boolean missingOfficialApp,
+                          boolean unlock, boolean lock, boolean quickNotice) {}
 
     private KeyCardContent keyCardContent(GalaxyProximity proximity) {
         boolean lynk = proximity == null;
@@ -2019,9 +2020,10 @@ public final class MainActivity extends Activity {
         boolean missingOfficialApp = step == KeyStep.CARD && (app.widgets == null || !app.widgets.probe());
         boolean unlockOn = lynk ? app.lynkKey.unlock() : proximity.enabled(ControlDirection.UNLOCK);
         boolean lockOn = lynk ? app.lynkKey.lock() : proximity.enabled(ControlDirection.LOCK);
+        boolean quickNoticeOn = !lynk && proximity.nearQuickNoticeEnabled();
         String currentStatus = lynk ? app.lynkKey.status() : proximity.status();
         String detail = switch (step) {
-            case READY -> !unlockOn && !lockOn ? "开启要使用的自动动作后即可启用监测。"
+            case READY -> !unlockOn && !lockOn && !quickNoticeOn ? "开启要使用的自动动作或近距离灵动岛后即可启用监测。"
                     : "监测已暂停".equals(currentStatus) ? "" : currentStatus;
             case MONITORING -> lynk ? currentStatus : proximity.monitoringSummary();
             case UNSUPPORTED -> "自动监测需要支持低功耗蓝牙的 Android 12 或更新版本手机。";
@@ -2032,7 +2034,7 @@ public final class MainActivity extends Activity {
         var scan = lynk ? app.lynkKey.scanState() : proximity.scanState();
         return new KeyCardContent(step, bound ? (lynk ? app.lynkKey.savedKeyLabel() : proximity.savedKeyLabel()) : "",
                 detail, scan, lynk ? app.lynkKey.signal() : proximity.signal(), missingOfficialApp,
-                unlockOn, lockOn);
+                unlockOn, lockOn, quickNoticeOn);
     }
 
     LinearLayout buildKeyPanelViews(GalaxyProximity proximity, java.util.function.Supplier<KeyCardContent> source) {
@@ -2106,6 +2108,15 @@ public final class MainActivity extends Activity {
                 palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
         switches.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         Switch lock = addProximitySwitch(switches, "离开自动上锁", proximity, ControlDirection.LOCK);
+        Switch quickNotice = null;
+        if (!lynk) {
+            View divider2 = new View(this);
+            themeStyles.bind(divider2, (view, palette) -> view.setBackgroundColor(
+                    palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
+            switches.addView(divider2, new LinearLayout.LayoutParams(-1, dp(1)));
+            quickNotice = addNearQuickNoticeSwitch(switches, proximity);
+        }
+        Switch finalQuickNotice = quickNotice;
         add(card, switches, 10);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -2132,6 +2143,7 @@ public final class MainActivity extends Activity {
             var reading = content.signal();
             boolean unlockOn = content.unlock();
             boolean lockOn = content.lock();
+            boolean quickNoticeOn = content.quickNotice();
             String detail = content.detail();
             boolean missingOfficialApp = content.missingOfficialApp();
             state.setActivated(scan.scanning() || monitoring);
@@ -2156,7 +2168,7 @@ public final class MainActivity extends Activity {
             next.setActivated(step != KeyStep.MONITORING);
             boolean showAction = missingOfficialApp || step == KeyStep.KEY || bound;
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
-            next.setEnabled((step != KeyStep.READY || unlockOn || lockOn)
+            next.setEnabled((step != KeyStep.READY || unlockOn || lockOn || quickNoticeOn)
                     && (step != KeyStep.CARD || pendingBind == NO_WIDGET));
             configure.setVisibility(!bound && step != KeyStep.UNSUPPORTED ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
@@ -2169,6 +2181,7 @@ public final class MainActivity extends Activity {
             try {
                 unlock.setChecked(bound && unlockOn);
                 lock.setChecked(bound && lockOn);
+                if (finalQuickNotice != null) finalQuickNotice.setChecked(bound && quickNoticeOn);
             } finally {
                 renderingKeySwitches = false;
             }
@@ -2208,6 +2221,39 @@ public final class MainActivity extends Activity {
             if (renderingKeySwitches) return;
             if (proximity == null && app.brand == BrandConfig.LYNKCO) app.lynkKey.setEnabled(direction, checked);
             else if (proximity != null && app.loadedCarKey() == proximity) proximity.setEnabled(direction, checked);
+        });
+        line.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
+        add(content, line, 0);
+        return toggle;
+    }
+
+    private Switch addNearQuickNoticeSwitch(LinearLayout content, GalaxyProximity proximity) {
+        LinearLayout line = row();
+        line.addView(text("近距离灵动岛", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch toggle = styledSwitch("近距离灵动岛");
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            if (renderingKeySwitches) return;
+            if (checked && !ProximityDynamicIslandOverlay.canDraw(this)) {
+                button.setChecked(false);
+                dialogs.builder()
+                        .setTitle("需要悬浮窗权限")
+                        .setMessage("在屏幕顶部显示仿灵动岛快捷控车胶囊，需要开启“显示在其他应用上层”权限。授权后请返回并重新打开此开关。")
+                        .setNegativeButton("暂不开启", null)
+                        .setPositiveButton("去开启", (dialog, which) -> {
+                            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + getPackageName()));
+                            try {
+                                startActivity(intent);
+                            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                                Toast.makeText(this, "请在系统设置中手动允许悬浮窗", Toast.LENGTH_LONG).show();
+                            }
+                        })
+                        .show();
+                return;
+            }
+            if (proximity != null && app.loadedCarKey() == proximity) {
+                proximity.setNearQuickNoticeEnabled(checked);
+            }
         });
         line.addView(toggle, new LinearLayout.LayoutParams(-2, dp(48)));
         add(content, line, 0);
