@@ -47,6 +47,14 @@ final class QuickTiles {
 
     private QuickTiles() {}
 
+    static Icon displayIcon(GarageApp app, CarAction action, BrandAdapter.Control control) {
+        if (app.widgets != null && control != null && control.target() != null) {
+            Icon icon = app.widgets.quickTileIcon(action, control.target());
+            if (icon != null) return icon;
+        }
+        return Icon.createWithResource(app, iconFor(action));
+    }
+
     static int iconFor(CarAction action) {
         return switch (action) {
             case LOCK -> R.drawable.ic_key_lock;
@@ -200,7 +208,7 @@ final class QuickTiles {
                 displayedKey = control.target().key();
             } else feedbackSubtitle = "";
             tile.setLabel(presentation.label());
-            tile.setIcon(Icon.createWithResource(this, iconFor(action)));
+            tile.setIcon(displayIcon(app, action, control));
             tile.setState(switch (presentation.state()) {
                 case ACTIVE -> Tile.STATE_ACTIVE;
                 case INACTIVE -> Tile.STATE_INACTIVE;

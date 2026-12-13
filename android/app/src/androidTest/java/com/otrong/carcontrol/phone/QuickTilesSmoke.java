@@ -13,6 +13,39 @@ import java.util.concurrent.FutureTask;
 
 /** Run only on a test device without an armed vehicle. No control target is ever sent. */
 final class QuickTilesSmoke {
+    /** Run after binding the four-slot Galaxy fixture. No widget button is pressed. */
+    static String fixtureIcons(Instrumentation runner) throws Exception {
+        var context = runner.getTargetContext();
+        var app = (GarageApp) context.getApplicationContext();
+        var activity = (MainActivity) runner.startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            for (int attempt = 0; attempt < 20; attempt++) {
+                var check = new FutureTask<Integer>(() -> {
+                    if (app.isArmed() || app.widgets == null) throw new AssertionError("unarmed fixture required");
+                    int count = 0;
+                    for (var entry : app.widgets.resolve().entrySet()) {
+                        var target = entry.getValue().target();
+                        if (target == null) continue;
+                        var icon = app.widgets.quickTileIcon(entry.getKey(), target);
+                        if (icon != null && QuickTiles.displayIcon(app, entry.getKey(), entry.getValue()) == icon) {
+                            count++;
+                        }
+                    }
+                    return count;
+                });
+                runner.runOnMainSync(check);
+                int count = check.get();
+                if (count == 4) return "PASS all four tile icons from hosted widget";
+                if (attempt == 19) throw new AssertionError("widget icons " + count + "/4");
+                Thread.sleep(300);
+            }
+            throw new AssertionError("fixture not ready");
+        } finally {
+            runner.runOnMainSync(activity::finish);
+        }
+    }
+
     static String exercise(Instrumentation runner) throws Exception {
         var context = runner.getTargetContext();
         var app = (GarageApp) context.getApplicationContext();
@@ -20,15 +53,17 @@ final class QuickTilesSmoke {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         var test = new FutureTask<String>(() -> {
             if (app.isArmed() || app.quickTilesEnabled()) throw new AssertionError("need unarmed, disabled fixture");
+            checkIconMask();
             var toggle = find(activity.getWindow().getDecorView());
             if (toggle == null || toggle.isChecked()) throw new AssertionError("settings switch");
+            if (!toggle.isShown()) throw new AssertionError("tile switch must be on the home screen");
             try {
                 check(app, false);
                 toggle.performClick();
                 check(app, true);
                 toggle.performClick();
                 check(app, false);
-                return "PASS 11 tile services, settings switch, permissions, icons, unarmed and disabled gates";
+                return "PASS home switch, 11 services, widget mask and fallback, unarmed and disabled gates";
             } finally {
                 app.setQuickTilesEnabled(false);
                 activity.finish();
@@ -36,6 +71,25 @@ final class QuickTilesSmoke {
         });
         runner.runOnMainSync(test);
         return test.get();
+    }
+
+    private static void checkIconMask() {
+        var bitmap = android.graphics.Bitmap.createBitmap(48, 24, android.graphics.Bitmap.Config.ARGB_8888);
+        if (ControlIcons.tileMask(bitmap) != null) throw new AssertionError("blank icon");
+        bitmap.eraseColor(android.graphics.Color.BLACK);
+        if (ControlIcons.tileMask(bitmap) != null) throw new AssertionError("opaque icon");
+        bitmap.eraseColor(0);
+        var paint = new android.graphics.Paint();
+        paint.setColor(0xff336677);
+        new android.graphics.Canvas(bitmap).drawRect(8, 4, 40, 20, paint);
+        var mask = ControlIcons.tileMask(bitmap);
+        if (mask == null || mask.getWidth() != mask.getHeight() || mask.getPixel(32, 32) != 0xffffffff
+                || android.graphics.Color.alpha(mask.getPixel(32, 10)) != 0
+                || android.graphics.Color.alpha(mask.getPixel(16, 32)) != 255) {
+            throw new AssertionError("tile alpha, color or scale");
+        }
+        bitmap.recycle();
+        mask.recycle();
     }
 
     private static Switch find(View root) {

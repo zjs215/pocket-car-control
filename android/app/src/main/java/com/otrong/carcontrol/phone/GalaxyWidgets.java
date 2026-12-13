@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Process;
@@ -73,6 +74,8 @@ class GalaxyWidgets implements BrandAdapter {
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
         private final CarImage.Cache carImageCache = new CarImage.Cache(4);
+        private long tileRevision = -1;
+        private final Map<CarAction, TileImage> tileImages = new java.util.EnumMap<>(CarAction.class);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
@@ -94,6 +97,7 @@ class GalaxyWidgets implements BrandAdapter {
             carImageRevision = -1;
             carImageCache.clear();
             controlIcons = Map.of();
+            tileImages.clear();
             controlIconsRevision = -1;
             controlIconsDay = null;
             controlIconCache.clear();
@@ -400,6 +404,30 @@ class GalaxyWidgets implements BrandAdapter {
     CarImage.Packaged carImage(String hash) {
         Card card = primary();
         return card == null ? null : card.carImageCache.get(hash);
+    }
+
+    private record TileImage(String key, Icon icon) {}
+
+    Icon quickTileIcon(CarAction action, Target target) {
+        Card card = primary();
+        if (card == null || target.brand() != config.brand || target.cardId() != card.id
+                || target.revision() != card.view.revision || !hasNormalLayout(card)
+                || tree.loading(card.view) || tree.confirmationVisible(card.view)) return null;
+        if (card.tileRevision != card.view.revision) {
+            card.tileImages.clear();
+            card.tileRevision = card.view.revision;
+        }
+        TileImage cached = card.tileImages.get(action);
+        if (cached != null && cached.key().equals(target.key())) return cached.icon();
+        try {
+            WidgetTree.Button button = findButton(buttons(card), target);
+            if (button == null || button.iconView() == null) return null;
+            Icon icon = ControlIcons.tileIcon(button.iconView());
+            card.tileImages.put(action, new TileImage(target.key(), icon));
+            return icon;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     Map<String, CarImage.Packaged> controlIcons(Map<CarAction, Control> controls, Boolean themeDay) {
