@@ -81,7 +81,7 @@ final class QuickTilesSmoke {
         bitmap.eraseColor(0);
         var paint = new android.graphics.Paint();
         paint.setColor(0xff336677);
-        new android.graphics.Canvas(bitmap).drawRect(8, 4, 40, 20, paint);
+        new android.graphics.Canvas(bitmap).drawRect(4, 13, 16, 19, paint);
         var mask = ControlIcons.tileMask(bitmap);
         if (mask == null || mask.getWidth() != mask.getHeight() || mask.getPixel(32, 32) != 0xffffffff
                 || android.graphics.Color.alpha(mask.getPixel(32, 10)) != 0

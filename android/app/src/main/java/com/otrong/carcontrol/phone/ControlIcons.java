@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Icon;
 import android.view.View;
@@ -33,25 +34,18 @@ final class ControlIcons {
 
     static Bitmap tileMask(Bitmap source) {
         int side = MAX_SIDE;
+        int width = source.getWidth(), height = source.getHeight();
+        int[] pixels = new int[Math.max(width * height, side * side)];
+        source.getPixels(pixels, 0, width, 0, 0, width, height);
+        TileGlyph glyph = TileGlyph.fit(pixels, width, height, side);
+        if (glyph == null) return null;
         Bitmap result = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-        float scale = Math.min((float) side / source.getWidth(), (float) side / source.getHeight());
-        float dx = (side - source.getWidth() * scale) / 2f;
-        float dy = (side - source.getHeight() * scale) / 2f;
-        new Canvas(result).drawBitmap(source, null, new RectF(dx, dy, side - dx, side - dy),
-                new Paint(Paint.FILTER_BITMAP_FLAG));
-        int[] pixels = new int[side * side];
+        Rect crop = new Rect(glyph.left(), glyph.top(), glyph.right(), glyph.bottom());
+        RectF frame = new RectF(glyph.dx(), glyph.dy(), side - glyph.dx(), side - glyph.dy());
+        new Canvas(result).drawBitmap(source, crop, frame, new Paint(Paint.FILTER_BITMAP_FLAG));
         result.getPixels(pixels, 0, side, 0, 0, side, side);
-        int visible = 0;
-        for (int i = 0; i < pixels.length; i++) {
-            int alpha = Color.alpha(pixels[i]);
-            if (alpha >= 32) visible++;
-            pixels[i] = Color.argb(alpha, 255, 255, 255);
-        }
-        // A flattened opaque background would otherwise appear as a solid rectangle.
-        float coverage = visible / ((side - 2 * dx) * (side - 2 * dy));
-        if (visible < 16 || coverage > 0.85f) {
-            result.recycle();
-            return null;
+        for (int i = 0; i < side * side; i++) {
+            pixels[i] = Color.argb(Color.alpha(pixels[i]), 255, 255, 255);
         }
         result.setPixels(pixels, 0, side, 0, 0, side, side);
         return result;
