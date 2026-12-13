@@ -4,10 +4,12 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.StatusBarManager;
 import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -23,6 +25,7 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -677,6 +680,10 @@ public final class MainActivity extends Activity {
         LinearLayout vehicle = addSettingsGroup(fields, "车辆", 12);
         brandSetting = addSettingsRow(vehicle, "车辆品牌", app.brand.name, this::chooseBrand);
         vehicleNameSetting = addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
+
+        LinearLayout quickTilesGroup = addSettingsGroup(fields, "控制中心快捷开关", 12);
+        add(quickTilesGroup, buildQuickTilesSetting(), 5);
+        addSettingsRow(quickTilesGroup, "添加快捷开关到控制中心", "选择已映射功能并添加到通知栏", this::openQuickTilesPicker);
 
         LinearLayout appearance = addSettingsGroup(fields, "外观", 12);
         phoneThemeSetting = addSettingsRow(appearance, "手机主题", "", this::openPhoneTheme);
@@ -2226,6 +2233,82 @@ public final class MainActivity extends Activity {
         unlockProfileDialogs.show();
     }
 
+    private View buildQuickTilesSetting() {
+        LinearLayout item = row();
+        bindSurface(item, PANEL, 10);
+        LinearLayout labels = column();
+        add(labels, text("启用控制中心快捷开关", 15, INK, true), 0);
+        add(labels, text("仅可使用当前官方卡片已映射的功能，操作前需解锁手机。", 12, MUTED, false), 3);
+        labels.setPadding(dp(8), dp(5), dp(6), dp(5));
+        item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch option = styledSwitch("启用控制中心快捷开关");
+        option.setMinimumHeight(dp(48));
+        option.setChecked(app.quickTilesEnabled());
+        option.setOnCheckedChangeListener((view, checked) -> app.setQuickTilesEnabled(checked));
+        item.addView(option, new LinearLayout.LayoutParams(-2, dp(48)));
+        return item;
+    }
+
+    private void openQuickTilesPicker() {
+        if (!app.quickTilesEnabled()) {
+            Toast.makeText(this, "请先启用控制中心快捷开关", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Map<CarAction, BrandAdapter.Control> resolved = app.widgets == null ? Map.of() : app.widgets.resolve();
+        List<CarAction> actions = new ArrayList<>();
+        for (CarAction action : QuickTiles.supportedActions()) {
+            BrandAdapter.Control mapped = resolved.get(action);
+            if (mapped != null && mapped.target() != null) actions.add(action);
+        }
+        if (actions.isEmpty()) {
+            Toast.makeText(this, "当前没有可添加的功能，请先绑定并刷新支持的官方小组件", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < actions.size(); i++) {
+            CarAction action = actions.get(i);
+            BrandAdapter.Control control = resolved.get(action);
+            String status = control == null ? "未映射" : (control.ready() ? "已映射" : control.blockedReason());
+            labels[i] = action.label + "（" + status + "）";
+        }
+        dialogs.builder().setTitle("添加到控制中心快捷开关")
+                .setItems(labels, (dialog, index) -> requestAddQuickTile(actions.get(index)))
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void requestAddQuickTile(CarAction action) {
+        ComponentName component = QuickTiles.componentFor(this, action);
+        if (component == null || !app.quickTilesEnabled()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            StatusBarManager statusBar = getSystemService(StatusBarManager.class);
+            if (statusBar != null) try {
+                statusBar.requestAddTileService(
+                        component,
+                        action.label,
+                        Icon.createWithResource(this, QuickTiles.iconFor(action)),
+                        getMainExecutor(),
+                        resultCode -> {
+                            String message = switch (resultCode) {
+                                case StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                                        "已将「" + action.label + "」添加到控制中心";
+                                case StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                                        "控制中心已存在「" + action.label + "」";
+                                default -> "请下拉控制中心点「编辑」添加「" + action.label + "」";
+                            };
+                            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                        });
+                return;
+            } catch (RuntimeException unavailable) {
+                // Some vendor control centers only support adding tiles manually.
+            }
+        }
+        dialogs.builder().setTitle("添加「" + action.label + "」")
+                .setMessage("请下拉系统控制中心，点击「编辑」后将「" + action.label + "」拖入快捷开关栏。")
+                .setPositiveButton("知道了", null)
+                .show();
+    }
     private Switch addProximitySwitch(LinearLayout content, String label, GalaxyProximity proximity, ControlDirection direction) {
         LinearLayout line = row();
         line.addView(text(label, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));

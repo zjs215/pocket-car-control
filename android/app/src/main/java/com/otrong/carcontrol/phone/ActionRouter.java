@@ -49,7 +49,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, PROXIMITY, LYNK_PROXIMITY }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, QUICK_TILE, PROXIMITY, LYNK_PROXIMITY }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
@@ -448,6 +448,42 @@ final class ActionRouter {
         return note;
     }
 
+    private long nextTileAt;
+
+    private boolean tileAuthorized() {
+        KeyguardManager guard = app.getSystemService(KeyguardManager.class);
+        return app.quickTilesEnabled() && app.widgets != null && app.isArmed()
+                && guard != null && !guard.isKeyguardLocked() && !guard.isDeviceLocked();
+    }
+
+    DispatchResult executeQuickTileControl(CarAction action, QuickSettingsTilePolicy.Request request) {
+        if (action == null) return new DispatchResult("blocked", "不支持的控制功能");
+        if (!app.quickTilesEnabled()) {
+            return new DispatchResult("blocked", "控制中心快捷开关未启用");
+        }
+        if (!tileAuthorized()) return new DispatchResult("blocked", "请解锁手机并开启允许车控");
+        if (SystemClock.elapsedRealtime() < nextTileAt || confirmations.pendingMiHome() != null) {
+            return new DispatchResult("blocked", "已有车控请求，请稍后再试");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new DispatchResult("blocked", blocked);
+        BrandAdapter.Control control = app.activeBrand().resolve().get(action);
+        if (control == null) {
+            return new DispatchResult("blocked", action.label + " 未在官方小组件映射");
+        }
+        if (!control.ready()) {
+            return new DispatchResult("blocked", control.blockedReason());
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (request == null || !request.consume(action, control, now)) {
+            return new DispatchResult("blocked", "操作已过期或卡片已变化，请重新点击");
+        }
+        nextTileAt = now + 2000L;
+        BrandAdapter.Target target = control.target();
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_TILE, null, action,
+                target, lynkConfirmation(target), null));
+    }
+
     DispatchResult executeGalaxyQuickNoticeControl(GalaxyProximity.Binding selected, ControlDirection direction) {
         if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
             return new DispatchResult("blocked", "不支持的车控方向");
@@ -764,6 +800,7 @@ final class ActionRouter {
             case QUICK_ISLAND -> app.brand == BrandConfig.GALAXY && proximity != null && proximity.running()
                     && proximity.nearQuickNoticeEnabled()
                     && proximity.matchesAuthorizedCard(proximity.binding());
+            case QUICK_TILE -> tileAuthorized();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
         };
@@ -775,6 +812,7 @@ final class ActionRouter {
         boolean exclusive = authorized.entry() == LegacyEntry.QUICK_ISLAND
                 || authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
                 || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                || (authorized.entry() == LegacyEntry.QUICK_TILE && (action == CarAction.LOCK || action == CarAction.LYNK_UNLOCK))
                 || lynkRequiresExclusive(target, authorized.expected());
         String function = ControlDispatches.function(action, target, "");
         ControlPause pause = controlPause(function, exclusive);
@@ -790,6 +828,7 @@ final class ActionRouter {
         if (app.brand == BrandConfig.LYNKCO) {
             BooleanSupplier confirmationReady = switch (authorized.entry()) {
                 case MI_HOME -> app::miHomeReady;
+                case QUICK_TILE -> this::tileAuthorized;
                 case LYNK_PROXIMITY -> authorized.confirmationSource();
                 default -> () -> app.hasService() && app.link.isCurrent(authorized.session());
             };

@@ -39,6 +39,7 @@ public final class GarageApp extends Application {
     private static final String PHONE_THEME_KEY = "phoneTheme";
     private static final String PHONE_THEME_DEFAULT_MIGRATED = "phoneThemeSystemDefaultMigrated";
     private static final String HIDE_FROM_RECENTS_KEY = "hideFromRecents";
+    private static final String QUICK_TILES_ENABLED_KEY = "quickTilesEnabled";
     private static final String WEARABLE_THEME_KEY = "wearableTheme";
     private static final String THEME_FOLLOW_KEY = "wearableThemeFollowToken";
     private static final String THEME_RETRY_KEY = "wearableThemeRetryToken";
@@ -232,6 +233,15 @@ public final class GarageApp extends Application {
     }
 
     boolean hideFromRecents() { return prefs.getBoolean(HIDE_FROM_RECENTS_KEY, false); }
+
+    boolean quickTilesEnabled() { return prefs.getBoolean(QUICK_TILES_ENABLED_KEY, false); }
+
+    void setQuickTilesEnabled(boolean enabled) {
+        if (quickTilesEnabled() == enabled) return;
+        prefs.edit().putBoolean(QUICK_TILES_ENABLED_KEY, enabled).apply();
+        QuickTiles.setComponentsEnabled(this, enabled);
+        changed();
+    }
 
     boolean vehiclePluggedIn() {
         return widgets != null && widgets.vehiclePluggedIn();
@@ -668,6 +678,7 @@ public final class GarageApp extends Application {
             }
             observedWindowBlock = recordObservedBlock("车窗暂不可用", windowBlock, observedWindowBlock);
         }
+        QuickTiles.refreshListening();
         if (observer != null) observer.run();
     }
 
