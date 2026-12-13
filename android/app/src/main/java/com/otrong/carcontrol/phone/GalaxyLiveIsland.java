@@ -178,7 +178,7 @@ final class GalaxyLiveIsland {
         PendingIntent dismiss = PendingIntent.getService(context, ID + 3, dismissIntent(context),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
         builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_close),
-                "× 本轮不再显示", dismiss).build());
+                token == null ? "× 本轮不再显示" : "×", dismiss).build());
         return builder;
     }
 }

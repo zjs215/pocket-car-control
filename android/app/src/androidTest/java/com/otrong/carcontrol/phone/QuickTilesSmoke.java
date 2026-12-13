@@ -27,8 +27,8 @@ final class QuickTilesSmoke {
                     for (var entry : app.widgets.resolve().entrySet()) {
                         var target = entry.getValue().target();
                         if (target == null) continue;
-                        var icon = app.widgets.quickTileIcon(entry.getKey(), target);
-                        if (icon != null && QuickTiles.displayIcon(app, entry.getKey(), entry.getValue()) == icon) {
+                        var icon = QuickTiles.displayIcon(app, entry.getKey(), entry.getValue());
+                        if (icon.loadDrawable(context) instanceof android.graphics.drawable.VectorDrawable) {
                             count++;
                         }
                     }
@@ -36,7 +36,7 @@ final class QuickTilesSmoke {
                 });
                 runner.runOnMainSync(check);
                 int count = check.get();
-                if (count == 4) return "PASS all four tile icons from hosted widget";
+                if (count == 4) return "PASS four mapped controls use vector icons";
                 if (attempt == 19) throw new AssertionError("widget icons " + count + "/4");
                 Thread.sleep(300);
             }
@@ -53,7 +53,6 @@ final class QuickTilesSmoke {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         var test = new FutureTask<String>(() -> {
             if (app.isArmed() || app.quickTilesEnabled()) throw new AssertionError("need unarmed, disabled fixture");
-            checkIconMask();
             var toggle = find(activity.getWindow().getDecorView());
             if (toggle == null || toggle.isChecked()) throw new AssertionError("settings switch");
             if (!toggle.isShown()) throw new AssertionError("tile switch must be on the home screen");
@@ -63,7 +62,7 @@ final class QuickTilesSmoke {
                 check(app, true);
                 toggle.performClick();
                 check(app, false);
-                return "PASS home switch, 11 services, widget mask and fallback, unarmed and disabled gates";
+                return "PASS home switch, 11 services, vector resources, unarmed and disabled gates";
             } finally {
                 app.setQuickTilesEnabled(false);
                 activity.finish();
@@ -71,25 +70,6 @@ final class QuickTilesSmoke {
         });
         runner.runOnMainSync(test);
         return test.get();
-    }
-
-    private static void checkIconMask() {
-        var bitmap = android.graphics.Bitmap.createBitmap(48, 24, android.graphics.Bitmap.Config.ARGB_8888);
-        if (ControlIcons.tileMask(bitmap) != null) throw new AssertionError("blank icon");
-        bitmap.eraseColor(android.graphics.Color.BLACK);
-        if (ControlIcons.tileMask(bitmap) != null) throw new AssertionError("opaque icon");
-        bitmap.eraseColor(0);
-        var paint = new android.graphics.Paint();
-        paint.setColor(0xff336677);
-        new android.graphics.Canvas(bitmap).drawRect(4, 13, 16, 19, paint);
-        var mask = ControlIcons.tileMask(bitmap);
-        if (mask == null || mask.getWidth() != mask.getHeight() || mask.getPixel(32, 32) != 0xffffffff
-                || android.graphics.Color.alpha(mask.getPixel(32, 10)) != 0
-                || android.graphics.Color.alpha(mask.getPixel(16, 32)) != 255) {
-            throw new AssertionError("tile alpha, color or scale");
-        }
-        bitmap.recycle();
-        mask.recycle();
     }
 
     private static Switch find(View root) {
@@ -117,7 +97,7 @@ final class QuickTilesSmoke {
             var info = pm.getServiceInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS);
             if (!info.exported || !"android.permission.BIND_QUICK_SETTINGS_TILE".equals(info.permission)
                     || info.icon != QuickTiles.iconFor(action) || !icons.add(info.icon)
-                    || app.getDrawable(info.icon) == null
+                    || !(app.getDrawable(info.icon) instanceof android.graphics.drawable.VectorDrawable)
                     || !(Class.forName(info.name).getConstructor().newInstance() instanceof TileService)) {
                 throw new AssertionError(action.label);
             }

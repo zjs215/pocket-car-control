@@ -48,16 +48,17 @@ final class QuickTiles {
     private QuickTiles() {}
 
     static Icon displayIcon(GarageApp app, CarAction action, BrandAdapter.Control control) {
-        if (app.widgets != null && control != null && control.target() != null) {
-            Icon icon = app.widgets.quickTileIcon(action, control.target());
-            if (icon != null) return icon;
+        // Use the official button direction for state, never scale the provider's small bitmap.
+        if (action == CarAction.LOCK && control != null && control.ready() && control.target() != null
+                && control.target().direction() == ControlDirection.LOCK) {
+            return Icon.createWithResource(app, R.drawable.ic_tile_unlocked);
         }
         return Icon.createWithResource(app, iconFor(action));
     }
 
     static int iconFor(CarAction action) {
         return switch (action) {
-            case LOCK -> R.drawable.ic_key_lock;
+            case LOCK -> R.drawable.ic_tile_lock;
             case CLIMATE -> R.drawable.ic_tile_climate;
             case TRUNK -> R.drawable.ic_tile_trunk;
             case FIND -> R.drawable.ic_tile_find;

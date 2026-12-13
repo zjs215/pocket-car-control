@@ -744,7 +744,19 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.VELA) saveBandDisplay(bandDisplay.accept(request.bandDisplay()));
                     reply(session, request, "ready", "已读取手机车况");
                 }
-                case "refresh" -> actions.refresh((state, note) -> reply(session, request, state, note));
+                case "refresh" -> {
+                    GalaxyWidgets host = widgets;
+                    var card = host.primary();
+                    boolean[] completed = {false};
+                    actions.refresh((state, note) -> {
+                        completed[0] = true;
+                        if (host == widgets && host.primary() == card && link.isCurrent(session)) {
+                            reply(session, request, state, note);
+                        }
+                    });
+                    if (!completed[0]) host.supportWearRefresh(() -> widgets == host && link.isCurrent(session)
+                            && actions.controlPause() == ActionRouter.ControlPause.NONE);
+                }
                 case "prepare" -> actions.prepare(session, request);
                 case "execute" -> actions.execute(session, request);
                 case "cancel" -> actions.confirmations.cancel(session, request.token());
@@ -838,6 +850,16 @@ public final class GarageApp extends Application {
                 .put("brand", brand.brand.name()).put("available", available).put("vehicle", widgets.read().json());
 
         ActionRouter.ControlPause pause = actions.wearControlPause();
+        String status = response.optString("status");
+        if (pause == ActionRouter.ControlPause.NONE && ("ready".equals(status) || "cached".equals(status))) {
+            JSONObject saved = widgets.cachedWearReading("cached".equals(status));
+            if (saved != null) return WearVehicleCache.apply(response, saved);
+            if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
+                return response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
+                        .put("mapped", new JSONArray()).put("vehicleCached", true)
+                        .put("controlNotice", "请在手机刷新官方卡片");
+            }
+        }
         String notice = actions.liveControlNotice(pause, true);
         JSONObject blocked = new JSONObject();
         JSONObject directions = new JSONObject();

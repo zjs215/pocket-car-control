@@ -130,6 +130,11 @@ final class WidgetTree {
         return config == BrandConfig.GALAXY && loading(root);
     }
 
+    View stalledRefreshTarget(ViewGroup root) {
+        if (config != BrandConfig.GALAXY || confirmationVisible(root) || !refreshLoading(root)) return null;
+        return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
+    }
+
     View lynkRefreshTarget(ViewGroup root) {
         if (loading(root) || confirmationVisible(root)) return null;
         // The authorized RemoteViews click belongs to this icon even before layout gives it bounds.

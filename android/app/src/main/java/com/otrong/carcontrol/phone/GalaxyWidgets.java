@@ -12,9 +12,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
-import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.view.View;
@@ -67,6 +67,7 @@ class GalaxyWidgets implements BrandAdapter {
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private final VehiclePlugState plug = new VehiclePlugState();
         private boolean validReading;
+        private boolean refreshTimedOut;
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
         private Target lastLockTarget;
@@ -74,8 +75,6 @@ class GalaxyWidgets implements BrandAdapter {
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
         private final CarImage.Cache carImageCache = new CarImage.Cache(4);
-        private long tileRevision = -1;
-        private final Map<CarAction, TileImage> tileImages = new java.util.EnumMap<>(CarAction.class);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
@@ -97,7 +96,6 @@ class GalaxyWidgets implements BrandAdapter {
             carImageRevision = -1;
             carImageCache.clear();
             controlIcons = Map.of();
-            tileImages.clear();
             controlIconsRevision = -1;
             controlIconsDay = null;
             controlIconCache.clear();
@@ -123,6 +121,8 @@ class GalaxyWidgets implements BrandAdapter {
         boolean sawLoading;
         boolean waitingForButton;
         boolean observedPassively;
+        boolean wearRetryScheduled;
+        PowerManager.WakeLock wearWake;
 
         Refresh(Card card) {
             this.card = card;
@@ -133,6 +133,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private final Context context;
     private final SharedPreferences prefs;
+    private final WearVehicleCache wearCache;
     private final Handler main;
     private final IntConsumer onChange;
     private Consumer<StatusPush> statusPushListener;
@@ -159,6 +160,7 @@ class GalaxyWidgets implements BrandAdapter {
         heightDp = config.heightDp;
         this.context = context;
         this.prefs = prefs;
+        wearCache = new WearVehicleCache(prefs, config.brand);
         this.main = main;
         this.onChange = onChange;
         manager = AppWidgetManager.getInstance(context);
@@ -256,6 +258,7 @@ class GalaxyWidgets implements BrandAdapter {
             host.deleteAppWidgetId(id);
             return false;
         }
+        wearCache.clear(id);
         addCard(id, info, new ArrayList<>());
         persist();
         onChange.accept(id);
@@ -276,6 +279,7 @@ class GalaxyWidgets implements BrandAdapter {
     private boolean forget(int id) {
         Card removed = cards.remove(id);
         if (removed == null) return false;
+        wearCache.clear(id);
         if (refresh != null && refresh.card == removed) finishRefresh("blocked", "车况卡片已移除");
         persist();
         onChange.accept(id);
@@ -300,6 +304,7 @@ class GalaxyWidgets implements BrandAdapter {
         Card card = primary();
         if (card != null) {
             card.plug.observe(null, SystemClock.elapsedRealtime());
+            wearCache.clear(card.id);
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
@@ -406,30 +411,6 @@ class GalaxyWidgets implements BrandAdapter {
         return card == null ? null : card.carImageCache.get(hash);
     }
 
-    private record TileImage(String key, Icon icon) {}
-
-    Icon quickTileIcon(CarAction action, Target target) {
-        Card card = primary();
-        if (card == null || target.brand() != config.brand || target.cardId() != card.id
-                || target.revision() != card.view.revision || !hasNormalLayout(card)
-                || tree.loading(card.view) || tree.confirmationVisible(card.view)) return null;
-        if (card.tileRevision != card.view.revision) {
-            card.tileImages.clear();
-            card.tileRevision = card.view.revision;
-        }
-        TileImage cached = card.tileImages.get(action);
-        if (cached != null && cached.key().equals(target.key())) return cached.icon();
-        try {
-            WidgetTree.Button button = findButton(buttons(card), target);
-            if (button == null || button.iconView() == null) return null;
-            Icon icon = ControlIcons.tileIcon(button.iconView());
-            card.tileImages.put(action, new TileImage(target.key(), icon));
-            return icon;
-        } catch (RuntimeException unavailable) {
-            return null;
-        }
-    }
-
     Map<String, CarImage.Packaged> controlIcons(Map<CarAction, Control> controls, Boolean themeDay) {
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || tree.loading(card.view) || controls == null || controls.isEmpty()) {
@@ -462,6 +443,18 @@ class GalaxyWidgets implements BrandAdapter {
         if (hash == null || hash.isEmpty()) return null;
         Card card = primary();
         return card == null ? null : card.controlIconCache.get(hash);
+    }
+
+    boolean wearRefreshTimedOut() {
+        Card card = primary();
+        return card != null && card.refreshTimedOut;
+    }
+
+    JSONObject cachedWearReading(boolean refreshFailed) {
+        Card card = primary();
+        if (card == null || showsSetup(card) || showsUnavailable(card) || hasOfficialConfirmation()) return null;
+        if (!refreshFailed && !card.refreshTimedOut && card.validReading && !tree.loading(card.view)) return null;
+        return wearCache.read(card.id);
     }
 
     boolean showsLastReading() {
@@ -497,8 +490,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private StatusPush recordReading(Card card, long receivedAt) {
-        if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
+        if (showsUnavailable(card) || showsSetup(card)) {
+            card.refreshTimedOut = false;
             card.plug.observe(null, SystemClock.elapsedRealtime());
+            wearCache.clear(card.id);
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
             card.confirmReadingAt(0L);
@@ -541,6 +536,17 @@ class GalaxyWidgets implements BrandAdapter {
                 && !lockSignature.equals(previousLockSignature);
         card.lockReadingSignature = lockSignature;
         card.latest = update;
+        card.refreshTimedOut = false;
+        if (card == primary() && !tree.confirmationVisible(card.view)) {
+            // Icon decoding and mapping failures must never discard a valid vehicle reading.
+            Map<CarAction, Control> current;
+            try {
+                current = resolve();
+            } catch (RuntimeException unavailable) {
+                current = Map.of();
+            }
+            wearCache.save(card.id, update, current);
+        }
         if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
         }
@@ -1000,6 +1006,33 @@ class GalaxyWidgets implements BrandAdapter {
                 .put("readings", new JSONObject(tree.lynkReadingTexts(card.view))).put("slots", slots), controls);
     }
 
+    // Only an explicit wearable refresh may retry. Never repeat a vehicle action or
+    // restart the timeout, and coalesce concurrent Watch/Vela requests.
+    void supportWearRefresh(java.util.function.BooleanSupplier stillCurrent) {
+        Refresh pending = refresh;
+        if (pending == null || pending.wearRetryScheduled) return;
+        pending.wearRetryScheduled = true;
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if (power != null && !power.isInteractive()) {
+            try {
+                pending.wearWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketCar:WearRefresh");
+                pending.wearWake.setReferenceCounted(false);
+                pending.wearWake.acquire(REFRESH_TIMEOUT_MS + LYNK_REFRESH_BUTTON_WAIT_MS + 500L);
+            } catch (RuntimeException denied) {
+                pending.wearWake = null;
+            }
+        }
+        if (config != BrandConfig.GALAXY) return;
+        main.postDelayed(() -> {
+            if (refresh != pending || primary() != pending.card || !stillCurrent.getAsBoolean()
+                    || hasOfficialConfirmation() || !hasNormalLayout(pending.card)
+                    || pending.card.view.revision != pending.revision) return;
+            View button = tree.refreshLoading(pending.card.view)
+                    ? tree.stalledRefreshTarget(pending.card.view) : refreshButton(pending.card);
+            if (button != null) clickRefresh(button);
+        }, 4_000L);
+    }
+
     void refresh(RefreshResult result) {
         Card card = primary();
         if (card == null) {
@@ -1034,6 +1067,10 @@ class GalaxyWidgets implements BrandAdapter {
 
     private View refreshButton(Card card) {
         if (config == BrandConfig.LYNKCO) return hasNormalLayout(card) ? tree.lynkRefreshTarget(card.view) : null;
+        if (config == BrandConfig.GALAXY && hasNormalLayout(card) && tree.refreshLoading(card.view)
+                && (card.refreshTimedOut || card.latest.updatedAt() == 0)) {
+            return tree.stalledRefreshTarget(card.view);
+        }
         var button = uniqueRole(card, config.refresh);
         return button == null ? null : button.view();
     }
@@ -1067,7 +1104,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private void watchPrimaryRefresh(Card card) {
-        if (refresh == null && card.latest.updatedAt() > 0 && hasNormalLayout(card)
+        if (refresh == null && !card.refreshTimedOut && card.latest.updatedAt() > 0 && hasNormalLayout(card)
                 && tree.refreshLoading(card.view) && !tree.confirmationVisible(card.view)) {
             var observed = startRefresh(card, REFRESH_TIMEOUT_MS);
             observed.sawLoading = true;
@@ -1086,6 +1123,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     private void finishTimedOutRefresh() {
         if (refresh == null) return;
+        refresh.card.refreshTimedOut = true;
         String note = "刷新超时，尚未取得真实车况";
         if (refresh.waitingForButton) {
             note = "领克右上角刷新控件未提供可点击动作";
@@ -1102,7 +1140,11 @@ class GalaxyWidgets implements BrandAdapter {
         Refresh finished = refresh;
         refresh = null;
         main.removeCallbacks(refreshTimeout);
-        for (RefreshResult result : finished.waiters) result.accept(status, note);
+        try {
+            for (RefreshResult result : finished.waiters) result.accept(status, note);
+        } finally {
+            if (finished.wearWake != null && finished.wearWake.isHeld()) finished.wearWake.release();
+        }
     }
 
     private WidgetTree.Button uniqueRole(Card card, String role) {
