@@ -321,6 +321,21 @@ test('Lite maps circular devices to rect layout without waiting on round display
   assert.equal(link.page.useTwoPageShell, false)
 })
 
+test('round Lite keeps scroll and compact confirmation even with a two-page preference', () => {
+  for (const diameter of [390, 466, 480]) {
+    const link = startLite({ deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' } })
+    link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+    link.reply({ vehicle: { totalKm: 320 } })
+    assert.equal(link.page.homePhase, 'ready')
+    assert.equal(link.page.useTwoPageShell, false)
+    assert.match(link.page.ui.homeScreen, /home-screen-circle/)
+    assert.match(link.page.ui.confirmation, /confirmation-circle/)
+    link.page.applyLayoutProfile('rect')
+    assert.equal(link.page.ui.homeScreen, 'home-screen')
+    assert.equal(link.page.useTwoPageShell, true)
+  }
+})
+
 test('lite stays on classic dark theme regardless of phone theme updates', () => {
   const link = startLite({ now: new Date(2026, 3, 1, 12, 0).getTime() })
   assert.equal(link.page.hasThemeSurface, false)

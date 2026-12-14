@@ -7,6 +7,8 @@ import android.bluetooth.BluetoothDevice;
 import java.util.Locale;
 
 enum WearableProfile {
+    MANUAL_LITE(R.string.manual_lite, InstallTarget.BAND_LITE),
+    MANUAL_FULL(R.string.manual_full, InstallTarget.BAND),
     BAND_10_PRO(R.string.band_10_pro, InstallTarget.BAND),
     BAND_8_PRO(R.string.band_8_pro, InstallTarget.BAND_LITE),
     BAND_9_PRO(R.string.band_9_pro, InstallTarget.BAND_LITE),
@@ -24,6 +26,10 @@ enum WearableProfile {
     WearableProfile(int label, InstallTarget target) {
         this.label = label;
         this.target = target;
+    }
+
+    static WearableProfile[] manualChoices() {
+        return new WearableProfile[]{MANUAL_LITE, MANUAL_FULL, WATCH_5};
     }
 
     static WearableProfile known(String value) {

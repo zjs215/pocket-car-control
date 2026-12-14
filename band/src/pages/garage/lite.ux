@@ -1316,4 +1316,27 @@ export default createGaragePage({ lite: true })
 .range-breakdown-value-narrow {
   font-size: 22px;
 }
+.home-screen-circle {
+  padding: 82px 18px 90px;
+}
+.model-circle {
+  max-width: 162px;
+  font-size: 22px;
+}
+.motion-circle {
+  max-width: 104px;
+}
+.confirmation-circle {
+  width: 232px;
+  padding: 12px;
+}
+.confirm-actions-circle {
+  margin-top: 8px;
+}
+.confirm-button-circle, .cancel-button-circle {
+  height: 52px;
+}
+.cancel-button-circle {
+  margin-top: 8px;
+}
 </style>

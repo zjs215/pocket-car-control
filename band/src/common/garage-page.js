@@ -312,6 +312,7 @@ export function createGaragePage(options = {}) {
   return {
   private: {
     layoutProfile: INITIAL_LAYOUT,
+    liteRound: false,
     ui: layoutClasses(INITIAL_LAYOUT),
     watchHomeSize: 'standard',
     shortRect: false,
@@ -757,6 +758,11 @@ export function createGaragePage(options = {}) {
   applyLayoutProfile(profile, watchHomeSize, shortRect = false) {
     const nextSize = watchHomeSize || 'standard'
     const resolved = profile || INITIAL_LAYOUT
+    // Keep Lite's existing scroll tree. The tall swiper cannot fit a round viewport.
+    if (LITE) {
+      this.liteRound = resolved === 'circle'
+      this.ui = layoutClasses(this.liteRound ? 'circle' : resolved === 'capsule' ? 'capsule' : 'rect')
+    }
     const next = LITE ? (resolved === 'capsule' ? 'capsule' : 'rect') : resolved
     if (this.watchHomeSize !== nextSize || this.layoutProfile !== next || this.shortRect !== shortRect) {
       this.shortRect = shortRect
@@ -771,7 +777,7 @@ export function createGaragePage(options = {}) {
       return
     }
     this.layoutProfile = next
-    this.ui = layoutClasses(next)
+    if (!LITE) this.ui = layoutClasses(next)
     this.updateRows()
     this.refreshTheme()
     if (!LITE && this.isCircularProfile()) this.loadCircleTwoPageSetting()
@@ -798,6 +804,7 @@ export function createGaragePage(options = {}) {
   },
 
   isTwoPageShell() {
+    if (this.liteRound) return false
     if (this.isCircularProfile()) return this.circleTwoPage
     return (LITE || this.canSyncBandDisplay()) && this.rectTwoPage
   },

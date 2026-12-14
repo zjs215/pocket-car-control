@@ -445,24 +445,24 @@ public final class InstallerActivity extends Activity {
     }
 
     private void showWearableChoices(String mac, boolean installAfter) {
-        WearableProfile[] profiles = WearableProfile.values();
-        List<String> entries = new ArrayList<>();
-        if (mac == null) entries.add(getString(R.string.band_nearby));
-        for (WearableProfile profile : profiles) {
-            String pack = getString(packageLabel(profile.target));
-            entries.add(getString(R.string.wearable_model_package, getString(profile.label), pack));
+        WearableProfile[] profiles = WearableProfile.manualChoices();
+        String[] entries = new String[profiles.length];
+        for (int i = 0; i < profiles.length; i++) {
+            entries[i] = getString(profiles[i] == WearableProfile.WATCH_5 ? R.string.manual_watch : profiles[i].label);
         }
         new AlertDialog.Builder(this).setTitle(mac == null ? R.string.wearable_choose : R.string.wearable_unknown)
-                .setItems(entries.toArray(new String[0]), (dialog, index) -> {
-            if (mac == null && index == 0) {
-                withBluetooth(true, () -> searchBand(false));
-            } else {
-                WearableProfile profile = profiles[mac == null ? index - 1 : index];
-                if (mac != null && profile.target.isRpk()) selectBand(profile, mac, installAfter);
-                else changeWearable(profile, null);
-                if (profile == WearableProfile.WATCH_5) watchSettings.setVisibility(View.VISIBLE);
-            }
-        }).setNegativeButton(android.R.string.cancel, null).show();
+                .setItems(entries, (dialog, index) -> {
+                    WearableProfile profile = profiles[index];
+                    if (mac != null && profile.target.isRpk()) {
+                        selectBand(profile, mac, installAfter);
+                    } else {
+                        if (mac == null && selectedWearable != null && selectedWearable.target == profile.target) {
+                            profile = selectedWearable;
+                        }
+                        changeWearable(profile, null);
+                        if (profile == WearableProfile.WATCH_5) watchSettings.setVisibility(View.VISIBLE);
+                    }
+                }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private String wearableChoice(int title, boolean available) {
@@ -594,7 +594,7 @@ public final class InstallerActivity extends Activity {
     }
 
     private void createWatchControls() {
-        add(watchPanel, wearableHeading(R.string.watch_5), 0);
+        add(watchPanel, wearableHeading(R.string.manual_watch), 0);
         add(watchPanel, text(getString(R.string.watch_product), 14, COLOR_SECONDARY), 5);
         watchUpdate = text("", 14, COLOR_SECONDARY);
         add(watchPanel, watchUpdate, 4);
