@@ -338,8 +338,9 @@ public final class MainActivity extends Activity {
         Intent entry = getIntent();
         if (entry != null && GalaxyLiveIsland.OPEN.equals(entry.getAction())) {
             entry.setAction(null);
-            if (app.brand == BrandConfig.GALAXY) {
+            if (app.brand == BrandConfig.GALAXY || app.brand == BrandConfig.LYNKCO) {
                 visitingKeyFromNotification = true;
+                updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
                 if (ledger.pageOpen()) setLedgerOpen(false);
                 setSettingsOpen(false);
                 keyPanel.post(() -> keyPanel.requestRectangleOnScreen(

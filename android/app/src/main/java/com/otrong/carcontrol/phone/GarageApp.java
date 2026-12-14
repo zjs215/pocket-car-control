@@ -63,6 +63,7 @@ public final class GarageApp extends Application {
     private GalaxyProximity carKey;
     LynkKeyAutomation lynkKey;
     private SharedPreferences prefs;
+    GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
     private boolean screenVisible;
@@ -93,6 +94,7 @@ public final class GarageApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        washMode = new GalaxyWashMode(prefs);
         lynkKey = new LynkKeyAutomation(this, prefs);
         modules = new ModuleSettings(prefs);
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);

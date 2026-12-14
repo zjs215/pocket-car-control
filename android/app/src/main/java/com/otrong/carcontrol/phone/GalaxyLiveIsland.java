@@ -20,6 +20,9 @@ final class GalaxyLiveIsland {
     static final int ID = 70570;
     private static final String CHANNEL = "galaxy_key_live";
     static final String DISMISS = "com.otrong.carcontrol.phone.DISMISS_GALAXY_NOTICE";
+    static final String WASH = "com.otrong.carcontrol.phone.GALAXY_WASH";
+    private String washToken;
+    private long washUntil;
     private String dismissToken;
     static final String CONTROL = "com.otrong.carcontrol.phone.GALAXY_NOTICE_CONTROL";
     private static final String TOKEN = "noticeToken";
@@ -68,6 +71,8 @@ final class GalaxyLiveIsland {
     }
 
     void clear(Context context) {
+        washToken = null;
+        washUntil = 0;
         dismissToken = null;
         controls.sync(0, false);
         if (shown == null) return;
@@ -97,15 +102,39 @@ final class GalaxyLiveIsland {
         }
     }
 
-    @SuppressLint("MissingPermission")
     void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session) {
+        update(context, band, dbm, body, feedback, matched, session, 0);
+    }
+
+    boolean consumeWash(Intent intent, long current, long activeUntil) {
+        if (shown == null || shown.session() != current || !WASH.equals(intent.getAction())
+                || washToken == null || !washToken.equals(intent.getStringExtra(TOKEN))
+                || washUntil != activeUntil || SystemClock.elapsedRealtime() - postedAt >= LEASE_MS) return false;
+        washToken = null;
+        return true;
+    }
+
+    Intent washIntent(Context context) {
+        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(WASH).putExtra(TOKEN, washToken);
+        if (Build.VERSION.SDK_INT >= 29) intent.setIdentifier(washToken);
+        return intent;
+    }
+
+    @SuppressLint("MissingPermission")
+    void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session, long until) {
         if (Build.VERSION.SDK_INT < 31) return;
         boolean actionable = band == Band.NEAR && matched && feedback.isEmpty();
         int progress = band == null ? 0 : percent(dbm);
         Display next = new Display(band, progress, feedback, actionable, session);
         long now = SystemClock.elapsedRealtime();
-        if (!next.needsUpdate(shown, now - postedAt)) return;
-        if (shown == null || shown.session() != session) dismissToken = UUID.randomUUID().toString();
+        if (washUntil == until && !next.needsUpdate(shown, now - postedAt)) return;
+        if (shown == null || shown.session() != session || washUntil != until) {
+            dismissToken = null;
+            controls.sync(0, false);
+        }
+        washUntil = until;
+        washToken = actionable || until > 0 ? UUID.randomUUID().toString() : null;
+        if (dismissToken == null) dismissToken = UUID.randomUUID().toString();
         String token = controls.sync(session, actionable);
         String status = band == null ? "已连接" : switch (band) {
             case NEAR -> "已靠近";
@@ -122,6 +151,7 @@ final class GalaxyLiveIsland {
                     NotificationManager.IMPORTANCE_DEFAULT);
             channel.setSound(null, null);
             manager.createNotificationChannel(channel);
+            if (until > 0) status = "洗车模式";
             String text = feedback.isEmpty() ? body : feedback;
             boolean posted = false;
             if (Build.VERSION.SDK_INT >= 36) try {
@@ -161,13 +191,17 @@ final class GalaxyLiveIsland {
                 lock ? "上锁" : "解锁", click).setAuthenticationRequired(true).build();
     }
 
-    private Notification.Builder base(Context context, String status, String body, String token) {
+    static PendingIntent openKeyPanel(Context context, int id) {
         Intent open = new Intent(context, MainActivity.class).setAction(OPEN)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification.Builder base(Context context, String status, String body, String token) {
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_key_bluetooth)
                 .setContentTitle("银河蓝牙钥匙 · " + status).setContentText(body)
-                .setContentIntent(PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(openKeyPanel(context, ID))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
                 // Renew while monitoring. A killed process cannot leave permanent controls behind.
                 .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(LEASE_MS);
@@ -177,8 +211,19 @@ final class GalaxyLiveIsland {
         }
         PendingIntent dismiss = PendingIntent.getService(context, ID + 3, dismissIntent(context),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
-        builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_close),
-                token == null ? "× 本轮不再显示" : "×", dismiss).build());
+        builder.setDeleteIntent(dismiss);
+        if (washToken != null && Build.VERSION.SDK_INT >= 31) {
+            PendingIntent wash = PendingIntent.getService(context, ID + 4, washIntent(context),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+            builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_garage),
+                    washUntil > 0 ? "恢复" : "洗车", wash).setAuthenticationRequired(true).build());
+            if (washUntil > 0 && washUntil != GalaxyWashMode.MANUAL) {
+                builder.setWhen(washUntil).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
+            }
+        } else {
+            builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_key_close),
+                    "× 本轮不再显示", dismiss).build());
+        }
         return builder;
     }
 }

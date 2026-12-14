@@ -29,8 +29,13 @@ final class IslandSmoke {
 
     private static PendingIntent close(Notification n, int count) {
         if (n == null || n.actions == null || n.actions.length != count) throw new AssertionError("actions");
+        if (count == 3) {
+            check(n, 2, "洗车");
+            if (n.deleteIntent == null) throw new AssertionError("no system dismiss");
+            return n.deleteIntent;
+        }
         var action = n.actions[count - 1];
-        if (!(count == 3 ? "×" : "× 本轮不再显示").contentEquals(action.title) || !action.actionIntent.isImmutable()
+        if (!"× 本轮不再显示".contentEquals(action.title) || !action.actionIntent.isImmutable()
                 || !action.actionIntent.isService()) throw new AssertionError("dismiss");
         return action.actionIntent;
     }
@@ -40,6 +45,8 @@ final class IslandSmoke {
         var context = runner.getTargetContext();
         var manager = context.getSystemService(NotificationManager.class);
         if (Settings.canDrawOverlays(context)) throw new AssertionError("disable overlay first");
+        var open = GalaxyLiveIsland.openKeyPanel(context, 5);
+        if (!open.isActivity() || !open.isImmutable()) throw new AssertionError("monitor tap");
         var island = new GalaxyLiveIsland();
         try {
             island.update(context, Band.NEAR, -67, "广播信号 · -67 dBm", "", true, 1);
@@ -76,7 +83,43 @@ final class IslandSmoke {
             island.update(context, Band.NEAR, -66, "广播信号 · -66 dBm", "", true, 1);
             Thread.sleep(500);
             if (island.dismiss(context, closeIntent, 1) || dismiss.equals(close(active(manager), 3))) throw new AssertionError("old dismiss intent");
-            return "PASS ongoing live notification, authenticated distinct buttons, stale signal, reentry and cancel";
+            var start = island.washIntent(context);
+            if (island.consumeWash(start, 2, 0) || !island.consumeWash(start, 1, 0)
+                    || island.consumeWash(start, 1, 0)) throw new AssertionError("wash session or replay");
+            long end = GalaxyWashMode.deadline(30, System.currentTimeMillis());
+            island.update(context, Band.NEAR, -65, "自动解闭锁已暂停", "", true, 1, end);
+            Thread.sleep(800);
+            n = active(manager);
+            check(n, 0, "上锁");
+            check(n, 1, "解锁");
+            check(n, 2, "恢复");
+            if (n.when != end || !n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+                    || !n.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)) throw new AssertionError("countdown");
+            island.update(context, null, 0, "自动解闭锁已暂停", "", false, 1, end);
+            Thread.sleep(800);
+            n = active(manager);
+            if (n == null || n.actions.length != 1) throw new AssertionError("lost signal");
+            check(n, 0, "恢复");
+            var restore = island.washIntent(context);
+            if (island.consumeWash(restore, 1, 0) || !island.consumeWash(restore, 1, end)
+                    || island.consumeWash(restore, 1, end)) throw new AssertionError("stale restore");
+            var prefs = context.getSharedPreferences("washSmoke", 0);
+            prefs.edit().clear().apply();
+            var wash = new GalaxyWashMode(prefs);
+            if (wash.minutes() != 30) throw new AssertionError("default");
+            wash.start();
+            long until = wash.state();
+            wash = new GalaxyWashMode(prefs);
+            if (!wash.active() || wash.state() != until) throw new AssertionError("restore pause");
+            wash.resume();
+            if (wash.active() || !wash.blocked()) throw new AssertionError("exit guard");
+            wash.departed();
+            if (wash.blocked()) throw new AssertionError("departure");
+            wash.select(0);
+            wash.start();
+            if (wash.state() != GalaxyWashMode.MANUAL) throw new AssertionError("manual");
+            prefs.edit().clear().apply();
+            return "PASS live notification, authenticated controls, wash timer, signal loss, persistence, restore and replay";
         } finally {
             island.clear(context);
         }

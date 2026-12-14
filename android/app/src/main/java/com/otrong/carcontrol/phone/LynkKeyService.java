@@ -246,8 +246,7 @@ public final class LynkKeyService extends Service {
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent stop = PendingIntent.getService(this, NOTICE_ID, new Intent(this, LynkKeyService.class)
                 .setAction(STOP).putExtra(LynkKeyAutomation.RUN_ID, run.id()), flags);
-        PendingIntent open = PendingIntent.getActivity(this, NOTICE_ID, new Intent(this, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP), flags);
+        PendingIntent open = GalaxyLiveIsland.openKeyPanel(this, NOTICE_ID);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_garage)
                 .setContentTitle("领克钥匙息屏监测").setContentText("监测已核对的本车，通过首页顶部小组件控锁")
                 .setContentIntent(open).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE)

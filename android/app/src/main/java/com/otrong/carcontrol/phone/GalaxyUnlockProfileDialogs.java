@@ -134,6 +134,7 @@ final class GalaxyUnlockProfileDialogs {
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
         addNetworkSuppressionSection(keyWake, app);
         if (galaxy) {
+            addWashSettings(keyWake, app);
             Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
             quickRelock.setOnCheckedChangeListener((view, enabled) -> app.setQuickRelockEnabled(enabled));
             add(keyWake, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);
@@ -143,6 +144,38 @@ final class GalaxyUnlockProfileDialogs {
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
+    private void addWashSettings(LinearLayout parent, GarageApp app) {
+        GalaxyWashMode wash = app.washMode;
+        int[] values = {15, 30, 60, 0};
+        String[] options = {"15 分钟", "30 分钟", "60 分钟", "手动恢复"};
+        Button duration = button("", null);
+        Button toggle = button("", null);
+        Runnable render = () -> {
+            int minutes = wash.minutes();
+            duration.setText("洗车时长 · " + (minutes == 0 ? "手动恢复" : minutes + " 分钟"));
+            toggle.setText(wash.state() > 0 ? "结束洗车模式" : "开启洗车模式");
+        };
+        duration.setOnClickListener(v -> {
+            int selected = 1;
+            for (int i = 0; i < values.length; i++) if (values[i] == wash.minutes()) selected = i;
+            planDialog("默认洗车时长").setSingleChoiceItems(options, selected, (dialog, index) -> {
+                wash.select(values[index]);
+                render.run();
+                dialog.dismiss();
+            }).setNegativeButton("取消", null).show();
+        });
+        toggle.setOnClickListener(v -> {
+            if (wash.active()) wash.resume();
+            else if ("开启洗车模式".contentEquals(toggle.getText())) wash.start();
+            render.run();
+            onChanged.run();
+        });
+        render.run();
+        add(parent, duration, 10);
+        add(parent, toggle, 4);
+        add(parent, summary("暂停口袋车控的自动解闭锁，不改变当前锁态。结束后需先确认远离，再靠近才自动解锁。修改时长下次生效。"), 3);
+    }
+
     private void addNetworkSuppressionSection(LinearLayout keyWake, GarageApp app) {
         Switch networkToggle = addActionToggle(keyWake, "网络抑制", app.networkSuppressionEnabled());
         add(keyWake, label("指定 Wi-Fi 可用且信号良好时暂停自动解闭锁，手动按钮不受影响"), 2);

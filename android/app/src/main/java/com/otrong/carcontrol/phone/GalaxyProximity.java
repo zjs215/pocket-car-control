@@ -557,6 +557,7 @@ final class GalaxyProximity {
 
     private static void revokeSavedBinding(SharedPreferences prefs, GalaxyUnlockProfiles profiles) {
         if (!prefs.contains(CARD) && !prefs.contains(MONITORING)) return;
+        new GalaxyWashMode(prefs).clear();
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES).remove(REVIEWED_RETURN_PEERS)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(LEGACY_WAKE_OFFICIAL)
                 .remove(NEAR_QUICK_NOTICE).remove(NOTICE_DISMISSED)
