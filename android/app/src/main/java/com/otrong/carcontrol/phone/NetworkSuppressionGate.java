@@ -1,7 +1,10 @@
 package com.otrong.carcontrol.phone;
 
 import android.annotation.SuppressLint;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -21,6 +24,8 @@ import java.util.Objects;
 /** Tracks the active Wi-Fi SSID, signal strength, and internet validation while a key monitor runs. */
 final class NetworkSuppressionGate {
     static final int MIN_SUPPRESSION_RSSI_DBM = -75;
+    static final int MIN_THRESHOLD_DBM = -85;
+    static final int MAX_THRESHOLD_DBM = -65;
     static final int UNKNOWN_RSSI = Integer.MIN_VALUE;
 
     record WifiSnapshot(String ssid, int rssiDbm, boolean validated) {
@@ -31,38 +36,77 @@ final class NetworkSuppressionGate {
         }
 
         boolean weakSignal() {
-            return rssiDbm != UNKNOWN_RSSI && rssiDbm < MIN_SUPPRESSION_RSSI_DBM;
+            return weakSignal(MIN_SUPPRESSION_RSSI_DBM);
+        }
+
+        boolean weakSignal(int minRssiDbm) {
+            return rssiDbm != UNKNOWN_RSSI && rssiDbm < clampThresholdDbm(minRssiDbm);
         }
 
         boolean healthyForSuppression() {
-            return hasSsid() && validated && !weakSignal();
+            return healthyForSuppression(MIN_SUPPRESSION_RSSI_DBM);
+        }
+
+        boolean healthyForSuppression(int minRssiDbm) {
+            return hasSsid() && validated && !weakSignal(minRssiDbm);
         }
     }
 
     private volatile WifiSnapshot snapshot = WifiSnapshot.EMPTY;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private BroadcastReceiver rssiReceiver;
 
     void start(Context context, Runnable changed) {
         stop(context);
         updateSnapshot(readCurrentSnapshot(context));
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
-        if (manager == null) return;
-        ConnectivityManager.NetworkCallback callback = createCallback(context, changed);
+        if (manager != null) {
+            ConnectivityManager.NetworkCallback callback = createCallback(context, changed);
+            try {
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .build();
+                manager.registerNetworkCallback(request, callback);
+                connectivityManager = manager;
+                networkCallback = callback;
+            } catch (RuntimeException ignored) {
+                connectivityManager = null;
+                networkCallback = null;
+            }
+        }
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent intent) {
+                WifiSnapshot current = readCurrentSnapshot(context);
+                int intentRssi = normalizeRssi(intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, UNKNOWN_RSSI));
+                if (current.hasSsid() && intentRssi != UNKNOWN_RSSI) {
+                    current = new WifiSnapshot(current.ssid(), intentRssi, current.validated());
+                }
+                if (updateSnapshot(current)) changed.run();
+            }
+        };
+        IntentFilter filter = new IntentFilter(WifiManager.RSSI_CHANGED_ACTION);
         try {
-            NetworkRequest request = new NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .build();
-            manager.registerNetworkCallback(request, callback);
-            connectivityManager = manager;
-            networkCallback = callback;
-        } catch (RuntimeException ignored) {
-            connectivityManager = null;
-            networkCallback = null;
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                context.registerReceiver(receiver, filter);
+            }
+            rssiReceiver = receiver;
+        } catch (SecurityException unavailable) {
+            // Keep the network callback on devices that restrict Wi-Fi broadcasts.
         }
     }
 
     void stop(Context context) {
+        if (rssiReceiver != null) {
+            try {
+                context.unregisterReceiver(rssiReceiver);
+            } catch (RuntimeException ignored) {
+                // Ignore if already unregistered.
+            }
+            rssiReceiver = null;
+        }
         if (connectivityManager != null && networkCallback != null) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -137,7 +181,16 @@ final class NetworkSuppressionGate {
     }
 
     boolean blocksAutomation(boolean enabled, List<String> configuredNetworks) {
-        return enabled && snapshot.healthyForSuppression() && matchesNetwork(snapshot.ssid(), configuredNetworks);
+        return blocksAutomation(enabled, configuredNetworks, MIN_SUPPRESSION_RSSI_DBM);
+    }
+
+    boolean blocksAutomation(boolean enabled, List<String> configuredNetworks, int minRssiDbm) {
+        return enabled && snapshot.healthyForSuppression(minRssiDbm)
+                && matchesNetwork(snapshot.ssid(), configuredNetworks);
+    }
+
+    static int clampThresholdDbm(int dbm) {
+        return Math.max(MIN_THRESHOLD_DBM, Math.min(MAX_THRESHOLD_DBM, dbm));
     }
 
     static String normalizeSsid(String raw) {
@@ -213,6 +266,10 @@ final class NetworkSuppressionGate {
     }
 
     static String statusSummary(boolean enabled, List<String> configuredNetworks, WifiSnapshot snapshot) {
+        return statusSummary(enabled, configuredNetworks, snapshot, MIN_SUPPRESSION_RSSI_DBM);
+    }
+
+    static String statusSummary(boolean enabled, List<String> configuredNetworks, WifiSnapshot snapshot, int minRssiDbm) {
         if (!enabled) return "当前：已关闭";
         List<String> list = configuredNetworks == null ? List.of() : configuredNetworks;
         if (list.isEmpty()) return "当前：已开启 · 暂未指定网络";
@@ -221,7 +278,7 @@ final class NetworkSuppressionGate {
             if (!current.validated()) {
                 return "当前：已连「" + current.ssid() + "」但无有效网络 · 未抑制";
             }
-            if (current.weakSignal()) {
+            if (current.weakSignal(minRssiDbm)) {
                 return "当前：已连「" + current.ssid() + "」但信号弱（" + current.rssiDbm() + " dBm）· 未抑制";
             }
             return "当前：已连接「" + current.ssid() + "」· 已抑制自动解闭锁";
@@ -238,6 +295,11 @@ final class NetworkSuppressionGate {
 
     @SuppressLint("MissingPermission")
     static String weakWifiHint(Context context) {
+        return weakWifiHint(context, MIN_SUPPRESSION_RSSI_DBM);
+    }
+
+    @SuppressLint("MissingPermission")
+    static String weakWifiHint(Context context, int minRssiDbm) {
         if (context == null) return "";
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         if (connectivity == null) return "";
@@ -247,7 +309,7 @@ final class NetworkSuppressionGate {
         if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "";
         boolean validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         int rssi = readRssi(context, capabilities);
-        if (!validated || (rssi != UNKNOWN_RSSI && rssi < MIN_SUPPRESSION_RSSI_DBM)) {
+        if (!validated || (rssi != UNKNOWN_RSSI && rssi < clampThresholdDbm(minRssiDbm))) {
             return "当前 Wi-Fi 弱或不可用，建议关闭 Wi-Fi 改用移动数据";
         }
         return "";

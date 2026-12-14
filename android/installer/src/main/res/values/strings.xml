@@ -17,9 +17,12 @@
     <string name="target_phone">手机</string>
     <string name="target_wearable">穿戴</string>
     <string name="wearable_product">腕上车控</string>
-    <string name="wearable_guide">已在这部手机上用过的手环，可直接从已配对设备中选择。新设备可搜索附近设备或手动选安装包。</string>
+    <string name="wearable_guide">已配对的手环或手表可直接选择。新设备请打开蓝牙配对页面，保持亮屏后搜索。小米 Watch 5 请手动选择手表 APK。</string>
     <string name="wearable_manual">手动选择安装包</string>
-    <string name="wearable_choose">选择穿戴安装包</string>
+    <string name="wearable_choose">选择穿戴设备</string>
+    <string name="choose_lite_help">小米手环 8 Pro、9 Pro、9、10 和小米 Watch S4。手环 10 Pro 请选择普通版。</string>
+    <string name="choose_full_help">小米手环 10 Pro 和其他支持普通版的 Vela 手表。通过蓝牙安装。</string>
+    <string name="choose_watch_help">小米 Watch 5。开启手表无线调试，手机和手表连接同一 Wi-Fi 后配对安装。</string>
     <string name="wearable_unknown">未识别到型号，请选择兼容的安装包</string>
     <string name="manual_lite">Lite RPK</string>
     <string name="manual_full">普通 RPK</string>

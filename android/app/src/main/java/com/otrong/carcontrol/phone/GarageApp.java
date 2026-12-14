@@ -285,6 +285,19 @@ public final class GarageApp extends Application {
         return NetworkSuppressionGate.parseNetworks(prefs.getString("bluetoothKey.networkSuppressionSsids", ""));
     }
 
+    int networkSuppressionMinDbm() {
+        return NetworkSuppressionGate.clampThresholdDbm(
+                prefs.getInt("bluetoothKey.networkSuppressionMinDbm", NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM));
+    }
+
+    void setNetworkSuppressionMinDbm(int dbm) {
+        prefs.edit().putInt("bluetoothKey.networkSuppressionMinDbm",
+                NetworkSuppressionGate.clampThresholdDbm(dbm)).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+        changed();
+    }
+
     void setNetworkSuppressionSsids(List<String> ssids) {
         prefs.edit().putString("bluetoothKey.networkSuppressionSsids", NetworkSuppressionGate.encodeNetworks(ssids)).apply();
         if (carKey != null) carKey.recheckMonitoring();

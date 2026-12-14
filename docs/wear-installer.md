@@ -14,7 +14,7 @@
 
 | 设备 | 安装包 |
 | --- | --- |
-| 小米手环 8 Pro、9 Pro、小米手环 10、小米 Watch S4 | Lite RPK |
+| 小米手环 8 Pro、9 Pro、小米手环 9、10、小米 Watch S4 | Lite RPK |
 | 小米手环 10 Pro、其他 Vela 手表 | 普通 RPK |
 | 小米 Watch 5 | 手表 APK |
 

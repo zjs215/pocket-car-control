@@ -79,5 +79,20 @@ public final class NetworkSuppressionGateTest {
                 NetworkSuppressionGate.statusSummary(true, List.of("Home-5G", "Office"), "Cafe"));
         assertEquals("当前：已开启（1 个网络 · 未连接 Wi-Fi）",
                 NetworkSuppressionGate.statusSummary(true, List.of("Home-5G"), ""));
+        assertEquals("当前：已连「Home-5G」但信号弱（-72 dBm）· 未抑制",
+                NetworkSuppressionGate.statusSummary(true, List.of("Home-5G"),
+                        new NetworkSuppressionGate.WifiSnapshot("Home-5G", -72, true), -70));
+    }
+
+    @Test public void customRssiThresholdControlsSuppressionBoundaryAndClampsBounds() {
+        assertEquals(-85, NetworkSuppressionGate.clampThresholdDbm(-95));
+        assertEquals(-65, NetworkSuppressionGate.clampThresholdDbm(-50));
+        assertEquals(-72, NetworkSuppressionGate.clampThresholdDbm(-72));
+
+        var gate = new NetworkSuppressionGate();
+        List<String> configured = List.of("Home-5G");
+        assertTrue(gate.updateSnapshot(new NetworkSuppressionGate.WifiSnapshot("Home-5G", -78, true)));
+        assertFalse(gate.blocksAutomation(true, configured, -75));
+        assertTrue(gate.blocksAutomation(true, configured, -80));
     }
 }

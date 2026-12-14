@@ -191,7 +191,8 @@ final class GalaxyUnlockProfileDialogs {
                 : NetworkSuppressionGate.statusSummary(
                 app.networkSuppressionEnabled(),
                 app.networkSuppressionSsids(),
-                NetworkSuppressionGate.readCurrentSnapshot(activity)));
+                NetworkSuppressionGate.readCurrentSnapshot(activity),
+                app.networkSuppressionMinDbm()));
         refreshStatus.run();
         manageNetworks.setOnClickListener(view -> showNetworkSuppressionDialog(app, refreshStatus));
         smart.setOnCheckedChangeListener((view, enabled) -> {
@@ -241,18 +242,49 @@ final class GalaxyUnlockProfileDialogs {
                 android.os.Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS))), 6);
         Button refresh = button("刷新列表", null);
         add(content, refresh, 6);
+        add(content, heading("手动添加网络"), 12);
+        LinearLayout manualRow = row();
+        EditText manualInput = new EditText(dialogs.context());
+        manualInput.setSingleLine(true);
+        manualInput.setHint("输入 Wi-Fi 名称（SSID）");
+        manualInput.setContentDescription("手动输入 Wi-Fi 名称");
+        manualInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        dialogs.styleInput(manualInput);
+        manualInput.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        manualRow.addView(manualInput, new LinearLayout.LayoutParams(0, -2, 1));
+        Button manualAdd = button("添加", null);
+        LinearLayout.LayoutParams manualAddParams = new LinearLayout.LayoutParams(-2, -2);
+        manualAddParams.setMarginStart(dp(8));
+        manualRow.addView(manualAdd, manualAddParams);
+        add(content, manualRow, 6);
         TextView count = heading("");
-        add(content, count, 12);
         LinearLayout rows = group();
+        TextView currentSignal = summary("");
+        add(content, currentSignal, 12);
+        SeekBar rssiSlider = addSensitivity(content, "有效 Wi-Fi 信号门槛",
+                app.networkSuppressionMinDbm(),
+                NetworkSuppressionGate.MIN_THRESHOLD_DBM,
+                NetworkSuppressionGate.MAX_THRESHOLD_DBM);
+        add(content, summary("低于此信号强度或无有效网络时自动解除抑制，避免走进地下车库时拦住自动解锁。"), 2);
+        add(content, count, 12);
         add(content, rows, 4);
         Runnable updateCount = () -> count.setText("已选 " + selected.size() + " 个网络");
         Runnable render = () -> {
+            var live = NetworkSuppressionGate.readCurrentSnapshot(activity);
+            if (live.hasSsid()) {
+                String rssiText = live.rssiDbm() != NetworkSuppressionGate.UNKNOWN_RSSI
+                        ? " · " + live.rssiDbm() + " dBm" : "";
+                String netText = live.validated() ? "（网络可用）" : "（无有效网络）";
+                currentSignal.setText("当前信号：" + live.ssid() + rssiText + netText);
+            } else {
+                currentSignal.setText("当前信号：未连接 Wi-Fi");
+            }
             boolean allowed = GalaxyUnlockLocation.preciseAllowed(activity);
             var manager = activity.getSystemService(android.location.LocationManager.class);
             boolean enabled = manager != null && manager.isLocationEnabled();
             permission.setVisibility(allowed ? View.GONE : View.VISIBLE);
             location.setVisibility(enabled ? View.GONE : View.VISIBLE);
-            String current = NetworkSuppressionGate.readCurrentSsid(activity);
+            String current = live.ssid();
             var visible = allowed && enabled ? nearbyNetworks() : List.<String>of();
             var retained = new ArrayList<>(saved);
             retained.addAll(selected);
@@ -278,6 +310,19 @@ final class GalaxyUnlockProfileDialogs {
             }
             updateCount.run();
         };
+        manualAdd.setOnClickListener(v -> {
+            String candidate = NetworkSuppressionGate.normalizeSsid(manualInput.getText().toString());
+            if (candidate.isEmpty()) {
+                message("请输入有效的 Wi-Fi 名称");
+                return;
+            }
+            if (selected.add(candidate)) {
+                render.run();
+            } else {
+                message("该网络已在列表中");
+            }
+            manualInput.setText("");
+        });
         permission.setOnClickListener(v -> {
             afterLocationPermission = render;
             activity.requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
@@ -290,6 +335,7 @@ final class GalaxyUnlockProfileDialogs {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> {
                     app.setNetworkSuppressionSsids(List.copyOf(selected));
+                    app.setNetworkSuppressionMinDbm(NetworkSuppressionGate.MIN_THRESHOLD_DBM + rssiSlider.getProgress());
                     onUpdated.run();
                     onChanged.run();
                 }).show();
@@ -738,8 +784,9 @@ final class GalaxyUnlockProfileDialogs {
         });
         card.addView(slider, new LinearLayout.LayoutParams(-1, dp(44)));
         LinearLayout endpoints = row();
-        endpoints.addView(label("较远触发"), new LinearLayout.LayoutParams(0, -2, 1));
-        endpoints.addView(label("更近触发"));
+        boolean wifi = title.contains("Wi-Fi");
+        endpoints.addView(label(wifi ? "较弱信号也抑制" : "较远触发"), new LinearLayout.LayoutParams(0, -2, 1));
+        endpoints.addView(label(wifi ? "仅强信号抑制" : "更近触发"));
         add(card, endpoints, 0);
         add(content, card, 12);
         return slider;

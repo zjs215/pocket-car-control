@@ -285,7 +285,7 @@ public final class LynkKeyService extends Service {
         arbiter.update(smart, wifi, smart && NetworkSuppressionGate.matchesNetwork(wifi.ssid(), networks),
                 run.lock(), pendingDisconnectLock != null
                         || engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK,
-                SystemClock.elapsedRealtime());
+                SystemClock.elapsedRealtime(), app.networkSuppressionMinDbm());
         if (wasHome != arbiter.home()) {
             engine.suspendAutomation(SystemClock.elapsedRealtime());
             refreshCoordinator.resetAll();
@@ -1188,7 +1188,8 @@ public final class LynkKeyService extends Service {
     }
     private boolean strictNetworkPause() {
         return !app.smartNetworkSuppression()
-                && network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids());
+                && network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids(),
+                        app.networkSuppressionMinDbm());
     }
 
     private boolean automationBlockedByEnvironment() {

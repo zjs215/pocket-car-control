@@ -1295,7 +1295,7 @@ public final class GalaxyProximityService extends Service {
         arbiter.update(smart, wifi, smart && NetworkSuppressionGate.matchesNetwork(wifi.ssid(), networks),
                 proximity.enabled(ControlDirection.LOCK), pendingDisconnectLock != null || pendingLockRetry != null
                         || engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK,
-                SystemClock.elapsedRealtime());
+                SystemClock.elapsedRealtime(), app.networkSuppressionMinDbm());
         if (wasHome != arbiter.home()) {
             engine.suspendAutomation(SystemClock.elapsedRealtime());
             refreshCoordinator.resetAll();
@@ -2260,25 +2260,28 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void pauseForCharging() {
-        chargingPaused = true;
-        hideQuickControlNotice();
-        stopRanging();
-        engine.suspendAutomation(lastEvaluatedAt);
-        lastVehicleScanResult = null;
-        lastVehicleActivityAtMs = 0L;
-        GalaxyKeyBridge.unbindKeepAlive(this);
-        if (windowAlarm != null) getSystemService(AlarmManager.class).cancel(windowAlarm);
-        nextWindowWake = null;
-        windowRevision = -1L;
-        engine.recordChargingSuppression(charging.plug(), ++chargingSuppressions);
+        if (!chargingPaused) {
+            chargingPaused = true;
+            hideQuickControlNotice();
+            stopRanging();
+            engine.suspendAutomation(lastEvaluatedAt);
+            lastVehicleScanResult = null;
+            lastVehicleActivityAtMs = 0L;
+            GalaxyKeyBridge.unbindKeepAlive(this);
+            if (windowAlarm != null) getSystemService(AlarmManager.class).cancel(windowAlarm);
+            nextWindowWake = null;
+            windowRevision = -1L;
+            engine.recordChargingSuppression(charging.plug(), ++chargingSuppressions);
+            proximity.updateTransitions(session, engine.recentTransitions());
+        }
         String status = "充电中 · 自动解闭锁已暂停";
         updateScanNotice(status);
-        proximity.updateTransitions(session, engine.recentTransitions());
         proximity.showStatus(session, status, "", ScanState.PAUSED, "", null);
     }
     private boolean strictNetworkPause() {
         return !app.smartNetworkSuppression()
-                && network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids());
+                && network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids(),
+                        app.networkSuppressionMinDbm());
     }
 
     private boolean automationBlockedByEnvironment() {

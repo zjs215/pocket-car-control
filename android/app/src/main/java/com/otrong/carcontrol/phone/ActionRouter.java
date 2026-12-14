@@ -980,7 +980,7 @@ final class ActionRouter {
                     if (!lynkObservationCurrent(pending)) return;
                     if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
                     else {
-                        String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                        String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                         app.setResult(weakWifi.isEmpty() ? "领克自动车锁 · 结果待核对" : "领克自动车锁 · " + weakWifi);
                     }
                 });
@@ -993,7 +993,7 @@ final class ActionRouter {
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
                 if (timedOut) {
-                    String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                    String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                     if (!weakWifi.isEmpty()) {
                         app.setResult(weakWifi);
                         return;
@@ -1003,7 +1003,7 @@ final class ActionRouter {
             }
         } else {
             if (timedOut) {
-                String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
                     app.setResult(weakWifi);
                     return;

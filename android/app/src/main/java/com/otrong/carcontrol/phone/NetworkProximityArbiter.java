@@ -8,6 +8,7 @@ final class NetworkProximityArbiter {
     private State state = State.CHECKING;
     private String wifi = "";
     private boolean suppressed;
+    private int lastCutoff;
     private boolean enabled;
     private long lockSentWall, lockDeadline;
     private boolean timedOut;
@@ -31,15 +32,22 @@ final class NetworkProximityArbiter {
 
     void update(boolean smart, NetworkSuppressionGate.WifiSnapshot current, boolean configured,
                 boolean lockEnabled, boolean pendingLock, long now) {
+        update(smart, current, configured, lockEnabled, pendingLock, now, NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM);
+    }
+
+    void update(boolean smart, NetworkSuppressionGate.WifiSnapshot current, boolean configured,
+                boolean lockEnabled, boolean pendingLock, long now, int threshold) {
         if (!smart) {
             reset();
             return;
         }
         enabled = true;
-        // Enter at -65, leave below -75. Start conservatively inside the dead band.
-        boolean healthy = configured && current.healthyForSuppression();
-        suppressed = healthy && (!wifi.equals(current.ssid()) || suppressed
-                || current.rssiDbm() >= -65 || current.rssiDbm() == NetworkSuppressionGate.UNKNOWN_RSSI);
+        // Keep a 10 dB gap on recovery to avoid rapid toggling near the selected cutoff.
+        int cutoff = NetworkSuppressionGate.clampThresholdDbm(threshold);
+        boolean healthy = configured && current.healthyForSuppression(cutoff);
+        suppressed = healthy && (lastCutoff != cutoff || !wifi.equals(current.ssid()) || suppressed
+                || current.rssiDbm() >= cutoff + 10 || current.rssiDbm() == NetworkSuppressionGate.UNKNOWN_RSSI);
+        lastCutoff = cutoff;
         wifi = configured ? current.ssid() : "";
         if (lockSentWall > 0 && now >= lockDeadline) {
             locked();

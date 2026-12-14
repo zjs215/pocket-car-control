@@ -1132,7 +1132,9 @@ class GalaxyWidgets implements BrandAdapter {
         } else if (refresh.card.latest.updatedAt() != 0) {
             note = "刷新超时，仍显示上次车况";
         }
-        String weakWifi = NetworkSuppressionGate.weakWifiHint(context);
+        String weakWifi = NetworkSuppressionGate.weakWifiHint(context,
+                context.getApplicationContext() instanceof GarageApp app ? app.networkSuppressionMinDbm()
+                        : NetworkSuppressionGate.MIN_SUPPRESSION_RSSI_DBM);
         if (!weakWifi.isEmpty()) note = note + " · " + weakWifi;
         finishRefresh("cached", note);
     }

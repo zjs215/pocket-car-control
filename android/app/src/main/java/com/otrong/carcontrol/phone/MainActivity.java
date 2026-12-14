@@ -156,6 +156,10 @@ public final class MainActivity extends Activity {
     private TextView connectedDevices;
     private ScrollView logScroll;
     private LinearLayout logRows;
+    private final NetworkSuppressionGate screenWifi = new NetworkSuppressionGate();
+    private int shownWifiThreshold;
+    private TextView weakWifiAction;
+    private TextView weakWifiBanner;
     private String renderedLogs = "";
     private LinearLayout controlPanel;
     private TextView mappingStatus;
@@ -324,6 +328,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        screenWifi.start(this, () -> runOnUiThread(this::refreshWifiHint));
+        refreshWifiHint();
         ledger.refresh();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
@@ -366,6 +372,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        screenWifi.stop(this);
         resetVoiceListenerCheck();
         super.onPause();
     }
@@ -483,6 +490,13 @@ public final class MainActivity extends Activity {
         widgetBounds.topMargin = dp(10);
         screen.addView(widgetContainer, widgetBounds);
 
+        weakWifiBanner = text("当前 Wi-Fi 弱或不可用 · 点击切换网络", 13, INK, false);
+        weakWifiBanner.setPadding(dp(12), dp(9), dp(12), dp(9));
+        bindSurface(weakWifiBanner, CONTROL, 12);
+        weakWifiBanner.setOnClickListener(view -> openWifiPanel());
+        weakWifiBanner.setVisibility(View.GONE);
+        add(screen, weakWifiBanner, 8);
+
         lynkSample = button("查看领克卡片采样", this::showLynkSample);
         lynkSample.setVisibility(View.GONE);
         add(screen, lynkSample, 6);
@@ -598,6 +612,11 @@ public final class MainActivity extends Activity {
         LinearLayout logs = panel();
         LinearLayout logHeader = row();
         logHeader.addView(text("运行日志", 17, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        weakWifiAction = text("切网", 13, MINT, false);
+        weakWifiAction.setPadding(dp(12), dp(10), dp(12), dp(10));
+        weakWifiAction.setVisibility(View.GONE);
+        weakWifiAction.setOnClickListener(view -> openWifiPanel());
+        logHeader.addView(weakWifiAction);
         TextView exportLogs = text("导出", 13, MINT, false);
         exportLogs.setPadding(dp(12), dp(10), dp(12), dp(10));
         exportLogs.setOnClickListener(view -> exportDiagnosticsFile());
@@ -1167,6 +1186,7 @@ public final class MainActivity extends Activity {
         authorize.setVisibility(showAuthorize ? View.VISIBLE : View.GONE);
         authorize.setEnabled(app.link.canAuthorize());
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+        if (shownWifiThreshold != app.networkSuppressionMinDbm()) refreshWifiHint();
         updateLogs();
         updateVoiceControls();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
@@ -1251,6 +1271,14 @@ public final class MainActivity extends Activity {
 
     private boolean voiceListenerCheckTimedOut() {
         return voiceListenerConnectDeadline != 0L && SystemClock.uptimeMillis() >= voiceListenerConnectDeadline;
+    }
+
+    private void refreshWifiHint() {
+        if (!resumed) return;
+        shownWifiThreshold = app.networkSuppressionMinDbm();
+        boolean weak = !NetworkSuppressionGate.weakWifiHint(this, shownWifiThreshold).isEmpty();
+        weakWifiAction.setVisibility(weak ? View.VISIBLE : View.GONE);
+        weakWifiBanner.setVisibility(weak ? View.VISIBLE : View.GONE);
     }
 
     private void updateLogs() {
@@ -1619,6 +1647,10 @@ public final class MainActivity extends Activity {
         if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         String setupHint = "请刷新车况或在" + app.brand.appName + " App 核对小组件按钮";
         String armedHint = "车控已授权 · 可用米家语音或穿戴端控车";
+        boolean compactControl = armed
+                && app.actions.confirmations.pendingMiHome() == null
+                && app.actions.phoneConfirmationCard() == null;
+        controlStatus.setVisibility(compactControl ? View.GONE : View.VISIBLE);
         controlStatus.setText(armed ? armedHint
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
         liveControl.setText(armed ? "关闭车控" : "允许车控");
@@ -2168,7 +2200,7 @@ public final class MainActivity extends Activity {
             String detail = content.detail();
             boolean missingOfficialApp = content.missingOfficialApp();
             state.setActivated(scan.scanning() || monitoring);
-            updateKeyText(state, monitoring ? "监测中 · " + scan.label : step.title);
+            updateKeyText(state, keyPanelStateLabel(step, monitoring, scan, detail));
             signal.setVisibility(monitoring && (scan.scanning() || reading != null) ? View.VISIBLE : View.GONE);
             signal.setActivated(reading != null);
             updateKeyText(signal, reading == null ? "车机信号 · 等待测距" : reading.label());
@@ -2209,6 +2241,18 @@ public final class MainActivity extends Activity {
         };
         renderKeyPanel.run();
         return card;
+    }
+
+    private static String keyPanelStateLabel(KeyStep step, boolean monitoring,
+                                             GalaxyProximity.ScanState scan, String detail) {
+        if (!monitoring) return step.title;
+        if (scan == GalaxyProximity.ScanState.PAUSED && detail != null && !detail.isEmpty()) {
+            String firstLine = detail.split("\\R", 2)[0].trim();
+            int sep = firstLine.indexOf(" · ");
+            String reason = sep > 0 ? firstLine.substring(0, sep).trim() : firstLine;
+            if (!reason.isEmpty()) return "已暂停 · " + reason;
+        }
+        return "监测中 · " + scan.label;
     }
 
     private static void updateKeyText(TextView view, String next) {
@@ -2677,6 +2721,17 @@ public final class MainActivity extends Activity {
     }
 
     private int dp(int size) { return Math.round(getResources().getDisplayMetrics().density * size); }
+    private void openWifiPanel() {
+        Intent intent = Build.VERSION.SDK_INT >= 29
+                ? new Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                : new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(this, "无法打开系统 Wi-Fi 面板", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void toast(String value) { app.note(value, "", false); }
 
     private LinearLayout column() {

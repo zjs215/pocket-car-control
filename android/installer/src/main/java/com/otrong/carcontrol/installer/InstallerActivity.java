@@ -450,8 +450,23 @@ public final class InstallerActivity extends Activity {
         for (int i = 0; i < profiles.length; i++) {
             entries[i] = getString(profiles[i] == WearableProfile.WATCH_5 ? R.string.manual_watch : profiles[i].label);
         }
+        var choices = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, entries) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                int help = switch (profiles[position].target) {
+                    case BAND_LITE -> R.string.choose_lite_help;
+                    case BAND -> R.string.choose_full_help;
+                    case WATCH -> R.string.choose_watch_help;
+                    default -> throw new IllegalStateException("Unexpected wearable type");
+                };
+                LinearLayout item = column();
+                item.setPadding(dp(24), dp(12), dp(24), dp(12));
+                InstallerActivity.this.add(item, text(entries[position], 17, COLOR_ACCENT), 0);
+                InstallerActivity.this.add(item, text(getString(help), 14, COLOR_SECONDARY), 4);
+                return item;
+            }
+        };
         new AlertDialog.Builder(this).setTitle(mac == null ? R.string.wearable_choose : R.string.wearable_unknown)
-                .setItems(entries, (dialog, index) -> {
+                .setAdapter(choices, (dialog, index) -> {
                     WearableProfile profile = profiles[index];
                     if (mac != null && profile.target.isRpk()) {
                         selectBand(profile, mac, installAfter);

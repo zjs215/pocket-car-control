@@ -15,6 +15,21 @@ public class NetworkProximityArbiterTest {
         policy.sample("connected", dbm, -75, at, at);
     }
 
+    @Test public void customThresholdAlsoControlsSmartModeAndRecovery() {
+        var signal = new NetworkSuppressionGate.WifiSnapshot("home", -78, true);
+        policy.update(true, signal, true, true, false, 1, -80);
+        assertTrue(policy.home());
+        policy.update(true, signal, true, true, false, 2, -75);
+        assertFalse(policy.home());
+        policy.update(true, signal, true, true, false, 3, -80);
+        assertTrue(policy.home());
+        policy.update(true, new NetworkSuppressionGate.WifiSnapshot("home", -81, true), true, true, false, 4, -80);
+        policy.update(true, new NetworkSuppressionGate.WifiSnapshot("home", -71, true), true, true, false, 5, -80);
+        assertFalse(policy.home());
+        policy.update(true, new NetworkSuppressionGate.WifiSnapshot("home", -70, true), true, true, false, 6, -80);
+        assertTrue(policy.home());
+    }
+
     @Test public void hysteresisAndInvalidNetwork() {
         wifi(-70, false, 1);
         assertTrue(policy.home());
