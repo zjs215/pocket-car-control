@@ -19,10 +19,9 @@ if (fs.existsSync(path.join(bandDir, 'node_modules'))) {
   fs.symlinkSync(path.join(bandDir, 'node_modules'), path.join(stageDir, 'node_modules'), 'junction')
 }
 
-for (const file of ['manifest.json', 'app.ux']) {
-  const source = path.join(srcDir, file)
-  if (fs.existsSync(source)) fs.copyFileSync(source, path.join(stageSrc, file))
-}
+const manifest = { ...require('../src/manifest.json'), ...require('../lite-version.json') }
+fs.writeFileSync(path.join(stageSrc, 'manifest.json'), JSON.stringify(manifest, null, 2))
+fs.copyFileSync(path.join(srcDir, 'app.ux'), path.join(stageSrc, 'app.ux'))
 fs.mkdirSync(path.join(stageSrc, 'pages/garage'), { recursive: true })
 fs.copyFileSync(path.join(srcDir, 'pages/garage/lite.ux'), path.join(stageSrc, 'pages/garage/index.ux'))
 
@@ -50,7 +49,6 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
 const aiotBin = path.join(bandDir, 'node_modules/.bin', process.platform === 'win32' ? 'aiot.cmd' : 'aiot')
 execSync(`"${aiotBin}" build`, { cwd: stageDir, stdio: 'inherit' })
 
-const manifest = JSON.parse(fs.readFileSync(path.join(srcDir, 'manifest.json'), 'utf8'))
 const builtRpk = path.join(stageDir, 'dist', `${manifest.package}.debug.${manifest.versionName}.rpk`)
 const outDist = path.join(bandDir, 'dist')
 fs.mkdirSync(outDist, { recursive: true })
