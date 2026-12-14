@@ -4,7 +4,8 @@
       <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
     <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" focusable="true" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
-      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '正在载入' : homeStatusMessage }}</text>
+      <image if="{{ homePhase === 'loading' }}" class="startup-logo" src="/common/icon.png"></image>
+      <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '腕上车控' : homeStatusMessage }}</text>
       <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
       <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
     </div>
@@ -385,6 +386,19 @@ export default createGaragePage({ lite: false })
 }
 .startup-screen {
   padding: 0 10px;
+}
+.startup-logo {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 10px;
+  animation-name: startup-breathe;
+  animation-duration: 1800ms;
+  animation-iteration-count: infinite;
+}
+@keyframes startup-breathe {
+  0% { opacity: 1; }
+  50% { opacity: 0.55; }
+  100% { opacity: 1; }
 }
 .startup-text {
   color: #ebf2fc;

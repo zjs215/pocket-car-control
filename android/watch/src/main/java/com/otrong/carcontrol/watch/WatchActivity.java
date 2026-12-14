@@ -124,6 +124,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private FrameLayout homeShell;
     private LinearLayout startupScreen;
     private TextView startupMessage;
+    private ImageView startupLogo;
     private TextView startupRetry;
     private TextView startupSettings;
     private boolean vehicleReady;
@@ -320,6 +321,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         themeClock.stop();
         main.removeCallbacks(startupTimeoutTask);
         stopSession();
+        startupLogo.clearAnimation();
         super.onStop();
     }
 
@@ -1584,10 +1586,21 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         boolean showStartup = showHome && !vehicleReady;
         homeShell.setVisibility(showHome && vehicleReady ? View.VISIBLE : View.GONE);
         startupScreen.setVisibility(showStartup ? View.VISIBLE : View.GONE);
+        boolean branding = showStartup && !vehicleReceived && !vehicleWaitExpired && compatibilityNotice.isEmpty();
+        startupLogo.setVisibility(branding ? View.VISIBLE : View.GONE);
+        if (branding && visible && startupLogo.getAnimation() == null) {
+            android.view.animation.AlphaAnimation pulse = new android.view.animation.AlphaAnimation(1f, 0.55f);
+            pulse.setDuration(900);
+            pulse.setRepeatMode(android.view.animation.Animation.REVERSE);
+            pulse.setRepeatCount(android.view.animation.Animation.INFINITE);
+            startupLogo.startAnimation(pulse);
+        } else if (!branding || !visible) {
+            startupLogo.clearAnimation();
+        }
         if (showStartup) {
             boolean unavailable = vehicleReceived || vehicleWaitExpired;
             startupMessage.setText(!compatibilityNotice.isEmpty() ? compatibilityNotice
-                    : !unavailable ? "正在载入"
+                    : !unavailable ? "腕上车控"
                     : linked ? "暂无车况"
                     : !connectionError.isEmpty() ? connectionError : "未收到手机车况");
             startupRetry.setVisibility(unavailable && compatibilityNotice.isEmpty() ? View.VISIBLE : View.GONE);
@@ -1641,7 +1654,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         String refreshText = phoneConfirmation ? "请在手机确认"
                 : controlPending ? "同步中…"
-                : pending != null && !"status".equals(pending.type()) && !"car_image".equals(pending.type())
+                : pending != null && !"hello".equals(pending.type()) && !"status".equals(pending.type()) && !"car_image".equals(pending.type())
                 && !"control_icon".equals(pending.type()) ? "请稍候…"
                 : readingTime;
         connectionLabel.setText(modeLabel);
@@ -2104,7 +2117,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         startupScreen.setGravity(Gravity.CENTER);
         startupScreen.setPadding(r(24), 0, r(24), 0);
 
-        startupMessage = text("正在载入", 22, 18, INK, true);
+        startupLogo = new ImageView(this);
+        startupLogo.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(r(60), r(60));
+        logoParams.bottomMargin = r(10);
+        startupScreen.addView(startupLogo, logoParams);
+
+        startupMessage = text("腕上车控", 22, 18, INK, true);
         startupMessage.setGravity(Gravity.CENTER);
         startupMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         startupScreen.addView(startupMessage, new LinearLayout.LayoutParams(-1, -2));

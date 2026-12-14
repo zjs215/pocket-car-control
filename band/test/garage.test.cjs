@@ -101,7 +101,7 @@ function walk(nodes) {
 
 function assertStartup(link) {
   const nodes = walk([link.render()])
-  assert.ok(nodes.some(node => node.text === '正在载入'))
+  assert.ok(nodes.some(node => node.text === '腕上车控'))
   assert.ok(nodes.every(node => node.text !== '设置' && node.text !== '重试'))
   assert.ok(nodes.every(node => !['homeScroll', 'watchSwiper', 'flatSingleShell', 'circleSingleShell'].includes(node.id)))
   assert.ok(nodes.every(node => !node.classes.some(name => name.includes('skeleton'))))
@@ -1209,7 +1209,7 @@ test('a late screen profile and saved mode never reveal a provisional home layou
   assert.ok(walk([link.render()]).every(node => node.id !== 'flatSingleShell'))
 })
 
-test('cached vehicle waits for phone layout on entry and falls back to the saved mode offline', () => {
+test('cached vehicle uses local layout immediately and stays visible on resume', () => {
   const fixture = hapticsFixture(new Map([
     ['vehicle-snapshot', JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 })],
     ['rect-two-page', JSON.stringify({ twoPage: false, revision: 2, pending: false })]
@@ -1219,7 +1219,8 @@ test('cached vehicle waits for phone layout on entry and falls back to the saved
   }
   const link = start(fixture)
   link.advance(700)
-  assertStartup(link)
+  assert.ok(shellElements(link, 'flatSingleShell').some(node => node.text === '320'))
+  assert.deepEqual(Array.from(link.page.available), [])
   link.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 3 } })
   assert.ok(shellElements(link, 'watchSwiper').length)
   assert.equal(JSON.parse(fixture.values.get('rect-two-page')).twoPage, true)
@@ -1228,13 +1229,13 @@ test('cached vehicle waits for phone layout on entry and falls back to the saved
   fixture.alreadyOpen = false
   link.page.onShow()
   link.advance(100)
-  assertStartup(link)
+  assert.ok(shellElements(link, 'watchSwiper').length)
   link.advance(3200)
   assert.ok(shellElements(link, 'watchSwiper').length)
   assert.ok(walk([link.render()]).every(node => node.id !== 'flatSingleShell'))
 })
 
-test('a connected band keeps waiting when its first status still carries the layout', () => {
+test('a connected band shows cached readings while waiting for status', () => {
   const fixture = hapticsFixture(new Map([
     ['vehicle-snapshot', JSON.stringify({ totalKm: 320, updatedAt: 1795482900000 })],
     ['rect-two-page', JSON.stringify({ twoPage: false, revision: 2, pending: false })]
@@ -1245,7 +1246,7 @@ test('a connected band keeps waiting when its first status still carries the lay
   const link = start(fixture)
   link.hello({ features: ['band_display'] })
   link.advance(4500)
-  assertStartup(link)
+  assert.equal(link.page.homePhase, 'ready')
   link.reply({ bandDisplay: { twoPage: true, revision: 3 }, vehicle: { totalKm: 321 } })
   assert.ok(shellElements(link, 'watchSwiper').some(node => node.text === '321'))
 })

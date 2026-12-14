@@ -406,6 +406,8 @@ export function createGaragePage(options = {}) {
     homePhase() {
       if (this.compatibilityNotice) return 'unavailable'
       if (this.vehicleReady) {
+        // Full RPK can render the saved shell before the phone handshake.
+        if (!LITE) return this.homeLayoutReady ? 'ready' : 'loading'
         const roundSingle = this.layoutProfile === 'circle' && !this.circleTwoPage
         const imageReady = !roundSingle || this.carImageChecked || this.hasRealCarImage || this.vehicleWaitExpired
         const displayReady = !this.canSyncBandDisplay() || this.startupBandDisplayReady
@@ -858,15 +860,17 @@ export function createGaragePage(options = {}) {
     }
     this.clearAutoExit()
     this.visible = true
-    this.startupBandDisplayReady = false
-    clearTimeout(this.startupDisplayTimer)
-    this.startupDisplayTimer = setTimeout(() => {
-      if (this.linkOpenState === 1 && this.pending) {
-        this.startupDisplayTimer = setTimeout(() => this.finishStartupDisplay(), STATUS_WAIT_MS - STARTUP_DISPLAY_WAIT_MS)
-      } else {
-        this.finishStartupDisplay()
-      }
-    }, STARTUP_DISPLAY_WAIT_MS)
+    if (LITE) {
+      this.startupBandDisplayReady = false
+      clearTimeout(this.startupDisplayTimer)
+      this.startupDisplayTimer = setTimeout(() => {
+        if (this.linkOpenState === 1 && this.pending) {
+          this.startupDisplayTimer = setTimeout(() => this.finishStartupDisplay(), STATUS_WAIT_MS - STARTUP_DISPLAY_WAIT_MS)
+        } else {
+          this.finishStartupDisplay()
+        }
+      }, STARTUP_DISPLAY_WAIT_MS)
+    }
     if (!this.compatibilityNotice && (!this.vehicleReady || this.homePhase === 'loading')) {
       this.vehicleReceived = false
       this.waitForVehicle()
@@ -1559,6 +1563,7 @@ export function createGaragePage(options = {}) {
   },
 
   finishStartupDisplay() {
+    if (!LITE) return
     clearTimeout(this.startupDisplayTimer)
     this.startupDisplayTimer = null
     if (this.startupBandDisplayReady) return
@@ -2341,6 +2346,7 @@ export function createGaragePage(options = {}) {
       && !Array.isArray(reportedDirections)
     const cachedVehicle = reply.vehicleCached === true
     this.cachedVehicle = cachedVehicle
+    if (!LITE && cachedVehicle && this.mode === 'live') this.modeLabel = '上次车况'
     const directions = cachedVehicle ? {} : readControlDirections(
       this.controlDirectionsSupported ? reportedDirections : null, reply.lockState)
     this.available = this.controlPending ? [] : available.filter(action => this.mapped.includes(action)
