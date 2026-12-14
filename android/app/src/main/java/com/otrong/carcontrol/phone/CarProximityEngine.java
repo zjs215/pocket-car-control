@@ -365,6 +365,11 @@ final class CarProximityEngine {
         recordTransition("AUTOMATION", "SUPPRESSED_BY_CHARGING", "plug=" + plug + ", count=" + count);
     }
 
+    void recordNetworkSuppression(String ssid, long count) {
+        String label = ssid == null || ssid.isBlank() ? "unknown" : ssid;
+        recordTransition("AUTOMATION", "SUPPRESSED_BY_NETWORK", "ssid=" + label + ", count=" + count);
+    }
+
     void recordExpiredLockState() {
         recordTransition("PROPOSAL:UNLOCK", "STALE_LOCK_REJECTED", "cached_lock_age_outside_90s, count=" + ++expiredLockStateCount);
     }

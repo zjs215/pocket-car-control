@@ -255,6 +255,26 @@ public final class GarageApp extends Application {
         lynkKey.recheckMonitoring();
     }
 
+    boolean networkSuppressionEnabled() { return prefs.getBoolean("bluetoothKey.networkSuppressionEnabled", false); }
+
+    void setNetworkSuppressionEnabled(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.networkSuppressionEnabled", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+        changed();
+    }
+
+    List<String> networkSuppressionSsids() {
+        return NetworkSuppressionGate.parseNetworks(prefs.getString("bluetoothKey.networkSuppressionSsids", ""));
+    }
+
+    void setNetworkSuppressionSsids(List<String> ssids) {
+        prefs.edit().putString("bluetoothKey.networkSuppressionSsids", NetworkSuppressionGate.encodeNetworks(ssids)).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+        changed();
+    }
+
     boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
 
     void setQuickRelockEnabled(boolean enabled) {

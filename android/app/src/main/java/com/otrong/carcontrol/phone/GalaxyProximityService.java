@@ -70,9 +70,12 @@ public final class GalaxyProximityService extends Service {
     private final Runnable tick = this::evaluate;
     private final CarProximityEngine engine = new CarProximityEngine(TUNING);
     private final ChargingGate charging = new ChargingGate();
+    private final NetworkSuppressionGate network = new NetworkSuppressionGate();
     private final KeyPeerEncryption peerEncryption = new KeyPeerEncryption();
     private boolean chargingPaused;
     private long chargingSuppressions;
+    private boolean networkPaused;
+    private long networkSuppressions;
     private final GalaxyUnlockPreScan preScan = new GalaxyUnlockPreScan();
     private final KeyReconnectDiscovery reconnectDiscovery = new KeyReconnectDiscovery();
     private final VehicleBeaconVerifier vehicleBeacons = new VehicleBeaconVerifier();
@@ -248,6 +251,7 @@ public final class GalaxyProximityService extends Service {
             registerKeyLinkReceiver();
             registerWindowReceiver();
             charging.start(this, this::evaluate);
+            network.start(this, this::requestEvaluation);
             peerEncryption.start(this, main);
             proximity.setMonitoringObserver(this::requestEvaluation);
             evaluate();
@@ -367,7 +371,7 @@ public final class GalaxyProximityService extends Service {
 
     private boolean hasWakeAuthorization(LocalDateTime localNow) {
         if (proximity == null
-                || charging.blocksAutomation(app.pauseKeyWhileCharging())
+                || automationBlockedByEnvironment()
                 || !proximity.current(session)
                 || selected != proximity.binding()
                 || !canMonitorUnlock(localNow)
@@ -580,8 +584,8 @@ public final class GalaxyProximityService extends Service {
         long now = SystemClock.elapsedRealtime();
         ControlDirection direction = liveIsland.consume(intent, session);
         if (direction == null) return;
-        if (now < nextIslandControlAt || isPhoneLocked() || chargingPaused
-                || charging.blocksAutomation(app.pauseKeyWhileCharging()) || proximity == null
+        if (now < nextIslandControlAt || isPhoneLocked() || chargingPaused || networkPaused
+                || automationBlockedByEnvironment() || proximity == null
                 || !proximity.current(session) || !proximity.nearQuickNoticeEnabled()
                 || selected == null || selected != proximity.binding() || !sampleFresh(now)
                 || !currentNearSignal(now)
@@ -735,7 +739,7 @@ public final class GalaxyProximityService extends Service {
     @SuppressLint("MissingPermission")
     private void record(ScanResult result) {
         try {
-            if (result == null || result.getDevice() == null || charging.blocksAutomation(app.pauseKeyWhileCharging())) return;
+            if (result == null || result.getDevice() == null || automationBlockedByEnvironment()) return;
             String address = result.getDevice().getAddress();
             long now = SystemClock.elapsedRealtime();
             long sampledAtMs = result.getTimestampNanos() / 1_000_000L;
@@ -835,7 +839,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void recordSample(SampleSource source, int rssi, long at) {
-        if (charging.blocksAutomation(app.pauseKeyWhileCharging())
+        if (automationBlockedByEnvironment()
                 || selected != proximity.binding() || (source == SampleSource.BROADCAST && callback == null)) return;
         boolean lock = proximity.enabled(ControlDirection.LOCK);
         boolean unlock = canMonitorUnlock(LocalDateTime.now());
@@ -880,7 +884,7 @@ public final class GalaxyProximityService extends Service {
         engine.selectLockProfile(lockChoice);
         var liveUnlock = unlock ? chooseUnlockProfile() : null;
         if (!engine.recordSample(sample, lockChoice != null, unlock, source == SampleSource.CONNECTION,
-                charging.blocksAutomation(app.pauseKeyWhileCharging()), () -> liveUnlock)) return;
+                automationBlockedByEnvironment(), () -> liveUnlock)) return;
         quickNoticeRssi.receive(rssi, at, now);
         if (source == SampleSource.BROADCAST) {
             engine.recordLateConnectionBroadcast(engine, sample, liveUnlock);
@@ -1152,10 +1156,16 @@ public final class GalaxyProximityService extends Service {
         }
         ZonedDateTime now = ZonedDateTime.now();
         if (charging.blocksAutomation(app.pauseKeyWhileCharging())) {
+            networkPaused = false;
             pauseForCharging();
             return;
         }
         chargingPaused = false;
+        if (network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids())) {
+            pauseForNetwork();
+            return;
+        }
+        networkPaused = false;
         try {
             if (adapter == null) {
                 BluetoothManager manager = getSystemService(BluetoothManager.class);
@@ -1532,7 +1542,7 @@ public final class GalaxyProximityService extends Service {
         ActionRouter.DispatchResult result = !check.ready()
                 ? new ActionRouter.DispatchResult("blocked", check.reason())
                 : app.actions.executeGalaxyProximityLock(selected, direction, preferNotification, this::hasLiveKeyLink,
-                        () -> !charging.blocksAutomation(app.pauseKeyWhileCharging())
+                        () -> !automationBlockedByEnvironment()
                                 && supplementalDispatchEvidence(proposal, widgetStaleAllowed, directNotifUnlock,
                                         allowInferredStaleUnlock, notifExplicitlyUnlocked)
                                 && engine.isProposalValid(direction, proximity.revision(),
@@ -1699,7 +1709,7 @@ public final class GalaxyProximityService extends Service {
                 selected, ControlDirection.LOCK, preferNotification,
                 () -> proximity != null && proximity.running() && proximity.matchesAuthorizedCard(selected)
                         && !proximity.hasConflictingVehicle(selected, false),
-                () -> !charging.blocksAutomation(app.pauseKeyWhileCharging())
+                () -> !automationBlockedByEnvironment()
                         && pendingDisconnectLock == grace && !proximity.unlockProfiles().pausedByPlug(grace.plan())
                         && keyAcl.disconnected()
                         && SystemClock.elapsedRealtime() <= grace.deadlineElapsedMs());
@@ -1912,7 +1922,7 @@ public final class GalaxyProximityService extends Service {
                 false, enabled, connected, fresh, rawRssi, engine.smoothedRssi(ControlDirection.LOCK),
                 farDbm, inFarBand, inSameDepartureRun, unlockedAfterLock, manualIntervened, elapsed)) {
             ActionRouter.DispatchResult result = app.actions.retryGalaxyProximityLock(selected, pendingLockRetryPlan.preferNotification(), () -> {
-                if (charging.blocksAutomation(app.pauseKeyWhileCharging())
+                if (automationBlockedByEnvironment()
                         || !proximity.current(session) || !hasLiveKeyLink() || !canDispatchLock()
                         || !Objects.equals(engine.lockProfile(), pendingLockRetryPlan)) return false;
                 long dispatchAt = SystemClock.elapsedRealtime();
@@ -2052,9 +2062,12 @@ public final class GalaxyProximityService extends Service {
         vehicleBeacons.clear();
         discoveryBoost.reset();
         charging.stop(this);
+        network.stop(this);
         peerEncryption.stop(this);
         chargingPaused = false;
         chargingSuppressions = 0L;
+        networkPaused = false;
+        networkSuppressions = 0L;
         main.removeCallbacks(tick);
         if (proximity != null) proximity.setMonitoringObserver(null);
         if (windowReceiverRegistered) {
@@ -2099,6 +2112,32 @@ public final class GalaxyProximityService extends Service {
         proximity.updateTransitions(session, engine.recentTransitions());
         proximity.showStatus(session, status, "", ScanState.PAUSED, "", null);
     }
+    private boolean automationBlockedByEnvironment() {
+        return charging.blocksAutomation(app.pauseKeyWhileCharging())
+                || network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids());
+    }
+
+    private void pauseForNetwork() {
+        String ssid = network.connectedSsid();
+        if (!networkPaused) {
+            networkPaused = true;
+            hideQuickControlNotice();
+            stopRanging();
+            engine.suspendAutomation(lastEvaluatedAt);
+            lastVehicleScanResult = null;
+            lastVehicleActivityAtMs = 0L;
+            GalaxyKeyBridge.unbindKeepAlive(this);
+            if (windowAlarm != null) getSystemService(AlarmManager.class).cancel(windowAlarm);
+            nextWindowWake = null;
+            windowRevision = -1L;
+            engine.recordNetworkSuppression(ssid, ++networkSuppressions);
+            proximity.updateTransitions(session, engine.recentTransitions());
+        }
+        String status = "已连上「" + ssid + "」· 自动解闭锁已暂停";
+        updateScanNotice(status);
+        proximity.showStatus(session, status, "", ScanState.PAUSED, "", null);
+    }
+
 
     private void stopRanging() {
         hideQuickControlNotice();

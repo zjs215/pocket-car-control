@@ -132,6 +132,7 @@ final class GalaxyUnlockProfileDialogs {
         wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
         Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
+        addNetworkSuppressionSection(keyWake, app);
         if (galaxy) {
             Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
             quickRelock.setOnCheckedChangeListener((view, enabled) -> app.setQuickRelockEnabled(enabled));
@@ -142,6 +143,146 @@ final class GalaxyUnlockProfileDialogs {
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
+    private void addNetworkSuppressionSection(LinearLayout keyWake, GarageApp app) {
+        Switch networkToggle = addActionToggle(keyWake, "网络抑制", app.networkSuppressionEnabled());
+        add(keyWake, label("连上指定网络时不再自动解锁/上锁，手动按钮不受影响"), 2);
+        TextView networkStatus = summary("");
+        add(keyWake, networkStatus, 4);
+        Button manageNetworks = button("指定网络", null);
+        add(keyWake, manageNetworks, 6);
+        Runnable refreshStatus = () -> networkStatus.setText(NetworkSuppressionGate.statusSummary(
+                app.networkSuppressionEnabled(),
+                app.networkSuppressionSsids(),
+                NetworkSuppressionGate.readCurrentSsid(activity)));
+        refreshStatus.run();
+        manageNetworks.setOnClickListener(view -> showNetworkSuppressionDialog(app, refreshStatus));
+        networkToggle.setOnCheckedChangeListener((view, enabled) -> {
+            app.setNetworkSuppressionEnabled(enabled);
+            refreshStatus.run();
+            onChanged.run();
+            if (enabled && app.networkSuppressionSsids().isEmpty()) {
+                showNetworkSuppressionDialog(app, refreshStatus);
+            }
+        });
+    }
+
+    private void showNetworkSuppressionDialog(GarageApp app, Runnable onUpdated) {
+        List<String> networks = new ArrayList<>(app.networkSuppressionSsids());
+        LinearLayout content = column();
+        add(content, label("连上以下任意 Wi-Fi 名称时，暂停自动解锁和自动上锁。手动按钮不受影响。"), 0);
+
+        LinearLayout currentCard = surface();
+        TextView currentInfo = label("");
+        Button currentAction = button("", null);
+        add(currentCard, currentInfo, 0);
+        add(currentCard, currentAction, 6);
+        add(content, currentCard, 12);
+
+        add(content, heading("添加网络"), 14);
+        LinearLayout inputRow = row();
+        EditText input = new EditText(dialogs.context());
+        input.setSingleLine(true);
+        input.setHint("输入 Wi-Fi 名称（SSID）");
+        input.setContentDescription("输入指定网络名称");
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        dialogs.styleInput(input);
+        input.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        Button addButton = button("添加", null);
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(-2, -2);
+        addParams.setMarginStart(dp(8));
+        inputRow.addView(addButton, addParams);
+        add(content, inputRow, 7);
+
+        add(content, heading("已指定网络"), 14);
+        LinearLayout listContainer = group();
+        add(content, listContainer, 7);
+
+        Runnable[] refreshDialog = new Runnable[1];
+        refreshDialog[0] = () -> {
+            String currentSsid = NetworkSuppressionGate.readCurrentSsid(activity);
+            if (!currentSsid.isEmpty()) {
+                currentInfo.setText("当前已连 Wi-Fi：「" + currentSsid + "」");
+                boolean alreadyAdded = NetworkSuppressionGate.matchesNetwork(currentSsid, networks);
+                currentAction.setVisibility(View.VISIBLE);
+                currentAction.setEnabled(!alreadyAdded);
+                currentAction.setText(alreadyAdded ? "已在抑制列表中" : "添加当前网络「" + currentSsid + "」");
+                currentAction.setOnClickListener(v -> {
+                    if (!NetworkSuppressionGate.matchesNetwork(currentSsid, networks)) {
+                        networks.add(currentSsid);
+                        refreshDialog[0].run();
+                    }
+                });
+            } else if (!GalaxyUnlockLocation.preciseAllowed(activity)) {
+                currentInfo.setText("读取当前 Wi-Fi 名称需要精确定位权限，也可以直接在下方手动输入。");
+                currentAction.setVisibility(View.VISIBLE);
+                currentAction.setEnabled(true);
+                currentAction.setText("授权读取当前 Wi-Fi");
+                currentAction.setOnClickListener(v -> {
+                    afterLocationPermission = refreshDialog[0];
+                    activity.requestPermissions(new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_REQUEST);
+                });
+            } else {
+                currentInfo.setText("当前未连接 Wi-Fi（或系统未返回网络名称），可直接手动输入。");
+                currentAction.setVisibility(View.GONE);
+            }
+
+            listContainer.removeAllViews();
+            if (networks.isEmpty()) {
+                LinearLayout empty = surface();
+                add(empty, label("暂未添加指定网络"), 0);
+                add(listContainer, empty, 0);
+                return;
+            }
+            for (int i = 0; i < networks.size(); i++) {
+                String ssid = networks.get(i);
+                LinearLayout itemCard = surface();
+                LinearLayout itemRow = row();
+                TextView ssidText = label(ssid, 15, true, dialogs.palette().ink());
+                ssidText.setSingleLine(true);
+                ssidText.setEllipsize(TextUtils.TruncateAt.END);
+                itemRow.addView(ssidText, new LinearLayout.LayoutParams(0, -2, 1));
+                Button remove = button("移除", () -> {
+                    networks.remove(ssid);
+                    refreshDialog[0].run();
+                });
+                LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(-2, -2);
+                removeParams.setMarginStart(dp(8));
+                itemRow.addView(remove, removeParams);
+                add(itemCard, itemRow, 0);
+                add(listContainer, itemCard, i == 0 ? 0 : 8);
+            }
+        };
+
+        addButton.setOnClickListener(v -> {
+            String candidate = NetworkSuppressionGate.normalizeSsid(input.getText().toString());
+            if (candidate.isEmpty()) {
+                message("请输入有效的 Wi-Fi 名称");
+                return;
+            }
+            if (!NetworkSuppressionGate.matchesNetwork(candidate, networks)) {
+                networks.add(candidate);
+                refreshDialog[0].run();
+            } else {
+                message("该网络已在列表中");
+            }
+            input.setText("");
+        });
+
+        refreshDialog[0].run();
+        planDialog("网络抑制 · 指定网络")
+                .setView(scroll(content))
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    app.setNetworkSuppressionSsids(networks);
+                    onUpdated.run();
+                    onChanged.run();
+                })
+                .show();
+    }
+
 
     private LinearLayout profileRow(GalaxyUnlockProfiles.Profile profile, TextView enabledCount, Runnable closeList) {
         LinearLayout card = surface();
