@@ -395,7 +395,8 @@ test('lite disables local settings and syncs preferences from the phone', () => 
   assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:/.test(liteSource), false)
   assert.match(liteSource, /show="\{\{ !useTwoPageShell \}\}"/)
   assert.match(liteSource, /show="\{\{ useTwoPageShell \}\}"/)
-  const { package: appPackage, versionName } = require('../src/manifest.json')
+  const { package: appPackage } = require('../src/manifest.json')
+  const { versionName } = require('../lite-version.json')
   assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
 })
 
