@@ -206,7 +206,7 @@ final class NetworkSuppressionGate {
         try {
             WifiInfo info = wifi.getConnectionInfo();
             return info == null ? "" : normalizeSsid(info.getSSID());
-        } catch (SecurityException | RuntimeException ignored) {
+        } catch (RuntimeException ignored) {
             return "";
         }
     }
