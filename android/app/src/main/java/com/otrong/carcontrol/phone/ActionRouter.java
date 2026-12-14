@@ -979,7 +979,10 @@ final class ActionRouter {
                 refresh((state, note) -> {
                     if (!lynkObservationCurrent(pending)) return;
                     if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
-                    else app.setResult("领克自动车锁 · 结果待核对");
+                    else {
+                        String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                        app.setResult(weakWifi.isEmpty() ? "领克自动车锁 · 结果待核对" : "领克自动车锁 · " + weakWifi);
+                    }
                 });
             } else app.setResult("领克自动车锁 · 结果待核对");
         } else if (finished.phoneLockDirection() != null && app.isArmed()) {
@@ -989,9 +992,23 @@ final class ActionRouter {
                 String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "蓝牙钥匙";
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
+                if (timedOut) {
+                    String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                    if (!weakWifi.isEmpty()) {
+                        app.setResult(weakWifi);
+                        return;
+                    }
+                }
                 app.changed();
             }
         } else {
+            if (timedOut) {
+                String weakWifi = NetworkSuppressionGate.weakWifiHint(app);
+                if (!weakWifi.isEmpty()) {
+                    app.setResult(weakWifi);
+                    return;
+                }
+            }
             app.changed();
         }
     }

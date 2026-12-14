@@ -74,6 +74,7 @@ public final class GalaxyProximityService extends Service {
     private final KeyPeerEncryption peerEncryption = new KeyPeerEncryption();
     private boolean chargingPaused;
     private long chargingSuppressions;
+    private final NetworkProximityArbiter arbiter = new NetworkProximityArbiter();
     private boolean networkPaused;
     private long networkSuppressions;
     private final GalaxyUnlockPreScan preScan = new GalaxyUnlockPreScan();
@@ -266,6 +267,7 @@ public final class GalaxyProximityService extends Service {
         boolean sameCard = selected != null && selected.cardId() == target.cardId()
                 && selected.cardSignature().equals(target.cardSignature());
         if (!sameCard) {
+            arbiter.reset();
             confirmedSignatureThisBinding = false;
             refreshCoordinator.clearSnapshot();
         }
@@ -370,7 +372,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private boolean hasWakeAuthorization(LocalDateTime localNow) {
-        if (proximity == null
+        if (proximity == null || arbiter.blockUnlock()
                 || automationBlockedByEnvironment()
                 || !proximity.current(session)
                 || selected != proximity.binding()
@@ -874,7 +876,7 @@ public final class GalaxyProximityService extends Service {
             }
             sampleSource = source;
         }
-        if (firstSample) updateLocation(now, true);
+        if (firstSample && !arbiter.home()) updateLocation(now, true);
         if (firstSample) {
             cancelLockRetry();
         }
@@ -883,8 +885,10 @@ public final class GalaxyProximityService extends Service {
         var lockChoice = chooseLockProfile(LocalDateTime.now());
         engine.selectLockProfile(lockChoice);
         var liveUnlock = unlock ? chooseUnlockProfile() : null;
-        if (!engine.recordSample(sample, lockChoice != null, unlock, source == SampleSource.CONNECTION,
+        arbiter.sample(source.name(), rssi, liveUnlock == null ? GalaxyUnlockProfiles.DEFAULT_DBM : liveUnlock.dbm(), at, now);
+        if (!engine.recordSample(sample, !arbiter.home() && lockChoice != null, unlock, source == SampleSource.CONNECTION,
                 automationBlockedByEnvironment(), () -> liveUnlock)) return;
+        if (arbiter.home()) return;
         quickNoticeRssi.receive(rssi, at, now);
         if (source == SampleSource.BROADCAST) {
             engine.recordLateConnectionBroadcast(engine, sample, liveUnlock);
@@ -923,7 +927,10 @@ public final class GalaxyProximityService extends Service {
             engine.stopWaitingForOfficialLock();
             engine.suppressPocketVisit(SystemClock.elapsedRealtime());
             ControlDirection manualDir = app.actions.lastNonProximityLockDirection();
-            if (manualDir == ControlDirection.LOCK) engine.onLocalLockTriggered();
+            if (manualDir == ControlDirection.LOCK) {
+                arbiter.locked();
+                engine.onLocalLockTriggered();
+            }
             else if (manualDir == ControlDirection.UNLOCK) engine.onFreshUnlockedObserved();
         }
         if (engine.revision() != proximity.revision()) {
@@ -1156,12 +1163,26 @@ public final class GalaxyProximityService extends Service {
         }
         ZonedDateTime now = ZonedDateTime.now();
         if (charging.blocksAutomation(app.pauseKeyWhileCharging())) {
+            arbiter.reset();
             networkPaused = false;
             pauseForCharging();
             return;
         }
         chargingPaused = false;
-        if (network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids())) {
+        var networks = app.smartNetworkSuppression() ? app.networkSuppressionSsids() : java.util.List.<String>of();
+        boolean smart = !networks.isEmpty();
+        var wifi = network.snapshot();
+        boolean wasHome = arbiter.home();
+        arbiter.update(smart, wifi, smart && NetworkSuppressionGate.matchesNetwork(wifi.ssid(), networks),
+                proximity.enabled(ControlDirection.LOCK), pendingDisconnectLock != null || pendingLockRetry != null
+                        || engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK,
+                SystemClock.elapsedRealtime());
+        if (wasHome != arbiter.home()) {
+            engine.suspendAutomation(SystemClock.elapsedRealtime());
+            refreshCoordinator.resetAll();
+            pocket.reset();
+        }
+        if (strictNetworkPause()) {
             pauseForNetwork();
             return;
         }
@@ -1246,8 +1267,8 @@ public final class GalaxyProximityService extends Service {
             scanModePinned = false;
             scanModePinnedUntilMs = 0L;
         }
-        boolean desiredFast = scanModePinned ? fastScan
-                : (discoveryBoostActive || !awayIdle && lastEvaluatedAt < fastScanUntil);
+        boolean desiredFast = !arbiter.home() && (scanModePinned ? fastScan
+                : discoveryBoostActive || !awayIdle && lastEvaluatedAt < fastScanUntil);
         String reconnectName = (nameRecoveryAllowed || fullNameDiscovery) && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
         long scanNow = SystemClock.elapsedRealtime();
@@ -1266,7 +1287,7 @@ public final class GalaxyProximityService extends Service {
         }
         String scanNotice = !lock && !unlock && quickNotice ? "正在监测近距离车锁通知"
                 : (lock && !unlock ? "仅监测离开上锁" : SCANNING_NOTICE);
-        updateScanNotice(scanNotice);
+        updateScanNotice(arbiter.status().isEmpty() ? scanNotice : arbiter.status());
         if ((unlock || hasNotificationRoute(now.toLocalDateTime())) && app.voiceListenerConnected()
                 && lastEvaluatedAt >= nextNoticeRefreshAt && !app.galaxyKeyNotifications.ready()
                 && (sampleFresh(lastEvaluatedAt) || keyAcl.recentlyConnected(lastEvaluatedAt))) {
@@ -1287,7 +1308,7 @@ public final class GalaxyProximityService extends Service {
         }
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
-        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar));
+        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar || arbiter.home()));
         boolean mayCheckBond = (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
                 && (bondFromAdvertisement || !notificationRequiredForRanging() || app.galaxyKeyNotifications.ready());
         boolean wasMeasuring = connectedRssi.measuring();
@@ -1295,6 +1316,15 @@ public final class GalaxyProximityService extends Service {
                 () -> !keyAcl.disconnected() && (keyAcl.recentlyConnected(lastEvaluatedAt) || proximity.hasConnectedKey(selected.address())));
         if (bondFromAdvertisement && !wasMeasuring && connectedRssi.checkingOriginalBond()) {
             app.note("银河钥匙断线恢复", "发现同名广播，尝试恢复原配对连接", false);
+        }
+        if (arbiter.home()) {
+            hideQuickControlNotice();
+            location.stop();
+            updateWakeLock(false, false, lastEvaluatedAt);
+            updateScanNotice(arbiter.status());
+            showStatus(arbiter.status());
+            scheduleEvaluation(now, IDLE_TICK_MS);
+            return;
         }
         updateLocation(lastEvaluatedAt);
         if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
@@ -1306,7 +1336,14 @@ public final class GalaxyProximityService extends Service {
         if (watch) engine.updatePocketCover(pocket.coveredSince());
         else engine.clearPocketApproach();
         long nowWall = System.currentTimeMillis();
-        if (cardState == GalaxyProximity.SignatureState.MATCHED) observeCurrentWidgetSnapshot(nowWall);
+        if (cardState == GalaxyProximity.SignatureState.MATCHED) {
+            var snapshot = observeCurrentWidgetSnapshot(nowWall);
+            if (snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED) arbiter.observeLocked(snapshot.observedWallMs());
+            if (arbiter.home() && pendingLockRetry == null) {
+                requestEvaluation();
+                return;
+            }
+        }
         boolean needRelockCheck = unlock && engine.unlockedThisVisit()
                 && engine.activePolicy(ControlDirection.UNLOCK).visit() == GalaxyProximityPolicy.Visit.NEAR
                 && lastUnlockDispatchedWallMs > 0L;
@@ -1325,6 +1362,7 @@ public final class GalaxyProximityService extends Service {
             }
         }
         GalaxyProximityPolicy.Proposal proposal = engine.nextProposal(lastEvaluatedAt);
+        if (arbiter.blockUnlock() && proposal != null && proposal.direction() == ControlDirection.UNLOCK) proposal = null;
         GalaxyProximityPolicy.Proposal previous = engine.observed();
         String cancelled = engine.observeProposal(proposal, lastEvaluatedAt);
         if (previous != null && !cancelled.isEmpty()) {
@@ -1332,7 +1370,7 @@ public final class GalaxyProximityService extends Service {
         }
         if (proposal == null) {
             if (engine.observed() == null) refreshCoordinator.clearProposalOnly();
-            maybePreRefreshUnlockCard(unlock, cardState, lastEvaluatedAt);
+            if (!arbiter.blockUnlock()) maybePreRefreshUnlockCard(unlock, cardState, lastEvaluatedAt);
             evaluatePendingDisconnectLock(lastEvaluatedAt, lock, cardState);
             if (!proximity.current(session)) return;
             if (pendingDisconnectLock != null) {
@@ -1543,6 +1581,7 @@ public final class GalaxyProximityService extends Service {
                 ? new ActionRouter.DispatchResult("blocked", check.reason())
                 : app.actions.executeGalaxyProximityLock(selected, direction, preferNotification, this::hasLiveKeyLink,
                         () -> !automationBlockedByEnvironment()
+                                && !arbiter.home() && (direction == ControlDirection.LOCK || !arbiter.blockUnlock())
                                 && supplementalDispatchEvidence(proposal, widgetStaleAllowed, directNotifUnlock,
                                         allowInferredStaleUnlock, notifExplicitlyUnlocked)
                                 && engine.isProposalValid(direction, proximity.revision(),
@@ -1567,6 +1606,7 @@ public final class GalaxyProximityService extends Service {
         long noticePostedAt = app.actions.consumeLastNotificationLockPostedAt();
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
             engine.suppressPocketVisit(postDispatchElapsedMs);
+            arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
             engine.onLocalLockTriggered();
         }
         if (delivered) {
@@ -1649,7 +1689,7 @@ public final class GalaxyProximityService extends Service {
         int smoothed = lockPolicy.smoothedRssi();
         boolean leavingSignal = lockPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR
                 || smoothed != Integer.MIN_VALUE && smoothed <= engine.farDbm() + 6;
-        if (!pendingLock && !(recentNear && leavingSignal)) return;
+        if (arbiter.home() || (!pendingLock && !(recentNear && leavingSignal))) return;
         pendingDisconnectLock = new PendingDisconnectLock(now + DISCONNECT_LOCK_GRACE_MS,
                 System.currentTimeMillis(), app.actions.nonProximityDispatchSeq(), lockPlan);
         disconnectRefreshInFlight = false;
@@ -1718,6 +1758,7 @@ public final class GalaxyProximityService extends Service {
         app.actions.consumeLastNotificationLockPostedAt();
         if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
             engine.suppressPocketVisit(SystemClock.elapsedRealtime());
+            arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
             engine.onLocalLockTriggered();
         }
         finishDispatchOutcome("离车断连自动上锁", result);
@@ -2063,6 +2104,7 @@ public final class GalaxyProximityService extends Service {
         discoveryBoost.reset();
         charging.stop(this);
         network.stop(this);
+        arbiter.reset();
         peerEncryption.stop(this);
         chargingPaused = false;
         chargingSuppressions = 0L;
@@ -2112,9 +2154,14 @@ public final class GalaxyProximityService extends Service {
         proximity.updateTransitions(session, engine.recentTransitions());
         proximity.showStatus(session, status, "", ScanState.PAUSED, "", null);
     }
+    private boolean strictNetworkPause() {
+        return !app.smartNetworkSuppression()
+                && network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids());
+    }
+
     private boolean automationBlockedByEnvironment() {
         return charging.blocksAutomation(app.pauseKeyWhileCharging())
-                || network.blocksAutomation(app.networkSuppressionEnabled(), app.networkSuppressionSsids());
+                || strictNetworkPause();
     }
 
     private void pauseForNetwork() {

@@ -255,6 +255,21 @@ public final class GarageApp extends Application {
         lynkKey.recheckMonitoring();
     }
 
+    boolean smartNetworkSuppression() {
+        return networkSuppressionEnabled() && smartNetworkSelected();
+    }
+
+    boolean smartNetworkSelected() {
+        return prefs.getBoolean("bluetoothKey.smartNetwork", false);
+    }
+
+    void setSmartNetworkSuppression(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.smartNetwork", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+        changed();
+    }
+
     boolean networkSuppressionEnabled() { return prefs.getBoolean("bluetoothKey.networkSuppressionEnabled", false); }
 
     void setNetworkSuppressionEnabled(boolean enabled) {
