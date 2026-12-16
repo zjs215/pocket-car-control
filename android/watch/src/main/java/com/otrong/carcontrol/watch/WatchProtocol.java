@@ -362,6 +362,8 @@ final class WatchProtocol {
     private static final String MISSING_ENERGY = "— km";
 
     record EnergyBreakdown(String electric, String fuel) {
+        boolean showsBreakdown() { return !MISSING_ENERGY.equals(electric) || !MISSING_ENERGY.equals(fuel); }
+
         boolean showElectric() { return !MISSING_ENERGY.equals(electric) || MISSING_ENERGY.equals(fuel); }
         boolean showFuel() { return !MISSING_ENERGY.equals(fuel) || MISSING_ENERGY.equals(electric); }
     }

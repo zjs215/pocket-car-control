@@ -176,6 +176,7 @@ public final class WatchProtocolTest {
         assertEquals("517 km", hybridEnergy.fuel());
         assertTrue(hybridEnergy.showElectric());
         assertTrue(hybridEnergy.showFuel());
+        assertTrue(hybridEnergy.showsBreakdown());
 
         JSONObject ev = new JSONObject().put("electricPercent", 84);
         assertEquals("84%", WatchProtocol.heroDisplay(ev));
@@ -188,6 +189,7 @@ public final class WatchProtocolTest {
         assertEquals("— km", evEnergy.fuel());
         assertTrue(evEnergy.showElectric());
         assertFalse(evEnergy.showFuel());
+        assertTrue(evEnergy.showsBreakdown());
 
         WatchProtocol.EnergyBreakdown fuelOnly = WatchProtocol.energyBreakdown(new JSONObject().put("fuelKm", 0));
         assertFalse(fuelOnly.showElectric());
@@ -197,6 +199,11 @@ public final class WatchProtocolTest {
         WatchProtocol.EnergyBreakdown unknown = WatchProtocol.energyBreakdown(null);
         assertTrue(unknown.showElectric());
         assertTrue(unknown.showFuel());
+        JSONObject totalOnly = new JSONObject().put("totalKm", 277);
+        assertEquals("277 km", WatchProtocol.heroDisplay(totalOnly));
+        WatchProtocol.EnergyBreakdown totalOnlyEnergy = WatchProtocol.energyBreakdown(totalOnly);
+        assertFalse(totalOnlyEnergy.showsBreakdown());
+        assertFalse(unknown.showsBreakdown());
         assertEquals("", WatchProtocol.singleScreenRangeSummary(null));
         assertEquals("643 km · 电 97% · 油 517 km", WatchProtocol.singleScreenRangeSummary(hybrid));
         assertEquals("84% · 电 84%", WatchProtocol.singleScreenRangeSummary(ev));

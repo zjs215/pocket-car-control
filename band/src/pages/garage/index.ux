@@ -14,14 +14,14 @@
         <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
-            <div class="vehicle-motion-tag">
+            <div class="vehicle-motion-tag" if="{{ motion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-              <text class="{{ ui.motion + themeMuted }}">{{ motion || '—' }}</text>
+              <text class="{{ ui.motion + themeMuted }}">{{ motion }}</text>
             </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
-            <div class="range-breakdown range-breakdown-summary">
+            <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (canEditTheme ? '' : ' range-breakdown-icon-narrow') }}" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
                 <text class="{{ 'range-breakdown-value' + (canEditTheme ? '' : ' range-breakdown-value-narrow') + themeMuted }}">{{ $item.value }}</text>
@@ -29,7 +29,7 @@
             </div>
           </div>
           <image class="{{ ui.vehicleImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-          <div class="{{ ui.split }}" if="{{ showTotalRange }}">
+          <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy + themeControl }}">
               <div class="{{ ui.energyReading }}">
                 <image class="{{ ui.energyIcon }}" src="{{ themeIconPath + 'energy-electric.png' }}"></image>
@@ -49,7 +49,7 @@
               </div>
             </div>
           </div>
-          <div class="{{ ui.rangeIndicators }}">
+          <div class="{{ ui.rangeIndicators }}" if="{{ rangeBreakdown.length }}">
             <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
             <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
           </div>
@@ -105,7 +105,7 @@
             <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}">{{ motion }}</text>
           </div>
         </div>
-        <div class="round-energy">
+        <div class="round-energy" if="{{ rangeBreakdown.length }}">
           <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
             <div class="round-energy-reading">
               <image class="round-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
@@ -176,7 +176,7 @@
           <text class="{{ 'square-range' + (total.length > 3 ? ' square-range-compact' : '') + themeInk }}">{{ total }}</text>
           <text class="{{ 'square-unit' + themeMuted }}" if="{{ total !== '—' }}">{{ totalUnit }}</text>
         </div>
-        <div class="square-energy">
+        <div class="square-energy" if="{{ rangeBreakdown.length }}">
           <div class="square-energy-item" for="{{ rangeBreakdown }}" tid="id">
             <div class="square-energy-reading">
               <image class="square-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
@@ -219,7 +219,7 @@
               <text class="{{ watchHomeUi.hero }}">{{ total }}</text>
               <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
             </div>
-            <div class="watch-energy-summary">
+            <div class="watch-energy-summary" if="{{ rangeBreakdown.length }}">
               <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                 <div class="watch-energy-reading">
                   <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -233,8 +233,8 @@
           </div>
           <image class="{{ watchHomeUi.car }}" if="{{ layoutProfile !== 'circle' || circleTwoPageLoaded || hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
-            <div class="watch-motion-group">
-              <div class="vehicle-motion-dot" if="{{ motion }}" style="background-color: {{ motionDotColor }}"></div>
+            <div class="watch-motion-group" if="{{ motion }}">
+              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
               <text class="watch-motion">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">

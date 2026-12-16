@@ -155,6 +155,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private TextView fuelText;
     private View electricFill;
     private View fuelFill;
+    private View energySummaryRow;
     private View connectionDot;
     private TextView connectionLabel;
     private View vehicleMotionGroup;
@@ -1143,8 +1144,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             totalHeroUnitView.setVisibility(View.GONE);
         }
         WatchProtocol.EnergyBreakdown energy = WatchProtocol.energyBreakdown(vehicle);
-        electricSummary.setVisibility(energy.showElectric() ? View.VISIBLE : View.GONE);
-        fuelSummary.setVisibility(energy.showFuel() ? View.VISIBLE : View.GONE);
+        boolean breakdownVisible = energy.showsBreakdown();
+        electricSummary.setVisibility(breakdownVisible && energy.showElectric() ? View.VISIBLE : View.GONE);
+        fuelSummary.setVisibility(breakdownVisible && energy.showFuel() ? View.VISIBLE : View.GONE);
+        energySummaryRow.setVisibility(breakdownVisible ? View.VISIBLE : View.GONE);
         electricText.setText(energy.electric());
         electricText.setContentDescription("纯电续航 " + energy.electric());
         fuelText.setText(energy.fuel());
@@ -1152,8 +1155,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         updateBar(electricFill, WatchProtocol.validPercent(vehicle, "electricPercent"));
         updateBar(fuelFill, WatchProtocol.validPercent(vehicle, "fuelPercent"));
         String motion = vehicle == null ? "" : vehicle.optString("motion").trim();
-        if ("LYNKCO".equals(brand) && (motion.isEmpty() || "状态未知".equals(motion)
-                || "未知".equals(motion) || "--".equals(motion) || "—".equals(motion))) {
+        if (optionalStatusBrand() && blankMotion(motion)) {
             motionLabel = "";
         } else {
             motionLabel = motion.isEmpty() ? "状态未知" : motion;
@@ -1168,6 +1170,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         params.weight = Math.max(0, percent);
         fill.setLayoutParams(params);
         fill.setVisibility(percent > 0 ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    private boolean optionalStatusBrand() {
+        return "LYNKCO".equals(brand) || "ZEEKR".equals(brand);
+    }
+
+    private static boolean blankMotion(String motion) {
+        return motion.isEmpty() || "状态未知".equals(motion) || "未知".equals(motion)
+                || "--".equals(motion) || "—".equals(motion);
     }
 
     private void resetImageSync() {
@@ -2205,6 +2216,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
         LinearLayout splitRow = new LinearLayout(this);
         splitRow.setGravity(Gravity.CENTER);
+        energySummaryRow = splitRow;
         electricText = photoText("— km", 17, narrowScreen ? 12 : 15, Color.WHITE, true);
         fuelText = photoText("— km", 17, narrowScreen ? 12 : 15, Color.WHITE, true);
         electricFill = new View(this);

@@ -1135,8 +1135,6 @@ test('rect profile can toggle 2-page watch mode in Settings and persists across 
   assert.deepEqual(fixture.pulses, ['short'])
   link.page.setWatchPage(0)
   assert.equal(link.page.watchPage, 0)
-  link.page.toggleRange()
-  assert.equal(link.page.showTotalRange, true)
 
   const reopened = start(fixture)
   assert.equal(reopened.page.layoutProfile, 'rect')
@@ -1723,7 +1721,7 @@ test('vehicle name defaults to generic label, syncs from phone, persists in snap
 test('energy readings fall back to battery percentage when kilometers are unavailable', () => {
   const link = start()
   const breakdown = () => Array.from(link.page.rangeBreakdown, ({ id, value }) => [id, value])
-  assert.deepEqual(breakdown(), [['electric', '—\u00a0km'], ['fuel', '—\u00a0km']])
+  assert.deepEqual(breakdown(), [])
   link.hello()
   link.reply({
     vehicle: { totalKm: 643, electricPercent: 97, fuelKm: 517, fuelPercent: 48, motion: '已驻车', updatedAt: 1700000000000, updatedLabel: '20:20' }
@@ -1844,6 +1842,26 @@ test('Geely has its own vehicle cache and presents its official confirmation', (
   link.page.select('find')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
   assert.equal(link.sent.at(-1).data.brand, 'GEELY')
+})
+
+test('Zeekr keeps a single range reading without placeholder breakdown or status', () => {
+  const fixture = hapticsFixture()
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }) }
+  }
+  const link = start(fixture)
+  link.hello({ brand: 'ZEEKR' })
+  assert.equal(link.page.brand, 'ZEEKR')
+  link.reply({ brand: 'ZEEKR', vehicle: { totalKm: 277, updatedAt: 1700000000000, updatedLabel: '20:20' } })
+  assert.equal(link.page.total, '277')
+  assert.equal(link.page.totalUnit, '\u00a0km')
+  assert.deepEqual(Array.from(link.page.rangeBreakdown), [])
+  assert.equal(link.page.motion, '')
+  link.page.toggleRange()
+  assert.equal(link.page.showTotalRange, false)
+  const nodes = shellElements(link, 'homeScroll')
+  assert.ok(nodes.some(node => node.classes.includes('range-total')))
+  assert.ok(nodes.every(node => !node.classes.some(name => ['range-breakdown', 'vehicle-motion-tag', 'split'].includes(name))))
 })
 
 test('Zeekr switches brand and requires confirmation before targeting its current slot', () => {

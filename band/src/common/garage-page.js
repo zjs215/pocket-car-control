@@ -75,6 +75,7 @@ const REQUEST_FEATURES = {
 const WINDOW_ACTIONS = ['window_vent', 'window_open']
 const SWITCH_LABELS = { climate: '空调', heat: '升温', cool: '降温', purify: '净化', defrost: '除霜', sentry: '哨兵' }
 const DEFAULT_VEHICLE_NAME = '我的座驾'
+const OPTIONAL_STATUS_BRANDS = ['LYNKCO', 'ZEEKR']
 const NO_ACTION = {
   id: '', label: '', displayLabel: '', displayHint: '', labelToneStyle: '', style: '', tileStateStyle: '', icon: '', iconStyle: '', symbolStyle: '', labelStyle: '', hintStyle: '',
   watchOrbStyle: '', watchOrbSizeStyle: '', watchOrbDayStyle: '', watchOrbIconStyle: '', watchCellStyle: '',
@@ -359,10 +360,7 @@ export function createGaragePage(options = {}) {
     themeDraftNight: '18:00',
     themeNames: ['跟随手机'].concat(THEME_NAMES),
     themeModes: ['自动日夜', '固定日景', '固定夜景'],
-    rangeBreakdown: [
-      { id: 'electric', value: '—\u00a0km', percent: null },
-      { id: 'fuel', value: '—\u00a0km', percent: null }
-    ],
+    rangeBreakdown: [],
     themeArt: '',
     onlineThemeVisible: false,
     solidTheme: false,
@@ -1881,7 +1879,7 @@ export function createGaragePage(options = {}) {
   },
 
   toggleRange() {
-    if (this.confirmTitle) return
+    if (this.confirmTitle || !this.rangeBreakdown.length) return
     this.showTotalRange = !this.showTotalRange
   },
 
@@ -2623,7 +2621,7 @@ export function createGaragePage(options = {}) {
     this.fuel = fuel.value
     this.fuelUnit = fuel.unit
     const motion = typeof data.motion === 'string' ? data.motion.trim() : ''
-    this.motion = this.brand === 'LYNKCO' && ['', '状态未知', '未知', '--', '—'].includes(motion)
+    this.motion = OPTIONAL_STATUS_BRANDS.includes(this.brand) && ['', '状态未知', '未知', '--', '—'].includes(motion)
       ? '' : motion || '状态未知'
     this.updated = data.updatedLabel || '等待车况'
     this.vehicleReady = data.updatedAt > 0 || total.value !== '—' || electric.value !== '—'
@@ -2632,15 +2630,15 @@ export function createGaragePage(options = {}) {
   },
 
   updateRangeBreakdown() {
-    const bothMissing = this.electric === '—' && this.fuel === '—'
     const readings = []
-    if (bothMissing || this.electric !== '—') {
+    if (this.electric !== '—') {
       readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricPercent })
     }
-    if (bothMissing || this.fuel !== '—') {
+    if (this.fuel !== '—') {
       readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelPercent })
     }
     this.rangeBreakdown = readings
+    if (!readings.length) this.showTotalRange = false
   },
 
   updateRows() {

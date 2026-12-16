@@ -5,11 +5,11 @@
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model }}">{{ vehicleName }}</text>
-            <text class="{{ ui.motion }}">{{ motion || '—' }}</text>
+            <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
-            <div class="range-breakdown range-breakdown-summary">
+            <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
                 <text class="{{ 'range-breakdown-value' + (layoutProfile === 'capsule' ? ' range-breakdown-value-narrow' : '') }}">{{ $item.value }}</text>
@@ -17,7 +17,7 @@
             </div>
           </div>
           <image class="{{ ui.vehicleImage }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-          <div class="{{ ui.split }}" if="{{ showTotalRange }}">
+          <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
                 <image class="{{ ui.energyIcon }}" src="/common/images/energy-electric.png"></image>
@@ -37,7 +37,7 @@
               </div>
             </div>
           </div>
-          <div class="{{ ui.rangeIndicators }}">
+          <div class="{{ ui.rangeIndicators }}" if="{{ rangeBreakdown.length }}">
             <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
             <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
           </div>
@@ -90,7 +90,7 @@
                 <text class="{{ watchHomeUi.hero }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
-              <div class="watch-energy-summary">
+              <div class="watch-energy-summary" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -105,7 +105,7 @@
             <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
-            <div class="watch-motion-group">
+            <div class="watch-motion-group" if="{{ motion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <text class="watch-motion">{{ motion }}</text>
             </div>
