@@ -160,4 +160,52 @@ public final class ConfirmationTest {
         assertEquals("confirm." + BrandConfig.GALAXY.id + ".voice_direction_check",
                 ConfirmationCoordinator.voiceDirectionCheckKey(BrandConfig.GALAXY));
     }
+
+    @Test public void strictRefreshAndSwitchStateCheckKeysAndLegacyFallback() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Path.of("..", "..", "brand-packs");
+        if (!java.nio.file.Files.isDirectory(dir)) dir = java.nio.file.Path.of("brand-packs");
+        BrandConfig byd = new BrandConfig(
+                BrandPackStore.verified(java.nio.file.Files.readAllBytes(dir.resolve("byd-v1.brandpack"))));
+        assertEquals("confirm." + byd.id + ".strict_refresh", ConfirmationCoordinator.strictRefreshKey(byd));
+        assertEquals("confirm." + byd.id + ".switch_state_check", ConfirmationCoordinator.switchStateCheckKey(byd));
+        assertEquals("confirm." + byd.id + ".voice_direction_check", ConfirmationCoordinator.voiceDirectionCheckKey(byd));
+
+        java.util.Map<String, Boolean> map = new java.util.HashMap<>();
+        android.content.SharedPreferences prefs = (android.content.SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+                android.content.SharedPreferences.class.getClassLoader(),
+                new Class<?>[]{android.content.SharedPreferences.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "contains" -> map.containsKey(args[0]);
+                    case "getBoolean" -> map.getOrDefault(args[0], (Boolean) args[1]);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+
+        // Defaults are true
+        assertTrue(ConfirmationCoordinator.readStrictRefresh(prefs, byd));
+        assertTrue(ConfirmationCoordinator.readSwitchStateCheck(prefs, byd));
+
+        // Legacy voice_direction_check=false is honored when new key is absent
+        map.put(ConfirmationCoordinator.voiceDirectionCheckKey(byd), false);
+        assertFalse(ConfirmationCoordinator.readSwitchStateCheck(prefs, byd));
+
+        // Explicit switch_state_check overrides legacy key
+        map.put(ConfirmationCoordinator.switchStateCheckKey(byd), true);
+        assertTrue(ConfirmationCoordinator.readSwitchStateCheck(prefs, byd));
+
+        // Strict refresh is independent per brand
+        map.put(ConfirmationCoordinator.strictRefreshKey(byd), false);
+        assertFalse(ConfirmationCoordinator.readStrictRefresh(prefs, byd));
+        assertTrue(ConfirmationCoordinator.readStrictRefresh(prefs, BrandConfig.GALAXY));
+    }
+
+    @Test public void refreshFailureMessageDistinguishesTimeoutAndStaleData() {
+        assertEquals("比亚迪刷新超时（9 秒未回帧），请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", 9001, 1000));
+        assertEquals("比亚迪车况数据已过期（超过 2 分钟），请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", 1200, 120001));
+        assertEquals("比亚迪车况数据已过期（超过 2 分钟），请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", 1200, -1));
+        assertEquals("比亚迪车况未更新，请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", 1200, 5000));
+    }
 }

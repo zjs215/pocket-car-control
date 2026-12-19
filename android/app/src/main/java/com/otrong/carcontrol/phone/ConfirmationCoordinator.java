@@ -102,19 +102,59 @@ final class ConfirmationCoordinator {
         return brand != null && brand.externalControl();
     }
 
+    static String strictRefreshKey(BrandConfig brand) {
+        return "confirm." + brand.id + ".strict_refresh";
+    }
+
+    static boolean readStrictRefresh(SharedPreferences prefs, BrandConfig brand) {
+        return prefs.getBoolean(strictRefreshKey(brand), true);
+    }
+
+    boolean strictRefreshEnabled() {
+        return readStrictRefresh(prefs, app.brand);
+    }
+
+    boolean setStrictRefreshEnabled(boolean enabled) {
+        if (strictRefreshEnabled() == enabled && prefs.contains(strictRefreshKey(app.brand))) return false;
+        prefs.edit().putBoolean(strictRefreshKey(app.brand), enabled).apply();
+        wearable.clear();
+        clearMiHome();
+        return true;
+    }
+
+    static String switchStateCheckKey(BrandConfig brand) {
+        return "confirm." + brand.id + ".switch_state_check";
+    }
+
     static String voiceDirectionCheckKey(BrandConfig brand) {
         return "confirm." + brand.id + ".voice_direction_check";
     }
 
+    static boolean readSwitchStateCheck(SharedPreferences prefs, BrandConfig brand) {
+        String key = switchStateCheckKey(brand);
+        if (prefs.contains(key)) return prefs.getBoolean(key, true);
+        return prefs.getBoolean(voiceDirectionCheckKey(brand), true);
+    }
+
+    boolean switchStateCheckEnabled() {
+        return readSwitchStateCheck(prefs, app.brand);
+    }
+
+    boolean setSwitchStateCheckEnabled(boolean enabled) {
+        String key = switchStateCheckKey(app.brand);
+        if (switchStateCheckEnabled() == enabled && prefs.contains(key)) return false;
+        prefs.edit().putBoolean(key, enabled).apply();
+        wearable.clear();
+        clearMiHome();
+        return true;
+    }
+
     boolean voiceDirectionCheckEnabled() {
-        return prefs.getBoolean(voiceDirectionCheckKey(app.brand), true);
+        return switchStateCheckEnabled();
     }
 
     boolean setVoiceDirectionCheckEnabled(boolean enabled) {
-        if (voiceDirectionCheckEnabled() == enabled) return false;
-        prefs.edit().putBoolean(voiceDirectionCheckKey(app.brand), enabled).apply();
-        clearMiHome();
-        return true;
+        return setSwitchStateCheckEnabled(enabled);
     }
 
     Settings confirmationSettings(CarAction action, BrandAdapter.Target target) {

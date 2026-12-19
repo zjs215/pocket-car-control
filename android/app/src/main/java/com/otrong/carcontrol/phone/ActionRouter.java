@@ -297,7 +297,7 @@ final class ActionRouter {
         if (blocked.isEmpty()) {
             if (toggle != null && !app.widgets.hasValidReading(control.target().cardId())) {
                 blocked = "当前卡片状态不可读，请先刷新领克车况";
-            } else if (toggle == null && confirmations.voiceDirectionCheckEnabled()) {
+            } else if (toggle == null && confirmations.switchStateCheckEnabled()) {
                 blocked = proposal.directionBlock(control.wearDirection());
             }
         }
@@ -437,12 +437,29 @@ final class ActionRouter {
             return;
         }
         if (!legacyWear(session) || !app.link.isCurrent(session)) return;
-        if (!app.brand.id.equals(request.brand()) || missingRequiredDirection(request)) {
+        if (!app.brand.id.equals(request.brand())
+                || (confirmations.switchStateCheckEnabled() && missingRequiredDirection(request))) {
             app.reply(session, request, "blocked", "请核对品牌和车控方向后重新选择");
+            return;
+        }
+        if (!confirmations.strictRefreshEnabled()) {
+            BrandAdapter.Control current = control(request.action());
+            if (!app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
+                    || current == null || !current.ready() || current.target() == null) {
+                app.reply(session, request, "blocked", "请核对" + externalCarBrand() + "小组件和车控授权");
+                return;
+            }
+            prepareCurrent(session, request);
             return;
         }
         refreshLi(request.action(), control(request.action()), () -> app.hasService() && app.link.isCurrent(session),
                 target -> prepareCurrent(session, request), (state, note) -> app.reply(session, request, state, note));
+    }
+
+    static String refreshFailureMessage(String brandName, long elapsedMs, long ageMs) {
+        if (elapsedMs > 9000) return brandName + "刷新超时（9 秒未回帧），请稍后重试";
+        if (ageMs < 0 || ageMs > 120000) return brandName + "车况数据已过期（超过 2 分钟），请稍后重试";
+        return brandName + "车况未更新，请稍后重试";
     }
 
     private void refreshLi(CarAction action, BrandAdapter.Control before, BooleanSupplier entryReady,
@@ -477,8 +494,8 @@ final class ActionRouter {
                     || reading.updatedAt() < previousTime
                     || reading.updatedAt() == previousTime && !sameTimeRefresh
                     || age < 0 || age > 120000
-                    || SystemClock.elapsedRealtime() - started > 10000) {
-                result.accept("blocked", brandName + "车况未更新，请稍后重试");
+                    || SystemClock.elapsedRealtime() - started > 9000) {
+                result.accept("blocked", refreshFailureMessage(brandName, SystemClock.elapsedRealtime() - started, age));
                 return;
             }
             CarImage.Packaged afterImage = hasVehicleName ? null : widgets.carImage();
@@ -522,6 +539,16 @@ final class ActionRouter {
             result.accept("blocked", "车控按钮已变化，请重新选择");
             return;
         }
+        if (!confirmations.strictRefreshEnabled()) {
+            if (!entryReady.getAsBoolean() || !app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
+                    || !selected.ready() || selected.target() == null) {
+                result.accept("blocked", "请核对" + externalCarBrand() + "小组件和车控授权");
+                return;
+            }
+            dispatchLi(new AuthorizedTarget(entry, null, action, selected.target(), null, null),
+                    "", entryReady, result);
+            return;
+        }
         refreshLi(action, selected, entryReady,
                 target -> dispatchLi(new AuthorizedTarget(entry, null, action, target, null, null),
                         "", entryReady, result), result);
@@ -540,7 +567,7 @@ final class ActionRouter {
     private void dispatchLi(AuthorizedTarget authorized, String token, BooleanSupplier entryReady,
                             GalaxyWidgets.RefreshResult result) {
         long age = app.widgets.externalControlReadingAgeMs(System.currentTimeMillis());
-        if (!entryReady.getAsBoolean() || age < 0 || age > 120000) {
+        if (!entryReady.getAsBoolean() || (confirmations.strictRefreshEnabled() && (age < 0 || age > 120000))) {
             result.accept("blocked", externalCarBrand() + "车况或确认已失效，请重新选择");
             return;
         }
@@ -583,11 +610,14 @@ final class ActionRouter {
             return;
         }
         BrandAdapter.Target target = control.target();
-        if (app.brand != BrandConfig.LYNKCO && request.direction() == null && target.direction() == ControlDirection.CLOSE) {
+        if (confirmations.switchStateCheckEnabled()
+                && app.brand != BrandConfig.LYNKCO && request.direction() == null && target.direction() == ControlDirection.CLOSE) {
             app.reply(session, request, "blocked", "请更新手环端后使用「" + target.title() + "」");
             return;
         }
-        if ((app.brand.ownerButtons != null || request.direction() != null) && request.direction() != target.direction()) {
+        if (confirmations.switchStateCheckEnabled()
+                && (app.brand.ownerButtons != null || request.direction() != null)
+                && request.direction() != target.direction()) {
             app.reply(session, request, "blocked", "按钮状态已变化，请重新选择");
             return;
         }

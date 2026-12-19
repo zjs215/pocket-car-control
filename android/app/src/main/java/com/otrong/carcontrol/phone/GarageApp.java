@@ -1186,7 +1186,7 @@ public final class GarageApp extends Application {
                 .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", widgets.read().json());
 
         if (brand.external()) response.put("brandControls", !brand.readOnly())
-                .put("refreshBeforePrepare", brand.controls != null);
+                .put("refreshBeforePrepare", brand.controls != null && actions.confirmations.strictRefreshEnabled());
         if (brand.readOnly()) return response.put("mapped", new JSONArray())
                 .put("controlNotice", "当前品牌仅支持读取车况");
         ActionRouter.ControlPause pause = actions.wearControlPause();
@@ -1211,17 +1211,20 @@ public final class GarageApp extends Application {
             }
         }
         putControlDisplay(response, controls, brand == BrandConfig.LYNKCO, busy);
+        boolean switchStateCheck = actions.confirmations.switchStateCheckEnabled();
         for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
             String id = entry.getKey().id;
             BrandAdapter.Control control = entry.getValue();
-            if (control.ready()) {
+            boolean directionBlocked = !switchStateCheck && !control.ready() && control.target() != null
+                    && control.blockedReason() != null && control.blockedReason().contains("方向");
+            if (control.ready() || directionBlocked) {
                 BrandAdapter.Target target = control.target();
                 if (entry.getKey() == CarAction.LOCK) response.put("lockState", target.lockState());
                 if (control.wearDirection() != null) directions.put(id, control.wearDirection().id);
             }
             if (!notice.isEmpty()) continue;
             if (busy.contains(entry.getKey())) blocked.put(id, ActionRouter.ControlPause.FUNCTION.message);
-            else if (control.ready()) available.put(id);
+            else if (control.ready() || directionBlocked) available.put(id);
             else blocked.put(id, control.blockedReason());
         }
         if (!notice.isEmpty()) response.put("controlNotice", notice);

@@ -619,7 +619,7 @@ public final class MainActivity extends Activity {
         add(controlPanel, configureWidget, 12);
         liveControl = button("允许车控", this::toggleControl);
         add(controlPanel, liveControl, 8);
-        confirmationSettings = button("二次确认", this::showControlConfirmationSettings);
+        confirmationSettings = button("授权确认", this::showControlConfirmationSettings);
         add(controlPanel, confirmationSettings, 8);
         lynkManualMark = button("手动标记待验证按钮", this::showLynkManualMarkDialog);
         lynkManualMark.setVisibility(View.GONE);
@@ -1850,7 +1850,7 @@ public final class MainActivity extends Activity {
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
         String setupHint = WidgetConfigurationPolicy.setupHint(needsConfig, app.brand.appName);
         String armedHint = !app.brand.externalControl() ? "车控已授权 · 可用米家语音或穿戴端控车"
-                : "车控已授权 · 按二次确认设置执行（默认均需确认）";
+                : "车控已授权 · 按授权确认设置执行（默认均需确认）";
         boolean compactControl = armed
                 && app.actions.confirmations.pendingMiHome() == null
                 && app.actions.phoneConfirmationCard() == null;
@@ -1972,14 +1972,24 @@ public final class MainActivity extends Activity {
             drafts.add(new ConfirmationDraft(action, target, initial, wearable, voice));
             add(fields, line, 0);
         }
-        Switch voiceDirectionCheck = null;
-        if (hasVoice) {
+        Switch strictRefresh = null;
+        if (app.brand.controls != null) {
+            LinearLayout refreshRow = row();
+            refreshRow.addView(text("控车前强制刷新", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            strictRefresh = addConfirmationSwitch(refreshRow, "控车前强制刷新",
+                    app.actions.confirmations.strictRefreshEnabled(), switchWidth);
+            add(fields, refreshRow, 8);
+            add(fields, text("开启后控车前先刷新官方小组件（9 秒超时 / 2 分钟内有效）；关闭后跳过等待直接下发。",
+                    13, MUTED, false), 2);
+        }
+        Switch switchStateCheck = null;
+        if (hasVoice || app.brand.controls != null) {
             LinearLayout directionRow = row();
-            directionRow.addView(text("米家语音方向校验", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-            voiceDirectionCheck = addConfirmationSwitch(directionRow, "米家语音方向校验",
-                    app.actions.confirmations.voiceDirectionCheckEnabled(), switchWidth);
+            directionRow.addView(text("开关状态确认", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            switchStateCheck = addConfirmationSwitch(directionRow, "开关状态确认",
+                    app.actions.confirmations.switchStateCheckEnabled(), switchWidth);
             add(fields, directionRow, 8);
-            add(fields, text("关闭后不校对卡片当前图标方向，直接点按对应按钮（适用于状态未及时刷新或习惯自行判断车况）。",
+            add(fields, text("覆盖米家语音与手表/手环：关闭后不因方向缺失或状态滞后拦截按钮（适用于状态未及时刷新或习惯自行判断车况）。",
                     13, MUTED, false), 2);
         }
         if (app.brand.ownerButtons != null) {
@@ -1994,9 +2004,10 @@ public final class MainActivity extends Activity {
         }
         if (hasVoice) add(fields, text("关闭对应动作的米家确认，即可设为语音直控。开启后可在手机通知或车控授权中确认，30 秒内有效。",
                 13, MUTED, false), 4);
-        Switch finalVoiceDirectionCheck = voiceDirectionCheck;
-        dialogs.builder().setTitle("二次确认").setView(scroll).setNegativeButton("取消", null)
-                .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(drafts, finalVoiceDirectionCheck)).show();
+        Switch finalStrictRefresh = strictRefresh;
+        Switch finalSwitchStateCheck = switchStateCheck;
+        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(drafts, finalStrictRefresh, finalSwitchStateCheck)).show();
     }
 
     private String confirmationLabel(CarAction action, BrandAdapter.Target target) {
@@ -2027,7 +2038,7 @@ public final class MainActivity extends Activity {
     private record ConfirmationDraft(CarAction action, BrandAdapter.Target target,
                                      ConfirmationCoordinator.Settings initial, Switch wearable, Switch voice) {}
 
-    private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch voiceDirectionCheck) {
+    private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch strictRefresh, Switch switchStateCheck) {
         List<ConfirmationCoordinator.Change> changes = new ArrayList<>();
         boolean enabledVoice = false;
         for (ConfirmationDraft draft : drafts) {
@@ -2037,11 +2048,16 @@ public final class MainActivity extends Activity {
             changes.add(new ConfirmationCoordinator.Change(draft.action(), draft.target(), settings));
             enabledVoice |= voice && !draft.initial().voice();
         }
-        boolean directionChanged = voiceDirectionCheck != null
-                && app.actions.confirmations.setVoiceDirectionCheckEnabled(voiceDirectionCheck.isChecked());
+        boolean refreshChanged = strictRefresh != null
+                && app.actions.confirmations.setStrictRefreshEnabled(strictRefresh.isChecked());
+        boolean directionChanged = switchStateCheck != null
+                && app.actions.confirmations.setSwitchStateCheckEnabled(switchStateCheck.isChecked());
         boolean saved = app.actions.confirmations.saveConfirmationSettings(changes);
-        if (directionChanged && changes.isEmpty() && saved) {
-            app.note("车控确认设置已保存", "米家语音方向校验已" + (voiceDirectionCheck.isChecked() ? "开启" : "关闭"), false);
+        if ((refreshChanged || directionChanged) && changes.isEmpty() && saved) {
+            List<String> notes = new ArrayList<>();
+            if (refreshChanged) notes.add("控车前强制刷新已" + (strictRefresh.isChecked() ? "开启" : "关闭"));
+            if (directionChanged) notes.add("开关状态确认已" + (switchStateCheck.isChecked() ? "开启" : "关闭"));
+            app.note("授权确认设置已保存", String.join("，", notes), false);
         }
         if (saved && enabledVoice && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -2972,8 +2988,8 @@ public final class MainActivity extends Activity {
         }
         dialogs.builder()
                 .setTitle("允许车控")
-                .setMessage(app.brand.ownerButtons != null ? "请确认官方小组件当前绑定车辆。穿戴和米家语音默认均需二次确认，可在「二次确认」中按动作调整。"
-                        : app.brand.controls != null ? "请确认官方小组件选中目标车辆。穿戴和米家语音默认均需二次确认，可在「二次确认」中按动作调整，授权驾驶可能启动车辆。"
+                .setMessage(app.brand.ownerButtons != null ? "请确认官方小组件当前绑定车辆。穿戴和米家语音默认均需二次确认，可在「授权确认」中按动作调整。"
+                        : app.brand.controls != null ? "请确认官方小组件选中目标车辆。穿戴和米家语音默认均需二次确认，可在「授权确认」中按动作调整，授权驾驶可能启动车辆。"
                         : "请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的二次确认选项触发对应的官方按钮。"
                         + (app.brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "")
                         + "\n\n安全与免责提示：本工具为独立开源项目，与吉利汽车及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
