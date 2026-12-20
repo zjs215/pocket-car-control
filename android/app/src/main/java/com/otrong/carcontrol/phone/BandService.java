@@ -50,6 +50,7 @@ public final class BandService extends Service {
         }
         app.setWearServiceEnabled(true);
         app.setService(true);
+        MiHomeNotificationListener.recoverIfNeeded(app);
         return START_STICKY;
     }
 

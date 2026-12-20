@@ -47,7 +47,7 @@ import java.util.function.BooleanSupplier;
  * health checks, command copy pages, test tutorials, and voice confirmation dialogs.
  */
 final class VoiceSectionController {
-    private static final long VOICE_LISTENER_CONNECT_TIMEOUT_MS = 3_000;
+    private static final long VOICE_LISTENER_CONNECT_TIMEOUT_MS = 3_500;
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
 
     interface Host {
@@ -78,6 +78,8 @@ final class VoiceSectionController {
     private MiHomeCopyPage miHomeCopyPage;
     private AlertDialog voiceConfirmationDialog;
     private long voiceListenerConnectDeadline;
+    private boolean repairingVoiceListener;
+    private int repairGeneration;
     private final Runnable refreshVoiceTest = this::updateMiHomeVoiceStatus;
     private final Runnable checkVoiceListener = this::updateMiHomeVoiceStatus;
 
@@ -111,7 +113,7 @@ final class VoiceSectionController {
         voiceNotificationWarning.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.add(voicePanel, voiceNotificationWarning, 8);
         LinearLayout voiceActions = ui.row();
-        voiceNotificationAccess = ui.button("通知使用权", host::openNotificationAccess);
+        voiceNotificationAccess = ui.button("通知使用权", this::onNotificationAccessClicked);
         voiceActions.addView(voiceNotificationAccess, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams accessBounds = new LinearLayout.LayoutParams(0, -2, 1);
         accessBounds.setMarginStart(ui.dp(8));
@@ -126,7 +128,33 @@ final class VoiceSectionController {
     }
 
     void onPause() {
+        if (repairingVoiceListener) {
+            repairingVoiceListener = false;
+            repairGeneration++;
+        }
         resetVoiceListenerCheck();
+    }
+
+    private void onNotificationAccessClicked() {
+        if (repairingVoiceListener) return;
+        if (!app.needsNotificationListener() || !MiHomeNotificationListener.hasAccess(activity)
+                || app.voiceListenerConnected()) {
+            host.openNotificationAccess();
+            return;
+        }
+        repairingVoiceListener = true;
+        int generation = ++repairGeneration;
+        updateMiHomeVoiceStatus();
+        MiHomeNotificationListener.forceRecover(app, () -> {
+            if (generation != repairGeneration) return;
+            repairingVoiceListener = false;
+            updateMiHomeVoiceStatus();
+            if (app.voiceListenerConnected()) {
+                if (host.isResumed()) host.toast("通知读取已恢复");
+            } else if (host.isResumed()) {
+                host.openNotificationAccess();
+            }
+        });
     }
 
     void onStop() {
@@ -158,6 +186,11 @@ final class VoiceSectionController {
         boolean enabled = app.voiceEnabled();
         boolean hasAccess = MiHomeNotificationListener.hasAccess(activity);
         boolean connected = app.voiceListenerConnected();
+        if (connected && repairingVoiceListener) {
+            repairingVoiceListener = false;
+            repairGeneration++;
+            if (host.isResumed()) host.toast("通知读取已恢复");
+        }
         if (!host.isResumed() || !enabled || !hasAccess || connected) {
             resetVoiceListenerCheck();
         } else if (voiceListenerConnectDeadline == 0L) {
@@ -165,9 +198,11 @@ final class VoiceSectionController {
             voiceStatus.postDelayed(checkVoiceListener, VOICE_LISTENER_CONNECT_TIMEOUT_MS);
         }
         boolean needsRecovery = voiceListenerCheckTimedOut();
-        voiceNotificationAccess.setText(!hasAccess ? "授予通知使用权" : needsRecovery ? "修复通知读取" : "通知使用权");
+        voiceNotificationAccess.setEnabled(!repairingVoiceListener);
+        voiceNotificationAccess.setText(repairingVoiceListener ? "正在修复…"
+                : !hasAccess ? "授予通知使用权" : needsRecovery ? "修复通知读取" : "通知使用权");
         String warning = !enabled ? "" : !hasAccess ? "米家语音已暂停\n请授予口袋车控通知使用权。"
-                : needsRecovery ? "通知读取已失效 · 米家语音已暂停\n点「修复通知读取」，在系统设置关闭后重新开启口袋车控的通知使用权。" : "";
+                : needsRecovery ? "通知读取已失效 · 米家语音已暂停\n点「修复通知读取」尝试自动重连；若仍未恢复，请在系统设置关闭后重新开启口袋车控的通知使用权。" : "";
         if (!warning.contentEquals(voiceNotificationWarning.getText())) voiceNotificationWarning.setText(warning);
         voiceNotificationWarning.setVisibility(warning.isEmpty() ? View.GONE : View.VISIBLE);
         StringBuilder status = new StringBuilder(enabled ? "米家语音开关已开启" : "米家语音已关闭");
@@ -311,7 +346,7 @@ final class VoiceSectionController {
                     } else if (!app.miHomeReady()) {
                         app.syncNotificationListener();
                         updateMiHomeVoiceStatus();
-                        host.toast(voiceListenerCheckTimedOut() ? "请在语音助手点「重新授权」后再试" : "正在连接通知监听，请稍后再试");
+                        host.toast(voiceListenerCheckTimedOut() ? "请在语音助手点「修复通知读取」后再试" : "正在连接通知监听，请稍后再试");
                     } else {
                         app.startMiHomeTest(entry);
                     }

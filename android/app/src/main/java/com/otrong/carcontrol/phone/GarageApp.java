@@ -163,6 +163,7 @@ public final class GarageApp extends Application {
             restoreControlAuthorization();
             main.post(this::tryResumeKeyMonitoring);
         }
+        main.post(this::syncNotificationListener);
         syncRestartReceiver();
     }
 
