@@ -196,8 +196,12 @@ final class WatchAssetCache {
         }
     }
 
+    static boolean matchesCachedBrand(String activeBrand, String cachedBrand) {
+        return activeBrand != null && !activeBrand.isEmpty() && activeBrand.equals(cachedBrand);
+    }
+
     Bitmap loadCachedCarImage(String brand) {
-        if (!brand.equals(prefs.getString(CAR_IMAGE_BRAND_KEY, "GALAXY"))) return null;
+        if (!matchesCachedBrand(brand, prefs.getString(CAR_IMAGE_BRAND_KEY, "GALAXY"))) return null;
         String hash = prefs.getString(CAR_IMAGE_HASH_KEY, "");
         String path = prefs.getString(CAR_IMAGE_FILE_KEY, "");
         if (hash.isEmpty() || path.isEmpty()) return null;
@@ -208,12 +212,6 @@ final class WatchAssetCache {
             carImageHash = hash;
         }
         return bitmap;
-    }
-
-    Bitmap defaultCarBitmap(String brand) {
-        return "GALAXY".equals(brand) || "GEELY".equals(brand) || "LYNKCO".equals(brand)
-                ? assetBitmap("starshine-8.png")
-                : null;
     }
 
     void loadCachedControlIcons(String brand) {

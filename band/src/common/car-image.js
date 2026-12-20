@@ -1,4 +1,3 @@
-export const DEFAULT_CAR_IMAGE = '/common/images/default-car.png'
 const CACHE_KEY = 'car-image-cache'
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
@@ -52,7 +51,7 @@ export function readCachedCarImage(onRead, onMissing) {
       fail: miss
     })
   } catch (_) {
-    // Storage unavailable; keep bundled fallback image.
+    // Storage unavailable; keep empty image state until phone syncs.
     miss()
   }
 }

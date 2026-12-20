@@ -2,7 +2,7 @@ import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
 import { THEME_ASSET, THEME_SYNC_FEATURE, THEME_CHUNK_RETRIES, acceptThemeChunk, createThemeTransfer, readOnlineTheme,
   sameOnlineTheme, saveThemeImage, themeRequest, validThemeToken } from './online-theme.js'
-import { DEFAULT_CAR_IMAGE, readCachedCarImage, saveCarImage } from './car-image.js'
+import { readCachedCarImage, saveCarImage } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
@@ -71,7 +71,6 @@ const RECT_TWO_PAGE_KEY = 'rect-two-page'
 const CIRCLE_TWO_PAGE_KEY = 'circle-two-page'
 const STATUS_WAIT_MS = 11000
 const REFRESH_WAIT_MS = 14000
-const ROUND_CAR_ART = '/pages/garage/round-car/'
 const BAND_DISPLAY_FEATURE = 'band_display'
 const STARTUP_ASSET_WAIT_MS = 450
 const STARTUP_DISPLAY_WAIT_MS = 3200
@@ -446,16 +445,7 @@ export function createGaragePage(options = {}) {
       return this.modeLabel === '已连接' || this.modeLabel === '演示' ? '暂无车况' : '未收到手机车况'
     },
     hasRealCarImage() {
-      return !!this.carImageSrc && this.carImageSrc !== DEFAULT_CAR_IMAGE
-    },
-    roundCarImage() {
-      if (this.hasRealCarImage) return this.carImageSrc
-      const name = this.vehicleName.toUpperCase()
-      if (/MPV|^极氪\s*(009|MIX)|\b(009|MIX)\b|翼真/.test(name)) return ROUND_CAR_ART + 'mpv.png'
-      if (/轿车|星耀|星瑞|帝豪|缤瑞|博瑞|\b(E8|L6|007|007GT|Z10)\b/.test(name)) return ROUND_CAR_ART + 'sedan.png'
-      if (/SUV|星舰|星越|博越|缤越|豪越|\b(E5|L7|7X|9X|Z20)\b/.test(name)
-          || this.brand === 'LYNKCO' && /\b(01|05|06|08|09)\b/.test(name)) return ROUND_CAR_ART + 'suv.png'
-      return ROUND_CAR_ART + 'neutral.png'
+      return !!this.carImageSrc
     },
     singleControlRows() {
       if (this.compatibilityNotice) return []
@@ -483,7 +473,7 @@ export function createGaragePage(options = {}) {
       return !LITE && this.layoutProfile !== 'capsule'
     },
     displayCarImage() {
-      return this.carImageSrc || DEFAULT_CAR_IMAGE
+      return this.carImageSrc || ''
     },
     hasThemeSurface() {
       return LITE ? false : !!this.themeArt
@@ -762,15 +752,11 @@ export function createGaragePage(options = {}) {
       this.carImageUri = cached.uri
       this.carImageSrc = cached.uri
       this.carImageFromCache = true
-      return
-    }
-    if ((this.snapshotChecked || this.hasReply) && this.carImageChecked && !this.carImageSrc) {
-      this.carImageSrc = DEFAULT_CAR_IMAGE
     }
   },
 
   onCarImageError() {
-    if (!this.carImageSrc || this.carImageSrc === DEFAULT_CAR_IMAGE) return
+    if (!this.carImageSrc) return
     if (this.carImageFromCache) {
       // A missing cache file can be recovered from the next status reply, even if its hash has not changed.
       this.cachedCarImage = null
@@ -778,7 +764,7 @@ export function createGaragePage(options = {}) {
       this.carImageHash = ''
       this.carImageFromCache = false
     } else if (this.carImageHash) this.failedCarImageHash = this.carImageHash
-    this.carImageSrc = DEFAULT_CAR_IMAGE
+    this.carImageSrc = ''
   },
 
   detectLayout() {
@@ -2402,7 +2388,8 @@ export function createGaragePage(options = {}) {
     this.controlStates = {}
     this.imageSync = null
     this.carImageHash = ''
-    this.carImageSrc = DEFAULT_CAR_IMAGE
+    this.carImageSrc = ''
+    this.resolveCarImageCache()
     this.controlIconHashes = {}
     this.controlIconUris = {}
     this.controlIconThemeDay = null

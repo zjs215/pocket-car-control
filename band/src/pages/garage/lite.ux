@@ -2,7 +2,7 @@
   <stack class="page">
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range }}" @click="toggleRange">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : liteRound ? ' range-circle-no-car' : '')) }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model }}">{{ vehicleName }}</text>
             <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
@@ -16,7 +16,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ ui.vehicleImage }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
@@ -78,7 +78,7 @@
     <stack class="watch-shell watch-shell-classic" if="{{ useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
-          <div class="watch-home-top">
+          <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
             <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
               <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-connection" @click="refresh">
@@ -86,14 +86,14 @@
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
-            <div class="{{ watchHomeUi.heroHeader }}">
+            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
               <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
-                <text class="{{ watchHomeUi.hero }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
-              <div class="watch-energy-summary" if="{{ rangeBreakdown.length }}">
+              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -105,7 +105,7 @@
                 </div>
               </div>
             </div>
-            <image class="{{ watchHomeUi.car }}" if="{{ carImageSrc }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+            <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
             <div class="watch-motion-group" if="{{ motion }}">
@@ -457,6 +457,27 @@ export default createGaragePage({ lite: true })
   margin-top: 6px;
 }
 
+  .watch-home-top-no-car {
+  flex: 1;
+}
+
+  .watch-hero-header-no-car {
+  flex: 1;
+  justify-content: center;
+}
+
+  .watch-hero-no-car {
+  font-size: 58px;
+}
+
+  .watch-hero-tall-no-car {
+  font-size: 66px;
+}
+
+  .watch-energy-summary-no-car {
+  margin-top: 12px;
+}
+
   .watch-controls-page-tall {
   padding: 14px 18px 14px;
   justify-content: flex-start;
@@ -539,6 +560,10 @@ export default createGaragePage({ lite: true })
 
   .range-circle {
   width: 268px;
+}
+
+  .range-circle-no-car {
+  height: 116px;
 }
 
   .range-header-circle {

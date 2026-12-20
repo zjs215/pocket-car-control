@@ -159,8 +159,10 @@ final class WatchDashboardViews {
     private View pagerDot1;
     private LinearLayout singlePage;
     private TextView singleRefreshView;
+    private TextView singleVehicleNameView;
     private TextView singleRangeView;
     private ImageView singleCarView;
+    private FrameLayout singleControlsArea;
     private TextView singleEmptyView;
     private LinearLayout singleGridContainer;
 
@@ -184,6 +186,7 @@ final class WatchDashboardViews {
     private FrameLayout toastBox;
     private TextView toastView;
 
+    private LinearLayout mileageHeroGroup;
     private TextView vehicleNameView;
     private TextView totalHeroGhostView;
     private TextView totalHeroView;
@@ -306,8 +309,46 @@ final class WatchDashboardViews {
     }
 
     void showCarBitmap(Bitmap bitmap) {
-        if (carImageView != null) carImageView.setImageBitmap(bitmap);
-        if (singleCarView != null) singleCarView.setImageBitmap(bitmap);
+        boolean hasCar = bitmap != null;
+        if (carImageView != null) {
+            carImageView.setImageBitmap(bitmap);
+            carImageView.setVisibility(hasCar ? View.VISIBLE : View.GONE);
+        }
+        if (mileageHeroGroup != null) {
+            LinearLayout.LayoutParams heroParams = (LinearLayout.LayoutParams) mileageHeroGroup.getLayoutParams();
+            heroParams.height = hasCar ? LinearLayout.LayoutParams.WRAP_CONTENT : 0;
+            heroParams.weight = hasCar ? 0f : 1f;
+            mileageHeroGroup.setGravity(hasCar ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
+            mileageHeroGroup.setLayoutParams(heroParams);
+        }
+        if (vehicleNameView != null) {
+            applyTextSize(vehicleNameView, hasCar ? 20 : 22, hasCar ? 14 : 16);
+        }
+        if (totalHeroView != null) {
+            applyTextSize(totalHeroView, hasCar ? 46 : 58, hasCar ? 40 : 50);
+        }
+        if (energySummaryRow != null) {
+            LinearLayout.LayoutParams energyParams = (LinearLayout.LayoutParams) energySummaryRow.getLayoutParams();
+            energyParams.topMargin = r(hasCar ? 4 : 10);
+            energySummaryRow.setLayoutParams(energyParams);
+        }
+        if (singleCarView != null) {
+            singleCarView.setImageBitmap(bitmap);
+            singleCarView.setVisibility(hasCar ? View.VISIBLE : View.GONE);
+        }
+        if (singleVehicleNameView != null) {
+            singleVehicleNameView.setVisibility(hasCar ? View.GONE : View.VISIBLE);
+        }
+        if (singleRangeView != null) {
+            applyTextSize(singleRangeView, hasCar ? 13 : 16, hasCar ? 12 : 14);
+            singleRangeView.setTypeface(Typeface.DEFAULT, hasCar ? Typeface.NORMAL : Typeface.BOLD);
+        }
+        if (singleControlsArea != null) {
+            LinearLayout.LayoutParams areaParams = (LinearLayout.LayoutParams) singleControlsArea.getLayoutParams();
+            areaParams.height = hasCar ? LinearLayout.LayoutParams.WRAP_CONTENT : 0;
+            areaParams.weight = hasCar ? 0f : 1f;
+            singleControlsArea.setLayoutParams(areaParams);
+        }
     }
 
     void showSyncedConfirmIcon(Bitmap bitmap) {
@@ -462,6 +503,7 @@ final class WatchDashboardViews {
     void renderMeta(MetaState state) {
         currentMotionLabel = state.motionLabel();
         vehicleNameView.setText(state.vehicleName());
+        if (singleVehicleNameView != null) singleVehicleNameView.setText(state.vehicleName());
         String readingTime = state.updatedLabel();
         if (!state.linked() && !readingTime.equals("等待车况") && !readingTime.startsWith("上次 ")) {
             readingTime = "上次 " + readingTime;
@@ -861,6 +903,7 @@ final class WatchDashboardViews {
 
         singlePage = buildSinglePage();
         homeShell.addView(singlePage, new FrameLayout.LayoutParams(-1, -1));
+        showCarBitmap(null);
         applyShellMode();
 
         int safeInset = u(50, 14);
@@ -1061,12 +1104,16 @@ final class WatchDashboardViews {
             page.setBackground(circleGradient);
         }
 
+        mileageHeroGroup = new LinearLayout(activity);
+        mileageHeroGroup.setOrientation(LinearLayout.VERTICAL);
+        mileageHeroGroup.setGravity(Gravity.CENTER_HORIZONTAL);
+
         vehicleNameView = photoText("我的座驾", 20, 14, Color.rgb(238, 244, 255), true);
         vehicleNameView.setSingleLine(true);
         vehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameView.setGravity(Gravity.CENTER);
         if (roundScreen) vehicleNameView.setMaxWidth(r(196));
-        page.addView(vehicleNameView, new LinearLayout.LayoutParams(-2, -2));
+        mileageHeroGroup.addView(vehicleNameView, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout heroNumRow = new LinearLayout(activity);
         heroNumRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1083,7 +1130,7 @@ final class WatchDashboardViews {
         heroNumRow.addView(totalHeroGhostView);
         heroNumRow.addView(totalHeroView);
         heroNumRow.addView(totalHeroUnitView);
-        page.addView(heroNumRow, new LinearLayout.LayoutParams(-2, -2));
+        mileageHeroGroup.addView(heroNumRow, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout splitRow = new LinearLayout(activity);
         splitRow.setGravity(Gravity.CENTER);
@@ -1105,7 +1152,8 @@ final class WatchDashboardViews {
         }
         LinearLayout.LayoutParams energyParams = new LinearLayout.LayoutParams(-1, r(36));
         energyParams.topMargin = r(4);
-        page.addView(splitRow, energyParams);
+        mileageHeroGroup.addView(splitRow, energyParams);
+        page.addView(mileageHeroGroup, new LinearLayout.LayoutParams(-1, -2));
 
         carImageView = new ImageView(activity);
         carImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1273,6 +1321,16 @@ final class WatchDashboardViews {
         topPill.setOnClickListener(v -> host.onTriggerRefresh());
         page.addView(topPill, new LinearLayout.LayoutParams(-2, -2));
 
+        singleVehicleNameView = photoText("我的座驾", 17, 15, INK, true);
+        singleVehicleNameView.setSingleLine(true);
+        singleVehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
+        singleVehicleNameView.setGravity(Gravity.CENTER);
+        if (roundScreen) singleVehicleNameView.setMaxWidth(r(196));
+        singleVehicleNameView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-2, -2);
+        nameParams.topMargin = r(4);
+        page.addView(singleVehicleNameView, nameParams);
+
         singleRangeView = photoText("", 13, 12, SUB_INK, false);
         singleRangeView.setSingleLine(true);
         singleRangeView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1290,6 +1348,7 @@ final class WatchDashboardViews {
         page.addView(singleCarView, carParams);
 
         FrameLayout controlsArea = new FrameLayout(activity);
+        singleControlsArea = controlsArea;
         singleEmptyView = text("连接手机后显示已映射车控", 14, 12, MUTED, false);
         singleEmptyView.setGravity(Gravity.CENTER);
         bindSurface(singleEmptyView, ORB_UNASSIGNED, 14);
@@ -1371,14 +1430,20 @@ final class WatchDashboardViews {
         return btn;
     }
 
+    private void applyTextSize(TextView view, int round336, int rectSp) {
+        if (roundScreen && uiScale != null) {
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336));
+        } else {
+            view.setTextSize(rectSp);
+        }
+    }
+
     private TextView text(String value, int round336, int rectSp, int color, boolean bold) {
         TextView view = new TextView(activity);
         view.setText(value);
+        applyTextSize(view, round336, rectSp);
         if (roundScreen && uiScale != null) {
-            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336));
             view.setIncludeFontPadding(false);
-        } else {
-            view.setTextSize(rectSp);
         }
         themeStyles.bind(view, (target, palette) -> ((TextView) target).setTextColor(foreground(color, palette)));
         if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);

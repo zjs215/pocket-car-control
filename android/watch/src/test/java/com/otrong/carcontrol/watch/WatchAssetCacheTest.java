@@ -35,4 +35,14 @@ public final class WatchAssetCacheTest {
         assertEquals("h1", WatchAssetCache.selectEvictionVictim(order, Set.of("h1", "h2", "h3")));
         assertNull(WatchAssetCache.selectEvictionVictim(List.of(), Set.of()));
     }
+
+    @Test
+    public void matchesCachedBrandOnlyReusesRealCarImageFromSameBrand() {
+        assertTrue(WatchAssetCache.matchesCachedBrand("GALAXY", "GALAXY"));
+        assertTrue(WatchAssetCache.matchesCachedBrand("LYNKCO", "LYNKCO"));
+        assertFalse(WatchAssetCache.matchesCachedBrand("CHANGAN", "GALAXY"));
+        assertFalse(WatchAssetCache.matchesCachedBrand("", "GALAXY"));
+        assertFalse(WatchAssetCache.matchesCachedBrand(null, "GALAXY"));
+        assertFalse(WatchAssetCache.matchesCachedBrand("GALAXY", null));
+    }
 }

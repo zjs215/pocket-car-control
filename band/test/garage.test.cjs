@@ -5,7 +5,6 @@ const { test } = require('node:test')
 const vm = require('node:vm')
 
 const manifest = require('../src/manifest.json')
-const DEFAULT_CAR = '/common/images/default-car.png'
 const compiled = readFileSync(path.join(__dirname, '../build/pages/garage/index.js'), 'utf8')
   .trim().replace(/^export default /, '')
 
@@ -141,7 +140,10 @@ test('square single screen renders the larger car, number-only range and every m
     if (!link.page.pending) link.page.syncStatus()
     link.reply(reply)
     const home = square()
-    assert.equal(home.find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
+    const flatShell = walk([link.render()]).find(node => node.id === 'flatSingleShell')
+    assert.equal(home.some(node => node.classes.includes('square-car')), false)
+    assert.ok(flatShell.classes.includes('square-shell-no-car'))
+    assert.ok(home.some(node => node.classes.includes('square-summary-no-car')))
     assert.ok(home.some(node => node.classes.includes('square-dot-online')))
     assert.ok(home.every(node => !['油', '电', '总续航'].includes(node.text)))
     for (const label of ['银河星耀 8', '已驻车', '682', '\u00a0km', '114\u00a0km', '568\u00a0km', '10:28']) {
@@ -223,8 +225,11 @@ test('non-square rectangular single screens use the flat dashboard and preserve 
       if (!link.page.pending) link.page.syncStatus()
       link.reply(fixtureStatus)
       const nodes = home()
-      assert.equal(nodes.find(node => node.classes.includes('square-car')).src, DEFAULT_CAR)
-      assert.ok(nodes.some(node => node.classes.includes('flat-hero-rect')))
+      const flatShell = walk([link.render()]).find(node => node.id === 'flatSingleShell')
+      assert.equal(nodes.some(node => node.classes.includes('square-car')), false)
+      assert.equal(nodes.some(node => node.classes.includes('flat-hero-rect')), false)
+      assert.ok(flatShell.classes.includes('square-shell-no-car'))
+      assert.ok(nodes.some(node => node.classes.includes('square-summary-no-car')))
       assert.equal(nodes.find(node => node.classes.includes('square-model')).text, fixtureStatus.vehicleName)
       assert.ok(nodes.some(node => node.text === '698'))
       assert.ok(nodes.some(node => node.classes.includes('vehicle-motion-dot')))
@@ -273,7 +278,9 @@ test('round single screen shows a loading message, then every mapped tile in the
     link.reply(status)
     const ready = roundElements(link)
     assert.ok(ready.every(node => node.tag !== 'scroll' && !node.classes.includes('round-skeleton')))
-    assert.equal(ready.find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/suv.png')
+    assert.equal(ready.some(node => node.classes.includes('round-car')), false)
+    assert.ok(ready.some(node => node.classes.includes('round-dial-no-car')))
+    assert.ok(ready.some(node => node.classes.includes('round-summary-no-car')))
     for (const label of ['续航 641 km', '124 km', '70%', '已驻车', '11/30 20:01']) {
       assert.ok(ready.some(node => node.text === label), label)
     }
@@ -312,8 +319,10 @@ test('round single screen waits for its cached image, recovers from timeout and 
   loadImage()
   const car = roundElements(link).find(node => node.classes.includes('round-car'))
   assert.equal(car.src, uri)
+  assert.equal(roundElements(link).some(node => node.classes.includes('round-dial-no-car')), false)
   car.events.error({})
-  assert.equal(roundElements(link).find(node => node.classes.includes('round-car')).src, '/pages/garage/round-car/sedan.png')
+  assert.equal(roundElements(link).some(node => node.classes.includes('round-car')), false)
+  assert.ok(roundElements(link).some(node => node.classes.includes('round-dial-no-car')))
 
   const unresponsive = start(roundSingleFixture())
   unresponsive.advance(12000)
@@ -1445,7 +1454,8 @@ test('car image sync pulls chunks when hash changes, caches via system.file, and
   link.page.cancel()
 
   link.page.onCarImageError()
-  assert.equal(link.page.carImageSrc, DEFAULT_CAR)
+  assert.equal(link.page.carImageSrc, '')
+  assert.equal(link.page.hasRealCarImage, false)
 })
 
 test('cold sync makes widget icons visible before requesting a large vehicle image', () => {
@@ -1623,8 +1633,7 @@ test('startup loads cached car image directly without flashing the bundled defau
   assert.equal(circle.page.carImageSrc, 'internal://files/car_cached777.png')
 })
 
-test('both home layouts keep a vehicle image when themes change and recover a broken cache', () => {
-  const fallback = DEFAULT_CAR
+test('both home layouts keep a vehicle image when themes change and recover a broken cache without fake fallback', () => {
   const cached = 'internal://files/car_theme888.png'
   const fixture = hapticsFixture()
   fixture.values.set('vehicle-snapshot', JSON.stringify({ brand: 'LYNKCO', updatedAt: 1700000000000, totalKm: 207 }))
@@ -1637,13 +1646,15 @@ test('both home layouts keep a vehicle image when themes change and recover a br
   link.hello({ brand: 'LYNKCO', features: ['confirm', 'car_image'], theme })
   link.reply({ brand: 'LYNKCO' })
   assert.equal(link.page.displayCarImage, cached)
+  assert.equal(link.page.hasRealCarImage, true)
   assert.equal(link.page.themeTileClass, ' theme-tile-day')
   link.page.changeRectTwoPage({ checked: true })
   link.page.receiveTheme({ ...theme, themeId: 'alpine', variant: 'night' })
   assert.equal(link.page.displayCarImage, cached)
   assert.equal(link.page.themeTileClass, ' theme-tile-night')
   link.page.onCarImageError()
-  assert.equal(link.page.displayCarImage, fallback)
+  assert.equal(link.page.displayCarImage, '')
+  assert.equal(link.page.hasRealCarImage, false)
   link.page.syncStatus()
   link.reply({ brand: 'LYNKCO', carImageHash: 'theme888', carImageChunks: 1 })
   assert.equal(link.sent.at(-1).data.type, 'car_image')
@@ -1652,9 +1663,10 @@ test('both home layouts keep a vehicle image when themes change and recover a br
   const waiting = start({
     native: { '@app-module/system.storage': { get() {}, set() {} } }
   })
-  assert.equal(waiting.page.displayCarImage, fallback)
+  assert.equal(waiting.page.displayCarImage, '')
+  assert.equal(waiting.page.hasRealCarImage, false)
   waiting.page.receiveTheme(theme)
-  assert.equal(waiting.page.displayCarImage, fallback)
+  assert.equal(waiting.page.displayCarImage, '')
 })
 
 test('vehicle name defaults to generic label, syncs from phone, persists in snapshot, and circular orbs adapt to count and active state', () => {
@@ -1875,7 +1887,8 @@ test('Zeekr switches brand and requires confirmation before targeting its curren
   link.reply(state)
   assert.equal(link.page.brand, 'ZEEKR')
   assert.equal(link.page.carImageHash, '')
-  assert.equal(link.page.carImageSrc, DEFAULT_CAR)
+  assert.equal(link.page.carImageSrc, '')
+  assert.equal(link.page.hasRealCarImage, false)
   assert.match(link.page.emptyLabel, /极氪/)
   link.page.select('find')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
@@ -2671,22 +2684,26 @@ test('Redmi square home isolates fallback errors and restores the synced photo w
     fixture.native['@app-module/system.file'] = { writeArrayBuffer({ success }) { success() } }
     return start(fixture)
   }
-  function car(link) {
-    const cars = shellElements(link, 'flatSingleShell').filter(node => node.classes.includes('square-car'))
-    assert.equal(cars.length, 1)
-    return cars[0]
+  function cars(link) {
+    return shellElements(link, 'flatSingleShell').filter(node => node.classes.includes('square-car'))
   }
   const link = open()
   link.hello({ features: ['confirm', 'car_image'] })
   link.reply({ vehicle: { totalKm: 310, updatedAt: Date.now() }, carImageHash: 'redmi888', carImageChunks: 1 })
-  assert.equal(car(link).src, DEFAULT_CAR)
-  assert.ok(!car(link).events?.error)
+  assert.equal(cars(link).length, 0)
+  assert.ok(walk([link.render()]).find(node => node.id === 'flatSingleShell').classes.includes('square-shell-no-car'))
+  assert.ok(shellElements(link, 'flatSingleShell').some(node => node.classes.includes('square-summary-no-car')))
   link.receive({ v: 1, id: link.sent.at(-1).data.id, type: 'car_image_reply',
     hash: 'redmi888', index: 0, total: 1, data: 'YWJj' })
-  assert.equal(car(link).src, 'internal://files/car_redmi888.png')
-  assert.ok(car(link).events?.error)
+  assert.equal(cars(link).length, 1)
+  assert.equal(cars(link)[0].src, 'internal://files/car_redmi888.png')
+  assert.ok(cars(link)[0].events?.error)
+  assert.equal(walk([link.render()]).find(node => node.id === 'flatSingleShell').classes.includes('square-shell-no-car'), false)
+  assert.equal(shellElements(link, 'flatSingleShell').some(node => node.classes.includes('square-summary-no-car')), false)
   link.page.onDestroy()
-  assert.equal(car(open()).src, 'internal://files/car_redmi888.png')
+  const reopened = open()
+  assert.equal(cars(reopened).length, 1)
+  assert.equal(cars(reopened)[0].src, 'internal://files/car_redmi888.png')
 })
 
 test('Lynk three-slot engine, climate, and lock layout maps built-in icons without unverified fallback', () => {
@@ -2943,4 +2960,74 @@ test('stateless tapActions and li_wheel on non-Li external brandpacks work with 
   assert.equal(prepare.brand, 'HAJIRUI')
   assert.equal(prepare.action, 'li_wheel')
   assert.equal(prepare.controlDirection, undefined)
+})
+
+test('Full RPK omits fake car images across capsule scroll and two-page shells and restores matching brand cache on brand switch', () => {
+  const files = new Map()
+  const storage = new Map([
+    ['car-image-cache', JSON.stringify({ hash: 'lynk_cached_99', uri: 'internal://files/car_lynk_cached_99.png', brand: 'LYNKCO' })]
+  ])
+  const capsule = start({
+    native: {
+      '@app-module/system.device': {
+        getInfo({ success }) { success({ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }) }
+      },
+      '@app-module/system.storage': {
+        get({ key, success }) { success(storage.get(key) || '') },
+        set({ key, value, complete }) { storage.set(key, value); if (complete) complete() }
+      },
+      '@app-module/system.file': {
+        writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer)); success() }
+      }
+    }
+  })
+  capsule.hello({ brand: 'CHANGAN', brandName: '长安引力域', features: ['confirm', 'car_image'] })
+  capsule.reply({
+    brand: 'CHANGAN',
+    brandName: '长安引力域',
+    brandControls: true,
+    mapped: ['lock', 'unlock'],
+    available: ['lock', 'unlock'],
+    vehicle: { totalKm: 320, fuelPercent: 55, updatedAt: 1766026980000 }
+  })
+  assert.equal(capsule.page.hasRealCarImage, false)
+  const scrollNodes = shellElements(capsule, 'homeScroll')
+  assert.equal(scrollNodes.some(node => node.classes.includes('vehicle-image')), false)
+  assert.ok(scrollNodes.some(node => node.classes.includes('range-no-car') && node.classes.includes('range-capsule-no-car')))
+
+  // Switching to LYNKCO restores the cached LYNKCO real car image without fake fallback
+  capsule.page.syncStatus()
+  capsule.reply({
+    brand: 'LYNKCO',
+    mapped: ['lynk_unlock'],
+    available: ['lynk_unlock'],
+    controlLabels: { lynk_unlock: '车锁' },
+    vehicle: { totalKm: 480, electricKm: 120, fuelKm: 360, updatedAt: 1766026990000 }
+  })
+  assert.equal(capsule.page.hasRealCarImage, true)
+  const lynkNodes = shellElements(capsule, 'homeScroll')
+  assert.equal(lynkNodes.find(node => node.classes.includes('vehicle-image')).src, 'internal://files/car_lynk_cached_99.png')
+  assert.equal(lynkNodes.some(node => node.classes.includes('range-no-car')), false)
+
+  // Two-page watchSwiper renders centered hero layout without watch-car when no car image exists
+  const dual = start({
+    native: {
+      '@app-module/system.device': {
+        getInfo({ success }) { success({ screenWidth: 466, screenHeight: 466, screenShape: 'circle' }) }
+      }
+    }
+  })
+  dual.hello({ brand: 'BYD', brandName: '比亚迪', features: ['confirm', 'car_image'] })
+  dual.reply({
+    brand: 'BYD',
+    brandName: '比亚迪',
+    brandControls: true,
+    mapped: ['lock'],
+    available: ['lock'],
+    vehicle: { totalKm: 410, electricPercent: 82, updatedAt: 1766026980000 }
+  })
+  const swiperNodes = shellElements(dual, 'watchSwiper')
+  assert.equal(swiperNodes.some(node => node.classes.includes('watch-car')), false)
+  assert.ok(swiperNodes.some(node => node.classes.includes('watch-hero-header-no-car')))
+  assert.ok(swiperNodes.some(node => node.classes.includes('watch-hero-no-car')))
 })

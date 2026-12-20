@@ -47,7 +47,7 @@ function startLite(options = {}) {
   const runtime = {
     aiot: {
       __ce__(tag, { __opts__: opts }, children) {
-        return { id: opts.id, text: evaluate(opts.value), classes: evaluate(opts.classList) || [], style: evaluate(opts.style), events: opts.events, children }
+        return { id: opts.id, text: evaluate(opts.value), src: evaluate(opts.src), classes: evaluate(opts.classList) || [], style: evaluate(opts.style), events: opts.events, children }
       },
       __ci__({ __opts__: opts }, build) {
         return evaluate(opts.shown) ? build() : []
@@ -778,4 +778,51 @@ test('Lite exposes stateless tapActions and li_wheel on external brandpacks with
   link.page.select('defrost')
   assert.equal(link.sent.at(-1).data.type, 'prepare')
   assert.equal(link.sent.at(-1).data.action, 'defrost')
+})
+
+test('Lite omits fake default car images across capsule scroll and two-page shells until a real car image syncs', () => {
+  const files = new Map()
+  const capsule = startLite({
+    deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'pill-shaped' },
+    native: {
+      '@app-module/system.file': {
+        writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer)); success() }
+      }
+    }
+  })
+  capsule.hello({ brand: 'CHANGAN', brandName: '长安引力域', features: ['confirm', 'car_image'] })
+  capsule.reply({
+    brand: 'CHANGAN',
+    brandName: '长安引力域',
+    brandControls: true,
+    mapped: ['lock', 'unlock'],
+    available: ['lock', 'unlock'],
+    vehicle: { totalKm: 320, fuelPercent: 55, updatedAt: 1766026980000 }
+  })
+  const render = link => walk([link.page.template(link.page)])
+  const capsuleNodes = render(capsule)
+  assert.equal(capsule.page.hasRealCarImage, false)
+  assert.equal(capsuleNodes.some(node => node.classes.includes('vehicle-image')), false)
+  assert.ok(capsuleNodes.some(node => node.classes.includes('range-no-car') && node.classes.includes('range-capsule-no-car')))
+
+  const dual = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' },
+    native: {
+      '@app-module/system.file': {
+        writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer)); success() }
+      }
+    }
+  })
+  dual.hello({ features: ['confirm', 'car_image'], bandDisplay: { twoPage: true, revision: 1 } })
+  dual.reply({ vehicle: { totalKm: 520, electricKm: 120, fuelKm: 400 }, carImageHash: 'litephoto1', carImageChunks: 1 })
+  const beforeSync = render(dual)
+  assert.equal(beforeSync.some(node => node.classes.includes('watch-car')), false)
+  assert.ok(beforeSync.some(node => node.classes.includes('watch-home-top-no-car')))
+  assert.ok(beforeSync.some(node => node.classes.includes('watch-hero-header-no-car')))
+
+  dual.receive({ v: 1, id: dual.sent.at(-1).data.id, type: 'car_image_reply', hash: 'litephoto1', index: 0, total: 1, data: 'YWJj' })
+  const afterSync = render(dual)
+  assert.equal(dual.page.hasRealCarImage, true)
+  assert.equal(afterSync.find(node => node.classes.includes('watch-car')).src, 'internal://files/car_litephoto1.png')
+  assert.equal(afterSync.some(node => node.classes.includes('watch-home-top-no-car')), false)
 })

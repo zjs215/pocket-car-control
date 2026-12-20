@@ -11,7 +11,7 @@
     </div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + themePanelClass }}" @click="toggleRange">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
             <div class="vehicle-motion-tag" if="{{ motion }}">
@@ -28,7 +28,6 @@
               </div>
             </div>
           </div>
-          <image class="{{ ui.vehicleImage }}" if="{{ !hasRealCarImage }}" src="{{ displayCarImage }}"></image>
           <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy + themeControl }}">
@@ -102,18 +101,17 @@
       </div>
     </scroll>
     <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}">
-      <div class="round-dial round-dial-reveal">
-        <text class="{{ 'round-name' + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
-        <image class="round-car" if="{{ !hasRealCarImage }}" src="{{ roundCarImage }}"></image>
+      <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-        <div class="round-summary">
-          <text class="{{ 'round-total' + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+        <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
+          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
           <div class="round-motion-group" if="{{ motion }}">
             <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
             <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}">{{ motion }}</text>
           </div>
         </div>
-        <div class="round-energy" if="{{ rangeBreakdown.length }}">
+        <div class="{{ 'round-energy' + (hasRealCarImage ? '' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
           <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
             <div class="round-energy-reading">
               <image class="round-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
@@ -124,16 +122,16 @@
             </div>
           </div>
         </div>
-        <div class="round-meta">
+        <div class="{{ 'round-meta' + (hasRealCarImage ? '' : ' round-meta-no-car') }}">
           <div class="{{ 'round-refresh' + (themeDay ? ' round-surface-day' : '') }}" @click="refresh">
             <image class="round-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'round-meta-text' + (themeDay ? ' round-ink-day' : '') }}">{{ refreshText }}</text>
           </div>
           <text class="{{ 'round-meta-text round-mode' + (themeDay ? ' round-ink-day' : '') }}">{{ modeLabel }}</text>
         </div>
-        <div class="round-grid">
-          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-            <div class="{{ 'round-tile' + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+        <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}">
+          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+            <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
               <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
               <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
@@ -151,7 +149,7 @@
       </div>
     </div>
     <div id="flatSingleShell"
-         class="{{ 'square-shell' + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
+         class="{{ 'square-shell' + (hasRealCarImage ? '' : ' square-shell-no-car') + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
          focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}">
       <div class="square-header">
         <div class="square-identity">
@@ -179,16 +177,15 @@
           </div>
         </div>
       </div>
-      <stack class="{{ 'square-hero' + (layoutProfile === 'rect' ? ' flat-hero-rect' : '') }}">
-        <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" if="{{ !hasRealCarImage }}" src="{{ displayCarImage }}"></image>
-        <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+      <stack class="{{ 'square-hero' + (layoutProfile === 'rect' ? ' flat-hero-rect' : '') }}" if="{{ hasRealCarImage }}">
+        <image class="{{ 'square-car' + (layoutProfile === 'rect' ? ' flat-car-rect' : '') + (flatSingleTall ? ' flat-car-tall' : '') }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
       </stack>
-      <div class="square-summary">
-        <div class="square-total">
-          <text class="{{ 'square-range' + (total.length > 3 ? ' square-range-compact' : '') + themeInk }}">{{ total }}</text>
+      <div class="{{ hasRealCarImage ? 'square-summary' : 'square-summary-no-car' }}">
+        <div class="{{ hasRealCarImage ? 'square-total' : 'square-total-no-car' }}">
+          <text class="{{ 'square-range' + (hasRealCarImage ? '' : ' square-range-no-car') + (total.length > 3 ? (hasRealCarImage ? ' square-range-compact' : ' square-range-no-car-compact') : '') + themeInk }}">{{ total }}</text>
           <text class="{{ 'square-unit' + themeMuted }}" if="{{ total !== '—' }}">{{ totalUnit }}</text>
         </div>
-        <div class="square-energy" if="{{ rangeBreakdown.length }}">
+        <div class="{{ hasRealCarImage ? 'square-energy' : 'square-energy-no-car' }}" if="{{ rangeBreakdown.length }}">
           <div class="square-energy-item" for="{{ rangeBreakdown }}" tid="id">
             <div class="square-energy-reading">
               <image class="square-icon" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
@@ -203,7 +200,7 @@
       <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}"></div>
       <div class="{{ 'square-grid' + (layoutProfile === 'rect' ? ' flat-grid-rect' : '') + (flatSingleTall ? ' flat-grid-tall' : '') }}">
         <div class="{{ 'square-row' + (rowIndex > 0 ? ' square-row-lower' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (hasRealCarImage ? '' : (row.tiles.length === 3 && singleControlRows.length === 1 ? (flatSingleTall ? ' flat-trio-tall-no-car' : ' square-tile-trio-no-car') : (flatSingleTall ? ' flat-tile-tall-no-car' : ' square-tile-no-car'))) + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 && singleControlRows.length === 1 ? ' square-tile-copy-trio' : '') }}">
               <text class="square-tile-label" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
@@ -227,14 +224,14 @@
               <text class="watch-connection-text">{{ modeLabel }}</text>
             </div>
           </div>
-          <div class="{{ watchHomeUi.heroHeader }}">
+          <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
             <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}">{{ vehicleName }}</text>
             <div class="watch-hero-num-row">
               <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || '\u00a0km' }}</text>
-              <text class="{{ watchHomeUi.hero }}">{{ total }}</text>
+              <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) }}">{{ total }}</text>
               <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
             </div>
-            <div class="watch-energy-summary" if="{{ rangeBreakdown.length }}">
+            <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
               <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                 <div class="watch-energy-reading">
                   <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -246,7 +243,6 @@
               </div>
             </div>
           </div>
-          <image class="{{ watchHomeUi.car }}" if="{{ (layoutProfile !== 'circle' || circleTwoPageLoaded) && !hasRealCarImage }}" src="{{ displayCarImage }}"></image>
           <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
             <div class="watch-motion-group" if="{{ motion }}">
@@ -695,6 +691,10 @@ export default createGaragePage({ lite: false })
   height: 120px;
   padding: 8px 10px 6px;
   border-radius: 20px;
+}
+
+  .range-circle-no-car {
+  height: 76px;
 }
 
   .range-header-circle {
@@ -1262,6 +1262,24 @@ export default createGaragePage({ lite: false })
   width: 288px;
   height: 116px;
   margin-top: 6px;
+}
+
+  .watch-hero-header-no-car {
+  flex: 1;
+  padding-bottom: 56px;
+  justify-content: center;
+}
+
+  .watch-hero-no-car {
+  font-size: 58px;
+}
+
+  .watch-hero-tall-no-car {
+  font-size: 66px;
+}
+
+  .watch-energy-summary-no-car {
+  margin-top: 12px;
 }
 
   .watch-controls-page-tall {
@@ -1878,6 +1896,58 @@ export default createGaragePage({ lite: false })
   height: 129px;
 }
 
+  .square-shell-no-car {
+  padding-bottom: 12px;
+  justify-content: space-between;
+}
+
+  .square-summary-no-car {
+  width: 306px;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+  .square-total-no-car {
+  height: 58px;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+  .square-range-no-car {
+  font-size: 52px;
+}
+
+  .square-range-no-car-compact {
+  max-width: 156px;
+  font-size: 44px;
+}
+
+  .square-energy-no-car {
+  width: 248px;
+  height: 32px;
+  margin-top: 4px;
+  align-items: center;
+  justify-content: center;
+}
+
+  .square-tile-no-car {
+  height: 55px;
+}
+
+  .flat-tile-tall-no-car {
+  height: 70px;
+}
+
+  .square-tile-trio-no-car {
+  height: 117px;
+}
+
+  .flat-trio-tall-no-car {
+  height: 147px;
+}
+
   .theme-ink-day {
   color: #152c3c;
 }
@@ -2121,5 +2191,46 @@ export default createGaragePage({ lite: false })
 
   .round-surface-day {
   background-color: rgba(243, 248, 252, 0.84);
+}
+
+  .round-dial-no-car {
+  padding-top: 36px;
+}
+
+  .round-name-no-car {
+  height: 24px;
+  font-size: 17px;
+}
+
+  .round-summary-no-car {
+  height: 44px;
+  margin-top: 6px;
+}
+
+  .round-total-no-car {
+  font-size: 28px;
+}
+
+  .round-energy-no-car {
+  height: 28px;
+  margin-top: 4px;
+}
+
+  .round-meta-no-car {
+  height: 30px;
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+
+  .round-grid-no-car {
+  height: 100px;
+}
+
+  .round-row-no-car {
+  height: 48px;
+}
+
+  .round-tile-no-car {
+  height: 48px;
 }
 </style>

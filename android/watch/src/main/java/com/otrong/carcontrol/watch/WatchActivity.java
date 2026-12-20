@@ -224,9 +224,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 now -> themeController.renderTheme(this, now, views, WatchDashboardViews.BG, this::renderGrid));
         loadSnapshot();
         assetCache.loadCachedControlIcons(brand);
-        Bitmap cachedCar = assetCache.loadCachedCarImage(brand);
-        if (cachedCar != null) views.showCarBitmap(cachedCar);
-        else views.showCarBitmap(assetCache.defaultCarBitmap(brand));
+        views.showCarBitmap(assetCache.loadCachedCarImage(brand));
         renderAll();
     }
 
@@ -1176,7 +1174,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         lynkControlLabels = null;
         controlStates = null;
         assetCache.resetForBrandSwitch();
-        views.showCarBitmap(assetCache.defaultCarBitmap(brand));
+        views.showCarBitmap(assetCache.loadCachedCarImage(brand));
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
         vehicleName = DEFAULT_VEHICLE_NAME;

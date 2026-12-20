@@ -75,6 +75,11 @@
   justify-content: space-between;
 }
 
+.range-no-car {
+  height: 116px;
+  padding: 11px 12px 9px;
+}
+
 .range-header {
   width: 276px;
   height: 36px;
@@ -402,6 +407,11 @@
   height: 312px;
   padding: 16px 16px 12px;
   border-radius: 30px;
+}
+
+.range-capsule-no-car {
+  height: 218px;
+  padding: 16px 16px 14px;
 }
 
 .range-header-capsule {
