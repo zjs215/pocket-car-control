@@ -26,6 +26,41 @@ final class WatchProtocol {
     static final int PROTOCOL = 1;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
+    static final String TRIGGER_DIALOG = "dialog";
+    static final String TRIGGER_LONG_PRESS = "long_press";
+    static final long HOLD_DURATION_MS = 700L;
+    static final long HOLD_TICK_MS = 35L;
+    static final String LONG_PRESS_HINT_MESSAGE = "请长按按钮执行车控";
+
+    static String normalizeTriggerMode(String mode) {
+        return TRIGGER_LONG_PRESS.equals(mode) ? TRIGGER_LONG_PRESS : TRIGGER_DIALOG;
+    }
+
+    static boolean isLongPressTrigger(String mode) {
+        return TRIGGER_LONG_PRESS.equals(mode);
+    }
+
+    static boolean exceedsHoldSlop(float dx, float dy, int touchSlop) {
+        int safeSlop = Math.max(1, touchSlop);
+        return Math.abs(dx) > safeSlop || Math.abs(dy) > safeSlop
+                || (dx * dx + dy * dy) > (float) safeSlop * safeSlop;
+    }
+
+    static int holdProgressLevel(long elapsedMs) {
+        if (elapsedMs <= 0L) return 1500;
+        if (elapsedMs >= HOLD_DURATION_MS) return 10_000;
+        return Math.min(10_000, 1500 + Math.round(8500f * elapsedMs / HOLD_DURATION_MS));
+    }
+
+    static boolean shouldAutoExecutePrepare(Object confirmationRequired, boolean fromLongPress,
+                                            boolean phoneConfirmation) {
+        return Boolean.FALSE.equals(confirmationRequired) || (fromLongPress && !phoneConfirmation);
+    }
+
+    static boolean isConfigPush(JSONObject message) {
+        return message != null && message.optInt("v") == PROTOCOL
+                && "config".equals(message.optString("type"));
+    }
     static int homeActions(String brand) {
         return "JIYUE".equals(brand) ? 5 : 4;
     }

@@ -238,6 +238,27 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
         }
     }
 
+
+    @Test public void normalizesTriggerModeAndBuildsCompactConfigPush() throws Exception {
+        assertEquals(BandMessage.TRIGGER_DIALOG, BandMessage.normalizeTrigger(null));
+        assertEquals(BandMessage.TRIGGER_DIALOG, BandMessage.normalizeTrigger(""));
+        assertEquals(BandMessage.TRIGGER_DIALOG, BandMessage.normalizeTrigger("tap"));
+        assertEquals(BandMessage.TRIGGER_DIALOG, BandMessage.normalizeTrigger("dialog"));
+        assertEquals(BandMessage.TRIGGER_LONG_PRESS, BandMessage.normalizeTrigger("long_press"));
+
+        JSONObject push = new JSONObject(BandMessage.configPush("long_press", true));
+        assertEquals(1, push.getInt("v"));
+        assertEquals("config", push.getString("type"));
+        assertEquals("long_press", push.getString("trigger"));
+        assertTrue(push.getBoolean("haptics"));
+        assertTrue(push.toString().getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
+
+        JSONObject state = BandMessage.reply("trg_001", "ready", "车况").put("trigger", "long_press");
+        JSONObject encoded = new JSONObject(BandMessage.encodeReply("trg_001",
+                () -> state, invalid -> fail(invalid.toString())));
+        assertEquals("long_press", encoded.getString("trigger"));
+    }
+
     private static void assertError(String id, String code, String payload) throws JSONException {
         JSONObject error = new JSONObject(payload);
         assertEquals(4, error.length());

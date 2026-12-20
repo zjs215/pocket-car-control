@@ -48,7 +48,10 @@ public final class GarageApp extends Application {
     private static final String BAND_DISPLAY_REV = "bandDisplayRevision";
     private static final String BAND_DISPLAY_TWO_PAGE = "bandDisplayTwoPage";
     private static final String HAPTICS_ENABLED_KEY = "wearableHapticsEnabled";
+    private static final String TRIGGER_MODE_KEY = "wearableTriggerMode";
     private static final String AUTO_EXIT_SECONDS_KEY = "wearableAutoExitSeconds";
+    static final String TRIGGER_DIALOG = BandMessage.TRIGGER_DIALOG;
+    static final String TRIGGER_LONG_PRESS = BandMessage.TRIGGER_LONG_PRESS;
     static final int DEFAULT_AUTO_EXIT_SECONDS = 10;
     static final int MIN_AUTO_EXIT_SECONDS = 10;
     static final int MAX_AUTO_EXIT_SECONDS = 60;
@@ -91,6 +94,7 @@ public final class GarageApp extends Application {
     private final Runnable expireThemeSync = this::expireThemeSyncDevices;
     private BandDisplay bandDisplay = BandDisplay.INITIAL;
     private boolean wearableHaptics = true;
+    private String wearableTriggerMode = TRIGGER_DIALOG;
     private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
     record UiEvent(long time, String title, String detail, boolean warning) {}
@@ -136,6 +140,7 @@ public final class GarageApp extends Application {
         if (savedPhoneTheme != null) phoneTheme = savedPhoneTheme;
         bandDisplay = new BandDisplay(prefs.getBoolean(BAND_DISPLAY_TWO_PAGE, false), prefs.getLong(BAND_DISPLAY_REV, 0));
         wearableHaptics = prefs.getBoolean(HAPTICS_ENABLED_KEY, true);
+        wearableTriggerMode = BandMessage.normalizeTrigger(prefs.getString(TRIGGER_MODE_KEY, TRIGGER_DIALOG));
         wearableAutoExitSeconds = normalizeAutoExitSeconds(prefs.getInt(AUTO_EXIT_SECONDS_KEY, DEFAULT_AUTO_EXIT_SECONDS));
         List<UiEvent> savedEvents = new ArrayList<>();
         try {
@@ -609,7 +614,30 @@ public final class GarageApp extends Application {
         if (wearableHaptics == enabled) return;
         wearableHaptics = enabled;
         prefs.edit().putBoolean(HAPTICS_ENABLED_KEY, enabled).apply();
+        pushWearableConfig();
         changed();
+    }
+
+    String wearableTriggerMode() { return wearableTriggerMode; }
+
+    boolean wearableLongPress() { return TRIGGER_LONG_PRESS.equals(wearableTriggerMode); }
+
+    void setWearableTriggerMode(String mode) {
+        String next = BandMessage.normalizeTrigger(mode);
+        if (wearableTriggerMode.equals(next)) return;
+        wearableTriggerMode = next;
+        prefs.edit().putString(TRIGGER_MODE_KEY, next).apply();
+        appendEvent("穿戴触发方式已切换", TRIGGER_LONG_PRESS.equals(next) ? "长按触发" : "弹框确认", false);
+        pushWearableConfig();
+        changed();
+    }
+
+    private void pushWearableConfig() {
+        if (!serviceRunning || link == null) return;
+        try {
+            link.broadcastConfig(BandMessage.configPush(wearableTriggerMode, wearableHaptics));
+        } catch (JSONException ignored) {
+        }
     }
 
     static int normalizeAutoExitSeconds(int seconds) {
@@ -1073,6 +1101,7 @@ public final class GarageApp extends Application {
                     JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.id).put("brandName", brand.name)
                             .put("haptics", wearableHaptics)
+                            .put("trigger", wearableTriggerMode)
                             .put("theme", wearableThemeReply());
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
@@ -1203,6 +1232,7 @@ public final class GarageApp extends Application {
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
                 .put("haptics", wearableHaptics)
+                .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
                 .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", widgets.read().json());
 

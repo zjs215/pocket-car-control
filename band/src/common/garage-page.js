@@ -52,6 +52,12 @@ const MAX_REPLY_BYTES = 2048
 const EVENT_LOG_KEY = 'connection-events'
 const EVENT_LOG_LIMIT = 20
 const HAPTICS_KEY = 'control-haptics'
+const TRIGGER_MODE_KEY = 'control-trigger'
+const TRIGGER_DIALOG = 'dialog'
+const TRIGGER_LONG_PRESS = 'long_press'
+const HOLD_STEP_MS = 140
+const HOLD_STEPS = 5
+const HOLD_SLOP_PX = 12
 const AUTO_EXIT_KEY = 'auto-exit'
 const AUTO_EXIT_MIN_SECONDS = 10
 const AUTO_EXIT_MAX_SECONDS = 60
@@ -250,6 +256,7 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
     : ids.length <= 1 ? 'hero' : ids.length === 2 ? 'pair' : rowSize === 3 ? 'trio' : 'grid'
   const watchTileClass = base => base + ' ' + base + '-' + watchSize
   const rect = profile === 'rect'
+  const capsule = profile === 'capsule'
   const dedicatedUnlock = ids.indexOf('unlock') >= 0
   function tile(id, solo) {
     const unverified = id.indexOf('lynk_') === 0 && !labels[id]
@@ -289,19 +296,21 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
       watchOrbStyle: isAvailable
         ? (isActive ? 'watch-orb watch-orb-ready watch-orb-active' : 'watch-orb watch-orb-ready')
         : linked ? 'watch-orb watch-orb-paused' : 'watch-orb',
-      watchOrbSizeStyle: 'watch-orb-' + watchSize,
+      watchOrbSizeStyle: 'watch-orb-' + watchSize + (capsule ? ' watch-orb-capsule' : ''),
       watchOrbDayStyle: day
         ? (isAvailable ? (isActive ? ' watch-orb-active-day' : ' watch-orb-ready-day') : ' watch-orb-paused-day')
         : '',
       watchOrbIconStyle: watchTileClass('watch-orb-icon') + (isAvailable ? '' : ' muted-icon'),
       watchCellStyle: watchTileClass('watch-cell') + (rect ? ' watch-cell-rect' : '')
+        + (capsule ? ' watch-cell-capsule' : '')
         + (shortRect ? ' watch-cell-rect-short' : '')
-        + (rect && ids.length === 5 ? ' watch-cell-five' : ''),
+        + (rect && ids.length === 5 ? ' watch-cell-five' : '')
+        + (capsule && ids.length === 5 ? ' watch-cell-capsule-five' : ''),
       watchCellStateStyle: day
         ? (isAvailable ? (isActive ? ' watch-cell-active-day' : ' watch-cell-ready-day') : ' watch-cell-paused-day')
         : (isAvailable ? (isActive ? ' watch-cell-active' : ' watch-cell-ready') : ' watch-cell-paused'),
-      watchCellLabelStyle: watchTileClass('watch-cell-label'),
-      watchCellCopyStyle: watchTileClass('watch-control-copy')
+      watchCellLabelStyle: watchTileClass('watch-cell-label') + (capsule ? ' watch-cell-label-capsule' : ''),
+      watchCellCopyStyle: watchTileClass('watch-control-copy') + (capsule ? ' watch-control-copy-capsule' : '')
     }
   }
 
@@ -384,6 +393,9 @@ export function createGaragePage(options = {}) {
     themePhoneSummary: '经典',
     diagnosticLines: [],
     hapticsEnabled: true,
+    triggerMode: TRIGGER_DIALOG,
+    holdingAction: '',
+    holdProgress: 0,
     autoExitEnabled: true,
     autoExitSeconds: DEFAULT_AUTO_EXIT_SECONDS,
     rectTwoPage: false,
@@ -556,6 +568,11 @@ export function createGaragePage(options = {}) {
     this.features = null
     this.pending = null
     this.pendingCommand = ''
+    this.pendingLongPress = false
+    this.triggerLoaded = false
+    this.holdTimer = null
+    this.holdSession = null
+    this.suppressTileClickUntil = 0
     this.startTimer = null
     this.openTimer = null
     this.requestTimer = null
@@ -649,6 +666,7 @@ export function createGaragePage(options = {}) {
     this.downloadedThemes = []
     this.phoneThemeReceived = false
     this.detectLayout()
+    this.loadTriggerModeSetting()
     this.updateRangeBreakdown()
     this.loadThemes()
     this.loadSnapshot()
@@ -808,7 +826,7 @@ export function createGaragePage(options = {}) {
   },
 
   canSyncBandDisplay() {
-    return this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
+    return this.layoutProfile === 'rect' || (!LITE && this.layoutProfile === 'capsule')
   },
 
   updateHomeLayoutReady() {
@@ -821,7 +839,7 @@ export function createGaragePage(options = {}) {
   },
 
   isTwoPageShell() {
-    if (this.liteRound) return false
+    if (this.liteRound || (LITE && this.layoutProfile === 'capsule')) return false
     if (this.isCircularProfile()) return this.circleTwoPage
     return (LITE || this.canSyncBandDisplay()) && this.rectTwoPage
   },
@@ -914,6 +932,7 @@ export function createGaragePage(options = {}) {
       if (!Object.keys(this.controlIconUris).length) this.loadControlIconCache()
       if (!LITE) this.loadEventLog()
       this.loadHapticsSetting()
+      this.loadTriggerModeSetting()
       this.loadAutoExitSetting()
       this.syncStatus()
     }, 100)
@@ -1051,6 +1070,7 @@ export function createGaragePage(options = {}) {
 
   openSettings() {
     if (LITE || this.confirmTitle || (this.busy && !this.refreshing && (!this.pending || this.pending.type !== 'hello'))) return
+    this.cancelHold()
     this.clearControlsPull()
     this.settingsOpen = true
     this.updateDiagnosticLines()
@@ -1351,6 +1371,40 @@ export function createGaragePage(options = {}) {
       storage.set({ key: HAPTICS_KEY, value: enabled ? 'on' : 'off' })
     } catch (_) {
       // Keep the synced haptics setting active for this session.
+    }
+  },
+
+  loadTriggerModeSetting() {
+    if (this.triggerLoaded) return
+    const loaded = value => {
+      if (this.triggerLoaded) return
+      if (value === TRIGGER_LONG_PRESS || value === TRIGGER_DIALOG) {
+        this.triggerMode = value
+      }
+      this.triggerLoaded = true
+    }
+    try {
+      const storage = this.eventStorage || this.themeStorage || require('@system.storage')
+      storage.get({ key: TRIGGER_MODE_KEY, success: loaded, fail: () => loaded('') })
+    } catch (_) {
+      loaded('')
+    }
+  },
+
+  receiveTriggerMode(mode) {
+    if (mode !== TRIGGER_DIALOG && mode !== TRIGGER_LONG_PRESS) return
+    const changed = !this.triggerLoaded || this.triggerMode !== mode
+    this.triggerLoaded = true
+    if (this.triggerMode !== mode) {
+      this.cancelHold()
+      this.triggerMode = mode
+    }
+    if (!changed) return
+    try {
+      const storage = this.eventStorage || this.themeStorage || require('@system.storage')
+      storage.set({ key: TRIGGER_MODE_KEY, value: mode })
+    } catch (_) {
+      // Keep the synced trigger mode active for this session.
     }
   },
 
@@ -1670,6 +1724,7 @@ export function createGaragePage(options = {}) {
   },
 
   stopSession() {
+    this.cancelHold()
     this.clearControlsPull()
     this.clearVehicleWait()
     clearTimeout(this.startupDisplayTimer)
@@ -1858,6 +1913,7 @@ export function createGaragePage(options = {}) {
       if (validBandDisplay(reply.bandDisplay) || !this.features.includes(BAND_DISPLAY_FEATURE)) this.finishStartupDisplay()
       this.receiveTheme(reply.theme)
       this.receiveHaptics(reply.haptics)
+      this.receiveTriggerMode(reply.trigger)
       this.receiveAutoExit(reply.autoExitSeconds)
     }
     this.handshakeComplete = true
@@ -1907,6 +1963,10 @@ export function createGaragePage(options = {}) {
       const changed = this.watchPage !== event.index
       this.watchPage = event.index
       if (changed) {
+        if (this.holdSession) {
+          this.holdSession.moved = true
+          this.clearHoldVisual()
+        }
         this.clearControlsPull()
         this.vibrateShort()
       }
@@ -1950,6 +2010,10 @@ export function createGaragePage(options = {}) {
       return
     }
     const distance = this.controlsPullDistance(event.touches[0])
+    if (distance >= HOLD_SLOP_PX && this.holdSession) {
+      this.holdSession.moved = true
+      this.clearHoldVisual()
+    }
     this.controlsPullOffset = -Math.min(20, Math.round(distance * 0.25))
     this.controlsPullProgress = Math.min(100, Math.round(distance * 100 / CONTROLS_PULL_THRESHOLD))
     if (distance >= CONTROLS_PULL_THRESHOLD && !this.controlsPullPulsed) {
@@ -1988,7 +2052,143 @@ export function createGaragePage(options = {}) {
     this.request('refresh')
   },
 
-  select(action) {
+  canChargeAction(action) {
+    if (!action || this.busy || this.confirmTitle) return false
+    if (!this.linked || this.controlPending || this.mapped.indexOf(action) < 0) return false
+    if (blocksControl(action, this.lynkControlLabels, this.controlStates)) return false
+    if (this.mode === 'live' && !this.available.includes(action)
+        && (action.indexOf('lynk_') === 0
+          || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported) || action === 'lock' && this.cachedVehicle)))) {
+      return false
+    }
+    return true
+  },
+
+  extractTouchPoint(event, preferredId = null) {
+    const list = (event && event.touches && event.touches.length ? event.touches : null)
+      || (event && event.changedTouches && event.changedTouches.length ? event.changedTouches : null)
+    if (!list) return null
+    if (preferredId !== null && preferredId !== undefined) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].identifier === preferredId) return list[i]
+      }
+    }
+    return list[0] || null
+  },
+
+  onTileTouchStart(action, event) {
+    if (this.triggerMode !== TRIGGER_LONG_PRESS || !action) return
+    this.cancelHold()
+    if (this.busy || this.confirmTitle) return
+    if (event && event.touches && event.touches.length > 1) return
+    const touch = this.extractTouchPoint(event)
+    const x = touch ? Number(touch.clientX !== undefined ? touch.clientX : touch.pageX || 0) : 0
+    const y = touch ? Number(touch.clientY !== undefined ? touch.clientY : touch.pageY || 0) : 0
+    const id = touch && touch.identifier !== undefined ? touch.identifier : 0
+    if (!this.canChargeAction(action)) {
+      this.holdSession = { action, id, startX: x, startY: y, moved: false, completed: false, passthrough: true, step: 0 }
+      return
+    }
+    this.clearToast()
+    const session = { action, id, startX: x, startY: y, moved: false, completed: false, passthrough: false, step: 0 }
+    this.holdSession = session
+    this.holdingAction = action
+    this.holdProgress = 16
+    this.scheduleHoldStep(session)
+  },
+
+  scheduleHoldStep(session) {
+    clearTimeout(this.holdTimer)
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null
+      if (this.holdSession !== session || session.moved || session.completed || !this.visible || this.destroyed) return
+      session.step += 1
+      if (session.step < HOLD_STEPS) {
+        this.holdProgress = Math.min(96, Math.round(16 + (84 * session.step) / HOLD_STEPS))
+        this.scheduleHoldStep(session)
+        return
+      }
+      session.completed = true
+      this.holdingAction = ''
+      this.holdProgress = 0
+      this.suppressTileClickUntil = Date.now() + 800
+      this.select(session.action, true)
+    }, HOLD_STEP_MS)
+  },
+
+  onTileTouchMove(event) {
+    const session = this.holdSession
+    if (!session || session.completed || session.moved) return
+    if (event && event.touches && event.touches.length > 1) {
+      session.moved = true
+      this.clearHoldVisual()
+      return
+    }
+    const touch = this.extractTouchPoint(event, session.id)
+    if (!touch) return
+    const x = Number(touch.clientX !== undefined ? touch.clientX : touch.pageX || 0)
+    const y = Number(touch.clientY !== undefined ? touch.clientY : touch.pageY || 0)
+    const dx = x - session.startX
+    const dy = y - session.startY
+    if (Math.abs(dx) > HOLD_SLOP_PX || Math.abs(dy) > HOLD_SLOP_PX || (dx * dx + dy * dy) > HOLD_SLOP_PX * HOLD_SLOP_PX) {
+      session.moved = true
+      this.clearHoldVisual()
+    }
+  },
+
+  onTileTouchEnd(event) {
+    const session = this.holdSession
+    if (!session) return
+    this.onTileTouchMove(event)
+    const wasMoved = session.moved
+    const wasCompleted = session.completed
+    const wasPassthrough = session.passthrough
+    const action = session.action
+    this.cancelHold()
+    this.suppressTileClickUntil = Date.now() + 800
+    if (wasCompleted || wasMoved) return
+    if (wasPassthrough) {
+      this.select(action, false)
+      return
+    }
+    this.showToast('请长按按钮执行车控')
+  },
+
+  onTileTouchCancel() {
+    if (!this.holdSession) return
+    this.cancelHold()
+    this.suppressTileClickUntil = Date.now() + 400
+  },
+
+  onTileClick(action) {
+    if (this.triggerMode !== TRIGGER_LONG_PRESS) {
+      this.select(action, false)
+      return
+    }
+    if (Date.now() <= this.suppressTileClickUntil) {
+      this.suppressTileClickUntil = 0
+      return
+    }
+    if (!this.canChargeAction(action)) {
+      this.select(action, false)
+      return
+    }
+    this.showToast('请长按按钮执行车控')
+  },
+
+  clearHoldVisual() {
+    clearTimeout(this.holdTimer)
+    this.holdTimer = null
+    if (this.holdingAction) this.holdingAction = ''
+    if (this.holdProgress) this.holdProgress = 0
+  },
+
+  cancelHold() {
+    this.clearHoldVisual()
+    this.holdSession = null
+  },
+
+  select(action, fromLongPress = false) {
     if (this.busy || this.confirmTitle) return
     if (!this.linked) {
       this.showToast('请先连接手机')
@@ -2023,19 +2223,19 @@ export function createGaragePage(options = {}) {
     }
     this.clearToast()
     if (this.supportsRequest('prepare')) this.vibrateShort()
-    this.request('prepare', action)
+    this.request('prepare', action, undefined, '', fromLongPress)
   },
 
   execute() {
-    this.executeConfirmed(this.confirmTitle)
+    this.executeConfirmed(this.confirmTitle, false)
   },
 
-  executeConfirmed(command) {
+  executeConfirmed(command, skipPulse = false) {
     if (!this.confirmToken) return
     const action = this.confirmAction
     const token = this.confirmToken
     this.clearConfirmation()
-    this.vibrateShort()
+    if (!skipPulse) this.vibrateShort()
     this.showToast(this.mode === 'demo' ? '正在执行演示…' : '正在发送「' + command + '」…')
     this.request('execute', action, token, command)
   },
@@ -2060,7 +2260,7 @@ export function createGaragePage(options = {}) {
     this.scheduleFocusActive()
   },
 
-  request(type, action, token, command = '') {
+  request(type, action, token, command = '', fromLongPress = false) {
     if (!this.connection || !this.visible || this.confirmTitle) return
     if (type !== 'hello' && !this.handshakeComplete) return
     if (!this.supportsRequest(type)) {
@@ -2111,6 +2311,7 @@ export function createGaragePage(options = {}) {
     }
     this.pending = request
     this.pendingCommand = command
+    this.pendingLongPress = type === 'prepare' && fromLongPress === true
     this.busy = type !== 'status' && !assetRequest(type)
     this.refreshing = type === 'refresh'
     const waitsForRefresh = type === 'refresh' || (type === 'prepare' && this.refreshBeforePrepare)
@@ -2219,6 +2420,7 @@ export function createGaragePage(options = {}) {
     if (!this.visible) return
     const request = this.pending
     const command = this.pendingCommand
+    const wasLongPress = this.pendingLongPress
     let reply
     try {
       const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
@@ -2227,12 +2429,16 @@ export function createGaragePage(options = {}) {
         this.recordEvent('drop', request, 'too_large')
         return
       }
-      if (!request) return
       reply = typeof raw === 'string' ? JSON.parse(text) : raw
     } catch (_) {
       return
     }
-    if (!reply || reply.id !== request.id) return
+    if (reply && reply.v === PROTOCOL && reply.type === 'config') {
+      this.receiveTriggerMode(reply.trigger)
+      this.receiveHaptics(reply.haptics)
+      return
+    }
+    if (!request || !reply || reply.id !== request.id) return
     if (request.type === THEME_ASSET) {
       this.receiveThemeAsset(reply)
       return
@@ -2347,6 +2553,7 @@ export function createGaragePage(options = {}) {
       ? reply.refreshBeforePrepare : ['LIXIANG', 'CHANGAN'].includes(this.brand)
     this.receiveTheme(reply.theme)
     this.receiveHaptics(reply.haptics)
+    this.receiveTriggerMode(reply.trigger)
     this.receiveAutoExit(reply.autoExitSeconds)
     this.receiveBandDisplay(reply.bandDisplay, request.bandDisplay)
     const firstReply = !this.linked || this.mode !== reply.mode
@@ -2434,8 +2641,8 @@ export function createGaragePage(options = {}) {
       this.clearToast()
       this.confirmAction = request.action
       this.confirmToken = reply.token
-      if (reply.confirmationRequired === false) {
-        this.executeConfirmed(reply.message)
+      if (reply.confirmationRequired === false || (wasLongPress && !this.phoneConfirmation)) {
+        this.executeConfirmed(reply.message, wasLongPress)
         return
       }
       const syncedIcon = this.controlIconThemeDay === this.themeDay && this.controlIconUris[request.action]
@@ -2707,6 +2914,7 @@ export function createGaragePage(options = {}) {
   },
 
   disconnect(message, reason, request = this.pending) {
+    this.cancelHold()
     const waitingForControl = this.pending && this.pending.type === 'execute'
     const controlInterrupted = this.confirmTitle || (request
       && (request.type === 'prepare' || request.type === 'execute' || request.type === 'cancel'))

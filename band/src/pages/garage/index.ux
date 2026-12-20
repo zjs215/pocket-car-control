@@ -72,22 +72,28 @@
         <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
         <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
           <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
-            <div class="{{ $item.first.style + themeTileClass + $item.first.tileStateStyle }}" @click="select($item.first.id)">
+            <div class="{{ $item.first.style + themeTileClass + $item.first.tileStateStyle + (holdingAction === $item.first.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <div class="{{ $item.first.symbolStyle + themeTileIconClass }}">
                 <image class="{{ $item.first.iconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
               </div>
               <div class="{{ $item.first.copyStyle }}">
                 <text class="{{ $item.first.labelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                <text if="{{ $item.first.displayHint }}" class="{{ $item.first.hintStyle + themeMuted }}">{{ $item.first.displayHint }}</text>
+                <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ $item.first.hintStyle + themeMuted }}">{{ $item.first.displayHint }}</text>
+                <div class="tile-hold-track" if="{{ holdingAction === $item.first.id }}">
+                  <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                </div>
               </div>
             </div>
-            <div if="{{ $item.second.id }}" class="{{ $item.second.style + themeTileClass + $item.second.tileStateStyle }}" @click="select($item.second.id)">
+            <div if="{{ $item.second.id }}" class="{{ $item.second.style + themeTileClass + $item.second.tileStateStyle + (holdingAction === $item.second.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.second.id)" @touchstart="onTileTouchStart($item.second.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <div class="{{ $item.second.symbolStyle + themeTileIconClass }}">
                 <image class="{{ $item.second.iconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
               </div>
               <div class="{{ $item.second.copyStyle }}">
                 <text class="{{ $item.second.labelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-                <text if="{{ $item.second.displayHint }}" class="{{ $item.second.hintStyle + themeMuted }}">{{ $item.second.displayHint }}</text>
+                <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ $item.second.hintStyle + themeMuted }}">{{ $item.second.displayHint }}</text>
+                <div class="tile-hold-track" if="{{ holdingAction === $item.second.id }}">
+                  <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -127,10 +133,13 @@
         </div>
         <div class="round-grid">
           <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-            <div class="{{ 'round-tile' + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+            <div class="{{ 'round-tile' + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
               <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
-              <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+              <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
+              <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
+                <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+              </div>
             </div>
           </div>
           <text class="{{ 'round-empty' + (themeDay ? ' round-ink-day' : '') }}" if="{{ !compatibilityNotice && singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
@@ -194,11 +203,14 @@
       <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}"></div>
       <div class="{{ 'square-grid' + (layoutProfile === 'rect' ? ' flat-grid-rect' : '') + (flatSingleTall ? ' flat-grid-tall' : '') }}">
         <div class="{{ 'square-row' + (rowIndex > 0 ? ' square-row-lower' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') }}" for="{{ row.tiles }}" tid="id" @click="select($item.id)">
+          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 && singleControlRows.length === 1 ? ' square-tile-copy-trio' : '') }}">
               <text class="square-tile-label" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
-              <text class="square-tile-hint" style="color: {{ themeDay ? '#415b6c' : '#a9bac8' }}" if="{{ $item.displayHint }}">{{ $item.displayHint }}</text>
+              <text class="square-tile-hint" style="color: {{ themeDay ? '#415b6c' : '#a9bac8' }}" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
+              <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
+                <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -258,31 +270,40 @@
           <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}" style="transform: {{ controlsPullTransform }}">
             <div class="{{ watchControlsUi.controlRow }}" for="{{ displayRows }}" tid="id">
-              <div class="{{ $item.first.watchCellStyle + themeTileClass + $item.first.watchCellStateStyle }}" @click="select($item.first.id)">
+              <div class="{{ $item.first.watchCellStyle + themeTileClass + $item.first.watchCellStateStyle + (holdingAction === $item.first.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
                 <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle + $item.first.watchOrbDayStyle }}">
                   <image class="{{ $item.first.watchOrbIconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
                 </div>
                 <div class="{{ $item.first.watchCellCopyStyle }}">
                   <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                  <text if="{{ $item.first.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.first.displayHint }}</text>
+                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.first.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.first.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
                 </div>
               </div>
-              <div if="{{ $item.second.id }}" class="{{ $item.second.watchCellStyle + themeTileClass + $item.second.watchCellStateStyle }}" @click="select($item.second.id)">
+              <div if="{{ $item.second.id }}" class="{{ $item.second.watchCellStyle + themeTileClass + $item.second.watchCellStateStyle + (holdingAction === $item.second.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.second.id)" @touchstart="onTileTouchStart($item.second.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
                 <div class="{{ $item.second.watchOrbStyle + ' ' + $item.second.watchOrbSizeStyle + $item.second.watchOrbDayStyle }}">
                   <image class="{{ $item.second.watchOrbIconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
                 </div>
                 <div class="{{ $item.second.watchCellCopyStyle }}">
                   <text class="{{ $item.second.watchCellLabelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-                  <text if="{{ $item.second.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.second.displayHint }}</text>
+                  <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.second.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.second.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
                 </div>
               </div>
-              <div if="{{ $item.third && $item.third.id }}" class="{{ $item.third.watchCellStyle + themeTileClass + $item.third.watchCellStateStyle }}" @click="select($item.third.id)">
+              <div if="{{ $item.third && $item.third.id }}" class="{{ $item.third.watchCellStyle + themeTileClass + $item.third.watchCellStateStyle + (holdingAction === $item.third.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" @click="onTileClick($item.third.id)" @touchstart="onTileTouchStart($item.third.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
                 <div class="{{ $item.third.watchOrbStyle + ' ' + $item.third.watchOrbSizeStyle + $item.third.watchOrbDayStyle }}">
                   <image class="{{ $item.third.watchOrbIconStyle }}" src="{{ $item.third.icon }}" @error="onControlIconError($item.third.id)"></image>
                 </div>
                 <div class="{{ $item.third.watchCellCopyStyle }}">
                   <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
-                  <text if="{{ $item.third.displayHint }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.third.displayHint }}</text>
+                  <text if="{{ $item.third.displayHint && holdingAction !== $item.third.id }}" class="{{ 'watch-cell-hint' + themeMuted }}">{{ $item.third.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.third.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -592,10 +613,10 @@ export default createGaragePage({ lite: false })
 }
 
   .confirm-button-capsule, .cancel-button-capsule {
-  width: 48%;
-  height: 76px;
-  border-radius: 20px;
-  font-size: 25px;
+  width: 100%;
+  height: 80px;
+  border-radius: 22px;
+  font-size: 28px;
 }
 
   .settings-screen-capsule {

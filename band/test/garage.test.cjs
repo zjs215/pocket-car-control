@@ -2790,3 +2790,131 @@ test('Jiyue five controls fit the short rectangular two-page screen with setting
   const height = Number(ux.match(/[.]watch-cell-five\s*\{\s*height:\s*(\d+)px/)[1])
   assert.ok(28 + 32 + cells.length * (8 + height) + 44 <= 396)
 })
+
+test('Full RPK capsule layout recognizes narrow strip screens and stacks vertical cards and confirmation buttons', () => {
+  for (const info of [
+    { screenWidth: 192, screenHeight: 490, screenShape: 'rect' },
+    { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' },
+    { screenWidth: 172, screenHeight: 320, screenShape: 'rect' }
+  ]) {
+    const fixture = hapticsFixture(new Map([['rect-two-page', 'off']]))
+    fixture.native['@app-module/system.device'] = { getInfo: ({ success }) => success(info) }
+    const link = start(fixture)
+    assert.equal(link.page.layoutProfile, 'capsule')
+    link.hello()
+    link.reply({
+      mapped: ['lock', 'climate', 'window_vent', 'trunk'],
+      available: ['lock', 'climate', 'window_vent', 'trunk'],
+      controlDirections: { lock: 'unlock', climate: 'open', window_vent: 'open' },
+      vehicle: { totalKm: 520 }
+    })
+    const home = shellElements(link, 'homeScroll')
+    assert.equal(home.filter(node => node.classes.includes('tile-capsule')).length, 4)
+  }
+  const ux = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
+  const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
+  assert.match(baseCss, /\.watch-cell-capsule\s*\{[^}]*height:\s*118px;[^}]*flex-direction:\s*column;/)
+  assert.match(ux, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+})
+
+test('Full RPK long_press charges across round, square, two-page, and capsule shells and never bypasses phoneConfirmation', () => {
+  for (const [info, twoPageKey, twoPageVal, shellId, tileClass] of [
+    [{ screenWidth: 400, screenHeight: 400, screenShape: 'rect' }, 'circle-two-page', 'off', 'flatSingleShell', 'square-tile'],
+    [{ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }, 'circle-two-page', 'off', 'circleSingleShell', 'round-tile'],
+    [{ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }, 'rect-two-page', 'on', 'watchSwiper', 'watch-cell'],
+    [{ screenWidth: 192, screenHeight: 490, screenShape: 'rect' }, 'rect-two-page', 'off', 'homeScroll', 'tile-capsule']
+  ]) {
+    const fixture = hapticsFixture(new Map([[twoPageKey, twoPageVal], ['control-trigger', 'long_press']]))
+    fixture.now = 1700000000000
+    fixture.native['@app-module/system.device'] = { getInfo: ({ success }) => success(info) }
+    const link = start(fixture)
+    assert.equal(link.page.triggerMode, 'long_press')
+    link.hello({ trigger: 'long_press' })
+    link.reply({
+      mapped: ['climate', 'trunk'],
+      available: ['climate', 'trunk'],
+      controlDirections: { climate: 'open' },
+      vehicle: { totalKm: 500 }
+    })
+    const findFirstTile = () => shellElements(link, shellId).find(node => node.classes.includes(tileClass))
+
+    // Short tap shows hint without prepare
+    let tile = findFirstTile()
+    tile.events.touchstart({ touches: [{ identifier: 1, clientX: 100, clientY: 160 }] })
+    link.advance(140)
+    tile.events.touchend({ changedTouches: [{ identifier: 1, clientX: 101, clientY: 161 }] })
+    tile.events.click({})
+    assert.equal(link.page.toastText, '请长按按钮执行车控')
+    assert.equal(link.types().includes('prepare'), false)
+
+    // Scroll move (> 12px) cancels hold immediately without toast or prepare
+    link.advance(900)
+    link.page.clearToast()
+    tile = findFirstTile()
+    tile.events.touchstart({ touches: [{ identifier: 5, clientX: 100, clientY: 160 }] })
+    link.advance(140)
+    assert.equal(link.page.holdingAction, 'climate')
+    tile.events.touchmove({ touches: [{ identifier: 5, clientX: 100, clientY: 180 }] })
+    assert.equal(link.page.holdingAction, '')
+    assert.equal(link.page.holdProgress, 0)
+    link.advance(700)
+    tile.events.touchend({ changedTouches: [{ identifier: 5, clientX: 100, clientY: 180 }] })
+    assert.equal(link.page.toastText, '')
+    assert.equal(link.types().includes('prepare'), false)
+
+    // Full 700ms hold auto-executes wearable confirmation
+    link.advance(900)
+    tile = findFirstTile()
+    tile.events.touchstart({ touches: [{ identifier: 2, clientX: 100, clientY: 160 }] })
+    link.advance(700)
+    tile.events.touchend({ changedTouches: [{ identifier: 2, clientX: 100, clientY: 160 }] })
+    assert.equal(link.types().at(-1), 'prepare')
+    const token = 'f'.repeat(36)
+    link.reply({
+      mapped: ['climate', 'trunk'],
+      available: ['climate', 'trunk'],
+      controlDirections: { climate: 'open' },
+      status: 'confirm',
+      confirmationRequired: true,
+      action: 'climate',
+      token,
+      message: '开启空调'
+    })
+    assert.equal(link.page.confirmTitle, '')
+    assert.equal(link.types().at(-1), 'execute')
+    assert.equal(link.sent.at(-1).data.token, token)
+    link.reply({ status: 'dispatched', message: '已发送命令' })
+  }
+
+  // Guard: phoneConfirmation must never auto-chain execute even on long_press
+  const guardFixture = hapticsFixture(new Map([['control-trigger', 'long_press'], ['circle-two-page', 'off']]))
+  guardFixture.now = 1700000000000
+  guardFixture.native['@app-module/system.device'] = {
+    getInfo: ({ success }) => success({ screenWidth: 400, screenHeight: 400, screenShape: 'rect' })
+  }
+  const guarded = start(guardFixture)
+  guarded.hello({ trigger: 'long_press' })
+  guarded.reply({
+    mapped: ['climate'],
+    available: ['climate'],
+    controlDirections: { climate: 'open' },
+    vehicle: { totalKm: 420 }
+  })
+  const tile = shellElements(guarded, 'flatSingleShell').find(node => node.classes.includes('square-tile'))
+  tile.events.touchstart({ touches: [{ identifier: 9, clientX: 60, clientY: 60 }] })
+  guarded.advance(700)
+  tile.events.touchend({ changedTouches: [{ identifier: 9, clientX: 60, clientY: 60 }] })
+  assert.equal(guarded.types().at(-1), 'prepare')
+  guarded.reply({
+    mapped: ['climate'],
+    available: ['climate'],
+    controlDirections: { climate: 'open' },
+    phoneConfirmation: true,
+    status: 'confirm',
+    confirmationRequired: true,
+    action: 'climate',
+    token: '9'.repeat(36),
+    message: '开启空调'
+  })
+  assert.equal(guarded.types().includes('execute'), false)
+})

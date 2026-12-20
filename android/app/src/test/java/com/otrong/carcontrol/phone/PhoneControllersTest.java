@@ -43,4 +43,9 @@ public final class PhoneControllersTest {
                 MainActivity.KeyStep.MONITORING, true, GalaxyProximity.ScanState.PAUSED,
                 "家庭 Wi-Fi 静默 · 离开后自动恢复\n附加说明"));
     }
+
+    @Test public void wearableTriggerModeButtonLabelReflectsDialogAndLongPressModes() {
+        assertEquals("车控触发方式 · 弹框确认", WearableSectionController.triggerModeButtonLabel(false));
+        assertEquals("车控触发方式 · 长按触发", WearableSectionController.triggerModeButtonLabel(true));
+    }
 }

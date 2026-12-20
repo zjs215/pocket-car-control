@@ -61,6 +61,7 @@ final class WearableSectionController {
     private TextView themeSummary;
     private TextView wearableThemeSyncStatus;
     private Button retryWearableTheme;
+    private Button triggerModeButton;
     private Button bandDisplayButton;
     private Button autoExitButton;
     private Switch hapticsToggle;
@@ -96,6 +97,8 @@ final class WearableSectionController {
         blueOsWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, blueOsWatchStatus, 4);
         ui.add(bandPanel, buildWearableThemePreview(), 8);
+        triggerModeButton = ui.button("车控触发方式", this::chooseTriggerMode);
+        ui.add(bandPanel, triggerModeButton, 8);
         bandDisplayButton = ui.button("手环布局", this::chooseBandDisplay);
         ui.add(bandPanel, bandDisplayButton, 8);
         autoExitButton = ui.button("息屏自动退出", this::chooseAutoExitSeconds);
@@ -160,6 +163,7 @@ final class WearableSectionController {
         }
         wearableThemeSyncStatus.setVisibility(sync.text().isEmpty() ? View.GONE : View.VISIBLE);
         retryWearableTheme.setVisibility(sync.canRetry() ? View.VISIBLE : View.GONE);
+        triggerModeButton.setText(triggerModeButtonLabel(app.wearableLongPress()));
         bandDisplayButton.setText("手环布局 · " + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
         int autoExit = app.wearableAutoExitSeconds();
         autoExitButton.setText("息屏自动退出 · " + (autoExit <= 0 ? "关闭" : autoExit + " 秒"));
@@ -358,6 +362,22 @@ final class WearableSectionController {
             if (syncWearable) app.setWearableTheme(app.wearableTheme().withOnline(selection));
             refreshThemeClock.run();
         });
+    }
+
+    static String triggerModeButtonLabel(boolean longPress) {
+        return "车控触发方式 · " + (longPress ? "长按触发" : "弹框确认");
+    }
+
+    private void chooseTriggerMode() {
+        int selected = app.wearableLongPress() ? 1 : 0;
+        dialogs.builder().setTitle("车控触发方式")
+                .setSingleChoiceItems(new String[]{
+                        "弹框确认 · 点击按钮后按需弹出二次确认框",
+                        "长按触发 · 按住按钮蓄力直接执行，免穿戴确认框"
+                }, selected, (dialog, which) -> {
+                    app.setWearableTriggerMode(which == 1 ? GarageApp.TRIGGER_LONG_PRESS : GarageApp.TRIGGER_DIALOG);
+                    dialog.dismiss();
+                }).setNegativeButton("取消", null).show();
     }
 
     private void chooseBandDisplay() {

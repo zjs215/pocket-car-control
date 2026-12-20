@@ -83,10 +83,10 @@ export function resolveLayoutProfile(info) {
   const width = Number(info.screenWidth || info.windowWidth) || 0
   const height = Number(info.screenHeight || info.windowHeight) || 0
   const shape = typeof info.screenShape === 'string' ? info.screenShape.toLowerCase() : ''
-  if (shape === 'circle') return 'circle'
-  if (shape === 'pill-shaped' || shape === 'capsule') return 'capsule'
+  if (shape === 'circle' || shape === 'round') return 'circle'
+  if (shape === 'pill-shaped' || shape === 'pill' || shape === 'capsule') return 'capsule'
   if (width <= 0 || height <= 0) return DEFAULT_LAYOUT
-  if (width <= 260 && height / width >= 1.65) return 'capsule'
+  if ((width <= 260 && height / width >= 1.6) || height / width >= 1.85) return 'capsule'
   if (Math.abs(width - height) <= Math.max(2, Math.min(width, height) / 50)) {
     return !shape && width >= 200 ? 'circle' : 'square'
   }

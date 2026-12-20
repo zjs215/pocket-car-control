@@ -58,13 +58,16 @@
         <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
         <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
           <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
-            <div class="{{ $item.first.style + $item.first.tileStateStyle }}" @click="select($item.first.id)">
+            <div class="{{ $item.first.style + $item.first.tileStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <div class="{{ $item.first.symbolStyle }}">
                 <image class="{{ $item.first.iconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
               </div>
               <div class="{{ $item.first.copyStyle }}">
                 <text class="{{ $item.first.labelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                <text if="{{ $item.first.displayHint }}" class="{{ $item.first.hintStyle }}">{{ $item.first.displayHint }}</text>
+                <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ $item.first.hintStyle }}">{{ $item.first.displayHint }}</text>
+                <div class="tile-hold-track" if="{{ holdingAction === $item.first.id }}">
+                  <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -128,13 +131,16 @@
           <text class="{{ watchControlsUi.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
           <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}">
             <div class="{{ watchControlsUi.controlRow }}" for="{{ displayRows }}" tid="id">
-              <div class="{{ $item.first.watchCellStyle + $item.first.watchCellStateStyle }}" @click="select($item.first.id)">
+              <div class="{{ $item.first.watchCellStyle + $item.first.watchCellStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
                 <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle }}">
                   <image class="{{ $item.first.watchOrbIconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
                 </div>
                 <div class="{{ $item.first.watchCellCopyStyle }}">
                   <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                  <text if="{{ $item.first.displayHint }}" class="watch-cell-hint">{{ $item.first.displayHint }}</text>
+                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="watch-cell-hint">{{ $item.first.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.first.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -266,10 +272,10 @@ export default createGaragePage({ lite: true })
 }
 
   .confirm-button-capsule, .cancel-button-capsule {
-  width: 48%;
-  height: 76px;
-  border-radius: 20px;
-  font-size: 25px;
+  width: 100%;
+  height: 80px;
+  border-radius: 22px;
+  font-size: 28px;
 }
 
   .watch-mileage-page {

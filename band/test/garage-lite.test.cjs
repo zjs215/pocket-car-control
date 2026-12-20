@@ -47,7 +47,7 @@ function startLite(options = {}) {
   const runtime = {
     aiot: {
       __ce__(tag, { __opts__: opts }, children) {
-        return { id: opts.id, text: evaluate(opts.value), classes: evaluate(opts.classList) || [], children }
+        return { id: opts.id, text: evaluate(opts.value), classes: evaluate(opts.classList) || [], style: evaluate(opts.style), events: opts.events, children }
       },
       __ci__({ __opts__: opts }, build) {
         return evaluate(opts.shown) ? build() : []
@@ -236,51 +236,65 @@ test('Lite ignores phone themes and never requests theme assets', () => {
   assert.equal(link.page.themeStage, '')
 })
 
-test('Lite keeps the rectangular and capsule band layouts', () => {
+test('Lite keeps rectangular two-page sync while narrow capsule bands stay vertical scroll', () => {
   const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480 } })
   assert.equal(rect.page.layoutProfile, 'rect')
   assert.equal(rect.page.canChangeDisplay, false)
   assert.equal(rect.page.canSyncBandDisplay(), true)
   assert.equal(rect.page.canEditTheme, false)
 
-  const capsule = startLite({ deviceInfo: { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' } })
-  assert.equal(capsule.page.layoutProfile, 'capsule')
-  assert.equal(capsule.page.canChangeDisplay, false)
-  assert.equal(capsule.page.canSyncBandDisplay(), true)
+  for (const deviceInfo of [
+    { screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' },
+    { screenWidth: 192, screenHeight: 490, screenShape: 'rect' },
+    { screenWidth: 172, screenHeight: 320, screenShape: 'rect' },
+    { screenWidth: 240, screenHeight: 456 }
+  ]) {
+    const capsule = startLite({ deviceInfo })
+    assert.equal(capsule.page.layoutProfile, 'capsule')
+    assert.equal(capsule.page.canChangeDisplay, false)
+    assert.equal(capsule.page.canSyncBandDisplay(), false)
+  }
 
   const square = startLite({ deviceInfo: { screenWidth: 390, screenHeight: 390, screenShape: 'rect' } })
   assert.equal(square.page.layoutProfile, 'rect')
 })
 
-test('Lite opens rectangular and capsule layouts and exposes all four mapped controls', () => {
-  for (const [deviceInfo, expectedProfile] of [
-    [{ screenWidth: 336, screenHeight: 480, screenShape: 'rect' }, 'rect'],
-    [{ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }, 'capsule']
-  ]) {
-    const mapped = ['lock', 'climate', 'find', 'trunk']
-    const link = startLite({ deviceInfo })
-    link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
-    link.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
-      vehicle: { totalKm: 320 } })
-    assert.equal(link.page.layoutProfile, expectedProfile)
-    assert.equal(link.page.useTwoPageShell, true)
-    assert.equal(link.page.canSyncBandDisplay(), true)
-    assert.equal(link.page.displayRows.map(row => row.first.id).join('|'), 'lock|climate|find|trunk')
-    const render = () => walk([link.page.template(link.page)])
-    const screen = render()
-    assert.ok(screen.some(node => node.id === 'watchSwiper'))
-    assert.equal(screen.filter(node => node.classes.includes('watch-cell')).map(node =>
-      walk(node.children).find(child => child.classes.includes('watch-cell-label')).text).join('|'),
-    '解锁|开空调|寻车|后备箱')
+test('Lite opens rectangular dual-page and capsule single-column vertical cards with all four mapped controls', () => {
+  const mapped = ['lock', 'climate', 'find', 'trunk']
 
-    link.page.setWatchPage(1)
-    assert.equal(link.page.watchPage, 1)
-    link.page.openSettings()
-    assert.equal(link.page.settingsOpen, false)
-    assert.ok(render().every(node => node.id !== 'settingsScroll' && node.text !== '设置'))
-    link.page.setWatchPage(0)
-    assert.equal(link.page.watchPage, 0)
-  }
+  const rect = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' } })
+  rect.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+  rect.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 320 } })
+  assert.equal(rect.page.layoutProfile, 'rect')
+  assert.equal(rect.page.useTwoPageShell, true)
+  assert.equal(rect.page.canSyncBandDisplay(), true)
+  const rectScreen = walk([rect.page.template(rect.page)])
+  assert.ok(rectScreen.some(node => node.id === 'watchSwiper'))
+  assert.equal(rectScreen.filter(node => node.classes.includes('watch-cell')).map(node =>
+    walk(node.children).find(child => child.classes.includes('watch-cell-label')).text).join('|'),
+  '解锁|开空调|寻车|后备箱')
+  rect.page.setWatchPage(1)
+  assert.equal(rect.page.watchPage, 1)
+  rect.page.openSettings()
+  assert.equal(rect.page.settingsOpen, false)
+  rect.page.setWatchPage(0)
+  assert.equal(rect.page.watchPage, 0)
+
+  const capsule = startLite({ deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'rect' } })
+  capsule.hello({ bandDisplay: { twoPage: true, revision: 3 } })
+  capsule.reply({ mapped, available: mapped, controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 320 } })
+  assert.equal(capsule.page.layoutProfile, 'capsule')
+  assert.equal(capsule.page.useTwoPageShell, false)
+  assert.equal(capsule.page.canSyncBandDisplay(), false)
+  const capsuleScreen = walk([capsule.page.template(capsule.page)])
+  assert.equal(capsuleScreen.some(node => node.id === 'watchSwiper'), false)
+  const capsuleTiles = capsuleScreen.filter(node => node.classes.includes('tile-capsule'))
+  assert.equal(capsuleTiles.length, 4)
+  assert.equal(capsuleTiles.map(node =>
+    walk(node.children).find(child => child.classes.includes('tile-label-capsule')).text).join('|'),
+  '解锁|开空调|寻车|后备箱')
 })
 
 test('Lite syncs car image and control icons without requesting themes', () => {
@@ -639,4 +653,108 @@ test('disabling switchStateCheck and wearable confirmation dispatches directionl
   assert.equal(execute.type, 'execute')
   assert.equal(execute.action, 'lock')
   assert.equal(execute.token, token)
+})
+
+test('Lite capsule CSS uses vertical full-width cards and stacked 100% confirmation buttons', () => {
+  const sharedBaseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
+  const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
+  assert.match(sharedBaseCss, /\.tile-capsule\s*\{[^}]*height:\s*138px;[^}]*flex-direction:\s*column;/)
+  assert.match(sharedBaseCss, /\.confirm-actions-capsule\s*\{[^}]*flex-direction:\s*column;/)
+  assert.match(sharedBaseCss, /\.cancel-button-capsule\s*\{[^}]*margin-top:\s*14px;/)
+  assert.match(liteSource, /\.confirm-button-capsule,\s*\.cancel-button-capsule\s*\{[^}]*width:\s*100%;/)
+})
+
+test('Lite syncs long_press trigger mode, charges for 700ms to auto-execute without dialog, cancels on scroll, and hints on short tap', () => {
+  const link = startLite({
+    now: 1700000000000,
+    deviceInfo: { screenWidth: 192, screenHeight: 490, screenShape: 'rect' }
+  })
+  link.hello({ trigger: 'long_press' })
+  link.reply({
+    mapped: ['climate', 'trunk'],
+    available: ['climate', 'trunk'],
+    controlDirections: { climate: 'open' },
+    vehicle: { totalKm: 360 }
+  })
+  assert.equal(link.page.triggerMode, 'long_press')
+  assert.equal(link.stored.get('control-trigger'), 'long_press')
+
+  const findClimateTile = () => walk([link.page.template(link.page)]).find(node =>
+    node.classes.includes('tile-capsule')
+    && walk(node.children).some(child => child.text === '开空调'))
+
+  // 1. Short tap (< 700ms) does not dispatch and shows friendly hint
+  let tile = findClimateTile()
+  tile.events.touchstart({ touches: [{ identifier: 1, clientX: 80, clientY: 200 }] })
+  assert.equal(link.page.holdingAction, 'climate')
+  assert.ok(link.page.holdProgress > 0)
+  link.advance(280)
+  tile.events.touchend({ changedTouches: [{ identifier: 1, clientX: 82, clientY: 203 }] })
+  tile.events.click({})
+  assert.equal(link.page.holdingAction, '')
+  assert.equal(link.page.holdProgress, 0)
+  assert.equal(link.page.toastText, '请长按按钮执行车控')
+  assert.equal(link.sent.some(item => item.data.type === 'prepare'), false)
+
+  // 2. Scroll move (> 12px) cancels hold immediately without toast or dispatch
+  link.advance(900)
+  link.page.clearToast()
+  tile = findClimateTile()
+  tile.events.touchstart({ touches: [{ identifier: 2, clientX: 80, clientY: 200 }] })
+  link.advance(140)
+  assert.ok(link.page.holdProgress > 16)
+  tile.events.touchmove({ touches: [{ identifier: 2, clientX: 80, clientY: 220 }] })
+  assert.equal(link.page.holdingAction, '')
+  assert.equal(link.page.holdProgress, 0)
+  link.advance(800)
+  tile.events.touchend({ changedTouches: [{ identifier: 2, clientX: 80, clientY: 220 }] })
+  assert.equal(link.page.toastText, '')
+  assert.equal(link.sent.some(item => item.data.type === 'prepare'), false)
+
+  // 3. Full 700ms hold (140ms * 5) vibrates, sends prepare, and auto-chains execute without confirm dialog
+  link.advance(900)
+  tile = findClimateTile()
+  tile.events.touchstart({ touches: [{ identifier: 3, clientX: 80, clientY: 200 }] })
+  link.advance(140 * 4)
+  assert.equal(link.sent.some(item => item.data.type === 'prepare'), false)
+  assert.ok(walk([link.page.template(link.page)]).some(node => node.classes.includes('tile-hold-fill')))
+  link.advance(140)
+  tile.events.touchend({ changedTouches: [{ identifier: 3, clientX: 80, clientY: 200 }] })
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+  assert.equal(link.sent.at(-1).data.action, 'climate')
+  const token = 'd'.repeat(36)
+  link.reply({
+    mapped: ['climate', 'trunk'],
+    available: ['climate', 'trunk'],
+    controlDirections: { climate: 'open' },
+    status: 'confirm',
+    confirmationRequired: true,
+    action: 'climate',
+    token,
+    message: '开启空调'
+  })
+  assert.equal(link.page.confirmTitle, '')
+  assert.equal(link.sent.at(-1).data.type, 'execute')
+  assert.equal(link.sent.at(-1).data.token, token)
+  link.reply({ status: 'dispatched', message: '已发送命令' })
+  assert.equal(link.page.toastText, '已发送「开启空调」')
+
+  // 4. Live config push switches back to dialog mode immediately and persists
+  link.receive({ v: 1, id: 'cfg_live01', type: 'config', trigger: 'dialog', haptics: true })
+  assert.equal(link.page.triggerMode, 'dialog')
+  assert.equal(link.stored.get('control-trigger'), 'dialog')
+  link.advance(900)
+  findClimateTile().events.click({})
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+  link.reply({
+    mapped: ['climate', 'trunk'],
+    available: ['climate', 'trunk'],
+    controlDirections: { climate: 'open' },
+    status: 'confirm',
+    confirmationRequired: true,
+    action: 'climate',
+    token: 'e'.repeat(36),
+    message: '开启空调'
+  })
+  assert.equal(link.page.confirmTitle, '开启空调')
 })

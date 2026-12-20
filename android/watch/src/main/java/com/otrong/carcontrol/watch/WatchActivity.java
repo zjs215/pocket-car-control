@@ -46,6 +46,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String SNAPSHOT_KEY = "vehicle-snapshot";
     private static final String EVENTS_KEY = "connection-events";
     private static final String HAPTICS_KEY = "control-haptics";
+    private static final String TRIGGER_MODE_KEY = "control-trigger";
     private static final String TWO_PAGE_KEY = "watch-two-page";
     private static final String PHONE_ADDR_KEY = "preferred-phone-address";
     private static final String THEME_ASSET = WatchThemeController.THEME_ASSET;
@@ -70,6 +71,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private boolean vehicleWaitExpired;
     private boolean settingsOpen;
     private boolean hapticsEnabled = true;
+    private String triggerMode = WatchProtocol.TRIGGER_DIALOG;
+    private boolean pendingLongPress;
     private boolean twoPageMode = true;
     private Object backInvokedCallback;
     private boolean backCallbackRegistered;
@@ -142,7 +145,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private final WatchDashboardViews.Host dashboardHost = new WatchDashboardViews.Host() {
         @Override public void onRetryVehicle() { retryVehicle(); }
         @Override public void onTriggerRefresh() { triggerRefresh(); }
-        @Override public void onSelectAction(String action) { selectAction(action); }
+        @Override public void onSelectAction(String action, boolean fromLongPress) { selectAction(action, fromLongPress); }
+        @Override public boolean isInteractionBlocked() { return isBusy() || !confirmTitle.isEmpty(); }
+        @Override public boolean canChargeAction(String action) { return WatchActivity.this.canChargeAction(action); }
+        @Override public void onLongPressShortTapHint() { showToast(WatchProtocol.LONG_PRESS_HINT_MESSAGE); }
         @Override public void onExecuteConfirmation() { executeConfirmation(); }
         @Override public void onCancelConfirmation() { cancelConfirmation(); }
         @Override public void onOpenThemeEditor() {
@@ -162,6 +168,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         @Override public void onSettingsOpenRequested() {
             if ((pending != null && !"hello".equals(pending.type())) || !confirmTitle.isEmpty()) return;
+            views.cancelActiveHold();
             settingsOpen = true;
             renderScreens();
         }
@@ -192,6 +199,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         vibrator = getSystemService(Vibrator.class);
         hapticsEnabled = !"off".equals(prefs.getString(HAPTICS_KEY, "on"));
+        triggerMode = WatchProtocol.normalizeTriggerMode(prefs.getString(TRIGGER_MODE_KEY, WatchProtocol.TRIGGER_DIALOG));
         twoPageMode = !"off".equals(prefs.getString(TWO_PAGE_KEY, "on"));
         boolean roundScreen = getResources().getConfiguration().isScreenRound();
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -338,6 +346,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 if (swipeStartX <= views.scalePx(36) && dx > views.scalePx(72) && dx > dy * 1.8f) {
                     swipeTriggered = true;
                     swipeTracking = false;
+                    views.cancelActiveHold();
                     finish();
                     return true;
                 }
@@ -389,6 +398,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void suspendSession() {
+        if (views != null) views.cancelActiveHold();
         client.cancelQueuedRequests();
         main.removeCallbacks(pollTask);
         cancelReconnect();
@@ -399,6 +409,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         clearConfirmationState();
         interruptedExecution |= pending != null && "execute".equals(pending.type());
         pending = null;
+        pendingLongPress = false;
         assetCache.resetImageSync();
         handshakeComplete = false;
         linked = false;
@@ -420,14 +431,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     @Override public void onMessage(byte[] data) {
-        if (!visible || pending == null) return;
+        if (!visible) return;
         if (data.length > WatchFraming.MAX_FRAME_BYTES) {
-            recordEvent("drop", pending, "too_large");
+            if (pending != null) recordEvent("drop", pending, "too_large");
             return;
         }
         try {
             JSONObject reply = new JSONObject(new String(data, StandardCharsets.UTF_8));
-            if (!pending.id().equals(reply.optString("id"))) return;
+            if (WatchProtocol.isConfigPush(reply)) {
+                receiveTriggerMode(reply);
+                return;
+            }
+            if (pending == null || !pending.id().equals(reply.optString("id"))) return;
             handleReply(pending, reply);
         } catch (JSONException ignored) {
         }
@@ -603,6 +618,20 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void clearPending() {
         main.removeCallbacks(requestTimeoutTask);
         pending = null;
+        pendingLongPress = false;
+    }
+
+    private void receiveTriggerMode(JSONObject message) {
+        if (message == null || !message.has("trigger")) return;
+        String raw = message.optString("trigger");
+        if (!WatchProtocol.TRIGGER_DIALOG.equals(raw) && !WatchProtocol.TRIGGER_LONG_PRESS.equals(raw)) return;
+        boolean changed = !raw.equals(triggerMode);
+        triggerMode = raw;
+        prefs.edit().putString(TRIGGER_MODE_KEY, raw).apply();
+        if (changed) {
+            if (views != null) views.cancelActiveHold();
+            renderGrid();
+        }
     }
 
     private void finishHello(JSONObject reply) {
@@ -622,6 +651,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 return;
             }
             themeController.receiveTheme(reply, () -> themeClock.refresh());
+            receiveTriggerMode(reply);
         }
         handshakeComplete = true;
         syncStatus();
@@ -738,7 +768,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         applyBrand(reply.optString("brand"), reply.optString("brandName"));
         WearThemeSync.Report previousThemeReport = themeController.themeSyncReport();
         themeController.receiveTheme(reply, () -> themeClock.refresh());
+        receiveTriggerMode(reply);
         boolean firstReply = !linked || !mode.equals(replyMode);
+        boolean wasLongPress = pendingLongPress;
         clearPending();
         if ("status".equals(request.type())) recovery.statusReceived();
         linked = true;
@@ -849,8 +881,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             clearToast();
             confirmAction = request.action();
             confirmToken = token;
-            if (Boolean.FALSE.equals(reply.opt("confirmationRequired"))) {
-                executeConfirmation(message);
+            if (WatchProtocol.shouldAutoExecutePrepare(reply.opt("confirmationRequired"), wasLongPress, phoneConfirmation)) {
+                executeConfirmation(message, wasLongPress);
                 return;
             }
             confirmIconAsset = WatchProtocol.iconAsset(request.action(), directions.get(request.action()),
@@ -911,7 +943,24 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         vibrateFailure();
     }
 
+    private boolean canChargeAction(String action) {
+        if (action == null || action.isEmpty() || isBusy() || !confirmTitle.isEmpty()) return false;
+        if (!linked || controlPending || !mapped.contains(action)) return false;
+        if (WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)) return false;
+        if ("live".equals(mode) && !available.contains(action)
+                && (action.startsWith("lynk_")
+                || (switchStateCheck && (WatchProtocol.needsDirection(action, controlDirectionsSupported)
+                || ("lock".equals(action) && cachedVehicle))))) {
+            return false;
+        }
+        return true;
+    }
+
     private void selectAction(String action) {
+        selectAction(action, false);
+    }
+
+    private void selectAction(String action, boolean fromLongPress) {
         if (isBusy() || !confirmTitle.isEmpty()) return;
         if (!linked) {
             showToast("请先连接手机");
@@ -949,18 +998,21 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         clearToast();
         if (supportsRequest("prepare")) vibrateShort();
         sendRequest("prepare", action, null, controlDirections.get(action));
+        if (pending != null && "prepare".equals(pending.type())) {
+            pendingLongPress = fromLongPress;
+        }
     }
 
     private void executeConfirmation() {
-        executeConfirmation(confirmTitle);
+        executeConfirmation(confirmTitle, false);
     }
 
-    private void executeConfirmation(String command) {
+    private void executeConfirmation(String command, boolean skipPulse) {
         if (confirmToken.isEmpty()) return;
         String action = confirmAction;
         String token = confirmToken;
         clearConfirmationState();
-        vibrateShort();
+        if (!skipPulse) vibrateShort();
         showToast("demo".equals(mode) ? "正在执行演示…" : "正在发送「" + command + "」…");
         renderScreens();
         sendRequest("execute", action, token, null, command);
@@ -993,6 +1045,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void disconnect(String message, String reason, PendingRequest request) {
+        if (views != null) views.cancelActiveHold();
         recovery.statusReceived();
         boolean waitingForControl = pending != null && "execute".equals(pending.type());
         boolean controlInterrupted = !confirmTitle.isEmpty()
@@ -1258,6 +1311,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         views.renderGrid(new WatchDashboardViews.GridState(
                 brand, brandName(), externalBrand(), brandControls, linked, phoneConfirmation,
                 controlPending, lockUnlocked, compatibilityNotice, mapped, available,
-                controlDirections, lynkControlLabels, controlStates));
+                controlDirections, lynkControlLabels, controlStates,
+                WatchProtocol.isLongPressTrigger(triggerMode)));
     }
 }

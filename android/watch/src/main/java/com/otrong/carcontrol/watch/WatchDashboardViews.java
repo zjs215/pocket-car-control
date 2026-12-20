@@ -6,13 +6,18 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.animation.AlphaAnimation;
 import android.view.animation.Animation;
 import android.widget.FrameLayout;
@@ -54,7 +59,11 @@ final class WatchDashboardViews {
     interface Host {
         void onRetryVehicle();
         void onTriggerRefresh();
-        void onSelectAction(String action);
+        void onSelectAction(String action, boolean fromLongPress);
+        default void onSelectAction(String action) { onSelectAction(action, false); }
+        boolean isInteractionBlocked();
+        boolean canChargeAction(String action);
+        void onLongPressShortTapHint();
         void onExecuteConfirmation();
         void onCancelConfirmation();
         void onOpenThemeEditor();
@@ -85,7 +94,7 @@ final class WatchDashboardViews {
                      boolean linked, boolean phoneConfirmation, boolean controlPending,
                      boolean lockUnlocked, String compatibilityNotice, List<String> mapped,
                      List<String> available, Map<String, String> controlDirections,
-                     JSONObject lynkControlLabels, JSONObject controlStates) {}
+                     JSONObject lynkControlLabels, JSONObject controlStates, boolean longPressMode) {}
 
     record VehicleDisplayResult(boolean vehicleReady, String motionLabel, String updatedLabel,
                                 String singleRangeSummary) {}
@@ -98,6 +107,41 @@ final class WatchDashboardViews {
     private final WatchProtocol.WatchScale uiScale;
     private final WatchAssetCache assetCache;
     private final Host host;
+
+    private static final class HoldSession {
+        final String action;
+        final View tileRoot;
+        final ClipDrawable cardFill;
+        final ClipDrawable barFill;
+        final View barTrack;
+        final View hintView;
+        final long startedAtUptimeMs;
+        final float downRawX;
+        final float downRawY;
+        final boolean passthrough;
+        boolean moved;
+        boolean completed;
+
+        HoldSession(String action, View tileRoot, ClipDrawable cardFill, ClipDrawable barFill,
+                    View barTrack, View hintView, long startedAtUptimeMs,
+                    float downRawX, float downRawY, boolean passthrough) {
+            this.action = action;
+            this.tileRoot = tileRoot;
+            this.cardFill = cardFill;
+            this.barFill = barFill;
+            this.barTrack = barTrack;
+            this.hintView = hintView;
+            this.startedAtUptimeMs = startedAtUptimeMs;
+            this.downRawX = downRawX;
+            this.downRawY = downRawY;
+            this.passthrough = passthrough;
+        }
+    }
+
+    private final Handler holdHandler = new Handler(Looper.getMainLooper());
+    private final int touchSlop;
+    private HoldSession activeHold;
+    private final Runnable holdTickTask = this::tickActiveHold;
 
     private boolean twoPageMode;
     private final boolean initialHaptics;
@@ -174,6 +218,45 @@ final class WatchDashboardViews {
         this.twoPageMode = initialTwoPageMode;
         this.assetCache = assetCache;
         this.host = host;
+        this.touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
+    }
+
+    void cancelActiveHold() {
+        holdHandler.removeCallbacks(holdTickTask);
+        HoldSession current = activeHold;
+        activeHold = null;
+        if (current != null) {
+            current.tileRoot.setPressed(false);
+            resetHoldVisual(current);
+        }
+    }
+
+    private void resetHoldVisual(HoldSession session) {
+        if (session == null) return;
+        session.cardFill.setLevel(0);
+        session.barFill.setLevel(0);
+        session.barTrack.setVisibility(View.GONE);
+        if (session.hintView != null) {
+            session.hintView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void tickActiveHold() {
+        HoldSession current = activeHold;
+        if (current == null || current.passthrough || current.moved || current.completed) return;
+        long elapsed = SystemClock.uptimeMillis() - current.startedAtUptimeMs;
+        if (elapsed < WatchProtocol.HOLD_DURATION_MS) {
+            int level = WatchProtocol.holdProgressLevel(elapsed);
+            current.cardFill.setLevel(level);
+            current.barFill.setLevel(level);
+            holdHandler.postDelayed(holdTickTask, WatchProtocol.HOLD_TICK_MS);
+            return;
+        }
+        current.completed = true;
+        current.tileRoot.setPressed(false);
+        resetHoldVisual(current);
+        activeHold = null;
+        host.onSelectAction(current.action, true);
     }
 
     ImageView themeBackdrop() {
@@ -406,6 +489,7 @@ final class WatchDashboardViews {
     }
 
     void renderGrid(GridState state) {
+        cancelActiveHold();
         if (gridContainer != null) renderControlRows(gridContainer, emptyView, false, state);
         if (singleGridContainer != null) renderControlRows(singleGridContainer, singleEmptyView, true, state);
     }
@@ -488,22 +572,28 @@ final class WatchDashboardViews {
                 : unverified ? WatchProtocol.controlLabel(action, null)
                 : (!isAvailable && !state.controlPending() ? "暂不可用" : "");
 
-        LinearLayout cell = new LinearLayout(activity);
-        cell.setOrientation(single ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER);
         boolean day = themeStyles.isDay();
         int panel = isAvailable
                 ? (isActive
                     ? (day ? 0xdb8ec5ff : 0x9e1862e8)
                     : (day ? 0xc2f3f8fc : 0xb81d2c43))
                 : (day ? 0x7ae0eaf2 : 0x8f121c2a);
-        cell.setBackground(rounded(panel, 14));
+
+        FrameLayout tileRoot = new FrameLayout(activity);
+        tileRoot.setBackground(rounded(panel, 14));
+
+        ClipDrawable cardFill = new ClipDrawable(
+                rounded(day ? 0x45127a68 : 0x4a9ee9ce, 14), Gravity.START, ClipDrawable.HORIZONTAL);
+        cardFill.setLevel(0);
+        View chargeSweep = new View(activity);
+        chargeSweep.setBackground(cardFill);
+        chargeSweep.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tileRoot.addView(chargeSweep, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout cell = new LinearLayout(activity);
+        cell.setOrientation(single ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
         cell.setPadding(r(6), compactSingleScreen ? r(2) : r(4), r(6), compactSingleScreen ? r(2) : r(4));
-        if (!WatchProtocol.blocksControl(state.lynkControlLabels(), state.controlStates(), action)) {
-            cell.setOnClickListener(view -> host.onSelectAction(action));
-        } else {
-            cell.setEnabled(false);
-        }
 
         FrameLayout orb = new FrameLayout(activity);
         ImageView icon = new ImageView(activity);
@@ -541,15 +631,113 @@ final class WatchDashboardViews {
         }
         labels.addView(labelView);
 
+        TextView createdHintView = null;
         if (!hint.isEmpty() && !isLoading) {
-            TextView hintView = text(hint, 11, 10, MUTED, false);
-            hintView.setSingleLine(true);
-            hintView.setEllipsize(TextUtils.TruncateAt.END);
-            hintView.setGravity(Gravity.CENTER);
-            labels.addView(hintView);
+            createdHintView = text(hint, 11, 10, MUTED, false);
+            createdHintView.setSingleLine(true);
+            createdHintView.setEllipsize(TextUtils.TruncateAt.END);
+            createdHintView.setGravity(Gravity.CENTER);
+            labels.addView(createdHintView);
         }
         cell.addView(labels, labelParams);
-        return cell;
+        tileRoot.addView(cell, new FrameLayout.LayoutParams(-1, -1));
+
+        FrameLayout barTrack = new FrameLayout(activity);
+        barTrack.setBackground(rounded(day ? 0x36152c3c : 0x45d3e2ee, 2));
+        barTrack.setVisibility(View.GONE);
+        barTrack.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ClipDrawable barFill = new ClipDrawable(
+                rounded(day ? 0xff127a68 : MINT, 2), Gravity.START, ClipDrawable.HORIZONTAL);
+        barFill.setLevel(0);
+        View barFillView = new View(activity);
+        barFillView.setBackground(barFill);
+        barTrack.addView(barFillView, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(-1, r(3), Gravity.BOTTOM);
+        barParams.setMarginStart(r(10));
+        barParams.setMarginEnd(r(10));
+        barParams.bottomMargin = r(3);
+        tileRoot.addView(barTrack, barParams);
+
+        final View hintRef = createdHintView;
+        tileRoot.setContentDescription(label);
+        if (WatchProtocol.blocksControl(state.lynkControlLabels(), state.controlStates(), action)) {
+            tileRoot.setEnabled(false);
+        } else if (!state.longPressMode()) {
+            tileRoot.setOnClickListener(view -> host.onSelectAction(action, false));
+        } else {
+            bindLongPressGesture(tileRoot, action, cardFill, barFill, barTrack, hintRef);
+        }
+        return tileRoot;
+    }
+
+    private void bindLongPressGesture(View tileRoot, String action, ClipDrawable cardFill,
+                                      ClipDrawable barFill, View barTrack, View hintView) {
+        tileRoot.setClickable(true);
+        tileRoot.setOnClickListener(view -> {
+            if (!host.canChargeAction(action)) {
+                host.onSelectAction(action, false);
+            } else {
+                host.onLongPressShortTapHint();
+            }
+        });
+        tileRoot.setOnTouchListener((view, event) -> {
+            int masked = event.getActionMasked();
+            if (masked == MotionEvent.ACTION_DOWN) {
+                cancelActiveHold();
+                if (host.isInteractionBlocked() || event.getPointerCount() > 1) return false;
+                boolean chargeable = host.canChargeAction(action);
+                HoldSession session = new HoldSession(
+                        action, tileRoot, cardFill, barFill, barTrack, hintView,
+                        SystemClock.uptimeMillis(), event.getRawX(), event.getRawY(), !chargeable);
+                activeHold = session;
+                tileRoot.setPressed(true);
+                if (chargeable) {
+                    int initialLevel = WatchProtocol.holdProgressLevel(0L);
+                    cardFill.setLevel(initialLevel);
+                    barFill.setLevel(initialLevel);
+                    barTrack.setVisibility(View.VISIBLE);
+                    if (hintView != null) hintView.setVisibility(View.INVISIBLE);
+                    holdHandler.postDelayed(holdTickTask, WatchProtocol.HOLD_TICK_MS);
+                }
+                return true;
+            }
+            HoldSession session = activeHold;
+            if (session == null || session.tileRoot != tileRoot) return false;
+            if (masked == MotionEvent.ACTION_MOVE || masked == MotionEvent.ACTION_POINTER_DOWN) {
+                if (!session.completed && !session.moved) {
+                    float dx = event.getRawX() - session.downRawX;
+                    float dy = event.getRawY() - session.downRawY;
+                    if (event.getPointerCount() > 1 || WatchProtocol.exceedsHoldSlop(dx, dy, touchSlop)) {
+                        session.moved = true;
+                        tileRoot.setPressed(false);
+                        holdHandler.removeCallbacks(holdTickTask);
+                        resetHoldVisual(session);
+                    }
+                }
+                return true;
+            }
+            if (masked == MotionEvent.ACTION_CANCEL) {
+                cancelActiveHold();
+                return true;
+            }
+            if (masked == MotionEvent.ACTION_UP) {
+                float dx = event.getRawX() - session.downRawX;
+                float dy = event.getRawY() - session.downRawY;
+                if (WatchProtocol.exceedsHoldSlop(dx, dy, touchSlop)) {
+                    session.moved = true;
+                }
+                boolean wasCompleted = session.completed;
+                boolean wasMoved = session.moved;
+                boolean wasPassthrough = session.passthrough;
+                cancelActiveHold();
+                if (!wasCompleted && !wasMoved) {
+                    if (wasPassthrough) host.onSelectAction(action, false);
+                    else host.onLongPressShortTapHint();
+                }
+                return true;
+            }
+            return false;
+        });
     }
 
     void renderDiagnostics(List<ConnectionEventLog.Entry> recent) {

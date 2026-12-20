@@ -250,6 +250,15 @@ final class WearLink {
         refreshStatus();
     }
 
+    void broadcastConfig(String payload) {
+        for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
+            if (session.transport() == ModuleRegistry.Wear.VELA
+                    || session.transport() == ModuleRegistry.Wear.SPP) {
+                send(session, payload, ignored -> {});
+            }
+        }
+    }
+
     void send(WearTransport.Session session, String text, Consumer<String> onFailure) {
         WearTransport transport = active.get(session.transport());
         if (transport == null || !isCurrent(session)) {

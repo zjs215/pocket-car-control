@@ -337,4 +337,33 @@ public final class WatchProtocolTest {
         assertTrue(WatchProtocol.canExposeAction("live", false, false, true, false, false));
         assertTrue(WatchProtocol.canExposeAction("live", false, false, true, true, true));
     }
+
+    @Test public void longPressTriggerHelpersValidateModeSlopProgressAndPrepareAutoExecution() throws Exception {
+        assertEquals(WatchProtocol.TRIGGER_DIALOG, WatchProtocol.normalizeTriggerMode(null));
+        assertEquals(WatchProtocol.TRIGGER_DIALOG, WatchProtocol.normalizeTriggerMode(""));
+        assertEquals(WatchProtocol.TRIGGER_DIALOG, WatchProtocol.normalizeTriggerMode("dialog"));
+        assertEquals(WatchProtocol.TRIGGER_LONG_PRESS, WatchProtocol.normalizeTriggerMode("long_press"));
+        assertFalse(WatchProtocol.isLongPressTrigger("dialog"));
+        assertTrue(WatchProtocol.isLongPressTrigger("long_press"));
+
+        assertFalse(WatchProtocol.exceedsHoldSlop(6f, 8f, 12));
+        assertTrue(WatchProtocol.exceedsHoldSlop(13f, 0f, 12));
+        assertTrue(WatchProtocol.exceedsHoldSlop(9f, 9f, 12));
+
+        assertEquals(1500, WatchProtocol.holdProgressLevel(0L));
+        assertTrue(WatchProtocol.holdProgressLevel(350L) > 5000 && WatchProtocol.holdProgressLevel(350L) < 6500);
+        assertEquals(10_000, WatchProtocol.holdProgressLevel(WatchProtocol.HOLD_DURATION_MS));
+        assertEquals(10_000, WatchProtocol.holdProgressLevel(900L));
+
+        assertTrue(WatchProtocol.shouldAutoExecutePrepare(Boolean.FALSE, false, false));
+        assertFalse(WatchProtocol.shouldAutoExecutePrepare(Boolean.TRUE, false, false));
+        assertTrue(WatchProtocol.shouldAutoExecutePrepare(Boolean.TRUE, true, false));
+        assertFalse(WatchProtocol.shouldAutoExecutePrepare(Boolean.TRUE, true, true));
+
+        JSONObject config = new JSONObject().put("v", 1).put("id", "cfg_123456").put("type", "config")
+                .put("trigger", "long_press").put("haptics", true);
+        assertTrue(WatchProtocol.isConfigPush(config));
+        assertFalse(WatchProtocol.isConfigPush(new JSONObject().put("v", 1).put("type", "reply")));
+        assertFalse(WatchProtocol.isConfigPush(null));
+    }
 }
