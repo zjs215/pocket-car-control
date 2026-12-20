@@ -43,6 +43,7 @@ final class WearableSectionController {
     private final ThemeDialogs dialogs;
     private final PhoneUiKit ui;
     private final int bluetoothRequestCode;
+    private final int blueOsBluetoothRequestCode;
     private final Runnable refreshThemeClock;
     private final Consumer<String> toast;
 
@@ -50,6 +51,8 @@ final class WearableSectionController {
     private TextView connectedDevices;
     private Button connection;
     private Button authorize;
+    private Button blueOsWatchButton;
+    private TextView blueOsWatchStatus;
     private FrameLayout themePreview;
     private GradientDrawable themePreviewBackground;
     private ImageView themeImage;
@@ -63,12 +66,14 @@ final class WearableSectionController {
     private Switch hapticsToggle;
 
     WearableSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui,
-                              int bluetoothRequestCode, Runnable refreshThemeClock, Consumer<String> toast) {
+                              int bluetoothRequestCode, int blueOsBluetoothRequestCode,
+                              Runnable refreshThemeClock, Consumer<String> toast) {
         this.activity = activity;
         this.app = app;
         this.dialogs = dialogs;
         this.ui = ui;
         this.bluetoothRequestCode = bluetoothRequestCode;
+        this.blueOsBluetoothRequestCode = blueOsBluetoothRequestCode;
         this.refreshThemeClock = refreshThemeClock;
         this.toast = toast;
     }
@@ -85,6 +90,11 @@ final class WearableSectionController {
         ui.add(bandPanel, connection, 12);
         authorize = ui.button("授权小米设备通信", () -> app.link.authorize());
         ui.add(bandPanel, authorize, 8);
+        blueOsWatchButton = ui.button("蓝河手表直连（vivo / iQOO）", this::openBlueOsWatchMenu);
+        ui.add(bandPanel, blueOsWatchButton, 8);
+        blueOsWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
+        blueOsWatchStatus.setVisibility(View.GONE);
+        ui.add(bandPanel, blueOsWatchStatus, 4);
         ui.add(bandPanel, buildWearableThemePreview(), 8);
         bandDisplayButton = ui.button("手环布局", this::chooseBandDisplay);
         ui.add(bandPanel, bandDisplayButton, 8);
@@ -167,6 +177,98 @@ final class WearableSectionController {
         authorize.setVisibility(showAuthorize ? View.VISIBLE : View.GONE);
         authorize.setEnabled(app.link.canAuthorize());
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+        updateBlueOsWatchUi();
+    }
+
+    private void updateBlueOsWatchUi() {
+        if (blueOsWatchButton == null || blueOsWatchStatus == null) return;
+        boolean bound = app.link.hasBlueOsTarget();
+        blueOsWatchButton.setText(bound
+                ? "蓝河手表 · " + app.link.blueOsTargetSummary()
+                : "蓝河手表直连（vivo / iQOO）");
+        String statusText = app.link.blueOsStatus();
+        blueOsWatchStatus.setText(statusText);
+        blueOsWatchStatus.setVisibility(bound && !statusText.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void openBlueOsWatchMenu() {
+        if (!canConnectBluetooth()) {
+            requestBlueOsBluetoothPermissions();
+            return;
+        }
+        if (!app.link.hasBlueOsTarget()) {
+            showBlueOsWatchPicker();
+            return;
+        }
+        String[] actions = {
+                app.hasService() ? "立即重连手表（请先在表端打开腕上车控）" : "启动通信并连接手表",
+                "更换绑定的手表",
+                "解除绑定"
+        };
+        dialogs.builder()
+                .setTitle("蓝河手表 · " + app.link.blueOsTargetSummary())
+                .setItems(actions, (dialog, which) -> {
+                    if (which == 0) {
+                        if (app.hasService()) app.link.reconnectBlueOsWatch();
+                        else requestWearCommunication();
+                    } else if (which == 1) {
+                        showBlueOsWatchPicker();
+                    } else if (which == 2) {
+                        app.link.clearBlueOsWatch();
+                        toast.accept("已解除蓝河手表绑定");
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void requestBlueOsBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            List<String> needed = new ArrayList<>();
+            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+            }
+            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_SCAN);
+            }
+            if (!needed.isEmpty()) {
+                activity.requestPermissions(needed.toArray(new String[0]), blueOsBluetoothRequestCode);
+                return;
+            }
+        }
+        showBlueOsWatchPicker();
+    }
+
+    void onBlueOsPermissionResult() {
+        if (canConnectBluetooth()) showBlueOsWatchPicker();
+        else toast.accept("请在系统设置里允许附近设备权限");
+    }
+
+    private void showBlueOsWatchPicker() {
+        List<BlueOsWatchLink.Candidate> candidates = BlueOsWatchLink.bondedCandidates(activity);
+        if (candidates.isEmpty()) {
+            dialogs.builder()
+                    .setTitle("蓝河手表直连（vivo / iQOO）")
+                    .setMessage("未检测到已配对的蓝牙设备。请先在系统蓝牙或「vivo 运动健康」中完成手表配对，并用 OrbitV 将蓝河版「腕上车控」RPK 安装到手表后再回来选择。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            BlueOsWatchLink.Candidate item = candidates.get(i);
+            labels[i] = (item.likelyBlueOs() ? "★ " : "") + item.displayLabel();
+        }
+        dialogs.builder()
+                .setTitle("选择已配对的蓝河手表")
+                .setItems(labels, (dialog, index) -> {
+                    BlueOsWatchLink.Candidate chosen = candidates.get(index);
+                    app.link.bindBlueOsWatch(chosen.address(), chosen.name());
+                    toast.accept("已绑定 " + chosen.displayLabel() + "，请先在手表打开「腕上车控」");
+                    if (!app.hasService()) requestWearCommunication();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     void toggleService() {

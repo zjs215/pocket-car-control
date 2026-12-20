@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private static final int BLUETOOTH_REQUEST = 73;
     private static final int VOICE_NOTIFICATIONS_REQUEST = 74;
     private static final int GALAXY_PROXIMITY_REQUEST = 76;
+    private static final int BLUEOS_BLUETOOTH_REQUEST = 77;
     private static final String BIND_ID = "pendingWidgetId";
     private static final String SETTINGS_OPEN = "settingsOpen";
     private static final int NO_WIDGET = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -202,7 +203,7 @@ public final class MainActivity extends Activity {
             @Override public void toast(String message) { MainActivity.this.toast(message); }
         });
         wearableSection = new WearableSectionController(this, app, dialogs, ui,
-                BLUETOOTH_REQUEST, () -> {
+                BLUETOOTH_REQUEST, BLUEOS_BLUETOOTH_REQUEST, () -> {
             if (themeClock != null) themeClock.refresh();
         }, this::toast);
         bluetoothKeySection = new BluetoothKeyPanelController(this, app, homeDisplay, dialogs, ui,
@@ -1121,6 +1122,10 @@ public final class MainActivity extends Activity {
         }
         if (request == GALAXY_PROXIMITY_REQUEST) {
             bluetoothKeySection.onProximityPermissionResult(permissions, grants);
+            return;
+        }
+        if (request == BLUEOS_BLUETOOTH_REQUEST) {
+            wearableSection.onBlueOsPermissionResult();
             return;
         }
         if (request == BLUETOOTH_REQUEST) {

@@ -40,6 +40,7 @@ final class WearLink {
     private boolean discoveringVela;
     private String lastStatus = "通信服务未启动";
     private String lastVelaEnvironment = "未检查";
+    private String lastBlueOsStatus = "";
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
@@ -65,7 +66,56 @@ final class WearLink {
 
     String diagnosticSummary() {
         XiaomiLink xiaomi = vela();
-        return xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary();
+        String base = xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary();
+        if (!hasBlueOsTarget()) return base;
+        String blueStatus = blueOsStatus();
+        return base + " | 蓝河手表: " + blueOsTargetSummary() + (blueStatus.isEmpty() ? "" : " (" + blueStatus + ")");
+    }
+
+    boolean hasBlueOsTarget() {
+        return !prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim().isEmpty();
+    }
+
+    String blueOsTargetSummary() {
+        BlueOsWatchLink blueOs = blueOs();
+        if (blueOs != null) return blueOs.targetSummary();
+        String address = prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim();
+        if (address.isEmpty()) return "未绑定";
+        String name = prefs.getString(BlueOsWatchLink.PREF_NAME, "").trim();
+        String suffix = address.length() >= 5 ? address.substring(address.length() - 5) : address;
+        return (name.isEmpty() ? "蓝河手表" : name) + " (" + suffix + ")";
+    }
+
+    String blueOsStatus() {
+        BlueOsWatchLink blueOs = blueOs();
+        if (blueOs != null) return blueOs.status();
+        return hasBlueOsTarget() ? "启动穿戴通信后可连接已绑定手表" : "";
+    }
+
+    void bindBlueOsWatch(String address, String name) {
+        BlueOsWatchLink blueOs = blueOs();
+        if (blueOs != null) {
+            blueOs.bindTarget(address, name);
+            refreshStatus();
+            return;
+        }
+        prefs.edit()
+                .putString(BlueOsWatchLink.PREF_ADDRESS, address == null ? "" : address.trim())
+                .putString(BlueOsWatchLink.PREF_NAME, name == null ? "" : name.trim())
+                .apply();
+        onChange.run();
+    }
+
+    void clearBlueOsWatch() {
+        bindBlueOsWatch("", "");
+    }
+
+    void reconnectBlueOsWatch() {
+        BlueOsWatchLink blueOs = blueOs();
+        if (blueOs != null) {
+            blueOs.reconnectNow();
+            refreshStatus();
+        }
     }
 
     boolean isAuthorizing() {
@@ -87,6 +137,7 @@ final class WearLink {
         if (discovery != null) return;
         discovery = new WearDiscovery(prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
         open(ModuleRegistry.Wear.SPP);
+        open(ModuleRegistry.Wear.BLUEOS_BLE);
         if (phoneVisible && discovery.prefersWatch()) startDiscoveryWindow();
         reconcileDiscovery();
     }
@@ -125,7 +176,7 @@ final class WearLink {
     private void reconcileDiscovery() {
         if (discovery == null) return;
         XiaomiLink xiaomi = vela();
-        boolean watch = hasConfirmed(ModuleRegistry.Wear.SPP);
+        boolean watch = hasConfirmed(ModuleRegistry.Wear.SPP) || hasConfirmed(ModuleRegistry.Wear.BLUEOS_BLE);
         boolean velaReady = xiaomi != null && (hasConfirmed(ModuleRegistry.Wear.VELA) || xiaomi.hasVerifiedWearApp());
         boolean preferredWatch = discovery.prefersWatch();
         if (discovery.updateConnections(watch, velaReady)) startDiscoveryWindow();
@@ -216,24 +267,35 @@ final class WearLink {
 
     private XiaomiLink vela() { return (XiaomiLink) active.get(ModuleRegistry.Wear.VELA); }
 
+    private BlueOsWatchLink blueOs() { return (BlueOsWatchLink) active.get(ModuleRegistry.Wear.BLUEOS_BLE); }
+
     private void refreshStatus() {
         XiaomiLink xiaomi = vela();
         BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
+        BlueOsWatchLink blueOs = blueOs();
         String x = xiaomi == null ? "通信服务未启动" : xiaomi.status();
-        boolean btConnected = watch != null && watch.isConnected();
+        boolean sppConnected = watch != null && watch.isConnected();
+        boolean blueConnected = blueOs != null && blueOs.isConnected();
+        boolean btConnected = sppConnected || blueConnected;
         boolean preferBluetoothWatch = discovery != null && discovery.prefersWatch();
         if (xiaomi != null) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
-        String bluetooth = watch == null ? "" : watch.status();
-        String combined = xiaomi == null && watch != null
+        String bluetooth = blueConnected ? blueOs.status()
+                : (watch == null ? "" : watch.status());
+        if (bluetooth.isEmpty() && blueOs != null && blueOs.hasTarget()) {
+            bluetooth = blueOs.status();
+        }
+        String combined = xiaomi == null && (watch != null || blueOs != null)
                 ? (bluetooth.isEmpty() ? "等待手表重连（蓝牙直连）" : bluetooth)
-                : combineStatus(x, bluetooth, btConnected, watch != null && preferBluetoothWatch);
+                : combineStatus(x, bluetooth, btConnected, (watch != null || blueOs != null) && preferBluetoothWatch);
+        String blueStatus = blueOs == null ? "" : blueOs.status();
         List<String> devices = new ArrayList<>();
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
-        if (combined.equals(lastStatus) && devices.equals(connectedDevices)
+        if (combined.equals(lastStatus) && blueStatus.equals(lastBlueOsStatus) && devices.equals(connectedDevices)
                 && canAuthorize == lastCanAuthorize && authorizing == lastAuthorizing) return;
         lastStatus = combined;
+        lastBlueOsStatus = blueStatus;
         connectedDevices = List.copyOf(devices);
         lastCanAuthorize = canAuthorize;
         lastAuthorizing = authorizing;
@@ -248,7 +310,9 @@ final class WearLink {
                                 boolean bluetoothConnected, boolean preferBluetoothWatch) {
         String x = xiaomiStatus == null ? "" : xiaomiStatus;
         String b = bluetoothStatus == null ? "" : bluetoothStatus;
-        if (b.startsWith("蓝牙直连不可用：")) return b + (x.isEmpty() || x.equals("通信服务未启动") ? "" : "；" + x);
+        if (b.startsWith("蓝牙直连不可用：") || b.startsWith("蓝河直连不可用：")) {
+            return b + (x.isEmpty() || x.equals("通信服务未启动") ? "" : "；" + x);
+        }
         if (bluetoothConnected && !b.isEmpty()) {
             if (x.equals("已收到手环消息")) return "已收到穿戴设备消息";
             if (!x.startsWith("手环已连接，等待打开")) return b;

@@ -125,8 +125,8 @@ final class ModuleRegistry {
 
     enum Wear {
         VELA(XiaomiLink::new),
-        SPP((context, main, receiver, disconnected, changed, diagnostics) ->
-                new BluetoothWatchLink(context, main, receiver, disconnected, changed, diagnostics));
+        SPP(BluetoothWatchLink::new),
+        BLUEOS_BLE(BlueOsWatchLink::new);
 
         private final WearFactory factory;
 

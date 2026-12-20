@@ -1077,6 +1077,12 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
                     }
+                    if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
+                        hello.put("features", new JSONArray().put("confirm").put("cancel").put("refresh")
+                                .put(BandMessage.COMPACT_EXECUTE_ACK));
+                        hello.remove("theme");
+                        return hello;
+                    }
                     hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
                     return hello;
                 });
@@ -1172,6 +1178,11 @@ public final class GarageApp extends Application {
             JSONObject response = wireState(builder.build(), themeDay);
             if (session.transport() == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
+            } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
+                response.remove("actionIcons");
+                response.remove("carImageHash");
+                response.remove("carImageChunks");
+                response.remove("theme");
             }
             return response;
         });
