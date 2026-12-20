@@ -95,4 +95,24 @@ public final class NetworkSuppressionGateTest {
         assertFalse(gate.blocksAutomation(true, configured, -75));
         assertTrue(gate.blocksAutomation(true, configured, -80));
     }
+
+    @Test public void suppressesSmallStrongWifiJitterWhilePreservingImmediateDecisionBandUpdates() {
+        var strongA = new NetworkSuppressionGate.WifiSnapshot("Home-5G", -46, true);
+        var strongB = new NetworkSuppressionGate.WifiSnapshot("Home-5G", -48, true);
+        var strongSwing = new NetworkSuppressionGate.WifiSnapshot("Home-5G", -52, true);
+        assertFalse(NetworkSuppressionGate.shouldNotifyChange(strongA, strongB));
+        assertTrue(NetworkSuppressionGate.shouldNotifyChange(strongA, strongSwing));
+
+        // Entering or moving inside the [-86, -54] dBm decision band notifies on every 1 dBm step.
+        var edge = new NetworkSuppressionGate.WifiSnapshot("Home-5G", -54, true);
+        var edgeDrop = new NetworkSuppressionGate.WifiSnapshot("Home-5G", -55, true);
+        assertTrue(NetworkSuppressionGate.shouldNotifyChange(strongB, edge));
+        assertTrue(NetworkSuppressionGate.shouldNotifyChange(edge, edgeDrop));
+
+        // SSID or validation state changes always notify immediately.
+        assertTrue(NetworkSuppressionGate.shouldNotifyChange(strongA,
+                new NetworkSuppressionGate.WifiSnapshot("Home-5G", -46, false)));
+        assertTrue(NetworkSuppressionGate.shouldNotifyChange(strongA,
+                new NetworkSuppressionGate.WifiSnapshot("Office", -46, true)));
+    }
 }

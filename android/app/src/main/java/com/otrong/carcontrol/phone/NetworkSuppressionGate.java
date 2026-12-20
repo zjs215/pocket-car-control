@@ -52,14 +52,19 @@ final class NetworkSuppressionGate {
         }
     }
 
+    static final int ACTIVE_DECISION_MIN_DBM = MIN_THRESHOLD_DBM - 1;
+    static final int ACTIVE_DECISION_MAX_DBM = MAX_THRESHOLD_DBM + 11;
+    static final int STRONG_SIGNAL_STEP_DBM = 6;
+
     private volatile WifiSnapshot snapshot = WifiSnapshot.EMPTY;
+    private volatile WifiSnapshot lastNotifiedSnapshot = WifiSnapshot.EMPTY;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver rssiReceiver;
 
     void start(Context context, Runnable changed) {
         stop(context);
-        updateSnapshot(readCurrentSnapshot(context));
+        updateAndResetNotified(readCurrentSnapshot(context));
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager != null) {
             ConnectivityManager.NetworkCallback callback = createCallback(context, changed);
@@ -82,7 +87,7 @@ final class NetworkSuppressionGate {
                 if (current.hasSsid() && intentRssi != UNKNOWN_RSSI) {
                     current = new WifiSnapshot(current.ssid(), intentRssi, current.validated());
                 }
-                if (updateSnapshot(current)) changed.run();
+                if (updateSnapshotForCallback(current)) changed.run();
             }
         };
         IntentFilter filter = new IntentFilter(WifiManager.RSSI_CHANGED_ACTION);
@@ -117,51 +122,84 @@ final class NetworkSuppressionGate {
         connectivityManager = null;
         networkCallback = null;
         snapshot = WifiSnapshot.EMPTY;
+        lastNotifiedSnapshot = WifiSnapshot.EMPTY;
     }
 
     private ConnectivityManager.NetworkCallback createCallback(Context context, Runnable changed) {
         if (Build.VERSION.SDK_INT >= 31) {
             return new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
                 @Override public void onAvailable(Network network) {
-                    if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
                 }
 
                 @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
                     WifiSnapshot next = snapshotFromCapabilities(context, capabilities);
-                    if (updateSnapshot(next)) changed.run();
+                    if (updateSnapshotForCallback(next)) changed.run();
                 }
 
                 @Override public void onLost(Network network) {
-                    if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
                 }
 
                 @Override public void onUnavailable() {
-                    if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
                 }
             };
         }
         return new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
-                if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
             }
 
             @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
                 WifiSnapshot next = snapshotFromCapabilities(context, capabilities);
-                if (updateSnapshot(next)) changed.run();
+                if (updateSnapshotForCallback(next)) changed.run();
             }
 
             @Override public void onLost(Network network) {
-                if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
             }
 
             @Override public void onUnavailable() {
-                if (updateSnapshot(readCurrentSnapshot(context))) changed.run();
+                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
             }
         };
     }
 
     boolean updateSsid(String rawSsid) {
         return updateSnapshot(new WifiSnapshot(normalizeSsid(rawSsid), UNKNOWN_RSSI, true));
+    }
+
+    private void updateAndResetNotified(WifiSnapshot raw) {
+        updateSnapshot(raw);
+        lastNotifiedSnapshot = snapshot;
+    }
+
+    private boolean updateSnapshotForCallback(WifiSnapshot raw) {
+        WifiSnapshot next = raw == null ? WifiSnapshot.EMPTY
+                : new WifiSnapshot(normalizeSsid(raw.ssid()), normalizeRssi(raw.rssiDbm()), raw.validated());
+        if (Objects.equals(next, snapshot)) return false;
+        snapshot = next;
+        if (!shouldNotifyChange(lastNotifiedSnapshot, next)) return false;
+        lastNotifiedSnapshot = next;
+        return true;
+    }
+
+    static boolean shouldNotifyChange(WifiSnapshot baseline, WifiSnapshot next) {
+        if (Objects.equals(baseline, next)) return false;
+        if (baseline == null || next == null) return true;
+        if (!Objects.equals(baseline.ssid(), next.ssid()) || baseline.validated() != next.validated()) {
+            return true;
+        }
+        if (!next.hasSsid()) return false;
+        int prevRssi = baseline.rssiDbm();
+        int nextRssi = next.rssiDbm();
+        if (prevRssi == UNKNOWN_RSSI || nextRssi == UNKNOWN_RSSI) return true;
+        if ((prevRssi >= ACTIVE_DECISION_MIN_DBM && prevRssi <= ACTIVE_DECISION_MAX_DBM)
+                || (nextRssi >= ACTIVE_DECISION_MIN_DBM && nextRssi <= ACTIVE_DECISION_MAX_DBM)) {
+            return true;
+        }
+        return Math.abs(prevRssi - nextRssi) >= STRONG_SIGNAL_STEP_DBM;
     }
 
     boolean updateSnapshot(WifiSnapshot raw) {

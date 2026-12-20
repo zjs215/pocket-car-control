@@ -1,11 +1,16 @@
 package com.otrong.carcontrol.phone;
 
+import android.bluetooth.BluetoothDevice;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -32,9 +37,10 @@ final class XiaomiLink implements WearTransport {
     private static final String MI_HEALTH_PACKAGE = "com.mi.health";
     private static final String LEGACY_WEARABLE_PACKAGE = "com.xiaomi.wearable";
     private static final long AUTHORIZE_TIMEOUT_MS = 15_000;
-    private static final long NODE_POLL_MS = 5_000;
+    static final long NODE_POLL_MS = 5_000;
+    static final long SCREEN_OFF_NODE_POLL_MS = 60_000;
     private static final long NODE_REPLY_TIMEOUT_MS = 10_000;
-    private static final long MAX_IDLE_POLL_MS = 30_000;
+    private static final long MAX_IDLE_POLL_MS = 60_000;
     private static final long LISTENER_TIMEOUT_MS = 12_000;
 
     private record Registration(String node, Object token, OnMessageReceivedListener callback) {}
@@ -103,8 +109,26 @@ final class XiaomiLink implements WearTransport {
     private String lastListenerError = "";
     private NodeApi nodes;
     private AuthApi auth;
+    private final BroadcastReceiver interactiveReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context ignored, Intent intent) {
+            String action = intent == null ? "" : intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                screenInteractive = false;
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)
+                    || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                if (Intent.ACTION_SCREEN_ON.equals(action)) screenInteractive = true;
+                if (active) {
+                    idlePollMs = targetNodePollMs(screenInteractive);
+                    schedulePoll(0);
+                }
+            }
+        }
+    };
+
     private ServiceApi serviceApi;
     private boolean serviceListenerRegistered;
+    private boolean interactiveReceiverRegistered;
+    private boolean screenInteractive = true;
     private boolean active;
     private boolean authorizing;
     private int generation;
@@ -253,6 +277,9 @@ final class XiaomiLink implements WearTransport {
         lastCheckError = "";
         lastNodeSignature = "";
         emptyNodesLogged = false;
+        PowerManager power = context.getSystemService(PowerManager.class);
+        screenInteractive = power == null || power.isInteractive();
+        registerInteractiveReceiver();
         // Keep the existing SDK reconnect behavior even if the initial package probe fails.
         probe();
         setStatus("正在连接小米运动健康");
@@ -266,6 +293,7 @@ final class XiaomiLink implements WearTransport {
             poll();
         } catch (RuntimeException unavailable) {
             active = false;
+            unregisterInteractiveReceiver();
             String detail = WearDiagnostics.describeSdkError(unavailable);
             Log.w(TAG, "Wearable service initialization failed", unavailable);
             diagnostics.log("小米通信 SDK 启动失败", detail + " | " + environmentSummary, true);
@@ -276,6 +304,7 @@ final class XiaomiLink implements WearTransport {
     @Override public void close() {
         active = false;
         generation++;
+        unregisterInteractiveReceiver();
         main.removeCallbacks(poll);
         invalidateNodePoll();
         cancelAuthorizationWait();
@@ -314,6 +343,35 @@ final class XiaomiLink implements WearTransport {
                     }));
         } catch (RuntimeException unavailable) {
             onFailure.accept(WearDiagnostics.describeSdkError(unavailable));
+        }
+    }
+
+    static long targetNodePollMs(boolean screenInteractive) {
+        return screenInteractive ? NODE_POLL_MS : SCREEN_OFF_NODE_POLL_MS;
+    }
+
+    private void registerInteractiveReceiver() {
+        if (interactiveReceiverRegistered) return;
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(interactiveReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(interactiveReceiver, filter);
+            }
+            interactiveReceiverRegistered = true;
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void unregisterInteractiveReceiver() {
+        if (!interactiveReceiverRegistered) return;
+        interactiveReceiverRegistered = false;
+        try {
+            context.unregisterReceiver(interactiveReceiver);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -424,10 +482,10 @@ final class XiaomiLink implements WearTransport {
         checkedWearApp.retainAll(current);
         missingWearApps.retainAll(current);
         boolean verifiedAppsChanged = verifiedWearApps.retainAll(current);
-        // A connected SDK does not expose a node-connect event. Keep discovery prompt
-        // even when the last device has gone offline.
-        idlePollMs = NODE_POLL_MS;
-        schedulePoll(NODE_POLL_MS);
+        // MessageApi remains push-driven while screen is off; slow down discovery IPC during standby.
+        long nextPollMs = targetNodePollMs(screenInteractive);
+        idlePollMs = nextPollMs;
+        schedulePoll(nextPollMs);
         devices.sort(String::compareTo);
         updateConnectedDevices(devices);
         if (verifiedAppsChanged) onChange.run();

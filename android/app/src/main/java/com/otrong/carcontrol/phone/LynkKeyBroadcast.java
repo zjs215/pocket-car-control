@@ -23,6 +23,7 @@ final class LynkKeyBroadcast {
     private long lastRestartAt = -1;
     private int consecutiveStaleRestarts;
     private boolean fast;
+    private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
     private String reconnectName = "";
     private String scanAddress = "";
     private String error = "";
@@ -48,25 +49,32 @@ final class LynkKeyBroadcast {
 
     void resetStaleRestarts() { consecutiveStaleRestarts = 0; }
 
-    @SuppressLint("MissingPermission")
     void update(long now, boolean preparingWindow, boolean discoverByName, Consumer<CarTransport.Sample> samples,
                 Consumer<CarTransport.Sample> reconnectSamples) {
-        boolean wantFast = !preparingWindow && lastSeen >= 0 && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
+        update(now, preparingWindow, false, discoverByName, samples, reconnectSamples);
+    }
+
+    @SuppressLint("MissingPermission")
+    void update(long now, boolean preparingWindow, boolean homeSuppressed, boolean discoverByName,
+                Consumer<CarTransport.Sample> samples, Consumer<CarTransport.Sample> reconnectSamples) {
+        boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0 && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(wantFast, homeSuppressed);
         String nameFilter = discoverByName ? key.savedName() : "";
         String reviewedAddress = key.reviewedScanAddress(run);
-        if (transport.scanning() && wantFast == fast && nameFilter.equals(reconnectName)
+        if (transport.scanning() && desiredMode == currentScanMode && nameFilter.equals(reconnectName)
                 && scanAddress.equals(reviewedAddress)) return;
         if (now < Math.max(retryAt, budget.nextStartAt(now))) {
             if (!transport.scanning()) state = error.isEmpty() ? GalaxyProximity.ScanState.STARTING : GalaxyProximity.ScanState.RECOVERING;
             return;
         }
         fast = wantFast;
+        currentScanMode = desiredMode;
         reconnectName = nameFilter;
         scanAddress = reviewedAddress;
         budget.started(now);
         try {
             transport.startScanning(context, reviewedAddress, nameFilter,
-                    fast ? ScanSettings.SCAN_MODE_LOW_LATENCY : ScanSettings.SCAN_MODE_BALANCED,
+                    desiredMode,
                     (ad, sample) -> {
                         if (!key.current(run)) return;
                         lastCallbackAt = SystemClock.elapsedRealtime();
@@ -89,15 +97,22 @@ final class LynkKeyBroadcast {
                     }, code -> failed(SystemClock.elapsedRealtime(), code));
             scanStartedAt = now;
             error = "";
-            state = fast ? GalaxyProximity.ScanState.FAST : GalaxyProximity.ScanState.BALANCED;
+            state = fast ? GalaxyProximity.ScanState.FAST
+                    : (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER
+                            ? GalaxyProximity.ScanState.LOW_POWER : GalaxyProximity.ScanState.BALANCED);
         } catch (IllegalStateException | SecurityException | IllegalArgumentException unavailable) {
             failed(now, 0);
         }
     }
 
     void checkHealth(long now, boolean connectedRssiActive, boolean interactive, boolean forceInteractive) {
+        checkHealth(now, connectedRssiActive, false, interactive, forceInteractive);
+    }
+
+    void checkHealth(long now, boolean connectedRssiActive, boolean homeSuppressed,
+                     boolean interactive, boolean forceInteractive) {
         var action = GalaxyKeyScanHealthPolicy.evaluate(transport.scanning(), connectedRssiActive,
-                interactive, forceInteractive, now, scanStartedAt, lastCallbackAt, lastRestartAt,
+                homeSuppressed, interactive, forceInteractive, now, scanStartedAt, lastCallbackAt, lastRestartAt,
                 consecutiveStaleRestarts);
         if (action == GalaxyKeyScanHealthPolicy.Action.NONE) return;
         lastRestartAt = now;

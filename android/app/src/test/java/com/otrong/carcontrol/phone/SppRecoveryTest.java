@@ -40,4 +40,9 @@ public final class SppRecoveryTest {
         assertEquals("手表已连接（蓝牙直连）", WearLink.combineStatus("等待手环连接", "手表已连接（蓝牙直连）", true));
         assertNotEquals(BluetoothWatchLink.SERVICE_UUID, BluetoothWatchLink.INSECURE_SERVICE_UUID);
     }
+
+    @Test public void xiaomiDiscoveryPollSlowsDownDuringScreenOffStandby() {
+        assertEquals(5_000L, XiaomiLink.targetNodePollMs(true));
+        assertEquals(60_000L, XiaomiLink.targetNodePollMs(false));
+    }
 }

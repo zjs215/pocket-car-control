@@ -44,12 +44,12 @@ final class GalaxyProximity {
 
     enum ScanState {
         STOPPED("未扫描"), STARTING("扫描启动中"), PAUSED("扫描已暂停"), CONNECTED("连接态测距"),
-        RECOVERING("扫描恢复中"), BALANCED("平衡扫描"), FAST("快速扫描");
+        RECOVERING("扫描恢复中"), LOW_POWER("省电扫描"), BALANCED("平衡扫描"), FAST("快速扫描");
 
         final String label;
 
         ScanState(String label) { this.label = label; }
-        boolean scanning() { return this == BALANCED || this == FAST; }
+        boolean scanning() { return this == LOW_POWER || this == BALANCED || this == FAST; }
     }
 
     private final GarageApp app;

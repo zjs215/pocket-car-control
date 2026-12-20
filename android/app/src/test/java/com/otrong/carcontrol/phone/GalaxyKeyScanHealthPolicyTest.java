@@ -74,4 +74,20 @@ public final class GalaxyKeyScanHealthPolicyTest {
         assertFalse(boost.active(31_000L));
         assertTrue(boost.onDiscoveryHint(31_000L, true, false));
     }
+
+    @Test public void suppressesBackgroundRestartsAtHomeAndEntersDeepIdleAfterFourRestarts() {
+        // Confirmed at home on Wi-Fi: never tear down BLE hardware scanner unless forceInteractive on screen-on.
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, true, false, false, 600_000L, 1_000L, 0L, 0L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.HARD_RESET,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, true, true, true, 20_000L, 1_000L, 0L, 0L, 0));
+
+        // After 4 stale restarts away from the vehicle, back off to 15 minutes instead of 3 minutes.
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, false,
+                        500_000L, 100_000L, 0L, 100_000L, 4));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.RESTART,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, false, false,
+                        100_000L + GalaxyKeyScanHealthPolicy.DEEP_IDLE_STALE_MS, 100_000L, 0L, 100_000L, 4));
+    }
 }

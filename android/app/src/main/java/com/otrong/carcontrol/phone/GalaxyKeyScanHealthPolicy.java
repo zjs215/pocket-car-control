@@ -10,10 +10,12 @@ final class GalaxyKeyScanHealthPolicy {
 
     static final long STALE_CALLBACK_MS = 30_000L;
     static final long IDLE_BACKOFF_STALE_MS = 180_000L;
+    static final long DEEP_IDLE_STALE_MS = 15 * 60_000L;
     static final long INTERACTIVE_STALE_CALLBACK_MS = 8_000L;
     static final long RESTART_THROTTLE_MS = 25_000L;
     static final long INTERACTIVE_FORCE_THROTTLE_MS = 8_000L;
     static final int HARD_RESET_AFTER_RESTARTS = 2;
+    static final int DEEP_IDLE_AFTER_RESTARTS = 4;
 
     static final long HARD_RESET_RETRY_MS = 3_000L;
     static final long NORMAL_RETRY_MS = 1_800L;
@@ -105,11 +107,27 @@ final class GalaxyKeyScanHealthPolicy {
                            long nowMs, long scanStartedAtMs,
                            long lastCallbackAtMs, long lastRestartAtMs,
                            int consecutiveStaleRestarts) {
-        if (!scanning || connectedRssiActive) return Action.NONE;
+        return evaluate(scanning, connectedRssiActive, false, interactive, forceInteractive,
+                nowMs, scanStartedAtMs, lastCallbackAtMs, lastRestartAtMs, consecutiveStaleRestarts);
+    }
+
+    static Action evaluate(boolean scanning, boolean connectedRssiActive,
+                           boolean homeSuppressed,
+                           boolean interactive, boolean forceInteractive,
+                           long nowMs, long scanStartedAtMs,
+                           long lastCallbackAtMs, long lastRestartAtMs,
+                           int consecutiveStaleRestarts) {
+        if (!scanning || connectedRssiActive || (homeSuppressed && !forceInteractive)) return Action.NONE;
         long lastEvidenceAtMs = Math.max(scanStartedAtMs, lastCallbackAtMs);
+        boolean deepIdle = consecutiveStaleRestarts >= DEEP_IDLE_AFTER_RESTARTS;
         boolean idleBackedOff = consecutiveStaleRestarts >= HARD_RESET_AFTER_RESTARTS;
+        long backoffWindowMs = deepIdle ? DEEP_IDLE_STALE_MS : IDLE_BACKOFF_STALE_MS;
         long staleMs;
-        if (forceInteractive || interactive) {
+        if (forceInteractive) {
+            staleMs = INTERACTIVE_STALE_CALLBACK_MS;
+        } else if (deepIdle) {
+            staleMs = DEEP_IDLE_STALE_MS;
+        } else if (interactive) {
             staleMs = INTERACTIVE_STALE_CALLBACK_MS;
         } else if (idleBackedOff) {
             staleMs = IDLE_BACKOFF_STALE_MS;
@@ -120,7 +138,7 @@ final class GalaxyKeyScanHealthPolicy {
 
         long throttleMs = forceInteractive
                 ? INTERACTIVE_FORCE_THROTTLE_MS
-                : (idleBackedOff ? IDLE_BACKOFF_STALE_MS : RESTART_THROTTLE_MS);
+                : (idleBackedOff ? backoffWindowMs : RESTART_THROTTLE_MS);
         if (lastRestartAtMs > 0L && nowMs - lastRestartAtMs < throttleMs) return Action.NONE;
 
         if (forceInteractive) return Action.HARD_RESET;

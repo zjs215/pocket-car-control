@@ -55,6 +55,13 @@ final class BluetoothWatchLink implements WearTransport {
     private final Object bluetoothState = new Object();
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context ignored, Intent intent) {
+            String action = intent == null ? "" : intent.getAction();
+            if (Intent.ACTION_USER_PRESENT.equals(action)
+                    && serverSocket != null && compatServerSocket != null
+                    && acceptThread != null && acceptThread.isAlive()
+                    && compatAcceptThread != null && compatAcceptThread.isAlive()) {
+                return;
+            }
             synchronized (bluetoothState) {
                 bluetoothState.notifyAll();
             }
@@ -120,7 +127,6 @@ final class BluetoothWatchLink implements WearTransport {
         BluetoothAdapter adapter = adapter();
         IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
-        filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(stateReceiver, filter, Context.RECEIVER_EXPORTED);
         else context.registerReceiver(stateReceiver, filter);
@@ -163,8 +169,8 @@ final class BluetoothWatchLink implements WearTransport {
                 listenerUnavailable(generation, "监听线程退出，正在恢复", "listener_failed");
             }
             startListeners(adapter(), generation);
+            main.postDelayed(healthCheck, 3_000);
         }
-        main.postDelayed(healthCheck, 3_000);
     }
 
     private void listenerUnavailable(int requestGeneration, String reason, String code) {
@@ -193,6 +199,9 @@ final class BluetoothWatchLink implements WearTransport {
         active = false;
         main.removeCallbacks(healthCheck);
         generation++;
+        synchronized (bluetoothState) {
+            bluetoothState.notifyAll();
+        }
         context.unregisterReceiver(stateReceiver);
         closeQuietly(serverSocket);
         closeQuietly(compatServerSocket);
@@ -230,6 +239,17 @@ final class BluetoothWatchLink implements WearTransport {
 
     @SuppressLint("MissingPermission")
     private void acceptLoop(BluetoothAdapter adapter, int requestGeneration, boolean secure) {
+        try {
+            acceptLoopInner(adapter, requestGeneration, secure);
+        } finally {
+            if (active && generation == requestGeneration) {
+                main.postDelayed(healthCheck, 3_000);
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void acceptLoopInner(BluetoothAdapter adapter, int requestGeneration, boolean secure) {
         while (active && generation == requestGeneration) {
             BluetoothServerSocket listener = null;
             try {
@@ -281,7 +301,7 @@ final class BluetoothWatchLink implements WearTransport {
                 if (permission && adapter != null && adapter.isEnabled()) return true;
                 listenerUnavailable(requestGeneration, permission ? "请开启手机蓝牙" : "请允许附近设备权限",
                         permission ? "bluetooth_unavailable" : "permission_revoked");
-                bluetoothState.wait(1_500);
+                bluetoothState.wait();
             }
         }
         return false;
