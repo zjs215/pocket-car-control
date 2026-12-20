@@ -44,6 +44,7 @@ class GalaxyWidgets implements BrandAdapter {
     private static final long REFRESH_TIMEOUT_MS = 9_000;
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
+    static final long EXTERNAL_CONTROL_MAX_AGE_MS = 10 * 60_000L;
     private static final Control WAITING_FOR_WIDGET = new Control(null, "等待官方卡片更新");
     private static final String STATE_CONFIGURE_ID = "pendingConfigureWidgetId";
     private static final String STATE_CONFIGURE_PAUSED = "pendingConfigurePaused";
@@ -837,7 +838,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (config.ownerButtons != null) {
             long age = System.currentTimeMillis() - card.latest.updatedAt();
             boolean guest = tree.showsGuest(card.view);
-            if (age < 0L || age > 120_000L || guest) return Collections.emptyMap();
+            if (age < 0L || age > EXTERNAL_CONTROL_MAX_AGE_MS || guest) return Collections.emptyMap();
         }
         if (config.readOnly() || card == null || !hasNormalLayout(card)
                 || config.external() && !card.validReading) {
@@ -1407,11 +1408,15 @@ class GalaxyWidgets implements BrandAdapter {
         return card != null && refreshButton(card) != null;
     }
 
+    boolean canUseCachedControlReading() {
+        Card card = primary();
+        return card != null && hasNormalLayout(card) && card.validReading && !needsConfiguration(card)
+                && !tree.loading(card.view) && !tree.confirmationVisible(card.view);
+    }
+
     boolean canBypassMissingRefreshButton() {
         Card card = primary();
-        return card != null && hasNormalLayout(card) && !needsConfiguration(card)
-                && !tree.loading(card.view) && !tree.confirmationVisible(card.view)
-                && refreshButton(card) == null;
+        return canUseCachedControlReading() && refreshButton(card) == null;
     }
 
     private View refreshButton(Card card) {

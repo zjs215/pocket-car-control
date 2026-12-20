@@ -456,9 +456,26 @@ final class ActionRouter {
                 target -> prepareCurrent(session, request), (state, note) -> app.reply(session, request, state, note));
     }
 
-    static String refreshFailureMessage(String brandName, long elapsedMs, long ageMs) {
-        if (elapsedMs > 9000) return brandName + "刷新超时（9 秒未回帧），请稍后重试";
-        if (ageMs < 0 || ageMs > 120000) return brandName + "车况数据已过期（超过 2 分钟），请稍后重试";
+    static final long REFRESH_CALLBACK_LIMIT_MS = 10_500L;
+
+    static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard, boolean minutePrecision,
+                                          long previousTime, long updatedAt, long ageMs, long elapsedMs) {
+        if (elapsedMs < 0L || elapsedMs > REFRESH_CALLBACK_LIMIT_MS) return false;
+        if (ageMs < 0L || ageMs > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS) return false;
+        if (updatedAt <= 0L || updatedAt < previousTime) return false;
+        boolean cachedFreshCard = "cached".equals(state) && canUseCachedCard;
+        if (!"refreshed".equals(state) && !cachedFreshCard) return false;
+        boolean sameTimeAllowed = minutePrecision || cachedFreshCard;
+        return updatedAt > previousTime || sameTimeAllowed;
+    }
+
+    static String refreshFailureMessage(String brandName, String state, long elapsedMs, long ageMs) {
+        boolean expired = ageMs < 0L || ageMs > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS;
+        boolean timedOut = elapsedMs > REFRESH_CALLBACK_LIMIT_MS
+                || (!"refreshed".equals(state) && elapsedMs >= 8_500L);
+        if (timedOut && expired) return brandName + "刷新超时（9 秒未回帧）且车况已超过 10 分钟，请稍后重试";
+        if (timedOut) return brandName + "刷新超时（9 秒未回帧），请稍后重试";
+        if (expired) return brandName + "车况数据已过期（超过 10 分钟），请稍后重试";
         return brandName + "车况未更新，请稍后重试";
     }
 
@@ -483,19 +500,14 @@ final class ActionRouter {
         widgets.refresh((state, note) -> {
             var reading = widgets.read();
             long age = widgets.externalControlReadingAgeMs(System.currentTimeMillis());
-            boolean passiveFreshCard = "cached".equals(state)
-                    && app.brand.controls != null && app.brand.controls.isIconButtons()
-                    && widgets.canBypassMissingRefreshButton();
-            boolean sameTimeRefresh = (app.brand.controls != null && app.brand.controls.minutePrecision()
-                    || passiveFreshCard) && reading.updatedAt() == previousTime;
+            long elapsed = SystemClock.elapsedRealtime() - started;
+            boolean canUseCached = app.brand.controls != null && widgets.canUseCachedControlReading();
+            boolean minutePrecision = app.brand.controls != null && app.brand.controls.minutePrecision();
             if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
                     || widgets != app.widgets || card != widgets.primary()
-                    || (!"refreshed".equals(state) && !passiveFreshCard)
-                    || reading.updatedAt() < previousTime
-                    || reading.updatedAt() == previousTime && !sameTimeRefresh
-                    || age < 0 || age > 120000
-                    || SystemClock.elapsedRealtime() - started > 9000) {
-                result.accept("blocked", refreshFailureMessage(brandName, SystemClock.elapsedRealtime() - started, age));
+                    || !canAcceptRefreshResult(state, canUseCached, minutePrecision,
+                            previousTime, reading.updatedAt(), age, elapsed)) {
+                result.accept("blocked", refreshFailureMessage(brandName, state, elapsed, age));
                 return;
             }
             CarImage.Packaged afterImage = hasVehicleName ? null : widgets.carImage();
@@ -509,7 +521,8 @@ final class ActionRouter {
             if (vehicleChanged || after == null || !after.ready()
                     || after.target() == null || !before.target().slot().equals(after.target().slot())
                     || !before.target().title().equals(after.target().title())
-                    || before.target().direction() != after.target().direction()) {
+                    || (confirmations.switchStateCheckEnabled()
+                            && before.target().direction() != after.target().direction())) {
                 result.accept("blocked", brandName + "按钮或方向已变化，请重新选择");
                 return;
             }
@@ -567,7 +580,7 @@ final class ActionRouter {
     private void dispatchLi(AuthorizedTarget authorized, String token, BooleanSupplier entryReady,
                             GalaxyWidgets.RefreshResult result) {
         long age = app.widgets.externalControlReadingAgeMs(System.currentTimeMillis());
-        if (!entryReady.getAsBoolean() || (confirmations.strictRefreshEnabled() && (age < 0 || age > 120000))) {
+        if (!entryReady.getAsBoolean() || (confirmations.strictRefreshEnabled() && (age < 0 || age > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS))) {
             result.accept("blocked", externalCarBrand() + "车况或确认已失效，请重新选择");
             return;
         }

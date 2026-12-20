@@ -198,14 +198,32 @@ public final class ConfirmationTest {
         assertTrue(ConfirmationCoordinator.readStrictRefresh(prefs, BrandConfig.GALAXY));
     }
 
+    @Test public void refreshAcceptanceAllowsTenMinuteWindowAndCachedFreshFallback() {
+        long t0 = 1_700_000_000_000L;
+        // Normal refreshed response within 10 minutes
+        assertTrue(ActionRouter.canAcceptRefreshResult("refreshed", true, true, t0, t0, 180_000L, 1_500L));
+        // 9-second timeout ("cached" at ~9015ms) automatically falls back when card is healthy and <= 10 min old
+        assertTrue(ActionRouter.canAcceptRefreshResult("cached", true, true, t0, t0, 90_000L, 9_020L));
+        assertTrue(ActionRouter.canAcceptRefreshResult("cached", true, false, t0, t0, 600_000L, 9_020L));
+        // Rejected when card is still loading / unhealthy (canUseCachedCard == false)
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", false, true, t0, t0, 60_000L, 9_020L));
+        // Rejected when reading is older than 10 minutes (> 600_000 ms)
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", true, true, t0, t0, 600_001L, 9_020L));
+        assertFalse(ActionRouter.canAcceptRefreshResult("refreshed", true, true, t0, t0 + 60_000L, 600_001L, 1_500L));
+        // Rejected when callback exceeds guard limit
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", true, true, t0, t0, 60_000L, 10_501L));
+    }
+
     @Test public void refreshFailureMessageDistinguishesTimeoutAndStaleData() {
         assertEquals("比亚迪刷新超时（9 秒未回帧），请稍后重试",
-                ActionRouter.refreshFailureMessage("比亚迪", 9001, 1000));
-        assertEquals("比亚迪车况数据已过期（超过 2 分钟），请稍后重试",
-                ActionRouter.refreshFailureMessage("比亚迪", 1200, 120001));
-        assertEquals("比亚迪车况数据已过期（超过 2 分钟），请稍后重试",
-                ActionRouter.refreshFailureMessage("比亚迪", 1200, -1));
+                ActionRouter.refreshFailureMessage("比亚迪", "cached", 9_020L, 60_000L));
+        assertEquals("比亚迪刷新超时（9 秒未回帧）且车况已超过 10 分钟，请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", "cached", 9_020L, 600_001L));
+        assertEquals("比亚迪车况数据已过期（超过 10 分钟），请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", "refreshed", 1_200L, 600_001L));
+        assertEquals("比亚迪车况数据已过期（超过 10 分钟），请稍后重试",
+                ActionRouter.refreshFailureMessage("比亚迪", "refreshed", 1_200L, -1L));
         assertEquals("比亚迪车况未更新，请稍后重试",
-                ActionRouter.refreshFailureMessage("比亚迪", 1200, 5000));
+                ActionRouter.refreshFailureMessage("比亚迪", "blocked", 1_200L, 5_000L));
     }
 }

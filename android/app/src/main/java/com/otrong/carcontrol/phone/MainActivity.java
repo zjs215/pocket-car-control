@@ -1979,7 +1979,7 @@ public final class MainActivity extends Activity {
             strictRefresh = addConfirmationSwitch(refreshRow, "控车前强制刷新",
                     app.actions.confirmations.strictRefreshEnabled(), switchWidth);
             add(fields, refreshRow, 8);
-            add(fields, text("开启后控车前先刷新官方小组件（9 秒超时 / 2 分钟内有效）；关闭后跳过等待直接下发。",
+            add(fields, text("开启后控车前先尝试刷新小组件（10 分钟内有效车况可在超时后自动兜底放行）；关闭后跳过等待直接下发。",
                     13, MUTED, false), 2);
         }
         Switch switchStateCheck = null;
