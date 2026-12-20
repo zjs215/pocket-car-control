@@ -164,7 +164,20 @@ if ($VivoTag) {
     if ($VivoTag -notmatch '^vivo-v(\d{1,6}\.\d{1,6}\.\d{1,6})$') { throw 'Invalid vivo release tag.' }
     $vivoVersion = $Matches[1]
     $vivoAssetName = "wrist-car-control-vivo-$vivoVersion.rpk"
-    $null = Copy-VerifiedRelease $VivoTag @($vivoAssetName)
+    $vivoPhoneAssetName = "pocket-car-control-vivo-ble-$vivoVersion.apk"
+    $vivoAssets = @($vivoAssetName)
+    $vivoPhoneItem = ''
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $ArtifactsDir $VivoTag) $vivoPhoneAssetName)) {
+        $vivoAssets += $vivoPhoneAssetName
+        $vivoPhoneItem = @"
+      <li id="vivo-phone-beta" class="pkg">
+        <a class="pkg-link" href="./$VivoTag/$vivoPhoneAssetName">vivo 蓝河测试配套手机端 APK v$vivoVersion</a><span class="badge badge-beta">内测</span>
+        <span class="desc">含蓝河手表 BLE 直连通道（未纳入正式版自动更新）。安装并授予「附近设备」权限后，在「穿戴设备 → 蓝河手表直连」中连接。</span>
+        <span class="desc"><a href="./$VivoTag/SHA256SUMS.txt">SHA-256 校验</a> · 独立标签 $VivoTag</span>
+      </li>
+"@
+    }
+    $null = Copy-VerifiedRelease $VivoTag $vivoAssets
     $vivoCard = @"
 
   <div class="card card-beta">
@@ -175,6 +188,7 @@ if ($VivoTag) {
         <span class="desc">适配 vivo WATCH / iQOO WATCH 蓝河系统系列（内测 / 实验状态，未纳入安装助手自动更新）。配套手机端需开启 BLE 同步开关使用。</span>
         <span class="desc"><a href="./$VivoTag/SHA256SUMS.txt">SHA-256 校验</a> · 独立标签 $VivoTag</span>
       </li>
+$vivoPhoneItem
     </ul>
   </div>
 "@

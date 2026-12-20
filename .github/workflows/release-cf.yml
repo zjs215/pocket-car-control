@@ -117,10 +117,15 @@ jobs:
             $candidate = $vRel.tag_name
             $vVer = $candidate.Substring('vivo-v'.Length)
             $vAsset = "wrist-car-control-vivo-$vVer.rpk"
+            $vPhoneAsset = "pocket-car-control-vivo-ble-$vVer.apk"
             if (($vAsset -in @($vRel.assets.name)) -and ('SHA256SUMS.txt' -in @($vRel.assets.name))) {
               $vDir = "artifacts/$candidate"
               New-Item -ItemType Directory -Force -Path $vDir | Out-Null
-              gh release download $candidate --repo $repo --dir $vDir --pattern $vAsset --pattern SHA256SUMS.txt
+              $vPatterns = @('--pattern', $vAsset, '--pattern', 'SHA256SUMS.txt')
+              if ($vPhoneAsset -in @($vRel.assets.name)) {
+                $vPatterns += @('--pattern', $vPhoneAsset)
+              }
+              gh release download $candidate --repo $repo --dir $vDir @vPatterns
               if ($LASTEXITCODE -eq 0) {
                 $vivoTag = $candidate
                 break
