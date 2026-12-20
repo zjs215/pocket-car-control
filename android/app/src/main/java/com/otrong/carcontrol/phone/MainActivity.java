@@ -1993,12 +1993,12 @@ public final class MainActivity extends Activity {
                     13, MUTED, false), 2);
         }
         if (app.brand.ownerButtons != null) {
-            add(fields, text("外置品牌默认开启穿戴和米家二次确认；关闭对应开关后可直接执行。请核对官方小组件当前绑定车辆和按钮动作（车窗按钮执行切换）。",
+            add(fields, text("外置品牌默认开启穿戴与米家确认；关闭后可直控，请核对官方小组件当前绑定车辆和按钮动作（车窗按钮执行切换）。",
                     13, MUTED, false), 4);
         } else if (app.brand.controls != null) {
             boolean iconButtons = app.brand.controls.isIconButtons();
-            add(fields, text("外置品牌默认开启穿戴和米家二次确认；关闭对应开关后可直接执行。控制仍会刷新车况并转交"
-                    + app.brand.appName + "小组件执行。"
+            add(fields, text("外置品牌默认开启穿戴与米家确认；关闭后可直控，指令将转交"
+                    + app.brand.appName + "小组件执行（是否先刷新车况及核对开关状态，按上方开关执行）。"
                     + (iconButtons ? "" : "理想车锁、车窗、尾门和授权驾驶会在 3 秒内自动完成官方卡片第二次点击校验。"),
                     13, MUTED, false), 4);
         }
@@ -2986,13 +2986,18 @@ public final class MainActivity extends Activity {
             app.disarm();
             return;
         }
+        String intro = app.brand.ownerButtons != null
+                ? "请确认官方小组件当前绑定车辆。穿戴和米家语音默认均需确认，可在「授权确认」中按动作及校验策略调整。"
+                : app.brand.controls != null
+                ? "请确认官方小组件选中目标车辆。穿戴和米家语音默认均需确认，可在「授权确认」中按动作及校验策略调整"
+                        + (app.brand.controls.isIconButtons() ? "。" : "，授权驾驶可能启动车辆。")
+                : "请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的授权确认选项触发对应的官方按钮。"
+                        + (app.brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "");
+        String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
         dialogs.builder()
                 .setTitle("允许车控")
-                .setMessage(app.brand.ownerButtons != null ? "请确认官方小组件当前绑定车辆。穿戴和米家语音默认均需二次确认，可在「授权确认」中按动作调整。"
-                        : app.brand.controls != null ? "请确认官方小组件选中目标车辆。穿戴和米家语音默认均需二次确认，可在「授权确认」中按动作调整，授权驾驶可能启动车辆。"
-                        : "请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的二次确认选项触发对应的官方按钮。"
-                        + (app.brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "")
-                        + "\n\n安全与免责提示：本工具为独立开源项目，与吉利汽车及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
+                .setMessage(intro
+                        + "\n\n安全与免责提示：本工具为独立开源项目，与" + disclaimerBrand + "及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
                         + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("已知晓并允许", (dialog, which) -> app.arm())
