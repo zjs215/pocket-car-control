@@ -43,6 +43,9 @@ final class XiaomiLink implements WearTransport {
     private static final long MAX_IDLE_POLL_MS = 60_000;
     private static final long LISTENER_TIMEOUT_MS = 12_000;
 
+    record ProbeDecision(Availability availability, String environmentSummary,
+                         boolean emitMissingWarning, boolean startSdkPolling, String parkedStatus) {}
+
     private record Registration(String node, Object token, OnMessageReceivedListener callback) {}
 
     private final Context context;
@@ -144,6 +147,8 @@ final class XiaomiLink implements WearTransport {
     private List<String> connectedDevices = List.of();
     private boolean emptyNodesLogged;
     private boolean preferBluetoothWatch;
+    private WearDeviceMode deviceMode = WearDeviceMode.AUTO;
+    private boolean parkedWithoutService;
 
     XiaomiLink(Context context, Handler main, Receiver receiver, Consumer<String> onDisconnect,
                Runnable onChange, DiagnosticSink diagnostics) {
@@ -157,6 +162,35 @@ final class XiaomiLink implements WearTransport {
 
     void setPreferBluetoothWatch(boolean prefer) {
         this.preferBluetoothWatch = prefer;
+    }
+
+    boolean isParkedWithoutService() {
+        return active && parkedWithoutService;
+    }
+
+    void setDeviceMode(WearDeviceMode mode) {
+        WearDeviceMode next = mode == null ? WearDeviceMode.AUTO : mode;
+        if (this.deviceMode == next) return;
+        this.deviceMode = next;
+        if (!active) return;
+        if (parkedWithoutService) {
+            parkedWithoutService = false;
+            startSdkSession();
+        } else if (next == WearDeviceMode.AUTO
+                && resolveWearableServicePackage(context.getPackageManager()).isEmpty()) {
+            teardownSdkSession();
+            parkedWithoutService = true;
+            setStatus("通信服务未启动");
+        }
+    }
+
+    void recheckParkedService() {
+        if (!active || !parkedWithoutService) return;
+        ProbeDecision decision = runProbe();
+        if (decision.startSdkPolling()) {
+            parkedWithoutService = false;
+            startSdkSessionAfterProbe();
+        }
     }
 
     @Override public String status() {
@@ -254,34 +288,70 @@ final class XiaomiLink implements WearTransport {
         setStatus("设备授权未完成：" + detail);
     }
 
-    @Override public Availability probe() {
+    static ProbeDecision evaluateProbe(String resolvedPackage, String miHealthVersion,
+                                       WearDeviceMode mode, DiagnosticSink diagnostics) {
+        String pkg = resolvedPackage == null ? "" : resolvedPackage.trim();
+        String ver = (miHealthVersion == null || miHealthVersion.isEmpty()) ? "未安装" : miHealthVersion;
+        WearDeviceMode effectiveMode = mode == null ? WearDeviceMode.AUTO : mode;
+        if (pkg.isEmpty()) {
+            String summary = "未解析到穿戴服务 (小米运动健康: " + ver + ")";
+            boolean explicitVela = effectiveMode == WearDeviceMode.XIAOMI_VELA;
+            if (explicitVela && diagnostics != null) {
+                diagnostics.log("未检测到小米通信服务",
+                        "未解析到 " + SERVICE_ACTION + "（小米运动健康版本: " + ver + "）", true);
+            }
+            // Never start NodeApi polling when XMS_WEARABLE_SERVICE is missing: the SDK queues unbound
+            // tasks indefinitely and triggers a misleading 10s timeout IllegalStateException.
+            String parkedStatus = explicitVela ? "等待安装小米运动健康" : "通信服务未启动";
+            return new ProbeDecision(Availability.MISSING_DEPENDENCY, summary, explicitVela, false, parkedStatus);
+        }
+        String summary = "服务包 " + pkg + " · 小米运动健康 " + ver;
+        if (diagnostics != null) {
+            diagnostics.log("检测到小米通信环境", summary, false);
+        }
+        return new ProbeDecision(Availability.READY, summary, false, true, "");
+    }
+
+    private ProbeDecision runProbe() {
         PackageManager pm = context.getPackageManager();
         String miHealthVersion = packageVersion(pm, MI_HEALTH_PACKAGE);
         String resolvedPackage = resolveWearableServicePackage(pm);
-        if (resolvedPackage.isEmpty()) {
-            environmentSummary = "未解析到穿戴服务 (小米运动健康: " + miHealthVersion + ")";
-            diagnostics.log("未检测到小米通信服务",
-                    "未解析到 " + SERVICE_ACTION + "（小米运动健康版本: " + miHealthVersion + "）", true);
-            return Availability.MISSING_DEPENDENCY;
-        }
-        environmentSummary = "服务包 " + resolvedPackage + " · 小米运动健康 " + miHealthVersion;
-        diagnostics.log("检测到小米通信环境", environmentSummary, false);
-        return Availability.READY;
+        ProbeDecision decision = evaluateProbe(resolvedPackage, miHealthVersion, deviceMode, diagnostics);
+        environmentSummary = decision.environmentSummary();
+        return decision;
+    }
+
+    @Override public Availability probe() {
+        return runProbe().availability();
     }
 
     @Override public void connect() {
         if (active) return;
         active = true;
+        parkedWithoutService = false;
         generation++;
         lastPollError = "";
         lastCheckError = "";
         lastNodeSignature = "";
         emptyNodesLogged = false;
+        startSdkSession();
+    }
+
+    private void startSdkSession() {
+        ProbeDecision decision = runProbe();
+        if (!decision.startSdkPolling()) {
+            parkedWithoutService = true;
+            setStatus(decision.parkedStatus());
+            return;
+        }
+        startSdkSessionAfterProbe();
+    }
+
+    private void startSdkSessionAfterProbe() {
         PowerManager power = context.getSystemService(PowerManager.class);
         screenInteractive = power == null || power.isInteractive();
         registerInteractiveReceiver();
-        // Keep the existing SDK reconnect behavior even if the initial package probe fails.
-        probe();
+        // Keep the existing SDK reconnect behavior when explicitly in XIAOMI_VELA mode or when service exists.
         setStatus("正在连接小米运动健康");
         try {
             if (messages == null) messages = Wearable.getMessageApi(context);
@@ -293,6 +363,7 @@ final class XiaomiLink implements WearTransport {
             poll();
         } catch (RuntimeException unavailable) {
             active = false;
+            parkedWithoutService = false;
             unregisterInteractiveReceiver();
             String detail = WearDiagnostics.describeSdkError(unavailable);
             Log.w(TAG, "Wearable service initialization failed", unavailable);
@@ -301,9 +372,7 @@ final class XiaomiLink implements WearTransport {
         }
     }
 
-    @Override public void close() {
-        active = false;
-        generation++;
+    private void teardownSdkSession() {
         unregisterInteractiveReceiver();
         main.removeCallbacks(poll);
         invalidateNodePoll();
@@ -326,6 +395,13 @@ final class XiaomiLink implements WearTransport {
         auth = null;
         serviceApi = null;
         connectedDevices = List.of();
+    }
+
+    @Override public void close() {
+        active = false;
+        parkedWithoutService = false;
+        generation++;
+        teardownSdkSession();
         setStatus("通信服务未启动");
     }
 
@@ -439,19 +515,26 @@ final class XiaomiLink implements WearTransport {
         main.removeCallbacks(nodePollTimeout);
     }
 
+    static final String SERVICE_UNRESPONSIVE_HINT =
+            "小米运动健康服务未响应，请先打开小米运动健康并允许后台运行或关联启动";
+
     private void onNodePollTimeout() {
         if (!active || lastPollResult == pollSequence) return;
         invalidateNodePoll();
-        pollFailed(new IllegalStateException("小米运动健康服务未返回设备列表"));
+        pollFailedWithDetail(SERVICE_UNRESPONSIVE_HINT, null);
     }
 
     private void pollFailed(Throwable error) {
+        pollFailedWithDetail(WearDiagnostics.describeSdkError(error), error);
+    }
+
+    private void pollFailedWithDetail(String detail, Throwable error) {
         backOffPoll();
         connectedDevices = List.of();
-        String detail = WearDiagnostics.describeSdkError(error);
         if (!detail.equals(lastPollError)) {
             lastPollError = detail;
-            Log.w(TAG, "getConnectedNodes failed: " + detail, error);
+            if (error != null) Log.w(TAG, "getConnectedNodes failed: " + detail, error);
+            else Log.w(TAG, "getConnectedNodes timed out: " + detail);
             diagnostics.log("获取小米穿戴设备失败", detail, true);
         }
         setStatus("等待小米运动健康连接");

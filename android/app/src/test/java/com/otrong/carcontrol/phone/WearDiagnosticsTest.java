@@ -144,4 +144,60 @@ public final class WearDiagnosticsTest {
                 BrandConfig.GALAXY, false, false, "energy_empty", false, Map.of());
         assertTrue(unboundSnapshot.contains("有效车况: false | 允许车控: false"));
     }
+
+    @Test public void autoModeWithoutMiFitnessSkipsWarningAndPollingWhileKeepingSppReady() {
+        java.util.List<GarageApp.UiEvent> autoEvents = new java.util.ArrayList<>();
+        XiaomiLink.ProbeDecision autoMissing = XiaomiLink.evaluateProbe(
+                "",
+                "未安装",
+                WearDeviceMode.AUTO,
+                (title, detail, warning) -> autoEvents.add(new GarageApp.UiEvent(1L, title, detail, warning)));
+        assertEquals(WearTransport.Availability.MISSING_DEPENDENCY, autoMissing.availability());
+        assertFalse(autoMissing.emitMissingWarning());
+        assertFalse(autoMissing.startSdkPolling());
+        assertTrue(autoEvents.isEmpty());
+        assertTrue(autoMissing.environmentSummary().contains("未解析到穿戴服务"));
+
+        // Classic Bluetooth SPP status stays unaffected and non-warning even while Vela is parked.
+        String sppWaiting = WearLink.resolveCombinedStatus(
+                "通信服务未启动", true, "等待手表连接（蓝牙直连）", true, false, false, false);
+        assertEquals("等待手表连接（蓝牙直连）", sppWaiting);
+        assertFalse(WearDiagnostics.isWarningStatus(sppWaiting));
+
+        String sppInitial = WearLink.resolveCombinedStatus(
+                "通信服务未启动", true, "", true, false, false, false);
+        assertEquals("等待手表重连（蓝牙直连）", sppInitial);
+        assertFalse(WearDiagnostics.isWarningStatus(sppInitial));
+    }
+
+    @Test public void explicitVelaModeWithoutMiFitnessEmitsOrangeWarningDiagnostic() {
+        java.util.List<GarageApp.UiEvent> velaEvents = new java.util.ArrayList<>();
+        XiaomiLink.ProbeDecision velaMissing = XiaomiLink.evaluateProbe(
+                "",
+                "未安装",
+                WearDeviceMode.XIAOMI_VELA,
+                (title, detail, warning) -> velaEvents.add(new GarageApp.UiEvent(1L, title, detail, warning)));
+        assertEquals(WearTransport.Availability.MISSING_DEPENDENCY, velaMissing.availability());
+        assertTrue(velaMissing.emitMissingWarning());
+        assertFalse(velaMissing.startSdkPolling());
+        assertEquals("等待安装小米运动健康", velaMissing.parkedStatus());
+        assertFalse(WearDiagnostics.isWarningStatus(velaMissing.parkedStatus()));
+        assertEquals(1, velaEvents.size());
+        assertEquals("未检测到小米通信服务", velaEvents.get(0).title());
+        assertTrue(velaEvents.get(0).warning());
+        assertTrue(velaEvents.get(0).detail().contains("com.xiaomi.wearable.XMS_WEARABLE_SERVICE"));
+
+        // When Mi Fitness service IS installed, AUTO mode enables SDK polling with info-only (warning=false) event.
+        java.util.List<GarageApp.UiEvent> readyEvents = new java.util.ArrayList<>();
+        XiaomiLink.ProbeDecision autoReady = XiaomiLink.evaluateProbe(
+                "com.mi.health",
+                "3.35.0",
+                WearDeviceMode.AUTO,
+                (title, detail, warning) -> readyEvents.add(new GarageApp.UiEvent(2L, title, detail, warning)));
+        assertEquals(WearTransport.Availability.READY, autoReady.availability());
+        assertFalse(autoReady.emitMissingWarning());
+        assertTrue(autoReady.startSdkPolling());
+        assertEquals(1, readyEvents.size());
+        assertFalse(readyEvents.get(0).warning());
+    }
 }

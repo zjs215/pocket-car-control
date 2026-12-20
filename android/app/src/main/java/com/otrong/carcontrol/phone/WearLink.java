@@ -69,6 +69,7 @@ final class WearLink {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
         prefs.edit().putString(PREF_DEVICE_MODE, target.id).apply();
         if (discovery != null) {
+            if (xiaomiTransport != null) xiaomiTransport.setDeviceMode(target);
             if (target == WearDeviceMode.XIAOMI_VELA) {
                 discovery = new WearDiscovery(false);
             } else if (target == WearDeviceMode.AUTO) {
@@ -183,7 +184,12 @@ final class WearLink {
     }
 
     void discoverVela() {
-        if (discovery == null || !deviceMode().runsVela() || !discovery.prefersWatch()) return;
+        if (discovery == null || !deviceMode().runsVela()) return;
+        XiaomiLink xiaomi = vela();
+        if (xiaomi != null && xiaomi.isParkedWithoutService()) {
+            xiaomi.recheckParkedService();
+        }
+        if (!discovery.prefersWatch()) return;
         startDiscoveryWindow();
         queueDiscoveryUpdate();
     }
@@ -264,6 +270,7 @@ final class WearLink {
         active.put(entry, transport);
         if (transport instanceof XiaomiLink xiaomi) {
             xiaomiTransport = xiaomi;
+            xiaomi.setDeviceMode(deviceMode());
             xiaomi.setPreferBluetoothWatch(discovery != null && discovery.prefersWatch());
         }
         transport.connect();
@@ -352,11 +359,15 @@ final class WearLink {
         if (bluetooth.isEmpty() && blueOs != null && blueOs.hasTarget()) {
             bluetooth = blueOs.status();
         }
-        String fallbackBtStatus = blueOs != null && watch == null
-                ? "请在下方选择已配对的蓝河手表" : "等待手表重连（蓝牙直连）";
-        String combined = xiaomi == null && (watch != null || blueOs != null)
-                ? (bluetooth.isEmpty() ? fallbackBtStatus : bluetooth)
-                : combineStatus(x, bluetooth, btConnected, (watch != null || blueOs != null) && preferBluetoothWatch);
+        boolean velaParked = xiaomi != null && xiaomi.isParkedWithoutService();
+        String combined = resolveCombinedStatus(
+                x,
+                xiaomi == null || velaParked,
+                bluetooth,
+                watch != null || blueOs != null,
+                blueOs != null && watch == null,
+                btConnected,
+                preferBluetoothWatch);
         String blueStatus = blueOs == null ? "" : blueOs.status();
         List<String> devices = new ArrayList<>();
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
@@ -370,6 +381,22 @@ final class WearLink {
         lastCanAuthorize = canAuthorize;
         lastAuthorizing = authorizing;
         onChange.run();
+    }
+
+    static String resolveCombinedStatus(String xiaomiStatus,
+                                        boolean velaInactiveOrParked,
+                                        String bluetoothStatus,
+                                        boolean hasBluetoothTransport,
+                                        boolean blueOsOnly,
+                                        boolean bluetoothConnected,
+                                        boolean preferBluetoothWatch) {
+        if (velaInactiveOrParked && hasBluetoothTransport) {
+            String b = bluetoothStatus == null ? "" : bluetoothStatus;
+            if (!b.isEmpty()) return b;
+            return blueOsOnly ? "请在下方选择已配对的蓝河手表" : "等待手表重连（蓝牙直连）";
+        }
+        return combineStatus(xiaomiStatus, bluetoothStatus, bluetoothConnected,
+                hasBluetoothTransport && preferBluetoothWatch);
     }
 
     static String combineStatus(String xiaomiStatus, String bluetoothStatus, boolean bluetoothConnected) {
