@@ -182,6 +182,13 @@ final class ActionRouter {
         updateConfirmationNotice();
     }
 
+    boolean hasPendingWidgetObservation() {
+        return !inFlight.isEmpty()
+                || liPending != null
+                || confirmations.hasPendingPhonePrompt()
+                || handledConfirmation != AppWidgetManager.INVALID_APPWIDGET_ID;
+    }
+
     void onWidgetChange(int id) {
         if (app.brand == BrandConfig.LYNKCO) confirmations.clearWearable();
         ConfirmationCoordinator.VoiceConfirmation pending = confirmations.currentMiHome();

@@ -186,6 +186,10 @@ final class QuickTiles {
 
     private static final java.util.Set<CarQuickTileService> listening = new java.util.HashSet<>();
 
+    static boolean hasListeningTiles() {
+        return !listening.isEmpty();
+    }
+
     static void refreshListening() {
         for (var service : listening) service.scheduleRefresh();
     }

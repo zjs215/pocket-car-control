@@ -65,6 +65,25 @@ final class ControlPolicy {
                 || ((voiceEnabled || keyMonitoringRunning) && armed);
     }
 
+    /**
+     * Determines whether a background {@code RemoteViews} update must traverse and hash the widget
+     * View tree immediately, or keep the fresh {@code RemoteViews} inflated in memory and defer
+     * View-tree parsing until the next active command / UI / status read (zero IPC latency).
+     */
+    static boolean shouldParseWidgetImmediately(boolean screenVisible,
+                                                boolean configuringWidget,
+                                                boolean deferredAuthorization,
+                                                boolean hasActiveWearSession,
+                                                boolean hasListeningQuickTiles,
+                                                boolean hasPendingControlOrConfirmation) {
+        return screenVisible
+                || configuringWidget
+                || deferredAuthorization
+                || hasActiveWearSession
+                || hasListeningQuickTiles
+                || hasPendingControlOrConfirmation;
+    }
+
     static String liveControlNotice(String pauseMessage, boolean requireWearService,
                                     boolean wearServiceRunning, boolean armed) {
         if (pauseMessage != null && !pauseMessage.isEmpty()) return pauseMessage;

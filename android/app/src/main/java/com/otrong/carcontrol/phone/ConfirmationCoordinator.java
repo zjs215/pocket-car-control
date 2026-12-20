@@ -212,6 +212,10 @@ final class ConfirmationCoordinator {
 
     VoiceConfirmation currentMiHome() { return miHome; }
 
+    boolean hasPendingPhonePrompt() {
+        return miHome != null || oppoPage != null;
+    }
+
     void requestMiHome(String id, CarAction action, BrandAdapter.Target target, String title,
                        LynkConfirmation toggle) {
         miHome = new VoiceConfirmation(id, app.brand, action, target.key(), title, toggle,

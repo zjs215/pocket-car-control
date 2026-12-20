@@ -37,6 +37,8 @@ final class ControlDispatches<T> {
         return result;
     }
 
+    boolean isEmpty() { return active.isEmpty(); }
+
     void clear() { active.clear(); }
 
     static String function(CarAction action) {

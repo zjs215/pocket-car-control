@@ -163,6 +163,7 @@ public final class GarageApp extends Application {
             restoreControlAuthorization();
             main.post(this::tryResumeKeyMonitoring);
         }
+        syncRestartReceiver();
     }
 
     private GalaxyWidgets createWidgets() {
@@ -170,6 +171,13 @@ public final class GarageApp extends Application {
         var host = ModuleRegistry.openBrand(brand, this, prefs, main, id -> {
             if (generation == widgetGeneration) onWidgetChange(id);
         });
+        host.setImmediateParsePolicy(() -> ControlPolicy.shouldParseWidgetImmediately(
+                screenVisible,
+                host.isConfiguring(),
+                hasDeferredControlAuthorization(),
+                link != null && link.hasConfirmedSessions(),
+                QuickTiles.hasListeningTiles(),
+                actions != null && actions.hasPendingWidgetObservation()));
         host.setStatusPushListener(push -> {
             if (generation != widgetGeneration) return;
             String reported = OFFICIAL_STATUS_TIME.format(Instant.ofEpochMilli(push.officialAt()).atZone(ZoneId.systemDefault()));
@@ -769,7 +777,10 @@ public final class GarageApp extends Application {
         return carKey != null && carKey.running() && carKey.canUseOfficialNotifications();
     }
 
-    void syncNotificationListener() { MiHomeNotificationListener.syncBinding(this); }
+    void syncNotificationListener() {
+        MiHomeNotificationListener.syncBinding(this);
+        syncRestartReceiver();
+    }
 
     void setVoiceListenerConnected(boolean connected) {
         if (voiceListenerConnected == connected) return;
@@ -838,6 +849,10 @@ public final class GarageApp extends Application {
         this.observer = observer;
         if (opening) link.discoverVela();
         updateWidgetListening();
+        if (visible && widgets != null && widgets.flushDirtyReadings()) {
+            GalaxyWidgets.Card current = widgets.primary();
+            if (current != null) onWidgetChange(current.id);
+        }
         if (visible && carKey != null) carKey.recheckMonitoring();
         if (opening && lynkKey.run() != null) lynkKey.recheckMonitoring();
         if (visible) {
@@ -872,7 +887,10 @@ public final class GarageApp extends Application {
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
 
-    void setWearServiceEnabled(boolean enabled) { modules.setWearEnabled(enabled); }
+    void setWearServiceEnabled(boolean enabled) {
+        modules.setWearEnabled(enabled);
+        syncRestartReceiver();
+    }
 
     private void onWearDisconnected(WearTransport.Session session) {
         actions.disconnect(session);
@@ -902,11 +920,22 @@ public final class GarageApp extends Application {
         serviceRunning = running;
     }
 
+    private boolean wantsAnyKeyMonitoring() {
+        return (carKey != null && (carKey.running() || carKey.wantsMonitoring()))
+                || lynkKey.run() != null || lynkKey.wantsMonitoring();
+    }
+
+    private void syncRestartReceiver() {
+        KeyMonitorRestartReceiver.syncEnabled(this,
+                KeyMonitorRestartReceiver.shouldEnable(
+                        wearServiceEnabled(), wantsAnyKeyMonitoring(), needsNotificationListener()));
+    }
+
     void updateWidgetListening() {
+        syncRestartReceiver();
         if (widgets == null) return;
         boolean armed = isArmed() || hasDeferredControlAuthorization();
-        boolean keyMonitoringRunning = (carKey != null && (carKey.running() || carKey.wantsMonitoring()))
-                || lynkKey.run() != null || lynkKey.wantsMonitoring();
+        boolean keyMonitoringRunning = wantsAnyKeyMonitoring();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
                 keyMonitoringRunning, armed, widgets.isConfiguring()));
@@ -1046,7 +1075,7 @@ public final class GarageApp extends Application {
             observedLink = link.status();
             appendEvent("手环通信", observedLink, WearDiagnostics.isWarningStatus(observedLink));
         }
-        if (widgets != null) {
+        if (widgets != null && (screenVisible || QuickTiles.hasListeningTiles() || !widgets.hasDirtyPrimaryReading())) {
             Map<CarAction, BrandAdapter.Control> current = widgets.resolve();
             BrandAdapter.Control lock = current.get(CarAction.LOCK);
             String block = isArmed() && lock != null && !isTransientBlock(lock) ? lock.blockedReason() : "";

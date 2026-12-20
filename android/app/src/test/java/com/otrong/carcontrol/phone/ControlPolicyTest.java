@@ -46,4 +46,21 @@ public final class ControlPolicyTest {
         assertFalse(ControlPolicy.isTransientWidgetBlock("unknown", "请在手机核对车门锁态"));
         assertFalse(ControlPolicy.isTransientWidgetBlock("", ""));
     }
+
+    @Test public void defersBackgroundWidgetViewTreeParseOnlyWhenScreenOffAndNoConsumerActive() {
+        assertFalse(ControlPolicy.shouldParseWidgetImmediately(false, false, false, false, false, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(true, false, false, false, false, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(false, true, false, false, false, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(false, false, true, false, false, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(false, false, false, true, false, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(false, false, false, false, true, false));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(false, false, false, false, false, true));
+    }
+
+    @Test public void restartReceiverEnablesOnlyWhenAnyBackgroundFeatureIsConfigured() {
+        assertFalse(KeyMonitorRestartReceiver.shouldEnable(false, false, false));
+        assertTrue(KeyMonitorRestartReceiver.shouldEnable(true, false, false));
+        assertTrue(KeyMonitorRestartReceiver.shouldEnable(false, true, false));
+        assertTrue(KeyMonitorRestartReceiver.shouldEnable(false, false, true));
+    }
 }

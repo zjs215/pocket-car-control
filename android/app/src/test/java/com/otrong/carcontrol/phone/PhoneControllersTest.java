@@ -95,4 +95,10 @@ public final class PhoneControllersTest {
         assertEquals("穿戴设备类型 · 安卓手表 APK", WearDeviceMode.buttonLabel(WearDeviceMode.ANDROID_WATCH));
         assertEquals(4, WearDeviceMode.dialogChoiceLabels().length);
     }
+
+    @Test public void configBroadcastCoversVelaSppAndBlueOsBleTransports() {
+        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.VELA));
+        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.SPP));
+        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.BLUEOS_BLE));
+    }
 }

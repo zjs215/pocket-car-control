@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -75,6 +76,8 @@ class GalaxyWidgets implements BrandAdapter {
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private final VehiclePlugState plug = new VehiclePlugState();
         private boolean validReading;
+        private boolean readingDirty;
+        private long dirtyReceivedAt;
         private boolean refreshTimedOut;
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
@@ -203,12 +206,48 @@ class GalaxyWidgets implements BrandAdapter {
             revision++;
             Card card = cards.get(getAppWidgetId());
             if (card != null && card.view == this) {
+                if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
+                    card.readingDirty = true;
+                    card.dirtyReceivedAt = receivedAt;
+                    return;
+                }
                 var push = recordReading(card, receivedAt);
                 if (push != null && statusPushListener != null) statusPushListener.accept(push);
                 // The visible host may need a layout pass before its new buttons have bounds.
                 main.post(() -> onChange.accept(card.id));
             }
         }
+    }
+
+    private BooleanSupplier immediateParsePolicy = () -> true;
+
+    void setImmediateParsePolicy(BooleanSupplier policy) {
+        immediateParsePolicy = policy == null ? () -> true : policy;
+    }
+
+    boolean hasDirtyPrimaryReading() {
+        if (cards.isEmpty()) return false;
+        return cards.values().iterator().next().readingDirty;
+    }
+
+    boolean flushDirtyReadings() {
+        boolean flushedAny = false;
+        for (Card card : cards.values()) {
+            if (card.readingDirty) {
+                flushDirtyReading(card);
+                flushedAny = true;
+            }
+        }
+        return flushedAny;
+    }
+
+    private void flushDirtyReading(Card card) {
+        if (card == null || !card.readingDirty) return;
+        long receivedAt = card.dirtyReceivedAt;
+        card.readingDirty = false;
+        card.dirtyReceivedAt = 0L;
+        var push = recordReading(card, receivedAt);
+        if (push != null && statusPushListener != null) statusPushListener.accept(push);
     }
 
     void setStatusPushListener(Consumer<StatusPush> listener) {
@@ -257,6 +296,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     Collection<Card> cards() {
+        flushDirtyReadings();
         return Collections.unmodifiableCollection(cards.values());
     }
 
@@ -488,6 +528,8 @@ class GalaxyWidgets implements BrandAdapter {
             wearCache.clear(card.id);
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
+            card.readingDirty = false;
+            card.dirtyReceivedAt = 0L;
             card.confirmReadingAt(0L);
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
@@ -667,7 +709,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     Card primary() {
-        return cards.isEmpty() ? null : cards.values().iterator().next();
+        if (cards.isEmpty()) return null;
+        Card card = cards.values().iterator().next();
+        flushDirtyReading(card);
+        return card;
     }
 
     private boolean hasNormalLayout(Card card) {
@@ -691,6 +736,8 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private StatusPush recordReading(Card card, long receivedAt) {
+        card.readingDirty = false;
+        card.dirtyReceivedAt = 0L;
         if (showsUnavailable(card) || showsSetup(card)) {
             card.refreshTimedOut = false;
             card.plug.observe(null, SystemClock.elapsedRealtime());

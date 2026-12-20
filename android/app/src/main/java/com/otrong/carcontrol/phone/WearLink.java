@@ -300,10 +300,19 @@ final class WearLink {
         refreshStatus();
     }
 
+    boolean hasConfirmedSessions() {
+        return !confirmedSessions.isEmpty();
+    }
+
+    static boolean supportsConfigBroadcast(ModuleRegistry.Wear transport) {
+        return transport == ModuleRegistry.Wear.VELA
+                || transport == ModuleRegistry.Wear.SPP
+                || transport == ModuleRegistry.Wear.BLUEOS_BLE;
+    }
+
     void broadcastConfig(String payload) {
         for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
-            if (session.transport() == ModuleRegistry.Wear.VELA
-                    || session.transport() == ModuleRegistry.Wear.SPP) {
+            if (supportsConfigBroadcast(session.transport())) {
                 send(session, payload, ignored -> {});
             }
         }
