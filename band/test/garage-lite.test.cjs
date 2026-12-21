@@ -320,33 +320,123 @@ test('Lite syncs car image and control icons without requesting themes', () => {
   assert.ok(link.page.controlIconUris.climate)
 })
 
-test('Lite maps circular devices to rect layout without waiting on round display preferences', () => {
+test('Lite adapts circular watches to native two-page cockpit and multi-column control grid without blocking on stalled storage', () => {
+  let resolveStalledCircleDisplay = null
   const link = startLite({
     deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
     native: { '@app-module/system.storage': {
-      get({ key, fail }) { if (key !== 'circle-two-page') fail() },
+      get({ key, success, fail }) {
+        if (key === 'circle-two-page') resolveStalledCircleDisplay = success
+        else fail()
+      },
       set() {}
     } }
   })
-  link.hello()
-  link.reply({ vehicle: { totalKm: 320 } })
-  assert.equal(link.page.layoutProfile, 'rect')
+  const mapped4 = ['lock', 'cool', 'find', 'window_vent']
+  link.hello({ bandDisplay: { twoPage: false, revision: 0 } })
+  link.reply({
+    mapped: mapped4,
+    available: mapped4,
+    controlDirections: { lock: 'lock', cool: 'open' },
+    vehicle: { totalKm: 775, electricPercent: 86, fuelKm: 673, motion: '已驻车' }
+  })
+  assert.equal(link.page.layoutProfile, 'circle')
   assert.equal(link.page.homePhase, 'ready')
+  assert.equal(link.page.useTwoPageShell, true)
+  assert.equal(link.page.showRoundSingle, false)
+  assert.match(link.page.ui.confirmation, /confirmation-circle/)
+  assert.match(link.page.ui.toast, /toast-circle/)
+
+  const screen = walk([link.page.template(link.page)])
+  assert.ok(screen.some(node => node.id === 'watchSwiper'))
+  assert.ok(screen.some(node => node.classes.includes('watch-connection-row-circle')))
+  assert.ok(screen.some(node => node.classes.includes('watch-controls-spacer')))
+  const gridCells = screen.filter(node => node.classes.includes('watch-cell-grid'))
+  assert.equal(gridCells.length, 4)
+  assert.equal(gridCells.map(node =>
+    walk(node.children).find(child => child.classes.includes('watch-cell-label')).text).join('|'),
+  '上锁|开降温|寻车|窗微开')
+
+  // 5 mapped controls (Jiyue 3 + 2) render trio cells on circular Page 2 without dropping second/third columns.
+  const mapped5 = ['lock', 'climate', 'charge_port', 'trunk', 'window_open']
+  link.page.refresh()
+  link.reply({
+    brand: 'JIYUE',
+    mapped: mapped5,
+    available: mapped5,
+    controlDirections: { lock: 'lock', climate: 'open', charge_port: 'open', window_open: 'open' },
+    vehicle: { totalKm: 520, electricPercent: 82, motion: '已驻车' }
+  })
+  const trioCells = walk([link.page.template(link.page)]).filter(node => node.classes.includes('watch-cell-trio'))
+  assert.equal(trioCells.length, 5)
+
+  // Phone explicit single-page switch wins even if stalled storage responds afterwards.
+  link.page.refresh()
+  link.reply({ bandDisplay: { twoPage: false, revision: 2 }, mapped: mapped4, available: mapped4,
+    controlDirections: { lock: 'lock', cool: 'open' } })
+  if (resolveStalledCircleDisplay) resolveStalledCircleDisplay('on')
   assert.equal(link.page.useTwoPageShell, false)
+  assert.equal(link.page.showRoundSingle, true)
+
+  // Round devices that omit screenShape (equal width/height >= 200) also resolve to circle in Lite.
+  const shapeOmitted = startLite({ deviceInfo: { screenWidth: 466, screenHeight: 466 } })
+  assert.equal(shapeOmitted.page.layoutProfile, 'circle')
+  assert.equal(shapeOmitted.page.useTwoPageShell, true)
 })
 
-test('round Lite keeps scroll and compact confirmation even with a two-page preference', () => {
-  for (const diameter of [390, 466, 480]) {
+test('round Lite syncs single-screen round dial and persists display preference across offline restarts', () => {
+  const mapped = ['lock', 'cool', 'find', 'window_vent']
+  for (const [diameter, expectedTier] of [[390, 'watch-mileage-page-compact'], [466, 'watch-mileage-page'], [480, 'watch-mileage-page-large']]) {
     const link = startLite({ deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' } })
-    link.hello({ bandDisplay: { twoPage: true, revision: 3 } })
-    link.reply({ vehicle: { totalKm: 320 } })
+    link.hello({ bandDisplay: { twoPage: true, revision: 2 } })
+    link.reply({
+      mapped,
+      available: mapped,
+      controlDirections: { lock: 'unlock', cool: 'open' },
+      vehicle: { totalKm: 775, electricPercent: 86, fuelKm: 673, motion: '已驻车' }
+    })
+    assert.equal(link.page.layoutProfile, 'circle')
     assert.equal(link.page.homePhase, 'ready')
-    assert.equal(link.page.useTwoPageShell, false)
-    assert.match(link.page.ui.homeScreen, /home-screen-circle/)
-    assert.match(link.page.ui.confirmation, /confirmation-circle/)
-    link.page.applyLayoutProfile('rect')
-    assert.equal(link.page.ui.homeScreen, 'home-screen')
     assert.equal(link.page.useTwoPageShell, true)
+    assert.ok(link.page.watchHomeUi.mileagePage.split(' ').includes(expectedTier))
+    assert.match(link.page.watchHomeUi.car, /watch-car-circle/)
+
+    // Switch from phone to single-screen circular dial (.round-dial).
+    link.page.refresh()
+    link.reply({
+      bandDisplay: { twoPage: false, revision: 3 },
+      mapped,
+      available: mapped,
+      controlDirections: { lock: 'unlock', cool: 'open' },
+      vehicle: { totalKm: 775, electricPercent: 86, fuelKm: 673, motion: '已驻车' }
+    })
+    assert.equal(link.page.useTwoPageShell, false)
+    assert.equal(link.page.showRoundSingle, true)
+    const singleNodes = walk([link.page.template(link.page)])
+    assert.ok(singleNodes.some(node => node.id === 'circleSingleShell'))
+    assert.equal(singleNodes.some(node => node.classes.includes('scroll-page')), false)
+    const roundTiles = singleNodes.filter(node => node.classes.includes('round-tile'))
+    assert.equal(roundTiles.length, 4)
+    assert.equal(roundTiles.filter(node => node.classes.includes('round-tile-lower')).length, 2)
+    assert.equal(roundTiles.map(node =>
+      walk(node.children).find(child => child.classes.includes('round-tile-label')).text).join('|'),
+    '解锁|开降温|寻车|窗微开')
+
+    // Saved preference restores single-screen round dial offline on reopen.
+    const savedCircle = link.stored.get('circle-two-page')
+    assert.equal(savedCircle, JSON.stringify({ twoPage: false, revision: 3 }))
+    const offlineReopen = startLite({
+      alreadyOpen: false,
+      deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' },
+      stored: {
+        'circle-two-page': savedCircle,
+        'vehicle-snapshot': JSON.stringify({ totalKm: 775, electricPercent: 86, fuelKm: 673, motion: '已驻车', updatedAt: 1795482900000 })
+      }
+    })
+    assert.equal(offlineReopen.page.layoutProfile, 'circle')
+    assert.equal(offlineReopen.page.useTwoPageShell, false)
+    assert.equal(offlineReopen.page.showRoundSingle, true)
+    assert.ok(walk([offlineReopen.page.template(offlineReopen.page)]).some(node => node.id === 'circleSingleShell'))
   }
 })
 
