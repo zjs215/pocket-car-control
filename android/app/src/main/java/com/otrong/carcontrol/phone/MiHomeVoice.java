@@ -221,10 +221,37 @@ final class MiHomeVoice implements VoiceAdapter {
                 || BrandConfig.VOLVO_NAMESPACE.equals(namespace);
     }
 
+    static boolean usesDedicatedUnlockButton(BrandConfig brand) {
+        if (brand == null) return false;
+        if (usesDedicatedUnlockButton(brand.namespace)) return true;
+        if (brand.controls == null || !brand.controls.actionLabels().containsKey(CarAction.UNLOCK)) {
+            return false;
+        }
+        for (WidgetIcons.Match match : brand.controls.icons().values()) {
+            if (match != null && match.action() == CarAction.LOCK
+                    && ControlDirection.forLockState(match.lockState()) == ControlDirection.UNLOCK) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static CarAction action(BrandConfig brand, Command command) {
+        if (brand == null) return null;
+        if (!enabled(brand.namespace, command) || "LYNKCO_V1".equals(brand.namespace)) return null;
+        if (usesDedicatedUnlockButton(brand) && command == Command.UNLOCK) return CarAction.UNLOCK;
+        return command.action;
+    }
+
     static CarAction action(String namespace, Command command) {
         if (!enabled(namespace, command) || "LYNKCO_V1".equals(namespace)) return null; // Resolve Lynk slots on the live card.
         if (usesDedicatedUnlockButton(namespace) && command == Command.UNLOCK) return CarAction.UNLOCK;
         return command.action;
+    }
+
+    static ControlDirection requiredDirection(BrandConfig brand, Command command) {
+        if (usesDedicatedUnlockButton(brand) && command == Command.UNLOCK) return null;
+        return requiredDirection(brand == null ? null : brand.namespace, command);
     }
 
     static ControlDirection requiredDirection(String namespace, Command command) {
@@ -239,6 +266,11 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> command.label;
         };
         return command.label;
+    }
+
+    static String directionBlock(BrandConfig brand, Command command, ControlDirection direction) {
+        if (requiredDirection(brand, command) == null) return "";
+        return directionBlock(brand == null ? null : brand.namespace, command, direction);
     }
 
     static String directionBlock(String namespace, Command command, ControlDirection direction) {
@@ -311,7 +343,7 @@ final class MiHomeVoice implements VoiceAdapter {
         if (match == null) return null;
         Command command = match.command();
         return new Proposal(ModuleRegistry.Voice.MI_HOME, brand.namespace, command == Command.TEST ? Kind.TEST : Kind.CONTROL,
-                action(brand.namespace, command), requiredDirection(brand.namespace, command),
+                action(brand, command), requiredDirection(brand, command),
                 toggle(brand.namespace, command), commandLabel(brand.namespace, command), match.field(), notice.postedAt());
     }
 }

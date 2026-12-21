@@ -370,7 +370,7 @@ final class ActionRouter {
         for (MiHomeVoice.Command command : MiHomeVoice.commands(app.brand.namespace)) {
             if (command == MiHomeVoice.Command.TEST) continue;
             LynkConfirmation toggle = MiHomeVoice.toggle(app.brand.namespace, command);
-            if (toggle == null ? action == MiHomeVoice.action(app.brand.namespace, command) : matchesLynkToggle(target, toggle)) {
+            if (toggle == null ? action == MiHomeVoice.action(app.brand, command) : matchesLynkToggle(target, toggle)) {
                 return true;
             }
         }

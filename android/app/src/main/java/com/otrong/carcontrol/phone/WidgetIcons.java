@@ -7,8 +7,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.widget.ImageView;
 
@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
 
 final class WidgetIcons {
@@ -27,15 +28,23 @@ final class WidgetIcons {
     }
 
     private record Icon(Bitmap bitmap, Match match, boolean vector) {}
-    private record Catalog(String version, int density, int nightMode, List<Icon> icons) {}
+    private record Catalog(String version, int density, int nightMode, int width, int height, List<Icon> icons) {
+        Catalog(String version, int density, int nightMode, List<Icon> icons) {
+            this(version, density, nightMode, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, icons);
+        }
+    }
 
+    static final int DEFAULT_RENDER_SIZE = 48;
+    static final int MIN_NATIVE_RENDER_SIZE = 16;
+    static final int MAX_NATIVE_RENDER_SIZE = 192;
+    private static final int MAX_CACHED_SIZES_PER_RESOURCES = 4;
     private static final Match DISABLED = new Match(null, "");
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
 
     private final Map<Resources, Catalog> catalogs = new WeakHashMap<>();
-    private final Map<Resources, Catalog> renderedCatalogs = new WeakHashMap<>();
+    private final Map<Resources, Map<Long, Catalog>> renderedCatalogs = new WeakHashMap<>();
 
     Match identify(ImageView image, String version) {
         return identify(image, version, false);
@@ -49,17 +58,17 @@ final class WidgetIcons {
         int nightMode = resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         if (config.ownerButtons != null) {
             Catalog catalog = catalogs.get(resources);
-            if (catalog == null || !catalog.version().equals(version)
+            if (catalog == null || !Objects.equals(catalog.version(), version)
                     || catalog.density() != density || catalog.nightMode() != nightMode) {
                 catalog = new Catalog(version, density, nightMode, load(resources));
                 catalogs.put(resources, catalog);
             }
-            return matchRendered(drawable, catalog, false, false);
+            return matchRendered(drawable, catalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, false, false);
         }
         if (config.iconPrefix == null) return null;
         if (drawable instanceof BitmapDrawable bitmapDrawable) {
             Catalog catalog = catalogs.get(resources);
-            if (catalog == null || !catalog.version().equals(version)
+            if (catalog == null || !Objects.equals(catalog.version(), version)
                     || catalog.density() != density || catalog.nightMode() != nightMode) {
                 catalog = new Catalog(version, density, nightMode, load(resources));
                 catalogs.put(resources, catalog);
@@ -68,16 +77,66 @@ final class WidgetIcons {
             if (exact != null) return exact;
         }
         if (allowsRenderedFallback(config)) {
-            Catalog renderedCatalog = renderedCatalogs.get(resources);
-            if (renderedCatalog == null || !renderedCatalog.version().equals(version)
-                    || renderedCatalog.density() != density || renderedCatalog.nightMode() != nightMode) {
-                renderedCatalog = new Catalog(version, density, nightMode, loadRenderedControls(resources));
-                renderedCatalogs.put(resources, renderedCatalog);
+            if (drawable instanceof BitmapDrawable bitmapDrawable) {
+                Bitmap raw = bitmapDrawable.getBitmap();
+                if (raw != null && !raw.isRecycled()) {
+                    int width = raw.getWidth();
+                    int height = raw.getHeight();
+                    if (shouldMatchNativeBitmapSize(width, height)) {
+                        Catalog nativeCatalog = getRenderedCatalog(
+                                resources, version, density, nightMode, width, height);
+                        Match nativeMatch = matchRendered(
+                                drawable, nativeCatalog, width, height, true, activeSlotView);
+                        if (nativeMatch != null) {
+                            return nativeMatch.action() != null ? nativeMatch : null;
+                        }
+                    }
+                }
             }
-            Match fallback = matchRendered(drawable, renderedCatalog, true, activeSlotView);
+            Catalog renderedCatalog = getRenderedCatalog(
+                    resources, version, density, nightMode, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            Match fallback = matchRendered(
+                    drawable, renderedCatalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, true, activeSlotView);
             return fallback != null && fallback.action() != null ? fallback : null;
         }
         return null;
+    }
+
+    static boolean shouldMatchNativeBitmapSize(int width, int height) {
+        return width >= MIN_NATIVE_RENDER_SIZE && width <= MAX_NATIVE_RENDER_SIZE
+                && height >= MIN_NATIVE_RENDER_SIZE && height <= MAX_NATIVE_RENDER_SIZE
+                && (width != DEFAULT_RENDER_SIZE || height != DEFAULT_RENDER_SIZE);
+    }
+
+    private static long sizeKey(int width, int height) {
+        return (((long) width) << 32) | (height & 0xffffffffL);
+    }
+
+    private Catalog getRenderedCatalog(Resources resources, String version, int density,
+                                       int nightMode, int width, int height) {
+        Map<Long, Catalog> bySize = renderedCatalogs.get(resources);
+        if (bySize != null && !bySize.isEmpty()) {
+            Catalog sample = bySize.values().iterator().next();
+            if (!Objects.equals(sample.version(), version)
+                    || sample.density() != density || sample.nightMode() != nightMode) {
+                bySize.clear();
+            }
+        }
+        if (bySize == null) {
+            bySize = new LinkedHashMap<>();
+            renderedCatalogs.put(resources, bySize);
+        }
+        long key = sizeKey(width, height);
+        Catalog existing = bySize.get(key);
+        if (existing != null) return existing;
+        if (bySize.size() >= MAX_CACHED_SIZES_PER_RESOURCES) {
+            Long eldest = bySize.keySet().iterator().next();
+            bySize.remove(eldest);
+        }
+        Catalog loaded = new Catalog(version, density, nightMode, width, height,
+                loadRenderedControls(resources, width, height));
+        bySize.put(key, loaded);
+        return loaded;
     }
 
     static boolean allowsRenderedFallback(BrandConfig config) {
@@ -94,8 +153,9 @@ final class WidgetIcons {
         return match != null && match.action() != null ? match : null;
     }
 
-    private static Match matchRendered(Drawable drawable, Catalog catalog, boolean allowAlphaFallback, boolean activeSlotView) {
-        Bitmap bitmap = renderIcon(drawable);
+    private static Match matchRendered(Drawable drawable, Catalog catalog, int width, int height,
+                                       boolean allowAlphaFallback, boolean activeSlotView) {
+        Bitmap bitmap = renderIcon(drawable, width, height);
         try {
             Match match = uniqueMatch(bitmap, catalog);
             if (match == null) match = nearMatch(bitmap, catalog);
@@ -109,16 +169,16 @@ final class WidgetIcons {
     }
 
     @SuppressLint("DiscouragedApi")
-    private List<Icon> loadRenderedControls(Resources resources) {
+    private List<Icon> loadRenderedControls(Resources resources, int width, int height) {
         List<Icon> icons = new ArrayList<>();
         if (config.controls == null) return icons;
         var seenDisabled = new java.util.HashSet<String>();
         for (var entry : config.controls.icons().entrySet()) {
             String key = entry.getKey();
-            addRenderedControlIcon(icons, resources, key, entry.getValue());
+            addRenderedControlIcon(icons, resources, key, entry.getValue(), width, height);
             for (String dis : disabledCandidates(key)) {
                 if (!config.controls.icons().containsKey(dis) && seenDisabled.add(dis)) {
-                    addRenderedControlIcon(icons, resources, dis, DISABLED);
+                    addRenderedControlIcon(icons, resources, dis, DISABLED, width, height);
                 }
             }
         }
@@ -144,7 +204,8 @@ final class WidgetIcons {
     }
 
     @SuppressLint("DiscouragedApi")
-    private void addRenderedControlIcon(List<Icon> icons, Resources resources, String name, Match match) {
+    private void addRenderedControlIcon(List<Icon> icons, Resources resources, String name, Match match,
+                                        int width, int height) {
         int id = resources.getIdentifier(config.iconPrefix + name, "mipmap", config.packageName);
         if (id == 0) id = resources.getIdentifier(config.iconPrefix + name, "drawable", config.packageName);
         if (id == 0) id = resources.getIdentifier(name, "mipmap", config.packageName);
@@ -154,7 +215,7 @@ final class WidgetIcons {
             Drawable drawable = resources.getDrawable(id, null);
             if (drawable != null) {
                 boolean vector = !(drawable instanceof BitmapDrawable);
-                icons.add(new Icon(renderIcon(drawable), match, vector));
+                icons.add(new Icon(renderIcon(drawable, width, height), match, vector));
             }
         } catch (RuntimeException unavailable) {
             // Skip unreadable candidate drawables.
@@ -175,16 +236,30 @@ final class WidgetIcons {
     // VectorDrawable raster caches can be reused at a widget's view size instead of 48px.
     // Keep exact matching first, then accept only a close, clearly separated owner icon match.
     private static Match nearMatch(Bitmap bitmap, Catalog catalog) {
-        if (bitmap == null || bitmap.isRecycled()
-                || bitmap.getWidth() != 48 || bitmap.getHeight() != 48) return null;
-        int[] sample = new int[48 * 48];
-        bitmap.getPixels(sample, 0, 48, 0, 0, 48, 48);
-        Map<Match, Long> costs = new LinkedHashMap<>();
-        int[] reference = new int[sample.length];
+        if (bitmap == null || bitmap.isRecycled()) return null;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width < MIN_NATIVE_RENDER_SIZE || height < MIN_NATIVE_RENDER_SIZE) return null;
+        int[] sample = new int[width * height];
+        bitmap.getPixels(sample, 0, width, 0, 0, width, height);
+        List<Map.Entry<Match, int[]>> references = new ArrayList<>();
         for (Icon icon : catalog.icons()) {
             Bitmap candidate = icon.bitmap();
-            if (candidate.getWidth() != 48 || candidate.getHeight() != 48) continue;
-            candidate.getPixels(reference, 0, 48, 0, 0, 48, 48);
+            if (candidate.getWidth() != width || candidate.getHeight() != height) continue;
+            int[] pixels = new int[sample.length];
+            candidate.getPixels(pixels, 0, width, 0, 0, width, height);
+            references.add(Map.entry(icon.match(), pixels));
+        }
+        return nearMatchForPixels(sample, references);
+    }
+
+    static Match nearMatchForPixels(int[] sample, List<Map.Entry<Match, int[]>> references) {
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || references == null || references.isEmpty()) return null;
+        Map<Match, Long> costs = new LinkedHashMap<>();
+        for (Map.Entry<Match, int[]> ref : references) {
+            int[] reference = ref.getValue();
+            if (reference == null || reference.length != sample.length) continue;
             long cost = 0;
             for (int i = 0; i < sample.length; i++) {
                 int a = sample[i], b = reference[i];
@@ -197,8 +272,8 @@ final class WidgetIcons {
                 int bb = ((b & 0xff) * ba + 127) / 255;
                 cost += Math.abs(aa - ba) + Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
             }
-            Long prior = costs.get(icon.match());
-            if (prior == null || cost < prior) costs.put(icon.match(), cost);
+            Long prior = costs.get(ref.getKey());
+            if (prior == null || cost < prior) costs.put(ref.getKey(), cost);
         }
         Match bestMatch = null;
         Match secondMatch = null;
@@ -226,33 +301,38 @@ final class WidgetIcons {
         return bestMatch;
     }
 
-    // Some vector-backed widgets (e.g. NIO) apply XML android:tint in day/night themes, shifting RGB
-    // while preserving the 48x48 alpha silhouette. When two icons of the same switch action share an
+    // Some vector-backed widgets (e.g. NIO, Hajirui) apply tint in day/night or active/inactive states,
+    // shifting RGB while preserving the alpha silhouette. When two icons of the same switch action share an
     // identical silhouette (e.g. off vs on fan), disambiguate only via the active/inactive slot view.
     private static Match alphaMatch(Bitmap bitmap, Catalog catalog, boolean activeSlotView) {
-        if (bitmap == null || bitmap.isRecycled()
-                || bitmap.getWidth() != 48 || bitmap.getHeight() != 48) return null;
-        int[] sample = new int[48 * 48];
-        bitmap.getPixels(sample, 0, 48, 0, 0, 48, 48);
+        if (bitmap == null || bitmap.isRecycled()) return null;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width < MIN_NATIVE_RENDER_SIZE || height < MIN_NATIVE_RENDER_SIZE) return null;
+        int[] sample = new int[width * height];
+        bitmap.getPixels(sample, 0, width, 0, 0, width, height);
         List<Map.Entry<Match, int[]>> references = new ArrayList<>();
         for (Icon icon : catalog.icons()) {
             if (!icon.vector()) continue;
             Bitmap candidate = icon.bitmap();
-            if (candidate.getWidth() != 48 || candidate.getHeight() != 48) continue;
+            if (candidate.getWidth() != width || candidate.getHeight() != height) continue;
             int[] pixels = new int[sample.length];
-            candidate.getPixels(pixels, 0, 48, 0, 0, 48, 48);
+            candidate.getPixels(pixels, 0, width, 0, 0, width, height);
             references.add(Map.entry(icon.match(), pixels));
         }
         return alphaMatchForPixels(sample, references, activeSlotView);
     }
 
     static Match alphaMatchForPixels(int[] sample, List<Map.Entry<Match, int[]>> references, boolean activeSlotView) {
-        if (sample == null || sample.length != 48 * 48 || references == null || references.isEmpty()) return null;
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || references == null || references.isEmpty()) return null;
         long alphaSum = 0;
         for (int pixel : sample) alphaSum += (pixel >>> 24) & 0xff;
-        if (alphaSum < 48L * 48 * 3 || alphaSum > 48L * 48 * 248) return null;
+        long pixelCount = sample.length;
+        if (alphaSum < pixelCount * 3L || alphaSum > pixelCount * 248L) return null;
 
         Map<Match, Long> costs = new LinkedHashMap<>();
+        Map<Match, int[]> bestRefs = new LinkedHashMap<>();
         for (Map.Entry<Match, int[]> ref : references) {
             int[] target = ref.getValue();
             if (target == null || target.length != sample.length) continue;
@@ -261,7 +341,10 @@ final class WidgetIcons {
                 cost += Math.abs(((sample[i] >>> 24) & 0xff) - ((target[i] >>> 24) & 0xff));
             }
             Long prior = costs.get(ref.getKey());
-            if (prior == null || cost < prior) costs.put(ref.getKey(), cost);
+            if (prior == null || cost < prior) {
+                costs.put(ref.getKey(), cost);
+                bestRefs.put(ref.getKey(), target);
+            }
         }
         Match bestMatch = null;
         Match secondMatch = null;
@@ -293,6 +376,10 @@ final class WidgetIcons {
         boolean thinStrokeSeparated = bestAverage <= 2.5 && secondGap >= 2.5 && secondCost * 2L >= bestCost * 5L;
         if (thinStrokeSeparated) return bestMatch;
         boolean wellSeparatedFromThird = thirdCost == Long.MAX_VALUE || thirdCost / unit - bestAverage >= 5.0;
+        if (wellSeparatedFromThird
+                && localizedStrokeSeparated(sample, bestRefs.get(bestMatch), bestRefs.get(secondMatch))) {
+            return bestMatch;
+        }
         boolean sameActionOpenClose = bestMatch.action() == secondMatch.action()
                 && ((bestMatch.direction() == ControlDirection.OPEN && secondMatch.direction() == ControlDirection.CLOSE)
                 || (bestMatch.direction() == ControlDirection.CLOSE && secondMatch.direction() == ControlDirection.OPEN));
@@ -301,6 +388,32 @@ final class WidgetIcons {
             return bestMatch.direction() == expected ? bestMatch : secondMatch;
         }
         return null;
+    }
+
+    // Disambiguates icon pairs that share a common body and differ only in a localized stroke feature
+    // (such as closed vs open padlock shackle leg) even when resampled across screen densities.
+    private static boolean localizedStrokeSeparated(int[] sample, int[] bestRef, int[] secondRef) {
+        if (sample == null || bestRef == null || secondRef == null
+                || bestRef.length != sample.length || secondRef.length != sample.length) {
+            return false;
+        }
+        int diffPixels = 0;
+        long diffBestCost = 0;
+        long diffSecondCost = 0;
+        for (int i = 0; i < sample.length; i++) {
+            int ba = (bestRef[i] >>> 24) & 0xff;
+            int sa = (secondRef[i] >>> 24) & 0xff;
+            if (Math.abs(ba - sa) < 64) continue;
+            int a = (sample[i] >>> 24) & 0xff;
+            diffPixels++;
+            diffBestCost += Math.abs(a - ba);
+            diffSecondCost += Math.abs(a - sa);
+        }
+        int minDiffPixels = Math.max(6, sample.length / 192);
+        return diffPixels >= minDiffPixels
+                && diffBestCost <= diffPixels * 48L
+                && diffSecondCost - diffBestCost >= diffPixels * 96L
+                && diffSecondCost >= diffBestCost * 3L;
     }
 
     // Geely uses distinct wind and ventilate assets. Neither name proves the next action.
@@ -403,11 +516,14 @@ final class WidgetIcons {
     }
 
     private static Bitmap renderIcon(Drawable drawable) {
-        int size = 48;
+        return renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+    }
+
+    private static Bitmap renderIcon(Drawable drawable, int width, int height) {
         Rect bounds = drawable.copyBounds();
-        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         try {
-            drawable.setBounds(0, 0, size, size);
+            drawable.setBounds(0, 0, width, height);
             drawable.draw(new Canvas(bitmap));
             return bitmap;
         } catch (RuntimeException failure) {

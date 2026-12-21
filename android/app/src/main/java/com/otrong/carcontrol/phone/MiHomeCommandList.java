@@ -67,19 +67,19 @@ final class MiHomeCommandList {
         CarAction action = switch (command) {
             case WINDOW_CLOSE -> WindowControl.preferredCloseAction(controls);
             case WINDOW_TOGGLE -> WindowControl.preferredToggleAction(controls);
-            default -> MiHomeVoice.action(brand.namespace, command);
+            default -> MiHomeVoice.action(brand, command);
         };
         BrandAdapter.Control control = controls.get(action);
         if (control == null) return missing;
         BrandAdapter.Target target = control.target();
-        if (target.direction() == null && MiHomeVoice.requiredDirection(brand.namespace, command) == null
+        if (target.direction() == null && MiHomeVoice.requiredDirection(brand, command) == null
                 && !control.statelessTap()
                 && (command == MiHomeVoice.Command.LOCK_TOGGLE
                 || command == MiHomeVoice.Command.WINDOW_TOGGLE || action.isSwitch())) {
             return "已配置 · 当前方向待确认";
         }
         ControlDirection direction = control.wearDirection();
-        if (MiHomeVoice.directionBlock(brand.namespace, command, direction).isEmpty()) return "已配置";
+        if (MiHomeVoice.directionBlock(brand, command, direction).isEmpty()) return "已配置";
         return direction == null ? "已配置 · 当前方向待确认" : "已配置 · 当前方向不可用";
     }
 
