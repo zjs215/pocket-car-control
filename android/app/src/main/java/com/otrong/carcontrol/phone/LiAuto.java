@@ -253,7 +253,7 @@ final class LiAuto {
                     continue;
                 }
                 if (hasDirectional) {
-                    if (hasTap || entry.has("direction") || !supportsOpenClose(action)) {
+                    if (entry.has("direction") || !supportsOpenClose(action)) {
                         throw new JSONException("无效的车控方向配置");
                     }
                     int count = 0;
@@ -263,6 +263,15 @@ final class LiAuto {
                     if (entry.has("openLabels")) count += addTextLabels(textMatches, entry, "openLabels", openMatch);
                     if (entry.has("close")) count += addIcons(icons, entry, "close", closeMatch);
                     if (entry.has("closeLabels")) count += addTextLabels(textMatches, entry, "closeLabels", closeMatch);
+                    if (hasTap) {
+                        int tapCount = 0;
+                        WidgetIcons.Match tapMatch = new WidgetIcons.Match(action, "", null);
+                        if (entry.has("tap")) tapCount += addIcons(icons, entry, "tap", tapMatch);
+                        if (entry.has("tapLabels")) tapCount += addTextLabels(textMatches, entry, "tapLabels", tapMatch);
+                        if (tapCount == 0) throw new JSONException("缺少车控方向图标或文本标签");
+                        statelessTapActions.add(action);
+                        count += tapCount;
+                    }
                     if (count == 0) throw new JSONException("缺少车控方向图标或文本标签");
                     continue;
                 }

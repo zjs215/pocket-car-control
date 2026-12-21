@@ -35,7 +35,7 @@ public final class BrandCenterTest {
         List<String> slugs = List.of("lixiang", "deepal", "changan", "gwm", "nio", "onvo", "leapmotor", "voyah", "byd",
                 "chery", "avatr", "xpeng", "mg", "xiaomi", "qiyuan", "volvo", "roewe", "firefly", "zhiji", "hongqi",
                 "icar", "yipai", "arcfox");
-        int[] versions = {3, 4, 2, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 2, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -720,7 +720,7 @@ public final class BrandCenterTest {
 
     @Test public void envelopeKeyIdPinningAndVerificationCacheIsolatePayloads() throws Exception {
         List<String> kids = BrandPackStore.trustedKeyIds();
-        assertEquals(7, kids.size());
+        assertEquals(8, kids.size());
         String key0Kid = kids.get(0);
         String key4Kid = kids.get(4);
 

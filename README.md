@@ -79,7 +79,7 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 | **红旗** | `v1` | `com.sunao.qm.qm_android`（4×2 `VehStateAppWidget4x2Provider`） | 保持红旗智联后台运行可后台直控；奇淼体位图总续航与油电续航、双进度条、更新时间；兼容 2.0/1.0/E-QM5 共 10 项车控（车锁、空调、发动机、车窗、后备箱、天窗、充电口盖、哨兵模式、授权驾驶、寻车） | `HONGQI_EXTERNAL` |
 | **iCAR** | `v1` | `com.chery.icar`（4×2 `MyWidgetProviderM`，兼容 4×4 `my_widget_layout_l`） | 纯电与增程总续航、油电百分比与进度条、告警提示、更新时间及车型图；兼容深浅五色背景轮廓识别车锁、空调、后备箱、车窗、天窗、发动机、快速降温、快速升温、除霜、寻车 10 项车控 | `ICAR_EXTERNAL` |
 | **东风奕派** | `v1` | `com.dfmc.dfpv.sapp`（4×2 `MiddleWidget`） | 常态续航、充电中状态与电量百分比、更新时间及车型图（保留瞬态指令提示不丢车况）；车锁、后备箱、空调、车窗、遮阳帘、远程启动、寻车 7 项车控（DF 平台后台直控，华为乾崑 DH 车型可按需开启跳转执行） | `YIPAI_EXTERNAL` |
-| **极狐** | `v1` | `com.bjev.arcfox`（4×2 `RemoteControlWidgetProvider`） | 车名、电量与续航合并文案、宿主观测时间同步、反馈状态与车型图；槽位文字标签识别车锁、空调、车窗、寻车 4 项车控，支持卡内二次确认遮罩标题校验与自动确认 | `ARCFOX_EXTERNAL` |
+| **极狐** | `v2` | `com.bjev.arcfox`（4×2 `RemoteControlWidgetProvider`） | 车名、电量与续航合并文案、宿主观测时间同步、反馈状态与车型图；槽位文字标签识别车锁、空调、车窗、寻车 4 项车控，支持卡内二次确认遮罩标题校验与自动确认 | `ARCFOX_EXTERNAL` |
 | **极越汽车** | `v2` | `com.jiduauto.app`（4×2 `VehicleWidgetTwoAndFour`） | 纯电续航、可见电量进度与更新时间；车锁、尾门、鸣笛寻车、充电口盖、车窗透气（穿戴端 0.6.8 支持五项） | `JIYUE_EXTERNAL` |
 
 > [!NOTE]

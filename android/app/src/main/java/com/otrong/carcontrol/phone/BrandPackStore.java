@@ -38,7 +38,8 @@ final class BrandPackStore {
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7miGKGEKOjjeBQtNamOSiWfqqFZpz6CN+wEf7/y8MdiDYMZmCy1X6fDflz4rfvBtTmHbbvqC/YduZwtjRTY7Qg==",
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE0+AKrZIPr45lY7IoIR/DAhDuH+IZ8tmollRoSZgg/X+8Nih2WilWec6wvtUxaU5pU8WCT08Ou/7XlW/Zre7+Gw==",
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyrhaM+Fuh5yk1qRUOzfN20GciqyUxJF4CMg+adgN5FJsOZPIc/AYCP4eIYB3UU4h3BvPegE3Te0HF+ik/0LfBQ==",
-            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnBEzvUi4yGe2y2wN8ZRFAx4qqHxWd3qKx4MKagOMCEe6uDx0SGCAU7aAzfvnp02CMZ7fPaIjpWq9uYKQDvhn0g=="
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnBEzvUi4yGe2y2wN8ZRFAx4qqHxWd3qKx4MKagOMCEe6uDx0SGCAU7aAzfvnp02CMZ7fPaIjpWq9uYKQDvhn0g==",
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECnCl6xAF8PuFO7gvKUr0m3/TWws6H26y0MQAAR1xbM0QznNuzs6Iq2Cm2Afdb0i2EAlFf1uk85gR65lcJ86mww=="
     );
 
     record TrustedKey(String kid, PublicKey publicKey) {}

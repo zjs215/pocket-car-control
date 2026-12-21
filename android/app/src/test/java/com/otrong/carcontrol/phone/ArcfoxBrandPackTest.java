@@ -29,14 +29,19 @@ public final class ArcfoxBrandPackTest {
         return new JSONObject(new String(Files.readAllBytes(brandPacksDir().resolve("arcfox.json")), StandardCharsets.UTF_8));
     }
 
-    @Test public void verifiesSignedArcfoxPackMetadataLabeledSlotsAndConfirmOverlay() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("arcfox-v1.brandpack"));
+    @Test public void verifiesSignedArcfoxV2AndV1UpgradePathHybridStatelessSlotsAndConfirmOverlay() throws Exception {
+        BrandPack v1 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("arcfox-v1.brandpack")));
+        assertTrue(v1.hasVerifiedPayload());
+        assertEquals("ARCFOX", v1.id());
+        assertEquals(1, v1.version());
+
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("arcfox-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("ARCFOX", pack.id());
         assertEquals("极狐", pack.name());
-        assertEquals(1, pack.version());
-        assertEquals(199, pack.minPhoneVersionCode());
+        assertEquals(2, pack.version());
+        assertEquals(201, pack.minPhoneVersionCode());
         assertEquals("3.4.37", pack.officialVersionName());
         assertEquals("com.bjev.arcfox", pack.packageName());
         assertEquals("com.arcfox.widget.RemoteControlWidgetProvider", pack.provider());
@@ -68,11 +73,16 @@ public final class ArcfoxBrandPackTest {
         assertTrue(controls.isIconButtons());
         assertFalse(controls.foregroundLaunch());
         assertTrue(controls.minutePrecision());
-        assertEquals("ll_control_actions", controls.vehicleContainer());
+        assertEquals("widget_root_layout", controls.vehicleContainer());
         assertEquals(List.of("iv_widget_refresh"), controls.refreshViews());
-        assertEquals(List.of("progress_widget_refresh"), controls.loading());
+        assertEquals(List.of("progress_widget_refresh", "tv_widget_feedback"), controls.loading());
         assertEquals("ic_widgets_", controls.iconPrefix());
         assertEquals(4, controls.slots().size());
+
+        assertFalse(controls.isStatelessTap(CarAction.LOCK));
+        assertTrue(controls.isStatelessTap(CarAction.CLIMATE));
+        assertTrue(controls.isStatelessTap(CarAction.WINDOW_OPEN));
+        assertTrue(controls.isStatelessTap(CarAction.FIND));
 
         assertEquals(new BrandConfig.Slot("action_lock", "iv_action_lock", "", "", "tv_action_lock"),
                 controls.slots().get(0));
@@ -88,6 +98,10 @@ public final class ArcfoxBrandPackTest {
                 icons.get("locked"));
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
                 icons.get("unlock"));
+        assertEquals(new WidgetIcons.Match(CarAction.CLIMATE, "", null),
+                icons.get("ac"));
+        assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", null),
+                icons.get("window"));
         assertEquals(new WidgetIcons.Match(CarAction.FIND, "", null),
                 icons.get("find"));
 
@@ -112,26 +126,27 @@ public final class ArcfoxBrandPackTest {
         assertFalse(config.requiresSecondTap(CarAction.TRUNK));
     }
 
-    @Test public void readsCombinedTelemetryWithHostObservedTimestampAndBlocksPlaceholders() throws Exception {
+    @Test public void readsRealAlphaT5CombinedTelemetryWithHostObservedTimestampAndBlocksPlaceholders() throws Exception {
         BrandPack pack = BrandPack.parse(arcfoxJson());
-        long now = LocalDateTime.of(2026, 12, 21, 18, 5, 27).atZone(ZONE).toInstant().toEpochMilli();
+        long now = LocalDateTime.of(2026, 12, 21, 18, 47, 12).atZone(ZONE).toInstant().toEpochMilli();
 
+        // Real-car αT5 telemetry format observed on owner's device ("我的αT5", "电量 97% 续航 347km")
         Map<String, String> texts = new HashMap<>();
-        Set<String> visible = new HashSet<>(List.of("ll_control_actions"));
-        texts.put("tv_vehicle_model", "极狐 阿尔法S5");
-        texts.put("tv_millage_info", "电量 85%  520km");
+        Set<String> visible = new HashSet<>(List.of("widget_root_layout"));
+        texts.put("tv_vehicle_model", "我的αT5");
+        texts.put("tv_millage_info", "电量 97% 续航 347km");
         texts.put("tv_widget_feedback", "--");
 
-        VehicleStatus normal = pack.read(k -> texts.getOrDefault(k, ""), visible::contains, names -> null,
+        VehicleStatus alphaT5 = pack.read(k -> texts.getOrDefault(k, ""), visible::contains, names -> null,
                 now, ZONE, true);
-        assertNull(normal.totalKm());
-        assertEquals(Integer.valueOf(520), normal.electricKm());
-        assertNull(normal.fuelKm());
-        assertEquals(Integer.valueOf(85), normal.electricPercent());
-        assertNull(normal.fuelPercent());
-        assertEquals("", normal.motion());
-        assertEquals(now, normal.updatedAt());
-        assertEquals("同步于 18:05", normal.updatedLabel());
+        assertNull(alphaT5.totalKm());
+        assertEquals(Integer.valueOf(347), alphaT5.electricKm());
+        assertNull(alphaT5.fuelKm());
+        assertEquals(Integer.valueOf(97), alphaT5.electricPercent());
+        assertNull(alphaT5.fuelPercent());
+        assertEquals("", alphaT5.motion());
+        assertEquals(now, alphaT5.updatedAt());
+        assertEquals("同步于 18:47", alphaT5.updatedLabel());
         assertEquals("", pack.diagnoseEmpty(k -> texts.getOrDefault(k, ""), visible::contains,
                 names -> null, now, ZONE, true));
 
@@ -144,6 +159,20 @@ public final class ArcfoxBrandPackTest {
         assertEquals(Integer.valueOf(62), feedback.electricPercent());
         assertEquals("车锁已闭锁", feedback.motion());
 
+        // In-progress feedback phrases trigger loading protection while completion toasts do not
+        assertTrue(WidgetTree.isTimeLoadingText("正在解锁..."));
+        assertTrue(WidgetTree.isTimeLoadingText("指令下发中"));
+        assertTrue(WidgetTree.isTimeLoadingText("请求中，请稍候"));
+        assertFalse(WidgetTree.isTimeLoadingText("车锁已闭锁"));
+        assertFalse(WidgetTree.isTimeLoadingText("解锁成功"));
+
+        // Post-confirm overlay settling or temporarily unclickable visible slots preserve mapped tiles as "loading"
+        // instead of dropping mapped=[] ("请在手机配置极狐卡片"), while normal clickable unsupported slots are excluded.
+        assertTrue(GalaxyWidgets.shouldPreserveExternalSlotAsLoading(true, false, false));
+        assertTrue(GalaxyWidgets.shouldPreserveExternalSlotAsLoading(false, true, false));
+        assertTrue(GalaxyWidgets.shouldPreserveExternalSlotAsLoading(false, false, true));
+        assertFalse(GalaxyWidgets.shouldPreserveExternalSlotAsLoading(false, false, false));
+
         // Placeholder "--%  --km" must reject reading cleanly
         texts.put("tv_millage_info", "电量 --%  --km");
         texts.put("tv_widget_feedback", "");
@@ -153,7 +182,7 @@ public final class ArcfoxBrandPackTest {
                 names -> null, now, ZONE, true));
 
         // Guest / initial overlay rl_initial visible -> blocked
-        texts.put("tv_millage_info", "电量 85%  520km");
+        texts.put("tv_millage_info", "电量 97% 续航 347km");
         visible.add("rl_initial");
         assertEquals(VehicleStatus.EMPTY, pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
                 names -> null, now, ZONE, true));
@@ -176,7 +205,7 @@ public final class ArcfoxBrandPackTest {
         assertEquals(Integer.valueOf(1024), WidgetReadings.extractEmbeddedKilometers("电量 98% 1,024km").kilometers());
     }
 
-    @Test public void resolvesDeterministicDirectionsFromSlotTextLabelsAndValidatesConfirmOverlayTitles() throws Exception {
+    @Test public void resolvesRealCarStatelessAndDirectionalTextLabelsAndValidatesConfirmOverlayTitles() throws Exception {
         BrandPack pack = BrandPack.parse(arcfoxJson());
         var controls = pack.controls();
 
@@ -184,10 +213,22 @@ public final class ArcfoxBrandPackTest {
             assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
                     controls.matchTextLabel(unlockLabel));
         }
-        for (String lockLabel : List.of("闭锁", "上锁", "锁车", "车辆上锁", "车辆闭锁")) {
+        for (String lockLabel : List.of("闭锁", "上锁", "锁车", "落锁", "关锁", "车辆上锁", "车辆闭锁")) {
             assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
                     controls.matchTextLabel(lockLabel));
         }
+
+        // Real-car αT5 displays direction-neutral "空调" and "车窗" labels on logged-in cards
+        for (String acTap : List.of("空调", "开关空调", "切换空调")) {
+            assertEquals(new WidgetIcons.Match(CarAction.CLIMATE, "", null),
+                    controls.matchTextLabel(acTap));
+        }
+        for (String winTap : List.of("车窗", "开关车窗", "切换车窗")) {
+            assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", null),
+                    controls.matchTextLabel(winTap));
+        }
+
+        // Directional labels remain supported if shown when active
         for (String acOpen : List.of("空调开", "开启空调", "开空调", "打开空调")) {
             assertEquals(new WidgetIcons.Match(CarAction.CLIMATE, "", ControlDirection.OPEN),
                     controls.matchTextLabel(acOpen));
@@ -255,7 +296,7 @@ public final class ArcfoxBrandPackTest {
         assertThrows(JSONException.class, () -> BrandPack.parse(undeclaredOverlayAction));
     }
 
-    @Test public void supportsArcfoxMiHomeVoiceOppoConfirmationAndQuickSettingsTiles() throws Exception {
+    @Test public void supportsArcfoxFourSlotStatelessControlsMiHomeVoiceAndQuickSettingsTiles() throws Exception {
         BrandConfig arcfox = new BrandConfig(BrandPack.parse(arcfoxJson()));
         assertEquals(BrandConfig.ARCFOX_NAMESPACE, arcfox.namespace);
         assertTrue(BrandConfig.knownVoiceNamespace(arcfox.namespace));
@@ -273,46 +314,48 @@ public final class ArcfoxBrandPackTest {
         assertNull(miHome.parse(arcfox, new VoiceAdapter.Notice(
                 MiHomeVoice.PACKAGE, "x", 1_000L, "ARCFOX_EXTERNAL:TRUNK", null, null)));
 
-        var climateOpen = miHome.parse(arcfox, new VoiceAdapter.Notice(
-                MiHomeVoice.PACKAGE, "c1", 1_000L, "ARCFOX_EXTERNAL:CLIMATE_OPEN", null, null));
-        assertEquals(CarAction.CLIMATE, climateOpen.action());
-        assertEquals(ControlDirection.OPEN, climateOpen.direction());
-        assertEquals(ActionRouter.VoiceRoute.LEGACY_MI_HOME_CONTROL, ActionRouter.classifyVoice(climateOpen, arcfox));
-
         var oppoConfirm = new OppoVoiceAdapter().parse(arcfox, new VoiceAdapter.Notice(
                 OppoVoiceAdapter.PACKAGE, "o1", 1_000L, "ARCFOX_EXTERNAL:OPEN_CONFIRMATION", null, null));
         assertNotNull(oppoConfirm);
         assertEquals(VoiceAdapter.Kind.OPEN_CONFIRMATION, oppoConfirm.kind());
 
+        // Simulate real-car αT5 4/4 mapped controls: lock (UNLOCK), climate (stateless "空调"), window_open (stateless "车窗"), find
         int cardId = 77;
-        Map<CarAction, BrandAdapter.Control> liveControls = Map.of(
+        Map<CarAction, BrandAdapter.Control> realCarControls = Map.of(
                 CarAction.LOCK, new BrandAdapter.Control(new BrandAdapter.Target(
                         BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_lock", "fp_lock", "解锁", "",
                         ControlDirection.UNLOCK, null, 1_000L), ""),
                 CarAction.CLIMATE, new BrandAdapter.Control(new BrandAdapter.Target(
-                        BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_air", "fp_air", "关闭空调", "",
-                        ControlDirection.CLOSE, null, 1_000L), ""),
+                        BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_air", "fp_air", "空调", "",
+                        null, null, 1_000L), "", "", "", null, true),
                 CarAction.WINDOW_OPEN, new BrandAdapter.Control(new BrandAdapter.Target(
-                        BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_window", "fp_win", "车窗全开", "",
-                        ControlDirection.OPEN, null, 1_000L), ""),
+                        BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_window", "fp_win", "车窗", "",
+                        null, null, 1_000L), "", "", "", null, true),
                 CarAction.FIND, new BrandAdapter.Control(new BrandAdapter.Target(
                         BrandConfig.Brand.EXTERNAL, cardId, 1L, "action_find", "fp_find", "寻车", "",
                         null, null, 1_000L), "", "", "", null, true)
         );
 
         MiHomeCommandList.Snapshot snapshot = MiHomeCommandList.read(
-                arcfox, cardId, true, Set.of("action_lock", "action_air", "action_window", "action_find"), liveControls);
+                arcfox, cardId, true, Set.of("action_lock", "action_air", "action_window", "action_find"), realCarControls);
         assertEquals(MiHomeCommandList.CardState.READABLE, snapshot.state());
         assertTrue(snapshot.rows().stream().anyMatch(
                 r -> "ARCFOX_EXTERNAL:UNLOCK".equals(r.code()) && "已配置".equals(r.status())));
         assertTrue(snapshot.rows().stream().anyMatch(
-                r -> "ARCFOX_EXTERNAL:CLIMATE_CLOSE".equals(r.code()) && "已配置".equals(r.status())));
+                r -> "ARCFOX_EXTERNAL:CLIMATE".equals(r.code()) && "已配置".equals(r.status())));
         assertTrue(snapshot.rows().stream().anyMatch(
-                r -> "ARCFOX_EXTERNAL:CLIMATE_OPEN".equals(r.code()) && "已配置 · 当前方向不可用".equals(r.status())));
+                r -> "ARCFOX_EXTERNAL:WINDOW_TOGGLE".equals(r.code()) && "已配置".equals(r.status())));
+        assertTrue(snapshot.rows().stream().anyMatch(
+                r -> "ARCFOX_EXTERNAL:FIND".equals(r.code()) && "已配置".equals(r.status())));
 
-        var acTile = QuickSettingsTilePolicy.evaluate(CarAction.CLIMATE, true, liveControls.get(CarAction.CLIMATE));
-        assertEquals(QuickSettingsTilePolicy.TileState.ACTIVE, acTile.state());
-        var lockTile = QuickSettingsTilePolicy.evaluate(CarAction.LOCK, true, liveControls.get(CarAction.LOCK));
+        // Stateless "空调" and "车窗" tiles are ready (INACTIVE, clickable) instead of UNAVAILABLE even with switchStateCheck=true
+        var acTile = QuickSettingsTilePolicy.evaluate(CarAction.CLIMATE, true, realCarControls.get(CarAction.CLIMATE), true);
+        assertEquals(QuickSettingsTilePolicy.TileState.INACTIVE, acTile.state());
+        assertTrue(acTile.requiresUnlock());
+        var winTile = QuickSettingsTilePolicy.evaluate(CarAction.WINDOW_OPEN, true, realCarControls.get(CarAction.WINDOW_OPEN), true);
+        assertEquals(QuickSettingsTilePolicy.TileState.INACTIVE, winTile.state());
+        assertTrue(winTile.requiresUnlock());
+        var lockTile = QuickSettingsTilePolicy.evaluate(CarAction.LOCK, true, realCarControls.get(CarAction.LOCK), true);
         assertEquals(QuickSettingsTilePolicy.TileState.ACTIVE, lockTile.state());
     }
 }

@@ -86,6 +86,7 @@ class GalaxyWidgets implements BrandAdapter {
         private Target lastLockTarget;
         private String lockReadingSignature = "";
         private boolean wasConfirming;
+        private long overlaySettleUntilElapsed;
         private long carImageRevision = -1;
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
@@ -574,6 +575,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.overlaySettleUntilElapsed = 0L;
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
         }
@@ -800,6 +802,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lastLockTarget = null;
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
+            card.overlaySettleUntilElapsed = 0L;
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
             if (refresh != null && refresh.card == card) finishRefresh("blocked", "当前卡片没有可读取的车辆");
@@ -834,6 +837,10 @@ class GalaxyWidgets implements BrandAdapter {
         }
         boolean dismissedConfirmOverlay = card.wasConfirming;
         card.wasConfirming = false;
+        if (dismissedConfirmOverlay && config.controls != null && config.controls.confirmOverlay() != null) {
+            card.overlaySettleUntilElapsed = Math.max(card.overlaySettleUntilElapsed,
+                    SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+        }
         long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
         VehicleStatus update = normal ? tree.read(card.view, readingAt, ZoneId.systemDefault())
                 : VehicleStatus.EMPTY;
@@ -1028,8 +1035,8 @@ class GalaxyWidgets implements BrandAdapter {
             String title = config.controls == null ? action.label : button.label();
             String lockState = "";
             String blockedReason = "";
-            boolean statelessTap = config.controls != null && config.controls.isStatelessTap(action);
             ControlDirection direction = button.match() == null ? null : button.match().direction();
+            boolean statelessTap = direction == null && config.controls != null && config.controls.isStatelessTap(action);
             if (action == CarAction.LOCK) {
                 if (config.controls != null && config.controls.isIconButtons() && binding.lockState().isEmpty()) {
                     direction = button.match() == null ? null : button.match().direction();
@@ -1090,14 +1097,29 @@ class GalaxyWidgets implements BrandAdapter {
             return Collections.emptyMap();
         }
 
+        long nowElapsed = SystemClock.elapsedRealtime();
+        boolean overlaySettling = config.controls != null && config.controls.confirmOverlay() != null
+                && (nowElapsed < card.overlaySettleUntilElapsed || tree.overlayFeedbackVisible(card.view));
+        if (!liveSlots.isEmpty() && liveSlots.size() >= card.lastMapped.size()) {
+            card.overlaySettleUntilElapsed = 0L;
+        }
         Map<String, CarAction> mapped = new LinkedHashMap<>();
         for (String slot : config.slots) {
             CarAction action = liveSlots.get(slot);
             Control control;
             if (action != null) {
                 control = live.get(action);
+            } else if (config.externalControl()) {
+                action = card.lastMapped.get(slot);
+                if (action == null || live.containsKey(action)
+                        || !shouldPreserveExternalSlotAsLoading(
+                                tree.slotLoading(card.view, slot),
+                                overlaySettling,
+                                tree.slotVisibleWithoutClickTarget(card.view, slot))) {
+                    continue;
+                }
+                control = new Control(null, "加载中", "loading", "");
             } else {
-                if (config.externalControl()) continue;
                 action = card.lastMapped.get(slot);
                 if (action == null || live.containsKey(action) || !tree.slotVisible(card.view, slot)) continue;
                 control = tree.slotLoading(card.view, slot)
@@ -1594,7 +1616,11 @@ class GalaxyWidgets implements BrandAdapter {
         }
         if (config.controls.confirmOverlay() != null) {
             View accept = tree.confirmOverlayAcceptTarget(card.view, action);
-            return accept != null && performWidgetClick(accept, allowForegroundLaunch);
+            boolean clicked = accept != null && performWidgetClick(accept, allowForegroundLaunch);
+            if (clicked) {
+                card.overlaySettleUntilElapsed = SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS;
+            }
+            return clicked;
         }
         return false;
     }
@@ -2013,8 +2039,19 @@ class GalaxyWidgets implements BrandAdapter {
         recordReading(replacement, System.currentTimeMillis());
     }
 
+    static final long OVERLAY_SETTLE_WINDOW_MS = 10_000L;
+
+    static boolean shouldPreserveExternalSlotAsLoading(boolean slotLoading,
+                                                       boolean overlaySettling,
+                                                       boolean slotVisibleWithoutClickTarget) {
+        return slotLoading || overlaySettling || slotVisibleWithoutClickTarget;
+    }
+
     private void layoutForScan(Card card) {
-        if (card.view.getWidth() > 0 && card.view.getHeight() > 0 && !card.view.isLayoutRequested()) return;
+        if (card.view.getWidth() > 0 && card.view.getHeight() > 0
+                && !card.view.isLayoutRequested() && !tree.anyVisibleSlotNeedsLayout(card.view)) {
+            return;
+        }
         // A widget update can replace the controls before the next layout pass.
         int width = card.view.getWidth() > 0 ? card.view.getWidth() : dp(widthDp());
         int height = card.view.getHeight() > 0 ? card.view.getHeight() : dp(heightDp);

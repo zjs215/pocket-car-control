@@ -173,9 +173,13 @@ final class WidgetTree {
     private boolean activeLoadingView(View view) {
         if (view == null) return false;
         if (view instanceof ProgressBar bar) return bar.isIndeterminate();
-        if (view instanceof TextView && (java.util.Objects.equals(config.time, resource(view))
-                || (config.pack != null && config.pack.times().contains(resource(view))))) {
-            return isTimeLoadingText(text(view));
+        if (view instanceof TextView) {
+            String entry = resource(view);
+            if (java.util.Objects.equals(config.time, entry)
+                    || java.util.Objects.equals(config.motion, entry)
+                    || (config.pack != null && config.pack.times().contains(entry))) {
+                return isTimeLoadingText(text(view));
+            }
         }
         return true;
     }
@@ -190,7 +194,7 @@ final class WidgetTree {
 
     static boolean isTimeLoadingText(String raw) {
         return raw != null && raw.trim().matches(
-                "(?i).*(正在刷新|刷新中|加载中|更新中|获取中|正在执行|执行中|refreshing|loading).*");
+                "(?i).*(正在刷新|刷新中|加载中|更新中|获取中|正在执行|执行中|指令发送中|指令下发中|请求中|处理中|正在解锁|正在上锁|正在闭锁|正在锁车|正在开锁|正在开启|正在关闭|正在寻车|请稍候|refreshing|loading).*");
     }
 
     static boolean isTransientTimeTipText(String raw) {
@@ -238,6 +242,42 @@ final class WidgetTree {
 
     boolean slotVisible(View root, String slotName) {
         return named(root, slotName) != null;
+    }
+
+    boolean overlayFeedbackVisible(View root) {
+        if (config.controls == null || config.controls.confirmOverlay() == null
+                || config.motion == null || config.motion.isEmpty()) {
+            return false;
+        }
+        View feedback = named(root, config.motion);
+        if (feedback == null) return false;
+        String content = text(feedback);
+        return !content.isEmpty() && !content.matches("--|—");
+    }
+
+    boolean slotVisibleWithoutClickTarget(ViewGroup root, String slotName) {
+        if (root == null || slotName == null || slotName.isEmpty()) return false;
+        View slot = named(root, slotName);
+        if (slot == null || slotLoading(slot)) return false;
+        if (clickable(slot, root) || unique(slot, view -> clickable(view, root)) != null) return false;
+        BrandConfig.Slot model = config.slot(slotName);
+        if (model == null) return false;
+        View icon = named(slot, model.icon());
+        return icon != null && clickable(icon, root) == false;
+    }
+
+    boolean anyVisibleSlotNeedsLayout(View root) {
+        if (root == null) return false;
+        for (BrandConfig.Slot model : config.slotModels) {
+            View slot = named(root, model.container());
+            if (slot == null) continue;
+            if (slot.getWidth() <= 0 || slot.getHeight() <= 0 || slot.isLayoutRequested()) return true;
+            View icon = named(slot, model.icon());
+            if (icon != null && (icon.getWidth() <= 0 || icon.getHeight() <= 0 || icon.isLayoutRequested())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean slotLoading(View slot) {
