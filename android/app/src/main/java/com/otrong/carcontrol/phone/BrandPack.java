@@ -26,9 +26,12 @@ record BrandPack(String id, String name, int version, String packageName, String
                  String changeNotes, String payloadSha256) {
     static final String VEHICLE_IMAGE_NONE = "none";
     private static final String RESOURCE_NAME = "[a-zA-Z_][a-zA-Z_0-9]{0,79}";
-    private static final Pattern CLOCK = Pattern.compile("([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?");
+    private static final Pattern CLOCK = Pattern.compile(
+            "(?:(凌晨|上午|早上|中午|下午|傍晚|晚上)\\s*)?([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?(?:\\s*(AM|PM))?",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern YESTERDAY_CLOCK = Pattern.compile(
-            "(?:昨天|yesterday)\\s*([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?", Pattern.CASE_INSENSITIVE);
+            "(?:昨天|yesterday)\\s*(?:(凌晨|上午|早上|中午|下午|傍晚|晚上)\\s*)?([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?(?:\\s*(AM|PM))?",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern JUST_NOW = Pattern.compile("刚刚|(?:updated\\s+)?just\\s+now", Pattern.CASE_INSENSITIVE);
     private static final Pattern MINUTES_AGO = Pattern.compile(
             "([0-9]{1,4})\\s*(?:分钟前|分钟之前|mins?(?:\\s+ago)?|minutes?(?:\\s+ago)?)", Pattern.CASE_INSENSITIVE);
@@ -320,22 +323,36 @@ record BrandPack(String id, String name, int version, String packageName, String
             seconds = target.getSecond();
         } else if (yesterdayClock.matches()) {
             LocalDate yesterday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(1);
-            int hour = Integer.parseInt(yesterdayClock.group(1));
-            stamp = yesterday + " " + hour + ":" + yesterdayClock.group(2);
-            if (yesterdayClock.group(3) != null) seconds = Integer.parseInt(yesterdayClock.group(3));
+            String cnPeriod = yesterdayClock.group(1);
+            int rawHour = Integer.parseInt(yesterdayClock.group(2));
+            String amPm = yesterdayClock.group(5);
+            if (rawHour > 23 || (amPm != null && (rawHour < 1 || rawHour > 12))) return null;
+            int hour = WidgetReadings.adjustHour(rawHour, cnPeriod, amPm);
+            stamp = yesterday + " " + hour + ":" + yesterdayClock.group(3);
+            if (yesterdayClock.group(4) != null) seconds = Integer.parseInt(yesterdayClock.group(4));
         } else {
             var clock = CLOCK.matcher(stamp);
             if (clock.matches()) {
                 var local = Instant.ofEpochMilli(now).atZone(zone);
-                int hour = Integer.parseInt(clock.group(1));
-                if (owner == null && !clock24) {
-                    if (hour < 1 || hour > 12) return null;
-                    hour = hour % 12 + local.getHour() / 12 * 12;
-                    if (hour > local.getHour()) hour -= 12;
-                    if (hour < 0) return null;
+                String cnPeriod = clock.group(1);
+                int rawHour = Integer.parseInt(clock.group(2));
+                int minute = Integer.parseInt(clock.group(3));
+                if (clock.group(4) != null) seconds = Integer.parseInt(clock.group(4));
+                String amPm = clock.group(5);
+                boolean hasPeriod = cnPeriod != null || amPm != null;
+                if (rawHour > 23 || (amPm != null && (rawHour < 1 || rawHour > 12))) return null;
+                int hour = WidgetReadings.adjustHour(rawHour, cnPeriod, amPm);
+                var candidate = local.toLocalDate().atTime(hour, minute, seconds).atZone(zone);
+                if (owner == null && !clock24 && !hasPeriod && rawHour >= 1 && rawHour <= 12) {
+                    hour = (rawHour % 12) + (local.getHour() / 12) * 12;
+                    candidate = local.toLocalDate().atTime(hour, minute, seconds).atZone(zone);
+                    if (candidate.toInstant().toEpochMilli() > now + 120_000L) {
+                        candidate = candidate.minusHours(12);
+                    }
+                } else if (candidate.toInstant().toEpochMilli() > now + 120_000L) {
+                    candidate = candidate.minusDays(1);
                 }
-                stamp = local.toLocalDate() + " " + hour + ":" + clock.group(2);
-                if (clock.group(3) != null) seconds = Integer.parseInt(clock.group(3));
+                stamp = candidate.toLocalDate() + " " + candidate.getHour() + ":" + clock.group(3);
             }
         }
         var datedSeconds = DATED_SECONDS.matcher(stamp);

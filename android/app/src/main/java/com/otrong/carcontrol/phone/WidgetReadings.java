@@ -100,7 +100,7 @@ final class WidgetReadings {
         }
     }
 
-    private static int adjustHour(int rawHour, String cnPeriod, String amPm) {
+    static int adjustHour(int rawHour, String cnPeriod, String amPm) {
         if (cnPeriod != null) {
             return switch (cnPeriod) {
                 case "凌晨", "上午", "早上" -> rawHour == 12 ? 0 : rawHour;

@@ -137,6 +137,71 @@ public final class OnvoBrandPackTest {
                 names -> null, now, ZONE, true));
     }
 
+    @Test public void accepts24HourAndMidnightWidgetTimestampsOn12HourSystemClockWithGuardMode() throws Exception {
+        BrandPack pack = BrandPack.parse(onvoJson());
+        Set<String> visible = Set.of("widget_content_view");
+
+        // Exact user scenario: phone in 12-hour mode (1:32 PM -> clock24=false), ONVO widget shows
+        // "254", "64%", "守卫模式已开启", "13:28更新" (24-hour format without space)
+        long afternoonNow = LocalDateTime.of(2026, 12, 21, 13, 32, 0).atZone(ZONE).toInstant().toEpochMilli();
+        Map<String, String> texts = new HashMap<>();
+        texts.put("tv_state_remain_range", "254");
+        texts.put("tv_state_soc_percent", "64%");
+        texts.put("tip_text_view", "守卫模式已开启");
+        texts.put("chronometer_time", "13:28更新");
+
+        VehicleStatus afternoon = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afternoonNow, ZONE, false);
+        assertEquals(Integer.valueOf(254), afternoon.electricKm());
+        assertEquals(Integer.valueOf(64), afternoon.electricPercent());
+        assertEquals("守卫模式已开启", afternoon.motion());
+        assertEquals(LocalDateTime.of(2026, 12, 21, 13, 28, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                afternoon.updatedAt());
+        assertEquals("", pack.diagnoseEmpty(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afternoonNow, ZONE, false));
+
+        // Midnight 00:12更新 on 12-hour system clock
+        long midnightNow = LocalDateTime.of(2026, 12, 21, 0, 15, 0).atZone(ZONE).toInstant().toEpochMilli();
+        texts.put("chronometer_time", "00:12更新");
+        VehicleStatus midnight = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, midnightNow, ZONE, false);
+        assertEquals(LocalDateTime.of(2026, 12, 21, 0, 12, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                midnight.updatedAt());
+
+        // Cross-midnight 23:55更新 read at 00:05 rolls back to previous day instead of failing as future
+        long afterMidnight = LocalDateTime.of(2026, 12, 21, 0, 5, 0).atZone(ZONE).toInstant().toEpochMilli();
+        texts.put("chronometer_time", "23:55更新");
+        VehicleStatus crossMidnight = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afterMidnight, ZONE, false);
+        assertEquals(LocalDateTime.of(2026, 12, 20, 23, 55, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                crossMidnight.updatedAt());
+
+        // True 12-hour TextClock widget ("1:28" at 13:32 PM, or "1:50" at 13:20 PM -> 01:50 AM) still folds accurately
+        texts.put("chronometer_time", "1:28");
+        VehicleStatus foldedPm = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afternoonNow, ZONE, false);
+        assertEquals(LocalDateTime.of(2026, 12, 21, 13, 28, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                foldedPm.updatedAt());
+
+        long earlyPm = LocalDateTime.of(2026, 12, 21, 13, 20, 0).atZone(ZONE).toInstant().toEpochMilli();
+        texts.put("chronometer_time", "1:50");
+        VehicleStatus foldedAm = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, earlyPm, ZONE, false);
+        assertEquals(LocalDateTime.of(2026, 12, 21, 1, 50, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                foldedAm.updatedAt());
+
+        // Explicit 12-hour period ("下午 1:28 更新") and out-of-range hour ("25:00")
+        texts.put("chronometer_time", "下午 1:28 更新");
+        VehicleStatus explicitPm = pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afternoonNow, ZONE, false);
+        assertEquals(LocalDateTime.of(2026, 12, 21, 13, 28, 0).atZone(ZONE).toInstant().toEpochMilli(),
+                explicitPm.updatedAt());
+
+        texts.put("chronometer_time", "25:00更新");
+        assertEquals(VehicleStatus.EMPTY, pack.read(k -> texts.getOrDefault(k, ""), visible::contains,
+                names -> null, afternoonNow, ZONE, false));
+    }
+
     @Test public void supportsOnvoMiHomeAndOppoVoiceCommandsIncludingSentry() throws Exception {
         BrandConfig onvo = new BrandConfig(BrandPack.parse(onvoJson()));
         assertTrue(BrandConfig.knownVoiceNamespace(onvo.namespace));
