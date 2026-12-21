@@ -258,6 +258,9 @@ $indexHtml = @"
     a:hover { text-decoration: underline; }
     .card { background: #181d24; border: 1px solid #27303c; border-radius: 14px; padding: 16px 18px; margin-top: 14px; }
     .card-featured { border-color: rgba(117, 220, 194, 0.45); }
+    .card-quark { border-color: rgba(117, 220, 194, 0.65); background: linear-gradient(135deg, rgba(117, 220, 194, 0.14), rgba(117, 220, 194, 0.03)); }
+    .quark-btn { display: inline-block; margin-top: 12px; background: #75dcc2; color: #101318; font-weight: 700; font-size: 15px; border-radius: 10px; padding: 11px 22px; }
+    .quark-btn:hover { filter: brightness(1.06); text-decoration: none; }
     .card-beta { border-color: rgba(245, 185, 81, 0.4); }
     .badge-beta { background: #f5b951; color: #101318; }
     .section-title { font-size: 12px; font-weight: 600; color: #9aa7b5; letter-spacing: 0.04em; margin: 0 0 10px; }
@@ -283,14 +286,26 @@ $indexHtml = @"
   <h1>口袋车控与腕上车控</h1>
   <p class="subtitle">国内加速分发镜像 · 完整图文教程与选包向导请访问 <a href="https://otrong.com">官方网站 otrong.com ↗</a></p>
   <nav class="nav-links" aria-label="官方网站导航">
+    <a class="nav-pill" href="https://otrong.com/quark">夸克网盘下载 ↗</a>
     <a class="nav-pill" href="https://otrong.com/?tab=download">官网下载向导 ↗</a>
     <a class="nav-pill" href="https://otrong.com/?tab=guide">分步使用指南 ↗</a>
     <a class="nav-pill" href="https://otrong.com/brands">品牌中心与许愿池 ↗</a>
     <a class="nav-pill" href="https://otrong.com/?tab=compatibility">设备兼容性 ↗</a>
   </nav>
 
+  <div class="card card-quark">
+    <p class="section-title">推荐下载 · 夸克网盘全套合集</p>
+    <ul>
+      <li class="pkg">
+        <a class="pkg-link" href="https://otrong.com/quark">夸克网盘下载</a><span class="badge">推荐</span>
+        <span class="desc">手机端、穿戴端与车控安装助手全套安装包一次保存到夸克网盘，版本自动同步更新，保存后即可下载安装；下方直链为单个安装包下载。</span>
+        <a class="quark-btn" href="https://otrong.com/quark">前往夸克网盘下载 ↗</a>
+      </li>
+    </ul>
+  </div>
+
   <div class="card card-featured">
-    <p class="section-title">推荐 · 第一步先装安装助手</p>
+    <p class="section-title">直链下载 · 第一步先装安装助手</p>
     <ul>
       <li id="installer" class="pkg">
         <a class="pkg-link" href="./$InstallerTag/$installerName">车控安装助手 $installerVersion</a><span class="badge">推荐首选</span>
