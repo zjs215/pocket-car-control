@@ -1,5 +1,24 @@
 # pocket-car-control 更新日志
 
+## 手机 0.7.2（202）
+
+- 手机端升至 `0.7.2`（构建号 `202`）；`installer` 维持 `0.6.2`（`87`），`vivo` 蓝河表端本轮无改动维持 `vivo-v0.7.1`（`6`）。
+- 拦截未绑定小米穿戴服务（`XMS_WEARABLE_SERVICE`）时的空转轮询告警，并自动清理历史残留误报日志（#205）。
+- 极狐 `我的αT5` 实车无方向 `"空调"` / `"车窗"` 4/4 全槽识别（`arcfox-v2.brandpack`），以及 `confirmOverlay` 点击后 10s 过渡期穿戴按钮保活（#206）。
+- 为多品牌通用蓝牙钥匙（含在线品牌）与领克补齐近距离车锁实况通知（灵动岛）（#207）。
+- 穿戴端多品牌 4 槽 LRU 车图缓存、跨息屏/自动退出断点续传、孤儿 `car_*.png` 文件自愈回收，并将手机端 `CarImage` 收敛至 `320×136`（#208）。
+- 修复跨分钟旧车况重绘伪造新鲜时间戳导致靠近解锁被误跳过，并将蓝牙钥匙与开关状态确认（`switchStateCheck`）联动（#209）。
+- 扩展小组件引擎支持 `AdapterView`（`GridView` / `ListView`）集合槽位寻址（`collection` + `index`）、异步数据更新同步、`performItemClick` 触发及局部笔画消歧与着色栅格 Alpha 回退，并新增广汽埃安 `aion-v1.brandpack`（`com.gacne.www` `3.9.26` / `236`，在线品牌目录扩充至 **25 个品牌**）（#210）。
+- 新增 **华米 / Amazfit（Zepp OS 2.0–5.0）** 穿戴端与手机本地回环伴生通信支持（#211）：内置 `ZeppLoopbackLink`（`http://127.0.0.1:45872` + 256-bit Bearer Token 鉴权、90s 配对窗口与 7s `/v1/poll` 长轮询）与 `WearDeviceMode.ZEPP_OS`。
+
+## 穿戴 0.7.2（143）
+
+- 穿戴端升至 `0.7.2`（构建号 `143`），配合手机端 `0.7.2`（`phone-v0.7.2`）发布。
+- 支持多品牌 4 槽 LRU 车图缓存、跨息屏/自动退出断点续传及孤儿 `car_*.png` 文件自愈回收（#208）。
+- 极狐 `confirmOverlay` 二次确认点击后 10s 过渡期穿戴按钮保活（#206）。
+- 修复 **Vela Lite 圆表原生适配**（#212）：移除将圆表强制降级为 `'rect'` 的 `liteRound` 回退，恢复原生 `layoutProfile = 'circle'`（默认双屏座舱 + 2×2 / 3+2 居中车控网格，切「单屏」时渲染 `#circleSingleShell` `.round-dial` 紧凑圆表盘面），并修复 Lite 下 `storeTheme()` 未初始化 `themeStorage` 导致布局偏好无法离线持久化的问题。
+- 新增 **华米 / Amazfit（Zepp OS 2.0–5.0）** 表端工程 `zepp/`（`appId: 1086215`，`0.1.0`，覆盖 70 款圆表 + 17 款方表共 87 款机型，当前由 `build-zepp-watch.yml` 独立构建产 `.zab` CI Artifact）（#211）。
+
 ## 手机 0.7.1（201）
 
 - 统一三端版本号至 `0.7.1`（手机 `201` / 穿戴 `142` / vivo 蓝河手表 `6`；安装助手维持 `0.6.2` / `87`）。
