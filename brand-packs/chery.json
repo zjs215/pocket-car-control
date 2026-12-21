@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "CHERY",
   "name": "奇瑞汽车",
-  "version": 1,
-  "minPhoneVersionCode": 184,
+  "version": 2,
+  "minPhoneVersionCode": 196,
   "officialVersionName": "3.8.8",
   "packageName": "com.digitalmall.chery",
   "provider": "com.digitalmall.chery.MyWidgetProviderM",
@@ -11,10 +11,10 @@
   "certificate": "70b10e925619c61534ca4ca8e71e6008b7e8208885b72a1cb920c8c9635fdac6",
   "layout": "my_widget_layout_m",
   "icon": {
-    "path": "chery/v1/icon.webp",
+    "path": "chery/v2/icon.webp",
     "sha256": "e517ad6a9905bc67ce8f104bd448a2bd5188997435e54c88b5decd1ab4e1e7e3"
   },
-  "changeNotes": "新增奇瑞汽车 4x2 快捷车控小组件试装适配：兼容标准与小米 MIUI 布局，支持纯电/混动/燃油车况同步，车锁、空调、发动机、后备箱、车窗、天窗、寻车七项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "奇瑞汽车 v2：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合语音或快捷磁贴可顺畅控车）；继续兼容标准与小米 MIUI 4x2 布局，支持纯电/混动/燃油车况同步，以及车锁、空调、发动机、后备箱、车窗、天窗、寻车七项车控。",
   "fields": {
     "vehicleName": "car_name",
     "login": "ll_nocar",
@@ -132,6 +132,7 @@
           "find_car_on"
         ]
       }
-    ]
+    ],
+    "foregroundLaunch": true
   }
 }

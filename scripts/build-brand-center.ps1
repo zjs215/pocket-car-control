@@ -23,6 +23,7 @@ $date = if ($env:SOURCE_DATE_EPOCH) { [DateTimeOffset]::FromUnixTimeSeconds([lon
 
 # Keep localized literals ASCII-escaped so Windows PowerShell 5.1 never misdecodes UTF-8 without BOM as ANSI/CP1252.
 $labelVehicleStatus = [regex]::Unescape('\u8f66\u51b5')               # 车况
+$labelForegroundLaunch = [regex]::Unescape('\u9700\u8df3\u5b98\u65b9App\uff08\u89e3\u9501/\u8bed\u97f3\uff09') # 需跳官方App（解锁/语音）
 $labelVoice = [regex]::Unescape('\u8bed\u97f3')                       # 语音
 $labelQuickTiles = [regex]::Unescape('\u5feb\u6377\u78c1\u8d34')      # 快捷磁贴
 $statusTrial = [regex]::Unescape('\u8bd5\u7528')                      # 试用
@@ -204,6 +205,9 @@ foreach ($slug in $brands) {
     if ($iconHash -ne $rules.icon.sha256) { throw "$slug icon digest does not match signed rules." }
 
     $features = @($labelVehicleStatus)
+    if ($rules.controls -and ($rules.controls.PSObject.Properties.Name -contains 'foregroundLaunch') -and ([bool]$rules.controls.foregroundLaunch)) {
+        $features += $labelForegroundLaunch
+    }
     $hasQuickTileAction = $false
     if ($rules.controls -and $rules.controls.actions) {
         foreach ($action in $rules.controls.actions) {

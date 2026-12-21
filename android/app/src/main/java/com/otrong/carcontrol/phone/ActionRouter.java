@@ -1214,11 +1214,12 @@ if (app.brand.externalControl())
                     ? authorized.proximityDirection() : target.direction();
             default -> null;
         };
+        boolean brandDeclaresForeground = app.brand.controls != null && app.brand.controls.foregroundLaunch();
         boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
         boolean foregroundWakeAttempt = false;
-        if (foregroundLaunch) {
+        if (brandDeclaresForeground || foregroundLaunch) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
-                    true, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
+                    foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
                 return new DispatchResult("blocked", ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp()));
             }

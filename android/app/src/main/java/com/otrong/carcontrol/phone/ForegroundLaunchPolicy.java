@@ -11,6 +11,9 @@ package com.otrong.carcontrol.phone;
  */
 final class ForegroundLaunchPolicy {
     static final long WAKE_LOCK_TIMEOUT_MS = 2_500L;
+    static final String FEATURE_TAG = "需跳官方App（解锁/语音）";
+    static final String CONFIRM_CONDITION_COPY =
+            "需跳转官方 App 执行（请在授权确认中开启「允许跳转官方 App 执行」，手机解锁状态下配合语音或快捷磁贴即可控车）";
     static final String PERMISSION_HINT =
             "前台跳转执行：建议亮屏解锁时使用（快捷磁贴/语音最稳；息屏锁屏下手环/手表可能受系统限制）。"
                     + "需授予后台弹出界面/悬浮窗权限；开启手环/手表蓝牙解锁更易免密直达。";
@@ -26,6 +29,10 @@ final class ForegroundLaunchPolicy {
 
     static boolean defaultEnabled() {
         return false;
+    }
+
+    static boolean isForegroundFeatureTag(String label) {
+        return label != null && label.startsWith("需跳官方App");
     }
 
     static Readiness checkReadiness(boolean enabled, boolean screenInteractive, boolean keyguardLocked) {

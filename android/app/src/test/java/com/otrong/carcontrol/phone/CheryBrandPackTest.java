@@ -30,13 +30,14 @@ public final class CheryBrandPackTest {
     }
 
     @Test public void verifiesSignedCheryPackMetadataStandardAndMiuiLayoutsAndSevenActions() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("chery-v1.brandpack"));
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("chery-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("CHERY", pack.id());
         assertEquals("奇瑞汽车", pack.name());
-        assertEquals(1, pack.version());
-        assertEquals(184, pack.minPhoneVersionCode());
+        assertEquals(2, pack.version());
+        assertEquals(196, pack.minPhoneVersionCode());
+        assertTrue(pack.controls().foregroundLaunch());
         assertEquals("3.8.8", pack.officialVersionName());
         assertEquals("com.digitalmall.chery", pack.packageName());
         assertEquals("com.digitalmall.chery.MyWidgetProviderM", pack.provider());
@@ -269,15 +270,14 @@ public final class CheryBrandPackTest {
         assertEquals(ActionRouter.VoiceRoute.CONFIRMATION_PAGE, ActionRouter.classifyVoice(oppo, chery));
     }
 
-    @Test public void foregroundLaunchFlagIsBackwardCompatibleWithV1AndValidatedInJson() throws Exception {
+    @Test public void foregroundLaunchFlagIsBackwardCompatibleWithV1AndDeclaredInV2() throws Exception {
         byte[] signed = Files.readAllBytes(brandPacksDir().resolve("chery-v1.brandpack"));
         BrandPack v1 = BrandPackStore.verified(signed);
         assertFalse(v1.controls().foregroundLaunch());
 
-        JSONObject withForegroundLaunch = cheryJson();
-        withForegroundLaunch.getJSONObject("controls").put("foregroundLaunch", true);
-        BrandPack declared = BrandPack.parse(withForegroundLaunch);
-        assertTrue(declared.controls().foregroundLaunch());
+        BrandPack v2 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("chery-v2.brandpack")));
+        assertTrue(v2.controls().foregroundLaunch());
+        assertTrue(BrandResourceCenter.deriveFeatures(v2).contains(ForegroundLaunchPolicy.FEATURE_TAG));
 
         JSONObject invalid = cheryJson();
         invalid.getJSONObject("controls").put("foregroundLaunch", "yes");

@@ -29,13 +29,17 @@ public final class LeapmotorBrandPackTest {
     }
 
     @Test public void verifiesSignedLeapmotorPackDedicatedUnlockLockAndColorStatefulControls() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("leapmotor-v1.brandpack"));
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("leapmotor-v1.brandpack")));
+        assertFalse(legacyV1.controls().foregroundLaunch());
+
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("leapmotor-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("LEAPMOTOR", pack.id());
         assertEquals("零跑", pack.name());
-        assertEquals(1, pack.version());
-        assertEquals(180, pack.minPhoneVersionCode());
+        assertEquals(2, pack.version());
+        assertEquals(196, pack.minPhoneVersionCode());
+        assertTrue(pack.controls().foregroundLaunch());
         assertEquals("1.23.07", pack.officialVersionName());
         assertEquals("com.dahua.leapmotor", pack.packageName());
         assertEquals("com.dahua.leapmotor.widget.AlphaWidgetProvider", pack.provider());

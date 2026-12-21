@@ -462,6 +462,9 @@ final class BrandResourceCenter {
         if (pack == null) return List.of();
         List<String> features = new ArrayList<>();
         features.add("车况");
+        if (pack.controls() != null && pack.controls().foregroundLaunch()) {
+            features.add(ForegroundLaunchPolicy.FEATURE_TAG);
+        }
         if (pack.controls() != null) {
             if (pack.controls().actionLabels() != null && !pack.controls().actionLabels().isEmpty()) {
                 for (String label : pack.controls().actionLabels().values()) {

@@ -1443,6 +1443,9 @@ final class BrandCenterUi {
         }
         addConfirmRow(details, "参考测试样本", officialTarget + "（不限制官方 App 版本）", colors);
 
+        if (pack.controls() != null && pack.controls().foregroundLaunch()) {
+            addConfirmRow(details, "使用条件", ForegroundLaunchPolicy.CONFIRM_CONDITION_COPY, colors);
+        }
         if (features != null && !features.isEmpty()) {
             addConfirmRow(details, "支持功能", String.join("、", features), colors);
         }
@@ -1789,19 +1792,28 @@ final class BrandCenterUi {
     }
 
     private TextView makeFeatureTag(String label, boolean interactive, Runnable click) {
+        boolean foregroundNotice = ForegroundLaunchPolicy.isForegroundFeatureTag(label);
         TextView tag = new TextView(activity);
         tag.setText(label);
         tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        if (interactive) tag.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (interactive || foregroundNotice) tag.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         tag.setSingleLine(true);
         tag.setPadding(dp(8.5f), dp(3.5f), dp(8.5f), dp(3.5f));
         theme.bind(tag, (target, palette) -> {
             ThemeStyles.Palette colors = colors(palette);
-            ((TextView) target).setTextColor(interactive ? colors.accent() : colors.muted());
-            int fill = interactive
-                    ? ((colors.accent() & 0x00ffffff) | (palette == ThemeStyles.DAY ? 0x18000000 : 0x22000000))
-                    : colors.control();
-            Drawable base = shape(fill, 8, 0);
+            int textColor = foregroundNotice
+                    ? (palette == ThemeStyles.DAY ? 0xff9a5200 : 0xfff5be6b)
+                    : (interactive ? colors.accent() : colors.muted());
+            ((TextView) target).setTextColor(textColor);
+            int fill = foregroundNotice
+                    ? (palette == ThemeStyles.DAY ? 0x22d97706 : 0x2cf59e0b)
+                    : (interactive
+                            ? ((colors.accent() & 0x00ffffff) | (palette == ThemeStyles.DAY ? 0x18000000 : 0x22000000))
+                            : colors.control());
+            int stroke = foregroundNotice
+                    ? (palette == ThemeStyles.DAY ? 0x55d97706 : 0x66f59e0b)
+                    : 0;
+            Drawable base = shape(fill, 8, stroke);
             if (interactive) {
                 target.setBackground(new RippleDrawable(
                         ColorStateList.valueOf(0x30789e8f), base, shape(Color.WHITE, 8, 0)));

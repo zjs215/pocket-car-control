@@ -80,4 +80,11 @@ public final class ForegroundLaunchPolicyTest {
         assertEquals("confirm.LYNKCO.foreground_launch",
                 ConfirmationCoordinator.foregroundLaunchKey(BrandConfig.LYNKCO));
     }
+
+    @Test public void featureTagFitsCatalogLimitAndIdentifiesForegroundNoticeTags() {
+        assertTrue(ForegroundLaunchPolicy.FEATURE_TAG.length() <= 20);
+        assertTrue(ForegroundLaunchPolicy.isForegroundFeatureTag(ForegroundLaunchPolicy.FEATURE_TAG));
+        assertFalse(ForegroundLaunchPolicy.isForegroundFeatureTag("车况"));
+        assertFalse(ForegroundLaunchPolicy.isForegroundFeatureTag(null));
+    }
 }

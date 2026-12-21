@@ -1,6 +1,6 @@
 # 汽车品牌外置适配包试装
 
-当前推荐目录使用 schema 2 签名包（理想、长安最低手机版本为 0.6.7 / 175，长城汽车、蔚来、乐道、岚图与比亚迪 v1 最低手机版本为 0.6.12 / 180，深蓝汽车 v4 最低手机版本为 0.6.14 / 182，奇瑞汽车 v1 最低手机版本为 0.6.16 / 184，阿维塔、小鹏汽车、MG、小米汽车、长安启源 v1 最低手机版本为 0.6.17 / 185，沃尔沃 v1 与荣威 v1 最低手机版本为 0.6.18 / 186）。构建脚本会将下列签名文件与安装包一起写入产物目录和 SHA256SUMS.txt；官网品牌资源中心从同一批规则和图标生成：
+当前推荐目录使用 schema 2 签名包（理想、长安最低手机版本为 0.6.7 / 175，长城汽车、蔚来、乐道、岚图与比亚迪 v1 最低手机版本为 0.6.12 / 180，深蓝汽车 v4 最低手机版本为 0.6.14 / 182，阿维塔、小鹏汽车、MG、小米汽车、长安启源 v1 最低手机版本为 0.6.17 / 185，沃尔沃 v1 与荣威 v1 最低手机版本为 0.6.18 / 186，零跑 v2 与奇瑞汽车 v2 声明 `foregroundLaunch` 前台跳转标记，最低手机版本为 0.6.28 / 196）。构建脚本会将下列签名文件与安装包一起写入产物目录和 SHA256SUMS.txt；官网品牌资源中心从同一批规则和图标生成：
 
 - [理想汽车 v3](lixiang-v3.brandpack)
 - [深蓝汽车 v4](deepal-v4.brandpack)
@@ -8,9 +8,10 @@
 - [长城汽车 v1](gwm-v1.brandpack)
 - [蔚来 v1](nio-v1.brandpack)
 - [乐道 v1](onvo-v1.brandpack)
+- [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [岚图 v1](voyah-v1.brandpack)
 - [比亚迪 v1](byd-v1.brandpack)
-- [奇瑞汽车 v1](chery-v1.brandpack)
+- [奇瑞汽车 v2](chery-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [阿维塔 v1](avatr-v1.brandpack)
 - [小鹏汽车 v1](xpeng-v1.brandpack)
 - [MG v1](mg-v1.brandpack)
@@ -68,9 +69,9 @@
 
 乐道汽车官方 App 签名证书 SHA-256 为 `6bc59b73394f7271b92ce3116723179283abdc393b2daa4878775abefd117cd9`。APK 经加固，登录后的官方小组件真实回读、双层按钮点击与着色渲染、穿戴通信及实车动作仍待车主在安全环境下验证。
 
-## 零跑 v1（已从在线推荐目录与发布包下架）
+## 零跑 v2（需跳转官方 App 执行）
 
-> **下架说明**：车友反馈零跑小组件点击会跳转官方 App，无法在口袋车控内直接后台控车。检查 `com.dahua.leapmotor` `1.23.07`（445）Manifest 发现存在透明/桥接 Activity（`WidgetBridgeActivity`、`CarWidgetBridgeActivity`、`LpCarWidgetClickActivity`），且 `classes.dex` 经 360 加固无法静态确认 `PendingIntent` 类型。现已从官网推荐目录与新版本发布清单移出；签名文件与 `LEAPMOTOR_EXTERNAL` 命名空间暂作历史兼容保留，供已装包用户平滑过渡与后续真机复核。
+> **使用条件标记（`foregroundLaunch: true`）**：零跑官方小组件点击会跳转零跑 App 前台执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；实测在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅完成控车。
 
 官方 App 1.23.07（445，`com.dahua.leapmotor`），支持官方 4x2 大号小组件 `com.dahua.leapmotor.widget.AlphaWidgetProvider` 的已登录车主布局 `lpcar_widget_big`（未登录时官方默认展示 `alpha_widget_layout`「今日热门」资讯卡片，车端关闭数据分享时展示 `lpcar_widget_big_cannot_control`，两者均会被自动识别并拦截）。请先在零跑 App 登录绑定车辆并开启车端数据分享，再在口袋车控添加 4x2 大号小组件；不要绑定 2x2/1x1 `BetaWidgetProvider` 小组件（车主态仅展示车况无车控按钮）。
 
@@ -94,9 +95,11 @@
 
 比亚迪官方 App 签名证书 SHA-256 为 `635f87782e9eee0cae4e7c8806237ce7a0829c5a5a13e47f01f0af8263293b48`。注意该版本 `AndroidManifest.xml` 中 `WidgetProvider` 声明了 `android:exported="false"`（由系统 `AppWidgetService` 托管派发并通过配置页 `WidgetSetActivity` 完成初始化），且 APK 经梆梆加固；真机系统枚举绑定、配置页回执、登录后的官方小组件真实回读、穿戴通信及实车动作仍待车主在安全环境下验证。
 
-## 奇瑞汽车 v1
+## 奇瑞汽车 v2（需跳转官方 App 执行）
 
-官方 App 3.8.8（26113001，`com.digitalmall.chery`），支持官方 4×2「快捷车控」中号小组件 `com.digitalmall.chery.MyWidgetProviderM`，同时兼容标准 Android 布局（`my_widget_layout_m`）与小米 / HyperOS 昼夜 MIUI 布局（`my_widget_layout_miui_m`）。请使用手机端 `0.6.16`（`184`）及以上版本：先在奇瑞汽车 App 登录并绑定车辆，再在口袋车控添加 4×2 快捷车控小组件，可通过卡片右上角设置齿轮（`car_setting`，唤起官方 `WidgetSettingActivity`「编辑小组件」）或首页「配置小组件」自定义四个快捷车控槽位；不要绑定 2×2 小号（`MyWidgetProviderS`，无车控按钮）或 4×4 大号小组件（`MyWidgetProviderL`）。
+> **使用条件标记（`foregroundLaunch: true`）**：实测奇瑞部分车型（如瑞虎 8 / 风云 A9L 等）官方小组件车控按钮通过 `PendingIntent.getActivity` 跳转奇瑞汽车 App 前台直控。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅完成控车。
+
+官方 App 3.8.8（26113001，`com.digitalmall.chery`），支持官方 4×2「快捷车控」中号小组件 `com.digitalmall.chery.MyWidgetProviderM`，同时兼容标准 Android 布局（`my_widget_layout_m`）与小米 / HyperOS 昼夜 MIUI 布局（`my_widget_layout_miui_m`）。请使用手机端 `0.6.28`（`196`）及以上版本：先在奇瑞汽车 App 登录并绑定车辆，再在口袋车控添加 4×2 快捷车控小组件，可通过卡片右上角设置齿轮（`car_setting`，唤起官方 `WidgetSettingActivity`「编辑小组件」）或首页「配置小组件」自定义四个快捷车控槽位；不要绑定 2×2 小号（`MyWidgetProviderS`，无车控按钮）或 4×4 大号小组件（`MyWidgetProviderL`）。
 
 支持车辆名称（`car_name`）、综合续航（`car_number` + `car_unit`）、C-DM 混动 / 纯电 / 燃油车型的电量与油量百分比或分项续航（`car_electric`、`car_oil`）、充电提示（`charging`）、车辆告警状态（`car_warning`，如「车窗未关」）及更新时间（`car_time`，兼容 `MM/dd HH:mm更新` 与 `HH:mm更新`）回读，并在未绑车覆盖层（`ll_nocar`）或空占位（`--`）可见时拦截车况。四槽 `icon_buttons`（`car_action1..4`）按官方灰底关闭态（`*_off`）与蓝底开启态（`*_on`）圆角图标识别七项车控：车锁（`lock_off` 已锁待解锁 / `lock_on` 已解锁待上锁）、空调（`air_off` / `air_on`）、发动机（`engine_off` / `engine_on`）、后备箱（`tailgate_off` / `tailgate_on`）、车窗（`window_off` / `window_on`）、天窗（`sunroof_off` / `sunroof_on`）与寻车（`find_car_off` / `find_car_on`），每槽绑定匿名 `FrameLayout` 内的同级进度条（`car_pb1..4`），且未初始化 XML 模板静态占位图（`engineer`、`lock`、`air`、`state`）保持排除以防误授权；同步穿戴控件图标时自动保留浅底深色前景双色角标的日间内部对比度。支持米家语音（`CHERY_EXTERNAL`：测试、切换车锁、上锁、解锁、空调、发动机、后备箱、切换车窗、开窗、关窗、天窗、寻车）、OPPO 小布确认页与系统控制中心快捷磁贴（车锁、空调、发动机、后备箱、车窗、天窗、寻车），所有外置品牌车控均需确认并在执行前先触发官方刷新核对。穿戴端 Watch APK `0.6.7` 已内置全部七项动作标签与图标；已发布 Vela RPK `0.6.7` 现可直接展示车锁、空调、后备箱、车窗、寻车五项动作，Vela 源码已同步补齐发动机与天窗开关支持供后续穿戴版本更新。
 

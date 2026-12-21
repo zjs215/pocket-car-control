@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "LEAPMOTOR",
   "name": "零跑",
-  "version": 1,
-  "minPhoneVersionCode": 180,
+  "version": 2,
+  "minPhoneVersionCode": 196,
   "officialVersionName": "1.23.07",
   "packageName": "com.dahua.leapmotor",
   "provider": "com.dahua.leapmotor.widget.AlphaWidgetProvider",
@@ -11,10 +11,10 @@
   "certificate": "c228b407680fa3071521debb79d1e2ce7027f480c0ef9ace7d4cca3898989829",
   "layout": "lpcar_widget_big",
   "icon": {
-    "path": "leapmotor/v1/icon.webp",
+    "path": "leapmotor/v2/icon.webp",
     "sha256": "56cb7101deaee30b0c7bee8bc6590208d27fdbe8cfdeece105529357c7e3173d"
   },
-  "changeNotes": "新增零跑 4x2 车主大组件试装适配：支持纯电与增程双续航/进度条车况同步，解锁、闭锁、空调、后备箱四项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "恢复上架零跑 4x2 车主大组件适配（v2）：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合语音或快捷磁贴可顺畅控车）；支持纯电与增程双续航/进度条车况同步，以及解锁、闭锁、空调、后备箱四项车控。",
   "fields": {
     "vehicleName": "tvWidgetBigName",
     "login": "ll_a",
@@ -102,6 +102,7 @@
           "trunk_green"
         ]
       }
-    ]
+    ],
+    "foregroundLaunch": true
   }
 }
