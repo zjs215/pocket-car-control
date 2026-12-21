@@ -111,6 +111,8 @@
             android:foregroundServiceType="connectedDevice|location" />
         <service android:name=".GalaxyProximityService" android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
+        <service android:name=".GenericKeyService" android:exported="false"
+            android:foregroundServiceType="connectedDevice|location" />
         <receiver android:name=".KeyMonitorRestartReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

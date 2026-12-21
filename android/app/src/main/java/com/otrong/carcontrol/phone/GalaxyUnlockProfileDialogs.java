@@ -46,6 +46,8 @@ final class GalaxyUnlockProfileDialogs {
     private final GalaxyUnlockProfiles profiles;
     private final Runnable onChanged;
     private final boolean galaxy;
+    private final boolean generic;
+    private final String genericUtilityLabel;
     private final Runnable reviewVehicle;
     private final Runnable keyUtility;
     private final BooleanSupplier officialWakeEnabled;
@@ -56,11 +58,28 @@ final class GalaxyUnlockProfileDialogs {
     GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles, Runnable onChanged,
                               boolean galaxy, Runnable reviewVehicle, Runnable keyUtility,
                               BooleanSupplier officialWakeEnabled, Consumer<Boolean> setOfficialWakeEnabled) {
+        this(activity, dialogs, profiles, onChanged, galaxy, false, "",
+                reviewVehicle, keyUtility, officialWakeEnabled, setOfficialWakeEnabled);
+    }
+
+    static GalaxyUnlockProfileDialogs forGeneric(Activity activity, ThemeDialogs dialogs,
+                                                 GalaxyUnlockProfiles profiles, Runnable onChanged,
+                                                 String brandName, Runnable configureKey, Runnable openOfficialApp) {
+        return new GalaxyUnlockProfileDialogs(activity, dialogs, profiles, onChanged, false, true,
+                "打开" + brandName + " App", configureKey, openOfficialApp, () -> false, enabled -> {});
+    }
+
+    private GalaxyUnlockProfileDialogs(Activity activity, ThemeDialogs dialogs, GalaxyUnlockProfiles profiles,
+                                       Runnable onChanged, boolean galaxy, boolean generic, String genericUtilityLabel,
+                                       Runnable reviewVehicle, Runnable keyUtility,
+                                       BooleanSupplier officialWakeEnabled, Consumer<Boolean> setOfficialWakeEnabled) {
         this.activity = activity;
         this.dialogs = dialogs;
         this.profiles = profiles;
         this.onChanged = onChanged;
         this.galaxy = galaxy;
+        this.generic = generic;
+        this.genericUtilityLabel = genericUtilityLabel;
         this.reviewVehicle = reviewVehicle;
         this.keyUtility = keyUtility;
         this.officialWakeEnabled = officialWakeEnabled;
@@ -115,21 +134,24 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout key = surface();
         add(key, heading("车辆与权限"), 0);
         if (reviewVehicle != null) {
-            add(key, button("核对车机", () -> {
+            add(key, button(generic ? "配置蓝牙钥匙" : "核对车机", () -> {
                 list.dismiss();
                 reviewVehicle.run();
             }), 6);
         }
-        add(key, button(galaxy ? "通知授权" : "打开领克 App", keyUtility), 6);
+        String utilityText = generic ? genericUtilityLabel : (galaxy ? "通知授权" : "打开领克 App");
+        add(key, button(utilityText, keyUtility), 6);
         if (galaxy) {
             add(key, summary("开启官方 App 蓝牙钥匙常驻通知与通知使用权后，靠近优先走本地蓝牙秒解。"), 3);
         }
         add(content, key, 18);
 
         LinearLayout keyWake = surface();
-        Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
-        wake.setEnabled(reviewVehicle != null);
-        wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        if (!generic) {
+            Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
+            wake.setEnabled(reviewVehicle != null);
+            wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        }
         Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
         addNetworkSuppressionSection(keyWake, app);

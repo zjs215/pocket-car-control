@@ -1,0 +1,441 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Manages Generic Bluetooth Proximity Key configuration, widget identity verification,
+ * and foreground-service lifecycle for eligible non-Galaxy / non-Lynk brands.
+ */
+final class GenericKeyAutomation {
+    static final String KEY_ADDRESS = "genericKey.address";
+    static final String KEY_NAME = "genericKey.name";
+    static final String KEY_MATCH_MODE = "genericKey.matchMode";
+    static final String KEY_SERVICE_UUID = "genericKey.serviceUuid";
+    static final String KEY_MANUFACTURER_ID = "genericKey.manufacturerId";
+    static final String KEY_CONFIRMED_ADDRESSES = "genericKey.confirmedAddresses";
+    static final String KEY_CAR_AUDIO_ADDRESS = "genericKey.carAudioAddress";
+    static final String KEY_CAR_AUDIO_NAME = "genericKey.carAudioName";
+    static final String KEY_WIDGET_ID = "genericKey.widgetId";
+    static final String KEY_WIDGET_SIGNATURE = "genericKey.widgetSignature";
+    static final String KEY_UNLOCK = "genericKey.unlock";
+    static final String KEY_LOCK = "genericKey.lock";
+    static final String KEY_POCKET_UNLOCK = "genericKey.pocketUnlock";
+    static final String KEY_MONITORING = "genericKey.monitoring";
+    static final String PLAN_PREFS_NAME = "genericUnlockProfiles";
+    static final String RUN_ID = "genericKeyRunId";
+
+    record Run(long id, String brandId, boolean unlock, boolean lock) {
+        boolean enabled(ControlDirection direction) {
+            return direction == ControlDirection.UNLOCK ? unlock : direction == ControlDirection.LOCK && lock;
+        }
+    }
+
+    record ReviewedWidget(int id, String signature) {}
+
+    enum CardState {
+        READY(""),
+        UNAUTHORIZED("请先在首页绑定官方小组件并开启「允许车控」"),
+        LOADING("等待顶部小组件加载车辆信息"),
+        NEEDS_REVIEW("小组件车辆或官方 App 已变化，请重新保存钥匙绑定"),
+        FOREGROUND_BLOCKED("当前已开启前台拉起官方 App，不支持后台无感解闭锁");
+
+        final String hint;
+        CardState(String hint) { this.hint = hint; }
+
+        static CardState compare(ReviewedWidget top, int savedId, String savedSignature) {
+            if (top == null || top.id() != savedId) return NEEDS_REVIEW;
+            if (top.signature().isEmpty()) return LOADING;
+            return GalaxyWidgets.sameAppVersionAndCarImage(savedSignature, top.signature()) ? READY : NEEDS_REVIEW;
+        }
+    }
+
+    private final GarageApp app;
+    private final SharedPreferences prefs;
+    private final BleCarTransport transport = new BleCarTransport();
+    private GalaxyUnlockProfiles unlockProfiles;
+    private Run run;
+    private long nextId;
+    private String status = "";
+    private GalaxyProximity.Signal signal;
+    private GalaxyProximity.ScanState scanState = GalaxyProximity.ScanState.STOPPED;
+    private Runnable monitorObserver;
+    private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
+    private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
+
+    GenericKeyAutomation(GarageApp app, SharedPreferences prefs) {
+        this.app = app;
+        this.prefs = prefs;
+    }
+
+    boolean supported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && GalaxyKeyScan.supported(app);
+    }
+
+    boolean supportedForCurrentBrand() {
+        return !app.needsBrandSelection() && GenericKeyEligibility.supportsBrand(app.brand);
+    }
+
+    boolean blockedByForegroundLaunch() {
+        return GenericKeyEligibility.blockedByForegroundLaunch(
+                app.brand, app.actions == null ? null : app.actions.confirmations);
+    }
+
+    GenericKeyEligibility.LockMode lockMode() {
+        return GenericKeyEligibility.lockMode(app.brand);
+    }
+
+    Run run() { return run; }
+    boolean unlock() { return prefs.getBoolean(KEY_UNLOCK, false); }
+    boolean lock() { return prefs.getBoolean(KEY_LOCK, false); }
+    String status() { return status; }
+    GalaxyProximity.Signal signal() { return signal; }
+    GalaxyProximity.ScanState scanState() { return scanState; }
+
+    void setMonitorObserver(Runnable observer) {
+        monitorObserver = observer;
+    }
+
+    void recheckMonitoring() {
+        if (run != null && monitorObserver != null) monitorObserver.run();
+        app.changed();
+    }
+
+    GenericKeyProfile profile() {
+        return readProfile(prefs);
+    }
+
+    static GenericKeyProfile readProfile(SharedPreferences source) {
+        if (source == null) return GenericKeyProfile.EMPTY;
+        String address = source.getString(KEY_ADDRESS, "");
+        String name = source.getString(KEY_NAME, "");
+        String modeId = source.getString(KEY_MATCH_MODE, GenericKeyProfile.MatchMode.EXACT_NAME.id);
+        String uuid = source.getString(KEY_SERVICE_UUID, "");
+        int mfgId = source.getInt(KEY_MANUFACTURER_ID, GenericKeyProfile.NO_MANUFACTURER_ID);
+        String confirmed = source.getString(KEY_CONFIRMED_ADDRESSES, "");
+        String carAudioAddr = source.getString(KEY_CAR_AUDIO_ADDRESS, "");
+        String carAudioName = source.getString(KEY_CAR_AUDIO_NAME, "");
+        return new GenericKeyProfile(
+                address,
+                name,
+                GenericKeyProfile.MatchMode.fromId(modeId),
+                uuid,
+                mfgId,
+                confirmed,
+                carAudioAddr,
+                carAudioName);
+    }
+
+    static void writeProfile(SharedPreferences.Editor editor, GenericKeyProfile profile) {
+        GenericKeyProfile clean = profile == null ? GenericKeyProfile.EMPTY : profile;
+        editor.putString(KEY_ADDRESS, clean.address())
+                .putString(KEY_NAME, clean.keyName())
+                .putString(KEY_MATCH_MODE, clean.matchMode().id)
+                .putString(KEY_SERVICE_UUID, clean.serviceUuid())
+                .putInt(KEY_MANUFACTURER_ID, clean.manufacturerId())
+                .putString(KEY_CONFIRMED_ADDRESSES, clean.confirmedAddresses())
+                .putString(KEY_CAR_AUDIO_ADDRESS, clean.carAudioAddress())
+                .putString(KEY_CAR_AUDIO_NAME, clean.carAudioName());
+    }
+
+    boolean profileConfigured() {
+        return profile().isValid();
+    }
+
+    String savedKeyLabel() {
+        return profile().summaryLabel();
+    }
+
+    void maybeLearnBroadcastObservation(Run activeRun, String seenAddress, String seenUuid, int seenMfgId) {
+        if (!current(activeRun)) return;
+        GenericKeyProfile before = profile();
+        if (!before.isValid()) return;
+        GenericKeyProfile updated = before.withLearnedObservation(seenAddress, seenUuid, seenMfgId);
+        if (!updated.equals(before)) {
+            SharedPreferences.Editor editor = prefs.edit();
+            writeProfile(editor, updated);
+            editor.apply();
+            if (monitorObserver != null) monitorObserver.run();
+        }
+    }
+
+    boolean isGattKeyConnected() {
+        GenericKeyProfile current = profile();
+        for (String addr : current.knownKeyAddresses()) {
+            if (transport.isConnected(app, addr)) return true;
+        }
+        return false;
+    }
+
+    String connectedGattKeyAddress() {
+        GenericKeyProfile current = profile();
+        for (String addr : current.knownKeyAddresses()) {
+            if (transport.isConnected(app, addr)) return addr;
+        }
+        return "";
+    }
+
+    SharedPreferences planPreferences() {
+        return app.getSharedPreferences(PLAN_PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    GalaxyUnlockProfiles unlockProfiles() {
+        if (unlockProfiles == null) {
+            unlockProfiles = new GalaxyUnlockProfiles(planPreferences(), prefs.getInt(KEY_POCKET_UNLOCK, 0),
+                    false, app::vehiclePluggedIn);
+        }
+        return unlockProfiles;
+    }
+
+    ReviewedWidget topCard() {
+        if (!supportedForCurrentBrand() || !app.isArmed() || app.widgets == null) return null;
+        var card = app.widgets.primary();
+        String signature = app.widgets.genericKeyCardSignature();
+        return card == null || signature.isEmpty() ? null : new ReviewedWidget(card.id, signature);
+    }
+
+    CardState cardState() {
+        if (!supportedForCurrentBrand() || app.widgets == null) return CardState.UNAUTHORIZED;
+        if (blockedByForegroundLaunch()) return CardState.FOREGROUND_BLOCKED;
+        var card = app.widgets.primary();
+        if (card == null) {
+            int savedId = prefs.getInt(KEY_WIDGET_ID, -1);
+            return app.hasDeferredControlAuthorization() && savedId >= 0 && app.widgets.hasPersistedCard(savedId)
+                    ? CardState.LOADING : CardState.UNAUTHORIZED;
+        }
+        if (!app.isArmed()) return CardState.UNAUTHORIZED;
+        var top = new ReviewedWidget(card.id, app.widgets.genericKeyCardSignature());
+        return CardState.compare(top, prefs.getInt(KEY_WIDGET_ID, -1), prefs.getString(KEY_WIDGET_SIGNATURE, ""));
+    }
+
+    boolean matchesWidget() {
+        return cardState() == CardState.READY;
+    }
+
+    List<CarProximityEngine.TransitionEntry> recentTransitions() {
+        var all = new ArrayList<CarProximityEngine.TransitionEntry>();
+        appendTransitions(all, connectedTransitions, "连接态");
+        appendTransitions(all, broadcastTransitions, "广播测距");
+        all.sort(Comparator.comparingLong(CarProximityEngine.TransitionEntry::timeMs));
+        return List.copyOf(all.subList(Math.max(0, all.size() - CarProximityEngine.TRANSITION_LIMIT), all.size()));
+    }
+
+    private static void appendTransitions(List<CarProximityEngine.TransitionEntry> out,
+                                          List<CarProximityEngine.TransitionEntry> entries, String source) {
+        for (var entry : entries) {
+            out.add(new CarProximityEngine.TransitionEntry(
+                    entry.timeMs(), entry.fromState(), entry.toState(), source + " · " + entry.detail()));
+        }
+    }
+
+    String diagnostic() {
+        GenericKeyProfile current = profile();
+        return "通用蓝牙钥匙(" + app.brand.name + "): 规则有效=" + current.isValid()
+                + " | 匹配模式=" + current.matchMode().id
+                + " | 息屏硬件过滤=" + current.hasScreenOffHardwareFilter()
+                + " | 关联车机蓝牙=" + current.hasCarAudio()
+                + " | GATT在线=" + isGattKeyConnected()
+                + " | 车卡核对=" + cardState().name()
+                + " | 已启动监测=" + (run != null)
+                + " | 扫描=" + scanState.label
+                + " | 信号=" + (signal == null ? "暂无有效样本" : signal.label()) + "\n";
+    }
+
+    void clearMonitoringIntent() {
+        prefs.edit().remove(KEY_MONITORING).apply();
+    }
+
+    void reload() {
+        stop();
+        unlockProfiles = null;
+        status = "";
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+    }
+
+    void pauseForUnauthorized() {
+        clearMonitoringIntent();
+        stop("车控授权已关闭，监测已暂停");
+    }
+
+    void revokeWidget() {
+        prefs.edit()
+                .remove(KEY_WIDGET_ID)
+                .remove(KEY_WIDGET_SIGNATURE)
+                .remove(KEY_MONITORING)
+                .remove(KEY_POCKET_UNLOCK)
+                .apply();
+        unlockProfiles().clearPocketUnlock();
+        stop("顶部小组件或授权已变化，请重新保存钥匙绑定");
+    }
+
+    boolean bind(GenericKeyProfile updatedProfile, ReviewedWidget reviewed, boolean keepActionToggles) {
+        if (!supportedForCurrentBrand() || blockedByForegroundLaunch() || !app.phoneVisible()
+                || updatedProfile == null || !updatedProfile.isValid()
+                || reviewed == null || !Objects.equals(reviewed, topCard())) {
+            return false;
+        }
+        if (run != null) {
+            clearMonitoringIntent();
+            stop("重新配置蓝牙钥匙，监测已暂停");
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        writeProfile(editor, updatedProfile);
+        editor.putInt(KEY_WIDGET_ID, reviewed.id())
+                .putString(KEY_WIDGET_SIGNATURE, reviewed.signature());
+        if (!keepActionToggles) {
+            editor.putBoolean(KEY_UNLOCK, true)
+                    .putBoolean(KEY_LOCK, true)
+                    .remove(KEY_POCKET_UNLOCK);
+        }
+        editor.apply();
+        if (!keepActionToggles) {
+            unlockProfiles().clearPocketUnlock();
+        }
+        status = updatedProfile.hasScreenOffHardwareFilter()
+                ? "已保存蓝牙钥匙与当前车卡绑定"
+                : "已保存前缀规则；建议在车旁亮屏扫描捕获一次广播特征以保障息屏唤醒";
+        app.changed();
+        return true;
+    }
+
+    void setEnabled(ControlDirection direction, boolean enabled) {
+        if (!supportedForCurrentBrand() || !profileConfigured()) return;
+        String key = switch (direction) {
+            case UNLOCK -> KEY_UNLOCK;
+            case LOCK -> KEY_LOCK;
+            default -> null;
+        };
+        if (key == null || prefs.getBoolean(key, false) == enabled) return;
+        prefs.edit().putBoolean(key, enabled).apply();
+        if (run == null) app.changed();
+        else if (!unlock() && !lock()) stop();
+        else beginRun(true);
+    }
+
+    String start() {
+        if (!supported() || !app.phoneVisible() || !supportedForCurrentBrand()) {
+            return "请在当前品牌蓝牙钥匙卡片开启监测";
+        }
+        if (blockedByForegroundLaunch()) {
+            return CardState.FOREGROUND_BLOCKED.hint;
+        }
+        if (!profileConfigured()) {
+            return "请先配置并绑定蓝牙钥匙";
+        }
+        if (!unlock() && !lock()) {
+            return "请先开启至少一项自动动作";
+        }
+        CardState card = cardState();
+        if (card != CardState.READY) {
+            return card.hint;
+        }
+        if (GalaxyKeyScan.missingPermissions(app).length != 0) {
+            return "请授予附近设备权限后启动监测";
+        }
+        if (run != null) return "";
+        return beginRun(true);
+    }
+
+    boolean wantsMonitoring() {
+        if (!supported() || !supportedForCurrentBrand() || blockedByForegroundLaunch()
+                || !profileConfigured() || (!unlock() && !lock())
+                || !prefs.getBoolean(KEY_MONITORING, false)
+                || GalaxyKeyScan.missingPermissions(app).length != 0) {
+            return false;
+        }
+        CardState card = cardState();
+        return card == CardState.READY || card == CardState.LOADING;
+    }
+
+    boolean resumeMonitoring() {
+        if (run != null || !wantsMonitoring()) return false;
+        return beginRun(false).isEmpty();
+    }
+
+    Run restoreStickyRun() {
+        if (run != null) return run;
+        if (!wantsMonitoring()) return null;
+        scanState = GalaxyProximity.ScanState.STARTING;
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+        Run selected = new Run(++nextId, app.brand.id, unlock(), lock());
+        run = selected;
+        status = "正在恢复息屏监测";
+        app.updateWidgetListening();
+        app.changed();
+        return selected;
+    }
+
+    private String beginRun(boolean clearIntentOnError) {
+        boolean replacing = run != null;
+        scanState = GalaxyProximity.ScanState.STARTING;
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+        Run selected = new Run(++nextId, app.brand.id, unlock(), lock());
+        run = selected;
+        prefs.edit().putBoolean(KEY_MONITORING, true).apply();
+        status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
+        try {
+            app.startForegroundService(new Intent(app, GenericKeyService.class).putExtra(RUN_ID, selected.id()));
+            app.updateWidgetListening();
+            app.changed();
+            return "";
+        } catch (IllegalStateException | SecurityException unavailable) {
+            if (clearIntentOnError) clearMonitoringIntent();
+            finished(selected, clearIntentOnError ? "系统未能启动蓝牙钥匙监测" : "等待系统允许恢复蓝牙钥匙监测");
+            if (replacing) app.stopService(new Intent(app, GenericKeyService.class));
+            return status;
+        }
+    }
+
+    void stop() {
+        clearMonitoringIntent();
+        stop("监测已暂停");
+    }
+
+    private void stop(String reason) {
+        if (run == null) return;
+        finished(run, reason);
+        app.stopService(new Intent(app, GenericKeyService.class));
+    }
+
+    boolean current(Run selected) {
+        return selected != null
+                && selected == run
+                && supportedForCurrentBrand()
+                && app.brand.id.equals(selected.brandId());
+    }
+
+    void report(Run selected, String message, GalaxyProximity.ScanState scan, GalaxyProximity.Signal reading,
+                List<CarProximityEngine.TransitionEntry> control, List<CarProximityEngine.TransitionEntry> broadcast) {
+        if (!current(selected)) return;
+        connectedTransitions = control;
+        broadcastTransitions = broadcast;
+        if (status.equals(message) && Objects.equals(signal, reading) && scanState == scan) return;
+        scanState = scan;
+        status = message;
+        signal = reading;
+        if (app.phoneVisible()) app.changed();
+    }
+
+    void finished(Run selected, String message) {
+        if (selected == null || run != selected) return;
+        run = null;
+        signal = null;
+        scanState = GalaxyProximity.ScanState.STOPPED;
+        status = message;
+        app.updateWidgetListening();
+        app.changed();
+    }
+}

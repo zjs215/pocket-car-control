@@ -821,7 +821,8 @@ class GalaxyWidgets implements BrandAdapter {
             if (responding) retryLynkRefreshButton(card);
             return null;
         }
-        String lockSignature = normal && primaryKeyCard ? lockReadingSignature(card) : "";
+        boolean genericKeyCard = !primaryKeyCard && card == primary() && GenericKeyEligibility.supportsBrand(config);
+        String lockSignature = normal && (primaryKeyCard || genericKeyCard) ? lockReadingSignature(card) : "";
         boolean lockStateFlipped = !previousLockSignature.isEmpty() && !lockSignature.isEmpty()
                 && !lockSignature.equals(previousLockSignature);
         card.lockReadingSignature = lockSignature;
@@ -837,7 +838,7 @@ class GalaxyWidgets implements BrandAdapter {
             }
             wearCache.save(card.id, update, current);
         }
-        if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
+        if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO || genericKeyCard) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
         }
         boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
@@ -845,6 +846,10 @@ class GalaxyWidgets implements BrandAdapter {
             boolean newReading = lockStateFlipped
                     || update.updatedAt() > previousTime
                             && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
+            if (genericKeyCard && refresh == null && newReading && receivedAt > 0L && update.updatedAt() <= receivedAt) {
+                card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
+                        ? receivedAt : 0L);
+            }
             if (!canLogPush || refresh != null || !newReading) return null;
             // Date same-minute lock flips and minute-boundary recent pushes by receipt time.
             card.confirmReadingAt(confirmedLivePush(previousTime, update.updatedAt(), receivedAt, lockStateFlipped)
@@ -861,7 +866,7 @@ class GalaxyWidgets implements BrandAdapter {
             boolean passive = refresh.observedPassively;
             if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
                 card.confirmReadingAt(receivedAt);
-            } else if (config.controls != null) {
+            } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config)) {
                 card.confirmReadingAt(readingAt);
             }
             finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
@@ -892,13 +897,14 @@ class GalaxyWidgets implements BrandAdapter {
 
     private String lockReadingSignature(Card card) {
         StringBuilder out = new StringBuilder();
-        if (config == BrandConfig.GALAXY) {
+        if (config == BrandConfig.GALAXY || GenericKeyEligibility.supportsBrand(config)) {
             for (WidgetTree.Button button : buttons(card)) {
-                if (!button.role().isEmpty() || button.match() == null
-                        || button.match().action() != CarAction.LOCK) continue;
+                if (!button.role().isEmpty() || button.match() == null) continue;
+                CarAction matchedAction = button.match().action();
+                if (matchedAction != CarAction.LOCK && matchedAction != CarAction.UNLOCK) continue;
                 if (out.length() > 0) out.append('|');
                 out.append(button.slot()).append(':').append(button.fingerprint()).append(':')
-                        .append(button.match().lockState());
+                        .append(button.match().lockState()).append(':').append(button.match().direction());
             }
             return out.toString();
         }
@@ -1178,6 +1184,157 @@ class GalaxyWidgets implements BrandAdapter {
         if (card == null) return "";
         CarImage.Packaged image = carImage();
         return image == null || card.carImageRevision != card.view.revision ? "" : identity + ":" + image.hash();
+    }
+
+    String genericKeyCardSignature() {
+        return genericKeyCardSignature(providerIdentity());
+    }
+
+    String genericKeyCardSignature(String identity) {
+        if (identity == null || !GenericKeyEligibility.supportsBrand(config)) return "";
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) return "";
+        if (config.external() && !config.mileageValue.isEmpty()) {
+            String vehicle = liVehicle().trim();
+            if (!vehicle.isEmpty()) {
+                return identity + ":veh_" + vehicle.replace(':', '_');
+            }
+        }
+        CarImage.Packaged image = carImage();
+        if (image != null && card.carImageRevision == card.view.revision) {
+            return identity + ":" + image.hash();
+        }
+        if ((currentCardDisablesCarImage() || card.validReading) && !tree.loading(card.view)) {
+            return identity + ":card_" + card.id;
+        }
+        return "";
+    }
+
+    record GenericLockCheck(CarAction action, Target target, Boolean locked, ControlDirection direction,
+                            String reason, boolean needsRefresh, long observedAt, long revision,
+                            boolean separateButtons) {
+        static GenericLockCheck blocked(String reason, boolean needsRefresh, boolean separateButtons) {
+            return new GenericLockCheck(null, null, null, null, reason, needsRefresh, 0L, -1L, separateButtons);
+        }
+
+        boolean newerThan(long dispatchedRevision, long dispatchedWallMs) {
+            return revision > dispatchedRevision || (observedAt > 0L && observedAt > dispatchedWallMs);
+        }
+
+        boolean confirms(int cardId, String slot, long dispatchedRevision, long dispatchedWallMs,
+                         ControlDirection requestedDirection) {
+            if (separateButtons || locked == null || target == null || requestedDirection == null) return false;
+            if (target.cardId() != cardId || !target.slot().equals(slot)) return false;
+            if (!newerThan(dispatchedRevision, dispatchedWallMs)) return false;
+            boolean expectedLocked = requestedDirection == ControlDirection.LOCK;
+            return locked == expectedLocked;
+        }
+    }
+
+    GenericLockCheck checkGenericAutomaticLock(long now,
+                                               ControlDirection desiredDirection,
+                                               ControlDirection allowStaleDirection,
+                                               boolean allowInferredStaleUnlock) {
+        GenericKeyEligibility.LockMode mode = GenericKeyEligibility.lockMode(config);
+        boolean separate = mode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS;
+        Card card = primary();
+        if (mode == GenericKeyEligibility.LockMode.NONE || card == null) {
+            return GenericLockCheck.blocked("请先绑定" + config.name + "官方小组件", false, separate);
+        }
+        if (!hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
+            return GenericLockCheck.blocked("请在" + config.name + "小组件登录并显示车辆", false, separate);
+        }
+        if (tree.confirmationVisible(card.view)) {
+            return GenericLockCheck.blocked("官方小组件正在等待确认", false, separate);
+        }
+        if (separate) {
+            if (tree.loading(card.view)) {
+                return GenericLockCheck.blocked("官方卡片正在获取车况", true, true);
+            }
+            if (!card.validReading) {
+                return GenericLockCheck.blocked("正在刷新" + config.name + "车况后执行", true, true);
+            }
+            if (desiredDirection == null) {
+                return new GenericLockCheck(null, null, null, null, "", false,
+                        freshLockObservedAt(card, now), card.view.revision, true);
+            }
+            CarAction desiredAction = desiredDirection == ControlDirection.UNLOCK ? CarAction.UNLOCK : CarAction.LOCK;
+            Control control = resolve().get(desiredAction);
+            if (control != null && "loading".equals(control.slotState())) {
+                return GenericLockCheck.blocked("官方卡片正在获取车况", true, true);
+            }
+            if (control == null || !control.ready() || control.target() == null) {
+                String btn = desiredDirection == ControlDirection.UNLOCK ? "解锁" : "上锁";
+                return GenericLockCheck.blocked("官方卡片的" + btn + "按钮当前不可用", false, true);
+            }
+            Target target = control.target();
+            if (desiredDirection == ControlDirection.LOCK && target.direction() != ControlDirection.LOCK) {
+                return GenericLockCheck.blocked("官方卡片上锁按钮方向未证实", false, true);
+            }
+            long observedAt = Math.max(freshLockObservedAt(card, now), cachedLockObservedAt(now));
+            return new GenericLockCheck(desiredAction, target, null, desiredDirection, "", false,
+                    observedAt, card.view.revision, true);
+        }
+
+        long observedAtWallMs = freshLockObservedAt(card, now);
+        long cachedAt = cachedLockObservedAt(now);
+        boolean allowUnboundedStale = allowStaleDirection == ControlDirection.UNLOCK;
+        boolean fallbackValidReading = observedAtWallMs <= 0L
+                && (KeyLockRefreshCoordinator.canFallbackToStaleState(
+                        allowStaleDirection, allowUnboundedStale, now, cachedAt)
+                        || (allowUnboundedStale && allowInferredStaleUnlock));
+        if (observedAtWallMs <= 0L && !fallbackValidReading) {
+            return GenericLockCheck.blocked("正在刷新" + config.name + "车况核对锁态", true, false);
+        }
+        Control control = resolve().get(CarAction.LOCK);
+        if (control != null && "loading".equals(control.slotState())) {
+            if (allowUnboundedStale && allowInferredStaleUnlock && card.lastLockTarget != null) {
+                Boolean lastLocked = card.lastLockTarget.direction() == ControlDirection.UNLOCK
+                        ? Boolean.TRUE
+                        : (card.lastLockTarget.direction() == ControlDirection.LOCK ? Boolean.FALSE : null);
+                return new GenericLockCheck(CarAction.LOCK, card.lastLockTarget, lastLocked,
+                        card.lastLockTarget.direction(), "", false, cachedAt, card.lastLockTarget.revision(), false);
+            }
+            return GenericLockCheck.blocked("官方卡片正在获取车况", true, false);
+        }
+        if (control == null || !control.ready() || control.target() == null) {
+            boolean staleOwnerCard = config.ownerButtons != null
+                    && card.latest.updatedAt() > 0L
+                    && (now - card.latest.updatedAt() > EXTERNAL_CONTROL_MAX_AGE_MS);
+            return GenericLockCheck.blocked(
+                    staleOwnerCard ? "车况已超期，正在刷新" + config.name + "小组件" : "官方卡片的车锁按钮当前不可用",
+                    staleOwnerCard, false);
+        }
+        Target target = control.target();
+        WidgetTree.Button button = null;
+        for (WidgetTree.Button candidate : buttons(card)) {
+            if (!candidate.role().isEmpty() || candidate.match() == null
+                    || candidate.match().action() != CarAction.LOCK) continue;
+            if (button != null) {
+                return GenericLockCheck.blocked("官方卡片有多个车锁按钮，请核对", false, false);
+            }
+            button = candidate;
+        }
+        if (button == null) {
+            return GenericLockCheck.blocked("官方卡片车锁图标未证实，需核对", false, false);
+        }
+        ControlDirection liveDirection = !button.match().lockState().isEmpty()
+                ? ControlDirection.forLockState(button.match().lockState())
+                : button.match().direction();
+        if (liveDirection == null || liveDirection != target.direction()
+                || !button.slot().equals(target.slot()) || !button.fingerprint().equals(target.fingerprint())) {
+            return GenericLockCheck.blocked("官方卡片车锁方向未证实，需核对", false, false);
+        }
+        card.lastLockTarget = target;
+        Boolean isLocked = liveDirection == ControlDirection.UNLOCK ? Boolean.TRUE : Boolean.FALSE;
+        if (observedAtWallMs <= 0L) {
+            if (liveDirection != allowStaleDirection && !(allowUnboundedStale && allowInferredStaleUnlock)) {
+                return GenericLockCheck.blocked("正在刷新" + config.name + "车况核对车锁状态", true, false);
+            }
+            observedAtWallMs = cachedAt;
+        }
+        return new GenericLockCheck(CarAction.LOCK, target, isLocked, liveDirection, "", false,
+                observedAtWallMs, card.view.revision, false);
     }
 
     static boolean sameAppVersionAndCarImage(String saved, String live) {

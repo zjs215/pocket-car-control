@@ -1,0 +1,1267 @@
+package com.otrong.carcontrol.phone;
+
+import android.annotation.SuppressLint;
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Foreground BLE proximity key monitor for eligible non-Galaxy / non-Lynk brands,
+ * combining hardware-filtered BLE ranging, optional GATT connected RSSI, and optional
+ * associated Car Infotainment/Audio Bluetooth in-car mislock suppression & departure assist.
+ */
+public final class GenericKeyService extends Service {
+    private static final String CHANNEL = "generic_key_monitor";
+    private static final String WINDOW = "com.otrong.carcontrol.phone.GENERIC_KEY_WINDOW";
+    static final String STOP = "com.otrong.carcontrol.phone.GENERIC_KEY_STOP";
+    private static final int NOTICE_ID = 6109;
+
+    private static final String SOURCE_BLE_SCAN = "ble_scan";
+    private static final String SOURCE_CONNECTION = "connection";
+    private static final long BLE_PREFERRED_OVER_GATT_MS = 3_000L;
+    private static final GalaxyProximityPolicy.Tuning TUNING = GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final BleCarTransport transport = new BleCarTransport();
+    private final ProximityMonitorRuntime runtime = new ProximityMonitorRuntime();
+    private final GenericKeyCarAudioMonitor carAudioMonitor = new GenericKeyCarAudioMonitor();
+    private final Runnable tick = this::tick;
+    private final GalaxyKeyScanHealthPolicy.StartBudget scanBudget = new GalaxyKeyScanHealthPolicy.StartBudget();
+    private final KeyRangingWindow window = new KeyRangingWindow();
+    private final KeyLockRefreshCoordinator refreshCoordinator = new KeyLockRefreshCoordinator();
+
+    private PendingIntent windowAlarm;
+    private Instant scheduledWake;
+    private GenericKeyBroadcast broadcast;
+    private GalaxyConnectedRssi connectedRssi;
+    private String connectedRssiAddress = "";
+    private String observedAclAddress = "";
+    private String activeSampleSource = SOURCE_BLE_SCAN;
+
+    private GarageApp app;
+    private GenericKeyAutomation.Run run;
+    private PocketDetector pocket;
+    private CarProximityEngine engine;
+    private GalaxyUnlockProfiles profiles;
+
+    private long lastBroadcastSampleAt = -1L;
+    private long lastBleNearAt = -1L;
+    private long lastUiPublishAt = -1L;
+    private boolean screenOn = true;
+    private long screenOffSinceMs;
+    private boolean gattConnected;
+    private String monitoredCarAudioAddress = "";
+    private boolean carAudioDisconnectRefreshInFlight;
+    private boolean carAudioDisconnectRefreshFailed;
+
+    private record PendingDisconnectLock(long deadlineElapsedMs, long manualDispatchSeq,
+                                         GalaxyUnlockProfiles.Choice plan) {}
+    private PendingDisconnectLock pendingGattDisconnectLock;
+    private boolean gattDisconnectRefreshInFlight;
+    private boolean gattDisconnectRefreshFailed;
+
+    private String lastAction = "";
+    private boolean manualOverride;
+    private long manualDispatchSeq;
+
+    private boolean observingBtState;
+    private final BroadcastReceiver btStateChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+            int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+            if (state == BluetoothAdapter.STATE_ON) {
+                if (broadcast != null) broadcast.resetStaleRestarts();
+                MiHomeNotificationListener.recoverIfNeeded(app);
+            }
+            if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
+        }
+    };
+
+    private boolean observingClock;
+    private final BroadcastReceiver clockChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                screenOn = true;
+                MiHomeNotificationListener.recoverIfNeeded(app);
+                if (pocket != null) pocket.reset();
+                if (engine != null) engine.updatePocketCover(-1L);
+                if (broadcast != null) broadcast.resetStaleRestarts();
+            } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                screenOn = false;
+                screenOffSinceMs = SystemClock.elapsedRealtime();
+            } else {
+                window.invalidate();
+            }
+            scheduleNow();
+        }
+    };
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        app = (GarageApp) getApplication();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        var selected = app.genericKey.run();
+        if (intent == null) {
+            selected = app.genericKey.restoreStickyRun();
+            if (selected == null) {
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            if (startMonitoring(selected)) tick();
+            return START_STICKY;
+        }
+        long request = intent.getLongExtra(GenericKeyAutomation.RUN_ID, -1L);
+        if (STOP.equals(intent.getAction())) {
+            if (selected != null && request == selected.id() && app.genericKey.current(selected)) {
+                app.genericKey.stop();
+            } else if (run == null) {
+                stopSelf(startId);
+            }
+            return START_NOT_STICKY;
+        }
+        if (selected == null || request != selected.id() || !app.genericKey.current(selected)) {
+            if (run == null) stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        if (run == selected) {
+            if (WINDOW.equals(intent.getAction())) scheduleNow();
+            return START_STICKY;
+        }
+        if (startMonitoring(selected)) tick();
+        return START_STICKY;
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.S)
+    private boolean startMonitoring(GenericKeyAutomation.Run selected) {
+        boolean preserveManualOverride = run != null && run.brandId().equals(selected.brandId())
+                && (manualOverride || manualDispatchSeq != app.actions.nonProximityDispatchSeq());
+        endRanging();
+        run = selected;
+        try {
+            startForeground(NOTICE_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } catch (SecurityException | IllegalStateException unavailable) {
+            stop("系统未能启动蓝牙钥匙监测");
+            return false;
+        }
+        engine = new CarProximityEngine(TUNING);
+        pocket = new PocketDetector(this, main, runtime.charging::charging, this::scheduleNow,
+                () -> app.note("口袋补偿传感器降级", "1.5 秒内未收到接近传感器数据，继续普通测距", false));
+        long now = SystemClock.elapsedRealtime();
+        engine.syncSettings(run.id(), now);
+        broadcast = new GenericKeyBroadcast(this, scanBudget, app.genericKey, selected, this::scheduleNow);
+        lastBroadcastSampleAt = -1L;
+        lastBleNearAt = -1L;
+        lastUiPublishAt = -1L;
+        activeSampleSource = SOURCE_BLE_SCAN;
+        gattConnected = false;
+        window.invalidate();
+        windowAlarm = PendingIntent.getService(this, NOTICE_ID, new Intent(this, GenericKeyService.class)
+                .setAction(WINDOW).putExtra(GenericKeyAutomation.RUN_ID, selected.id()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        profiles = app.genericKey.unlockProfiles();
+        runtime.initLocation(this);
+        manualOverride = preserveManualOverride;
+        manualDispatchSeq = app.actions.nonProximityDispatchSeq();
+        lastAction = "";
+        PowerManager power = getSystemService(PowerManager.class);
+        if (power != null) screenOn = power.isInteractive();
+        runtime.initWakeLock(this, "PocketCar:GenericKeyRanging");
+        try {
+            var clockFilter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
+            clockFilter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            clockFilter.addAction(Intent.ACTION_SCREEN_ON);
+            clockFilter.addAction(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(clockChanged, clockFilter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(clockChanged, clockFilter);
+            observingClock = true;
+
+            var btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            String senderPermission = android.Manifest.permission.BLUETOOTH_PRIVILEGED;
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(btStateChanged, btFilter, senderPermission, main, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(btStateChanged, btFilter, senderPermission, main);
+            }
+            observingBtState = true;
+
+            runtime.startEnvironmentObservers(this, main, this::tick, () -> main.post(this::scheduleNow));
+            app.genericKey.setMonitorObserver(this::scheduleNow);
+            syncAuxiliaryMonitors();
+        } catch (SecurityException | IllegalStateException unavailable) {
+            stop("请检查附近设备权限后重新启动监测");
+            return false;
+        }
+        return app.genericKey.current(run);
+    }
+
+    private void syncAuxiliaryMonitors() {
+        GenericKeyProfile profile = app.genericKey.profile();
+        String carAudioAddr = profile.carAudioAddress();
+        if (!Objects.equals(monitoredCarAudioAddress, carAudioAddr)) {
+            carAudioMonitor.stop(this);
+            monitoredCarAudioAddress = carAudioAddr;
+            carAudioDisconnectRefreshInFlight = false;
+            carAudioDisconnectRefreshFailed = false;
+            if (!carAudioAddr.isEmpty()) {
+                carAudioMonitor.start(this, main, carAudioAddr, this::scheduleNow);
+            }
+        }
+        String keyAddr = profile.activeScanAddress();
+        if (!Objects.equals(observedAclAddress, keyAddr)) {
+            transport.stop(this);
+            observedAclAddress = keyAddr;
+            if (!keyAddr.isEmpty()) {
+                var expectedRun = run;
+                transport.observeConnection(this, keyAddr, connected -> {
+                    if (!app.genericKey.current(expectedRun) || runtime.environmentPaused()) return;
+                    if (!connected) onGattDisconnected(SystemClock.elapsedRealtime());
+                    scheduleNow();
+                });
+            }
+        }
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private Notification notification() {
+        Intent stopIntent = new Intent(this, GenericKeyService.class)
+                .setAction(STOP).putExtra(GenericKeyAutomation.RUN_ID, run.id());
+        String brandName = app == null || app.brand == null ? "通用" : app.brand.name;
+        return ProximityMonitorRuntime.buildMonitorNotification(
+                this, CHANNEL, "蓝牙钥匙息屏监测", true, NOTICE_ID,
+                brandName + "蓝牙钥匙监测", "监测已绑定的蓝牙钥匙，通过官方小组件自动解闭锁", stopIntent, true);
+    }
+
+    private void scheduleNow() {
+        main.removeCallbacks(tick);
+        main.post(tick);
+    }
+
+    private boolean automationBlockedByEnvironment() {
+        return runtime.automationBlockedByEnvironment(app);
+    }
+
+    private void tick() {
+        if (!app.genericKey.current(run)) return;
+        if (GalaxyKeyScan.missingPermissions(this).length != 0) {
+            stop("附近设备权限已关闭，监测已停止");
+            return;
+        }
+        var card = app.genericKey.cardState();
+        if (card == GenericKeyAutomation.CardState.NEEDS_REVIEW) {
+            app.genericKey.revokeWidget();
+            return;
+        }
+        if (card == GenericKeyAutomation.CardState.UNAUTHORIZED
+                || card == GenericKeyAutomation.CardState.FOREGROUND_BLOCKED) {
+            app.genericKey.pauseForUnauthorized();
+            return;
+        }
+        syncAuxiliaryMonitors();
+        long nowCheck = SystemClock.elapsedRealtime();
+        carAudioMonitor.pollNow(nowCheck);
+
+        boolean lockPending = pendingGattDisconnectLock != null
+                || carAudioMonitor.disconnectedAtElapsedMs() > 0L
+                || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK);
+        var env = runtime.evaluateEnvironment(app, run.lock(), lockPending, nowCheck);
+        if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
+            pauseForEnvironment(env, true);
+            return;
+        }
+        if (env.homeChanged()) {
+            engine.suspendAutomation(nowCheck);
+            refreshCoordinator.resetAll();
+            pocket.reset();
+        }
+        if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_NETWORK) {
+            pauseForEnvironment(env, false);
+            return;
+        }
+
+        ZonedDateTime time = ZonedDateTime.now();
+        window.update(time, run.unlock(), run.lock(), profiles);
+        if (!Objects.equals(scheduledWake, window.wake())) {
+            scheduledWake = window.wake();
+            var alarms = getSystemService(AlarmManager.class);
+            if (alarms != null) {
+                if (scheduledWake == null) alarms.cancel(windowAlarm);
+                else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledWake.toEpochMilli(), windowAlarm);
+            }
+        }
+
+        advance();
+        main.removeCallbacks(tick);
+        if (!app.genericKey.current(run)) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        boolean activeRanging = !runtime.arbiter.home() && (gattConnected
+                || carAudioMonitor.connected()
+                || pendingGattDisconnectLock != null
+                || carAudioMonitor.disconnectedAtElapsedMs() > 0L
+                || engine.sampleFresh(nowElapsed));
+        boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
+                screenOn,
+                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                pendingGattDisconnectLock != null || carAudioMonitor.disconnectedAtElapsedMs() > 0L,
+                lastBroadcastSampleAt,
+                screenOffSinceMs,
+                nowElapsed);
+        long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayIdle, runtime.arbiter.home());
+        main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
+    }
+
+    @SuppressLint("MissingPermission")
+    private void advance() {
+        long now = SystemClock.elapsedRealtime();
+        boolean active = window.phase() == KeyRangingWindow.Phase.ACTIVE;
+        var card = app.genericKey.cardState();
+        if (active && awaitingSameCardRefresh(card)) {
+            evaluate(now);
+            return;
+        }
+        if (card != GenericKeyAutomation.CardState.READY || window.phase() == KeyRangingWindow.Phase.PAUSED) {
+            pocket.reset();
+            engine.clearPocketApproach();
+            engine.cancelReconnectVisit();
+            stopConnectedRssi();
+            broadcast.pause(GalaxyProximity.ScanState.PAUSED);
+            runtime.stopLocation();
+            publishStatus(now);
+            return;
+        }
+        if (!active) {
+            pocket.reset();
+            engine.clearPocketApproach();
+            engine.cancelReconnectVisit();
+            stopConnectedRssi();
+            broadcast.update(now, true, false, screenOn, this::recordBroadcast);
+            runtime.stopLocation();
+            publishStatus(now);
+            return;
+        }
+
+        String liveGattAddress = app.genericKey.connectedGattKeyAddress();
+        boolean nowGattConnected = !liveGattAddress.isEmpty();
+        if (gattConnected && !nowGattConnected) {
+            onGattDisconnected(now);
+        } else if (!gattConnected && nowGattConnected) {
+            clearGattDisconnectLockGrace();
+            broadcast.resetStaleRestarts();
+            keepAwakeForRanging(now);
+        }
+        gattConnected = nowGattConnected;
+
+        BluetoothManager btManager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
+        boolean btOff = btAdapter == null || !btAdapter.isEnabled();
+        boolean home = runtime.arbiter.home();
+
+        if (btOff) {
+            broadcast.pause(GalaxyProximity.ScanState.PAUSED);
+            stopConnectedRssi();
+        } else {
+            boolean connectedRssiFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
+                    && SOURCE_CONNECTION.equals(activeSampleSource) && engine.sampleFresh(now);
+            if (connectedRssiFresh) {
+                broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
+            } else {
+                broadcast.update(now, home, home, screenOn, this::recordBroadcast);
+                broadcast.checkHealth(now, gattConnected && connectedRssi != null && connectedRssi.connected(),
+                        home, screenOn, false);
+            }
+            updateConnectedRssi(btAdapter, now, liveGattAddress);
+        }
+
+        boolean inVehicleLink = gattConnected || carAudioMonitor.connected();
+        engine.observeBoundLink(inVehicleLink ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
+        engine.onSignalTick(now, inVehicleLink, lastBroadcastSampleAt, System.currentTimeMillis());
+        if (engine.resetAfterSignalLoss(now, () -> gattConnected || carAudioMonitor.connected())) {
+            lastBroadcastSampleAt = -1L;
+            refreshCoordinator.resetAll();
+            clearGattDisconnectLockGrace();
+            pocket.reset();
+        }
+
+        runtime.syncLocationTracking(
+                this, app, NOTICE_ID, this::notification, profiles,
+                run.unlock(), run.lock(), false,
+                inVehicleLink || engine.sampleFresh(now),
+                home, true);
+        engine.syncUnlockSelection(profiles.selectionRevision());
+        evaluate(now);
+    }
+
+    private void updateConnectedRssi(BluetoothAdapter btAdapter, long now, String gattAddress) {
+        boolean bleRecentlySeen = lastBroadcastSampleAt >= 0L && (now - lastBroadcastSampleAt) <= BLE_PREFERRED_OVER_GATT_MS;
+        boolean maySample = !gattAddress.isEmpty() && !bleRecentlySeen;
+        if (!maySample) {
+            if (gattAddress.isEmpty()) stopConnectedRssi();
+            return;
+        }
+        if (connectedRssi == null || !gattAddress.equals(connectedRssiAddress)) {
+            stopConnectedRssi();
+            connectedRssiAddress = gattAddress;
+            var expectedRun = run;
+            connectedRssi = new GalaxyConnectedRssi(this, main, gattAddress, (rssi, at) -> {
+                if (app.genericKey.current(expectedRun) && run == expectedRun) {
+                    recordConnectedRssi(gattAddress, rssi, at);
+                }
+            }, this::scheduleNow);
+        }
+        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(runtime.arbiter.home()));
+        connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, gattAddress));
+    }
+
+    private void stopConnectedRssi() {
+        if (connectedRssi != null) {
+            connectedRssi.stop();
+            connectedRssi = null;
+        }
+        connectedRssiAddress = "";
+    }
+
+    private void recordBroadcast(CarTransport.Sample sample) {
+        long now = SystemClock.elapsedRealtime();
+        if (automationBlockedByEnvironment() || !app.genericKey.current(run)) return;
+        var card = app.genericKey.cardState();
+        if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
+        ZonedDateTime time = ZonedDateTime.now();
+        window.update(time, run.unlock(), run.lock(), profiles);
+        if (window.phase() == KeyRangingWindow.Phase.PAUSED) return;
+
+        lastBroadcastSampleAt = sample.atElapsedMs();
+        engine.observeOwnBroadcast(sample.atElapsedMs());
+        broadcast.accepted(sample.atElapsedMs());
+
+        if (!SOURCE_BLE_SCAN.equals(activeSampleSource)) {
+            activeSampleSource = SOURCE_BLE_SCAN;
+            engine.changeSampleSource();
+        }
+        ingestSample(sample, now, time.toLocalDateTime(), "BEACON");
+        if (lastUiPublishAt < 0L || now - lastUiPublishAt >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+            lastUiPublishAt = now;
+            publishStatus(now);
+        }
+    }
+
+    private void recordConnectedRssi(String address, int rssi, long at) {
+        long now = SystemClock.elapsedRealtime();
+        if (automationBlockedByEnvironment() || !app.genericKey.current(run)) return;
+        var card = app.genericKey.cardState();
+        if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
+        if (!SOURCE_CONNECTION.equals(activeSampleSource)) {
+            activeSampleSource = SOURCE_CONNECTION;
+            engine.changeSampleSource();
+        }
+        CarTransport.Sample sample = new CarTransport.Sample(address, rssi, at, now, SOURCE_CONNECTION);
+        ingestSample(sample, now, LocalDateTime.now(), SOURCE_CONNECTION);
+    }
+
+    private void ingestSample(CarTransport.Sample sample, long now, LocalDateTime time, String arbiterSource) {
+        engine.syncUnlockSelection(profiles.selectionRevision());
+        var choice = chooseUnlockProfile(time);
+        engine.selectPocketPlan(choice);
+        if (choice == null && engine.upcoming() != null) engine.selectUnlockProfile(() -> null);
+        var lockChoice = chooseLockProfile(engine, time, choice);
+        engine.selectLockProfile(lockChoice);
+
+        if (engine.acceptsSample(sample)) {
+            runtime.arbiter.sample(arbiterSource, sample.rssi(),
+                    choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(), sample.atElapsedMs(), now);
+        }
+        boolean allowLockTracking = !runtime.arbiter.home() && lockChoice != null;
+        if (engine.recordSample(sample, allowLockTracking, choice != null, true, () -> choice)) {
+            if (sample.rssi() > engine.farDbm() + 3) {
+                lastBleNearAt = sample.atElapsedMs();
+                clearGattDisconnectLockGrace();
+            }
+            if (runtime.arbiter.home()) return;
+            boolean watch = shouldWatchPocket(choice, now);
+            pocket.observe(watch, sample.atElapsedMs(), now, sample.rssi() > engine.farDbm());
+            if (watch) engine.recordPocketApproach(pocket.coveredSince(), now);
+            else engine.clearPocketApproach();
+            evaluate(now);
+        }
+    }
+
+    private void onGattDisconnected(long now) {
+        if (gattConnected && !carAudioMonitor.connected()) {
+            maybeArmGattDisconnectLockGrace(now);
+        }
+        gattConnected = false;
+        pocket.reset();
+        refreshCoordinator.resetAll();
+        engine.setAclConnected(false, now);
+        engine.resetRangingAfterDisconnect(now);
+        stopConnectedRssi();
+        if (pendingGattDisconnectLock == null && carAudioMonitor.disconnectedAtElapsedMs() <= 0L) {
+            releaseWake();
+        }
+    }
+
+    private boolean awaitingSameCardRefresh(GenericKeyAutomation.CardState card) {
+        return card == GenericKeyAutomation.CardState.LOADING
+                && app.widgets != null && app.widgets.showingPrimaryRefresh();
+    }
+
+    private void evaluate(long now) {
+        if (runtime.arbiter.home()) {
+            releaseWake();
+            publishStatus(now);
+            return;
+        }
+        var time = LocalDateTime.now();
+        var choice = chooseUnlockProfile(time);
+        engine.selectPocketPlan(choice);
+        engine.selectLockProfile(chooseLockProfile(engine, time, choice));
+
+        if (manualDispatchSeq != app.actions.nonProximityDispatchSeq()) {
+            manualDispatchSeq = app.actions.nonProximityDispatchSeq();
+            manualOverride = true;
+            clearGattDisconnectLockGrace();
+            carAudioMonitor.clearPendingDisconnect();
+            refreshCoordinator.resetAll();
+            var inProgress = engine.observed();
+            if (inProgress != null) engine.recordUnlockEnd(inProgress, "其他车控操作已中断本轮解锁");
+            engine.consumeProposal(ControlDirection.UNLOCK);
+            engine.consumeProposal(ControlDirection.LOCK);
+            engine.suppressPocketVisit(now);
+            ControlDirection manualDir = app.actions.lastNonProximityLockDirection();
+            if (manualDir == ControlDirection.LOCK) {
+                runtime.arbiter.locked();
+                engine.onLocalLockTriggered();
+            } else if (manualDir == ControlDirection.UNLOCK) {
+                engine.onFreshUnlockedObserved();
+            }
+            pocket.reset();
+        }
+
+        boolean statefulLockMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
+        if (statefulLockMode && app.genericKey.cardState() == GenericKeyAutomation.CardState.READY) {
+            var snapshot = observeCurrentWidgetSnapshot(System.currentTimeMillis());
+            if (snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED) {
+                runtime.arbiter.observeLocked(snapshot.observedWallMs());
+            }
+            if (runtime.arbiter.home()) {
+                releaseWake();
+                publishStatus(now);
+                return;
+            }
+        }
+
+        var displayPolicy = engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK);
+        if (manualOverride && displayPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY) {
+            manualOverride = false;
+        }
+
+        boolean watch = shouldWatchPocket(choice, now);
+        pocket.update(watch, now);
+        if (watch) engine.updatePocketCover(pocket.coveredSince());
+        else engine.clearPocketApproach();
+        if (statefulLockMode && engine.pocketUnlockDispatchWall() > 0L) {
+            long wall = System.currentTimeMillis();
+            engine.updatePocketDepartureEvidence(pocketLockEvidence(wall), wall);
+        }
+
+        var proposal = engine.nextProposal(now);
+        if (runtime.arbiter.blockUnlock() && proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
+            proposal = null;
+        }
+        // In-cabin mislock suppression when associated Car Infotainment/Audio Bluetooth is connected.
+        if (proposal != null && proposal.direction() == ControlDirection.LOCK
+                && GenericKeyCarAudioMonitor.suppressesAutoLock(carAudioMonitor.connected())) {
+            engine.consumeProposal(proposal);
+            clearGattDisconnectLockGrace();
+            proposal = null;
+        }
+
+        var previous = engine.observed();
+        String ended = engine.observeProposal(proposal, now);
+        if (previous != null && !ended.isEmpty()) {
+            reportAction(actionLabel(previous), new ActionRouter.DispatchResult("blocked", ended));
+        }
+
+        if (proposal != null) {
+            evaluateProposal(proposal, now);
+        } else {
+            refreshCoordinator.clearProposalOnly();
+            if (statefulLockMode && !runtime.arbiter.blockUnlock()) {
+                maybePreRefreshUnlockCard(now, time, app.genericKey.cardState());
+            }
+            evaluatePendingGattDisconnectLock(now);
+            evaluateCarAudioDepartureAssist(now);
+            if (!app.genericKey.current(run)) return;
+        }
+
+        if (engine.sampleFresh(now)
+                || engine.observed() != null
+                || (gattConnected && connectedRssi != null && connectedRssi.measuring())
+                || pendingGattDisconnectLock != null
+                || carAudioMonitor.disconnectedAtElapsedMs() > 0L) {
+            keepAwakeForRanging(now);
+        } else {
+            releaseWake();
+        }
+        publishStatus(now);
+    }
+
+    private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal, long now) {
+        MiHomeNotificationListener.recoverIfNeeded(app);
+        var card = app.genericKey.cardState();
+        if (awaitingSameCardRefresh(card)) {
+            engine.setWaitingReason("等待" + app.brand.name + "小组件同步车况");
+            engine.markWaitingForLockReadback();
+            return;
+        }
+        if (card != GenericKeyAutomation.CardState.READY) return;
+        ControlDirection direction = proposal.direction();
+        if (direction == ControlDirection.LOCK && GenericKeyCarAudioMonitor.suppressesAutoLock(carAudioMonitor.connected())) {
+            refreshCoordinator.resetAll();
+            engine.consumeProposal(proposal);
+            return;
+        }
+        if (manualOverride || (direction == ControlDirection.LOCK ? !lockChoiceStillMatches()
+                : engine.blocksUnlockProposal(proposal) || !unlockChoiceStillMatches(proposal.pocketUnlock()))) {
+            refreshCoordinator.resetAll();
+            if (!engine.blocksUnlockProposal(proposal)) {
+                engine.recordUnlockEnd(proposal, manualOverride ? "其他车控操作已中断本轮解锁" : "当前解锁方案已变化");
+            }
+            engine.consumeProposal(proposal);
+            return;
+        }
+        String action = actionLabel(proposal);
+        if (vehicleDriving()) {
+            refreshCoordinator.resetAll();
+            String reason = "车辆显示行驶中，已跳过";
+            engine.recordUnlockEnd(proposal, reason);
+            engine.consumeProposal(proposal);
+            reportAction(action, new ActionRouter.DispatchResult("blocked", reason));
+            return;
+        }
+
+        boolean stateful = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
+        boolean allowStale = stateful && !proposal.quickRelock() && refreshCoordinator.canFallbackAfterRefresh(proposal, now);
+        if (stateful && refreshCoordinator.shouldWaitWhileRefreshing(proposal, now)) {
+            engine.setWaitingReason("正在主动刷新" + app.brand.name + "卡片车况");
+            engine.markWaitingForLockReadback();
+            return;
+        }
+        long dispatchWall = System.currentTimeMillis();
+        ProximityMonitorRuntime.WidgetSnapshot snapshot = stateful
+                ? observeCurrentWidgetSnapshot(dispatchWall)
+                : ProximityMonitorRuntime.WidgetSnapshot.UNKNOWN;
+        boolean widgetStaleAllowed = stateful && allowStale && refreshCoordinator.canFallbackToStaleState(
+                direction, proposal.quickRelock(), true, false, engine.isInferredLocked(), dispatchWall);
+        boolean allowInferredStaleUnlock = widgetStaleAllowed && engine.isInferredLocked();
+        if (stateful && direction == ControlDirection.UNLOCK && !proposal.quickRelock()
+                && refreshCoordinator.freshUnlockedDuringApproach(dispatchWall)) {
+            refreshCoordinator.resetAll();
+            engine.recordUnlockEnd(proposal, "本次接近期间小组件已显示解锁");
+            engine.consumeProposal(proposal);
+            return;
+        }
+
+        var requestedRun = run;
+        var requestedEngine = engine;
+        long selectionRevision = profiles.selectionRevision();
+        long dispatchSequence = app.actions.nonProximityDispatchSeq();
+        long rangingRevision = engine.rangingRevision();
+        long chargingSequence = runtime.chargingSuppressions();
+        int departureDbm = proposal.pocketDeparture() ? engine.pocketDepartureDbm() : Integer.MIN_VALUE;
+        boolean staleUnlockFallback = stateful && direction == ControlDirection.UNLOCK && widgetStaleAllowed
+                && (allowInferredStaleUnlock || needsStaleUnlockFallback(proposal, dispatchWall, now));
+
+        var result = app.actions.executeGenericAutoLock(
+                requestedRun,
+                direction,
+                stateful && (proposal.approachFallback() || proposal.pocketUnlock() || proposal.pocketResume() || proposal.lateConnection()),
+                stateful ? proposal.minimumLockObservedAt(dispatchWall, SystemClock.elapsedRealtime()) : 0L,
+                () -> eligible(proposal) && hasPocketDepartureEvidence(proposal, stateful)
+                        && engine.isProposalValid(direction, run.id(), SystemClock.elapsedRealtime(),
+                        proposal, LocalDateTime.now()),
+                () -> app.genericKey.current(requestedRun) && run == requestedRun && engine == requestedEngine
+                        && selectionRevision == profiles.selectionRevision()
+                        && chargingSequence == runtime.chargingSuppressions()
+                        && dispatchSequence == app.actions.nonProximityDispatchSeq()
+                        && eligible(proposal)
+                        && canConfirmProposal(proposal, rangingRevision, departureDbm, widgetStaleAllowed,
+                                allowInferredStaleUnlock, stateful),
+                widgetStaleAllowed,
+                false,
+                allowInferredStaleUnlock);
+
+        if ("waiting".equals(result.state())) {
+            engine.setWaitingReason(result.note());
+            return;
+        }
+        if ("readback".equals(result.state())) {
+            if (stateful && app.widgets != null && refreshCoordinator.rejectedExpiredFallback(
+                    proposal, now, dispatchWall, app.widgets.cachedLockObservedAt(dispatchWall))) {
+                engine.recordExpiredLockState();
+            }
+            if (stateful && direction == ControlDirection.UNLOCK && allowStale) {
+                engine.setWaitingReason(refreshCoordinator.inFlight()
+                        ? "正在主动刷新" + app.brand.name + "卡片车况" : result.note());
+                engine.markWaitingForLockReadback();
+                return;
+            }
+            triggerProposalRefresh(requestedRun, proposal, now, snapshot);
+            engine.setWaitingReason(result.note());
+            engine.markWaitingForLockReadback();
+            return;
+        }
+
+        refreshCoordinator.resetAll();
+        boolean delivered = "dispatched".equals(result.state());
+        if (delivered && staleUnlockFallback) {
+            engine.recordStaleUnlockFallback(proposal);
+            app.appendEvent("刷新超时已降级解锁", app.brand.name + "卡片刷新较慢，已按"
+                    + (allowInferredStaleUnlock ? "离车推算闭锁" : "刷新前「已锁」") + "状态点按解锁", false);
+        }
+        if (!delivered) engine.recordUnlockEnd(proposal, result.note());
+        if (delivered && proposal.pocketUnlock()) {
+            engine.markPocketUnlocked(proposal, SystemClock.elapsedRealtime(), dispatchWall, stateful);
+            engine.onUnlockCompleted();
+        } else {
+            engine.consumeProposal(proposal);
+            if (delivered && direction == ControlDirection.UNLOCK) {
+                engine.markUnlocked();
+                engine.onUnlockCompleted();
+            }
+        }
+        if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
+            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
+            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            engine.onLocalLockTriggered();
+            carAudioMonitor.clearPendingDisconnect();
+        }
+        reportAction(action, result);
+        if ((proposal.pocketUnlock() || proposal.pocketResume() || proposal.pocketDeparture() || proposal.lateConnection())
+                && "unknown".equals(result.state())) {
+            app.genericKey.clearMonitoringIntent();
+            stop("自动控锁结果未知，请核对实车后重新开始监测");
+        }
+    }
+
+    private void maybePreRefreshUnlockCard(long now, LocalDateTime time, GenericKeyAutomation.CardState card) {
+        if (manualOverride || manualDispatchSeq != app.actions.nonProximityDispatchSeq() || app.widgets == null) {
+            return;
+        }
+        boolean unlockActive = run.unlock() && profiles.canUnlockAt(time) && window.phase() == KeyRangingWindow.Phase.ACTIVE;
+        boolean signatureReady = card == GenericKeyAutomation.CardState.READY;
+        boolean controlReady = app.actions.controlPause() == ActionRouter.ControlPause.NONE && !vehicleDriving();
+        if (!GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                unlockActive, engine.unlockPathChosenThisApproach(),
+                signatureReady, controlReady, engine.shouldPreRefreshForUnlock(now),
+                refreshCoordinator.inFlight(), refreshCoordinator.lastPreRefreshStartedAtMs(), now)) {
+            return;
+        }
+        long nowWall = System.currentTimeMillis();
+        if (!app.widgets.checkGenericAutomaticLock(nowWall, ControlDirection.UNLOCK, null, false).needsRefresh()) {
+            return;
+        }
+        ProximityMonitorRuntime.WidgetSnapshot snapshot = observeCurrentWidgetSnapshot(nowWall);
+        var requestedRun = run;
+        long token = refreshCoordinator.startPreRefresh(
+                now, engine.currentApproachStartedWallMs(), snapshot.state(), snapshot.observedWallMs());
+        app.actions.refresh((state, note) -> {
+            refreshCoordinator.complete(token, "refreshed".equals(state));
+            if (app.genericKey.current(requestedRun) && run == requestedRun) scheduleNow();
+        });
+    }
+
+    private boolean needsStaleUnlockFallback(GalaxyProximityPolicy.Proposal proposal, long wall, long elapsed) {
+        if (app.widgets == null) return false;
+        var strict = app.widgets.checkGenericAutomaticLock(wall, ControlDirection.UNLOCK, null, false);
+        if (strict.needsRefresh()) return true;
+        return proposal.lateConnection() && strict.observedAt() < proposal.minimumLockObservedAt(wall, elapsed);
+    }
+
+    private void triggerProposalRefresh(GenericKeyAutomation.Run expectedRun,
+                                        GalaxyProximityPolicy.Proposal proposal,
+                                        long now,
+                                        ProximityMonitorRuntime.WidgetSnapshot snapshot) {
+        long token = refreshCoordinator.startOrAdoptProposalRefresh(
+                proposal, now, engine.currentApproachStartedWallMs(), snapshot.state(), snapshot.observedWallMs());
+        if (token == 0L) return;
+        app.actions.refresh((state, note) -> {
+            refreshCoordinator.complete(token, "refreshed".equals(state));
+            if (app.genericKey.current(expectedRun) && run == expectedRun) scheduleNow();
+        });
+    }
+
+    private void maybeArmGattDisconnectLockGrace(long now) {
+        if (!run.lock() || manualOverride || !app.genericKey.matchesWidget() || vehicleDriving()
+                || carAudioMonitor.connected()) {
+            return;
+        }
+        var time = LocalDateTime.now();
+        var lockPlan = chooseLockProfile(engine, time, chooseUnlockProfile(time));
+        if (lockPlan == null || !runtime.hasDisconnectLockSignal(engine, now)) return;
+        pendingGattDisconnectLock = new PendingDisconnectLock(
+                now + ProximityMonitorRuntime.DISCONNECT_LOCK_GRACE_MS,
+                app.actions.nonProximityDispatchSeq(),
+                lockPlan);
+        gattDisconnectRefreshInFlight = false;
+        gattDisconnectRefreshFailed = false;
+        app.appendEvent("离开上锁 · 断连补锁", "保留短暂离车补锁窗口（若未上锁将自动补锁）", false);
+    }
+
+    private void clearGattDisconnectLockGrace() {
+        pendingGattDisconnectLock = null;
+        gattDisconnectRefreshInFlight = false;
+        gattDisconnectRefreshFailed = false;
+    }
+
+    private void evaluatePendingGattDisconnectLock(long now) {
+        PendingDisconnectLock grace = pendingGattDisconnectLock;
+        if (grace == null) return;
+        var time = LocalDateTime.now();
+        var currentLock = chooseLockProfile(engine, time, chooseUnlockProfile(time));
+        if (!run.lock() || manualOverride || gattConnected || carAudioMonitor.connected()
+                || now > grace.deadlineElapsedMs()
+                || app.actions.nonProximityDispatchSeq() != grace.manualDispatchSeq()
+                || app.genericKey.cardState() != GenericKeyAutomation.CardState.READY
+                || !Objects.equals(currentLock, grace.plan()) || vehicleDriving()) {
+            clearGattDisconnectLockGrace();
+            return;
+        }
+        if (gattDisconnectRefreshInFlight) return;
+        var requestedRun = run;
+        long selectionRevision = profiles.selectionRevision();
+        var result = app.actions.executeGenericAutoLock(
+                requestedRun,
+                ControlDirection.LOCK,
+                false,
+                0L,
+                () -> !automationBlockedByEnvironment()
+                        && pendingGattDisconnectLock == grace && !profiles.pausedByPlug(grace.plan())
+                        && app.genericKey.current(requestedRun) && run == requestedRun
+                        && !manualOverride && !gattConnected && !carAudioMonitor.connected()
+                        && SystemClock.elapsedRealtime() <= grace.deadlineElapsedMs()
+                        && !vehicleDriving(),
+                () -> !automationBlockedByEnvironment()
+                        && pendingGattDisconnectLock == grace && !profiles.pausedByPlug(grace.plan())
+                        && app.genericKey.current(requestedRun) && run == requestedRun
+                        && selectionRevision == profiles.selectionRevision()
+                        && grace.manualDispatchSeq() == app.actions.nonProximityDispatchSeq()
+                        && !gattConnected && !carAudioMonitor.connected()
+                        && !vehicleDriving(),
+                false,
+                true,
+                false);
+        if ("waiting".equals(result.state())) return;
+        if ("readback".equals(result.state())) {
+            if (!gattDisconnectRefreshFailed) {
+                gattDisconnectRefreshInFlight = true;
+                app.actions.refresh((state, note) -> {
+                    gattDisconnectRefreshInFlight = false;
+                    gattDisconnectRefreshFailed = !"refreshed".equals(state);
+                    if (app.genericKey.current(requestedRun) && run == requestedRun) scheduleNow();
+                });
+            }
+            return;
+        }
+        clearGattDisconnectLockGrace();
+        if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
+            engine.suppressPocketVisit(SystemClock.elapsedRealtime());
+            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            engine.onLocalLockTriggered();
+        }
+        reportAction("离车断连上锁", result);
+    }
+
+    private void evaluateCarAudioDepartureAssist(long now) {
+        long disconnectedAt = carAudioMonitor.disconnectedAtElapsedMs();
+        if (disconnectedAt <= 0L) return;
+        boolean bleFreshNear = GenericKeyCarAudioMonitor.isBleNearRecently(lastBleNearAt, now)
+                && (!engine.sampleFresh(now)
+                        || engine.activePolicy(ControlDirection.LOCK).signalBand() != GalaxyProximityPolicy.Band.FAR);
+        GenericKeyCarAudioMonitor.DepartureDecision decision = GenericKeyCarAudioMonitor.evaluateDeparture(
+                run.lock() && !manualOverride && !runtime.arbiter.home(),
+                carAudioMonitor.connected(),
+                disconnectedAt,
+                now,
+                bleFreshNear);
+        switch (decision) {
+            case NONE -> {
+                carAudioMonitor.clearPendingDisconnect();
+                carAudioDisconnectRefreshInFlight = false;
+                carAudioDisconnectRefreshFailed = false;
+            }
+            case WAIT_FOR_GRACE -> {
+                // Keep wake lock active via tick until 10s grace elapses.
+            }
+            case HANDOFF_TO_BLE_NEAR -> {
+                // BLE is actively advertising near the vehicle; hand off to normal BLE departure ranging.
+                carAudioMonitor.clearPendingDisconnect();
+                carAudioDisconnectRefreshInFlight = false;
+                carAudioDisconnectRefreshFailed = false;
+                app.appendEvent("车机蓝牙断连", "检测到蓝牙钥匙仍在近场，交由近距远离测距接管上锁", false);
+            }
+            case TRIGGER_DEPARTURE_LOCK -> {
+                var time = LocalDateTime.now();
+                var lockPlan = chooseLockProfile(engine, time, chooseUnlockProfile(time));
+                if (lockPlan == null || profiles.pausedByPlug(lockPlan)
+                        || app.genericKey.cardState() != GenericKeyAutomation.CardState.READY
+                        || vehicleDriving()) {
+                    carAudioMonitor.clearPendingDisconnect();
+                    return;
+                }
+                if (carAudioDisconnectRefreshInFlight) return;
+                var requestedRun = run;
+                long selectionRevision = profiles.selectionRevision();
+                long expectedManualSeq = app.actions.nonProximityDispatchSeq();
+                var result = app.actions.executeGenericAutoLock(
+                        requestedRun,
+                        ControlDirection.LOCK,
+                        false,
+                        0L,
+                        () -> !automationBlockedByEnvironment()
+                                && !carAudioMonitor.connected()
+                                && app.genericKey.current(requestedRun) && run == requestedRun
+                                && !manualOverride && !vehicleDriving(),
+                        () -> !automationBlockedByEnvironment()
+                                && !carAudioMonitor.connected()
+                                && app.genericKey.current(requestedRun) && run == requestedRun
+                                && selectionRevision == profiles.selectionRevision()
+                                && expectedManualSeq == app.actions.nonProximityDispatchSeq()
+                                && !vehicleDriving(),
+                        false,
+                        true,
+                        false);
+                if ("waiting".equals(result.state())) return;
+                if ("readback".equals(result.state())) {
+                    if (!carAudioDisconnectRefreshFailed) {
+                        carAudioDisconnectRefreshInFlight = true;
+                        app.actions.refresh((state, note) -> {
+                            carAudioDisconnectRefreshInFlight = false;
+                            carAudioDisconnectRefreshFailed = !"refreshed".equals(state);
+                            if (app.genericKey.current(requestedRun) && run == requestedRun) scheduleNow();
+                        });
+                    }
+                    return;
+                }
+                carAudioMonitor.clearPendingDisconnect();
+                carAudioDisconnectRefreshInFlight = false;
+                carAudioDisconnectRefreshFailed = false;
+                if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
+                    engine.suppressPocketVisit(SystemClock.elapsedRealtime());
+                    runtime.arbiter.lockResult("satisfied".equals(result.state()),
+                            System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                    engine.onLocalLockTriggered();
+                }
+                reportAction("车机蓝牙断连上锁", result);
+            }
+        }
+    }
+
+    private void publishStatus(long now) {
+        boolean fresh = engine.sampleFresh(now);
+        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource) && gattConnected;
+        LocalDateTime time = LocalDateTime.now();
+        boolean unlockInWindow = run.unlock() && profiles.canUnlockAt(time);
+        var signal = fresh ? BluetoothKeyDisplay.signal(engine, now, connectedSample || gattConnected,
+                unlockInWindow, engine.lockProfile() != null) : null;
+        var choice = chooseUnlockProfile(time);
+        String status;
+        if (window.phase() == KeyRangingWindow.Phase.PAUSED) {
+            status = window.wake() == null ? "暂无启用的解锁时段" : "等待下一解锁时段";
+        } else if (window.phase() == KeyRangingWindow.Phase.PREPARING) {
+            status = "解锁时段即将开始 · 正在提前扫描";
+        } else if (awaitingSameCardRefresh(app.genericKey.cardState())) {
+            status = "等待" + app.brand.name + "小组件回传车况";
+        } else if (carAudioMonitor.connected()) {
+            status = "车机蓝牙已连接 · 在车防误锁生效中";
+            if (fresh) {
+                status += "\n" + BluetoothKeyDisplay.distanceStatus(engine, now, false, unlockInWindow);
+            }
+        } else if (carAudioMonitor.disconnectedAtElapsedMs() > 0L) {
+            status = "车机蓝牙刚断开 · 正在确认离车补锁条件";
+        } else if (fresh) {
+            status = BluetoothKeyDisplay.distanceStatus(engine, now, run.lock(), unlockInWindow);
+        } else if (gattConnected) {
+            status = "蓝牙钥匙已连接，等待距离信号";
+        } else {
+            status = app.genericKey.cardState() == GenericKeyAutomation.CardState.LOADING
+                    ? "等待顶部小组件加载车辆信息"
+                    : "息屏监测中，等待蓝牙钥匙信号";
+        }
+        if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) {
+            status = runtime.arbiter.status();
+        }
+        String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, run.unlock(), profiles,
+                choice, runtime.location(), this, time);
+        StringBuilder details = new StringBuilder(status).append("\n解锁方案 · ").append(profile);
+        if (run.lock()) {
+            details.append("\n上锁方案 · ").append(BluetoothKeyDisplay.planMatchStatus(ControlDirection.LOCK,
+                    true, profiles, chooseLockProfile(engine, time, choice), runtime.location(), this, time));
+        }
+        GenericKeyProfile boundProfile = app.genericKey.profile();
+        if (boundProfile.hasCarAudio()) {
+            details.append("\n关联车机 · ").append(carAudioMonitor.connected() ? "已连接（防车内误锁）" : "未连接");
+        }
+        if (!broadcast.error().isEmpty()) {
+            details.append('\n').append(broadcast.error());
+        }
+        var effective = engine.effectiveUnlockProfile();
+        if (run.unlock() && effective != null && !effective.equals(choice)) {
+            details.append("\n本轮使用 · ").append(BluetoothKeyDisplay.profileLabel(effective));
+        }
+        if (!lastAction.isEmpty()) {
+            details.append('\n').append(lastAction);
+        }
+        if (choice != null && choice.pocketUnlock()) {
+            details.append("\n口袋靠近解锁 · ").append(pocket.status(now));
+        }
+        app.genericKey.report(run, details.toString(), broadcast.state(), signal,
+                List.of(), engine.recentTransitions());
+    }
+
+    private boolean unlockChoiceStillMatches(boolean pocketUnlock) {
+        var now = LocalDateTime.now();
+        if (pocketUnlock) {
+            return window.phase() == KeyRangingWindow.Phase.ACTIVE
+                    && engine.unlockSelectionRevision() == profiles.selectionRevision()
+                    && engine.matchesPocketApproach(chooseUnlockProfile(now), pocket.coveredSince());
+        }
+        var choice = engine.activePolicy(ControlDirection.UNLOCK).sensitivity();
+        var current = profiles.choose(runtime.location().current(), now);
+        if (engine.unlockSelectionRevision() != profiles.selectionRevision() || current == null
+                || profiles.pausedByPlug(choice)) {
+            return false;
+        }
+        if (choice.activeAt(now) && Objects.equals(choice, current)) return true;
+        return choice.fallback() && !current.fallback() && current.activeAt(now)
+                && engine.smoothedRssi(ControlDirection.UNLOCK) >= current.dbm()
+                && engine.activePolicy(ControlDirection.UNLOCK).medianRssi() >= current.dbm();
+    }
+
+    private GalaxyUnlockProfiles.Choice chooseUnlockProfile(LocalDateTime time) {
+        return run.unlock() ? profiles.choose(runtime.location().current(), time) : null;
+    }
+
+    private GalaxyUnlockProfiles.Choice chooseLockProfile(CarProximityEngine distance, LocalDateTime time,
+                                                         GalaxyUnlockProfiles.Choice unlock) {
+        if (!run.lock()) return null;
+        return profiles.chooseLock(runtime.location().current(), time, unlock,
+                unlock == null ? null : distance.effectiveUnlockProfile());
+    }
+
+    private boolean lockChoiceStillMatches() {
+        var time = LocalDateTime.now();
+        var choice = engine.lockProfile();
+        return choice != null && choice.equals(chooseLockProfile(engine, time, chooseUnlockProfile(time)));
+    }
+
+    private boolean eligible(GalaxyProximityPolicy.Proposal proposal) {
+        ControlDirection direction = proposal.direction();
+        long now = SystemClock.elapsedRealtime();
+        return !automationBlockedByEnvironment()
+                && !runtime.arbiter.home()
+                && (direction == ControlDirection.LOCK || !runtime.arbiter.blockUnlock())
+                && (direction != ControlDirection.LOCK || !carAudioMonitor.connected())
+                && app.genericKey.current(run) && run.enabled(direction) && !manualOverride
+                && (!(proposal.pocketUnlock() || proposal.pocketResume() || proposal.lateConnection())
+                        || manualDispatchSeq == app.actions.nonProximityDispatchSeq())
+                && engine.sampleFresh(now) && !vehicleDriving()
+                && (direction == ControlDirection.LOCK ? lockChoiceStillMatches() : unlockChoiceStillMatches(proposal.pocketUnlock()));
+    }
+
+    private boolean shouldWatchPocket(GalaxyUnlockProfiles.Choice choice, long now) {
+        return choice != null && choice.pocketUnlock() && window.phase() == KeyRangingWindow.Phase.ACTIVE
+                && !manualOverride && manualDispatchSeq == app.actions.nonProximityDispatchSeq()
+                && engine.pocketMonitoring(now);
+    }
+
+    private GalaxyKeyLockDeliveryPolicy.LockEvidence pocketLockEvidence(long nowWall) {
+        return pocketLockEvidence(nowWall, null);
+    }
+
+    private GalaxyKeyLockDeliveryPolicy.LockEvidence pocketLockEvidence(long nowWall, ControlDirection allowStaleDirection) {
+        if (!app.genericKey.matchesWidget() || app.widgets == null) {
+            return GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN;
+        }
+        var check = app.widgets.checkGenericAutomaticLock(nowWall, null, allowStaleDirection, false);
+        return check.locked() == null ? GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN
+                : new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, check.locked(), check.observedAt());
+    }
+
+    private boolean hasPocketDepartureEvidence(GalaxyProximityPolicy.Proposal proposal, boolean stateful) {
+        if (!proposal.pocketDeparture()) return true;
+        if (!stateful) return manualDispatchSeq == app.actions.nonProximityDispatchSeq();
+        long wall = System.currentTimeMillis();
+        return manualDispatchSeq == app.actions.nonProximityDispatchSeq()
+                && GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(
+                        pocketLockEvidence(wall, null), engine.pocketUnlockDispatchWall(), wall);
+    }
+
+    private ProximityMonitorRuntime.WidgetSnapshot observeCurrentWidgetSnapshot(long nowWall) {
+        if (!app.genericKey.matchesWidget() || app.widgets == null) {
+            return ProximityMonitorRuntime.WidgetSnapshot.UNKNOWN;
+        }
+        var check = app.widgets.checkGenericAutomaticLock(nowWall, null, null, false);
+        KeyLockRefreshCoordinator.LockState freshState = KeyLockRefreshCoordinator.LockState.UNKNOWN;
+        long freshAt = 0L;
+        if (check.locked() != null && check.observedAt() > 0L) {
+            freshState = check.locked()
+                    ? KeyLockRefreshCoordinator.LockState.LOCKED
+                    : KeyLockRefreshCoordinator.LockState.UNLOCKED;
+            freshAt = check.observedAt();
+        }
+        var cachedLocked = app.widgets.checkGenericAutomaticLock(nowWall, ControlDirection.UNLOCK, ControlDirection.UNLOCK, false);
+        boolean hasCachedLocked = cachedLocked.target() != null
+                && Boolean.TRUE.equals(cachedLocked.locked())
+                && cachedLocked.observedAt() > 0L;
+        return ProximityMonitorRuntime.reconcileWidgetLock(
+                refreshCoordinator, engine, freshState, freshAt, hasCachedLocked, cachedLocked.observedAt());
+    }
+
+    private boolean canConfirmProposal(GalaxyProximityPolicy.Proposal proposal,
+                                       long rangeRevision,
+                                       int departureDbm,
+                                       boolean allowStale,
+                                       boolean allowInferredStaleUnlock,
+                                       boolean stateful) {
+        if (proposal.pocketUnlock()) {
+            return engine.canConfirmPocketUnlock(proposal, chooseUnlockProfile(LocalDateTime.now()),
+                    pocket.coveredSince(), SystemClock.elapsedRealtime());
+        }
+        var policy = engine.activePolicy(proposal.direction());
+        if (proposal.pocketResume() && engine.rangingRevision() != rangeRevision) return false;
+        if (stateful && proposal.lateConnection()) {
+            long wall = System.currentTimeMillis();
+            boolean fallbackUnlock = allowStale && proposal.direction() == ControlDirection.UNLOCK;
+            if (fallbackUnlock && allowInferredStaleUnlock) {
+                if (engine.rangingRevision() != rangeRevision
+                        || refreshCoordinator.freshUnlockedDuringApproach(wall)
+                        || app.widgets == null
+                        || app.widgets.checkGenericAutomaticLock(wall, ControlDirection.UNLOCK, ControlDirection.UNLOCK, true).target() == null) {
+                    return false;
+                }
+            } else {
+                var evidence = pocketLockEvidence(wall, fallbackUnlock ? ControlDirection.UNLOCK : null);
+                if (engine.rangingRevision() != rangeRevision || !evidence.known() || !evidence.locked()) return false;
+                if (!fallbackUnlock && evidence.observedWallMs() < proposal.minimumLockObservedAt(wall, SystemClock.elapsedRealtime())) {
+                    return false;
+                }
+            }
+        }
+        if (proposal.pocketDeparture() && (engine.rangingRevision() != rangeRevision
+                || policy.smoothedRssi() > departureDbm)) {
+            return false;
+        }
+        return policy.signalBand() == (proposal.direction() == ControlDirection.UNLOCK
+                ? GalaxyProximityPolicy.Band.NEAR : GalaxyProximityPolicy.Band.FAR);
+    }
+
+    private boolean vehicleDriving() {
+        return ProximityMonitorRuntime.isVehicleDriving(app.widgets, System.currentTimeMillis(), true);
+    }
+
+    private void reportAction(String action, ActionRouter.DispatchResult result) {
+        lastAction = action + " · " + result.note();
+        app.appendEvent(action, result.note(), !("dispatched".equals(result.state()) || "satisfied".equals(result.state())));
+    }
+
+    private static String actionLabel(GalaxyProximityPolicy.Proposal proposal) {
+        return proposal.direction() == ControlDirection.LOCK ? "离开上锁"
+                : proposal.lateConnection() ? "到车补解锁" : "靠近解锁";
+    }
+
+    private void keepAwakeForRanging(long now) {
+        runtime.updateWakeLock(true, now);
+    }
+
+    private void releaseWake() {
+        runtime.releaseWakeLock();
+    }
+
+    private void pauseForEnvironment(ProximityMonitorRuntime.GateEvaluation env, boolean chargingPause) {
+        long now = SystemClock.elapsedRealtime();
+        if (env.enteredPause()) {
+            if (chargingPause) engine.recordChargingSuppression(runtime.charging.plug(), env.suppressionSequence());
+            else engine.recordNetworkSuppression(env.ssid(), env.suppressionSequence());
+            engine.suspendAutomation(now);
+            refreshCoordinator.resetAll();
+            clearGattDisconnectLockGrace();
+            carAudioMonitor.clearPendingDisconnect();
+            if (pocket != null) pocket.reset();
+            stopConnectedRssi();
+            if (broadcast != null) broadcast.pause(GalaxyProximity.ScanState.PAUSED);
+            runtime.stopLocation();
+            releaseWake();
+        }
+        app.genericKey.report(run, env.statusText(), GalaxyProximity.ScanState.PAUSED, null,
+                List.of(), engine.recentTransitions());
+    }
+
+    private void stop(String status) {
+        endRanging();
+        app.genericKey.finished(run, status);
+        stopSelf();
+    }
+
+    private void endRanging() {
+        runtime.stopEnvironmentObservers(this);
+        carAudioMonitor.stop(this);
+        monitoredCarAudioAddress = "";
+        main.removeCallbacks(tick);
+        if (pocket != null) pocket.reset();
+        if (app != null && app.genericKey != null) app.genericKey.setMonitorObserver(null);
+        if (windowAlarm != null) {
+            var alarms = getSystemService(AlarmManager.class);
+            if (alarms != null) alarms.cancel(windowAlarm);
+            windowAlarm = null;
+        }
+        scheduledWake = null;
+        if (observingClock) {
+            try { unregisterReceiver(clockChanged); } catch (IllegalArgumentException ignored) {}
+            observingClock = false;
+        }
+        if (observingBtState) {
+            try { unregisterReceiver(btStateChanged); } catch (IllegalArgumentException ignored) {}
+            observingBtState = false;
+        }
+        transport.stop(this);
+        observedAclAddress = "";
+        stopConnectedRssi();
+        if (broadcast != null) broadcast.pause(GalaxyProximity.ScanState.STOPPED);
+        runtime.resetLocationState();
+        refreshCoordinator.resetAll();
+        clearGattDisconnectLockGrace();
+        gattConnected = false;
+        releaseWake();
+    }
+
+    @Override public void onDestroy() {
+        endRanging();
+        if (app != null && app.genericKey != null) app.genericKey.finished(run, "蓝牙钥匙监测已停止");
+        super.onDestroy();
+    }
+}

@@ -389,7 +389,7 @@ public final class MainActivity extends Activity {
         Intent entry = getIntent();
         if (entry != null && GalaxyLiveIsland.OPEN.equals(entry.getAction())) {
             entry.setAction(null);
-            if (app.brand == BrandConfig.GALAXY || app.brand == BrandConfig.LYNKCO) {
+            if (app.brand == BrandConfig.GALAXY || app.brand == BrandConfig.LYNKCO || app.genericKey.supportedForCurrentBrand()) {
                 bluetoothKeySection.setVisitingFromNotification(true);
                 updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
                 if (brandCenter != null && brandCenter.pageOpen() && !app.needsBrandSelection()) {

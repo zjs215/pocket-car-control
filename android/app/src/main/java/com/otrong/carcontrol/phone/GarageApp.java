@@ -78,6 +78,7 @@ public final class GarageApp extends Application {
     MiHomeVoiceStatus miHomeVoiceStatus;
     private GalaxyProximity carKey;
     LynkKeyAutomation lynkKey;
+    GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
     GalaxyWashMode washMode;
     private ModuleSettings modules;
@@ -114,6 +115,7 @@ public final class GarageApp extends Application {
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
         washMode = new GalaxyWashMode(prefs);
         lynkKey = new LynkKeyAutomation(this, prefs);
+        genericKey = new GenericKeyAutomation(this, prefs);
         modules = new ModuleSettings(prefs);
         brandPacks = new BrandPackStore(this);
         loadExternalBrands();
@@ -308,6 +310,7 @@ public final class GarageApp extends Application {
 
     private void applyUpdatedCurrentBrand(BrandConfig updated) {
         lynkKey.stop();
+        genericKey.stop();
         carKey = null;
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(brand);
@@ -379,13 +382,18 @@ public final class GarageApp extends Application {
         return getSharedPreferences("lynkUnlockProfiles", MODE_PRIVATE);
     }
 
+    private SharedPreferences genericPlanPreferences() {
+        return getSharedPreferences(GenericKeyAutomation.PLAN_PREFS_NAME, MODE_PRIVATE);
+    }
+
     private void reloadBrandScopedPreferences() {
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
         QuickTiles.setComponentsEnabled(this, quickTilesEnabled());
     }
 
     boolean hasSavedBrandProfile(BrandConfig candidate) {
-        return candidate != null && BrandProfileStore.hasSavedProfile(prefs, lynkPlanPreferences(), candidate);
+        return candidate != null && BrandProfileStore.hasSavedProfile(
+                prefs, lynkPlanPreferences(), genericPlanPreferences(), candidate);
     }
 
     private void suspendCarKey() {
@@ -406,9 +414,10 @@ public final class GarageApp extends Application {
             brand = selected;
             modules.selectBrand(selected, false);
             clearControlAuthorization();
-            BrandProfileStore.restoreSnapshot(prefs, lynkPlanPreferences(), selected);
+            BrandProfileStore.restoreSnapshot(prefs, lynkPlanPreferences(), genericPlanPreferences(), selected);
             reloadBrandScopedPreferences();
             lynkKey.reload();
+            genericKey.reload();
             widgets = createWidgets();
             widgets.restore();
             OppoVoiceShortcut.sync(this, oppoEnabled());
@@ -422,6 +431,7 @@ public final class GarageApp extends Application {
         BrandConfig previous = brand;
         actions.revoke();
         lynkKey.reload();
+        genericKey.reload();
         suspendCarKey();
         carKey = null;
         voiceIngress.stop();
@@ -429,12 +439,13 @@ public final class GarageApp extends Application {
         oppoTestResult = "";
         clearControlAuthorization();
         BrandProfileStore.SwitchResult switchOutcome = BrandProfileStore.switchBrand(
-                prefs, lynkPlanPreferences(), modules, previous, selected);
+                prefs, lynkPlanPreferences(), genericPlanPreferences(), modules, previous, selected);
         widgets.cancelRefresh("品牌已切换，请重新读取车况");
         widgets.setListening(false);
         brand = selected;
         reloadBrandScopedPreferences();
         lynkKey.reload();
+        genericKey.reload();
         widgets = createWidgets();
         widgets.restore();
         actions.onBrandChanged();
@@ -495,6 +506,7 @@ public final class GarageApp extends Application {
         prefs.edit().putBoolean("bluetoothKey.pauseWhileCharging", enabled).apply();
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
+        genericKey.recheckMonitoring();
     }
 
     boolean smartNetworkSuppression() {
@@ -509,6 +521,7 @@ public final class GarageApp extends Application {
         prefs.edit().putBoolean("bluetoothKey.smartNetwork", enabled).apply();
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
+        genericKey.recheckMonitoring();
         changed();
     }
 
@@ -518,6 +531,7 @@ public final class GarageApp extends Application {
         prefs.edit().putBoolean("bluetoothKey.networkSuppressionEnabled", enabled).apply();
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
+        genericKey.recheckMonitoring();
         changed();
     }
 
@@ -535,6 +549,7 @@ public final class GarageApp extends Application {
                 NetworkSuppressionGate.clampThresholdDbm(dbm)).apply();
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
+        genericKey.recheckMonitoring();
         changed();
     }
 
@@ -542,6 +557,7 @@ public final class GarageApp extends Application {
         prefs.edit().putString("bluetoothKey.networkSuppressionSsids", NetworkSuppressionGate.encodeNetworks(ssids)).apply();
         if (carKey != null) carKey.recheckMonitoring();
         lynkKey.recheckMonitoring();
+        genericKey.recheckMonitoring();
         changed();
     }
 
@@ -718,6 +734,7 @@ public final class GarageApp extends Application {
                 isArmed(),
                 widgets == null ? java.util.Map.of() : widgets.resolve());
         if (brand == BrandConfig.LYNKCO) snapshot += lynkKey.diagnostic();
+        else if (genericKey.supportedForCurrentBrand()) snapshot += genericKey.diagnostic();
         GalaxyProximity key = loadedCarKey();
         return WearDiagnostics.formatSanitizedDiagnosticBundle(
                 BuildConfig.VERSION_NAME,
@@ -730,7 +747,9 @@ public final class GarageApp extends Application {
                 link.isAuthorizing(),
                 snapshot,
                 actions.recentDispatches(),
-                brand == BrandConfig.LYNKCO ? lynkKey.recentTransitions() : key == null ? List.of() : key.recentTransitions(),
+                brand == BrandConfig.LYNKCO ? lynkKey.recentTransitions()
+                        : genericKey.supportedForCurrentBrand() ? genericKey.recentTransitions()
+                        : key == null ? List.of() : key.recentTransitions(),
                 uiEvents());
     }
 
@@ -886,6 +905,7 @@ public final class GarageApp extends Application {
         }
         if (visible && carKey != null) carKey.recheckMonitoring();
         if (opening && lynkKey.run() != null) lynkKey.recheckMonitoring();
+        if (opening && genericKey.run() != null) genericKey.recheckMonitoring();
         if (visible) {
             tryResumeWearCommunication();
             tryResumeKeyMonitoring();
@@ -956,7 +976,8 @@ public final class GarageApp extends Application {
 
     private boolean wantsAnyKeyMonitoring() {
         return (carKey != null && (carKey.running() || carKey.wantsMonitoring()))
-                || lynkKey.run() != null || lynkKey.wantsMonitoring();
+                || lynkKey.run() != null || lynkKey.wantsMonitoring()
+                || genericKey.run() != null || genericKey.wantsMonitoring();
     }
 
     private void syncRestartReceiver() {
@@ -1026,6 +1047,8 @@ public final class GarageApp extends Application {
         } else if (hasCarKey()) {
             GalaxyProximity key = openCarKey();
             if (key != null) key.resumeMonitoring();
+        } else if (genericKey.supportedForCurrentBrand()) {
+            genericKey.resumeMonitoring();
         }
     }
 
@@ -1084,6 +1107,7 @@ public final class GarageApp extends Application {
     void disarm() {
         actions.revoke();
         if (brand == BrandConfig.LYNKCO) lynkKey.pauseForUnauthorized();
+        if (genericKey.supportedForCurrentBrand()) genericKey.pauseForUnauthorized();
         boolean hadSaved = armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 || prefs.contains(ARMED_CARD_ID) || prefs.contains(ARMED_BRAND)
                 || prefs.contains(ARMED_PACK_VERSION) || prefs.contains(ARMED_PACK_SHA256);
@@ -1152,6 +1176,7 @@ public final class GarageApp extends Application {
             disarm();
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
+        if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
         actions.onWidgetChange(id);
         tryResumeKeyMonitoring();
         changed();

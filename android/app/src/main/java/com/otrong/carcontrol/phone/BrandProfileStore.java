@@ -26,6 +26,7 @@ final class BrandProfileStore {
     private static final String MI_HOME_ENABLED = "miHomeVoiceEnabled";
     private static final String GALAXY_MONITORING = "galaxyProximity.monitoring";
     private static final String LYNK_MONITORING = "lynkKeyMonitoringEnabled";
+    private static final String GENERIC_MONITORING = GenericKeyAutomation.KEY_MONITORING;
     private static final String GALAXY_WASH_UNTIL = "galaxyWash.until";
 
     private static final String VEHICLE_NAME = "vehicleName";
@@ -98,6 +99,21 @@ final class BrandProfileStore {
             new PrefKey("galaxyUnlock.defaultPauseWhenPlugged", KeyType.BOOLEAN),
             new PrefKey("galaxyUnlock.defaultPreferNotification", KeyType.BOOLEAN));
 
+    private static final List<PrefKey> GENERIC_KEY_PREFS = List.of(
+            new PrefKey(GenericKeyAutomation.KEY_ADDRESS, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_NAME, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_MATCH_MODE, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_SERVICE_UUID, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_MANUFACTURER_ID, KeyType.INT),
+            new PrefKey(GenericKeyAutomation.KEY_CONFIRMED_ADDRESSES, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_CAR_AUDIO_ADDRESS, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_CAR_AUDIO_NAME, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_WIDGET_ID, KeyType.INT),
+            new PrefKey(GenericKeyAutomation.KEY_WIDGET_SIGNATURE, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_UNLOCK, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_LOCK, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT));
+
     record SwitchResult(boolean preservedPrevious, boolean restoredTarget) {}
 
     private BrandProfileStore() {}
@@ -111,21 +127,37 @@ final class BrandProfileStore {
                                     ModuleSettings modules,
                                     BrandConfig fromBrand,
                                     BrandConfig toBrand) {
+        return switchBrand(prefs, lynkPlanPrefs, null, modules, fromBrand, toBrand);
+    }
+
+    static SwitchResult switchBrand(SharedPreferences prefs,
+                                    SharedPreferences lynkPlanPrefs,
+                                    SharedPreferences genericPlanPrefs,
+                                    ModuleSettings modules,
+                                    BrandConfig fromBrand,
+                                    BrandConfig toBrand) {
         boolean preservedPrevious = false;
         if (fromBrand != null && fromBrand != toBrand) {
-            saveSnapshot(prefs, lynkPlanPrefs, fromBrand);
+            saveSnapshot(prefs, lynkPlanPrefs, genericPlanPrefs, fromBrand);
         }
         modules.selectBrand(toBrand, true);
         if (fromBrand != null && fromBrand != toBrand) {
-            preservedPrevious = hasSavedProfile(prefs, lynkPlanPrefs, fromBrand);
+            preservedPrevious = hasSavedProfile(prefs, lynkPlanPrefs, genericPlanPrefs, fromBrand);
         }
-        restoreSnapshot(prefs, lynkPlanPrefs, toBrand);
-        boolean restoredTarget = hasSavedProfile(prefs, lynkPlanPrefs, toBrand);
+        restoreSnapshot(prefs, lynkPlanPrefs, genericPlanPrefs, toBrand);
+        boolean restoredTarget = hasSavedProfile(prefs, lynkPlanPrefs, genericPlanPrefs, toBrand);
         return new SwitchResult(preservedPrevious, restoredTarget);
     }
 
     static void saveSnapshot(SharedPreferences prefs,
                              SharedPreferences lynkPlanPrefs,
+                             BrandConfig brand) {
+        saveSnapshot(prefs, lynkPlanPrefs, null, brand);
+    }
+
+    static void saveSnapshot(SharedPreferences prefs,
+                             SharedPreferences lynkPlanPrefs,
+                             SharedPreferences genericPlanPrefs,
                              BrandConfig brand) {
         if (prefs == null || brand == null) return;
         try {
@@ -148,6 +180,11 @@ final class BrandProfileStore {
                 if (lynkPlanPrefs != null) {
                     root.put("lynkPlanKeys", captureKeys(lynkPlanPrefs, LYNK_PLAN_PREFS));
                 }
+            } else {
+                root.put("brandKeys", captureKeys(prefs, GENERIC_KEY_PREFS));
+                if (genericPlanPrefs != null) {
+                    root.put("genericPlanKeys", captureKeys(genericPlanPrefs, LYNK_PLAN_PREFS));
+                }
             }
             SharedPreferences.Editor editor = prefs.edit().putString(snapshotKey(brand.id), root.toString());
             applyDisarmedEditor(prefs, editor);
@@ -160,11 +197,26 @@ final class BrandProfileStore {
     static void restoreSnapshot(SharedPreferences prefs,
                                 SharedPreferences lynkPlanPrefs,
                                 BrandConfig brand) {
+        restoreSnapshot(prefs, lynkPlanPrefs, null, brand);
+    }
+
+    static void restoreSnapshot(SharedPreferences prefs,
+                                SharedPreferences lynkPlanPrefs,
+                                SharedPreferences genericPlanPrefs,
+                                BrandConfig brand) {
         if (prefs == null || brand == null) return;
         SharedPreferences.Editor editor = prefs.edit();
         JSONObject snapshot = readSnapshot(prefs, brand.id);
         if (snapshot == null) {
             for (PrefKey key : SHARED_BRAND_KEYS) editor.remove(key.name());
+            if (brand != BrandConfig.GALAXY && brand != BrandConfig.LYNKCO) {
+                for (PrefKey key : GENERIC_KEY_PREFS) editor.remove(key.name());
+                if (genericPlanPrefs != null) {
+                    SharedPreferences.Editor planEditor = genericPlanPrefs.edit();
+                    for (PrefKey key : LYNK_PLAN_PREFS) planEditor.remove(key.name());
+                    planEditor.apply();
+                }
+            }
             applyDisarmedEditor(prefs, editor);
             editor.apply();
             return;
@@ -188,6 +240,13 @@ final class BrandProfileStore {
                 restoreKeys(planEditor, snapshot.optJSONObject("lynkPlanKeys"), LYNK_PLAN_PREFS, true);
                 planEditor.apply();
             }
+        } else {
+            restoreKeys(editor, snapshot.optJSONObject("brandKeys"), GENERIC_KEY_PREFS, true);
+            if (genericPlanPrefs != null) {
+                SharedPreferences.Editor planEditor = genericPlanPrefs.edit();
+                restoreKeys(planEditor, snapshot.optJSONObject("genericPlanKeys"), LYNK_PLAN_PREFS, true);
+                planEditor.apply();
+            }
         }
         applyDisarmedEditor(prefs, editor);
         editor.apply();
@@ -196,10 +255,17 @@ final class BrandProfileStore {
     static boolean hasSavedProfile(SharedPreferences prefs,
                                    SharedPreferences lynkPlanPrefs,
                                    BrandConfig brand) {
+        return hasSavedProfile(prefs, lynkPlanPrefs, null, brand);
+    }
+
+    static boolean hasSavedProfile(SharedPreferences prefs,
+                                   SharedPreferences lynkPlanPrefs,
+                                   SharedPreferences genericPlanPrefs,
+                                   BrandConfig brand) {
         if (prefs == null || brand == null) return false;
         boolean isCurrentBrand = brand.id.equals(prefs.getString(BRAND_KEY, ""));
         if (isCurrentBrand) {
-            return hasLiveBrandSpecificConfig(prefs, lynkPlanPrefs, brand)
+            return hasLiveBrandSpecificConfig(prefs, lynkPlanPrefs, genericPlanPrefs, brand)
                     || hasLiveNonDefaultSharedSettings(prefs);
         }
         JSONObject snapshot = readSnapshot(prefs, brand.id);
@@ -212,9 +278,13 @@ final class BrandProfileStore {
             if (brand == BrandConfig.LYNKCO && hasMeaningfulPlanKeys(snapshot.optJSONObject("lynkPlanKeys"))) {
                 return true;
             }
+            if (brand != BrandConfig.GALAXY && brand != BrandConfig.LYNKCO
+                    && hasMeaningfulPlanKeys(snapshot.optJSONObject("genericPlanKeys"))) {
+                return true;
+            }
             if (hasNonDefaultSharedSettings(snapshot.optJSONObject("shared"))) return true;
         }
-        return hasLiveBrandSpecificConfig(prefs, lynkPlanPrefs, brand);
+        return hasLiveBrandSpecificConfig(prefs, lynkPlanPrefs, genericPlanPrefs, brand);
     }
 
     static String brandCenterHint() {
@@ -248,6 +318,7 @@ final class BrandProfileStore {
 
     private static boolean hasLiveBrandSpecificConfig(SharedPreferences prefs,
                                                       SharedPreferences lynkPlanPrefs,
+                                                      SharedPreferences genericPlanPrefs,
                                                       BrandConfig brand) {
         if (hasNonEmptyJsonArray(prefs.getString(brand.cardsKey, "[]"))) return true;
         if (prefs.getBoolean(oppoVoiceKey(brand), false)) return true;
@@ -269,7 +340,15 @@ final class BrandProfileStore {
                     || lynkPlanPrefs.contains("galaxyUnlock.defaultLockDbm")
                     || lynkPlanPrefs.getBoolean("galaxyUnlock.defaultPocketUnlock", false)));
         }
-        return false;
+        boolean isActiveBrand = brand.id.equals(prefs.getString(BRAND_KEY, ""));
+        if (!isActiveBrand) return false;
+        return GenericKeyAutomation.readProfile(prefs).isValid()
+                || prefs.contains(GenericKeyAutomation.KEY_WIDGET_ID)
+                || (genericPlanPrefs != null
+                && (hasNonEmptyJsonArray(genericPlanPrefs.getString("galaxyUnlock.placeProfiles", "[]"))
+                || genericPlanPrefs.contains("galaxyUnlock.defaultDbm")
+                || genericPlanPrefs.contains("galaxyUnlock.defaultLockDbm")
+                || genericPlanPrefs.getBoolean("galaxyUnlock.defaultPocketUnlock", false)));
     }
 
     private static boolean hasLiveNonDefaultSharedSettings(SharedPreferences prefs) {
@@ -286,6 +365,7 @@ final class BrandProfileStore {
                 .remove(ARMED_PACK_VERSION)
                 .remove(ARMED_PACK_SHA256)
                 .remove(LYNK_MONITORING)
+                .remove(GENERIC_MONITORING)
                 .remove(GALAXY_WASH_UNTIL)
                 .putBoolean(MI_HOME_ENABLED, false);
         if (prefs.contains(GALAXY_MONITORING)) {
@@ -389,7 +469,9 @@ final class BrandProfileStore {
             return !brandKeys.optString("lynkKeyAddress", "").isEmpty()
                     || brandKeys.has("lynkKeyWidgetId");
         }
-        return false;
+        return !brandKeys.optString(GenericKeyAutomation.KEY_ADDRESS, "").isEmpty()
+                || !brandKeys.optString(GenericKeyAutomation.KEY_NAME, "").isEmpty()
+                || brandKeys.has(GenericKeyAutomation.KEY_WIDGET_ID);
     }
 
     private static boolean hasMeaningfulPlanKeys(JSONObject planKeys) {

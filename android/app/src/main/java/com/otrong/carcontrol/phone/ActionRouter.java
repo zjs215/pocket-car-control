@@ -48,7 +48,7 @@ final class ActionRouter {
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
-    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, QUICK_TILE, PROXIMITY, LYNK_PROXIMITY, PHONE_WIDGET }
+    private enum LegacyEntry { MI_HOME, WEAR, PHONE_KEY, QUICK_ISLAND, QUICK_TILE, PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY, PHONE_WIDGET }
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
@@ -78,6 +78,7 @@ final class ActionRouter {
         final boolean clicked;
         final Runnable timeout = () -> finishControlObservation(this, false, true);
         final LynkKeyAutomation.Run lynkRun;
+        final GenericKeyAutomation.Run genericRun;
         final long manualSequence;
         boolean sharedConfirmation;
         boolean confirmationSubmitted;
@@ -85,6 +86,7 @@ final class ActionRouter {
         PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
             this.dispatch = dispatch;
             lynkRun = dispatch.entry() == LegacyEntry.LYNK_PROXIMITY ? app.lynkKey.run() : null;
+            genericRun = dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY ? app.genericKey.run() : null;
             manualSequence = nonProximityDispatchSeq;
             this.function = function;
             this.exclusive = exclusive;
@@ -218,7 +220,10 @@ final class ActionRouter {
                     Dispatch sent = flight.dispatch;
                     if (sent.cardId() != id) continue;
                     boolean updated = sent.entry() == LegacyEntry.LYNK_PROXIMITY
-                            ? lynkLockReadBack(sent) : targetChanged(current.get(sent.action()), sent);
+                            ? lynkLockReadBack(sent)
+                            : sent.entry() == LegacyEntry.GENERIC_PROXIMITY
+                                    ? genericLockReadBack(sent)
+                                    : targetChanged(current.get(sent.action()), sent);
                     if (updated) finishControlObservation(flight, true);
                 }
             }
@@ -952,6 +957,108 @@ final class ActionRouter {
         return result;
     }
 
+    private long nextGenericKeyActionAt;
+    private Dispatch lastGenericAutoDispatch;
+    private ControlDirection lastGenericSeparateDirection;
+
+    DispatchResult executeGenericAutoLock(GenericKeyAutomation.Run run,
+                                          ControlDirection direction,
+                                          boolean requireConfirmedLock,
+                                          long minimumLockObservedAt,
+                                          BooleanSupplier stillEligible,
+                                          BooleanSupplier canConfirm,
+                                          boolean allowStaleForLock,
+                                          boolean allowDisconnectGrace,
+                                          boolean allowInferredStaleUnlock) {
+        if (!app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+            return new DispatchResult("blocked", "自动动作或蓝牙距离证据已失效");
+        }
+        if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
+            return new DispatchResult("blocked", "当前品牌已开启前台拉起官方 App，不支持后台无感解闭锁");
+        }
+        if (SystemClock.elapsedRealtime() < nextGenericKeyActionAt
+                || liPending != null
+                || controlPause() != ControlPause.NONE
+                || confirmations.pendingMiHome() != null) {
+            return new DispatchResult("waiting", "等待当前车控操作完成");
+        }
+        if (!app.genericKey.matchesWidget() || app.widgets == null) {
+            return new DispatchResult("blocked", "顶部小组件或授权已变化，请重新保存钥匙绑定");
+        }
+        ControlDirection staleDirection = allowStaleForLock && direction == ControlDirection.UNLOCK
+                ? direction : null;
+        boolean inferredOverride = staleDirection != null && allowInferredStaleUnlock;
+        long nowWall = System.currentTimeMillis();
+        var check = app.widgets.checkGenericAutomaticLock(nowWall, direction, staleDirection, inferredOverride);
+        if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
+
+        if (check.separateButtons()) {
+            if (check.action() == null || check.target() == null) {
+                return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁按钮不可用" : check.reason());
+            }
+            Dispatch last = lastGenericAutoDispatch;
+            if (last != null && check.target().cardId() == last.cardId()
+                    && lastGenericSeparateDirection == direction
+                    && nowWall - last.dispatchedWall() < 15_000L) {
+                return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "刚刚已发送上锁" : "刚刚已发送解锁");
+            }
+            if (!stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
+                return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
+            }
+            var result = dispatchGenericProximityControl(new AuthorizedTarget(
+                    LegacyEntry.GENERIC_PROXIMITY, null, check.action(), check.target(), null, null,
+                    direction, canConfirm, false, allowDisconnectGrace && direction == ControlDirection.LOCK));
+            if ("dispatched".equals(result.state())) {
+                nextGenericKeyActionAt = SystemClock.elapsedRealtime() + 2_500L;
+                lastGenericSeparateDirection = direction;
+            }
+            return result;
+        }
+
+        if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
+            return new DispatchResult("readback", "等待接近后的最新官方锁态");
+        }
+        Dispatch last = lastGenericAutoDispatch;
+        if (last != null && check.target() != null && check.target().cardId() == last.cardId()
+                && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
+            if (staleDirection == null || nowWall - last.dispatchedWall() < 45_000L) {
+                return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
+            }
+        }
+        if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK) && !inferredOverride) {
+            return new DispatchResult("satisfied", check.locked() ? "顶部卡片已显示闭锁" : "顶部卡片已显示解锁");
+        }
+        if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked()) && !inferredOverride) {
+            return new DispatchResult("blocked", app.brand.name + "小组件尚未确认车辆已锁");
+        }
+        if ((check.direction() != direction && !inferredOverride) || !stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
+            return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或距离证据已变化" : check.reason());
+        }
+        var result = dispatchGenericProximityControl(new AuthorizedTarget(
+                LegacyEntry.GENERIC_PROXIMITY, null, check.action(), check.target(), null, null,
+                direction, canConfirm, staleDirection != null, allowDisconnectGrace && direction == ControlDirection.LOCK));
+        if ("dispatched".equals(result.state())) {
+            nextGenericKeyActionAt = SystemClock.elapsedRealtime() + 2_000L;
+        }
+        return result;
+    }
+
+    private DispatchResult dispatchGenericProximityControl(AuthorizedTarget authorized) {
+        long started = SystemClock.elapsedRealtime();
+        DispatchResult sent = executeDispatchControl(authorized);
+        recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
+        if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(authorized.action())) {
+            BooleanSupplier confirmReady = authorized.confirmationSource() != null
+                    ? authorized.confirmationSource() : app::isArmed;
+            LiPending pending = new LiPending(null, "", authorized.target(),
+                    confirmReady, new LiAuto.Confirmation(started),
+                    (state, note) -> app.setResult(app.brand.name + "自动车锁 · " + note));
+            liPending = pending;
+            main.postDelayed(() -> finishLi(pending, false), 3000);
+        }
+        return sent;
+    }
+
     private boolean canUseGalaxyPhoneKey() {
         if (app.brand != BrandConfig.GALAXY) return false;
         KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
@@ -1141,7 +1248,9 @@ if (app.brand.externalControl())
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
-        if (!LegacyEntry.PROXIMITY.name().equals(entry) && !LegacyEntry.LYNK_PROXIMITY.name().equals(entry)) {
+        if (!LegacyEntry.PROXIMITY.name().equals(entry)
+                && !LegacyEntry.LYNK_PROXIMITY.name().equals(entry)
+                && !LegacyEntry.GENERIC_PROXIMITY.name().equals(entry)) {
             nonProximityDispatchSeq++;
         }
         dispatchHistory.add(new DispatchHistoryEntry(System.currentTimeMillis(), entry, action, state,
@@ -1175,6 +1284,7 @@ if (app.brand.externalControl())
             case QUICK_TILE -> tileAuthorized();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
+            case GENERIC_PROXIMITY -> canDispatchGenericWidget(authorized);
         };
         BrandAdapter.Target target = authorized.target();
         CarAction action = authorized.action();
@@ -1183,7 +1293,7 @@ if (app.brand.externalControl())
         }
         boolean exclusive = authorized.entry() == LegacyEntry.QUICK_ISLAND
                 || authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
-                || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                || authorized.entry() == LegacyEntry.LYNK_PROXIMITY || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY
                 || (authorized.entry() == LegacyEntry.QUICK_TILE && (action == CarAction.LOCK || action == CarAction.LYNK_UNLOCK || target.isLynkLock()))
                 || lynkRequiresExclusive(target, authorized.expected());
         String function = ControlDispatches.function(action, target, "");
@@ -1210,7 +1320,7 @@ if (app.brand.externalControl())
                 ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
         ControlDirection phoneLock = switch (authorized.entry()) {
             case PHONE_KEY, QUICK_ISLAND -> target.direction();
-            case PROXIMITY, LYNK_PROXIMITY -> authorized.proximityDirection() != null
+            case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> authorized.proximityDirection() != null
                     ? authorized.proximityDirection() : target.direction();
             default -> null;
         };
@@ -1236,7 +1346,8 @@ if (app.brand.externalControl())
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
         } catch (RuntimeException unavailable) {
-            if (!exclusive || authorized.entry() == LegacyEntry.LYNK_PROXIMITY) {
+            if (!exclusive || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                    || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY) {
                 observeControl(dispatch, function, exclusive, false);
             }
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
@@ -1249,10 +1360,13 @@ if (app.brand.externalControl())
                 }
             }
         }
-        if (authorized.entry() != LegacyEntry.PROXIMITY && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
-                && (action == CarAction.LOCK || action == CarAction.LYNK_UNLOCK || target.isLynkLock())) {
+        if (authorized.entry() != LegacyEntry.PROXIMITY
+                && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
+                && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
+                && (action == CarAction.LOCK || action == CarAction.UNLOCK
+                        || action == CarAction.LYNK_UNLOCK || target.isLynkLock())) {
             ControlDirection resolved = target.direction() != null ? target.direction()
-                    : (action == CarAction.LYNK_UNLOCK ? ControlDirection.UNLOCK : null);
+                    : (action == CarAction.LYNK_UNLOCK || action == CarAction.UNLOCK ? ControlDirection.UNLOCK : null);
             if (resolved == ControlDirection.LOCK || resolved == ControlDirection.UNLOCK) {
                 lastNonProximityLockDirection = resolved;
             }
@@ -1265,7 +1379,7 @@ if (app.brand.externalControl())
         String note = foregroundLaunch
                 ? ForegroundLaunchPolicy.dispatchedNote(externalCarApp(), foregroundWakeAttempt)
                 : switch (authorized.entry()) {
-                    case PROXIMITY, LYNK_PROXIMITY -> "已点按官方小组件，等待锁态回读";
+                    case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "已点按官方小组件，等待锁态回读";
                     default -> DISPATCHED;
                 };
         return new DispatchResult("dispatched", note);
@@ -1317,15 +1431,38 @@ if (app.brand.externalControl())
                 && authorized.target().equals(check.target());
     }
 
+    private boolean canDispatchGenericWidget(AuthorizedTarget authorized) {
+        var run = app.genericKey.run();
+        if (!app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
+                || GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
+                || app.widgets == null) {
+            return false;
+        }
+        ControlDirection staleDirection = authorized.allowStaleLock() ? authorized.proximityDirection() : null;
+        var check = app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(),
+                authorized.proximityDirection(), staleDirection,
+                authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK);
+        if (check.separateButtons()) {
+            return check.action() == authorized.action() && authorized.target().equals(check.target());
+        }
+        return (check.direction() == authorized.proximityDirection()
+                || (authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK))
+                && check.action() == authorized.action()
+                && authorized.target().equals(check.target());
+    }
+
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
         if (dispatch.entry() == LegacyEntry.LYNK_PROXIMITY) lastLynkAutoDispatch = dispatch;
+        if (dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY) lastGenericAutoDispatch = dispatch;
         PendingControl pending = new PendingControl(dispatch, function, exclusive, clicked);
         inFlight.add(function, pending, exclusive);
         main.postDelayed(pending.timeout, controlWaitMs(dispatch));
     }
 
     private static long controlWaitMs(Dispatch dispatch) {
-        return dispatch.entry() == LegacyEntry.LYNK_PROXIMITY ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
+        return dispatch.entry() == LegacyEntry.LYNK_PROXIMITY
+                || dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY
+                ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
     }
 
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
@@ -1439,6 +1576,27 @@ if (app.brand.externalControl())
                     }
                 });
             } else app.setResult("领克自动车锁 · 结果待核对");
+        } else if (finished.entry() == LegacyEntry.GENERIC_PROXIMITY) {
+            if (!genericObservationCurrent(pending)) return;
+            if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                String actionText = finished.phoneLockDirection() == ControlDirection.LOCK ? "上锁" : "解锁";
+                app.setResult(app.brand.name + "自动车锁 · 已点按官方小组件" + actionText);
+                return;
+            }
+            if (genericLockReadBack(finished)) reportGenericReadBack(finished);
+            else if (timedOut) {
+                app.setResult(app.brand.name + "自动车锁 · 正在刷新顶部卡片核对结果");
+                refresh((state, note) -> {
+                    if (!genericObservationCurrent(pending)) return;
+                    if (genericLockReadBack(finished)) reportGenericReadBack(finished);
+                    else {
+                        String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
+                        app.setResult(weakWifi.isEmpty()
+                                ? app.brand.name + "自动车锁 · 结果待核对"
+                                : app.brand.name + "自动车锁 · " + weakWifi);
+                    }
+                });
+            } else app.setResult(app.brand.name + "自动车锁 · 结果待核对");
         } else if (finished.phoneLockDirection() != null && app.isArmed()) {
             BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
@@ -1481,6 +1639,24 @@ if (app.brand.externalControl())
 
     private void reportLynkReadBack(Dispatch sent) {
         app.setResult("领克自动车锁 · 顶部卡片回读" + (sent.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
+    }
+
+    private boolean genericObservationCurrent(PendingControl pending) {
+        return pending.dispatch == lastGenericAutoDispatch
+                && app.genericKey.current(pending.genericRun)
+                && pending.manualSequence == nonProximityDispatchSeq
+                && app.genericKey.matchesWidget();
+    }
+
+    private boolean genericLockReadBack(Dispatch sent) {
+        if (!app.genericKey.matchesWidget() || app.widgets == null) return false;
+        return app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(), null, null, false)
+                .confirms(sent.cardId(), sent.slot(), sent.widgetRevision(), sent.dispatchedWall(), sent.phoneLockDirection());
+    }
+
+    private void reportGenericReadBack(Dispatch sent) {
+        app.setResult(app.brand.name + "自动车锁 · 顶部卡片回读"
+                + (sent.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
     }
 
     private static RequestKey receiptKey(WearTransport.Session session, BandMessage request) {
