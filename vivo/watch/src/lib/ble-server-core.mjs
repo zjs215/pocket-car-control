@@ -1,15 +1,11 @@
 import { MAILBOX_UUID, SERVICE_UUID, createWatchMailbox } from './frames.mjs'
 
-export const CCCD_UUID = '00002902-0000-1000-8000-00805f9b34fb'
 export const HEALTH_INTERVAL_MS = 3000
 export const READVERTISE_AFTER_MS = 6000
-export const BACKGROUND_READVERTISE_AFTER_MS = 20000
 export const REOPEN_AFTER_MS = 10000
 export const DISCONNECT_READVERTISE_MS = 400
 export const PEER_SILENCE_DISCONNECT_MS = 18000
 export const BACKGROUND_PEER_SILENCE_DISCONNECT_MS = 180000
-export const BYE_POST_READ_DISCONNECT_MS = 250
-export const BYE_GRACE_DISCONNECT_MS = 1500
 
 // PROPERTY_READ = 4, PROPERTY_WRITE = 5 in BlueOS @blueos.bluetooth.ble
 export const MAILBOX_PROPERTIES = [4, 5]
@@ -17,17 +13,20 @@ export const MAILBOX_PROPERTIES = [4, 5]
 export const FOREGROUND_SERVICE_DATA = [0x50, 0x43, 0x43, 0x01]
 export const STANDBY_SERVICE_DATA = [0x50, 0x43, 0x43, 0x00]
 
+// Use BlueOS documented standard 1s interval (1600 slots) and 2-argument serviceUuids payload
+// so advertising peacefully coexists with vivo Health's system BLE daemon on vivo WATCH 6 / GT.
 export const ADVERTISE_SETTING = {
-  interval: 160,
+  interval: 1600,
   txPower: -7,
   connectable: true
 }
 
-export const BACKGROUND_ADVERTISE_SETTING = {
-  interval: 800,
-  txPower: -12,
-  connectable: true
+export const ADVERTISE_DATA = {
+  serviceUuids: [SERVICE_UUID]
 }
+
+const TARGET_SERVICE_UUID = SERVICE_UUID.toLowerCase()
+const TARGET_MAILBOX_UUID = MAILBOX_UUID.toLowerCase()
 
 function toExactArrayBuffer(u8) {
   const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8)
@@ -50,6 +49,17 @@ function parseConnectionState(evt) {
   return -1
 }
 
+export function isMailboxGattRequest(req) {
+  if (!req || typeof req !== 'object') return false
+  const charUuid = typeof req.characteristicUuid === 'string' ? req.characteristicUuid.trim().toLowerCase() : ''
+  const svcUuid = typeof req.serviceUuid === 'string' ? req.serviceUuid.trim().toLowerCase() : ''
+  // Critical vivo Health coexistence guard: BlueOS dispatches GATT server callbacks across the
+  // watch's shared BLE stack. Never touch or sendResponse() for vivo Health system characteristics!
+  if (charUuid !== TARGET_MAILBOX_UUID) return false
+  if (svcUuid && svcUuid !== TARGET_SERVICE_UUID) return false
+  return true
+}
+
 export function createBleMailboxServer(options) {
   const cfg = options || {}
   const ble = cfg.ble
@@ -68,14 +78,12 @@ export function createBleMailboxServer(options) {
   let serviceReady = false
   let connected = false
   let inBackground = false
-  let advertisingActive = false
   let connectedDeviceId = ''
   let lastOpenAttemptMs = 0
   let lastAdvertiseMs = 0
   let lastClientActivityMs = 0
   let watchdogTimer = null
   let readvertiseTimer = null
-  let byeDisconnectTimer = null
   let stage = 'stopped'
   let lastError = ''
 
@@ -93,53 +101,21 @@ export function createBleMailboxServer(options) {
     }
   }
 
-  function stopAdvertisingQuietly(target) {
-    const inst = target || server
-    advertisingActive = false
-    if (!inst) return
-    try { inst.stopAdvertising() } catch (_e) {}
-  }
-
   function requestAdvertising() {
     if (!running || !server || !serviceReady || connected) return
-    // Always stop any active advertisement set first so BlueOS BLE stack never rejects
-    // standby <-> foreground transitions or watchdog refreshes with ALREADY_STARTED.
-    if (advertisingActive) {
-      stopAdvertisingQuietly(server)
+    if (inBackground) {
+      stage = 'standby'
+      emitState()
+      return
     }
+    // Never call stopAdvertising() during normal runtime (which can disrupt vivo Health's shared
+    // BLE controller advertiser on vivo WATCH 6) and never pass a 3rd scanResponse argument.
     try {
-      if (inBackground) {
-        const standby = new Uint8Array(STANDBY_SERVICE_DATA)
-        server.startAdvertising(
-          BACKGROUND_ADVERTISE_SETTING,
-          {
-            serviceData: [{ serviceUuid: SERVICE_UUID, serviceValue: toExactArrayBuffer(standby) }]
-          }
-        )
-        advertisingActive = true
-        stage = 'standby_advertising'
-      } else {
-        // Keep primary ADV_IND strictly <= 31 bytes (Flags 3B + 128-bit Service UUID 18B = 21B)
-        // and place 22B serviceData in Scan Response so Legacy BLE stacks never truncate SERVICE_UUID.
-        const marker = new Uint8Array(FOREGROUND_SERVICE_DATA)
-        const advData = {
-          serviceUuids: [SERVICE_UUID]
-        }
-        const scanResponse = {
-          serviceData: [{ serviceUuid: SERVICE_UUID, serviceValue: toExactArrayBuffer(marker) }]
-        }
-        try {
-          server.startAdvertising(ADVERTISE_SETTING, advData, scanResponse)
-        } catch (_threeArgUnsupported) {
-          server.startAdvertising(ADVERTISE_SETTING, advData)
-        }
-        advertisingActive = true
-        stage = 'advertising'
-      }
+      server.startAdvertising(ADVERTISE_SETTING, ADVERTISE_DATA)
+      stage = 'advertising'
       lastAdvertiseMs = clock()
       lastError = ''
     } catch (err) {
-      advertisingActive = false
       lastError = '广播请求异常: ' + describeError(err)
     }
     emitState()
@@ -148,15 +124,14 @@ export function createBleMailboxServer(options) {
   function markConnected(deviceId) {
     lastClientActivityMs = clock()
     if (deviceId) connectedDeviceId = deviceId
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     if (connected) return false
     connected = true
     stage = 'connected'
     lastError = ''
     cancelSchedule(readvertiseTimer)
     readvertiseTimer = null
-    stopAdvertisingQuietly(server)
+    // Do NOT call server.stopAdvertising() here: HealthVivo hardware validation confirmed leaving
+    // the controller undisturbed while connected avoids clashing with system BLE services.
     if (typeof hooks.onConnectionChange === 'function') {
       try { hooks.onConnectionChange(true) } catch (_e) {}
     }
@@ -165,19 +140,17 @@ export function createBleMailboxServer(options) {
   }
 
   function markDisconnected(scheduleReadvertise) {
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     const wasConnected = connected
     connected = false
     connectedDeviceId = ''
     lastClientActivityMs = 0
     mailbox.resetSession()
-    stage = serviceReady ? (inBackground ? 'standby_advertising' : 'advertising') : 'disconnected'
+    stage = serviceReady ? (inBackground ? 'standby' : 'advertising') : 'disconnected'
     if (wasConnected && typeof hooks.onConnectionChange === 'function') {
       try { hooks.onConnectionChange(false) } catch (_e) {}
     }
     emitState()
-    if (scheduleReadvertise && running && serviceReady) {
+    if (scheduleReadvertise && running && serviceReady && !inBackground) {
       cancelSchedule(readvertiseTimer)
       readvertiseTimer = schedule(function () {
         readvertiseTimer = null
@@ -189,12 +162,9 @@ export function createBleMailboxServer(options) {
   function teardownNativeServer() {
     cancelSchedule(readvertiseTimer)
     readvertiseTimer = null
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     if (!server) {
       serviceReady = false
       connected = false
-      advertisingActive = false
       connectedDeviceId = ''
       lastClientActivityMs = 0
       return
@@ -205,7 +175,7 @@ export function createBleMailboxServer(options) {
     connected = false
     connectedDeviceId = ''
     lastClientActivityMs = 0
-    stopAdvertisingQuietly(old)
+    try { old.stopAdvertising() } catch (_e) {}
     try { old.unsubscribeCharacteristicRead() } catch (_e) {}
     try { old.unsubscribeCharacteristicWrite() } catch (_e) {}
     try { old.unsubscribeConnectStateChange() } catch (_e) {}
@@ -241,7 +211,9 @@ export function createBleMailboxServer(options) {
     server = created
 
     const initialValue = toExactArrayBuffer(mailbox.readNextPacket())
-    const descriptorBuf = toExactArrayBuffer(new Uint8Array([0, 0]))
+    // Register strictly empty descriptors ([]) on MAILBOX_UUID: registering a 0x2902 CCCD without
+    // descriptor read/write callbacks risks a native nullptr dereference in BlueOS C++ GATT bridge
+    // when vivo Health / Android enumerates descriptors on an active link.
     const gattService = {
       serviceUuid: SERVICE_UUID,
       isPrimary: true,
@@ -251,15 +223,8 @@ export function createBleMailboxServer(options) {
           serviceUuid: SERVICE_UUID,
           characteristicUuid: MAILBOX_UUID,
           characteristicValue: initialValue,
-          properties: MAILBOX_PROPERTIES,
-          descriptors: [
-            {
-              serviceUuid: SERVICE_UUID,
-              characteristicUuid: MAILBOX_UUID,
-              descriptorUuid: CCCD_UUID,
-              descriptorValue: descriptorBuf
-            }
-          ]
+          properties: MAILBOX_PROPERTIES.slice(),
+          descriptors: []
         }
       ]
     }
@@ -285,12 +250,8 @@ export function createBleMailboxServer(options) {
     try {
       server.subscribeCharacteristicRead({
         callback: function (req) {
-          if (!server || !req) return
-          const closingNow = mailbox.isClosing()
-          // On BlueOS watches paired with vivo/iQOO phones, the OS BLE ACL link is already active
-          // so subscribeConnectStateChange may never fire STATE_CONNECTED (2). Promote immediately
-          // before pulling readNextPacket() so chunk 0 of `hello` returns on the first read.
-          if (!closingNow) {
+          if (!server || !isMailboxGattRequest(req)) return
+          if (!mailbox.isClosing()) {
             markConnected(req.deviceId || '')
           }
           const packet = mailbox.readNextPacket()
@@ -303,15 +264,6 @@ export function createBleMailboxServer(options) {
               value: toExactArrayBuffer(packet)
             })
           } catch (_e) {}
-          if (closingNow && connected) {
-            cancelSchedule(byeDisconnectTimer)
-            byeDisconnectTimer = schedule(function () {
-              byeDisconnectTimer = null
-              if (inBackground && connected) {
-                markDisconnected(true)
-              }
-            }, BYE_POST_READ_DISCONNECT_MS)
-          }
         },
         fail: function (_data, code) {
           lastError = '读回调订阅异常: ' + String(code)
@@ -321,7 +273,7 @@ export function createBleMailboxServer(options) {
 
       server.subscribeCharacteristicWrite({
         callback: function (req) {
-          if (!server || !req) return
+          if (!server || !isMailboxGattRequest(req)) return
           // Hardware-verified rule: always reply to ATT write synchronously before parsing chunks.
           if (req.needRsp !== false) {
             try {
@@ -330,7 +282,7 @@ export function createBleMailboxServer(options) {
                 transId: typeof req.transId === 'number' ? req.transId : 0,
                 status: 0,
                 offset: typeof req.offset === 'number' ? req.offset : 0,
-                value: toExactArrayBuffer(new Uint8Array([0]))
+                value: new ArrayBuffer(0)
               })
             } catch (_e) {}
           }
@@ -356,12 +308,15 @@ export function createBleMailboxServer(options) {
       server.subscribeConnectStateChange({
         callback: function (evt) {
           const nextState = parseConnectionState(evt)
-          if (nextState === 2) {
-            if (!mailbox.isClosing()) {
-              markConnected((evt && evt.deviceId) || '')
+          const peer = (evt && typeof evt.deviceId === 'string') ? evt.deviceId : ''
+          // Note: Do NOT promote connected=true on subscribeConnectStateChange(2) alone because
+          // vivo Health connecting to system services on the shared watch stack can emit state=2
+          // before Pocket Car Control attaches. Wait for actual MAILBOX_UUID read/write, and only
+          // tear down on state=0 if peer matches connectedDeviceId (or connectedDeviceId is empty).
+          if (nextState === 0 && connected) {
+            if (!connectedDeviceId || !peer || connectedDeviceId.toLowerCase() === peer.toLowerCase()) {
+              markDisconnected(true)
             }
-          } else if (nextState === 0) {
-            markDisconnected(true)
           }
         },
         fail: function (_data, code) {
@@ -394,17 +349,13 @@ export function createBleMailboxServer(options) {
       const now = clock()
       const elapsedOpen = now - lastOpenAttemptMs
       const elapsedAdv = now - lastAdvertiseMs
-      const readvertiseWindow = inBackground ? BACKGROUND_READVERTISE_AFTER_MS : READVERTISE_AFTER_MS
       const silenceWindow = inBackground ? BACKGROUND_PEER_SILENCE_DISCONNECT_MS : PEER_SILENCE_DISCONNECT_MS
       if (!serviceReady && elapsedOpen >= REOPEN_AFTER_MS) {
         openNativeServer()
       } else if (connected && lastClientActivityMs > 0 && (now - lastClientActivityMs) >= silenceWindow) {
-        // Phone polls MAILBOX_UUID continuously while connected (allowing longer timer batching
-        // while screen is off in standby); prolonged silence means GATT detached over a persistent
-        // system BLE link without firing subscribeConnectStateChange(0).
         markDisconnected(false)
-        requestAdvertising()
-      } else if (serviceReady && !connected && elapsedAdv >= readvertiseWindow) {
+        if (!inBackground) requestAdvertising()
+      } else if (serviceReady && !connected && !inBackground && elapsedAdv >= READVERTISE_AFTER_MS) {
         requestAdvertising()
       }
       scheduleWatchdog()
@@ -413,12 +364,10 @@ export function createBleMailboxServer(options) {
 
   function start() {
     inBackground = false
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     mailbox.markClosing(false)
     if (running) {
       if (!serviceReady) openNativeServer()
-      else if (!connected) requestAdvertising()
+      else if (!connected && (clock() - lastAdvertiseMs) >= READVERTISE_AFTER_MS) requestAdvertising()
       return serviceReady
     }
     running = true
@@ -437,23 +386,16 @@ export function createBleMailboxServer(options) {
 
   function prepareExit() {
     inBackground = true
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     mailbox.markClosing(false)
-    // Keep both native GattServer AND any active GATT session alive across screen-off standby:
-    // on vivo/iQOO phones paired via vivo Health, the persistent OS BLE ACL link suppresses BLE
-    // peripheral advertising packets, so tearing down GATT on screen-off would prevent wake-scan
-    // reconnects when the user raises their wrist.
-    if (!connected && running && serviceReady) {
-      requestAdvertising()
+    if (!connected && serviceReady) {
+      stage = 'standby'
     }
     emitState()
   }
 
   function resumeForeground() {
+    const wasInBackground = inBackground
     inBackground = false
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     mailbox.markClosing(false)
     if (!running) return start()
     if (!serviceReady) return openNativeServer()
@@ -462,7 +404,10 @@ export function createBleMailboxServer(options) {
       emitState()
       return true
     }
-    requestAdvertising()
+    // Avoid firing startAdvertising twice in the same millisecond during onInit() + onShow() mount.
+    if (wasInBackground || lastAdvertiseMs === 0 || (clock() - lastAdvertiseMs) >= READVERTISE_AFTER_MS) {
+      requestAdvertising()
+    }
     return true
   }
 
@@ -471,8 +416,6 @@ export function createBleMailboxServer(options) {
     inBackground = false
     cancelSchedule(watchdogTimer)
     watchdogTimer = null
-    cancelSchedule(byeDisconnectTimer)
-    byeDisconnectTimer = null
     mailbox.clearAll()
     teardownNativeServer()
     stage = 'stopped'
