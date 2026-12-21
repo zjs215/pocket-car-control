@@ -3,15 +3,21 @@ package com.otrong.carcontrol.phone;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -19,6 +25,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.io.File;
 import java.io.IOException;
@@ -118,14 +125,10 @@ final class AppUpdateController {
         checking = true;
         boolean blueOsMode = host.wearDeviceMode().runsBlueOs();
         if (manual) {
-            dismissActiveDialog();
-            activeDialog = dialogs.builder()
+            showActiveDialog(dialogs.builder()
                     .setTitle("检查更新")
                     .setMessage("正在连接更新服务器…")
-                    .setCancelable(false)
-                    .create();
-            activeDialog.setOnDismissListener(d -> activeDialog = null);
-            activeDialog.show();
+                    .setCancelable(false));
         }
         executor.execute(() -> {
             AppUpdater.CheckResult result = AppUpdater.fetchLatest(blueOsMode);
@@ -176,122 +179,75 @@ final class AppUpdateController {
         String installedPhone = currentVersionName();
         String installedWear = host.installedWearVersion();
         AppUpdater.ReleaseInfo phone = result.phone();
-        AppUpdater.ReleaseInfo wear = blueOsMode ? result.vivo() : result.wear();
-
-        boolean phoneHasUpdate = phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version());
-        boolean wearHasUpdate = wear != null && AppUpdater.isVersion(installedWear)
-                && AppUpdater.isNewerVersion(installedWear, wear.version());
-
-        if (phoneHasUpdate) {
+        if (phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version())) {
             showPhoneUpdateDialog(phone);
             return;
         }
 
-        StringBuilder msg = new StringBuilder();
-        msg.append("手机端当前版本：v").append(installedPhone);
-        if (phone != null) {
-            msg.append("\n手机端最新版本：").append(phone.tag()).append("（已是最新）");
-        } else if (result.error() != null) {
-            msg.append("\n").append(result.error());
-        }
+        AppUpdater.ManualCheckDisplay display = AppUpdater.buildManualCheckDisplay(
+                installedPhone, installedWear, blueOsMode, result);
 
-        String wearLabel = blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端";
-        msg.append("\n\n").append(wearLabel).append("：");
-        if (wear != null) {
-            msg.append("最新可用 ").append(wear.tag());
-            if (AppUpdater.isVersion(installedWear)) {
-                msg.append("（当前表端 v").append(installedWear)
-                        .append(wearHasUpdate ? "，建议更新）" : "，已是最新）");
-            } else {
-                msg.append("（暂无法读取手表当前版本）");
-            }
-            if (!wear.body().isEmpty()) {
-                msg.append("\n\n").append(wear.body());
-            }
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle(display.title())
+                .setView(buildManualCheckView(display))
+                .setNegativeButton("关闭", null);
+        if (blueOsMode) {
+            builder.setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
         } else {
-            msg.append("暂未获取到版本信息");
+            builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
+            builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         }
-
-        ScrollView scroll = buildScrollableText(msg.toString());
-        dismissActiveDialog();
-        activeDialog = dialogs.builder()
-                .setTitle(wearHasUpdate ? "发现穿戴端新版本" : "检查更新")
-                .setView(scroll)
-                .setPositiveButton(blueOsMode ? "前往官网下载" : "打开安装助手", (d, w) -> {
-                    if (blueOsMode) openUrl(AppUpdater.wearDownloadUrl(true));
-                    else openInstallerOrGuide();
-                })
-                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(blueOsMode)))
-                .setNegativeButton("关闭", null)
-                .create();
-        activeDialog.setOnDismissListener(d -> activeDialog = null);
-        activeDialog.show();
+        showActiveDialog(builder);
     }
 
     private void showPhoneUpdateDialog(AppUpdater.ReleaseInfo release) {
         String installed = currentVersionName();
-        StringBuilder content = new StringBuilder();
-        content.append("当前版本：v").append(installed)
-                .append("  →  最新版本：v").append(release.version());
-        if (!release.body().isEmpty()) {
-            content.append("\n\n").append(release.body());
-        } else {
-            content.append("\n\n包含功能改进与稳定性修复。");
-        }
+        String header = "当前版本：v" + installed + "  →  最新版本：v" + release.version();
+        String notes = release.body().isEmpty() ? "包含功能改进与稳定性修复。" : release.body();
 
-        dismissActiveDialog();
-        activeDialog = dialogs.builder()
+        showActiveDialog(dialogs.builder()
                 .setTitle("发现新版口袋车控 v" + release.version())
-                .setView(buildScrollableText(content.toString()))
+                .setView(buildUpdatePromptView(header, notes))
                 .setPositiveButton("立即更新", (d, w) -> beginPhoneInstallFlow(release))
                 .setNeutralButton("跳过此版本", (d, w) -> {
                     AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_PHONE_VERSION, release.version());
                     Toast.makeText(activity, "已跳过 v" + release.version() + "（可在设置中手动检查）",
                             Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton("稍后", null)
-                .create();
-        activeDialog.setOnDismissListener(d -> activeDialog = null);
-        activeDialog.show();
+                .setNegativeButton("稍后", null));
     }
 
     private void showWearUpdateDialog(AppUpdater.ReleaseInfo release, boolean blueOsMode) {
         String label = blueOsMode ? "vivo / iQOO 蓝河手表" : "腕上车控";
-        StringBuilder content = new StringBuilder();
-        content.append("发现新版").append(label).append(" ").append(release.tag());
-        if (!release.body().isEmpty()) {
-            content.append("\n\n").append(release.body());
-        }
+        String header = "发现新版" + label + " " + release.tag();
+        String notes = release.body();
 
-        dismissActiveDialog();
-        activeDialog = dialogs.builder()
+        AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("发现穿戴端新版本")
-                .setView(buildScrollableText(content.toString()))
-                .setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide())
-                .setNeutralButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(blueOsMode)))
+                .setView(buildUpdatePromptView(header, notes))
                 .setNegativeButton("跳过此版本", (d, w) ->
-                        AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_WEAR_VERSION, release.version()))
-                .create();
-        activeDialog.setOnDismissListener(d -> activeDialog = null);
-        activeDialog.show();
+                        AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_WEAR_VERSION, release.version()));
+        if (blueOsMode) {
+            builder.setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
+        } else {
+            builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
+            builder.setNeutralButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
+        }
+        showActiveDialog(builder);
     }
 
     private void beginPhoneInstallFlow(AppUpdater.ReleaseInfo release) {
         if (Build.VERSION.SDK_INT >= 26 && !canInstallPackages()) {
             pendingInstallRelease = release;
             waitingForInstallPermission = true;
-            dismissActiveDialog();
-            activeDialog = dialogs.builder()
+            showActiveDialog(dialogs.builder()
                     .setTitle("需要安装权限")
                     .setMessage("请在系统设置中允许口袋车控安装未知来源应用，授权完成后返回本应用即可自动继续下载并更新。")
                     .setPositiveButton("前往授权", (d, w) -> openUnknownSourcesSettings())
                     .setNegativeButton("取消", (d, w) -> {
                         waitingForInstallPermission = false;
                         pendingInstallRelease = null;
-                    })
-                    .create();
-            activeDialog.setOnDismissListener(d -> activeDialog = null);
-            activeDialog.show();
+                    }));
             return;
         }
         startPhoneDownloadAndInstall(release);
@@ -303,25 +259,33 @@ final class AppUpdateController {
         AtomicBoolean cancelled = new AtomicBoolean(false);
         activeCancel = cancelled;
 
-        int pad = dp(20);
-        LinearLayout container = new LinearLayout(activity);
+        Context ctx = dialogs.context();
+        ThemeStyles.Palette colors = dialogs.palette();
+        int pad = dp(22);
+        LinearLayout container = new LinearLayout(ctx);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, dp(12), pad, dp(8));
+        container.setPadding(pad, dp(10), pad, dp(10));
 
-        TextView statusView = new TextView(activity);
+        TextView statusView = new TextView(ctx);
         statusView.setText("正在获取校验信息（SHA256SUMS.txt）…");
-        statusView.setTextSize(14);
-        container.addView(statusView);
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        statusView.setTextColor(colors.ink());
+        container.addView(statusView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        ProgressBar progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        ProgressBar progressBar = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setIndeterminate(true);
         progressBar.setMax(100);
-        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, -2);
+        ColorStateList accentTint = ColorStateList.valueOf(colors.accent());
+        progressBar.setProgressTintList(accentTint);
+        progressBar.setIndeterminateTintList(accentTint);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barParams.topMargin = dp(12);
         container.addView(progressBar, barParams);
 
         dismissProgressDialog();
-        progressDialog = dialogs.builder()
+        AlertDialog dialog = dialogs.builder()
                 .setTitle("正在下载 v" + release.version())
                 .setView(container)
                 .setCancelable(false)
@@ -330,8 +294,12 @@ final class AppUpdateController {
                     Toast.makeText(activity, "已取消更新下载", Toast.LENGTH_SHORT).show();
                 })
                 .create();
-        progressDialog.setOnDismissListener(d -> progressDialog = null);
-        progressDialog.show();
+        progressDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (progressDialog == dialog) progressDialog = null;
+        });
+        dialog.show();
+        dialogs.decorate(dialog);
 
         File apkFile = UpdateApkProvider.apkFile(activity);
         long currentCode = currentVersionCode();
@@ -397,15 +365,11 @@ final class AppUpdateController {
     }
 
     private void showFailureDialog(String reason) {
-        dismissActiveDialog();
-        activeDialog = dialogs.builder()
+        showActiveDialog(dialogs.builder()
                 .setTitle("更新失败")
                 .setMessage(reason)
                 .setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
-                .setNegativeButton("关闭", null)
-                .create();
-        activeDialog.setOnDismissListener(d -> activeDialog = null);
-        activeDialog.show();
+                .setNegativeButton("关闭", null));
     }
 
     private void openInstallerOrGuide() {
@@ -418,15 +382,11 @@ final class AppUpdateController {
                 // Fall through to guidance dialog.
             }
         }
-        dismissActiveDialog();
-        activeDialog = dialogs.builder()
+        showActiveDialog(dialogs.builder()
                 .setTitle("未检测到车控安装助手")
                 .setMessage("请前往官网下载安装助手或对应的穿戴端安装包，以完成手表/手环升级。")
                 .setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
-                .setNegativeButton("关闭", null)
-                .create();
-        activeDialog.setOnDismissListener(d -> activeDialog = null);
-        activeDialog.show();
+                .setNegativeButton("关闭", null));
     }
 
     private void openUnknownSourcesSettings() {
@@ -472,16 +432,94 @@ final class AppUpdateController {
         }
     }
 
-    private ScrollView buildScrollableText(String text) {
-        ScrollView scroll = new ScrollView(activity);
-        TextView view = new TextView(activity);
-        view.setText(text);
-        view.setTextSize(14);
-        view.setLineSpacing(0f, 1.25f);
-        view.setTextIsSelectable(true);
-        view.setPadding(dp(22), dp(12), dp(22), dp(10));
-        scroll.addView(view);
+    private ScrollView buildManualCheckView(AppUpdater.ManualCheckDisplay display) {
+        Context ctx = dialogs.context();
+        ThemeStyles.Palette colors = dialogs.palette();
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setClipToPadding(false);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22), dp(6), dp(22), dp(12));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout statusCard = new LinearLayout(ctx);
+        statusCard.setOrientation(LinearLayout.VERTICAL);
+        statusCard.setPadding(dp(14), dp(11), dp(14), dp(11));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(colors.control());
+        cardBg.setCornerRadius(dp(12));
+        cardBg.setStroke(dp(1), (colors.border() & 0x00ffffff) | 0x55000000);
+        statusCard.setBackground(cardBg);
+
+        addTextRow(statusCard, ctx, display.phoneStatusLine(), 14f, colors.ink(), true, 0);
+        if (!display.errorLine().isEmpty()) {
+            int errorColor = colors == ThemeStyles.DAY ? 0xff9f3543 : 0xffffb1b8;
+            addTextRow(statusCard, ctx, display.errorLine(), 13f, errorColor, false, 4);
+        }
+        addTextRow(statusCard, ctx, display.wearStatusLine(), 13f, colors.muted(), false, 4);
+        root.addView(statusCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        for (AppUpdater.NotesSection section : display.sections()) {
+            addTextRow(root, ctx, section.heading(), 13.5f, colors.accent(), true, 14);
+            addTextRow(root, ctx, section.body(), 14f, colors.ink(), false, 6);
+        }
         return scroll;
+    }
+
+    private ScrollView buildUpdatePromptView(String headerLine, String notesBody) {
+        Context ctx = dialogs.context();
+        ThemeStyles.Palette colors = dialogs.palette();
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setClipToPadding(false);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22), dp(6), dp(22), dp(12));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        addTextRow(root, ctx, headerLine, 14f, colors.accent(), true, 0);
+        if (notesBody != null && !notesBody.isEmpty()) {
+            addTextRow(root, ctx, notesBody, 14f, colors.ink(), false, 10);
+        }
+        return scroll;
+    }
+
+    private void addTextRow(LinearLayout parent,
+                            Context ctx,
+                            String text,
+                            float sp,
+                            int color,
+                            boolean bold,
+                            int topMarginDp) {
+        TextView view = new TextView(ctx);
+        view.setText(text);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        view.setTextColor(color);
+        if (bold) {
+            view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        }
+        view.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (topMarginDp > 0) {
+            params.topMargin = dp(topMarginDp);
+        }
+        parent.addView(view, params);
+    }
+
+    private void showActiveDialog(AlertDialog.Builder builder) {
+        dismissActiveDialog();
+        AlertDialog dialog = builder.create();
+        activeDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+        dialog.show();
+        dialogs.decorate(dialog);
     }
 
     private int dp(int value) {
@@ -490,15 +528,17 @@ final class AppUpdateController {
 
     private void dismissActiveDialog() {
         if (activeDialog != null) {
-            activeDialog.dismiss();
+            AlertDialog previous = activeDialog;
             activeDialog = null;
+            previous.dismiss();
         }
     }
 
     private void dismissProgressDialog() {
         if (progressDialog != null) {
-            progressDialog.dismiss();
+            AlertDialog previous = progressDialog;
             progressDialog = null;
+            previous.dismiss();
         }
     }
 }

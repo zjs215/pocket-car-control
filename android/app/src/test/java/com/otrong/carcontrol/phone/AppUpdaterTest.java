@@ -3,12 +3,12 @@ package com.otrong.carcontrol.phone;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class AppUpdaterTest {
@@ -49,15 +49,21 @@ public class AppUpdaterTest {
         String json = "{"
                 + "\"releases\":["
                 + "  {\"tag_name\":\"phone-v0.6.30\",\"name\":\"phone-v0.6.30\",\"draft\":false,\"prerelease\":false,"
-                + "   \"body\":\"- 新增应用内更新\\r\\n- 修复已知问题\","
+                + "   \"body\":\"- 新增应用内更新\\r\\n  - 支持 SHA-256 校验\\r\\n- 修复已知问题\","
                 + "   \"assets\":[{\"name\":\"pocket-car-control.apk\",\"size\":2380062,\"state\":\"uploaded\","
                 + "     \"digest\":\"sha256:" + SAMPLE_SHA + "\","
                 + "     \"browser_download_url\":\"https://car.otrong.com/phone-v0.6.30/pocket-car-control.apk\"}]},"
+                + "  {\"tag_name\":\"phone-v0.6.31\",\"name\":\"phone-v0.6.31\",\"draft\":false,\"prerelease\":false,"
+                + "   \"body\":\"- 新增多品牌通用蓝牙钥匙\\r\\n- 新增 iCAR 与东风奕派适配包\","
+                + "   \"assets\":[{\"name\":\"pocket-car-control.apk\",\"size\":2547998,\"state\":\"uploaded\","
+                + "     \"digest\":\"sha256:" + SAMPLE_SHA + "\","
+                + "     \"browser_download_url\":\"https://car.otrong.com/phone-v0.6.31/pocket-car-control.apk\"}]},"
                 + "  {\"tag_name\":\"phone-v0.7.0\",\"draft\":false,\"prerelease\":true,"
                 + "   \"assets\":[{\"name\":\"pocket-car-control.apk\",\"size\":2380062,\"state\":\"uploaded\","
                 + "     \"digest\":\"sha256:" + SAMPLE_SHA + "\","
                 + "     \"browser_download_url\":\"https://car.otrong.com/phone-v0.7.0/pocket-car-control.apk\"}]},"
                 + "  {\"tag_name\":\"v0.6.19\",\"draft\":false,\"prerelease\":false,"
+                + "   \"body\":\"- 旧合集锚点说明\","
                 + "   \"assets\":[{\"name\":\"pocket-car-control.apk\",\"size\":3179634,\"state\":\"uploaded\","
                 + "     \"digest\":\"sha256:" + SAMPLE_SHA + "\","
                 + "     \"browser_download_url\":\"https://car.otrong.com/v0.6.19/pocket-car-control.apk\"}]},"
@@ -70,16 +76,88 @@ public class AppUpdaterTest {
 
         AppUpdater.UpdatesManifest manifest = AppUpdater.parseUpdatesManifest(json);
         assertNotNull(manifest.phone());
-        assertEquals("phone-v0.6.30", manifest.phone().tag());
-        assertEquals("0.6.30", manifest.phone().version());
+        assertEquals("phone-v0.6.31", manifest.phone().tag());
+        assertEquals("0.6.31", manifest.phone().version());
         assertEquals(SAMPLE_SHA, manifest.phone().digestSha256());
         assertFalse(manifest.phone().isVivo());
-        assertTrue(manifest.phone().body().contains("• 新增应用内更新"));
+        assertTrue(manifest.phone().body().contains("• 新增多品牌通用蓝牙钥匙"));
+
+        // Recent phone history retains dedicated phone-v* releases newest-first without jump-cutting to legacy v0.6.19
+        assertEquals(2, manifest.recentPhones().size());
+        assertEquals("0.6.31", manifest.recentPhones().get(0).version());
+        assertEquals("0.6.30", manifest.recentPhones().get(1).version());
+        assertTrue(manifest.recentPhones().get(1).body().contains("• 新增应用内更新"));
+        assertTrue(manifest.recentPhones().get(1).body().contains("  · 支持 SHA-256 校验"));
 
         assertNotNull(manifest.wear());
         assertEquals("wear-v0.6.15", manifest.wear().tag());
         assertEquals("0.6.15", manifest.wear().version());
         assertEquals(WEAR_SHA, manifest.wear().digestSha256());
+    }
+
+    @Test
+    public void buildManualCheckDisplayIncludesRecentPhoneAndWearNotesWhenUpToDate() {
+        AppUpdater.ReleaseInfo phone31 = new AppUpdater.ReleaseInfo(
+                "phone-v0.6.31", "0.6.31", "phone-v0.6.31",
+                "• 新增多品牌通用蓝牙钥匙\n• 新增奇瑞 iCAR 与东风奕派在线适配包",
+                "pocket-car-control.apk", 2547998L, SAMPLE_SHA,
+                "https://car.otrong.com/phone-v0.6.31/pocket-car-control.apk", false);
+        AppUpdater.ReleaseInfo phone30 = new AppUpdater.ReleaseInfo(
+                "phone-v0.6.30", "0.6.30", "phone-v0.6.30",
+                "• 新增应用内更新检测与校验安装",
+                "pocket-car-control.apk", 2380062L, SAMPLE_SHA,
+                "https://car.otrong.com/phone-v0.6.30/pocket-car-control.apk", false);
+        AppUpdater.ReleaseInfo wear17 = new AppUpdater.ReleaseInfo(
+                "wear-v0.6.17", "0.6.17", "wear-v0.6.17",
+                "• 修复 Vela 手表方形单屏车图切换竞态",
+                "wrist-car-control-watch.apk", 1088768L, WEAR_SHA,
+                "https://car.otrong.com/wear-v0.6.17/wrist-car-control-watch.apk", false);
+        AppUpdater.ReleaseInfo vivo022 = new AppUpdater.ReleaseInfo(
+                "vivo-v0.2.2", "0.2.2", "v0.2.2",
+                "• 修复蓝河手表熄屏待机自动重连",
+                "wrist-car-control-vivo-0.2.2.rpk", 534202L, VIVO_SHA,
+                "https://car.otrong.com/vivo-v0.2.2/wrist-car-control-vivo-0.2.2.rpk", true);
+
+        AppUpdater.CheckResult result = new AppUpdater.CheckResult(
+                phone31, wear17, vivo022, List.of(phone31, phone30), List.of(wear17), null);
+
+        AppUpdater.ManualCheckDisplay upToDate = AppUpdater.buildManualCheckDisplay(
+                "0.6.31", "", false, result);
+        assertEquals("当前已是最新版本", upToDate.title());
+        assertEquals("手机端：当前 v0.6.31（已是最新）", upToDate.phoneStatusLine());
+        assertEquals("穿戴端：最新可用 v0.6.17（wear-v0.6.17）", upToDate.wearStatusLine());
+        assertEquals("", upToDate.errorLine());
+        assertEquals(3, upToDate.sections().size());
+        assertEquals("手机端最近更新 · v0.6.31", upToDate.sections().get(0).heading());
+        assertTrue(upToDate.sections().get(0).body().contains("新增多品牌通用蓝牙钥匙"));
+        assertEquals("手机端最近更新 · v0.6.30", upToDate.sections().get(1).heading());
+        assertEquals("穿戴端最近更新 · v0.6.17", upToDate.sections().get(2).heading());
+        assertTrue(upToDate.sections().get(2).body().contains("修复 Vela 手表方形单屏"));
+
+        // When paired wearable has an available update, prioritize wearable update notes first
+        AppUpdater.ManualCheckDisplay wearOutdated = AppUpdater.buildManualCheckDisplay(
+                "0.6.31", "0.6.16", false, result);
+        assertEquals("发现穿戴端新版本", wearOutdated.title());
+        assertTrue(wearOutdated.wearStatusLine().contains("当前 v0.6.16 → 最新 v0.6.17（建议更新）"));
+        assertEquals("穿戴端新版本 · v0.6.17", wearOutdated.sections().get(0).heading());
+        assertEquals("手机端最近更新 · v0.6.31", wearOutdated.sections().get(1).heading());
+
+        // BlueOS mode surfaces vivo channel status & notes
+        AppUpdater.ManualCheckDisplay blueOsDisplay = AppUpdater.buildManualCheckDisplay(
+                "0.6.31", "", true, result);
+        assertEquals("当前已是最新版本", blueOsDisplay.title());
+        assertTrue(blueOsDisplay.wearStatusLine().contains("vivo / iQOO 蓝河手表：最新可用 v0.2.2"));
+        assertEquals("蓝河手表端最近更新 · v0.2.2", blueOsDisplay.sections().get(2).heading());
+
+        // Network failure still builds non-empty status + error text
+        AppUpdater.CheckResult failedResult = new AppUpdater.CheckResult(
+                null, null, null, "检查更新失败：网络连接超时");
+        AppUpdater.ManualCheckDisplay failedDisplay = AppUpdater.buildManualCheckDisplay(
+                "0.6.31", "", false, failedResult);
+        assertEquals("检查更新", failedDisplay.title());
+        assertEquals("手机端：当前 v0.6.31", failedDisplay.phoneStatusLine());
+        assertEquals("检查更新失败：网络连接超时", failedDisplay.errorLine());
+        assertTrue(failedDisplay.sections().isEmpty());
     }
 
     @Test

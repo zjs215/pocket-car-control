@@ -21,7 +21,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -59,6 +61,7 @@ final class AppUpdater {
     static final int MAX_MANIFEST_BYTES = 512 * 1024;
     static final int MAX_SHA256_SUMS_BYTES = 128 * 1024;
     static final int MAX_APK_BYTES = 32 * 1024 * 1024;
+    static final int MAX_RECENT_RELEASES = 3;
     private static final int METADATA_TIMEOUT_SECONDS = 15;
     private static final int DOWNLOAD_TIMEOUT_SECONDS = 120;
     private static final int MAX_NOTES_CHARS = 4000;
@@ -78,9 +81,44 @@ final class AppUpdater {
             boolean isVivo
     ) {}
 
-    record UpdatesManifest(ReleaseInfo phone, ReleaseInfo wear) {}
+    record UpdatesManifest(
+            ReleaseInfo phone,
+            ReleaseInfo wear,
+            List<ReleaseInfo> recentPhones,
+            List<ReleaseInfo> recentWears
+    ) {
+        UpdatesManifest(ReleaseInfo phone, ReleaseInfo wear) {
+            this(phone, wear,
+                    phone == null ? List.of() : List.of(phone),
+                    wear == null ? List.of() : List.of(wear));
+        }
+    }
 
-    record CheckResult(ReleaseInfo phone, ReleaseInfo wear, ReleaseInfo vivo, String error) {}
+    record CheckResult(
+            ReleaseInfo phone,
+            ReleaseInfo wear,
+            ReleaseInfo vivo,
+            List<ReleaseInfo> recentPhones,
+            List<ReleaseInfo> recentWears,
+            String error
+    ) {
+        CheckResult(ReleaseInfo phone, ReleaseInfo wear, ReleaseInfo vivo, String error) {
+            this(phone, wear, vivo,
+                    phone == null ? List.of() : List.of(phone),
+                    wear == null ? List.of() : List.of(wear),
+                    error);
+        }
+    }
+
+    record NotesSection(String heading, String body) {}
+
+    record ManualCheckDisplay(
+            String title,
+            String phoneStatusLine,
+            String wearStatusLine,
+            String errorLine,
+            List<NotesSection> sections
+    ) {}
 
     interface ProgressListener {
         void onProgress(int percent, long downloadedBytes, long totalBytes);
@@ -151,6 +189,87 @@ final class AppUpdater {
         return !availableWearVersion.equals(skippedWearVersion == null ? "" : skippedWearVersion.trim());
     }
 
+    static ManualCheckDisplay buildManualCheckDisplay(String installedPhone,
+                                                      String installedWear,
+                                                      boolean blueOsMode,
+                                                      CheckResult result) {
+        String safeInstalledPhone = (installedPhone == null || installedPhone.isBlank())
+                ? "未知" : installedPhone.trim();
+        ReleaseInfo phone = result == null ? null : result.phone();
+        ReleaseInfo wear = result == null ? null : (blueOsMode ? result.vivo() : result.wear());
+        boolean wearHasUpdate = wear != null && isVersion(installedWear)
+                && isNewerVersion(installedWear, wear.version());
+
+        String title = wearHasUpdate ? "发现穿戴端新版本"
+                : (phone != null ? "当前已是最新版本" : "检查更新");
+
+        String phoneStatusLine;
+        if (phone != null) {
+            if (isVersion(safeInstalledPhone) && compareVersions(safeInstalledPhone, phone.version()) > 0) {
+                phoneStatusLine = "手机端：当前 v" + safeInstalledPhone + "（线上正式版 v" + phone.version() + "）";
+            } else {
+                phoneStatusLine = "手机端：当前 v" + safeInstalledPhone + "（已是最新）";
+            }
+        } else {
+            phoneStatusLine = "手机端：当前 v" + safeInstalledPhone;
+        }
+
+        String errorLine = (result != null && result.error() != null && !result.error().isBlank())
+                ? result.error().trim() : "";
+
+        String wearLabel = blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端";
+        String wearStatusLine;
+        if (wear != null) {
+            if (isVersion(installedWear)) {
+                String cleanWear = installedWear.trim();
+                wearStatusLine = wearHasUpdate
+                        ? (wearLabel + "：当前 v" + cleanWear + " → 最新 v" + wear.version() + "（建议更新）")
+                        : (wearLabel + "：当前 v" + cleanWear + "（已是最新）");
+            } else {
+                wearStatusLine = wearLabel + "：最新可用 v" + wear.version() + "（" + wear.tag() + "）";
+            }
+        } else {
+            wearStatusLine = wearLabel + "：暂未获取到版本信息";
+        }
+
+        List<NotesSection> phoneSections = new ArrayList<>();
+        List<ReleaseInfo> recentPhones = (result != null && result.recentPhones() != null && !result.recentPhones().isEmpty())
+                ? result.recentPhones()
+                : (phone != null ? List.of(phone) : List.of());
+        for (ReleaseInfo item : recentPhones) {
+            String notes = item.body().isEmpty() ? "包含功能改进与稳定性修复。" : item.body();
+            phoneSections.add(new NotesSection("手机端最近更新 · v" + item.version(), notes));
+        }
+
+        List<NotesSection> wearSections = new ArrayList<>();
+        List<ReleaseInfo> recentWears = blueOsMode
+                ? (wear != null ? List.of(wear) : List.of())
+                : ((result != null && result.recentWears() != null && !result.recentWears().isEmpty())
+                        ? result.recentWears()
+                        : (wear != null ? List.of(wear) : List.of()));
+        String wearNotesPrefix = blueOsMode ? "蓝河手表端" : "穿戴端";
+        for (ReleaseInfo item : recentWears) {
+            boolean isTargetUpdate = wearHasUpdate && wear != null && item.tag().equals(wear.tag());
+            String notes = item.body();
+            if (notes.isEmpty() && isTargetUpdate) {
+                notes = "包含功能改进与稳定性修复。";
+            }
+            if (notes.isEmpty()) continue;
+            String heading = wearNotesPrefix + (isTargetUpdate ? "新版本 · v" : "最近更新 · v") + item.version();
+            wearSections.add(new NotesSection(heading, notes));
+        }
+
+        List<NotesSection> sections = new ArrayList<>(phoneSections.size() + wearSections.size());
+        if (wearHasUpdate) {
+            sections.addAll(wearSections);
+            sections.addAll(phoneSections);
+        } else {
+            sections.addAll(phoneSections);
+            sections.addAll(wearSections);
+        }
+        return new ManualCheckDisplay(title, phoneStatusLine, wearStatusLine, errorLine, List.copyOf(sections));
+    }
+
     static boolean isSkippedVersion(SharedPreferences prefs, String key, String version) {
         if (prefs == null || !isVersion(version)) return false;
         return version.equals(prefs.getString(key, ""));
@@ -185,6 +304,7 @@ final class AppUpdater {
         StringBuilder formatted = new StringBuilder(Math.min(text.length(), MAX_NOTES_CHARS));
         int blankLines = 0;
         for (String rawLine : text.split("\n", -1)) {
+            boolean indented = rawLine.startsWith("  ") || rawLine.startsWith("\t");
             String line = rawLine.trim();
             if (line.isEmpty()) {
                 if (formatted.length() > 0 && blankLines == 0) {
@@ -196,7 +316,7 @@ final class AppUpdater {
             blankLines = 0;
             line = line.replaceAll("^#{1,6}\\s+", "");
             if (line.startsWith("- ") || line.startsWith("* ")) {
-                line = "• " + line.substring(2).trim();
+                line = (indented ? "  · " : "• ") + line.substring(2).trim();
             }
             line = line.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "$1")
                     .replace("**", "")
@@ -219,8 +339,8 @@ final class AppUpdater {
         try {
             JSONObject root = new JSONObject(json);
             JSONArray releases = root.getJSONArray("releases");
-            ReleaseInfo phone = null;
-            ReleaseInfo wear = null;
+            List<ReleaseInfo> phoneCandidates = new ArrayList<>();
+            List<ReleaseInfo> wearCandidates = new ArrayList<>();
             for (int i = 0; i < releases.length(); i++) {
                 JSONObject item = releases.optJSONObject(i);
                 if (item == null) continue;
@@ -236,22 +356,48 @@ final class AppUpdater {
 
                 if (isPhoneChannel) {
                     ReleaseInfo candidate = findAsset(item, tag, version, assets, false, PHONE_ASSET_NAME);
-                    if (candidate != null && (phone == null || compareVersions(candidate.version(), phone.version()) > 0)) {
-                        phone = candidate;
+                    if (candidate != null) {
+                        phoneCandidates.add(candidate);
                     }
                 }
                 if (isWearChannel) {
                     ReleaseInfo candidate = findAsset(item, tag, version, assets, false,
                             WEAR_WATCH_ASSET_NAME, WEAR_BAND_ASSET_NAME, WEAR_LITE_ASSET_NAME);
-                    if (candidate != null && (wear == null || compareVersions(candidate.version(), wear.version()) > 0)) {
-                        wear = candidate;
+                    if (candidate != null) {
+                        wearCandidates.add(candidate);
                     }
                 }
             }
-            return new UpdatesManifest(phone, wear);
+            List<ReleaseInfo> recentPhones = selectRecentReleases(phoneCandidates, PHONE_TAG_PREFIX);
+            List<ReleaseInfo> recentWears = selectRecentReleases(wearCandidates, WEAR_TAG_PREFIX);
+            ReleaseInfo phone = recentPhones.isEmpty() ? null : recentPhones.get(0);
+            ReleaseInfo wear = recentWears.isEmpty() ? null : recentWears.get(0);
+            return new UpdatesManifest(phone, wear, recentPhones, recentWears);
         } catch (JSONException invalid) {
             throw new IOException("更新清单格式无效", invalid);
         }
+    }
+
+    private static List<ReleaseInfo> selectRecentReleases(List<ReleaseInfo> candidates, String channelPrefix) {
+        if (candidates.isEmpty()) return List.of();
+        List<ReleaseInfo> sorted = new ArrayList<>(candidates);
+        sorted.sort((left, right) -> {
+            int versionOrder = compareVersions(right.version(), left.version());
+            if (versionOrder != 0) return versionOrder;
+            boolean leftPrefixed = left.tag().startsWith(channelPrefix);
+            boolean rightPrefixed = right.tag().startsWith(channelPrefix);
+            return Boolean.compare(rightPrefixed, leftPrefixed);
+        });
+        boolean preferDedicatedChannel = sorted.get(0).tag().startsWith(channelPrefix);
+        List<ReleaseInfo> selected = new ArrayList<>(Math.min(MAX_RECENT_RELEASES, sorted.size()));
+        Set<String> seenVersions = new HashSet<>();
+        for (ReleaseInfo item : sorted) {
+            if (preferDedicatedChannel && !item.tag().startsWith(channelPrefix)) continue;
+            if (!seenVersions.add(item.version())) continue;
+            selected.add(item);
+            if (selected.size() >= MAX_RECENT_RELEASES) break;
+        }
+        return List.copyOf(selected);
     }
 
     static ReleaseInfo parseVivoManifest(String json) throws IOException {
@@ -487,6 +633,8 @@ final class AppUpdater {
         ReleaseInfo phone = null;
         ReleaseInfo wear = null;
         ReleaseInfo vivo = null;
+        List<ReleaseInfo> recentPhones = List.of();
+        List<ReleaseInfo> recentWears = List.of();
         String error = null;
 
         try {
@@ -496,6 +644,8 @@ final class AppUpdater {
             UpdatesManifest manifest = parseUpdatesManifest(mainJson);
             phone = manifest.phone();
             wear = manifest.wear();
+            recentPhones = manifest.recentPhones();
+            recentWears = manifest.recentWears();
         } catch (IOException failed) {
             error = "检查更新失败：" + safeReason(failed);
         }
@@ -510,7 +660,7 @@ final class AppUpdater {
                 if (error == null) error = "蓝河手表更新信息暂不可用：" + safeReason(failed);
             }
         }
-        return new CheckResult(phone, wear, vivo, error);
+        return new CheckResult(phone, wear, vivo, recentPhones, recentWears, error);
     }
 
     static void downloadAndVerifyPhoneApk(ReleaseInfo release,
