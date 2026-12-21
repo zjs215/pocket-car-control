@@ -36,6 +36,7 @@ final class XiaomiLink implements WearTransport {
     private static final String SERVICE_ACTION = "com.xiaomi.wearable.XMS_WEARABLE_SERVICE";
     private static final String MI_HEALTH_PACKAGE = "com.mi.health";
     private static final String LEGACY_WEARABLE_PACKAGE = "com.xiaomi.wearable";
+    static final String LEGACY_TIMEOUT_DETAIL = "IllegalStateException: 小米运动健康服务未返回设备列表";
     private static final long AUTHORIZE_TIMEOUT_MS = 15_000;
     static final long NODE_POLL_MS = 5_000;
     static final long SCREEN_OFF_NODE_POLL_MS = 60_000;
@@ -68,6 +69,7 @@ final class XiaomiLink implements WearTransport {
         @Override public void onServiceConnected() {
             main.post(() -> {
                 if (!active) return;
+                bindWaitTimedOut = false;
                 invalidateNodePoll();
                 diagnostics.log("小米穿戴服务已绑定", environmentSummary, false);
                 idlePollMs = NODE_POLL_MS;
@@ -79,6 +81,7 @@ final class XiaomiLink implements WearTransport {
             main.post(() -> {
                 if (!active) return;
                 generation++;
+                bindWaitTimedOut = false;
                 for (String node : connected) onDisconnect.accept(node);
                 connected.clear();
                 if (listener != null) lostServiceListener = listener;
@@ -94,8 +97,10 @@ final class XiaomiLink implements WearTransport {
                 connectedDevices = List.of();
                 setStatus("等待小米运动健康连接");
                 idlePollMs = NODE_POLL_MS;
+                if (shouldEmitPollWarning(deviceMode, preferBluetoothWatch, everConnectedNode)) {
+                    diagnostics.log("小米穿戴服务连接断开", "小米运动健康服务可能被系统回收或重启", true);
+                }
                 schedulePoll(NODE_POLL_MS);
-                diagnostics.log("小米穿戴服务连接断开", "小米运动健康服务可能被系统回收或重启", true);
             });
         }
     };
@@ -120,9 +125,13 @@ final class XiaomiLink implements WearTransport {
             } else if (Intent.ACTION_SCREEN_ON.equals(action)
                     || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                 if (Intent.ACTION_SCREEN_ON.equals(action)) screenInteractive = true;
-                if (active) {
-                    idlePollMs = targetNodePollMs(screenInteractive);
-                    schedulePoll(0);
+                if (active && !parkedWithoutService) {
+                    if (isServiceBound()) {
+                        idlePollMs = targetNodePollMs(screenInteractive);
+                        schedulePoll(0);
+                    } else {
+                        requestServiceBindIfNeeded();
+                    }
                 }
             }
         }
@@ -149,6 +158,8 @@ final class XiaomiLink implements WearTransport {
     private boolean preferBluetoothWatch;
     private WearDeviceMode deviceMode = WearDeviceMode.AUTO;
     private boolean parkedWithoutService;
+    private boolean bindWaitTimedOut;
+    private boolean everConnectedNode;
 
     XiaomiLink(Context context, Handler main, Receiver receiver, Consumer<String> onDisconnect,
                Runnable onChange, DiagnosticSink diagnostics) {
@@ -181,15 +192,26 @@ final class XiaomiLink implements WearTransport {
             teardownSdkSession();
             parkedWithoutService = true;
             setStatus("通信服务未启动");
+        } else if (next == WearDeviceMode.XIAOMI_VELA && !isServiceBound()) {
+            // Re-arm bind diagnostics when the user explicitly switches to Xiaomi Vela mode.
+            bindWaitTimedOut = false;
+            lastPollError = "";
+            schedulePoll(0);
         }
     }
 
     void recheckParkedService() {
-        if (!active || !parkedWithoutService) return;
-        ProbeDecision decision = runProbe();
-        if (decision.startSdkPolling()) {
-            parkedWithoutService = false;
-            startSdkSessionAfterProbe();
+        if (!active) return;
+        if (parkedWithoutService) {
+            ProbeDecision decision = runProbe();
+            if (decision.startSdkPolling()) {
+                parkedWithoutService = false;
+                startSdkSessionAfterProbe();
+            }
+            return;
+        }
+        if (!isServiceBound()) {
+            requestServiceBindIfNeeded();
         }
     }
 
@@ -312,6 +334,37 @@ final class XiaomiLink implements WearTransport {
         return new ProbeDecision(Availability.READY, summary, false, true, "");
     }
 
+    static boolean shouldEmitPollWarning(WearDeviceMode mode,
+                                         boolean preferBluetoothWatch,
+                                         boolean everConnectedInSession) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.XIAOMI_VELA) return true;
+        if (effective != WearDeviceMode.AUTO) return false;
+        return !preferBluetoothWatch && everConnectedInSession;
+    }
+
+    static boolean isObsoletePersistedWarning(GarageApp.UiEvent event,
+                                              WearDeviceMode mode,
+                                              boolean hasWearableService) {
+        if (event == null || !event.warning()) return false;
+        String title = event.title() == null ? "" : event.title();
+        String detail = event.detail() == null ? "" : event.detail();
+        if (LEGACY_TIMEOUT_DETAIL.equals(detail)) {
+            return true;
+        }
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.XIAOMI_VELA) {
+            return false;
+        }
+        if ("未检测到小米通信服务".equals(title)) {
+            return true;
+        }
+        if ("获取小米穿戴设备失败".equals(title)) {
+            return !hasWearableService || SERVICE_UNRESPONSIVE_HINT.equals(detail);
+        }
+        return false;
+    }
+
     private ProbeDecision runProbe() {
         PackageManager pm = context.getPackageManager();
         String miHealthVersion = packageVersion(pm, MI_HEALTH_PACKAGE);
@@ -329,6 +382,8 @@ final class XiaomiLink implements WearTransport {
         if (active) return;
         active = true;
         parkedWithoutService = false;
+        bindWaitTimedOut = false;
+        everConnectedNode = false;
         generation++;
         lastPollError = "";
         lastCheckError = "";
@@ -385,6 +440,7 @@ final class XiaomiLink implements WearTransport {
             serviceListenerRegistered = false;
         }
         retireListener();
+        clearPendingSdkQueue();
         connected.clear();
         permissionNeeded.clear();
         registering.clear();
@@ -395,11 +451,13 @@ final class XiaomiLink implements WearTransport {
         auth = null;
         serviceApi = null;
         connectedDevices = List.of();
+        bindWaitTimedOut = false;
     }
 
     @Override public void close() {
         active = false;
         parkedWithoutService = false;
+        everConnectedNode = false;
         generation++;
         teardownSdkSession();
         setStatus("通信服务未启动");
@@ -462,7 +520,8 @@ final class XiaomiLink implements WearTransport {
         }
     }
 
-    private static String resolveWearableServicePackage(PackageManager pm) {
+    static String resolveWearableServicePackage(PackageManager pm) {
+        if (pm == null) return "";
         for (String pkg : new String[]{MI_HEALTH_PACKAGE, LEGACY_WEARABLE_PACKAGE}) {
             try {
                 ResolveInfo info = pm.resolveService(new Intent(SERVICE_ACTION).setPackage(pkg), 0);
@@ -473,9 +532,41 @@ final class XiaomiLink implements WearTransport {
         return "";
     }
 
+    private boolean isServiceBound() {
+        return nodes != null && nodes.apiClient != null && nodes.apiClient.f != null;
+    }
+
+    private void requestServiceBindIfNeeded() {
+        if (nodes == null || nodes.apiClient == null || nodes.apiClient.f != null) return;
+        if (!nodes.apiClient.d) {
+            try {
+                nodes.apiClient.a();
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void clearPendingSdkQueue() {
+        if (nodes == null || nodes.apiClient == null || nodes.apiClient.e == null) return;
+        synchronized (nodes.apiClient.e) {
+            nodes.apiClient.e.clear();
+        }
+    }
+
     private void poll() {
-        if (!active) return;
+        if (!active || parkedWithoutService || nodes == null) return;
         invalidateNodePoll();
+        if (!isServiceBound()) {
+            requestServiceBindIfNeeded();
+            if (!bindWaitTimedOut) {
+                ++pollSequence;
+                // Wait for onServiceConnected() before calling getConnectedNodes(); calling NodeApi while
+                // unbound appends dead tasks into apiClient.e indefinitely without invoking callbacks.
+                main.postDelayed(nodePollTimeout, NODE_REPLY_TIMEOUT_MS);
+            }
+            return;
+        }
+        bindWaitTimedOut = false;
         int requestGeneration = generation;
         int sequence = ++pollSequence;
         main.postDelayed(nodePollTimeout, NODE_REPLY_TIMEOUT_MS);
@@ -521,21 +612,32 @@ final class XiaomiLink implements WearTransport {
     private void onNodePollTimeout() {
         if (!active || lastPollResult == pollSequence) return;
         invalidateNodePoll();
-        pollFailedWithDetail(SERVICE_UNRESPONSIVE_HINT, null);
+        if (!isServiceBound()) {
+            bindWaitTimedOut = true;
+            clearPendingSdkQueue();
+            handlePollFailure(SERVICE_UNRESPONSIVE_HINT, null, false);
+            return;
+        }
+        handlePollFailure(SERVICE_UNRESPONSIVE_HINT, null, true);
     }
 
     private void pollFailed(Throwable error) {
-        pollFailedWithDetail(WearDiagnostics.describeSdkError(error), error);
+        handlePollFailure(WearDiagnostics.describeSdkError(error), error, true);
     }
 
-    private void pollFailedWithDetail(String detail, Throwable error) {
-        backOffPoll();
+    private void handlePollFailure(String detail, Throwable error, boolean reschedulePoll) {
+        if (reschedulePoll) {
+            backOffPoll();
+        }
         connectedDevices = List.of();
+        boolean emitWarning = shouldEmitPollWarning(deviceMode, preferBluetoothWatch, everConnectedNode);
         if (!detail.equals(lastPollError)) {
-            lastPollError = detail;
             if (error != null) Log.w(TAG, "getConnectedNodes failed: " + detail, error);
             else Log.w(TAG, "getConnectedNodes timed out: " + detail);
-            diagnostics.log("获取小米穿戴设备失败", detail, true);
+            if (emitWarning) {
+                lastPollError = detail;
+                diagnostics.log("获取小米穿戴设备失败", detail, true);
+            }
         }
         setStatus("等待小米运动健康连接");
     }
@@ -552,6 +654,9 @@ final class XiaomiLink implements WearTransport {
                 String name = node.name == null ? "" : node.name.trim();
                 devices.add((name.isEmpty() ? "小米穿戴设备 (" + label + ")" : name) + " · 小米运动健康");
             }
+        }
+        if (!current.isEmpty()) {
+            everConnectedNode = true;
         }
         for (String previous : connected) {
             if (!current.contains(previous)) onDisconnect.accept(previous);
@@ -574,7 +679,7 @@ final class XiaomiLink implements WearTransport {
         if (verifiedAppsChanged) onChange.run();
         if (current.isEmpty()) {
             lastNodeSignature = "";
-            if (!emptyNodesLogged) {
+            if (!emptyNodesLogged && deviceMode == WearDeviceMode.XIAOMI_VELA) {
                 emptyNodesLogged = true;
                 diagnostics.log("小米运动健康暂未返回已连接设备", "请确认手表在小米运动健康内显示已连接", false);
             }

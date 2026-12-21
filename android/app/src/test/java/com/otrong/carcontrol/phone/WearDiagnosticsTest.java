@@ -200,4 +200,33 @@ public final class WearDiagnosticsTest {
         assertEquals(1, readyEvents.size());
         assertFalse(readyEvents.get(0).warning());
     }
+
+    @Test public void pollWarningSuppressionAndLegacyPersistedWarningCleanup() {
+        // Explicit XIAOMI_VELA mode always surfaces poll/bind warnings so genuine Vela users get actionable hints.
+        assertTrue(XiaomiLink.shouldEmitPollWarning(WearDeviceMode.XIAOMI_VELA, false, false));
+        assertTrue(XiaomiLink.shouldEmitPollWarning(WearDeviceMode.XIAOMI_VELA, true, false));
+
+        // AUTO mode suppresses background Mi Fitness bind/poll timeouts unless a Vela wearable connected in this session.
+        assertFalse(XiaomiLink.shouldEmitPollWarning(WearDeviceMode.AUTO, false, false));
+        assertFalse(XiaomiLink.shouldEmitPollWarning(WearDeviceMode.AUTO, true, true));
+        assertTrue(XiaomiLink.shouldEmitPollWarning(WearDeviceMode.AUTO, false, true));
+
+        // Persisted pre-0.6.30 IllegalStateException false-alarm is always pruned on startup across all modes.
+        GarageApp.UiEvent legacyFalseAlarm = new GarageApp.UiEvent(
+                1_700_000_000_000L, "获取小米穿戴设备失败", XiaomiLink.LEGACY_TIMEOUT_DETAIL, true);
+        assertTrue(XiaomiLink.isObsoletePersistedWarning(legacyFalseAlarm, WearDeviceMode.AUTO, false));
+        assertTrue(XiaomiLink.isObsoletePersistedWarning(legacyFalseAlarm, WearDeviceMode.AUTO, true));
+        assertTrue(XiaomiLink.isObsoletePersistedWarning(legacyFalseAlarm, WearDeviceMode.XIAOMI_VELA, true));
+
+        // Persisted unresponsive Mi Fitness warnings in AUTO mode are pruned, while explicit XIAOMI_VELA keeps them.
+        GarageApp.UiEvent unresponsiveWarn = new GarageApp.UiEvent(
+                1_700_000_001_000L, "获取小米穿戴设备失败", XiaomiLink.SERVICE_UNRESPONSIVE_HINT, true);
+        assertTrue(XiaomiLink.isObsoletePersistedWarning(unresponsiveWarn, WearDeviceMode.AUTO, true));
+        assertFalse(XiaomiLink.isObsoletePersistedWarning(unresponsiveWarn, WearDeviceMode.XIAOMI_VELA, true));
+
+        // Normal voice / control log entries are never touched.
+        GarageApp.UiEvent voiceEvent = new GarageApp.UiEvent(
+                1_700_000_002_000L, "已转交官方", "米家语音切换车锁", false);
+        assertFalse(XiaomiLink.isObsoletePersistedWarning(voiceEvent, WearDeviceMode.AUTO, false));
+    }
 }

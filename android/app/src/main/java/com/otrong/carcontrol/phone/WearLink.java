@@ -191,7 +191,7 @@ final class WearLink {
     void discoverVela() {
         if (discovery == null || !deviceMode().runsVela()) return;
         XiaomiLink xiaomi = vela();
-        if (xiaomi != null && xiaomi.isParkedWithoutService()) {
+        if (xiaomi != null) {
             xiaomi.recheckParkedService();
         }
         if (!discovery.prefersWatch()) return;

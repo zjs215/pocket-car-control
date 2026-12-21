@@ -156,9 +156,13 @@ public final class GarageApp extends Application {
         } catch (JSONException invalid) {
             savedEvents.clear();
         }
-        uiEvents.restore(savedEvents);
         brand = modules.brand();
         link = new WearLink(this, prefs, main, this::onBandMessage, this::onWearDisconnected, this::changed, this::note);
+        boolean hasMiWearService = !XiaomiLink.resolveWearableServicePackage(getPackageManager()).isEmpty();
+        boolean prunedObsoleteEvents = savedEvents.removeIf(event ->
+                XiaomiLink.isObsoletePersistedWarning(event, link.deviceMode(), hasMiWearService));
+        uiEvents.restore(savedEvents);
+        if (prunedObsoleteEvents) saveUiEvents(savedEvents);
         actions = new ActionRouter(this, prefs, main);
         main.post(this::tryResumeWearCommunication);
         if (modules.hasBrand()) {
