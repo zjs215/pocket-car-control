@@ -1,5 +1,17 @@
 # pocket-car-control 更新日志
 
+## 手机 0.6.31（199）
+
+- 新增多品牌通用蓝牙钥匙与可选关联车机蓝牙联动（#189）：新增 `GenericKeyAutomation`、`GenericKeyService` 与 `GenericKeyBindDialog`，支持动态覆盖吉利、极氪及非前台拉起品牌包；新增可选关联车机经典蓝牙（A2DP/HFP/ACL）防车内误锁抑制与 `ACL_DISCONNECTED` 10s 离车补锁辅助。
+- 吉利银河与领克统一蓝牙钥匙选定交互（#194）：抽出 `GenericKeyBindDialog.BindingAdapter` 轻量接口，将银河与领克的绑定入口及「钥匙规则与关联车机」统一接入「已连 BLE / 已配对 BLE / 12 秒实时扫描」弹窗，新增可选 `carAudioAddress` / `carAudioName` 持久化与品牌快照隔离，保留原有专有测距引擎与旧配置完全兼容。
+- 新增奇瑞 iCAR `6.5.5` 与东风奕派 `2.2.1` 在线适配包（#191）：上架 `icar-v1.brandpack`（`ICAR`）与 `yipai-v1.brandpack`（`YIPAI`，均 `minPhoneVersionCode: 198`），补充瞬态提示（`tvTime`）车况保护并新增 `BrandPackStore` 第 6 把受信任 EC P-256 公钥（`kid=83291498fb54f727`），`active-brands.json` 在线目录扩充至 22 必选 + 1 可选（`jiyue`）共 23 个品牌。
+- 修复 vivo / iQOO 蓝河手表熄屏待机后不自动重连（#193）：表端息屏保持活跃 GATT 会话不断链、广播重切前显式 `stopAdvertising()` 避开 `ALREADY_STARTED` 并放宽后台静默容差至 180s；手机端移除 90s 空闲强断改为 2.5s 待机保活，兼容既有系统常驻 BLE ACL 链路、`watch_bye` 封顶自动 `connectGatt` 探测、活跃 RPA 缓存及亮屏 / 解锁 / `ACL_CONNECTED` / 回前台自愈。
+- 兼容 12 小时制系统下的 24 小时制与跨零点小组件时间戳解析（#188）。
+
+## 腕上车控 0.6.17（141）
+
+- 修复 Vela 手表方形/矩形单屏有/无车图切换时油电量偶发消失与车图缓存竞态（#192）：将 `#flatSingleShell` 的有车图（`.square-summary`）与无车图（`.square-summary-no-car`）拆分为独立 `if` 分支节点避免 Yoga 原地切类属性残留，补齐油电量读数行宽度与布局复位声明，并收口非银河品牌 `resolveCarImageCache()` / `applyBrand()` / `saveCarImage()` 缓存绑定竞态。
+
 ## 手机 0.6.30（198）
 
 - 新增应用内更新检测与校验安装（#180）：
