@@ -5,8 +5,8 @@ import {
   CURSOR_DONE,
   SERVICE_UUID,
   TYPE_PHONE_CHUNK,
-  TYPE_WATCH_BYE,
   TYPE_WATCH_CHUNK,
+  TYPE_WATCH_IDLE,
   buildPhoneCursorFrame,
   buildPhoneResetFrame,
   createChunkAssembler,
@@ -16,8 +16,7 @@ import {
 import {
   ADVERTISE_SETTING,
   BACKGROUND_ADVERTISE_SETTING,
-  BYE_GRACE_DISCONNECT_MS,
-  BYE_POST_READ_DISCONNECT_MS,
+  BACKGROUND_PEER_SILENCE_DISCONNECT_MS,
   DISCONNECT_READVERTISE_MS,
   FOREGROUND_SERVICE_DATA,
   HEALTH_INTERVAL_MS,
@@ -36,12 +35,14 @@ function createFakeBleEnvironment(options = {}) {
   const advertisements = []
   let failAddCount = options.failAddCount || 0
   const rejectThreeArgAdv = !!options.rejectThreeArgAdv
+  const strictSingleAdvertise = options.strictSingleAdvertise !== false
 
   let readCb = null
   let writeCb = null
   let connCb = null
   let lastResponse = null
   let advertiseCount = 0
+  let currentlyAdvertising = false
 
   const gattInstance = {
     addService(svc) {
@@ -54,9 +55,13 @@ function createFakeBleEnvironment(options = {}) {
     },
     removeService(uuid) { events.push(['removeService', uuid]) },
     startAdvertising(setting, advData, scanResponse) {
+      if (strictSingleAdvertise && currentlyAdvertising) {
+        throw new Error('ADVERTISE_FAILED_ALREADY_STARTED')
+      }
       if (rejectThreeArgAdv && arguments.length >= 3) {
         throw new Error('3-arg startAdvertising unsupported on legacy firmware')
       }
+      currentlyAdvertising = true
       advertiseCount += 1
       const primaryUuid = (advData && Array.isArray(advData.serviceUuids) && advData.serviceUuids[0]) || ''
       const svcDataList = (scanResponse && scanResponse.serviceData) || (advData && advData.serviceData) || []
@@ -64,7 +69,10 @@ function createFakeBleEnvironment(options = {}) {
       advertisements.push({ setting, primaryUuid, markerBytes, hasScanResponse: !!scanResponse })
       events.push(['startAdvertising', primaryUuid || 'standby'])
     },
-    stopAdvertising() { events.push(['stopAdvertising']) },
+    stopAdvertising() {
+      currentlyAdvertising = false
+      events.push(['stopAdvertising'])
+    },
     subscribeCharacteristicRead(obj) { readCb = obj.callback },
     unsubscribeCharacteristicRead() { readCb = null },
     subscribeCharacteristicWrite(obj) { writeCb = obj.callback },
@@ -75,7 +83,10 @@ function createFakeBleEnvironment(options = {}) {
       lastResponse = resp
       events.push(['sendResponse', resp.transId, resp.status, new Uint8Array(resp.value).length])
     },
-    close() { events.push(['close']) }
+    close() {
+      currentlyAdvertising = false
+      events.push(['close'])
+    }
   }
 
   const ble = {
@@ -203,9 +214,11 @@ test('GATT server replies to ATT write synchronously before dispatching reassemb
   assert.equal(JSON.parse(step.text).type, 'status')
   env.phoneWrite(buildPhoneCursorFrame(step.msgId, CURSOR_DONE))
 
+  // Screen-off standby keeps connected session alive with IDLE frames rather than force-closing via BYE
   server.prepareExit()
-  const byePacket = env.phoneRead(299)
-  assert.equal(parseFrame(byePacket).type, TYPE_WATCH_BYE)
+  assert.equal(server.isConnected(), true)
+  const idlePacket = env.phoneRead(299)
+  assert.equal(parseFrame(idlePacket).type, TYPE_WATCH_IDLE)
   server.close()
 })
 
@@ -267,7 +280,7 @@ test('promotes connection on GATT read/write when BlueOS skips subscribeConnectS
   assert.equal(JSON.parse(step2.text).id, 'hello_reset')
   env.phoneWrite(buildPhoneCursorFrame(step2.msgId, CURSOR_DONE))
 
-  // Case C: Phone stops polling without BLE ACL disconnect -> watchdog recovers after PEER_SILENCE_DISCONNECT_MS
+  // Case C: Phone stops polling in foreground -> watchdog recovers after PEER_SILENCE_DISCONNECT_MS
   const advBeforeSilence = env.getAdvertiseCount()
   env.advance(PEER_SILENCE_DISCONNECT_MS + HEALTH_INTERVAL_MS)
   assert.equal(server.isConnected(), false)
@@ -281,8 +294,8 @@ test('promotes connection on GATT read/write when BlueOS skips subscribeConnectS
   server.close()
 })
 
-test('prepareExit on screen-off keeps SERVICE_UUID registered, switches to low-power standby advertising after BYE, and resumeForeground immediately broadcasts SERVICE_UUID', () => {
-  const env = createFakeBleEnvironment({ rejectThreeArgAdv: true })
+test('prepareExit keeps connected GATT session alive across standby Doze, and stops old advertiser before switching standby <-> foreground', () => {
+  const env = createFakeBleEnvironment({ rejectThreeArgAdv: true, strictSingleAdvertise: true })
   const connectionChanges = []
   let server = null
   server = createBleMailboxServer({
@@ -299,59 +312,60 @@ test('prepareExit on screen-off keeps SERVICE_UUID registered, switches to low-p
   })
 
   assert.equal(server.start(), true)
-  // Fallback to 2-arg startAdvertising still broadcasts SERVICE_UUID cleanly
+  assert.equal(server.lastError(), '')
   assert.equal(env.advertisements[env.advertisements.length - 1].primaryUuid, SERVICE_UUID)
 
-  // Connect over persistent OS BLE ACL link (no subscribeConnectStateChange(0) on GATT detach)
-  env.phoneWrite(buildPhoneResetFrame(), 1, true)
-  assert.equal(server.isConnected(), true)
-
-  // Screen turns off -> prepareExit() sends BYE on next phone poll, NEVER calls removeService!
+  // 1. Disconnected screen-off switches cleanly from foreground to standby (calling stopAdvertising first!)
   server.prepareExit()
   assert.equal(server.isInBackground(), true)
-  assert.equal(server.isServiceReady(), true)
-  assert.equal(env.events.some(e => e[0] === 'removeService'), false, 'must keep SERVICE_UUID registered on screen-off')
-
-  const bye = env.phoneRead(2)
-  assert.equal(parseFrame(bye).type, TYPE_WATCH_BYE)
-
-  // Even without subscribeConnectStateChange(0), server transitions to disconnected + standby advertising promptly
-  env.advance(BYE_POST_READ_DISCONNECT_MS + DISCONNECT_READVERTISE_MS + 20)
-  assert.equal(server.isConnected(), false)
+  assert.equal(server.lastError(), '')
   assert.equal(server.stage(), 'standby_advertising')
   const standbyAdv = env.advertisements[env.advertisements.length - 1]
   assert.equal(standbyAdv.primaryUuid, '')
   assert.deepEqual(standbyAdv.markerBytes, STANDBY_SERVICE_DATA)
   assert.deepEqual(standbyAdv.setting, BACKGROUND_ADVERTISE_SETTING)
 
-  // User raises wrist 2 seconds later -> resumeForeground immediately broadcasts SERVICE_UUID without waiting 18s
+  // 2. Raising wrist while disconnected stops standby advertising first and switches back to SERVICE_UUID
   server.resumeForeground()
   assert.equal(server.isInBackground(), false)
+  assert.equal(server.lastError(), '')
   assert.equal(server.stage(), 'advertising')
   const wakeAdv = env.advertisements[env.advertisements.length - 1]
   assert.equal(wakeAdv.primaryUuid, SERVICE_UUID)
   assert.deepEqual(wakeAdv.setting, ADVERTISE_SETTING)
 
-  // Also test silent disconnect during prepareExit (phone already closed GATT before polling BYE)
-  env.phoneWrite(buildPhoneResetFrame(), 10, true)
+  // 3. Once connected, screen-off standby keeps GATT connected even across 60s of phone Doze timer batching
+  env.phoneWrite(buildPhoneResetFrame(), 1, true)
   assert.equal(server.isConnected(), true)
   server.prepareExit()
-  env.advance(BYE_GRACE_DISCONNECT_MS + DISCONNECT_READVERTISE_MS + 20)
+  assert.equal(server.isInBackground(), true)
+  assert.equal(server.isServiceReady(), true)
+  assert.equal(server.isConnected(), true)
+  assert.equal(env.events.some(e => e[0] === 'removeService'), false)
+
+  env.advance(60000)
+  assert.equal(server.isConnected(), true, 'must tolerate phone screen-off Doze timer batching > 18s')
+
+  // Raising wrist while still connected stays online immediately with zero reconnect gap
+  server.resumeForeground()
+  assert.equal(server.isConnected(), true)
+  server.sendJson({ v: 1, id: 'status_instant', type: 'status' })
+  const statusChunk = env.phoneRead(21)
+  assert.equal(parseFrame(statusChunk).type, TYPE_WATCH_CHUNK)
+
+  // If phone genuinely vanishes in background beyond BACKGROUND_PEER_SILENCE_DISCONNECT_MS, server recovers
+  server.prepareExit()
+  env.advance(BACKGROUND_PEER_SILENCE_DISCONNECT_MS + HEALTH_INTERVAL_MS)
   assert.equal(server.isConnected(), false)
   assert.equal(server.stage(), 'standby_advertising')
-
-  // Manual phone reconnect while watch is still in standby (writes TYPE_PHONE_RESET) succeeds without stale BYE
-  env.phoneWrite(buildPhoneResetFrame(), 20, true)
-  assert.equal(server.isConnected(), true)
-  const helloChunk = env.phoneRead(21)
-  assert.equal(parseFrame(helloChunk).type, TYPE_WATCH_CHUNK)
+  assert.equal(server.lastError(), '')
 
   server.close()
   assert.equal(env.events.some(e => e[0] === 'removeService'), true, 'only close() unregisters SERVICE_UUID')
 })
 
-test('watchdog recovers failed addService and re-advertises after idle and disconnect', () => {
-  const env = createFakeBleEnvironment({ failAddCount: 1 })
+test('watchdog recovers failed addService and re-advertises after idle and disconnect without ALREADY_STARTED errors', () => {
+  const env = createFakeBleEnvironment({ failAddCount: 1, strictSingleAdvertise: true })
   const server = createBleMailboxServer({
     ble: env.ble,
     schedule: env.schedule,
@@ -364,10 +378,12 @@ test('watchdog recovers failed addService and re-advertises after idle and disco
 
   env.advance(REOPEN_AFTER_MS + HEALTH_INTERVAL_MS)
   assert.equal(server.isServiceReady(), true)
+  assert.equal(server.lastError(), '')
   const advAfterRecover = env.getAdvertiseCount()
   assert.ok(advAfterRecover >= 1)
 
   env.advance(READVERTISE_AFTER_MS + HEALTH_INTERVAL_MS)
+  assert.equal(server.lastError(), '')
   assert.ok(env.getAdvertiseCount() > advAfterRecover)
 
   env.triggerConnectUsingState('AA:BB:CC:DD:EE:FF', 2)
@@ -377,6 +393,7 @@ test('watchdog recovers failed addService and re-advertises after idle and disco
 
   env.triggerConnectUsingState('AA:BB:CC:DD:EE:FF', 0)
   env.advance(DISCONNECT_READVERTISE_MS + 50)
+  assert.equal(server.lastError(), '')
   assert.equal(env.getAdvertiseCount(), advWhileConnected + 1)
   server.close()
 })
