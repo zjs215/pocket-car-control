@@ -82,11 +82,11 @@ foreach ($file in 'latest.json', 'updates/latest.json', 'installer/latest.json')
 }
 
 $activePacks = @(& "$PSScriptRoot/Get-ActiveBrandPacks.ps1")
-if ($activePacks.Count -lt 18) {
-    throw "Expected at least 18 active brand packs from active-brands.json, got $($activePacks.Count)."
+if ($activePacks.Count -lt 19) {
+    throw "Expected at least 19 active brand packs from active-brands.json, got $($activePacks.Count)."
 }
-if ((@($activePacks | ForEach-Object { $_.Slug })) -contains 'leapmotor') {
-    throw 'Delisted brand leapmotor must not appear in active brand packs.'
+if ((@($activePacks | ForEach-Object { $_.Slug })) -notcontains 'leapmotor') {
+    throw 'Relisted brand leapmotor must appear in active brand packs.'
 }
 $previewCenter = Join-Path $root 'artifacts/brand-center-preview-check'
 if (Test-Path -LiteralPath $previewCenter) {
@@ -96,4 +96,11 @@ if (Test-Path -LiteralPath $previewCenter) {
 $previewCatalog = Get-Content -LiteralPath "$previewCenter/brands/catalog.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 if (@($previewCatalog.brands).Count -ne $activePacks.Count) {
     throw "Preview catalog brand count ($(@($previewCatalog.brands).Count)) does not match active packs ($($activePacks.Count))."
+}
+$foregroundTag = [regex]::Unescape('\u9700\u8df3\u5b98\u65b9App\uff08\u89e3\u9501/\u8bed\u97f3\uff09')
+foreach ($fgSlug in 'leapmotor', 'chery') {
+    $fgBrand = @($previewCatalog.brands | Where-Object { $_.id -eq $fgSlug })[0]
+    if (!$fgBrand -or ($fgBrand.features -notcontains $foregroundTag)) {
+        throw "Foreground-launch brand '$fgSlug' is missing required catalog feature tag '$foregroundTag'."
+    }
 }
