@@ -1,5 +1,24 @@
 # pocket-car-control 更新日志
 
+## 手机 0.6.30（198）
+
+- 新增应用内更新检测与校验安装（#180）：
+  - 新增 `AppUpdater`、`UpdateApkProvider` 与 `AppUpdateController`，解析主清单 `car.otrong.com/updates/latest.json` 与独立蓝河清单 `car.otrong.com/vivo/latest.json`，支持 12 小时自动检测冷却与跳过版本号持久化。
+  - 下载前强制校验对应版本的 `SHA256SUMS.txt`（文件大小与 SHA-256），兼容 APK v3.1 双签轮换证书校验；设置页「关于」分组新增「检查更新」入口，并支持穿戴端更新版本安全查询与安装助手 / 官网引导（拿不到表端版本时绝不误报弹窗）。
+- 修复 vivo / iQOO 蓝河手表息屏注销 GATT 服务、空表缓存与 RPA 旋转重连死锁（#185）：手机端遇到 `service_missing` 自动反射刷新 `BluetoothGatt` 缓存重扫，支持 RPA 旋转 `SERVICE_UUID` 扫描直连与静态地址 `6.5s` 看门狗快速切扫描，并避免向蓝河表端下发会引发息屏退出的 `autoExitSeconds`。
+- 未安装小米运动健康时禁止 SDK 空转报错（#168）：`WearDeviceMode.AUTO` 下静默跳过告警并保持经典蓝牙 SPP 待命，显式 `XIAOMI_VELA` 模式下仅提示一次并停止必定超时的 `getConnectedNodes()` 轮询，消除 10 秒后二次报错与队列堆积。
+- 多品牌官方车图原图直取与羽化优化（#178）：支持底层 `Bitmap` 原图直取、影棚底色抠除与抗锯齿柔化、半车身出血切边智能识别与 Hermite `smoothstep` 渐隐羽化，扩展 `.brandpack` `fields.vehicleImage` 并淘汰旧误抓车图缓存。
+- 极氪 `5.1.3`（`com.zeekrlife.mobile`）适配增强（#179）：补齐后备箱开闭 9 张图标及哨兵、充电口盖、除霜、座舱通风双态图标与米家语音指令，修复 `ZeekrWidget` 瞬态回执条遮挡时间戳导致的误报。
+- 新增红旗智联 `6.1.01` 在线适配包与定制字体位图遥测回读（#184）：
+  - 新增 `BitmapTextReader` 纯整数 `12×16` 字形模板识别与非数字相对时间墨迹摘要（`inkDigest`）锚定，`LiAuto` 图标按钮槽位上限扩展至 12 并新增 `HONGQI_EXTERNAL` 米家语音命名空间（16 项指令）。
+  - 上架 `hongqi-v1.brandpack`（`com.sunao.qm.qm_android`，`minPhoneVersionCode: 198`，保持红旗智联后台运行时支持后台静默车控），覆盖红旗 2.0 / 1.0 / E-QM5 共 10 项动作与奇淼字体位图续航回读。
+- 恢复上架零跑 `v2` 并统一标记跳前台品牌（#181）：将已验证需跳官方 App 执行的零跑 `v2` 与奇瑞汽车 `v2` 签发为 `"foregroundLaunch": true`（`minPhoneVersionCode: 196`），在品牌中心与 `ActionRouter` 统一标记与引导「需跳官方App（解锁/语音）」（连同本次新增红旗 `v1`，`active-brands.json` 在线目录达 20 必选 + 1 可选 `jiyue` 共 21 个品牌）。
+- 加速镜像页 `car.otrong.com` 顶部置顶夸克网盘合集下载入口（#182）。
+
+## 腕上车控 0.6.16（140）
+
+- 无真实同步车图时自适应纯净数字仪表布局（#175）：Vela 完整版 / Lite 版与 Android 手表 APK 在未同步真实车图时不再载入默认假车图，切换为纯净大字数字仪表布局并自动清理旧误抓车图缓存（#178），Lite RPK 体积进一步精简。
+
 ## 手机 0.6.29（197）
 
 - 新增首次单次免费声明弹窗（#174）：使用独立 `SharedPreferences("app_notices")` 持久化已读标记 `free_notice_shown_v1`，仅在主界面就绪、无覆盖页且无其他弹窗时展示一次，关闭或点击「我知道了」后不再重复弹出。

@@ -3,7 +3,7 @@
   "id": "HONGQI",
   "name": "红旗",
   "version": 1,
-  "minPhoneVersionCode": 197,
+  "minPhoneVersionCode": 198,
   "officialVersionName": "6.1.01",
   "packageName": "com.sunao.qm.qm_android",
   "provider": "com.qiming.hqzl.control.appwidget.VehStateAppWidget4x2Provider",
