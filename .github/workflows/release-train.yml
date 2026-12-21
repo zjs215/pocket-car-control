@@ -462,7 +462,7 @@ jobs:
           set -euo pipefail
           echo "Waiting for required checks on PR #${PR_NUM} (${PR_URL})..."
           sleep 10
-          gh pr checks "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --watch --interval 20 --fail-fast
+          gh pr checks "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --watch --interval 20
           echo "Checks passed! Attempting to merge PR #${PR_NUM}..."
           if gh pr merge "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --squash --delete-branch; then
             echo "Merged PR #${PR_NUM} into main."
