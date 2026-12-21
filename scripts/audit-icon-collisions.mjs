@@ -12,6 +12,7 @@ import {
   computeIconDigest16,
   decodeToPixels48,
   encodePngArgb,
+  hasLocalizedStrokeSeparation,
   hasUsableAlphaSilhouette,
   premultipliedL1Average,
 } from './lib/widget-icon-metrics.mjs';
@@ -182,17 +183,30 @@ export function auditIconSamples(samples) {
         continue;
       }
 
+      const localizedStrokeOk = sameActionOppositeDir && hasLocalizedStrokeSeparation(a.pixels48, b.pixels48);
+
       // At least one icon is mapped to an action, and the two icons do NOT represent the exact same Match target.
       if (l1 <= NEAR_MATCH_MAX_AVG) {
-        findings.push({
-          severity: 'CRITICAL',
-          code: 'CRITICAL_NEAR_COLLISION',
-          icons: [a.id, b.id],
-          premultipliedL1: l1,
-          alphaSilhouetteL1: alpha,
-          message: `严重近似碰撞：${a.id} [${formatRole(a)}] 与 ${b.id} [${formatRole(b)}] 预乘 L1 距离为 ${l1}（≤ nearMatch 命中上限 ${NEAR_MATCH_MAX_AVG}，低于 ${NEAR_MATCH_MIN_GAP} 安全间隔），存在跨动作误识别风险，必须排除或改用精确匹配`,
-        });
-      } else if (l1 < NEAR_MATCH_MAX_AVG + NEAR_MATCH_MIN_GAP) {
+        if (localizedStrokeOk) {
+          findings.push({
+            severity: 'INFO',
+            code: 'LOCALIZED_STROKE_SEPARATED',
+            icons: [a.id, b.id],
+            premultipliedL1: l1,
+            alphaSilhouetteL1: alpha,
+            message: `同动作正反图标局部笔画可消歧：${a.id} [${formatRole(a)}] 与 ${b.id} [${formatRole(b)}] 共享主体但具备清晰局部笔画差异（预乘 L1=${l1}），由 WidgetIcons.localizedStrokeSeparated 消歧`,
+          });
+        } else {
+          findings.push({
+            severity: 'CRITICAL',
+            code: 'CRITICAL_NEAR_COLLISION',
+            icons: [a.id, b.id],
+            premultipliedL1: l1,
+            alphaSilhouetteL1: alpha,
+            message: `严重近似碰撞：${a.id} [${formatRole(a)}] 与 ${b.id} [${formatRole(b)}] 预乘 L1 距离为 ${l1}（≤ nearMatch 命中上限 ${NEAR_MATCH_MAX_AVG}，低于 ${NEAR_MATCH_MIN_GAP} 安全间隔），存在跨动作误识别风险，必须排除或改用精确匹配`,
+          });
+        }
+      } else if (l1 < NEAR_MATCH_MAX_AVG + NEAR_MATCH_MIN_GAP && !localizedStrokeOk) {
         findings.push({
           severity: 'WARNING',
           code: 'LOW_NEAR_SEPARATION',

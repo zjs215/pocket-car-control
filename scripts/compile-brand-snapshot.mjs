@@ -629,6 +629,43 @@ function pickControlsProfile(catalog, primaryLayout, alternateLayout, meta, snap
     if (uniqueSlots.length >= 6) break;
   }
 
+  // 1b. Discover AdapterView (GridView / ListView / StackView) collection slots when static slots are absent.
+  if (uniqueSlots.length === 0) {
+    const adapterViews = allNodes.filter(
+      (n) => n.id && /GridView|ListView|StackView|AdapterView/.test(n.cls)
+    );
+    for (const av of adapterViews) {
+      const avPrefix = `${av.path}/`;
+      const directItems = allNodes
+        .filter((c) => c.path.startsWith(avPrefix) && c.path.slice(avPrefix.length).indexOf('/') === -1)
+        .sort((a, b) => Number(a.path.slice(avPrefix.length)) - Number(b.path.slice(avPrefix.length)));
+      for (let itemIdx = 0; itemIdx < directItems.length && uniqueSlots.length < 8; itemIdx++) {
+        const itemHost = directItems[itemIdx];
+        const itemPrefix = `${itemHost.path}/`;
+        const itemSubtree = allNodes.filter((c) => c.path === itemHost.path || c.path.startsWith(itemPrefix));
+        const itemIcons = itemSubtree.filter((c) => c.cls === 'ImageView' && c.id && !c.imageSkipped);
+        if (itemIcons.length === 0) continue;
+        const itemContainerNode = itemSubtree.find((c) => c.id && c.cls !== 'ImageView' && c.cls !== 'ProgressBar');
+        const itemBars = itemSubtree.filter((c) => (c.cls === 'ProgressBar' || c.progress) && c.id);
+        const mainIcon = itemIcons[0];
+        uniqueSlots.push({
+          collection: av.id,
+          index: itemIdx,
+          container: itemContainerNode ? itemContainerNode.id : mainIcon.id,
+          icon: mainIcon.id,
+          activeIcon: '',
+          progress: itemBars[0]?.id || '',
+          iconRef: mainIcon.iconRef,
+          diffIconChanged: mainIcon.diffIconChanged,
+        });
+      }
+      if (uniqueSlots.length > 0) {
+        seenContainers.add(av.id);
+        break;
+      }
+    }
+  }
+
   if (uniqueSlots.length === 0) {
     reviewNotes.push('未在当前帧检出可点击的车控图标槽位，已生成 4 个占位槽位，请确认官方小组件是否处于已登录车主态。');
     for (let i = 1; i <= 4; i++) {
@@ -687,7 +724,13 @@ function pickControlsProfile(catalog, primaryLayout, alternateLayout, meta, snap
 
   // 4. Build valid Schema 2 controls object (omitting empty optional keys per LiAuto.java).
   const slotsJson = uniqueSlots.map((s) => {
-    const item = { container: s.container, icon: s.icon };
+    const item = {};
+    if (s.collection !== undefined) {
+      item.collection = s.collection;
+      item.index = s.index;
+    }
+    item.container = s.container;
+    item.icon = s.icon;
     if (s.progress) item.progress = s.progress;
     if (s.activeIcon) item.activeIcon = s.activeIcon;
     return item;

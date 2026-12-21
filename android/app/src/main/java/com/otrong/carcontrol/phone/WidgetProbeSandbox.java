@@ -139,6 +139,13 @@ final class WidgetProbeSandbox {
                 main.post(refreshWorkstationUi);
             }
         }
+
+        @Override public void requestLayout() {
+            super.requestLayout();
+            if (revision >= 1L && workstationDialog != null && workstationDialog.isShowing()) {
+                scheduleAutoCapture(false);
+            }
+        }
     }
 
     WidgetProbeSandbox(MainActivity activity, GarageApp app, ThemeDialogs dialogs) {

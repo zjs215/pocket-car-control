@@ -253,7 +253,7 @@ function tmpDirSafe(p) {
 
 test('replay synthesis: existing icon_buttons brand-packs compile cleanly into valid Schema 2 rules', () => {
   const brandPacksDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../brand-packs');
-  const targets = ['byd.json', 'nio.json', 'onvo.json', 'leapmotor.json', 'voyah.json', 'gwm.json', 'changan.json'];
+  const targets = ['byd.json', 'nio.json', 'onvo.json', 'leapmotor.json', 'voyah.json', 'gwm.json', 'changan.json', 'aion.json'];
   for (const file of targets) {
     const orig = JSON.parse(fs.readFileSync(path.join(brandPacksDir, file), 'utf8'));
     assert.equal(orig.controls?.profile, 'icon_buttons', file);
@@ -276,22 +276,37 @@ test('replay synthesis: existing icon_buttons brand-packs compile cleanly into v
     const timeId = Array.isArray(orig.fields.time) ? orig.fields.time[0] : orig.fields.time;
     nodes.push({ path: `0/${idx++}`, cls: 'TextView', id: timeId, vis: 'V', click: true, bounds: [600, 40, 280, 90], text: '更新于：<HH:MM>' });
 
-    orig.controls.slots.forEach((s, slotIdx) => {
-      const basePath = `0/${idx++}`;
-      const x = 50 + slotIdx * 230;
-      if (s.container === s.icon) {
-        nodes.push({ path: basePath, cls: 'ImageView', id: s.container, vis: 'V', click: true, bounds: [x, 740, 180, 180] });
-      } else {
-        nodes.push({ path: basePath, cls: 'FrameLayout', id: s.container, vis: 'V', click: true, bounds: [x, 740, 180, 180] });
-        nodes.push({ path: `${basePath}/0`, cls: 'ImageView', id: s.icon, vis: 'V', bounds: [x + 20, 760, 120, 140] });
-        if (s.activeIcon) {
-          nodes.push({ path: `${basePath}/1`, cls: 'ImageView', id: s.activeIcon, vis: 'G', bounds: [x + 20, 760, 120, 140] });
+    const hasCollectionSlots = orig.controls.slots.some((s) => s.collection !== undefined);
+    if (hasCollectionSlots) {
+      const colId = orig.controls.slots[0].collection;
+      const colPath = `0/${idx++}`;
+      nodes.push({ path: colPath, cls: 'GridView', id: colId, vis: 'V', bounds: [650, 120, 300, 760] });
+      orig.controls.slots.forEach((s, slotIdx) => {
+        const hostPath = `${colPath}/${slotIdx}`;
+        const x = 660 + (slotIdx % 2) * 140;
+        const y = 130 + Math.floor(slotIdx / 2) * 190;
+        nodes.push({ path: hostPath, cls: 'AdapterChildHostView', vis: 'V', bounds: [x, y, 120, 170] });
+        nodes.push({ path: `${hostPath}/0`, cls: 'FrameLayout', id: s.container, vis: 'V', bounds: [x, y, 120, 170] });
+        nodes.push({ path: `${hostPath}/0/0`, cls: 'ImageView', id: s.icon, vis: 'V', bounds: [x + 20, y + 20, 80, 80] });
+      });
+    } else {
+      orig.controls.slots.forEach((s, slotIdx) => {
+        const basePath = `0/${idx++}`;
+        const x = 50 + slotIdx * 230;
+        if (s.container === s.icon) {
+          nodes.push({ path: basePath, cls: 'ImageView', id: s.container, vis: 'V', click: true, bounds: [x, 740, 180, 180] });
+        } else {
+          nodes.push({ path: basePath, cls: 'FrameLayout', id: s.container, vis: 'V', click: true, bounds: [x, 740, 180, 180] });
+          nodes.push({ path: `${basePath}/0`, cls: 'ImageView', id: s.icon, vis: 'V', bounds: [x + 20, 760, 120, 140] });
+          if (s.activeIcon) {
+            nodes.push({ path: `${basePath}/1`, cls: 'ImageView', id: s.activeIcon, vis: 'G', bounds: [x + 20, 760, 120, 140] });
+          }
+          if (s.progress) {
+            nodes.push({ path: `${basePath}/2`, cls: 'ProgressBar', id: s.progress, vis: 'G', progress: { min: 0, max: 100, val: 0, indeterminate: true } });
+          }
         }
-        if (s.progress) {
-          nodes.push({ path: `${basePath}/2`, cls: 'ProgressBar', id: s.progress, vis: 'G', progress: { min: 0, max: 100, val: 0, indeterminate: true } });
-        }
-      }
-    });
+      });
+    }
 
     const snap = {
       schema: 'pcc-widget-snapshot/v1',

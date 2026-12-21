@@ -84,7 +84,8 @@ final class MiHomeCommandList {
     }
 
     private static String label(BrandConfig brand, MiHomeVoice.Command command) {
-        if (BrandConfig.BYD_NAMESPACE.equals(brand.namespace)) {
+        if (BrandConfig.BYD_NAMESPACE.equals(brand.namespace)
+                || BrandConfig.AION_NAMESPACE.equals(brand.namespace)) {
             return MiHomeVoice.commandLabel(brand.namespace, command);
         }
         if (BrandConfig.YIPAI_NAMESPACE.equals(brand.namespace)) return switch (command) {

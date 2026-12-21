@@ -32,13 +32,26 @@ final class BrandConfig {
     final SlotMode slotMode;
     final int heightDp, hostId;
     final String cardsKey;
-    record Slot(String container, String icon, String progress, String activeIcon, String labelView) {
+    record Slot(String container, String icon, String progress, String activeIcon, String labelView,
+                String collection, int itemIndex) {
+        Slot(String container, String icon, String progress, String activeIcon, String labelView) {
+            this(container, icon, progress, activeIcon, labelView, "", -1);
+        }
+
         Slot(String container, String icon, String progress, String activeIcon) {
-            this(container, icon, progress, activeIcon, "");
+            this(container, icon, progress, activeIcon, "", "", -1);
         }
 
         Slot(String container, String icon, String progress) {
-            this(container, icon, progress, "", "");
+            this(container, icon, progress, "", "", "", -1);
+        }
+
+        boolean isCollectionItem() {
+            return collection != null && !collection.isEmpty() && itemIndex >= 0;
+        }
+
+        String slotKey() {
+            return isCollectionItem() ? collection + "_" + itemIndex : container;
         }
     }
     final List<Slot> slotModels;
@@ -87,7 +100,7 @@ final class BrandConfig {
         slotMode = SlotMode.DYNAMIC;
         heightDp = 150;
         slotModels = ownerButtons != null ? ownerButtons.slots() : controls == null ? List.of() : controls.slots();
-        slots = Collections.unmodifiableList(slotModels.stream().map(Slot::container).collect(Collectors.toList()));
+        slots = Collections.unmodifiableList(slotModels.stream().map(Slot::slotKey).collect(Collectors.toList()));
         energyBars = List.of();
         loading = ownerButtons != null ? List.of(pack.owner().loading())
                 : controls == null ? List.of() : controls.loading();
@@ -219,7 +232,15 @@ final class BrandConfig {
     }
     boolean recognizedIconsOnly() { return externalControl() || this == GEELY || this == ZEEKR; }
 
-    Slot slot(String container) { return slotModels.stream().filter(slot -> slot.container().equals(container)).findFirst().orElse(null); }
+    boolean hasCollectionSlots() { return slotModels.stream().anyMatch(Slot::isCollectionItem); }
+
+    Slot slot(String container) {
+        return slotModels.stream()
+                .filter(slot -> slot.slotKey().equals(container)
+                        || (!slot.isCollectionItem() && slot.container().equals(container)))
+                .findFirst()
+                .orElse(null);
+    }
     static List<BrandConfig> options() { return ModuleRegistry.BRAND_CONFIGS; }
 
     static final String JIYUE_NAMESPACE = "JIYUE_EXTERNAL";
@@ -246,6 +267,7 @@ final class BrandConfig {
     static final String ICAR_NAMESPACE = "ICAR_EXTERNAL";
     static final String YIPAI_NAMESPACE = "YIPAI_EXTERNAL";
     static final String ARCFOX_NAMESPACE = "ARCFOX_EXTERNAL";
+    static final String AION_NAMESPACE = "AION_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

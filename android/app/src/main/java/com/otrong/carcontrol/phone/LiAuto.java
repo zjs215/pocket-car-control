@@ -206,20 +206,44 @@ final class LiAuto {
             var containers = new java.util.HashSet<String>();
             var slotIcons = new java.util.HashSet<String>();
             var slotLabelViews = new java.util.HashSet<String>();
+            var collectionPositions = new java.util.HashSet<String>();
+            var collectionIds = new java.util.HashSet<String>();
             var slotsJson = value.getJSONArray("slots");
             if (slotsJson.length() < 1 || slotsJson.length() > 12) throw new JSONException("车控位置数量无效");
             for (int i = 0; i < slotsJson.length(); i++) {
                 var slot = slotsJson.getJSONObject(i);
+                boolean hasCollection = slot.has("collection");
+                boolean hasIndex = slot.has("index");
+                if (hasCollection != hasIndex) {
+                    throw new JSONException("集合车控槽位需同时声明 collection 与 index");
+                }
+                String collection = hasCollection ? BrandPack.resource(slot, "collection") : "";
+                int itemIndex = hasIndex ? slot.getInt("index") : -1;
+                if (hasIndex && (itemIndex < 0 || itemIndex >= 12)) {
+                    throw new JSONException("集合车控槽位索引超出范围");
+                }
                 String container = BrandPack.resource(slot, "container");
                 String icon = BrandPack.resource(slot, "icon");
                 String progress = slot.has("progress") ? BrandPack.resource(slot, "progress") : "";
                 String activeIcon = slot.has("activeIcon") ? BrandPack.resource(slot, "activeIcon") : "";
                 String labelView = slot.has("label") ? BrandPack.resource(slot, "label") : "";
-                if (!containers.add(container) || !slotIcons.add(icon)
-                        || (!activeIcon.isEmpty() && !slotIcons.add(activeIcon))
-                        || (!labelView.isEmpty() && !slotLabelViews.add(labelView)))
+                if (!activeIcon.isEmpty() && activeIcon.equals(icon)) {
                     throw new JSONException("车控位置重复");
-                slots.add(new BrandConfig.Slot(container, icon, progress, activeIcon, labelView));
+                }
+                if (hasCollection) {
+                    if (containers.contains(collection) || !collectionPositions.add(collection + "#" + itemIndex)) {
+                        throw new JSONException("车控位置重复");
+                    }
+                    collectionIds.add(collection);
+                    if (!labelView.isEmpty()) slotLabelViews.add(labelView);
+                } else {
+                    if (collectionIds.contains(container) || !containers.add(container) || !slotIcons.add(icon)
+                            || (!activeIcon.isEmpty() && !slotIcons.add(activeIcon))
+                            || (!labelView.isEmpty() && !slotLabelViews.add(labelView))) {
+                        throw new JSONException("车控位置重复");
+                    }
+                }
+                slots.add(new BrandConfig.Slot(container, icon, progress, activeIcon, labelView, collection, itemIndex));
             }
             var actionLabels = new LinkedHashMap<CarAction, String>();
             var icons = new LinkedHashMap<String, WidgetIcons.Match>();

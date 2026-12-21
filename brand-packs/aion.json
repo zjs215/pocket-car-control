@@ -1,0 +1,194 @@
+{
+  "schema": 2,
+  "id": "AION",
+  "name": "广汽埃安",
+  "version": 1,
+  "minPhoneVersionCode": 201,
+  "officialVersionName": "3.9.26",
+  "packageName": "com.gacne.www",
+  "provider": "com.gacne.www.main.widget.MiddleAppWidget",
+  "officialVersion": 236,
+  "certificate": "0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d",
+  "layout": "middle_app_widget",
+  "icon": {
+    "path": "aion/v1/icon.webp",
+    "sha256": "fae6cb8ff33b8d5275d58178bdf205f9511c3450d9bc26cf1221127030b6745f"
+  },
+  "changeNotes": "新增广汽埃安 3.9.26 4x2/4x4 小组件（MiddleAppWidget）试装适配：支持 GridView 集合槽位寻址与后台静默车控，识别车锁、空调、车窗、透气、尾箱、天窗、远控上电、一键备车、杀毒净化、寻车共 10 项，接入语音、快捷磁贴与通用蓝牙钥匙。",
+  "fields": {
+    "vehicleImage": "iv_car",
+    "login": "tv_start_hyper",
+    "noCar": "vgContainer",
+    "electric": "tv_mileage",
+    "battery": "tv_show_progress",
+    "electricBars": [
+      "p_bar_charge"
+    ],
+    "motion": "tvTipsHarmonyOS",
+    "time": "tv_refresh"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "rl_root",
+    "alternateLayout": [
+      "normal_app_widget",
+      "middle_app_empty_widget",
+      "normal_app_empty_widget"
+    ],
+    "settings": "iv_edit_capability",
+    "refresh": "tv_refresh",
+    "iconPrefix": "ic_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "collection": "gv_feature",
+        "index": 0,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 1,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 2,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 3,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 4,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 5,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 6,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      },
+      {
+        "collection": "gv_feature",
+        "index": 7,
+        "container": "fl_btn_bg",
+        "icon": "iv_img"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_open"
+        ],
+        "lock": [
+          "lock_close"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_condition_open"
+        ],
+        "close": [
+          "air_condition_close"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_open"
+        ],
+        "close": [
+          "window_close"
+        ]
+      },
+      {
+        "id": "window_vent",
+        "label": "透气模式",
+        "direction": "open",
+        "tap": [
+          "ventilation_mode_open"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_open"
+        ],
+        "close": [
+          "trunk_close"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "skylight_open"
+        ],
+        "close": [
+          "skylight_close"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "open": [
+          "engine_open"
+        ],
+        "close": [
+          "engine_close"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "一键备车",
+        "open": [
+          "one_click_prepare_car_open"
+        ],
+        "close": [
+          "one_click_prepare_car_close"
+        ]
+      },
+      {
+        "id": "purify",
+        "label": "杀毒净化",
+        "open": [
+          "one_click_antivirus_open"
+        ],
+        "close": [
+          "one_click_antivirus_close"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find_car_open",
+          "light_open",
+          "light_close",
+          "horn_open",
+          "horn_close"
+        ]
+      }
+    ]
+  }
+}

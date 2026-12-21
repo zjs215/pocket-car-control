@@ -26,6 +26,7 @@
 - [iCAR v1](icar-v1.brandpack)
 - [东风奕派 v1](yipai-v1.brandpack)
 - [极狐 v2](arcfox-v2.brandpack)
+- [广汽埃安 v1](aion-v1.brandpack)
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -202,3 +203,9 @@
 官方 App 3.4.37（334，`com.bjev.arcfox`），最低手机版本 0.7.1（201，推荐搭配最新手机端），支持官方 4×2 远程车控小组件 `com.arcfox.widget.RemoteControlWidgetProvider`（布局 `control_vehicle_widget`）。极狐卡片布局不含独立更新时间 `TextView`，通过 `timePolicy: "host_observed"` 以宿主真实收到有效车况 `RemoteViews` 的时刻作为同步时间锚点（显示 `同步于 HH:mm`，并在卡内二次确认遮罩弹出/收起且遥测未变化时保持原时间戳不伪造刷新）；同时从合并文案 `tv_millage_info`（如 `电量 85%  520km`）提取唯一电量百分比与纯电续航，同步车辆名称（`tv_vehicle_model`）、车型封面（`iv_car_cover`）与操作反馈条（`tv_widget_feedback`），自动拦截初始未登录层（`rl_initial`）与 `电量 --%  --km` 空占位。
 
 四槽 `icon_buttons`（`action_lock` / `action_air` / `action_window` / `action_find`）结合槽位文本标签（`tv_action_lock` / `tv_action_air` / `tv_action_window` / `tv_action_find`）与 `ic_widgets_*` 图标精确识别车锁、空调、车窗与寻车开关方向；点击任一车控后由 `confirmOverlay` 状态机等待卡内确认遮罩（`layout_confirm_overlay`）可见、核对确认标题（`tv_confirm_title`）与待执行动作关键字一致后自动补点 `action_confirm_submit`（超时或取消时自动点击 `action_confirm_cancel` 复位遮罩）。接入米家语音（`ARCFOX_EXTERNAL`：测试、切换车锁、上锁、解锁、空调、开启空调、关闭空调、切换车窗、开窗、关窗、寻车）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `380af38c43652169f3be47391324537c76c69437ee74184cb3b3c7881b0bbd95`；因 APK 经百度加固，登录态下各车型的按钮开关文案变体及确认后后台广播表现仍请车主在安全环境下实车确认。
+
+## 广汽埃安 v1
+
+官方 App 3.9.26（236，`com.gacne.www`），支持官方 4×2 车控小组件 `com.gacne.www.main.widget.MiddleAppWidget`（布局 `middle_app_widget`，同时兼容带车型大图 `iv_car` 的 4×4 布局 `normal_app_widget`）；不要绑定无车控按钮的 2×2 `SmallAppWidget`。建议在系统多任务锁定「**广汽埃安**」App 后台运行以保持 `action_button_refresh` 与 `action_item_click_*` 后台广播静默响应。
+
+支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等前台页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。

@@ -63,7 +63,7 @@ final class WidgetIcons {
                 catalog = new Catalog(version, density, nightMode, load(resources));
                 catalogs.put(resources, catalog);
             }
-            return matchRendered(drawable, catalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, false, false);
+            return matchRendered(drawable, catalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, false, false, false);
         }
         if (config.iconPrefix == null) return null;
         if (drawable instanceof BitmapDrawable bitmapDrawable) {
@@ -77,6 +77,9 @@ final class WidgetIcons {
             if (exact != null) return exact;
         }
         if (allowsRenderedFallback(config)) {
+            boolean allowRasterAlpha = config.hasCollectionSlots()
+                    || image.getColorFilter() != null
+                    || image.getImageTintList() != null;
             if (drawable instanceof BitmapDrawable bitmapDrawable) {
                 Bitmap raw = bitmapDrawable.getBitmap();
                 if (raw != null && !raw.isRecycled()) {
@@ -86,7 +89,7 @@ final class WidgetIcons {
                         Catalog nativeCatalog = getRenderedCatalog(
                                 resources, version, density, nightMode, width, height);
                         Match nativeMatch = matchRendered(
-                                drawable, nativeCatalog, width, height, true, activeSlotView);
+                                drawable, nativeCatalog, width, height, true, activeSlotView, allowRasterAlpha);
                         if (nativeMatch != null) {
                             return nativeMatch.action() != null ? nativeMatch : null;
                         }
@@ -96,7 +99,8 @@ final class WidgetIcons {
             Catalog renderedCatalog = getRenderedCatalog(
                     resources, version, density, nightMode, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
             Match fallback = matchRendered(
-                    drawable, renderedCatalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, true, activeSlotView);
+                    drawable, renderedCatalog, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE, true, activeSlotView,
+                    allowRasterAlpha);
             return fallback != null && fallback.action() != null ? fallback : null;
         }
         return null;
@@ -154,13 +158,14 @@ final class WidgetIcons {
     }
 
     private static Match matchRendered(Drawable drawable, Catalog catalog, int width, int height,
-                                       boolean allowAlphaFallback, boolean activeSlotView) {
+                                       boolean allowAlphaFallback, boolean activeSlotView,
+                                       boolean allowRasterAlpha) {
         Bitmap bitmap = renderIcon(drawable, width, height);
         try {
             Match match = uniqueMatch(bitmap, catalog);
             if (match == null) match = nearMatch(bitmap, catalog);
             if (match == null && allowAlphaFallback) {
-                match = alphaMatch(bitmap, catalog, activeSlotView);
+                match = alphaMatch(bitmap, catalog, activeSlotView, allowRasterAlpha);
             }
             return match;
         } finally {
@@ -257,6 +262,7 @@ final class WidgetIcons {
         if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
                 || references == null || references.isEmpty()) return null;
         Map<Match, Long> costs = new LinkedHashMap<>();
+        Map<Match, int[]> bestRefs = new LinkedHashMap<>();
         for (Map.Entry<Match, int[]> ref : references) {
             int[] reference = ref.getValue();
             if (reference == null || reference.length != sample.length) continue;
@@ -273,21 +279,30 @@ final class WidgetIcons {
                 cost += Math.abs(aa - ba) + Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
             }
             Long prior = costs.get(ref.getKey());
-            if (prior == null || cost < prior) costs.put(ref.getKey(), cost);
+            if (prior == null || cost < prior) {
+                costs.put(ref.getKey(), cost);
+                bestRefs.put(ref.getKey(), reference);
+            }
         }
         Match bestMatch = null;
         Match secondMatch = null;
         long bestCost = Long.MAX_VALUE;
         long secondCost = Long.MAX_VALUE;
+        long thirdCost = Long.MAX_VALUE;
         for (Map.Entry<Match, Long> entry : costs.entrySet()) {
-            if (entry.getValue() < bestCost) {
+            long value = entry.getValue();
+            if (value < bestCost) {
+                thirdCost = secondCost;
                 secondCost = bestCost;
                 secondMatch = bestMatch;
-                bestCost = entry.getValue();
+                bestCost = value;
                 bestMatch = entry.getKey();
-            } else if (entry.getValue() < secondCost) {
-                secondCost = entry.getValue();
+            } else if (value < secondCost) {
+                thirdCost = secondCost;
+                secondCost = value;
                 secondMatch = entry.getKey();
+            } else if (value < thirdCost) {
+                thirdCost = value;
             }
         }
         double unit = sample.length * 4.0;
@@ -296,7 +311,13 @@ final class WidgetIcons {
         if (secondMatch != null) {
             double secondGap = secondCost / unit - bestAverage;
             boolean thinStrokeSeparated = bestAverage <= 2.5 && secondGap >= 2.5 && secondCost * 2L >= bestCost * 5L;
-            if (secondGap < 5.0 && !thinStrokeSeparated) return null;
+            if (secondGap >= 5.0 || thinStrokeSeparated) return bestMatch;
+            boolean wellSeparatedFromThird = thirdCost == Long.MAX_VALUE || thirdCost / unit - bestAverage >= 5.0;
+            if (bestAverage <= 3.5 && wellSeparatedFromThird
+                    && localizedStrokeSeparated(sample, bestRefs.get(bestMatch), bestRefs.get(secondMatch))) {
+                return bestMatch;
+            }
+            return null;
         }
         return bestMatch;
     }
@@ -304,7 +325,8 @@ final class WidgetIcons {
     // Some vector-backed widgets (e.g. NIO, Hajirui) apply tint in day/night or active/inactive states,
     // shifting RGB while preserving the alpha silhouette. When two icons of the same switch action share an
     // identical silhouette (e.g. off vs on fan), disambiguate only via the active/inactive slot view.
-    private static Match alphaMatch(Bitmap bitmap, Catalog catalog, boolean activeSlotView) {
+    private static Match alphaMatch(Bitmap bitmap, Catalog catalog, boolean activeSlotView,
+                                    boolean allowRasterAlpha) {
         if (bitmap == null || bitmap.isRecycled()) return null;
         int width = bitmap.getWidth();
         int height = bitmap.getHeight();
@@ -313,7 +335,7 @@ final class WidgetIcons {
         bitmap.getPixels(sample, 0, width, 0, 0, width, height);
         List<Map.Entry<Match, int[]>> references = new ArrayList<>();
         for (Icon icon : catalog.icons()) {
-            if (!icon.vector()) continue;
+            if (!icon.vector() && !allowRasterAlpha) continue;
             Bitmap candidate = icon.bitmap();
             if (candidate.getWidth() != width || candidate.getHeight() != height) continue;
             int[] pixels = new int[sample.length];

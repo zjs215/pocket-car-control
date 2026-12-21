@@ -8,6 +8,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -228,20 +229,125 @@ final class WidgetTree {
         return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
     }
 
+    private record ResolvedSlot(BrandConfig.Slot model, View slotRoot, View itemHost,
+                                AdapterView<?> adapterView) {}
+
+    private ResolvedSlot resolveSlot(View root, BrandConfig.Slot model) {
+        if (root == null || model == null) return null;
+        if (!model.isCollectionItem()) {
+            View slot = named(root, model.container());
+            return slot == null ? null : new ResolvedSlot(model, slot, slot, null);
+        }
+        View col = named(root, model.collection());
+        if (!(col instanceof ViewGroup group)) return null;
+        AdapterView<?> av = group instanceof AdapterView<?> a ? a : null;
+        int childIdx = av != null ? model.itemIndex() - av.getFirstVisiblePosition() : model.itemIndex();
+        if (childIdx < 0 || childIdx >= group.getChildCount()) return null;
+        View itemHost = group.getChildAt(childIdx);
+        if (itemHost == null || itemHost.getVisibility() != View.VISIBLE) return null;
+        View slot = model.container().equals(resource(itemHost)) || model.container().equals(model.collection())
+                ? itemHost : named(itemHost, model.container());
+        return slot == null ? null : new ResolvedSlot(model, slot, itemHost, av);
+    }
+
+    private View resolveSlotClickTarget(ResolvedSlot resolved, View icon, View root, boolean requireBounds) {
+        if (resolved == null) return null;
+        View slot = resolved.slotRoot();
+        View click = clickable(slot, root, requireBounds)
+                ? slot : unique(slot, view -> clickable(view, root, requireBounds));
+        if (click == null && icon != null && clickable(icon, root, requireBounds)) {
+            click = icon;
+        }
+        if (click == null && resolved.adapterView() != null
+                && adapterItemClickable(resolved.itemHost(), resolved.adapterView(), root, requireBounds)) {
+            click = resolved.itemHost();
+        }
+        return click;
+    }
+
+    private boolean adapterItemClickable(View itemHost, AdapterView<?> adapterView,
+                                         View root, boolean requireBounds) {
+        if (itemHost == null || adapterView == null || adapterView.getOnItemClickListener() == null) {
+            return false;
+        }
+        for (View current = itemHost; current != null; ) {
+            if (!current.isEnabled() || current.getVisibility() != View.VISIBLE
+                    || requireBounds && (current.getWidth() <= 0 || current.getHeight() <= 0)) {
+                return false;
+            }
+            if (current == root) return true;
+            current = current.getParent() instanceof View parent ? parent : null;
+        }
+        return false;
+    }
+
+    static boolean performViewOrAdapterItemClick(View targetView) {
+        if (targetView == null) return false;
+        if (targetView.isClickable() && targetView.hasOnClickListeners()) {
+            return targetView.performClick();
+        }
+        for (View cur = targetView; cur != null; ) {
+            if (cur.getParent() instanceof AdapterView<?> adapterView) {
+                if (!adapterView.isEnabled() || adapterView.getOnItemClickListener() == null) {
+                    return false;
+                }
+                int position = adapterView.getPositionForView(cur);
+                if (position == AdapterView.INVALID_POSITION) {
+                    int childIndex = adapterView.indexOfChild(cur);
+                    if (childIndex < 0) return false;
+                    position = adapterView.getFirstVisiblePosition() + childIndex;
+                }
+                long itemId = adapterView.getItemIdAtPosition(position);
+                return adapterView.performItemClick(cur, position, itemId);
+            }
+            cur = cur.getParent() instanceof View parent ? parent : null;
+        }
+        return targetView.performClick();
+    }
+
+    String collectionStateSignature(View root) {
+        if (root == null || !config.hasCollectionSlots()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (BrandConfig.Slot model : config.slotModels) {
+            if (!model.isCollectionItem()) continue;
+            ResolvedSlot resolved = resolveSlot(root, model);
+            sb.append(model.slotKey()).append('=');
+            if (resolved == null) {
+                sb.append("null;");
+                continue;
+            }
+            View iconView = named(resolved.slotRoot(), model.icon());
+            Drawable drawable = iconView instanceof ImageView iv ? iv.getDrawable() : null;
+            int bitmapGen = 0;
+            if (drawable instanceof BitmapDrawable bd && bd.getBitmap() != null && !bd.getBitmap().isRecycled()) {
+                bitmapGen = bd.getBitmap().getGenerationId();
+            } else if (drawable != null) {
+                bitmapGen = System.identityHashCode(drawable);
+            }
+            sb.append(resolved.itemHost().getWidth()).append('x').append(resolved.itemHost().getHeight())
+                    .append('@').append(bitmapGen).append(';');
+        }
+        return sb.toString();
+    }
+
     /** Locates an already-bound lock slot click view even when only the card header spinner is refreshing. */
     View slotClickTarget(ViewGroup root, String slotName) {
         if (root == null || slotName == null || slotName.isEmpty() || confirmationVisible(root)) return null;
-        View slot = named(root, slotName);
-        if (slot == null || slotLoading(slot)) return null;
-        return unique(slot, view -> clickable(view, root, false));
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || slotLoading(resolved.slotRoot(), model)) return null;
+        View icon = model == null ? null : named(resolved.slotRoot(), model.icon());
+        return resolveSlotClickTarget(resolved, icon, root, false);
     }
 
     boolean slotLoading(View root, String slotName) {
-        return slotLoading(named(root, slotName));
+        BrandConfig.Slot model = config.slot(slotName);
+        ResolvedSlot resolved = resolveSlot(root, model);
+        return resolved != null && slotLoading(resolved.slotRoot(), model);
     }
 
     boolean slotVisible(View root, String slotName) {
-        return named(root, slotName) != null;
+        return resolveSlot(root, config.slot(slotName)) != null;
     }
 
     boolean overlayFeedbackVisible(View root) {
@@ -257,20 +363,29 @@ final class WidgetTree {
 
     boolean slotVisibleWithoutClickTarget(ViewGroup root, String slotName) {
         if (root == null || slotName == null || slotName.isEmpty()) return false;
-        View slot = named(root, slotName);
-        if (slot == null || slotLoading(slot)) return false;
-        if (clickable(slot, root) || unique(slot, view -> clickable(view, root)) != null) return false;
         BrandConfig.Slot model = config.slot(slotName);
-        if (model == null) return false;
-        View icon = named(slot, model.icon());
-        return icon != null && clickable(icon, root) == false;
+        ResolvedSlot resolved = resolveSlot(root, model);
+        if (resolved == null || slotLoading(resolved.slotRoot(), model)) return false;
+        View icon = named(resolved.slotRoot(), model.icon());
+        if (resolveSlotClickTarget(resolved, icon, root, true) != null) return false;
+        return icon != null;
     }
 
     boolean anyVisibleSlotNeedsLayout(View root) {
         if (root == null) return false;
         for (BrandConfig.Slot model : config.slotModels) {
-            View slot = named(root, model.container());
-            if (slot == null) continue;
+            if (model.isCollectionItem()) {
+                View col = named(root, model.collection());
+                if (col == null) continue;
+                if (col.getWidth() <= 0 || col.getHeight() <= 0 || col.isLayoutRequested()) return true;
+                if (col instanceof AdapterView<?> av && av.getAdapter() != null
+                        && av.getAdapter().getCount() > 0 && av.getChildCount() == 0) {
+                    return true;
+                }
+            }
+            ResolvedSlot resolved = resolveSlot(root, model);
+            if (resolved == null) continue;
+            View slot = resolved.slotRoot();
             if (slot.getWidth() <= 0 || slot.getHeight() <= 0 || slot.isLayoutRequested()) return true;
             View icon = named(slot, model.icon());
             if (icon != null && (icon.getWidth() <= 0 || icon.getHeight() <= 0 || icon.isLayoutRequested())) {
@@ -281,8 +396,11 @@ final class WidgetTree {
     }
 
     private boolean slotLoading(View slot) {
-        BrandConfig.Slot model = slot == null ? null : config.slot(resource(slot));
-        if (model == null || model.progress() == null || model.progress().isEmpty()) return false;
+        return slotLoading(slot, slot == null ? null : config.slot(resource(slot)));
+    }
+
+    private boolean slotLoading(View slot, BrandConfig.Slot model) {
+        if (slot == null || model == null || model.progress() == null || model.progress().isEmpty()) return false;
         if (named(slot, model.progress()) != null) return true;
         return !(slot instanceof ViewGroup) && slot.getParent() instanceof ViewGroup parent
                 && parent.getId() == View.NO_ID && named(parent, model.progress()) != null;
@@ -409,9 +527,11 @@ final class WidgetTree {
         if (!controlsReady && config.slotMode == BrandConfig.SlotMode.DYNAMIC) return buttons;
         int lockIcons = 0;
         for (BrandConfig.Slot model : config.slotModels) {
-            String slotName = model.container();
-            View slot = named(root, slotName);
-            if (slot == null || slotLoading(slot)) continue;
+            String slotName = model.slotKey();
+            ResolvedSlot resolved = resolveSlot(root, model);
+            if (resolved == null) continue;
+            View slot = resolved.slotRoot();
+            if (slotLoading(slot, model)) continue;
             View activeIcon = model.activeIcon().isEmpty() ? null : named(slot, model.activeIcon());
             View inactiveIcon = named(slot, model.icon());
             if (activeIcon != null && inactiveIcon != null) continue;
@@ -431,8 +551,7 @@ final class WidgetTree {
                 if (config.controls != null) {
                     if (config.controls.isIconButtons()) {
                         if (match == null) continue;
-                        View click = clickable(slot, root) ? slot : unique(slot, view -> clickable(view, root));
-                        if (click == null && icon != null && clickable(icon, root)) click = icon;
+                        View click = resolveSlotClickTarget(resolved, icon, root, true);
                         if (click == null) continue;
                         if (match.action() == CarAction.LOCK && labelMatch == null) lockIcons++;
                         String label = config.controls.actionLabels().getOrDefault(match.action(), match.action().label);
@@ -819,9 +938,9 @@ final class WidgetTree {
             return true;
         }
         for (BrandConfig.Slot slot : config.slotModels) {
-            if (entry.equals(slot.container()) || entry.equals(slot.icon())
-                    || entry.equals(slot.progress()) || entry.equals(slot.activeIcon())
-                    || entry.equals(slot.labelView())) {
+            if (entry.equals(slot.container()) || entry.equals(slot.collection())
+                    || entry.equals(slot.icon()) || entry.equals(slot.progress())
+                    || entry.equals(slot.activeIcon()) || entry.equals(slot.labelView())) {
                 return true;
             }
         }

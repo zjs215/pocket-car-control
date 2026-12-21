@@ -196,9 +196,13 @@ class GalaxyWidgets implements BrandAdapter {
         };
     }
 
+    private boolean inLayoutForScan;
+
     final class HostedView extends AppWidgetHostView {
         private String layout = "";
         private long revision;
+        private String lastCollectionSignature = "";
+        private boolean collectionSyncPending;
 
         HostedView(Context context) {
             super(context);
@@ -210,6 +214,9 @@ class GalaxyWidgets implements BrandAdapter {
             super.updateAppWidget(views);
             layout = layoutName(views);
             revision++;
+            if (config.hasCollectionSlots()) {
+                scheduleCollectionSync();
+            }
             Card card = cards.get(getAppWidgetId());
             if (card != null && card.view == this) {
                 if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
@@ -222,6 +229,37 @@ class GalaxyWidgets implements BrandAdapter {
                 // The visible host may need a layout pass before its new buttons have bounds.
                 main.post(() -> onChange.accept(card.id));
             }
+        }
+
+        @Override public void requestLayout() {
+            super.requestLayout();
+            if (!inLayoutForScan && config.hasCollectionSlots()) {
+                scheduleCollectionSync();
+            }
+        }
+
+        private void scheduleCollectionSync() {
+            if (collectionSyncPending) return;
+            collectionSyncPending = true;
+            main.post(() -> {
+                collectionSyncPending = false;
+                Card card = cards.get(getAppWidgetId());
+                if (card == null || card.view != this || !hasNormalLayout(card)) return;
+                layoutForScan(card);
+                String signature = tree.collectionStateSignature(this);
+                if (signature.equals(lastCollectionSignature)) return;
+                lastCollectionSignature = signature;
+                revision++;
+                long now = System.currentTimeMillis();
+                if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
+                    card.readingDirty = true;
+                    card.dirtyReceivedAt = now;
+                    return;
+                }
+                var push = recordReading(card, now);
+                if (push != null && statusPushListener != null) statusPushListener.accept(push);
+                onChange.accept(card.id);
+            });
         }
     }
 
@@ -1684,7 +1722,7 @@ class GalaxyWidgets implements BrandAdapter {
         boolean previous = allowForegroundLaunchClick;
         allowForegroundLaunchClick = allowForegroundLaunch;
         try {
-            return targetView.performClick();
+            return WidgetTree.performViewOrAdapterItemClick(targetView);
         } finally {
             allowForegroundLaunchClick = previous;
         }
@@ -2057,9 +2095,14 @@ class GalaxyWidgets implements BrandAdapter {
         int height = card.view.getHeight() > 0 ? card.view.getHeight() : dp(heightDp);
         int left = card.view.getLeft();
         int top = card.view.getTop();
-        card.view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        card.view.layout(left, top, left + width, top + height);
+        inLayoutForScan = true;
+        try {
+            card.view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            card.view.layout(left, top, left + width, top + height);
+        } finally {
+            inLayoutForScan = false;
+        }
     }
 
     private int dp(int size) {

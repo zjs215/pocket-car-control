@@ -186,6 +186,15 @@ final class MiHomeVoice implements VoiceAdapter {
                     WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, FIND -> true;
             default -> false;
         };
+        if (BrandConfig.AION_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, WINDOW_VENT,
+                    TRUNK, TRUNK_OPEN, TRUNK_CLOSE,
+                    SUNROOF, ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    HEAT, PURIFY, FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
@@ -269,6 +278,15 @@ final class MiHomeVoice implements VoiceAdapter {
         if (BrandConfig.BYD_NAMESPACE.equals(namespace)) return switch (command) {
             case ENGINE -> "熄火";
             case ENGINE_CLOSE -> "一键熄火";
+            default -> command.label;
+        };
+        if (BrandConfig.AION_NAMESPACE.equals(namespace)) return switch (command) {
+            case WINDOW_VENT -> "透气模式";
+            case ENGINE -> "远程启动";
+            case ENGINE_OPEN -> "远程上电";
+            case ENGINE_CLOSE -> "远程下电";
+            case HEAT -> "一键备车";
+            case PURIFY -> "杀毒净化";
             default -> command.label;
         };
         return command.label;
