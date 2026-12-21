@@ -993,13 +993,13 @@ public final class MainActivity extends Activity {
             add(fields, text(refreshHint, 13, MUTED, false), 2);
         }
         Switch switchStateCheck = null;
-        if (hasVoice || app.brand.externalControl()) {
+        if (!app.brand.readOnly()) {
             LinearLayout directionRow = row();
             directionRow.addView(text("开关状态确认", 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
             switchStateCheck = addConfirmationSwitch(directionRow, "开关状态确认",
                     app.actions.confirmations.switchStateCheckEnabled(), switchWidth);
             add(fields, directionRow, 8);
-            add(fields, text("覆盖米家语音、快捷磁贴与手表/手环：关闭后不因方向缺失或状态滞后拦截按钮（适用于状态未及时刷新或习惯自行判断车况）。",
+            add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与蓝牙钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（蓝牙钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
                     13, MUTED, false), 2);
         }
         Switch foregroundLaunch = null;

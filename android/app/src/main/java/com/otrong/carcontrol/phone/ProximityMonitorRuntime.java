@@ -282,20 +282,52 @@ final class ProximityMonitorRuntime {
                                               long freshObservedWallMs,
                                               boolean cachedLockedAvailable,
                                               long cachedLockedObservedWallMs) {
+        return reconcileWidgetLock(refreshCoordinator, engine, freshState, freshObservedWallMs, 0L,
+                cachedLockedAvailable, cachedLockedObservedWallMs);
+    }
+
+    static WidgetSnapshot reconcileWidgetLock(KeyLockRefreshCoordinator refreshCoordinator,
+                                              CarProximityEngine engine,
+                                              KeyLockRefreshCoordinator.LockState freshState,
+                                              long freshObservedWallMs,
+                                              long liveLockEventWallMs,
+                                              boolean cachedLockedAvailable,
+                                              long cachedLockedObservedWallMs) {
         if (freshState != null && freshState != KeyLockRefreshCoordinator.LockState.UNKNOWN && freshObservedWallMs > 0L) {
-            refreshCoordinator.observeWidgetSnapshot(freshState, freshObservedWallMs);
+            long effectiveWallMs = freshState == KeyLockRefreshCoordinator.LockState.UNLOCKED && liveLockEventWallMs > 0L
+                    ? Math.min(freshObservedWallMs, liveLockEventWallMs)
+                    : freshObservedWallMs;
+            refreshCoordinator.observeWidgetSnapshot(freshState, effectiveWallMs);
             if (freshState == KeyLockRefreshCoordinator.LockState.UNLOCKED
                     && engine.currentApproachStartedWallMs() > 0L
-                    && freshObservedWallMs >= engine.currentApproachStartedWallMs()) {
+                    && effectiveWallMs >= engine.currentApproachStartedWallMs()) {
                 engine.onFreshUnlockedObserved();
             }
-            return new WidgetSnapshot(freshState, freshObservedWallMs);
+            return new WidgetSnapshot(freshState, effectiveWallMs);
         }
         if (cachedLockedAvailable && cachedLockedObservedWallMs > 0L) {
             refreshCoordinator.observeWidgetSnapshot(KeyLockRefreshCoordinator.LockState.LOCKED, cachedLockedObservedWallMs);
             return new WidgetSnapshot(KeyLockRefreshCoordinator.LockState.LOCKED, cachedLockedObservedWallMs);
         }
         return new WidgetSnapshot(refreshCoordinator.preRefreshLockState(), refreshCoordinator.preRefreshLockStateAtMs());
+    }
+
+    /**
+     * Checks whether a completed widget refresh delivered a genuinely post-approach lock reading,
+     * rather than re-displaying an unchanged pre-approach UNLOCKED cache.
+     */
+    static boolean refreshSatisfiedUnlockReadback(String refreshState,
+                                                  KeyLockRefreshCoordinator.LockState currentState,
+                                                  long effectiveStateWallMs,
+                                                  long approachStartedWallMs) {
+        if (!"refreshed".equals(refreshState)) return false;
+        if (currentState == KeyLockRefreshCoordinator.LockState.UNLOCKED
+                && approachStartedWallMs > 0L
+                && effectiveStateWallMs > 0L
+                && effectiveStateWallMs < approachStartedWallMs) {
+            return false;
+        }
+        return true;
     }
 
     boolean hasDisconnectLockSignal(CarProximityEngine engine, long nowElapsedMs) {

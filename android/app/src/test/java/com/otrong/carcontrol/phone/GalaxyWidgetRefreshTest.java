@@ -69,4 +69,20 @@ public final class GalaxyWidgetRefreshTest {
         assertFalse(GalaxyWidgets.shouldPreserveExternalReading(true, true, true, false, true));
         assertFalse(GalaxyWidgets.shouldPreserveExternalReading(false, true, true, true, true));
     }
+
+    @Test public void liveLockEventRejectsUnchangedStaleTimestampAndAcceptsFlipOrNewPush() {
+        long t1921 = 1_766_316_060_000L; // 19:21:00
+        long t1922_18 = t1921 + 78_000L; // 19:22:18
+        long t1922 = t1921 + 60_000L;    // 19:22:00
+
+        // Unchanged 19:21 timestamp re-observed at 19:22:18 without lock flip -> NOT a live lock event
+        assertFalse(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1921, t1922_18, false, false));
+        // Lock icon genuinely flipped at 19:22:18 while reported is 19:21 (within 90s) -> live lock event
+        assertTrue(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1921, t1922_18, true, false));
+        // Official timestamp advanced to 19:22 -> live lock event
+        assertTrue(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1922, t1922_18, false, false));
+        // Host-observed-time brands advance reading timestamp or flip lock state
+        assertFalse(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1921, t1921, false, true));
+        assertTrue(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1922_18, t1922_18, false, true));
+    }
 }

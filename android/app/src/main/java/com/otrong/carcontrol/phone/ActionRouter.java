@@ -910,15 +910,24 @@ final class ActionRouter {
                 return dispatchGalaxyKeyNotification(selected, direction, direct, false);
             }
         }
-        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis());
-        if (evidence.target() == null) {
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(
+                System.currentTimeMillis(),
+                !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
+                !stateCheck && direction == ControlDirection.UNLOCK);
+        BrandAdapter.Target target = evidence.target();
+        if (target == null && !stateCheck) {
+            BrandAdapter.Control fallback = control(CarAction.LOCK);
+            if (fallback != null && fallback.ready()) target = fallback.target();
+        }
+        if (target == null) {
             return new DispatchResult("blocked", evidence.reason());
         }
-        if (evidence.target().direction() != direction) {
+        if (stateCheck && target.direction() != direction) {
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
-                CarAction.LOCK, evidence.target(), null, null));
+                CarAction.LOCK, target, null, null));
     }
 
     DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction) {
@@ -941,17 +950,31 @@ final class ActionRouter {
         if (confirmations.pendingMiHome() != null) {
             return new DispatchResult("blocked", "已有语音车控在等待确认");
         }
-        var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        var check = widgets.checkAutomaticLock(
+                System.currentTimeMillis(),
+                !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
+                !stateCheck && direction == ControlDirection.UNLOCK);
+        if (!stateCheck && check.needsRefresh()) {
+            for (var entry : widgets.resolve().entrySet()) {
+                var candidate = entry.getValue().target();
+                if (entry.getValue().ready() && candidate != null && candidate.isLynkLock()) {
+                    return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null, entry.getKey(),
+                            candidate, LynkConfirmation.forLockDirection(direction), null,
+                            direction, this::canUseQuickIsland, false, false));
+                }
+            }
+        }
         if (check.needsRefresh()) {
             if (!widgets.showingPrimaryRefresh()) {
                 refresh((state, note) -> app.lynkKey.recheckMonitoring());
             }
             return new DispatchResult("blocked", "正在刷新领克车况，请稍后重试");
         }
-        if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
+        if (stateCheck && check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "卡片当前已锁" : "卡片当前已解锁");
         }
-        if (check.action() == null || check.target() == null || check.direction() != direction) {
+        if (check.action() == null || check.target() == null || (stateCheck && check.direction() != direction)) {
             return new DispatchResult("blocked", check.reason().isEmpty() ? "领克小组件车锁方向未核对" : check.reason());
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null, check.action(),
@@ -985,7 +1008,22 @@ final class ActionRouter {
         if (confirmations.pendingMiHome() != null) {
             return new DispatchResult("blocked", "已有语音车控在等待确认");
         }
-        var check = app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(), direction, null, false);
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        var check = app.widgets.checkGenericAutomaticLock(
+                System.currentTimeMillis(),
+                direction,
+                !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
+                !stateCheck && direction == ControlDirection.UNLOCK);
+        if (!stateCheck && check.needsRefresh() && !check.separateButtons()) {
+            BrandAdapter.Control fallback = control(CarAction.LOCK);
+            if (fallback != null && fallback.ready() && fallback.target() != null) {
+                AuthorizedTarget authorized = new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
+                        CarAction.LOCK, fallback.target(), null, null, direction, this::canUseQuickIsland, false, false);
+                return app.brand.ownerButtons != null
+                        ? dispatchOwnerControl(authorized)
+                        : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+            }
+        }
         if (check.needsRefresh()) {
             if (!app.widgets.showingPrimaryRefresh()) {
                 refresh((state, note) -> app.genericKey.recheckMonitoring());
@@ -1002,10 +1040,10 @@ final class ActionRouter {
                     ? dispatchOwnerControl(authorized)
                     : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
         }
-        if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
+        if (stateCheck && check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "卡片当前已锁" : "卡片当前已解锁");
         }
-        if (check.action() == null || check.target() == null || check.direction() != direction) {
+        if (check.action() == null || check.target() == null || (stateCheck && check.direction() != direction)) {
             return new DispatchResult("blocked", check.reason().isEmpty() ? "官方卡片车锁方向未证实，请核对" : check.reason());
         }
         AuthorizedTarget authorized = new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
@@ -1062,9 +1100,10 @@ final class ActionRouter {
             return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
+        long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
         if (last != null && check.target() != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
-            if (staleDirection == null || System.currentTimeMillis() - last.dispatchedWall() < 45_000L) {
+            if (staleDirection == null || System.currentTimeMillis() - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
             }
         }
@@ -1146,9 +1185,10 @@ final class ActionRouter {
             return new DispatchResult("readback", "等待接近后的最新官方锁态");
         }
         Dispatch last = lastGenericAutoDispatch;
+        long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
         if (last != null && check.target() != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
-            if (staleDirection == null || nowWall - last.dispatchedWall() < 45_000L) {
+            if (staleDirection == null || nowWall - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
             }
         }

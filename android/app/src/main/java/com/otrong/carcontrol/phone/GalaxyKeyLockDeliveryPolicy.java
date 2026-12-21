@@ -132,4 +132,26 @@ final class GalaxyKeyLockDeliveryPolicy {
                 && nowElapsedMs >= refreshStartedAtMs
                 && (nowElapsedMs - refreshStartedAtMs) >= UNLOCK_REFRESH_WAIT_MS;
     }
+
+    /**
+     * When "开关状态确认" (switchStateCheck) is disabled by the user, allows 0ms immediate
+     * proximity unlock without waiting for the 2s widget refresh budget when either:
+     * 1. Dedicated/separate unlock buttons are used (idempotent, never reverse-locks), or
+     * 2. A single-button toggle widget already faces UNLOCK (LOCKED) or carries away-from-vehicle
+     *    lock inference (inferredLocked), and no genuine live UNLOCKED event arrived during this approach.
+     */
+    static boolean allowImmediateUnlockWithoutStateCheck(boolean switchStateCheckEnabled,
+                                                         ControlDirection direction,
+                                                         boolean quickRelock,
+                                                         boolean dedicatedOrSeparateButtons,
+                                                         boolean currentWidgetShowsLocked,
+                                                         boolean inferredLocked,
+                                                         boolean freshUnlockedDuringApproach) {
+        if (switchStateCheckEnabled || direction != ControlDirection.UNLOCK || quickRelock) {
+            return false;
+        }
+        if (dedicatedOrSeparateButtons) return true;
+        if (freshUnlockedDuringApproach) return false;
+        return currentWidgetShowsLocked || inferredLocked;
+    }
 }

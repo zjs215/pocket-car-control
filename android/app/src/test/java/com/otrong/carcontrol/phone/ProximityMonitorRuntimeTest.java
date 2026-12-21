@@ -124,4 +124,54 @@ public final class ProximityMonitorRuntimeTest {
         engine.resetRanging(50_000L);
         assertFalse(runtime.hasDisconnectLockSignal(engine, 50_000L));
     }
+
+    @Test public void stalePreApproachUnlockedRefreshDoesNotWipeInferredLockOrTriggerFalseSkip() {
+        var coordinator = new KeyLockRefreshCoordinator();
+        var engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+
+        long t1921_00 = 1_766_316_060_000L;
+        // 1. User leaves vehicle for >25s -> inferredLocked becomes true
+        engine.onSignalTick(1_000L, false, 0L, t1921_00);
+        engine.onSignalTick(30_000L, false, 0L, t1921_00 + 29_000L);
+        assertTrue(engine.isInferredLocked());
+
+        // 2. User returns at 19:22:05
+        long approachWall = t1921_00 + 65_000L;
+        engine.onSignalTick(65_000L, true, 65_000L, approachWall);
+        assertEquals(approachWall, engine.currentApproachStartedWallMs());
+
+        // 3. Pre-refresh starts and finishes at 19:22:18, but official live lock event is still stuck at 19:21:00 UNLOCKED
+        long refreshFinishWall = t1921_00 + 78_000L;
+        long token = coordinator.startPreRefresh(66_000L, approachWall, KeyLockRefreshCoordinator.LockState.UNLOCKED, t1921_00);
+        var reconciled = ProximityMonitorRuntime.reconcileWidgetLock(
+                coordinator, engine, KeyLockRefreshCoordinator.LockState.UNLOCKED,
+                refreshFinishWall, t1921_00, false, 0L);
+
+        assertEquals(KeyLockRefreshCoordinator.LockState.UNLOCKED, reconciled.state());
+        assertEquals(t1921_00, reconciled.observedWallMs());
+        assertTrue(engine.isInferredLocked());
+        assertFalse(coordinator.freshUnlockedDuringApproach(t1921_00 + 90_000L));
+
+        boolean satisfied = ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
+                "refreshed", reconciled.state(), reconciled.observedWallMs(), approachWall);
+        assertFalse(satisfied);
+        coordinator.complete(token, satisfied);
+
+        var proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, 75_000L);
+        coordinator.startOrAdoptProposalRefresh(proposal, 75_000L, approachWall, reconciled.state(), reconciled.observedWallMs());
+        assertTrue(coordinator.canFallbackAfterRefresh(proposal, 75_000L));
+        assertTrue(coordinator.canFallbackToStaleState(
+                ControlDirection.UNLOCK, false, true, false, engine.isInferredLocked(), t1921_00 + 90_000L));
+
+        // 4. Conversely, a genuine live UNLOCKED push at 19:22:20 clears inferredLocked and blocks toggle click
+        long genuineUnlockWall = t1921_00 + 80_000L;
+        var genuine = ProximityMonitorRuntime.reconcileWidgetLock(
+                coordinator, engine, KeyLockRefreshCoordinator.LockState.UNLOCKED,
+                genuineUnlockWall, genuineUnlockWall, false, 0L);
+        assertEquals(genuineUnlockWall, genuine.observedWallMs());
+        assertFalse(engine.isInferredLocked());
+        assertTrue(coordinator.freshUnlockedDuringApproach(t1921_00 + 90_000L));
+        assertTrue(ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
+                "refreshed", genuine.state(), genuine.observedWallMs(), approachWall));
+    }
 }

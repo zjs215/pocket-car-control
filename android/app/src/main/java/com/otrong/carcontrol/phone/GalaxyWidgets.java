@@ -83,6 +83,7 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean refreshTimedOut;
         private long confirmedReadingWall;
         private long confirmedReadingElapsed = -1;
+        private long liveLockEventWall;
         private Target lastLockTarget;
         private String lockReadingSignature = "";
         private boolean wasConfirming;
@@ -105,6 +106,7 @@ class GalaxyWidgets implements BrandAdapter {
         private void confirmReadingAt(long receivedAt) {
             confirmedReadingWall = receivedAt;
             confirmedReadingElapsed = receivedAt > 0L ? SystemClock.elapsedRealtime() : -1L;
+            if (receivedAt <= 0L) liveLockEventWall = 0L;
         }
 
         void clearImages() {
@@ -863,6 +865,7 @@ class GalaxyWidgets implements BrandAdapter {
                 return null;
             }
             card.latest = VehicleStatus.EMPTY;
+            card.liveLockEventWall = 0L;
             card.lastMapped = Map.of();
             card.validReading = false;
             wearCache.clear(card.id);
@@ -900,8 +903,14 @@ class GalaxyWidgets implements BrandAdapter {
         if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO || genericKeyCard) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
         }
+        boolean hostObservedRefresh = config.pack != null && config.pack.hostObservedTime();
         boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
         if (!responding) {
+            if (confirmedLiveLockEvent(previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh)) {
+                card.liveLockEventWall = Math.max(update.updatedAt(), readingAt);
+            } else if (card.liveLockEventWall < update.updatedAt()) {
+                card.liveLockEventWall = update.updatedAt();
+            }
             boolean newReading = lockStateFlipped
                     || update.updatedAt() > previousTime
                             && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
@@ -915,7 +924,6 @@ class GalaxyWidgets implements BrandAdapter {
                     ? receivedAt : 0L);
             return new StatusPush(receivedAt, update.updatedAt());
         }
-        boolean hostObservedRefresh = config.pack != null && config.pack.hostObservedTime();
         if (config.controls != null) {
             boolean sameTimeRefresh = ((config.controls.minutePrecision() && refresh.sawLoading)
                     || hostObservedRefresh)
@@ -926,14 +934,26 @@ class GalaxyWidgets implements BrandAdapter {
         if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(),
                 refresh.sawLoading || lockStateFlipped || hostObservedRefresh)) {
             boolean passive = refresh.observedPassively;
-            if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
+            boolean liveEvent = confirmedLiveLockEvent(
+                    refresh.previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh);
+            boolean newPassiveReading = lockStateFlipped || update.updatedAt() > refresh.previousTime;
+            if (liveEvent) {
+                card.liveLockEventWall = Math.max(update.updatedAt(), readingAt);
+            } else if (card.liveLockEventWall < update.updatedAt()) {
+                card.liveLockEventWall = update.updatedAt();
+            }
+            if (!passive) {
+                if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
+                    card.confirmReadingAt(receivedAt);
+                } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config)) {
+                    card.confirmReadingAt(readingAt);
+                }
+            } else if (liveEvent) {
                 card.confirmReadingAt(receivedAt);
-            } else if (config.controls != null || GenericKeyEligibility.supportsBrand(config)) {
-                card.confirmReadingAt(readingAt);
             }
             finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
                     ? "已收到更新的车况" : "官方车况刷新已完成");
-            return canLogPush && passive ? new StatusPush(receivedAt, update.updatedAt()) : null;
+            return canLogPush && passive && newPassiveReading ? new StatusPush(receivedAt, update.updatedAt()) : null;
         } else {
             refresh.receivedSameTime = true;
             retryLynkRefreshButton(card);
@@ -955,6 +975,13 @@ class GalaxyWidgets implements BrandAdapter {
         long age = received - reported;
         if (reported > previous && age <= 75_000L) return true;
         return lockStateFlipped && reported >= previous && age <= 90_000L;
+    }
+
+    static boolean confirmedLiveLockEvent(long previous, long reported, long received,
+                                          boolean lockStateFlipped, boolean hostObservedTime) {
+        if (reported <= 0L || (received > 0L && reported > received)) return false;
+        if (hostObservedTime) return lockStateFlipped || reported > previous;
+        return confirmedLivePush(previous, reported, received, lockStateFlipped);
     }
 
     private String lockReadingSignature(Card card) {
@@ -1380,7 +1407,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
         Control control = resolve().get(CarAction.LOCK);
         if (control != null && "loading".equals(control.slotState())) {
-            if (allowUnboundedStale && allowInferredStaleUnlock && card.lastLockTarget != null) {
+            if (allowUnboundedStale && card.lastLockTarget != null
+                    && (allowInferredStaleUnlock || card.lastLockTarget.direction() == ControlDirection.UNLOCK)) {
                 Boolean lastLocked = card.lastLockTarget.direction() == ControlDirection.UNLOCK
                         ? Boolean.TRUE
                         : (card.lastLockTarget.direction() == ControlDirection.LOCK ? Boolean.FALSE : null);
@@ -1484,7 +1512,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
         Control control = resolve().get(CarAction.LOCK);
         if (control != null && "loading".equals(control.slotState())) {
-            if (allowUnboundedStale && allowInferredStaleUnlock && card.lastLockTarget != null) {
+            if (allowUnboundedStale && card.lastLockTarget != null
+                    && (allowInferredStaleUnlock || card.lastLockTarget.direction() == ControlDirection.UNLOCK)) {
                 return new PhoneLockCheck(card.lastLockTarget, "", false, cachedAt, card.lastLockTarget.revision());
             }
             return new PhoneLockCheck(null, "官方卡片正在获取车况", true);
@@ -1522,6 +1551,12 @@ class GalaxyWidgets implements BrandAdapter {
     Target lastKnownLockTarget() {
         Card card = primary();
         return card == null ? null : card.lastLockTarget;
+    }
+
+    long liveLockEventAt() {
+        Card card = primary();
+        if (card == null || showsUnavailable(card) || card.latest.updatedAt() <= 0L) return 0L;
+        return Math.max(card.liveLockEventWall, card.latest.updatedAt());
     }
 
     long freshLockObservedAt(Card card, long now) {

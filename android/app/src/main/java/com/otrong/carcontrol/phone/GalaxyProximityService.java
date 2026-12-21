@@ -1579,20 +1579,31 @@ public final class GalaxyProximityService extends Service {
             return;
         }
         long wall = System.currentTimeMillis();
+        boolean switchStateCheck = app.actions.confirmations.switchStateCheckEnabled();
         boolean directNotifUnlock = direction == ControlDirection.UNLOCK
                 && !proposal.quickRelock()
                 && app.actions.canDirectUnlockViaNotification(selected);
-        if (!directNotifUnlock && refreshCoordinator.shouldWaitWhileRefreshing(proposal, lastEvaluatedAt)) {
+        ProximityMonitorRuntime.WidgetSnapshot snapshot = observeCurrentWidgetSnapshot(wall);
+        boolean rawNotifUnlocked = app.voiceListenerConnected()
+                && app.galaxyKeyNotifications.identifies(selected.address(), wall)
+                && app.galaxyKeyNotifications.isExplicitlyUnlocked();
+        boolean notifExplicitlyUnlocked = rawNotifUnlocked
+                && (switchStateCheck || !engine.isInferredLocked());
+        boolean currentWidgetLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
+                || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
+        boolean immediateUnlock = !directNotifUnlock
+                && GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
+                        switchStateCheck, direction, proposal.quickRelock(), false,
+                        currentWidgetLocked, engine.isInferredLocked(),
+                        refreshCoordinator.freshUnlockedDuringApproach(wall) || notifExplicitlyUnlocked);
+        if (!directNotifUnlock && !immediateUnlock
+                && refreshCoordinator.shouldWaitWhileRefreshing(proposal, lastEvaluatedAt)) {
             waitFor(direction, "正在主动刷新官方卡片车况");
             engine.markWaitingForLockReadback();
             return;
         }
-        ProximityMonitorRuntime.WidgetSnapshot snapshot = observeCurrentWidgetSnapshot(wall);
         boolean allowStale = !directNotifUnlock && !proposal.quickRelock()
-                && refreshCoordinator.canFallbackAfterRefresh(proposal, lastEvaluatedAt);
-        boolean notifExplicitlyUnlocked = app.voiceListenerConnected()
-                && app.galaxyKeyNotifications.identifies(selected.address(), wall)
-                && app.galaxyKeyNotifications.isExplicitlyUnlocked();
+                && (immediateUnlock || refreshCoordinator.canFallbackAfterRefresh(proposal, lastEvaluatedAt));
         boolean widgetStaleAllowed = allowStale && refreshCoordinator.canFallbackToStaleState(
                 direction, proposal.quickRelock(), true,
                 notifExplicitlyUnlocked, engine.isInferredLocked(), wall);
@@ -1684,7 +1695,13 @@ public final class GalaxyProximityService extends Service {
         boolean delivered = "dispatched".equals(result.state());
         if (delivered && usedStaleUnlockFallback) {
             engine.recordStaleUnlockFallback(proposal);
-            app.note("刷新超时已降级解锁", "官方卡片刷新较慢，已按" + (allowInferredStaleUnlock ? "离车推算闭锁" : "刷新前「已锁」") + "状态点按解锁", false);
+            if (immediateUnlock) {
+                app.note("免状态确认已直发解锁", "已关闭开关状态确认，按"
+                        + (allowInferredStaleUnlock ? "离车推算闭锁" : "卡片当前「已锁」") + "状态即刻点按解锁", false);
+            } else {
+                app.note("刷新超时已降级解锁", "官方卡片刷新较慢，已按"
+                        + (allowInferredStaleUnlock ? "离车推算闭锁" : "刷新前「已锁」") + "状态点按解锁", false);
+            }
         }
         if (delivered && proposal.pocketUnlock()) {
             engine.markPocketUnlocked(proposal, postDispatchElapsedMs, preDispatchWallMs, false);
@@ -1741,12 +1758,22 @@ public final class GalaxyProximityService extends Service {
         ActionRouter.ProximityLockCheck check = app.actions.checkGalaxyProximityLock(
                 selected, ControlDirection.UNLOCK, prefersNotification(choice), false);
         if (!check.needsRefresh()) return;
-        ProximityMonitorRuntime.WidgetSnapshot snapshot = observeCurrentWidgetSnapshot(System.currentTimeMillis());
+        long nowWall = System.currentTimeMillis();
+        ProximityMonitorRuntime.WidgetSnapshot snapshot = observeCurrentWidgetSnapshot(nowWall);
+        boolean currentLocked = snapshot.state() == KeyLockRefreshCoordinator.LockState.LOCKED
+                || refreshCoordinator.preRefreshLockState() == KeyLockRefreshCoordinator.LockState.LOCKED;
+        if (GalaxyKeyLockDeliveryPolicy.allowImmediateUnlockWithoutStateCheck(
+                app.actions.confirmations.switchStateCheckEnabled(), ControlDirection.UNLOCK, false, false,
+                currentLocked, engine.isInferredLocked(), refreshCoordinator.freshUnlockedDuringApproach(nowWall))) {
+            return;
+        }
         long token = refreshCoordinator.startPreRefresh(
                 nowElapsedMs, engine.currentApproachStartedWallMs(), snapshot.state(), snapshot.observedWallMs());
         app.actions.refresh((state, note) -> {
-            refreshCoordinator.complete(token, "refreshed".equals(state));
             lastWidgetLockReadAtMs = 0L;
+            var latest = observeCurrentWidgetSnapshot(System.currentTimeMillis());
+            refreshCoordinator.complete(token, ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
+                    state, latest.state(), latest.observedWallMs(), engine.currentApproachStartedWallMs()));
             if (proximity != null && proximity.current(session)) requestEvaluation();
         });
     }
@@ -1757,8 +1784,14 @@ public final class GalaxyProximityService extends Service {
                 snapshot.state(), snapshot.observedWallMs());
         if (token == 0L) return;
         app.actions.refresh((state, note) -> {
-            refreshCoordinator.complete(token, "refreshed".equals(state));
             lastWidgetLockReadAtMs = 0L;
+            boolean satisfied = "refreshed".equals(state);
+            if (satisfied && proposal.direction() == ControlDirection.UNLOCK) {
+                var latest = observeCurrentWidgetSnapshot(System.currentTimeMillis());
+                satisfied = ProximityMonitorRuntime.refreshSatisfiedUnlockReadback(
+                        state, latest.state(), latest.observedWallMs(), engine.currentApproachStartedWallMs());
+            }
+            refreshCoordinator.complete(token, satisfied);
             if (proximity != null && proximity.current(session)) requestEvaluation();
         });
     }
@@ -1927,7 +1960,8 @@ public final class GalaxyProximityService extends Service {
                 && cachedLocked.target().direction() == ControlDirection.UNLOCK
                 && cachedLocked.observedAtWallMs() > 0L;
         return ProximityMonitorRuntime.reconcileWidgetLock(
-                refreshCoordinator, engine, freshState, freshAt, hasCachedLocked, cachedLocked.observedAtWallMs());
+                refreshCoordinator, engine, freshState, freshAt, app.widgets.liveLockEventAt(),
+                hasCachedLocked, cachedLocked.observedAtWallMs());
     }
 
     private boolean hasFreshRelockEvidence(GalaxyKeyLockDeliveryPolicy.LockEvidence evidence, long wall) {
