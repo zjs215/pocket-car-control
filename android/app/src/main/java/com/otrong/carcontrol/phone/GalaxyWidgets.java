@@ -85,6 +85,7 @@ class GalaxyWidgets implements BrandAdapter {
         private long confirmedReadingElapsed = -1;
         private Target lastLockTarget;
         private String lockReadingSignature = "";
+        private boolean wasConfirming;
         private long carImageRevision = -1;
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
@@ -827,9 +828,22 @@ class GalaxyWidgets implements BrandAdapter {
                 return null;
             }
         }
+        if (config.external() && normal && tree.confirmationVisible(card.view)) {
+            card.wasConfirming = true;
+            if (card.validReading && card.latest.updatedAt() > 0L) return null;
+        }
+        boolean dismissedConfirmOverlay = card.wasConfirming;
+        card.wasConfirming = false;
         long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
         VehicleStatus update = normal ? tree.read(card.view, readingAt, ZoneId.systemDefault())
                 : VehicleStatus.EMPTY;
+        if (dismissedConfirmOverlay && config.pack != null && config.pack.hostObservedTime()
+                && refresh == null && card.validReading && card.latest.updatedAt() > 0L
+                && update.updatedAt() > 0L && sameTelemetryPayload(card.latest, update)) {
+            update = new VehicleStatus(update.totalKm(), update.electricKm(), update.fuelKm(),
+                    update.electricPercent(), update.fuelPercent(), update.motion(),
+                    card.latest.updatedAt(), card.latest.updatedLabel());
+        }
         if (update.updatedAt() == 0 && shouldPreserveZeekrReading(config == BrandConfig.ZEEKR, normal,
                 card.validReading && card.latest.updatedAt() > 0L, false,
                 normal && tree.transientStatusBannerVisible(card.view))) {
@@ -894,13 +908,16 @@ class GalaxyWidgets implements BrandAdapter {
                     ? receivedAt : 0L);
             return new StatusPush(receivedAt, update.updatedAt());
         }
+        boolean hostObservedRefresh = config.pack != null && config.pack.hostObservedTime();
         if (config.controls != null) {
-            boolean sameTimeRefresh = config.controls.minutePrecision() && refresh.sawLoading
+            boolean sameTimeRefresh = ((config.controls.minutePrecision() && refresh.sawLoading)
+                    || hostObservedRefresh)
                     && update.updatedAt() == refresh.previousTime;
             if (update.updatedAt() < refresh.previousTime
                     || update.updatedAt() == refresh.previousTime && !sameTimeRefresh) return null;
         }
-        if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(), refresh.sawLoading || lockStateFlipped)) {
+        if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(),
+                refresh.sawLoading || lockStateFlipped || hostObservedRefresh)) {
             boolean passive = refresh.observedPassively;
             if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
                 card.confirmReadingAt(receivedAt);
@@ -1554,12 +1571,46 @@ class GalaxyWidgets implements BrandAdapter {
         return card == null ? "" : tree.liVehicle(card.view);
     }
 
+    private static boolean sameTelemetryPayload(VehicleStatus a, VehicleStatus b) {
+        return java.util.Objects.equals(a.totalKm(), b.totalKm())
+                && java.util.Objects.equals(a.electricKm(), b.electricKm())
+                && java.util.Objects.equals(a.fuelKm(), b.fuelKm())
+                && java.util.Objects.equals(a.electricPercent(), b.electricPercent())
+                && java.util.Objects.equals(a.fuelPercent(), b.fuelPercent())
+                && java.util.Objects.equals(a.motion(), b.motion());
+    }
+
     boolean confirmLi(Target target) {
+        return confirmLi(null, target, false);
+    }
+
+    boolean confirmLi(CarAction action, Target target, boolean allowForegroundLaunch) {
         Card card = primary();
-        if (config.controls == null || !config.controls.isLiAuto() || card == null || card.id != target.cardId()
+        if (config.controls == null || card == null || card.id != target.cardId()
                 || !hasNormalLayout(card) || card.view.revision <= target.revision()) return false;
         layoutForScan(card);
-        return tree.confirmLi(card.view, target, providerVersion());
+        if (config.controls.isLiAuto()) {
+            return tree.confirmLi(card.view, target, providerVersion());
+        }
+        if (config.controls.confirmOverlay() != null) {
+            View accept = tree.confirmOverlayAcceptTarget(card.view, action);
+            return accept != null && performWidgetClick(accept, allowForegroundLaunch);
+        }
+        return false;
+    }
+
+    void cancelOfficialOverlayIfVisible(int cardId) {
+        Card card = cards.get(cardId);
+        if (config.controls == null || config.controls.confirmOverlay() == null
+                || card == null || !hasNormalLayout(card)) return;
+        layoutForScan(card);
+        View cancel = tree.confirmOverlayCancelTarget(card.view);
+        if (cancel != null) {
+            try {
+                cancel.performClick();
+            } catch (RuntimeException ignored) {
+            }
+        }
     }
 
     boolean isScreenInteractive() {

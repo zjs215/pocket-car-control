@@ -377,20 +377,27 @@ final class WidgetTree {
             if (activeIcon != null && inactiveIcon != null) continue;
             boolean activeSlotView = activeIcon != null;
             View icon = activeSlotView ? activeIcon : inactiveIcon;
-            if (!(icon instanceof ImageView image) || image.getDrawable() == null
-                    || icon.getWidth() <= 0 || icon.getHeight() <= 0) continue;
+            String slotLabelText = model.labelView().isEmpty() ? "" : text(named(slot, model.labelView()));
+            WidgetIcons.Match labelMatch = (config.controls != null && config.controls.isIconButtons() && !slotLabelText.isEmpty())
+                    ? config.controls.matchTextLabel(slotLabelText) : null;
+            boolean usableImage = icon instanceof ImageView img && img.getDrawable() != null
+                    && img.getWidth() > 0 && img.getHeight() > 0;
+            if (!usableImage && labelMatch == null) continue;
+            ImageView image = usableImage ? (ImageView) icon : null;
             try {
-                WidgetIcons.Match match = icons.identify(image, providerVersion, activeSlotView);
+                WidgetIcons.Match match = labelMatch != null
+                        ? labelMatch
+                        : (image != null ? icons.identify(image, providerVersion, activeSlotView) : null);
                 if (config.controls != null) {
                     if (config.controls.isIconButtons()) {
                         if (match == null) continue;
                         View click = clickable(slot, root) ? slot : unique(slot, view -> clickable(view, root));
-                        if (click == null && clickable(icon, root)) click = icon;
+                        if (click == null && icon != null && clickable(icon, root)) click = icon;
                         if (click == null) continue;
-                        if (match.action() == CarAction.LOCK) lockIcons++;
+                        if (match.action() == CarAction.LOCK && labelMatch == null) lockIcons++;
                         String label = config.controls.actionLabels().getOrDefault(match.action(), match.action().label);
-                        String identity = iconIdentity(root, providerVersion, slotName, match, activeSlotView);
-                        String signature = image.getDrawable() instanceof BitmapDrawable
+                        String identity = iconIdentity(root, providerVersion, slotName, match, activeSlotView, slotLabelText);
+                        String signature = (labelMatch == null && image != null && image.getDrawable() instanceof BitmapDrawable)
                                 ? fingerprint(icon, identity) : textFingerprint(identity);
                         buttons.add(new Button(click, slotName, signature, bounds(root, click),
                                 label, "", match, null, icon));
@@ -562,7 +569,8 @@ final class WidgetTree {
                 + "|" + text(named(root, config.time)) + "|" + text(named(root, config.motion));
     }
 
-    private String iconIdentity(View root, String version, String slot, WidgetIcons.Match match, boolean activeSlotView) {
+    private String iconIdentity(View root, String version, String slot, WidgetIcons.Match match,
+                                boolean activeSlotView, String slotLabelText) {
         String extra = config.pack == null ? ""
                 : "|" + packIdentityText(root, config.pack.total())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.electrics())
@@ -570,7 +578,8 @@ final class WidgetTree {
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuels())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.fuelPercentFields())
                 + "|" + firstVisiblePackIdentityText(root, config.pack.charges())
-                + "|" + firstVisiblePackIdentityText(root, config.pack.times());
+                + "|" + firstVisiblePackIdentityText(root, config.pack.times())
+                + (slotLabelText == null || slotLabelText.isEmpty() ? "" : "|lbl=" + slotLabelText);
         return version + "|" + slot + (activeSlotView ? "|on|" : "|") + match.action().id + "|" + match.lockState() + "|"
                 + (match.direction() == null ? "" : match.direction().id)
                 + "|" + packIdentityText(root, config.mileageValue) + "|" + packIdentityText(root, config.time)
@@ -592,10 +601,34 @@ final class WidgetTree {
                 && clickable(slot, root) && slot.performClick();
     }
 
+    View confirmOverlayAcceptTarget(ViewGroup root, CarAction expectedAction) {
+        if (config.controls == null || config.controls.confirmOverlay() == null || showsGuest(root)) {
+            return null;
+        }
+        var overlay = config.controls.confirmOverlay();
+        View panel = named(root, overlay.container());
+        if (panel == null) return null;
+        View accept = named(panel, overlay.accept());
+        if (!clickable(accept, root)) return null;
+        String title = text(named(panel, overlay.title()));
+        return overlay.matchesTitle(expectedAction, title) ? accept : null;
+    }
+
+    View confirmOverlayCancelTarget(ViewGroup root) {
+        if (config.controls == null || config.controls.confirmOverlay() == null) return null;
+        var overlay = config.controls.confirmOverlay();
+        View panel = named(root, overlay.container());
+        if (panel == null) return null;
+        View cancel = named(panel, overlay.cancel());
+        return clickable(cancel, root) ? cancel : null;
+    }
+
     boolean confirmationVisible(View root) {
         if (config.controls != null) {
-            if (!config.controls.isLiAuto()) return false;
-            return config.slots.stream().anyMatch(s -> liPrompt(root, s));
+            if (config.controls.isLiAuto()) {
+                return config.slots.stream().anyMatch(s -> liPrompt(root, s));
+            }
+            return config.confirm != null && named(root, config.confirm) != null;
         }
         return named(root, config.confirm) != null;
     }
@@ -747,7 +780,8 @@ final class WidgetTree {
         }
         for (BrandConfig.Slot slot : config.slotModels) {
             if (entry.equals(slot.container()) || entry.equals(slot.icon())
-                    || entry.equals(slot.progress()) || entry.equals(slot.activeIcon())) {
+                    || entry.equals(slot.progress()) || entry.equals(slot.activeIcon())
+                    || entry.equals(slot.labelView())) {
                 return true;
             }
         }

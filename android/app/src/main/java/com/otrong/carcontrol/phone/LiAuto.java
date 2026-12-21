@@ -1,25 +1,126 @@
 package com.otrong.carcontrol.phone;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 final class LiAuto {
+    static final long DEFAULT_CONFIRM_WINDOW_MS = 3_000L;
+    static final long DEFAULT_OVERLAY_CONFIRM_WINDOW_MS = 4_500L;
+
     private LiAuto() {}
+
+    record ConfirmOverlay(String container,
+                          String title,
+                          String accept,
+                          String cancel,
+                          long timeoutMs,
+                          Map<CarAction, List<String>> titleKeywords) {
+        static ConfirmOverlay parse(JSONObject value, Set<CarAction> declaredActions) throws JSONException {
+            String container = BrandPack.resource(value, "container");
+            String title = BrandPack.resource(value, "title");
+            String accept = BrandPack.resource(value, "accept");
+            String cancel = BrandPack.resource(value, "cancel");
+            if (Set.of(container, title, accept, cancel).size() != 4) {
+                throw new JSONException("确认遮罩层资源重复");
+            }
+            long timeoutMs = value.has("timeoutMs")
+                    ? value.getLong("timeoutMs")
+                    : DEFAULT_OVERLAY_CONFIRM_WINDOW_MS;
+            if (timeoutMs < 1_500L || timeoutMs > 8_000L) {
+                throw new JSONException("无效的确认遮罩超时窗口");
+            }
+            Map<CarAction, List<String>> keywords = new EnumMap<>(CarAction.class);
+            if (value.has("titleKeywords")) {
+                JSONObject kwObj = value.getJSONObject("titleKeywords");
+                for (Iterator<String> it = kwObj.keys(); it.hasNext(); ) {
+                    String actionId = it.next();
+                    CarAction action = CarAction.fromId(actionId);
+                    if (action == null || !declaredActions.contains(action)) {
+                        throw new JSONException("确认遮罩包含未声明的车控动作");
+                    }
+                    JSONArray list = kwObj.getJSONArray(actionId);
+                    if (list.length() == 0 || list.length() > 16) {
+                        throw new JSONException("无效的确认标题关键字");
+                    }
+                    List<String> tokens = new ArrayList<>(list.length());
+                    for (int i = 0; i < list.length(); i++) {
+                        Object rawItem = list.get(i);
+                        if (!(rawItem instanceof String rawStr)) {
+                            throw new JSONException("无效的确认标题关键字");
+                        }
+                        String token = BrandPack.field(new JSONObject().put("k", rawStr), "k", "[^\\p{C}]{1,24}");
+                        if (tokens.contains(token)) throw new JSONException("重复的确认标题关键字");
+                        tokens.add(token);
+                    }
+                    keywords.put(action, List.copyOf(tokens));
+                }
+            }
+            return new ConfirmOverlay(container, title, accept, cancel, timeoutMs,
+                    Collections.unmodifiableMap(keywords));
+        }
+
+        boolean covers(CarAction action) {
+            return action != null && (titleKeywords.isEmpty() || titleKeywords.containsKey(action));
+        }
+
+        /**
+         * Validates the visible in-card confirmation prompt title against the expected action.
+         * Accepts titles matching {@code expected}'s keywords, as well as generic action-neutral prompts
+         * (e.g. "确认执行远程操作？") that do not match any other declared action's keywords, while rejecting
+         * cross-action race conditions (e.g. expecting CLIMATE when overlay says "确认解锁车辆？").
+         */
+        boolean matchesTitle(CarAction expected, String rawTitle) {
+            if (expected == null || rawTitle == null) return false;
+            String normalized = rawTitle.trim();
+            if (normalized.isEmpty()) return false;
+            if (titleKeywords.isEmpty()) return true;
+
+            List<String> expectedTokens = titleKeywords.get(expected);
+            boolean matchedExpected = expectedTokens != null
+                    && expectedTokens.stream().anyMatch(normalized::contains);
+            if (matchedExpected) return true;
+
+            for (var entry : titleKeywords.entrySet()) {
+                if (entry.getKey() == expected) continue;
+                for (String otherToken : entry.getValue()) {
+                    if (normalized.contains(otherToken)) return false;
+                }
+            }
+            return true;
+        }
+    }
 
     record Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                    String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                    String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
                    Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                   Map<String, WidgetIcons.Match> textMatches,
                    Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
-                   boolean foregroundLaunch, Set<CarAction> statelessTapActions) {
+                   boolean foregroundLaunch, Set<CarAction> statelessTapActions,
+                   ConfirmOverlay confirmOverlay) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> statelessTapActions) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    Map.of(), actionLabels, loading, minutePrecision, foregroundLaunch,
+                    statelessTapActions, null);
+        }
+
         boolean isLiAuto() {
             return "li_auto".equals(profile);
         }
@@ -30,6 +131,19 @@ final class LiAuto {
 
         boolean isStatelessTap(CarAction action) {
             return action != null && statelessTapActions != null && statelessTapActions.contains(action);
+        }
+
+        WidgetIcons.Match matchTextLabel(String rawLabel) {
+            if (rawLabel == null || textMatches == null || textMatches.isEmpty()) return null;
+            return textMatches.get(rawLabel.trim());
+        }
+
+        boolean requiresOverlayConfirm(CarAction action) {
+            return confirmOverlay != null && confirmOverlay.covers(action);
+        }
+
+        long secondTapTimeoutMs() {
+            return confirmOverlay != null ? confirmOverlay.timeoutMs() : DEFAULT_CONFIRM_WINDOW_MS;
         }
 
         static Profile parse(JSONObject value, int version) throws JSONException {
@@ -91,6 +205,7 @@ final class LiAuto {
             var slots = new ArrayList<BrandConfig.Slot>();
             var containers = new java.util.HashSet<String>();
             var slotIcons = new java.util.HashSet<String>();
+            var slotLabelViews = new java.util.HashSet<String>();
             var slotsJson = value.getJSONArray("slots");
             if (slotsJson.length() < 1 || slotsJson.length() > 12) throw new JSONException("车控位置数量无效");
             for (int i = 0; i < slotsJson.length(); i++) {
@@ -99,13 +214,16 @@ final class LiAuto {
                 String icon = BrandPack.resource(slot, "icon");
                 String progress = slot.has("progress") ? BrandPack.resource(slot, "progress") : "";
                 String activeIcon = slot.has("activeIcon") ? BrandPack.resource(slot, "activeIcon") : "";
+                String labelView = slot.has("label") ? BrandPack.resource(slot, "label") : "";
                 if (!containers.add(container) || !slotIcons.add(icon)
-                        || (!activeIcon.isEmpty() && !slotIcons.add(activeIcon)))
+                        || (!activeIcon.isEmpty() && !slotIcons.add(activeIcon))
+                        || (!labelView.isEmpty() && !slotLabelViews.add(labelView)))
                     throw new JSONException("车控位置重复");
-                slots.add(new BrandConfig.Slot(container, icon, progress, activeIcon));
+                slots.add(new BrandConfig.Slot(container, icon, progress, activeIcon, labelView));
             }
             var actionLabels = new LinkedHashMap<CarAction, String>();
             var icons = new LinkedHashMap<String, WidgetIcons.Match>();
+            var textMatches = new LinkedHashMap<String, WidgetIcons.Match>();
             var statelessTapActions = EnumSet.noneOf(CarAction.class);
             var actions = value.getJSONArray("actions");
             if (actions.length() < 1 || actions.length() > 12) throw new JSONException("车控动作数量无效");
@@ -115,32 +233,37 @@ final class LiAuto {
                 if (action == null || actionLabels.containsKey(action))
                     throw new JSONException("无效或重复的车控动作");
                 actionLabels.put(action, BrandPack.field(entry, "label", "[^\\p{C}]{1,24}"));
-                boolean hasDirectional = entry.has("open") || entry.has("close");
-                boolean hasLockStates = entry.has("unlock") || entry.has("lock");
+                boolean hasDirectional = entry.has("open") || entry.has("close")
+                        || entry.has("openLabels") || entry.has("closeLabels");
+                boolean hasLockStates = entry.has("unlock") || entry.has("lock")
+                        || entry.has("unlockLabels") || entry.has("lockLabels");
+                boolean hasTap = entry.has("tap") || entry.has("tapLabels");
                 if (hasLockStates) {
-                    if (action != CarAction.LOCK || hasDirectional || entry.has("tap") || entry.has("direction")) {
+                    if (action != CarAction.LOCK || hasDirectional || hasTap || entry.has("direction")) {
                         throw new JSONException("无效的车控方向配置");
                     }
-                    if (entry.has("unlock")) {
-                        addIcons(icons, entry, "unlock",
-                                new WidgetIcons.Match(action, WidgetTree.LOCKED, ControlDirection.UNLOCK));
-                    }
-                    if (entry.has("lock")) {
-                        addIcons(icons, entry, "lock",
-                                new WidgetIcons.Match(action, WidgetTree.UNLOCKED, ControlDirection.LOCK));
-                    }
+                    int count = 0;
+                    WidgetIcons.Match unlockMatch = new WidgetIcons.Match(action, WidgetTree.LOCKED, ControlDirection.UNLOCK);
+                    WidgetIcons.Match lockMatch = new WidgetIcons.Match(action, WidgetTree.UNLOCKED, ControlDirection.LOCK);
+                    if (entry.has("unlock")) count += addIcons(icons, entry, "unlock", unlockMatch);
+                    if (entry.has("unlockLabels")) count += addTextLabels(textMatches, entry, "unlockLabels", unlockMatch);
+                    if (entry.has("lock")) count += addIcons(icons, entry, "lock", lockMatch);
+                    if (entry.has("lockLabels")) count += addTextLabels(textMatches, entry, "lockLabels", lockMatch);
+                    if (count == 0) throw new JSONException("缺少车控方向图标或文本标签");
                     continue;
                 }
                 if (hasDirectional) {
-                    if (entry.has("tap") || entry.has("direction") || !supportsOpenClose(action)) {
+                    if (hasTap || entry.has("direction") || !supportsOpenClose(action)) {
                         throw new JSONException("无效的车控方向配置");
                     }
-                    if (entry.has("open")) {
-                        addIcons(icons, entry, "open", new WidgetIcons.Match(action, "", ControlDirection.OPEN));
-                    }
-                    if (entry.has("close")) {
-                        addIcons(icons, entry, "close", new WidgetIcons.Match(action, "", ControlDirection.CLOSE));
-                    }
+                    int count = 0;
+                    WidgetIcons.Match openMatch = new WidgetIcons.Match(action, "", ControlDirection.OPEN);
+                    WidgetIcons.Match closeMatch = new WidgetIcons.Match(action, "", ControlDirection.CLOSE);
+                    if (entry.has("open")) count += addIcons(icons, entry, "open", openMatch);
+                    if (entry.has("openLabels")) count += addTextLabels(textMatches, entry, "openLabels", openMatch);
+                    if (entry.has("close")) count += addIcons(icons, entry, "close", closeMatch);
+                    if (entry.has("closeLabels")) count += addTextLabels(textMatches, entry, "closeLabels", closeMatch);
+                    if (count == 0) throw new JSONException("缺少车控方向图标或文本标签");
                     continue;
                 }
                 ControlDirection direction = null;
@@ -153,10 +276,17 @@ final class LiAuto {
                 } else if (direction != null && !action.acceptsDirection(direction)) {
                     throw new JSONException("车控动作不支持该方向");
                 }
-                addIcons(icons, entry, "tap", new WidgetIcons.Match(action, "", direction));
+                int count = 0;
+                WidgetIcons.Match tapMatch = new WidgetIcons.Match(action, "", direction);
+                if (entry.has("tap")) count += addIcons(icons, entry, "tap", tapMatch);
+                if (entry.has("tapLabels")) count += addTextLabels(textMatches, entry, "tapLabels", tapMatch);
+                if (count == 0) throw new JSONException("缺少车控方向图标");
                 if (direction == null) statelessTapActions.add(action);
             }
-            if (icons.isEmpty()) throw new JSONException("缺少车控图标");
+            if (icons.isEmpty() && textMatches.isEmpty()) throw new JSONException("缺少车控图标");
+            if (!textMatches.isEmpty() && slotLabelViews.isEmpty()) {
+                throw new JSONException("车控文本标签匹配需要槽位声明 label 字段");
+            }
             String timePrecision = value.optString("timePrecision", "second");
             if (!"second".equals(timePrecision) && !"minute".equals(timePrecision))
                 throw new JSONException("无效的车控时间精度");
@@ -169,15 +299,20 @@ final class LiAuto {
                 throw new JSONException("无效的前台跳转配置");
             }
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
+            ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
+                    ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet())
+                    : null;
             return new Profile("icon_buttons", BrandPack.resource(value, "vehicleContainer"),
                     alternateLayout, alternateLayouts,
                     refreshViews.get(0), refreshViews, settings, settingsViews,
                     BrandPack.resource(value, "iconPrefix"), "",
                     List.copyOf(slots), Map.of(), Map.of(),
                     Collections.unmodifiableMap(new LinkedHashMap<>(icons)),
+                    Collections.unmodifiableMap(new LinkedHashMap<>(textMatches)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(actionLabels)),
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
-                    foregroundLaunch, Collections.unmodifiableSet(statelessTapActions));
+                    foregroundLaunch, Collections.unmodifiableSet(statelessTapActions),
+                    confirmOverlay);
         }
 
         private static boolean supportsOpenClose(CarAction action) {
@@ -218,8 +353,8 @@ final class LiAuto {
             return List.copyOf(names);
         }
 
-        private static void addIcons(Map<String, WidgetIcons.Match> icons, JSONObject entry, String key,
-                                     WidgetIcons.Match match) throws JSONException {
+        private static int addIcons(Map<String, WidgetIcons.Match> icons, JSONObject entry, String key,
+                                    WidgetIcons.Match match) throws JSONException {
             var names = entry.getJSONArray(key);
             if (names.length() == 0) throw new JSONException("缺少车控方向图标");
             for (int i = 0; i < names.length(); i++) {
@@ -227,19 +362,42 @@ final class LiAuto {
                 if (!name.matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}") || icons.put(name, match) != null)
                     throw new JSONException("无效或重复的车控图标");
             }
+            return names.length();
+        }
+
+        private static int addTextLabels(Map<String, WidgetIcons.Match> textMatches, JSONObject entry, String key,
+                                         WidgetIcons.Match match) throws JSONException {
+            var labels = entry.getJSONArray(key);
+            if (labels.length() == 0 || labels.length() > 16) throw new JSONException("无效的车控方向文本标签");
+            for (int i = 0; i < labels.length(); i++) {
+                String raw = labels.getString(i);
+                if (raw == null || !raw.equals(raw.trim()) || !raw.matches("[^\\p{C}]{1,24}")
+                        || textMatches.put(raw, match) != null) {
+                    throw new JSONException("无效或重复的车控方向文本标签");
+                }
+            }
+            return labels.length();
         }
     }
 
     static final class Confirmation {
         private final long started;
+        private final long windowMs;
         private boolean done;
 
-        Confirmation(long started) { this.started = started; }
+        Confirmation(long started) {
+            this(started, DEFAULT_CONFIRM_WINDOW_MS);
+        }
+
+        Confirmation(long started, long windowMs) {
+            this.started = started;
+            this.windowMs = windowMs > 0 ? windowMs : DEFAULT_CONFIRM_WINDOW_MS;
+        }
 
         void cancel() { done = true; }
 
         boolean consume(long now, boolean prompt) {
-            if (done || !prompt || now < started || now - started >= 3000) return false;
+            if (done || !prompt || now < started || now - started >= windowMs) return false;
             done = true;
             return true;
         }
@@ -286,5 +444,4 @@ final class LiAuto {
                 ? ControlDirection.forLockState(icon.lockState()) : icon.direction();
         return observed != null && observed == expected ? icon : unknown;
     }
-
 }

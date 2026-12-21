@@ -11,6 +11,8 @@ final class WidgetReadings {
     private static final Pattern RANGE = Pattern.compile(
             "(\\d{1,3}(?:,\\d{3})|\\d{1,5})\\s*(?:km|㎞|公里)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PERCENT = Pattern.compile("(\\d{1,3})\\s*%");
+    private static final Pattern PLACEHOLDER_RANGE = Pattern.compile("--+\\s*(?:km|㎞|公里)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PLACEHOLDER_PERCENT = Pattern.compile("--+\\s*%");
     private static final Pattern UPDATED = Pattern.compile(
             "(?:(\\d{4})[-/.年])?(\\d{1,2})[-/.月](\\d{1,2})(?:\\s*日\\s*|\\s+)"
                     + "(凌晨|上午|早上|中午|下午|傍晚|晚上)?\\s*(\\d{1,2}):(\\d{2})(?:\\s*(AM|PM))?",
@@ -43,6 +45,36 @@ final class WidgetReadings {
     record Energy(Distance distance, Integer percent) {}
 
     private WidgetReadings() {}
+
+    /**
+     * Extracts a unique kilometer value from a combined telemetry label (e.g. {@code "电量 85%  452km"}).
+     * Rejects placeholder dashes ({@code "--km"}) and ambiguous strings containing multiple kilometer numbers.
+     */
+    static Distance extractEmbeddedKilometers(String raw) {
+        if (raw == null) return new Distance("", "");
+        String text = raw.replace('\u00a0', ' ').trim();
+        if (text.isEmpty() || PLACEHOLDER_RANGE.matcher(text).find()) return new Distance("", "");
+        Matcher matcher = RANGE.matcher(text);
+        if (!matcher.find()) return new Distance("", "");
+        String digits = matcher.group(1).replace(",", "");
+        if (matcher.find()) return new Distance("", "");
+        return new Distance(digits, "km");
+    }
+
+    /**
+     * Extracts a unique 0..100 battery percentage from a combined telemetry label (e.g. {@code "电量 85%  452km"}).
+     * Rejects placeholder dashes ({@code "--%"}) and ambiguous strings containing multiple percentage numbers.
+     */
+    static Integer extractEmbeddedPercent(String raw) {
+        if (raw == null) return null;
+        String text = raw.replace('\u00a0', ' ').trim();
+        if (text.isEmpty() || PLACEHOLDER_PERCENT.matcher(text).find()) return null;
+        Matcher matcher = PERCENT.matcher(text);
+        if (!matcher.find()) return null;
+        int pct = Integer.parseInt(matcher.group(1));
+        if (matcher.find()) return null;
+        return pct >= 0 && pct <= 100 ? pct : null;
+    }
 
     static long parseTimestamp(String updateLabel, long receivedAt, ZoneId zone) {
         if (updateLabel == null) return 0;

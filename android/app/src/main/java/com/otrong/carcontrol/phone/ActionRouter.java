@@ -126,7 +126,8 @@ final class ActionRouter {
         legacyLynk = new LegacyLynkConfirmation(app);
     }
 
-    private record LiPending(WearTransport.Session session, String token, BrandAdapter.Target target,
+    private record LiPending(WearTransport.Session session, String token, CarAction action,
+                             BrandAdapter.Target target, LegacyEntry entry,
                              BooleanSupplier entryReady,
                              LiAuto.Confirmation window, GalaxyWidgets.RefreshResult result) {}
     private LiPending liPending;
@@ -146,20 +147,48 @@ final class ActionRouter {
     private void finishLi(LiPending pending, boolean prompt) {
         if (liPending != pending) return;
         liPending = null;
+        String appName = externalCarApp();
+        String brandName = externalCarBrand();
+        boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
+        ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
+                foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
+        boolean foregroundWakeAttempt = ForegroundLaunchPolicy.needsWakeAttempt(readiness);
+        PowerManager.WakeLock wakeLock = foregroundWakeAttempt ? acquireForegroundWakeLock() : null;
+        boolean clicked = false;
         try {
             if (app.brand.controls != null && app.isArmed()
                     && pending.entryReady().getAsBoolean()
+                    && !ForegroundLaunchPolicy.shouldBlock(readiness)
                     && pending.window().consume(SystemClock.elapsedRealtime(), prompt)
-                    && app.widgets.confirmLi(pending.target())) {
-                pending.result().accept("dispatched", "已转交理想汽车，请核对车况");
+                    && app.widgets.confirmLi(pending.action(), pending.target(), foregroundLaunch)) {
+                clicked = true;
+                if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
+                        foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE)) {
+                    scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
+                }
+                String note = foregroundLaunch
+                        ? ForegroundLaunchPolicy.dispatchedNote(appName, foregroundWakeAttempt)
+                        : "已转交" + appName + "，请核对车况";
+                pending.result().accept("dispatched", note);
                 return;
             }
         } catch (RuntimeException unavailable) {
-            pending.result().accept("unknown", "请在理想汽车 App 核对结果");
+            pending.result().accept("unknown", "请在" + appName + " App 核对结果");
             return;
+        } finally {
+            if (wakeLock != null) {
+                if (clicked) {
+                    scheduleReleaseWakeLock(wakeLock);
+                } else {
+                    releaseWakeLockQuietly(wakeLock);
+                }
+            }
         }
         pending.window().cancel();
-        pending.result().accept("blocked", "理想确认已取消、超时或卡片变化");
+        if (app.widgets != null) {
+            app.widgets.cancelOfficialOverlayIfVisible(pending.target().cardId());
+        }
+        pending.result().accept("blocked", brandName + "确认已取消、超时或卡片变化");
     }
 
     private void resetLi() {
@@ -624,10 +653,11 @@ final class ActionRouter {
             result.accept(sent.state(), sent.note());
             return;
         }
-        LiPending pending = new LiPending(authorized.session(), token, authorized.target(),
-                entryReady, new LiAuto.Confirmation(started), result);
+        long timeoutMs = app.brand.controls.secondTapTimeoutMs();
+        LiPending pending = new LiPending(authorized.session(), token, authorized.action(), authorized.target(),
+                authorized.entry(), entryReady, new LiAuto.Confirmation(started, timeoutMs), result);
         liPending = pending;
-        main.postDelayed(() -> finishLi(pending, false), 3000);
+        main.postDelayed(() -> finishLi(pending, false), timeoutMs);
     }
 
     private void prepareCurrent(WearTransport.Session session, BandMessage request) {
@@ -677,7 +707,7 @@ final class ActionRouter {
         if (!legacyWear(session) || !app.link.isCurrent(session)) return;
         if (liPending != null) {
             if (!liPending.token().equals(request.token()) || !session.equals(liPending.session()))
-                app.reply(session, request, "blocked", "正在等待理想汽车确认");
+                app.reply(session, request, "blocked", "正在等待" + externalCarApp() + "确认");
             return;
         }
         Receipt previous = receipts.get(receiptKey(session, request));
@@ -1053,11 +1083,12 @@ final class ActionRouter {
         if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(authorized.action())) {
             BooleanSupplier confirmReady = authorized.confirmationSource() != null
                     ? authorized.confirmationSource() : app::isArmed;
-            LiPending pending = new LiPending(null, "", authorized.target(),
-                    confirmReady, new LiAuto.Confirmation(started),
+            long timeoutMs = app.brand.controls != null ? app.brand.controls.secondTapTimeoutMs() : 3000L;
+            LiPending pending = new LiPending(null, "", authorized.action(), authorized.target(),
+                    authorized.entry(), confirmReady, new LiAuto.Confirmation(started, timeoutMs),
                     (state, note) -> app.setResult(app.brand.name + "自动车锁 · " + note));
             liPending = pending;
-            main.postDelayed(() -> finishLi(pending, false), 3000);
+            main.postDelayed(() -> finishLi(pending, false), timeoutMs);
         }
         return sent;
     }
@@ -1374,11 +1405,11 @@ if (app.brand.externalControl())
                 lastNonProximityLockDirection = resolved;
             }
         }
-        if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
-                foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE)) {
-            scheduleOfficialAppForegroundLaunch(app.brand.packageName, externalCarApp(), action);
-        }
         if (!app.brand.requiresSecondTap(action)) {
+            if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
+                    foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE)) {
+                scheduleOfficialAppForegroundLaunch(app.brand.packageName, externalCarApp(), action);
+            }
             observeControl(dispatch, function, exclusive, true);
         }
         confirmations.clearWearable();

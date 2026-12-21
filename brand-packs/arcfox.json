@@ -1,0 +1,157 @@
+{
+  "schema": 2,
+  "id": "ARCFOX",
+  "name": "极狐",
+  "version": 1,
+  "minPhoneVersionCode": 199,
+  "officialVersionName": "3.4.37",
+  "packageName": "com.bjev.arcfox",
+  "provider": "com.arcfox.widget.RemoteControlWidgetProvider",
+  "officialVersion": 334,
+  "certificate": "380af38c43652169f3be47391324537c76c69437ee74184cb3b3c7881b0bbd95",
+  "layout": "control_vehicle_widget",
+  "icon": {
+    "path": "arcfox/v1/icon.webp",
+    "sha256": "c3c7e517b936f59a4157c7b938653b1e68f7d4494af1834a7bb463a4dd753972"
+  },
+  "changeNotes": "新增极狐 3.4.37 4x2 车控小组件（RemoteControlWidgetProvider）试装适配：支持车名、电量与续航合并文案、宿主观测时间同步、反馈提示与车型图同步，支持车锁、空调、车窗、寻车四项车控及卡片内二次确认遮罩自动确认、米家/小布语音与快捷磁贴。",
+  "fields": {
+    "vehicleName": "tv_vehicle_model",
+    "vehicleImage": "iv_car_cover",
+    "login": "rl_initial",
+    "electric": "tv_millage_info",
+    "battery": "tv_millage_info",
+    "motion": "tv_widget_feedback",
+    "timePolicy": "host_observed"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_control_actions",
+    "refresh": "iv_widget_refresh",
+    "iconPrefix": "ic_widgets_",
+    "timePrecision": "minute",
+    "loading": [
+      "progress_widget_refresh"
+    ],
+    "slots": [
+      {
+        "container": "action_lock",
+        "icon": "iv_action_lock",
+        "label": "tv_action_lock"
+      },
+      {
+        "container": "action_air",
+        "icon": "iv_action_air",
+        "label": "tv_action_air"
+      },
+      {
+        "container": "action_window",
+        "icon": "iv_action_window",
+        "label": "tv_action_window"
+      },
+      {
+        "container": "action_find",
+        "icon": "iv_action_find",
+        "label": "tv_action_find"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "locked"
+        ],
+        "lock": [
+          "unlock"
+        ],
+        "unlockLabels": [
+          "解锁",
+          "开锁",
+          "车辆解锁"
+        ],
+        "lockLabels": [
+          "闭锁",
+          "上锁",
+          "锁车",
+          "车辆上锁",
+          "车辆闭锁"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "openLabels": [
+          "空调开",
+          "开启空调",
+          "开空调",
+          "打开空调"
+        ],
+        "closeLabels": [
+          "空调关",
+          "关闭空调",
+          "关空调"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "openLabels": [
+          "车窗开",
+          "开启车窗",
+          "打开车窗",
+          "开窗",
+          "车窗通风",
+          "通风"
+        ],
+        "closeLabels": [
+          "车窗关",
+          "关闭车窗",
+          "关窗"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find"
+        ],
+        "tapLabels": [
+          "寻车",
+          "闪灯鸣笛",
+          "鸣笛寻车",
+          "闪灯"
+        ]
+      }
+    ],
+    "confirmOverlay": {
+      "container": "layout_confirm_overlay",
+      "title": "tv_confirm_title",
+      "accept": "action_confirm_submit",
+      "cancel": "action_confirm_cancel",
+      "timeoutMs": 4500,
+      "titleKeywords": {
+        "lock": [
+          "锁",
+          "解锁",
+          "闭锁"
+        ],
+        "climate": [
+          "空调",
+          "温度",
+          "制冷",
+          "制热"
+        ],
+        "window_open": [
+          "窗",
+          "通风"
+        ],
+        "find": [
+          "寻车",
+          "闪灯",
+          "鸣笛"
+        ]
+      }
+    }
+  }
+}

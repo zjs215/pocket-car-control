@@ -21,10 +21,13 @@ record BrandPack(String id, String name, int version, String packageName, String
                  String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
                  String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
                  String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
-                 String motion, String time, List<String> times, OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+                 String motion, String time, List<String> times, boolean hostObservedTime,
+                 OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
                  String changeNotes, String payloadSha256) {
     static final String VEHICLE_IMAGE_NONE = "none";
+    static final String TIME_POLICY_WIDGET = "widget";
+    static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
     private static final String RESOURCE_NAME = "[a-zA-Z_][a-zA-Z_0-9]{0,79}";
     private static final Pattern CLOCK = Pattern.compile(
             "(?:(凌晨|上午|早上|中午|下午|傍晚|晚上)\\s*)?([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?(?:\\s*(AM|PM))?",
@@ -187,7 +190,15 @@ record BrandPack(String id, String name, int version, String packageName, String
             throw new JSONException("缺少续航或能耗字段");
         }
         List<String> charges = resourceOrList(fields, "charge", optionalEnergyMeta);
-        List<String> times = resourceOrList(fields, "time", false);
+        String timePolicy = fields.has("timePolicy")
+                ? field(fields, "timePolicy", "[a-z_]+")
+                : TIME_POLICY_WIDGET;
+        if (!TIME_POLICY_WIDGET.equals(timePolicy) && !TIME_POLICY_HOST_OBSERVED.equals(timePolicy)) {
+            throw new JSONException("无效的时间策略");
+        }
+        boolean hostObservedTime = TIME_POLICY_HOST_OBSERVED.equals(timePolicy);
+        List<String> times = resourceOrList(fields, "time", hostObservedTime);
+        String time = times.isEmpty() ? "" : times.get(0);
         return new BrandPack(id, field(value, "name", "[^\\p{C}]{1,24}"), version, packageName,
                 field(value, "provider", "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"),
                 value.getLong("officialVersion"), field(value, "certificate", "[a-f0-9]{64}"), resource(value, "layout"),
@@ -195,7 +206,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields,
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
-                resource(fields, "motion"), times.get(0), times, owner, controls, ownerButtons,
+                resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest);
     }
 
@@ -366,7 +377,8 @@ record BrandPack(String id, String name, int version, String packageName, String
     VehicleStatus read(Function<String, String> text, Predicate<String> visible, Function<List<String>, Integer> progressPercent,
                        long now, ZoneId zone, boolean clock24) {
         String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
-        String status = text.apply(motion);
+        String rawStatus = text.apply(motion);
+        String status = (rawStatus == null || rawStatus.trim().matches("--|—")) ? "" : rawStatus;
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         boolean deepalMedium = "car_app_widget_medium".equals(layout);
         boolean zhijiNormal = "vehicle_widget_normal".equals(layout);
@@ -384,7 +396,19 @@ record BrandPack(String id, String name, int version, String packageName, String
             distance = "";
         }
         String label = firstText(text, times);
-        NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
+        boolean usedHostTime = false;
+        NormalizedStamp normalized;
+        if (label.trim().isEmpty() && hostObservedTime) {
+            if (now <= 0L) return VehicleStatus.EMPTY;
+            var local = Instant.ofEpochMilli(now).atZone(zone);
+            String hostStamp = local.toLocalDate() + " " + local.getHour() + ":"
+                    + String.format(Locale.ROOT, "%02d", local.getMinute());
+            normalized = new NormalizedStamp(hostStamp, local.getSecond());
+            label = String.format(Locale.ROOT, "同步于 %02d:%02d", local.getHour(), local.getMinute());
+            usedHostTime = true;
+        } else {
+            normalized = normalizeTimestamp(label, now, zone, clock24);
+        }
         if (normalized == null) return VehicleStatus.EMPTY;
         String stamp = normalized.stamp();
         int seconds = normalized.seconds();
@@ -400,6 +424,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         var electricDistance = owner == null ? firstKilometerDistance(text, electrics, distance)
                 : readOwnerDistance(text, electrics, owner.electricUnits());
+        if (owner == null && electricDistance.kilometers() == null) {
+            for (String key : electrics) {
+                if (!batteries.contains(key)) continue;
+                WidgetReadings.Distance embedded = WidgetReadings.extractEmbeddedKilometers(text.apply(key));
+                if (embedded.kilometers() != null) {
+                    electricDistance = embedded;
+                    break;
+                }
+            }
+        }
         String rawFuel = firstText(text, fuels);
         var fuelDistance = owner == null ? firstFuelDistance(text, fuels, rawFuel)
                 : readOwnerDistance(text, fuels, owner.fuelUnits());
@@ -415,6 +449,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         Integer electricPercent = owner == null ? firstPercent(text, batteries, percent)
                 : readOwnerPercent(text, batteries, owner.batteryUnits());
+        if (owner == null && electricPercent == null) {
+            for (String key : batteries) {
+                if (!electrics.contains(key)) continue;
+                Integer embedded = WidgetReadings.extractEmbeddedPercent(text.apply(key));
+                if (embedded != null) {
+                    electricPercent = embedded;
+                    break;
+                }
+            }
+        }
         if (deepalMedium && electricPercent == null) {
             electricPercent = new WidgetReadings.Distance(
                     text.apply("tvWidgetChargePercent"), text.apply("tvWidgetChargePercentUnit")).percent();
@@ -500,8 +544,9 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && Integer.valueOf(635).equals(reading.fuelKm())) {
             return VehicleStatus.EMPTY;
         }
-        long updated = reading.updatedAt() + seconds * 1000L;
-        if (reading.updatedAt() == 0 || updated > now + 120_000L) return VehicleStatus.EMPTY;
+        if (reading.updatedAt() == 0) return VehicleStatus.EMPTY;
+        long updated = usedHostTime ? now : reading.updatedAt() + seconds * 1000L;
+        if (updated > now + 120_000L) return VehicleStatus.EMPTY;
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
@@ -514,7 +559,8 @@ record BrandPack(String id, String name, int version, String packageName, String
             return "";
         }
         String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
-        String status = text.apply(motion);
+        String rawStatus = text.apply(motion);
+        String status = (rawStatus == null || rawStatus.trim().matches("--|—")) ? "" : rawStatus;
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         if (owner != null && !visible.test(owner.panel())) return "owner_panel_hidden";
         if (owner != null && visible.test(owner.loading())) return "widget_loading";
@@ -529,18 +575,20 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (owner == null && vehicleName.isEmpty() && controls != null && !visible.test(controls.vehicleContainer())) {
             return "vehicle_container_hidden";
         }
-        if (status != null && UNAVAILABLE.matcher(status).find()) return "status_unavailable";
+        if (!status.isEmpty() && UNAVAILABLE.matcher(status).find()) return "status_unavailable";
         String label = firstText(text, times);
-        if (label.trim().isEmpty()) return "time_empty";
-        NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
-        if (normalized == null) return "time_unparsed";
-        long parsedTime = WidgetReadings.parseTimestamp(normalized.stamp(), now, zone);
-        if (parsedTime == 0 || parsedTime + normalized.seconds() * 1000L > now + 120_000L) {
-            return "time_unparsed";
-        }
-        String trimmedLabel = label.trim();
-        if ("05-12 12:45".equals(trimmedLabel) || "03-15 12:00".equals(trimmedLabel)) {
-            return "template_placeholder";
+        if (!hostObservedTime || !label.trim().isEmpty()) {
+            if (label.trim().isEmpty()) return "time_empty";
+            NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
+            if (normalized == null) return "time_unparsed";
+            long parsedTime = WidgetReadings.parseTimestamp(normalized.stamp(), now, zone);
+            if (parsedTime == 0 || parsedTime + normalized.seconds() * 1000L > now + 120_000L) {
+                return "time_unparsed";
+            }
+            String trimmedLabel = label.trim();
+            if ("05-12 12:45".equals(trimmedLabel) || "03-15 12:00".equals(trimmedLabel)) {
+                return "template_placeholder";
+            }
         }
         return "energy_empty";
     }

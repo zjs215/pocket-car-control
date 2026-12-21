@@ -20,7 +20,9 @@ final class BrandConfig {
     final OwnerButtons ownerButtons;
     boolean external() { return pack != null; }
     boolean requiresSecondTap(CarAction action) {
-        return controls != null && controls.isLiAuto() && LiAuto.twice(action);
+        if (controls == null) return false;
+        if (controls.isLiAuto()) return LiAuto.twice(action);
+        return controls.requiresOverlayConfirm(action);
     }
 
     boolean externalControl() { return controls != null || ownerButtons != null; }
@@ -30,9 +32,13 @@ final class BrandConfig {
     final SlotMode slotMode;
     final int heightDp, hostId;
     final String cardsKey;
-    record Slot(String container, String icon, String progress, String activeIcon) {
+    record Slot(String container, String icon, String progress, String activeIcon, String labelView) {
+        Slot(String container, String icon, String progress, String activeIcon) {
+            this(container, icon, progress, activeIcon, "");
+        }
+
         Slot(String container, String icon, String progress) {
-            this(container, icon, progress, "");
+            this(container, icon, progress, "", "");
         }
     }
     final List<Slot> slotModels;
@@ -88,7 +94,12 @@ final class BrandConfig {
         refreshViews = ownerButtons != null ? ownerButtons.refreshViews()
                 : controls == null ? List.of() : controls.refreshViews();
         refresh = refreshViews.isEmpty() ? null : refreshViews.get(0);
-        setupLayout = unavailableLayout = confirm = accept = cancel = confirmTitle = null;
+        setupLayout = unavailableLayout = null;
+        var overlay = controls == null ? null : controls.confirmOverlay();
+        confirm = overlay == null ? null : overlay.container();
+        accept = overlay == null ? null : overlay.accept();
+        cancel = overlay == null ? null : overlay.cancel();
+        confirmTitle = overlay == null ? null : overlay.title();
         settingsViews = controls == null ? List.of() : controls.settingsViews();
         settings = settingsViews.isEmpty() ? null : settingsViews.get(0);
         mileage = controls == null ? null : controls.vehicleContainer();
@@ -234,6 +245,7 @@ final class BrandConfig {
     static final String HONGQI_NAMESPACE = "HONGQI_EXTERNAL";
     static final String ICAR_NAMESPACE = "ICAR_EXTERNAL";
     static final String YIPAI_NAMESPACE = "YIPAI_EXTERNAL";
+    static final String ARCFOX_NAMESPACE = "ARCFOX_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

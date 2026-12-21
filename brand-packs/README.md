@@ -25,6 +25,7 @@
 - [红旗 v1](hongqi-v1.brandpack)
 - [iCAR v1](icar-v1.brandpack)
 - [东风奕派 v1](yipai-v1.brandpack)
+- [极狐 v1](arcfox-v1.brandpack)
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -141,10 +142,9 @@
 - 米家手动场景使用 `JIYUE_EXTERNAL:` 前缀，后接 `TEST`、`LOCK`、`UNLOCK`、`FIND`、`TRUNK`、`TRUNK_OPEN`、`TRUNK_CLOSE`、`CHARGE_PORT_OPEN`、`CHARGE_PORT_CLOSE`、`WINDOW_VENT` 或 `WINDOW_CLOSE`。先用 `TEST` 验证通知接收。实际车控仍需手机确认。
 - 穿戴端 0.6.8（132）支持五项。旧版会忽略充电口盖。充电口盖的准备请求必须带开关方向，执行需要确认令牌。
 
-## 暂缓接入品牌说明（埃安、极狐）
+## 暂缓接入品牌说明（埃安）
 
 - **埃安**（`com.gacne.www` 3.9.26 / 236）：全部三个 `AppWidgetProvider`（`MiddleAppWidget`、`NormalAppWidget`、`SmallAppWidget`）均声明 `android:exported="false"` 且无 `android:configure` 配置入口；其 4×2 车控区采用 `GridView`（`@id/gv_feature`）+ `RemoteViewsService`（`ActionButtonListService`）集合视图渲染，所有按钮复用同一子项 ID（`fl_btn_bg` / `iv_img`）并通过 `PendingIntentTemplate` 派发，不兼容第三方 `AppWidgetHost` 静态槽位指纹与点击绑定。
-- **极狐**（`com.bjev.arcfox` 3.4.37 / 334）：唯一车控小组件 `com.arcfox.widget.RemoteControlWidgetProvider`（`control_vehicle_widget`）布局中无任何更新时间 `TextView`，无法满足口袋车控强制的 120 秒新鲜车况与防重放时间校验；且点击按钮需在卡内覆盖层（`@id/layout_confirm_overlay`）二次确认，外置 `.brandpack` 规则暂不支持。
 
 ## 签发与资源校验
 
@@ -194,3 +194,11 @@
 > **平台差异提示（DF 后台直控 / 华为乾崑 DH 前台跳转）**：东风奕派常规 `DF` 平台车型官方小组件通过 `PendingIntent.getBroadcast` 后台静默直控（建议将东风奕派 App 锁定后台运行；DF 后备箱在 5 秒内收到「请确保车辆周边安全后再次点击」提示时支持二次点击确认）；华为乾崑 `DH` 平台车型（如奕派 008 乾崑版等）官方按钮通过 `episapp://` 协议跳转前台执行，车主可在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**。
 
 官方 App 2.2.1（58，`com.dfmc.dfpv.sapp`），支持官方 4×2 中号车控小组件 `com.szlanyou.quickcontrol.widget.MiddleWidget`（布局 `quickcontrol_app_middle_widget`）；不要绑定无车控按钮的 2×2 `SmallWidget` 或布局容器不同的 4×4 `BigWidget`。刷新动作精确绑定 `llTime` 时间行后台刷新广播（避开外层跳主页的 `llRefresh`），支持车辆名称（`tvName`）、车型图（`pic`）、常态续航（`tvEndurance`）、充电态容器（`llIsRechargeMiddle`「充电中」标签 + `tvMiddleElectricQuantity` 电量百分比）及分钟精度时间（`tvTime`）回读；当 `tvTime` 临时切换为「正在执行…指令」时自动进入加载保护态，切换为「请确保车辆周边安全后再次点击」或「…指令执行完成/失败/超时」等瞬态回执时自动保留上次有效车况且不阻塞二次点击。四槽 `icon_buttons`（`llButton1..4` + `iv1..4`，前缀 `quickcontrol_`）按灰态关闭与青色开启原图识别七项车控：车锁、后备箱、空调、车窗、遮阳帘、远程启动与寻车（排除临停模式、位置灯常亮开关与蓝牙跳转入口），接入米家语音（`YIPAI_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `717b787a70077c6b5707a6ad933401e0e9b0cf85beac387e1358b3c57cbb4226`。
+
+## 极狐 v1
+
+> **后台保活提示（`:widget_system` 独立进程）**：极狐官方小组件在独立进程 `:widget_system` 下运行 `WidgetForegroundService` 并通过 `ACTION_MANUAL_REFRESH` / `ACTION_SERVICE_DATA_UPDATE` 广播同步车况，建议在系统多任务锁定「**极狐**」App 并设为电池无限制以保持后台直控响应；若个别机型点击确认后需要拉起极狐前台，可在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**（引擎会在完成卡内二次确认点击后再衔接前台拉起）。
+
+官方 App 3.4.37（334，`com.bjev.arcfox`），最低手机版本 0.6.31（199），支持官方 4×2 远程车控小组件 `com.arcfox.widget.RemoteControlWidgetProvider`（布局 `control_vehicle_widget`）。极狐卡片布局不含独立更新时间 `TextView`，通过 `timePolicy: "host_observed"` 以宿主真实收到有效车况 `RemoteViews` 的时刻作为同步时间锚点（显示 `同步于 HH:mm`，并在卡内二次确认遮罩弹出/收起且遥测未变化时保持原时间戳不伪造刷新）；同时从合并文案 `tv_millage_info`（如 `电量 85%  520km`）提取唯一电量百分比与纯电续航，同步车辆名称（`tv_vehicle_model`）、车型封面（`iv_car_cover`）与操作反馈条（`tv_widget_feedback`），自动拦截初始未登录层（`rl_initial`）与 `电量 --%  --km` 空占位。
+
+四槽 `icon_buttons`（`action_lock` / `action_air` / `action_window` / `action_find`）结合槽位文本标签（`tv_action_lock` / `tv_action_air` / `tv_action_window` / `tv_action_find`）与 `ic_widgets_*` 图标精确识别车锁、空调、车窗与寻车开关方向；点击任一车控后由 `confirmOverlay` 状态机等待卡内确认遮罩（`layout_confirm_overlay`）可见、核对确认标题（`tv_confirm_title`）与待执行动作关键字一致后自动补点 `action_confirm_submit`（超时或取消时自动点击 `action_confirm_cancel` 复位遮罩）。接入米家语音（`ARCFOX_EXTERNAL`：测试、切换车锁、上锁、解锁、空调、开启空调、关闭空调、切换车窗、开窗、关窗、寻车）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `380af38c43652169f3be47391324537c76c69437ee74184cb3b3c7881b0bbd95`；因 APK 经百度加固，登录态下各车型的按钮开关文案变体及确认后后台广播表现仍请车主在安全环境下实车确认。
