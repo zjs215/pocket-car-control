@@ -1,0 +1,636 @@
+name: Release Train Orchestrator
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '目标版本号（SemVer，例如 0.7.3）'
+        required: true
+        type: string
+      channels:
+        description: '发布通道（逗号分隔：phone, wear, vivo；默认 phone,wear）'
+        required: true
+        default: 'phone,wear'
+        type: string
+      phone_version_code:
+        description: '可选：phone versionCode（留空则自动 +1，填写则须严格大于当前值）'
+        required: false
+        default: ''
+        type: string
+      wear_version_code:
+        description: '可选：wear versionCode（留空则自动 +1，填写则须严格大于当前值）'
+        required: false
+        default: ''
+        type: string
+      vivo_version_code:
+        description: '可选：vivo versionCode（留空则自动 +1，填写则须严格大于当前值）'
+        required: false
+        default: ''
+        type: string
+      brand_packs:
+        description: '可选：联动 sign-brand-pack.yml 签发的规则文件（空格分隔，如 "aion.json arcfox.json"；留空跳过）'
+        required: false
+        default: ''
+        type: string
+      min_phone_version_code:
+        description: '可选：透传给 sign-brand-pack.yml 的 min_phone_version_code（留空不修改）'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: '安全演练模式（默认 true：仅校验与输出计划，不升号、不发版、不同步）'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+  checks: read
+
+concurrency:
+  group: pocket-car-release-train
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight & Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      channels_csv: ${{ steps.plan.outputs.channels_csv }}
+      run_phone: ${{ steps.plan.outputs.run_phone }}
+      run_wear: ${{ steps.plan.outputs.run_wear }}
+      run_vivo: ${{ steps.plan.outputs.run_vivo }}
+      phone_code: ${{ steps.plan.outputs.phone_code }}
+      wear_code: ${{ steps.plan.outputs.wear_code }}
+      vivo_code: ${{ steps.plan.outputs.vivo_code }}
+      run_sign_brand_packs: ${{ steps.plan.outputs.run_sign_brand_packs }}
+      brand_packs: ${{ steps.plan.outputs.brand_packs }}
+      has_brandpack_key: ${{ steps.hooks.outputs.has_brandpack_key }}
+      main_ci_ok: ${{ steps.ci.outputs.main_ci_ok }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check optional signing hook secrets
+        id: hooks
+        shell: bash
+        env:
+          BRANDPACK_KEY_SET: ${{ secrets.BRANDPACK_SIGN_KEY_PEM != '' && 'true' || 'false' }}
+          VIVO_CERT_SET: ${{ secrets.VIVO_SIGN_CERT_PEM != '' && 'true' || 'false' }}
+          VIVO_KEY_SET: ${{ secrets.VIVO_SIGN_PRIVATE_PEM != '' && 'true' || 'false' }}
+        run: |
+          echo "has_brandpack_key=${BRANDPACK_KEY_SET}" >> "$GITHUB_OUTPUT"
+          echo "has_vivo_creds=$( [[ "${VIVO_CERT_SET}" == "true" && "${VIVO_KEY_SET}" == "true" ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+
+      - name: Check latest main CI status
+        id: ci
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          RUN_JSON="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow build.yml --branch main --limit 10 --json databaseId,status,conclusion,headSha,url)"
+          python3 - <<'PY' "$RUN_JSON" "$DRY_RUN"
+          import json, os, sys
+          runs = json.loads(sys.argv[1])
+          dry_run = sys.argv[2].lower() == "true"
+          completed = [r for r in runs if r.get("status") == "completed"]
+          latest = completed[0] if completed else None
+          ok = bool(latest and latest.get("conclusion") == "success")
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as fh:
+              fh.write(f"main_ci_ok={'true' if ok else 'false'}\n")
+              fh.write(f"latest_run_url={latest.get('url', '') if latest else ''}\n")
+              fh.write(f"latest_conclusion={latest.get('conclusion', 'none') if latest else 'none'}\n")
+          print(f"Latest main build.yml: status={latest.get('status') if latest else 'none'}, conclusion={latest.get('conclusion') if latest else 'none'}, url={latest.get('url') if latest else 'n/a'}")
+          if not ok:
+              msg = "最新 main 分支 CI (build.yml) 未处于全绿状态。"
+              if dry_run:
+                  print(f"::warning::{msg} (dry_run 模式继续输出预览计划)")
+              else:
+                  print(f"::error::{msg} 正式发车已中止。")
+                  sys.exit(1)
+          PY
+
+      - name: Validate inputs and compute release plan
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNELS: ${{ inputs.channels }}
+          INPUT_PHONE_CODE: ${{ inputs.phone_version_code }}
+          INPUT_WEAR_CODE: ${{ inputs.wear_version_code }}
+          INPUT_VIVO_CODE: ${{ inputs.vivo_version_code }}
+          INPUT_BRAND_PACKS: ${{ inputs.brand_packs }}
+          INPUT_MIN_PHONE_CODE: ${{ inputs.min_phone_version_code }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HAS_BRANDPACK_KEY: ${{ steps.hooks.outputs.has_brandpack_key }}
+          HAS_VIVO_CREDS: ${{ steps.hooks.outputs.has_vivo_creds }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+
+          version = os.environ["INPUT_VERSION"].strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              sys.exit(f"无效版本号 '{version}'：必须为 SemVer 格式（如 0.7.3）。")
+
+          raw_channels = [c.strip().lower() for c in re.split(r"[,，\s]+", os.environ["INPUT_CHANNELS"]) if c.strip()]
+          allowed = {"phone", "wear", "vivo"}
+          if not raw_channels:
+              sys.exit("channels 不能为空；可选值：phone, wear, vivo。")
+          invalid = [c for c in raw_channels if c not in allowed]
+          if invalid:
+              sys.exit(f"检测到未知通道 {invalid}；仅支持：phone, wear, vivo。")
+          channels = [c for c in ("phone", "wear", "vivo") if c in set(raw_channels)]
+
+          dry_run = os.environ["DRY_RUN"].lower() == "true"
+
+          def read_gradle_version(path: str):
+              text = Path(path).read_text(encoding="utf-8")
+              m_code = re.search(r"(?m)^\s*versionCode\s+(\d+)\b", text)
+              m_name = re.search(r"(?m)^\s*versionName\s+'([^']+)'", text)
+              if not m_code or not m_name:
+                  sys.exit(f"无法从 {path} 解析 versionCode / versionName。")
+              return int(m_code.group(1)), m_name.group(1)
+
+          phone_cur_code, phone_cur_ver = read_gradle_version("android/app/build.gradle")
+          watch_cur_code, watch_cur_ver = read_gradle_version("android/watch/build.gradle")
+          band_manifest = json.loads(Path("band/src/manifest.json").read_text(encoding="utf-8"))
+          lite_ver = json.loads(Path("band/lite-version.json").read_text(encoding="utf-8"))
+          vivo_manifest = json.loads(Path("vivo/watch/src/manifest.json").read_text(encoding="utf-8"))
+
+          wear_cur_code = max(watch_cur_code, int(band_manifest["versionCode"]), int(lite_ver["versionCode"]))
+          wear_cur_ver = band_manifest["versionName"]
+          vivo_cur_code = int(vivo_manifest["versionCode"])
+          vivo_cur_ver = vivo_manifest["versionName"]
+
+          def resolve_code(raw: str, current: int, label: str) -> int:
+              raw = raw.strip()
+              if not raw:
+                  return current + 1
+              if not re.fullmatch(r"\d+", raw):
+                  sys.exit(f"{label}_version_code 必须为正整数，当前输入：{raw}")
+              val = int(raw)
+              if val <= current:
+                  sys.exit(f"{label}_version_code ({val}) 必须严格大于当前值 ({current})。")
+              return val
+
+          phone_next = resolve_code(os.environ["INPUT_PHONE_CODE"], phone_cur_code, "phone")
+          wear_next = resolve_code(os.environ["INPUT_WEAR_CODE"], wear_cur_code, "wear")
+          vivo_next = resolve_code(os.environ["INPUT_VIVO_CODE"], vivo_cur_code, "vivo")
+
+          # Validate optional sign-brand-pack.yml inputs (reuse existing PR #215 workflow)
+          raw_packs = " ".join(os.environ["INPUT_BRAND_PACKS"].split())
+          min_phone_raw = os.environ["INPUT_MIN_PHONE_CODE"].strip()
+          if min_phone_raw and not re.fullmatch(r"\d+", min_phone_raw):
+              sys.exit(f"min_phone_version_code 必须为正整数，当前输入：{min_phone_raw}")
+          run_sign_bp = False
+          if raw_packs:
+              for fname in raw_packs.split():
+                  if "/" in fname or ".." in fname or not fname.endswith(".json"):
+                      sys.exit(f"brand_packs 仅接受 brand-packs/ 下的 *.json 文件名，无效项：{fname}")
+                  if not (Path("brand-packs") / fname).is_file():
+                      sys.exit(f"brand-packs/{fname} 不存在，无法调用 sign-brand-pack.yml。")
+              if os.environ["HAS_BRANDPACK_KEY"] != "true":
+                  msg = "已指定 brand_packs，但未检测到 BRANDPACK_SIGN_KEY_PEM Secret。"
+                  if dry_run:
+                      print(f"::warning::{msg} (dry_run 模式仅提示)")
+                  else:
+                      sys.exit(msg)
+              else:
+                  run_sign_bp = True
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag_conflicts = []
+          for ch in channels:
+              tag = f"{ch}-v{version}"
+              rc = subprocess.run(
+                  ["gh", "release", "view", tag, "--repo", repo],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode
+              if rc == 0:
+                  tag_conflicts.append(tag)
+          if tag_conflicts:
+              msg = f"以下 GitHub Release 标签已存在：{', '.join(tag_conflicts)}"
+              if dry_run:
+                  print(f"::warning::{msg} (dry_run 模式仅提示)")
+              else:
+                  sys.exit(msg)
+
+          if "vivo" in channels and os.environ["HAS_VIVO_CREDS"] != "true":
+              msg = "已选择 vivo 通道，但未检测到完整的 VIVO_SIGN_CERT_PEM / VIVO_SIGN_PRIVATE_PEM Secrets。"
+              if dry_run:
+                  print(f"::warning::{msg} (dry_run 模式仅提示)")
+              else:
+                  sys.exit(msg)
+
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as fh:
+              fh.write(f"version={version}\n")
+              fh.write(f"channels_csv={','.join(channels)}\n")
+              fh.write(f"run_phone={'true' if 'phone' in channels else 'false'}\n")
+              fh.write(f"run_wear={'true' if 'wear' in channels else 'false'}\n")
+              fh.write(f"run_vivo={'true' if 'vivo' in channels else 'false'}\n")
+              fh.write(f"phone_code={phone_next}\n")
+              fh.write(f"wear_code={wear_next}\n")
+              fh.write(f"vivo_code={vivo_next}\n")
+              fh.write(f"run_sign_brand_packs={'true' if run_sign_bp else 'false'}\n")
+              fh.write(f"brand_packs={raw_packs}\n")
+
+          if run_sign_bp:
+              bp_note = f"将复用 `sign-brand-pack.yml`（`BRANDPACK_SIGN_KEY_PEM`, kid `50d365f3cdc03364`）签发：`{raw_packs}`"
+              if min_phone_raw:
+                  bp_note += f"（`min_phone_version_code={min_phone_raw}`）"
+          elif os.environ["HAS_BRANDPACK_KEY"] == "true":
+              bp_note = "已检测到 `BRANDPACK_SIGN_KEY_PEM`（kid `50d365f3cdc03364`）；未传入 `brand_packs`，本次跳过调用 `sign-brand-pack.yml`。"
+          else:
+              bp_note = "未检测到 `BRANDPACK_SIGN_KEY_PEM`；已复用 `sign-brand-pack.yml` 接口，本次跳过。"
+
+          rows = []
+          if "phone" in channels:
+              rows.append(f"| phone | `{phone_cur_ver}` ({phone_cur_code}) | `{version}` ({phone_next}) | `phone-v{version}` | `publish-release.yml` (APK v3.1 双签) |")
+          if "wear" in channels:
+              rows.append(f"| wear | `{wear_cur_ver}` ({wear_cur_code}) | `{version}` ({wear_next}) | `wear-v{version}` | `publish-release.yml` |")
+          if "vivo" in channels:
+              rows.append(f"| vivo | `{vivo_cur_ver}` ({vivo_cur_code}) | `{version}` ({vivo_next}) | `vivo-v{version}` | `scripts/build-vivo-watch.sh` (`--prerelease` 隔离) |")
+
+          summary = [
+              "## Release Train 编排计划",
+              "",
+              f"- **模式**：`{'DRY RUN（仅演练预览，不修改仓库/不发版）' if dry_run else 'LIVE（真实发车）'}`",
+              f"- **目标版本**：`{version}`",
+              f"- **执行通道（严格顺序）**：`{', '.join(channels)}`",
+              f"- **品牌包签名（复用 PR #215）**：{bp_note}",
+              f"- **标签冲突**：`{', '.join(tag_conflicts) if tag_conflicts else '无'}`",
+              "",
+              "| 通道 | 当前版本 | 目标版本 | Release Tag | 执行方式 |",
+              "| :--- | :--- | :--- | :--- | :--- |",
+              *rows,
+              "",
+              "- 后续步骤：选定通道全部完成后触发 `release-cf.yml` 双站同步，并核验 `latest.json`、`updates/latest.json`、`vivo/latest.json`、`api/releases`、`catalog.json`（确认零 `vivo`/`.brandpack` 泄漏进主 `latest.json`）。",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as sf:
+              sf.write("\n".join(summary) + "\n")
+          PY
+
+  sign-brand-packs:
+    name: Sign Brand Packs (Reuse sign-brand-pack.yml)
+    needs: preflight
+    if: ${{ !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.run_sign_brand_packs == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Dispatch sign-brand-pack.yml and wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKS: ${{ needs.preflight.outputs.brand_packs }}
+          MIN_CODE: ${{ inputs.min_phone_version_code }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ARGS=(-f "packs=${PACKS}")
+          if [[ -n "${MIN_CODE}" ]]; then
+            ARGS+=(-f "min_phone_version_code=${MIN_CODE}")
+          fi
+          echo "Dispatching sign-brand-pack.yml at ${START_TS}..."
+          gh workflow run sign-brand-pack.yml --repo "${GITHUB_REPOSITORY}" --ref main "${ARGS[@]}"
+          RUN_ID=""
+          for i in $(seq 1 24); do
+            sleep 5
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow sign-brand-pack.yml --event workflow_dispatch --branch main --limit 5 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"${START_TS}\")][0].databaseId // empty")"
+            if [[ -n "${RUN_ID}" ]]; then
+              break
+            fi
+          done
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::无法在超时时间内找到新触发的 sign-brand-pack.yml 运行记录。"
+            exit 1
+          fi
+          echo "Watching sign-brand-pack.yml run ${RUN_ID}..."
+          gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status
+          echo "- **品牌包签名完成**：复用 \`sign-brand-pack.yml\` 签发 \`${PACKS}\` (run ${RUN_ID})" >> "$GITHUB_STEP_SUMMARY"
+
+  bump-and-tag:
+    name: Bump Versions (Live Only)
+    needs: [preflight, sign-brand-packs]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && (needs.sign-brand-packs.result == 'success' || needs.sign-brand-packs.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ github.token }}
+
+      - name: Apply version bumps for selected channels
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          RUN_PHONE: ${{ needs.preflight.outputs.run_phone }}
+          RUN_WEAR: ${{ needs.preflight.outputs.run_wear }}
+          RUN_VIVO: ${{ needs.preflight.outputs.run_vivo }}
+          PHONE_CODE: ${{ needs.preflight.outputs.phone_code }}
+          WEAR_CODE: ${{ needs.preflight.outputs.wear_code }}
+          VIVO_CODE: ${{ needs.preflight.outputs.vivo_code }}
+          CHANNELS_CSV: ${{ needs.preflight.outputs.channels_csv }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          ver = os.environ["TARGET_VERSION"]
+          run_phone = os.environ["RUN_PHONE"] == "true"
+          run_wear = os.environ["RUN_WEAR"] == "true"
+          run_vivo = os.environ["RUN_VIVO"] == "true"
+
+          def bump_gradle(path: str, code: str, name: str):
+              p = Path(path)
+              text = p.read_text(encoding="utf-8")
+              # Only update top-level defaultConfig entries (count=1) to preserve legacy flavor overrides.
+              text, n1 = re.subn(r"(?m)^(\s*versionCode\s+)\d+\b", rf"\g<1>{code}", text, count=1)
+              text, n2 = re.subn(r"(?m)^(\s*versionName\s+)'[^']+'", rf"\g<1>'{name}'", text, count=1)
+              if n1 != 1 or n2 != 1:
+                  raise RuntimeError(f"Failed to update {path} (n1={n1}, n2={n2})")
+              p.write_text(text, encoding="utf-8")
+
+          if run_phone:
+              bump_gradle("android/app/build.gradle", os.environ["PHONE_CODE"], ver)
+
+          if run_wear:
+              wear_code = int(os.environ["WEAR_CODE"])
+              bump_gradle("android/watch/build.gradle", str(wear_code), ver)
+              for jp in ("band/src/manifest.json", "band/lite-version.json"):
+                  p = Path(jp)
+                  data = json.loads(p.read_text(encoding="utf-8"))
+                  data["versionName"] = ver
+                  data["versionCode"] = wear_code
+                  p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              pkg_p = Path("band/package.json")
+              pkg = json.loads(pkg_p.read_text(encoding="utf-8"))
+              pkg["version"] = ver
+              pkg_p.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          if run_vivo:
+              vp = Path("vivo/watch/src/manifest.json")
+              vdata = json.loads(vp.read_text(encoding="utf-8"))
+              vdata["versionName"] = ver
+              vdata["versionCode"] = int(os.environ["VIVO_CODE"])
+              vp.write_text(json.dumps(vdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          git diff --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No version changes needed."
+            exit 0
+          fi
+          git commit -m "release(${CHANNELS_CSV}): bump version to ${TARGET_VERSION}"
+          git push origin HEAD:main
+
+  release-phone:
+    name: Release Phone (APK v3.1 Dual-Sign)
+    needs: [preflight, bump-and-tag]
+    if: ${{ !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && needs.preflight.outputs.run_phone == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Dispatch publish-release.yml for phone and wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Dispatching publish-release.yml (channel=phone) at ${START_TS}..."
+          gh workflow run publish-release.yml --repo "${GITHUB_REPOSITORY}" --ref main -f channel=phone
+          RUN_ID=""
+          for i in $(seq 1 24); do
+            sleep 5
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish-release.yml --event workflow_dispatch --branch main --limit 5 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"${START_TS}\")][0].databaseId // empty")"
+            if [[ -n "${RUN_ID}" ]]; then
+              break
+            fi
+          done
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::无法在超时时间内找到新触发的 publish-release.yml (phone) 运行记录。"
+            exit 1
+          fi
+          echo "Watching publish-release.yml run ${RUN_ID}..."
+          gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status
+          gh release view "phone-v${TARGET_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null
+          echo "- **phone 通道发布完成**：\`phone-v${TARGET_VERSION}\` (run ${RUN_ID})" >> "$GITHUB_STEP_SUMMARY"
+
+  release-wear:
+    name: Release Wear
+    needs: [preflight, bump-and-tag, release-phone]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && needs.preflight.outputs.run_wear == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Dispatch publish-release.yml for wear and wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Dispatching publish-release.yml (channel=wear) at ${START_TS}..."
+          gh workflow run publish-release.yml --repo "${GITHUB_REPOSITORY}" --ref main -f channel=wear
+          RUN_ID=""
+          for i in $(seq 1 24); do
+            sleep 5
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish-release.yml --event workflow_dispatch --branch main --limit 5 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"${START_TS}\")][0].databaseId // empty")"
+            if [[ -n "${RUN_ID}" ]]; then
+              break
+            fi
+          done
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::无法在超时时间内找到新触发的 publish-release.yml (wear) 运行记录。"
+            exit 1
+          fi
+          echo "Watching publish-release.yml run ${RUN_ID}..."
+          gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status
+          gh release view "wear-v${TARGET_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null
+          echo "- **wear 通道发布完成**：\`wear-v${TARGET_VERSION}\` (run ${RUN_ID})" >> "$GITHUB_STEP_SUMMARY"
+
+  release-vivo:
+    name: Release Vivo Watch (Isolated Prerelease)
+    needs: [preflight, bump-and-tag, release-phone, release-wear]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && needs.preflight.outputs.run_vivo == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch blueos-pack toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download tools-blueos-pack --repo "${GITHUB_REPOSITORY}" --pattern 'blueos-pack.zip' --dir /tmp/toolchain
+          mkdir -p /tmp/toolchain/pack
+          cd /tmp/toolchain/pack && unzip -q ../blueos-pack.zip
+          ls /tmp/toolchain/pack/blueos-pack/bin/index.js
+
+      - name: Install packager deps
+        run: cd /tmp/toolchain/pack/blueos-pack && npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Build vivo watch RPK
+        env:
+          BLUEOS_PACK_DIR: /tmp/toolchain/pack/blueos-pack
+          VIVO_SIGN_CERT_PEM_CONTENT: ${{ secrets.VIVO_SIGN_CERT_PEM }}
+          VIVO_SIGN_PRIVATE_PEM_CONTENT: ${{ secrets.VIVO_SIGN_PRIVATE_PEM }}
+        run: bash scripts/build-vivo-watch.sh
+
+      - name: Publish isolated prerelease (vivo-v*)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          VIVO_CODE: ${{ needs.preflight.outputs.vivo_code }}
+        run: |
+          set -euo pipefail
+          TAG="vivo-v${TARGET_VERSION}"
+          RPK="artifacts/vivo/wrist-car-control-vivo-${TARGET_VERSION}.rpk"
+          SUM="artifacts/vivo/SHA256SUMS.txt"
+          test -f "${RPK}"
+          test -f "${SUM}"
+          TITLE="腕上车控 vivo BlueOS 内测版 ${TARGET_VERSION}（构建号 ${VIVO_CODE}）"
+          NOTES_FILE="/tmp/vivo-release-notes.md"
+          cat > "${NOTES_FILE}" <<EOF
+          ${TITLE}
+
+          > 隔离预发布通道（prerelease），不写入主 \`latest.json\` / \`updates/latest.json\` / \`installer/latest.json\`。
+          EOF
+          # Strictly enforce --prerelease and --latest=false
+          gh release create "${TAG}" "${RPK}" "${SUM}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target main \
+            --title "${TITLE}" \
+            --notes-file "${NOTES_FILE}" \
+            --prerelease \
+            --latest=false
+          echo "- **vivo 通道预发布完成**：\`${TAG}\`（严格 \`--prerelease --latest=false\` 隔离）" >> "$GITHUB_STEP_SUMMARY"
+
+  sync-and-verify:
+    name: Sync Cloudflare Dual-Site & Verify
+    needs: [preflight, bump-and-tag, release-phone, release-wear, release-vivo]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.bump-and-tag.result == 'success' && (needs.release-phone.result == 'success' || needs.release-phone.result == 'skipped') && (needs.release-wear.result == 'success' || needs.release-wear.result == 'skipped') && (needs.release-vivo.result == 'success' || needs.release-vivo.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Trigger release-cf.yml and wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Dispatching release-cf.yml at ${START_TS}..."
+          gh workflow run release-cf.yml --repo "${GITHUB_REPOSITORY}" --ref main
+          RUN_ID=""
+          for i in $(seq 1 24); do
+            sleep 5
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow release-cf.yml --event workflow_dispatch --branch main --limit 5 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"${START_TS}\")][0].databaseId // empty")"
+            if [[ -n "${RUN_ID}" ]]; then
+              break
+            fi
+          done
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "::error::无法在超时时间内找到新触发的 release-cf.yml 运行记录。"
+            exit 1
+          fi
+          echo "Watching release-cf.yml run ${RUN_ID}..."
+          gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status
+
+      - name: Verify live manifests and channel isolation
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ needs.preflight.outputs.version }}
+          RUN_VIVO: ${{ needs.preflight.outputs.run_vivo }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+
+          checks = [
+              ("main latest.json", "https://car.otrong.com/latest.json", True),
+              ("updates latest.json", "https://car.otrong.com/updates/latest.json", True),
+              ("vivo latest.json", "https://car.otrong.com/vivo/latest.json", False),
+              ("website api/releases", "https://otrong.com/api/releases", False),
+              ("brand catalog.json", "https://otrong.com/brands/catalog.json", False),
+          ]
+          ua = "pocket-car-control-release-train/1.0"
+          errors = []
+          summary_lines = ["## 线上同步与隔离核验结果", "", "| 端点 | HTTP | JSON 校验 | 隔离/版本备注 |", "| :--- | :--- | :--- | :--- |"]
+          target_ver = os.environ["TARGET_VERSION"]
+          run_vivo = os.environ["RUN_VIVO"] == "true"
+
+          for name, url, forbid_leak in checks:
+              req = urllib.request.Request(url, headers={"User-Agent": ua})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      status = resp.status
+                      raw = resp.read().decode("utf-8")
+              except Exception as exc:
+                  errors.append(f"{name} ({url}) 请求失败：{exc}")
+                  summary_lines.append(f"| {name} | FAIL | - | {exc} |")
+                  continue
+              try:
+                  parsed = json.loads(raw)
+              except Exception as exc:
+                  errors.append(f"{name} JSON 解析失败：{exc}")
+                  summary_lines.append(f"| {name} | {status} | FAIL | 无效 JSON |")
+                  continue
+              note = "OK"
+              if forbid_leak:
+                  lower = raw.lower()
+                  leaks = []
+                  if "vivo" in lower:
+                      leaks.append("vivo")
+                  if ".brandpack" in lower:
+                      leaks.append(".brandpack")
+                  if leaks:
+                      errors.append(f"{name} 检测到隔离泄漏：{leaks}")
+                      note = f"泄漏警告: {', '.join(leaks)}"
+                  else:
+                      note = "零 vivo / .brandpack 泄漏"
+              elif name == "vivo latest.json" and run_vivo:
+                  got_ver = str(parsed.get("version") or parsed.get("versionName") or "")
+                  if target_ver and got_ver and got_ver != target_ver:
+                      note = f"线上版本 `{got_ver}`（目标 `{target_ver}`，可能存在 CDN 缓存）"
+                  else:
+                      note = f"version={got_ver or 'n/a'}"
+              summary_lines.append(f"| {name} | {status} | OK | {note} |")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as sf:
+              sf.write("\n".join(summary_lines) + "\n")
+
+          if errors:
+              for e in errors:
+                  print(f"::error::{e}")
+              sys.exit(1)
+          print("All live verification checks passed.")
+          PY
