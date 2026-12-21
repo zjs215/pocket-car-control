@@ -282,7 +282,7 @@
     >
       <list-item type="st-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">设置</text>
-        <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">腕上车控 0.2.2 · 蓝河 BLE</text>
+        <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">腕上车控 0.2.3 · 蓝河 BLE</text>
       </list-item>
 
       <list-item type="st-theme" class="{{themeDay ? 'st-card surface-day' : 'st-card'}}" onclick="onOpenThemeEditor">
