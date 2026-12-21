@@ -272,6 +272,15 @@ public final class CarImageTest {
         }
     }
 
+    @Test public void deduplicatesRapidChunkZeroSyncLogsWithinOneMinuteAndBoundsTargetChunks() {
+        assertEquals(48, CarImage.TARGET_CHUNKS);
+        assertTrue(GarageApp.shouldLogCarImageSyncStart("", 0L, "VELA:ZEEKR:hash1", 10_000L));
+        assertFalse(GarageApp.shouldLogCarImageSyncStart("VELA:ZEEKR:hash1", 10_000L, "VELA:ZEEKR:hash1", 26_000L));
+        assertTrue(GarageApp.shouldLogCarImageSyncStart("VELA:ZEEKR:hash1", 10_000L, "VELA:ZEEKR:hash2", 26_000L));
+        assertTrue(GarageApp.shouldLogCarImageSyncStart("VELA:ZEEKR:hash1", 10_000L, "VELA:CHERY:hash1", 26_000L));
+        assertTrue(GarageApp.shouldLogCarImageSyncStart("VELA:ZEEKR:hash1", 10_000L, "VELA:ZEEKR:hash1", 70_001L));
+    }
+
     private static int argb(int a, int r, int g, int b) {
         return ((a & 0xFF) << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
     }

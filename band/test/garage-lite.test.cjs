@@ -826,3 +826,69 @@ test('Lite omits fake default car images across capsule scroll and two-page shel
   assert.equal(afterSync.find(node => node.classes.includes('watch-car')).src, 'internal://files/car_litephoto1.png')
   assert.equal(afterSync.some(node => node.classes.includes('watch-home-top-no-car')), false)
 })
+
+test('Lite resumes interrupted car image chunks across 30s screen-off auto-exit without re-requesting chunk 0', () => {
+  const files = new Map()
+  const makeFileApi = () => ({
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success }) { files.set(uri, Buffer.from(buffer)); success() },
+      delete({ uri }) { files.delete(uri) }
+    }
+  })
+
+  const first = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' },
+    native: makeFileApi()
+  })
+  first.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'car_image'], autoExitSeconds: 30, trigger: 'long_press' })
+  first.reply({
+    brand: 'ZEEKR', brandName: '极氪',
+    mapped: ['find'], available: ['find'],
+    vehicle: { totalKm: 212, updatedAt: 1766027000000 },
+    carImageHash: 'zeekr_87', carImageChunks: 3
+  })
+  let req = first.sent.at(-1).data
+  assert.equal(req.type, 'car_image')
+  assert.equal(req.index, 0)
+  first.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'zeekr_87', index: 0, total: 3, data: 'YWJj' })
+  req = first.sent.at(-1).data
+  assert.equal(req.index, 1)
+  first.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'zeekr_87', index: 1, total: 3, data: 'ZGVm' })
+
+  // User drops wrist before chunk 2 finishes; 30s auto-exit closes app and next launch cold-starts from stored state
+  first.page.onHide()
+
+  const second = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' },
+    stored: Object.fromEntries(first.stored),
+    native: makeFileApi()
+  })
+  second.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'car_image'], autoExitSeconds: 30 })
+  second.reply({
+    brand: 'ZEEKR', brandName: '极氪',
+    mapped: ['find'], available: ['find'],
+    vehicle: { totalKm: 212, updatedAt: 1766027000000 },
+    carImageHash: 'zeekr_87', carImageChunks: 3
+  })
+  req = second.sent.at(-1).data
+  assert.equal(req.type, 'car_image')
+  assert.equal(req.index, 2, 'Lite cold start must resume at chunk 2 instead of re-downloading chunk 0')
+  second.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'zeekr_87', index: 2, total: 3, data: 'Z2hp' })
+  assert.equal(second.page.carImageSrc, 'internal://files/car_zeekr_87.png')
+
+  // Subsequent cold start hits saved cache immediately with zero car_image requests
+  const third = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' },
+    stored: Object.fromEntries(second.stored),
+    native: makeFileApi()
+  })
+  third.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'car_image'], autoExitSeconds: 30 })
+  third.reply({
+    brand: 'ZEEKR', brandName: '极氪',
+    mapped: ['find'], available: ['find'],
+    vehicle: { totalKm: 212, updatedAt: 1766027000000 },
+    carImageHash: 'zeekr_87', carImageChunks: 3
+  })
+  assert.equal(third.sent.some(item => item.data.type === 'car_image'), false)
+  assert.equal(third.page.carImageSrc, 'internal://files/car_zeekr_87.png')
+})

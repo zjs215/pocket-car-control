@@ -105,7 +105,10 @@ public final class GarageApp extends Application {
     private String observedLink = "";
     private String observedBlock = "";
     private String observedWindowBlock = "";
+    private static final long CAR_IMAGE_LOG_DEDUP_MS = 60_000L;
     private boolean loggedMissingCarImage;
+    private String lastLoggedCarImageKey = "";
+    private long lastLoggedCarImageAtMs;
     private final Map<WearTransport.Session, Boolean> nodeThemeDay = new LinkedHashMap<>();
     private String lastResult = "";
     private String oppoTestResult = "";
@@ -329,6 +332,7 @@ public final class GarageApp extends Application {
         if (brand.external()) widgets.restore();
         actions.onBrandChanged();
         loggedMissingCarImage = false;
+        lastLoggedCarImageKey = "";
         lastResult = "适配包已更新，请重新核对" + updated.name + "小组件并重新开启车控授权";
         syncNotificationListener();
         updateWidgetListening();
@@ -454,6 +458,7 @@ public final class GarageApp extends Application {
         widgets.restore();
         actions.onBrandChanged();
         loggedMissingCarImage = false;
+        lastLoggedCarImageKey = "";
         lastResult = BrandProfileStore.switchResultBanner(previous, brand, switchOutcome);
         appendEvent("品牌已切换至" + brand.name, lastResult, false);
         OppoVoiceShortcut.sync(this, oppoEnabled());
@@ -1288,10 +1293,21 @@ public final class GarageApp extends Application {
         link.send(session, text, failure -> Log.i(TAG, "event=theme_asset_send_failed"));
     }
 
+    static boolean shouldLogCarImageSyncStart(String previousKey, long previousAtMs, String nextKey, long nowMs) {
+        return nextKey != null && !nextKey.isEmpty()
+                && (!nextKey.equals(previousKey) || nowMs - previousAtMs >= CAR_IMAGE_LOG_DEDUP_MS);
+    }
+
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
         CarImage.Packaged image = widgets.carImage(request.imageHash());
         if (request.imageIndex() == 0 && image != null) {
-            appendEvent("同步车辆图片", "向穿戴端发送官方卡片车图（" + image.chunks().size() + " 片）", false);
+            long now = System.currentTimeMillis();
+            String logKey = session.transport().name() + ":" + brand.id + ":" + image.hash();
+            if (shouldLogCarImageSyncStart(lastLoggedCarImageKey, lastLoggedCarImageAtMs, logKey, now)) {
+                lastLoggedCarImageKey = logKey;
+                lastLoggedCarImageAtMs = now;
+                appendEvent("同步车辆图片", "向穿戴端发送官方卡片车图（" + image.chunks().size() + " 片）", false);
+            }
         }
         sendPackagedChunk(session, request, image, false);
     }

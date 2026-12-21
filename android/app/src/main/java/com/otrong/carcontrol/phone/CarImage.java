@@ -23,15 +23,15 @@ import java.util.Map;
 final class CarImage {
     static final int CHUNK_CHARS = 1400;
     static final int MAX_CHUNKS = 160;
-    private static final int TARGET_CHUNKS = 96;
+    static final int TARGET_CHUNKS = 48;
     private static final int MIN_VEHICLE_WIDTH = 24;
     private static final int MIN_VEHICLE_HEIGHT = 12;
     private static final int TRIM_ALPHA_THRESHOLD = 16;
     private static final int[][] TIERS = {
-            {420, 180},
-            {360, 154},
-            {300, 128},
+            {320, 136},
+            {280, 120},
             {240, 102},
+            {200, 86},
             {180, 76}
     };
 

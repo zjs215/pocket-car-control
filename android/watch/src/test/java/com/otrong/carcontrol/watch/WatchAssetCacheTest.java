@@ -45,4 +45,24 @@ public final class WatchAssetCacheTest {
         assertFalse(WatchAssetCache.matchesCachedBrand(null, "GALAXY"));
         assertFalse(WatchAssetCache.matchesCachedBrand("GALAXY", null));
     }
+
+    @Test
+    public void multiBrandCarImageIndexMigratesLegacyPrefsAndEvictsLeastRecentBrand() {
+        var index = WatchAssetCache.parseCarImageIndex("", "ZEEKR", "z01", "/files/car_z01.png");
+        assertEquals(1, index.size());
+        assertEquals("z01", index.get("ZEEKR").hash());
+
+        assertTrue(WatchAssetCache.recordBrandCarEntry(index, "ONVO", "o01", "/files/car_o01.png", 4).isEmpty());
+        assertTrue(WatchAssetCache.recordBrandCarEntry(index, "CHERY", "c01", "/files/car_c01.png", 4).isEmpty());
+        assertTrue(WatchAssetCache.recordBrandCarEntry(index, "BYD", "b01", "/files/car_b01.png", 4).isEmpty());
+        // Refreshing ZEEKR promotes it to most-recently-used and deletes its superseded file
+        assertEquals(List.of("/files/car_z01.png"),
+                WatchAssetCache.recordBrandCarEntry(index, "ZEEKR", "z02", "/files/car_z02.png", 4));
+        // Inserting a 5th brand evicts ONVO (now least-recently-used) while keeping ZEEKR
+        assertEquals(List.of("/files/car_o01.png"),
+                WatchAssetCache.recordBrandCarEntry(index, "ARCFOX", "a01", "/files/car_a01.png", 4));
+        assertFalse(index.containsKey("ONVO"));
+        assertEquals("z02", index.get("ZEEKR").hash());
+        assertEquals(4, index.size());
+    }
 }

@@ -410,7 +410,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         interruptedExecution |= pending != null && "execute".equals(pending.type());
         pending = null;
         pendingLongPress = false;
-        assetCache.resetImageSync();
+        assetCache.pauseImageSync();
         handshakeComplete = false;
         linked = false;
         recovery.statusReceived();
@@ -535,6 +535,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             ensureBluetoothAndConnect();
             return;
         }
+        assetCache.clearCarImageFailures();
         if (supportsRequest("refresh")) showToast("正在刷新车况…");
         sendRequest("refresh", null, null, null);
     }
@@ -719,7 +720,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if (!assetCache.acceptCarImageChunk(reply.optString("hash"), reply.optInt("index", -1),
                     reply.optInt("total", 0), reply.optString("data"))) {
                 recordEvent("car_img_fail", request, "bad_chunk");
-                failAssetSync(request.type());
+                failAssetSync(request.type(), true);
                 return;
             }
             clearPending();
@@ -1103,7 +1104,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             sendRequest("control_icon", null, null, null);
             return;
         }
-        if (!assetCache.imageSyncHash().isEmpty()) {
+        if (assetCache.hasRunnableCarImageSync()) {
             sendRequest("car_image", null, null, null);
         } else if (themeController.pendingTransfer() && supportsRequest(THEME_ASSET)) {
             sendRequest(THEME_ASSET, null, null, null);
@@ -1113,8 +1114,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void failAssetSync(String type) {
+        failAssetSync(type, false);
+    }
+
+    private void failAssetSync(String type, boolean dropProgress) {
         clearPending();
-        if ("car_image".equals(type)) assetCache.resetImageSync();
+        if ("car_image".equals(type)) assetCache.failCarImageSync(dropProgress);
         else if (THEME_ASSET.equals(type)) {
             themeController.failTransfer();
             reportThemeSoon();

@@ -2,7 +2,8 @@ import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
 import { THEME_ASSET, THEME_SYNC_FEATURE, THEME_CHUNK_RETRIES, acceptThemeChunk, createThemeTransfer, readOnlineTheme,
   sameOnlineTheme, saveThemeImage, themeRequest, validThemeToken } from './online-theme.js'
-import { clearCachedCarImage, readCachedCarImage, saveCarImage } from './car-image.js'
+import { clearCachedCarImage, createCarImageCacheState, persistCarImageCache, readCachedCarImage, saveCarImage,
+  saveCarImageCheckpoint } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
   themeDelay, themeImage, themeTimeLabel } from './theme.js'
@@ -614,6 +615,7 @@ export function createGaragePage(options = {}) {
     this.carImageFailureHash = ''
     this.carImageFailureCount = 0
     this.carImageCacheLoading = false
+    this.carImageCache = createCarImageCacheState()
     this.cachedCarImage = null
     this.vehicleWaitTimer = null
     this.imageSync = null
@@ -639,6 +641,9 @@ export function createGaragePage(options = {}) {
         this.applyLayoutProfile(INITIAL_LAYOUT, 'standard')
       }
       this.updateHomeLayoutReady()
+      if (this.linked && !this.pending && !this.controlPending && !this.confirmTitle && this.imageSync && !this.imageSync.paused) {
+        this.continueAssetSync()
+      }
     }, STARTUP_ASSET_WAIT_MS)
     this.localTheme = CLASSIC_THEME
     this.phoneTheme = CLASSIC_THEME
@@ -727,34 +732,72 @@ export function createGaragePage(options = {}) {
   },
 
   loadCarImageCache() {
-    if (this.carImageHash || this.carImageCacheLoading || this.destroyed) return
+    if (this.carImageChecked || this.carImageHash || this.carImageCacheLoading || this.destroyed) return
     this.carImageCacheLoading = true
-    readCachedCarImage((uri, hash, brand) => {
+    const finishLoad = () => {
+      if (this.destroyed) return
+      this.resolveCarImageCache()
+      this.updateHomeLayoutReady()
+      if (this.linked && !this.pending && !this.controlPending && !this.confirmTitle) {
+        this.continueAssetSync()
+      }
+    }
+    readCachedCarImage(loaded => {
       this.carImageCacheLoading = false
       this.carImageChecked = true
       if (this.destroyed) return
-      this.cachedCarImage = { uri, hash, brand }
-      this.resolveCarImageCache()
-      this.updateHomeLayoutReady()
+      const brands = Object.keys(loaded.entries || {})
+      for (let i = 0; i < brands.length; i++) {
+        const brand = brands[i]
+        if (!this.carImageCache.entries[brand]) {
+          this.carImageCache.entries[brand] = loaded.entries[brand]
+          this.carImageCache.order.unshift(brand)
+        }
+      }
+      if (!this.carImageCache.partial && loaded.partial && !this.carImageCache.entries[loaded.partial.brand]) {
+        this.carImageCache.partial = loaded.partial
+      }
+      finishLoad()
     }, () => {
       this.carImageCacheLoading = false
       this.carImageChecked = true
-      this.resolveCarImageCache()
-      this.updateHomeLayoutReady()
+      finishLoad()
     })
   },
 
+  syncActiveCachedCarImage() {
+    const entry = this.carImageCache && this.carImageCache.entries && this.carImageCache.entries[this.brand]
+    this.cachedCarImage = entry ? { uri: entry.uri, hash: entry.hash, brand: this.brand } : null
+  },
+
   resolveCarImageCache() {
-    if (this.destroyed || this.carImageHash) return
-    const cached = this.cachedCarImage
-    if (cached && cached.brand === this.brand && this.failedCarImageHash !== cached.hash) {
+    if (this.destroyed) return
+    this.syncActiveCachedCarImage()
+    if (this.carImageHash) return
+    const cached = this.carImageCache.entries[this.brand]
+    if (cached && this.failedCarImageHash !== cached.hash) {
+      const idx = this.carImageCache.order.indexOf(this.brand)
+      if (idx >= 0 && idx !== this.carImageCache.order.length - 1) {
+        this.carImageCache.order.splice(idx, 1)
+        this.carImageCache.order.push(this.brand)
+      }
       this.carImageHash = cached.hash
       this.carImageUri = cached.uri
       this.carImageSrc = cached.uri
       this.carImageFromCache = true
-      if (this.imageSync && this.imageSync.hash === cached.hash && (!this.pending || this.pending.type !== 'car_image')) {
+      if (this.imageSync && this.imageSync.hash === cached.hash) {
         this.imageSync = null
+        if (this.pending && this.pending.type === 'car_image') {
+          this.clearRequest()
+        }
       }
+      return
+    }
+    const partial = this.carImageCache.partial
+    if (this.imageSync && partial && partial.brand === this.brand
+        && partial.hash === this.imageSync.hash && partial.total === this.imageSync.total
+        && this.imageSync.chunks.length === 0) {
+      this.imageSync.chunks = partial.chunks.slice()
     }
   },
 
@@ -762,6 +805,10 @@ export function createGaragePage(options = {}) {
     if (!this.carImageSrc) return
     if (this.carImageFromCache) {
       // A missing cache file can be recovered from the next status reply, even if its hash has not changed.
+      delete this.carImageCache.entries[this.brand]
+      const idx = this.carImageCache.order.indexOf(this.brand)
+      if (idx >= 0) this.carImageCache.order.splice(idx, 1)
+      persistCarImageCache(this.carImageCache)
       this.cachedCarImage = null
       this.carImageUri = ''
       this.carImageHash = ''
@@ -1710,6 +1757,9 @@ export function createGaragePage(options = {}) {
   },
 
   onHide() {
+    if (this.imageSync && this.imageSync.chunks.length > 0 && this.imageSync.chunks.length < this.imageSync.total) {
+      saveCarImageCheckpoint(this.carImageCache, this.brand, this.imageSync)
+    }
     this.stopSession()
     this.scheduleAutoExit()
   },
@@ -2474,11 +2524,16 @@ export function createGaragePage(options = {}) {
       if (reply.v !== PROTOCOL || reply.type !== 'car_image_reply') return
       if (!this.imageSync || reply.hash !== this.imageSync.hash || reply.index !== this.imageSync.chunks.length
           || reply.total !== this.imageSync.total || typeof reply.data !== 'string' || !reply.data) {
-        this.failAssetSync(request.type)
+        if (this.imageSync && this.carImageCache.partial && this.carImageCache.partial.hash === this.imageSync.hash) {
+          saveCarImageCheckpoint(this.carImageCache, this.brand, null)
+        }
+        this.failAssetSync(request.type, true)
         return
       }
       this.clearRequest()
       this.imageSync.chunks.push(reply.data)
+      this.carImageFailureHash = ''
+      this.carImageFailureCount = 0
       if (this.imageSync.chunks.length < reply.total) {
         this.request('car_image')
         return
@@ -2487,7 +2542,8 @@ export function createGaragePage(options = {}) {
       const base64Text = this.imageSync.chunks.join('')
       this.imageSync = null
       const imageBrand = this.brand
-      saveCarImage(completedHash, base64Text, this.carImageUri, (uri, savedHash) => {
+      const previousUri = imageBrand === this.brand ? this.carImageUri : ''
+      saveCarImage(completedHash, base64Text, this.carImageCache, previousUri, (uri, savedHash) => {
         if (this.destroyed || imageBrand !== this.brand) return
         this.cachedCarImage = { uri, hash: savedHash, brand: imageBrand }
         this.carImageHash = savedHash
@@ -2684,19 +2740,30 @@ export function createGaragePage(options = {}) {
       const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
       if (reply.noCarImage === true && !imageHash) {
         this.imageSync = null
-        if (this.carImageSrc || this.carImageHash || (this.cachedCarImage && this.cachedCarImage.brand === this.brand)) {
-          const staleUri = this.carImageUri || (this.cachedCarImage && this.cachedCarImage.uri) || ''
-          this.cachedCarImage = null
+        const cachedEntry = this.carImageCache.entries[this.brand]
+        const hasBrandPartial = this.carImageCache.partial && this.carImageCache.partial.brand === this.brand
+        if (this.carImageSrc || this.carImageHash || cachedEntry || hasBrandPartial) {
+          const staleUri = this.carImageUri || (cachedEntry && cachedEntry.uri) || ''
           this.carImageHash = ''
           this.carImageUri = ''
           this.carImageSrc = ''
           this.carImageFromCache = false
-          clearCachedCarImage(staleUri)
+          this.cachedCarImage = null
+          clearCachedCarImage(this.carImageCache, this.brand, staleUri)
         }
       } else if (this.supportsRequest('car_image') && imageHash && imageChunks > 0
           && imageHash !== this.carImageHash && imageHash !== this.failedCarImageHash) {
-        if (!this.imageSync || this.imageSync.hash !== imageHash || this.imageSync.total !== imageChunks) {
-          this.imageSync = { hash: imageHash, total: imageChunks, chunks: [] }
+        if (this.imageSync && this.imageSync.hash === imageHash && this.imageSync.total === imageChunks) {
+          this.imageSync.paused = false
+        } else {
+          const partial = this.carImageCache.partial
+          const resumedChunks = partial && partial.brand === this.brand
+            && partial.hash === imageHash && partial.total === imageChunks
+            ? partial.chunks.slice() : []
+          if (partial && partial.brand === this.brand && (partial.hash !== imageHash || partial.total !== imageChunks)) {
+            saveCarImageCheckpoint(this.carImageCache, this.brand, null)
+          }
+          this.imageSync = { hash: imageHash, total: imageChunks, chunks: resumedChunks, paused: false }
         }
       } else {
         this.imageSync = null
@@ -2757,20 +2824,28 @@ export function createGaragePage(options = {}) {
     if (this.startNextControlIconSync()) return
     if (!LITE && this.themeSync && !this.themeSync.saving && !this.themeSync.failed && this.supportsRequest(THEME_ASSET)
         && (this.followPhoneTheme || !this.canEditTheme)) this.request(THEME_ASSET)
-    else if (this.imageSync) this.request('car_image')
+    else if (this.imageSync && !this.imageSync.paused && (!this.carImageCacheLoading || this.layoutAssetsExpired)) this.request('car_image')
     else this.scheduleStatus()
   },
 
-  failAssetSync(type) {
+  failAssetSync(type, dropProgress = false) {
     this.clearRequest()
     if (type === 'car_image') {
       const failedHash = this.imageSync ? this.imageSync.hash : ''
-      this.imageSync = null
       if (failedHash) {
         const count = this.carImageFailureHash === failedHash ? this.carImageFailureCount + 1 : 1
         this.carImageFailureHash = failedHash
         this.carImageFailureCount = count
-        if (count >= CAR_IMAGE_SYNC_RETRIES) this.failedCarImageHash = failedHash
+        if (count >= CAR_IMAGE_SYNC_RETRIES) {
+          this.failedCarImageHash = failedHash
+          this.imageSync = null
+        } else if (dropProgress) {
+          this.imageSync = null
+        } else if (this.imageSync) {
+          this.imageSync.paused = true
+        }
+      } else {
+        this.imageSync = null
       }
     }
     else if (type === THEME_ASSET) {
@@ -2934,7 +3009,7 @@ export function createGaragePage(options = {}) {
     if (this.visible || this.linked || request) this.recordEvent('disconnect', request, reason)
     this.clearRequest()
     this.clearConfirmation()
-    this.imageSync = null
+    if (this.imageSync) this.imageSync.paused = true
     this.iconSync = null
     this.iconSyncQueue = []
     this.requestedIconThemeDay = null

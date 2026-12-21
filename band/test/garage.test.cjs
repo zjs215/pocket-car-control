@@ -3202,3 +3202,155 @@ test('Redmi Watch 6 single-screen BYD PHEV keeps electric and fuel readings acro
   assert.equal(raced.page.carImageHash, 'byd_cached_77')
   assert.equal(raced.page.hasRealCarImage, true)
 })
+
+test('multi-brand car image cache retains up to four brands, cleans evicted files, and self-heals orphan quota failures', () => {
+  const storage = new Map()
+  const files = new Map([
+    ['internal://files/car_leaked_orphan.png', Buffer.from('stale')]
+  ])
+  let failNextWrite = false
+  const native = {
+    '@app-module/system.storage': {
+      get({ key, success }) { success(storage.get(key) || '') },
+      set({ key, value, complete }) { storage.set(key, value); if (complete) complete() },
+      delete({ key }) { storage.delete(key) }
+    },
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success, fail }) {
+        if (failNextWrite) {
+          failNextWrite = false
+          fail('quota_exceeded', 300)
+          return
+        }
+        files.set(uri, Buffer.from(buffer))
+        success()
+      },
+      list({ success }) {
+        success({ fileList: [...files.keys()].map(uri => ({ uri, length: files.get(uri).length })) })
+      },
+      delete({ uri }) { files.delete(uri) }
+    }
+  }
+
+  const link = start({ native })
+  link.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'car_image'] })
+
+  const syncBrandImage = (brand, brandName, hash) => {
+    link.page.syncStatus()
+    link.reply({ brand, brandName, carImageHash: hash, carImageChunks: 1, vehicle: { totalKm: 400, updatedAt: 1766027000000 } })
+    const req = link.sent.at(-1).data
+    assert.equal(req.type, 'car_image')
+    assert.equal(req.hash, hash)
+    link.receive({ v: 1, id: req.id, type: 'car_image_reply', hash, index: 0, total: 1, data: 'YWJj' })
+    assert.equal(link.page.carImageSrc, 'internal://files/car_' + hash + '.png')
+  }
+
+  failNextWrite = true
+  syncBrandImage('ZEEKR', '极氪', 'zeekr_01')
+  assert.equal(files.has('internal://files/car_leaked_orphan.png'), false, 'Orphan car_*.png must be swept on quota recovery')
+  assert.equal(files.has('internal://files/car_zeekr_01.png'), true)
+
+  syncBrandImage('ONVO', '乐道', 'onvo_01')
+  syncBrandImage('CHERY', '奇瑞汽车', 'chery_01')
+  syncBrandImage('BYD', '比亚迪', 'byd_01')
+
+  // Switching back to ZEEKR must hit the multi-brand cache immediately with zero car_image requests
+  const beforeSwitchBack = link.sent.filter(item => item.data.type === 'car_image').length
+  link.page.syncStatus()
+  link.reply({ brand: 'ZEEKR', brandName: '极氪', carImageHash: 'zeekr_01', carImageChunks: 1, vehicle: { totalKm: 412, updatedAt: 1766027050000 } })
+  assert.equal(link.sent.filter(item => item.data.type === 'car_image').length, beforeSwitchBack)
+  assert.equal(link.page.carImageSrc, 'internal://files/car_zeekr_01.png')
+
+  // Adding a 5th brand (ARCFOX) must evict least-recently-used ONVO and delete its PNG file
+  syncBrandImage('ARCFOX', '极狐', 'arcfox_01')
+  assert.equal(files.has('internal://files/car_onvo_01.png'), false, 'Evicted 5th brand PNG must be deleted from internal://files')
+  assert.equal(files.has('internal://files/car_zeekr_01.png'), true)
+  assert.equal(files.has('internal://files/car_chery_01.png'), true)
+  assert.equal(files.has('internal://files/car_byd_01.png'), true)
+  assert.equal(files.has('internal://files/car_arcfox_01.png'), true)
+})
+
+test('car image transfer waits for slow cold-start cache read and resumes unfinished chunks across timeout, screen-off, and cold exit', () => {
+  const storage = new Map([
+    ['car-image-cache', JSON.stringify({
+      brand: 'ZEEKR', hash: 'zeekr_cached', uri: 'internal://files/car_zeekr_cached.png'
+    })]
+  ])
+  const files = new Map([
+    ['internal://files/car_zeekr_cached.png', Buffer.from('abc')]
+  ])
+  let deliverCache = null
+  const slowCache = start({
+    native: {
+      '@app-module/system.storage': {
+        get({ key, success }) {
+          if (key === 'car-image-cache') {
+            deliverCache = () => success(storage.get(key) || '')
+            return
+          }
+          success(storage.get(key) || '')
+        },
+        set({ key, value, complete }) { storage.set(key, value); if (complete) complete() }
+      }
+    }
+  })
+  slowCache.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'car_image'] })
+  slowCache.reply({ brand: 'ZEEKR', brandName: '极氪', carImageHash: 'zeekr_cached', carImageChunks: 87, vehicle: { totalKm: 510, updatedAt: 1766027000000 } })
+  assert.equal(slowCache.sent.some(item => item.data.type === 'car_image'), false,
+    'Must not request car_image index=0 while cold-start car-image-cache read is still pending')
+  deliverCache()
+  assert.equal(slowCache.sent.some(item => item.data.type === 'car_image'), false,
+    'Must cancel queued imageSync once cold-start cache resolves with the same hash')
+  assert.equal(slowCache.page.carImageSrc, 'internal://files/car_zeekr_cached.png')
+
+  // Multi-chunk transfer interrupted by chunk timeout, screen-off, and cold restart must resume from last received chunk index
+  const resumeStorage = new Map()
+  const resumeFiles = new Map()
+  const makeNative = () => ({
+    '@app-module/system.storage': {
+      get({ key, success }) { success(resumeStorage.get(key) || '') },
+      set({ key, value, complete }) { resumeStorage.set(key, value); if (complete) complete() }
+    },
+    '@app-module/system.file': {
+      writeArrayBuffer({ uri, buffer, success }) { resumeFiles.set(uri, Buffer.from(buffer)); success() },
+      delete({ uri }) { resumeFiles.delete(uri) }
+    }
+  })
+
+  const first = start({ native: makeNative() })
+  first.hello({ brand: 'CHERY', brandName: '奇瑞汽车', features: ['confirm', 'car_image'] })
+  first.reply({ brand: 'CHERY', brandName: '奇瑞汽车', carImageHash: 'chery_64', carImageChunks: 4, vehicle: { totalKm: 600, updatedAt: 1766027000000 } })
+  let req = first.sent.at(-1).data
+  assert.equal(req.type, 'car_image')
+  assert.equal(req.index, 0)
+  first.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'chery_64', index: 0, total: 4, data: 'YWJj' })
+
+  // Chunk 1 times out -> next status poll must resume at index=1 (not index=0!)
+  req = first.sent.at(-1).data
+  assert.equal(req.index, 1)
+  first.advance(8000)
+  first.advance(12000)
+  first.reply({ brand: 'CHERY', brandName: '奇瑞汽车', carImageHash: 'chery_64', carImageChunks: 4, vehicle: { totalKm: 600, updatedAt: 1766027000000 } })
+  req = first.sent.at(-1).data
+  assert.equal(req.type, 'car_image')
+  assert.equal(req.index, 1, 'Timed-out mid-transfer chunk must resume from index=1 without restarting at index=0')
+  first.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'chery_64', index: 1, total: 4, data: 'ZGVm' })
+
+  // Screen turns off at chunk 2 (persisting partial chunks [0, 1]) and app cold-restarts after auto-exit
+  assert.equal(first.sent.at(-1).data.index, 2)
+  first.page.onHide()
+
+  const second = start({ native: makeNative() })
+  second.hello({ brand: 'CHERY', brandName: '奇瑞汽车', features: ['confirm', 'car_image'] })
+  second.reply({ brand: 'CHERY', brandName: '奇瑞汽车', carImageHash: 'chery_64', carImageChunks: 4, vehicle: { totalKm: 600, updatedAt: 1766027000000 } })
+  req = second.sent.at(-1).data
+  assert.equal(req.type, 'car_image')
+  assert.equal(req.index, 2, 'Cold start after auto-exit must resume from persisted chunk index=2')
+  second.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'chery_64', index: 2, total: 4, data: 'Z2hp' })
+  req = second.sent.at(-1).data
+  assert.equal(req.index, 3)
+  second.receive({ v: 1, id: req.id, type: 'car_image_reply', hash: 'chery_64', index: 3, total: 4, data: 'amts' })
+  assert.equal(second.page.carImageSrc, 'internal://files/car_chery_64.png')
+  assert.equal(resumeFiles.get('internal://files/car_chery_64.png').toString('utf8'), 'abcdefghijkl')
+  assert.equal(JSON.parse(resumeStorage.get('car-image-cache')).partial, undefined)
+})

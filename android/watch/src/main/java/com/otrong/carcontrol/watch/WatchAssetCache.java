@@ -17,19 +17,24 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Manages bundled watch assets plus chunked car-artwork and control-icon downloads
- * with persistent SHA-256 metadata and bounded LRU file eviction.
+ * with persistent SHA-256 metadata, multi-brand bounded LRU eviction, and resumable transfers.
  */
 final class WatchAssetCache {
     static final int MAX_CONTROL_ICON_FILES = 24;
+    static final int MAX_CAR_IMAGE_BRANDS = 4;
+    static final int CAR_IMAGE_SYNC_RETRIES = 2;
     private static final String CAR_IMAGE_BRAND_KEY = "carImageBrand";
     private static final String CAR_IMAGE_HASH_KEY = "car-image-hash";
     private static final String CAR_IMAGE_FILE_KEY = "car-image-file";
+    private static final String CAR_IMAGE_CACHE_KEY = "car-image-cache";
     private static final String CONTROL_ICON_CACHE_KEY = "control-icon-cache";
 
     record IconSyncTarget(String hash, int total) {}
@@ -38,14 +43,19 @@ final class WatchAssetCache {
 
     record CompletedCarImage(String hash, Bitmap bitmap, String errorDetail) {}
 
+    record CachedCarEntry(String hash, String path) {}
+
     private final Context context;
     private final SharedPreferences prefs;
     private final Map<String, Bitmap> bundledAssets = new HashMap<>();
 
     private String carImageHash = "";
     private String failedCarImageHash = "";
+    private String carImageFailureHash = "";
+    private int carImageFailureCount;
     private String imageSyncHash = "";
     private int imageSyncTotal;
+    private boolean imageSyncPaused;
     private final List<String> imageSyncChunks = new ArrayList<>();
 
     private final Map<String, String> controlIconHashes = new LinkedHashMap<>();
@@ -93,6 +103,10 @@ final class WatchAssetCache {
         return imageSyncHash;
     }
 
+    boolean hasRunnableCarImageSync() {
+        return !imageSyncHash.isEmpty() && !imageSyncPaused;
+    }
+
     int imageSyncChunkCount() {
         return imageSyncChunks.size();
     }
@@ -112,7 +126,39 @@ final class WatchAssetCache {
     void resetImageSync() {
         imageSyncHash = "";
         imageSyncTotal = 0;
+        imageSyncPaused = false;
         imageSyncChunks.clear();
+    }
+
+    void pauseImageSync() {
+        if (!imageSyncHash.isEmpty()) {
+            imageSyncPaused = true;
+        }
+    }
+
+    void clearCarImageFailures() {
+        failedCarImageHash = "";
+        carImageFailureHash = "";
+        carImageFailureCount = 0;
+    }
+
+    void failCarImageSync(boolean dropProgress) {
+        String failedHash = imageSyncHash;
+        if (!failedHash.isEmpty()) {
+            int count = failedHash.equals(carImageFailureHash) ? carImageFailureCount + 1 : 1;
+            carImageFailureHash = failedHash;
+            carImageFailureCount = count;
+            if (count >= CAR_IMAGE_SYNC_RETRIES) {
+                failedCarImageHash = failedHash;
+                resetImageSync();
+            } else if (dropProgress) {
+                resetImageSync();
+            } else {
+                imageSyncPaused = true;
+            }
+        } else {
+            resetImageSync();
+        }
     }
 
     void resetIconSync() {
@@ -122,37 +168,163 @@ final class WatchAssetCache {
     }
 
     void clearSessionQueues() {
-        resetImageSync();
+        pauseImageSync();
         resetIconSync();
         iconSyncQueue.clear();
     }
 
     void resetForBrandSwitch() {
-        failedCarImageHash = "";
+        clearCarImageFailures();
         carImageHash = "";
-        clearSessionQueues();
+        resetImageSync();
+        resetIconSync();
+        iconSyncQueue.clear();
         controlIconHashes.clear();
         controlIconTargets.clear();
         failedControlIconHashes.clear();
+    }
+
+    static LinkedHashMap<String, CachedCarEntry> parseCarImageIndex(String rawJson,
+                                                                    String legacyBrand,
+                                                                    String legacyHash,
+                                                                    String legacyPath) {
+        LinkedHashMap<String, CachedCarEntry> index = new LinkedHashMap<>();
+        if (rawJson != null && !rawJson.isEmpty()) {
+            try {
+                JSONObject parsed = new JSONObject(rawJson);
+                JSONObject entries = parsed.optJSONObject("entries");
+                JSONArray order = parsed.optJSONArray("order");
+                if (entries != null) {
+                    if (order != null) {
+                        for (int i = 0; i < order.length(); i++) {
+                            String brand = order.optString(i);
+                            putValidCarEntry(index, brand, entries.optJSONObject(brand));
+                        }
+                    }
+                    var keys = entries.keys();
+                    while (keys.hasNext()) {
+                        String brand = keys.next();
+                        if (!index.containsKey(brand)) {
+                            putValidCarEntry(index, brand, entries.optJSONObject(brand));
+                        }
+                    }
+                }
+            } catch (JSONException ignored) {
+            }
+        }
+        if (legacyBrand != null && !legacyBrand.isEmpty()
+                && legacyHash != null && !legacyHash.isEmpty()
+                && legacyPath != null && !legacyPath.isEmpty()
+                && !index.containsKey(legacyBrand)) {
+            index.put(legacyBrand, new CachedCarEntry(legacyHash, legacyPath));
+        }
+        return index;
+    }
+
+    private static void putValidCarEntry(LinkedHashMap<String, CachedCarEntry> index, String brand, JSONObject obj) {
+        if (brand == null || brand.isEmpty() || obj == null) return;
+        String hash = obj.optString("hash");
+        String path = obj.optString("path");
+        if (hash.isEmpty() || path.isEmpty()) return;
+        index.remove(brand);
+        index.put(brand, new CachedCarEntry(hash, path));
+    }
+
+    static List<String> recordBrandCarEntry(LinkedHashMap<String, CachedCarEntry> index,
+                                            String brand,
+                                            String hash,
+                                            String path,
+                                            int maxBrands) {
+        List<String> stalePaths = new ArrayList<>();
+        if (brand == null || brand.isEmpty() || hash == null || hash.isEmpty() || path == null || path.isEmpty()) {
+            return stalePaths;
+        }
+        CachedCarEntry previous = index.remove(brand);
+        if (previous != null && !previous.path().isEmpty()) {
+            stalePaths.add(previous.path());
+        }
+        index.put(brand, new CachedCarEntry(hash, path));
+        while (index.size() > maxBrands) {
+            String oldestBrand = index.keySet().iterator().next();
+            CachedCarEntry evicted = index.remove(oldestBrand);
+            if (evicted != null && !evicted.path().isEmpty()) {
+                stalePaths.add(evicted.path());
+            }
+        }
+        Set<String> activePaths = new HashSet<>();
+        for (CachedCarEntry entry : index.values()) {
+            activePaths.add(entry.path());
+        }
+        List<String> unreferenced = new ArrayList<>();
+        for (String candidate : stalePaths) {
+            if (!activePaths.contains(candidate) && !unreferenced.contains(candidate)) {
+                unreferenced.add(candidate);
+            }
+        }
+        return unreferenced;
+    }
+
+    private LinkedHashMap<String, CachedCarEntry> readCarImageIndex() {
+        return parseCarImageIndex(
+                prefs.getString(CAR_IMAGE_CACHE_KEY, ""),
+                prefs.getString(CAR_IMAGE_BRAND_KEY, ""),
+                prefs.getString(CAR_IMAGE_HASH_KEY, ""),
+                prefs.getString(CAR_IMAGE_FILE_KEY, ""));
+    }
+
+    private void writeCarImageIndex(LinkedHashMap<String, CachedCarEntry> index) {
+        SharedPreferences.Editor editor = prefs.edit();
+        if (index.isEmpty()) {
+            editor.remove(CAR_IMAGE_CACHE_KEY)
+                    .remove(CAR_IMAGE_BRAND_KEY)
+                    .remove(CAR_IMAGE_HASH_KEY)
+                    .remove(CAR_IMAGE_FILE_KEY)
+                    .apply();
+            return;
+        }
+        try {
+            JSONObject entriesObj = new JSONObject();
+            JSONArray orderArr = new JSONArray();
+            String latestBrand = "";
+            CachedCarEntry latestEntry = null;
+            for (Map.Entry<String, CachedCarEntry> item : index.entrySet()) {
+                latestBrand = item.getKey();
+                latestEntry = item.getValue();
+                orderArr.put(latestBrand);
+                entriesObj.put(latestBrand, new JSONObject()
+                        .put("hash", latestEntry.hash())
+                        .put("path", latestEntry.path()));
+            }
+            editor.putString(CAR_IMAGE_CACHE_KEY, new JSONObject()
+                    .put("entries", entriesObj)
+                    .put("order", orderArr)
+                    .toString());
+            if (latestEntry != null) {
+                editor.putString(CAR_IMAGE_BRAND_KEY, latestBrand)
+                        .putString(CAR_IMAGE_HASH_KEY, latestEntry.hash())
+                        .putString(CAR_IMAGE_FILE_KEY, latestEntry.path());
+            }
+            editor.apply();
+        } catch (JSONException ignored) {
+        }
     }
 
     boolean clearCachedCarImageForBrand(String brand) {
         resetImageSync();
         boolean cleared = !carImageHash.isEmpty();
         carImageHash = "";
-        failedCarImageHash = "";
-        if (matchesCachedBrand(brand, prefs.getString(CAR_IMAGE_BRAND_KEY, ""))) {
-            String path = prefs.getString(CAR_IMAGE_FILE_KEY, "");
-            if (!path.isEmpty()) {
+        clearCarImageFailures();
+        if (brand == null || brand.isEmpty()) return cleared;
+        LinkedHashMap<String, CachedCarEntry> index = readCarImageIndex();
+        CachedCarEntry removed = index.remove(brand);
+        if (removed != null) {
+            boolean stillReferenced = index.values().stream().anyMatch(entry -> removed.path().equals(entry.path()));
+            if (!stillReferenced && !removed.path().isEmpty()) {
                 //noinspection ResultOfMethodCallIgnored
-                new File(path).delete();
-                cleared = true;
+                new File(removed.path()).delete();
             }
-            prefs.edit()
-                    .remove(CAR_IMAGE_BRAND_KEY)
-                    .remove(CAR_IMAGE_HASH_KEY)
-                    .remove(CAR_IMAGE_FILE_KEY)
-                    .apply();
+            writeCarImageIndex(index);
+            cleared = true;
         }
         return cleared;
     }
@@ -166,8 +338,12 @@ final class WatchAssetCache {
         if (!imgHash.equals(imageSyncHash) || imgChunks != imageSyncTotal) {
             imageSyncHash = imgHash;
             imageSyncTotal = imgChunks;
+            imageSyncPaused = false;
             imageSyncChunks.clear();
             return true;
+        }
+        if (imageSyncPaused) {
+            imageSyncPaused = false;
         }
         return false;
     }
@@ -177,6 +353,8 @@ final class WatchAssetCache {
             return false;
         }
         imageSyncChunks.add(data);
+        carImageFailureHash = "";
+        carImageFailureCount = 0;
         return true;
     }
 
@@ -199,17 +377,17 @@ final class WatchAssetCache {
             try (FileOutputStream out = new FileOutputStream(target)) {
                 out.write(png);
             }
-            String previousPath = prefs.getString(CAR_IMAGE_FILE_KEY, "");
-            if (!previousPath.isEmpty() && !previousPath.equals(target.getAbsolutePath())) {
+            String activeBrand = (brand == null || brand.isEmpty()) ? "GALAXY" : brand;
+            LinkedHashMap<String, CachedCarEntry> index = readCarImageIndex();
+            List<String> stalePaths = recordBrandCarEntry(
+                    index, activeBrand, completedHash, target.getAbsolutePath(), MAX_CAR_IMAGE_BRANDS);
+            for (String stalePath : stalePaths) {
                 //noinspection ResultOfMethodCallIgnored
-                new File(previousPath).delete();
+                new File(stalePath).delete();
             }
-            prefs.edit()
-                    .putString(CAR_IMAGE_BRAND_KEY, brand)
-                    .putString(CAR_IMAGE_HASH_KEY, completedHash)
-                    .putString(CAR_IMAGE_FILE_KEY, target.getAbsolutePath())
-                    .apply();
+            writeCarImageIndex(index);
             carImageHash = completedHash;
+            clearCarImageFailures();
             return new CompletedCarImage(completedHash, bitmap, null);
         } catch (IllegalArgumentException | IOException failed) {
             failedCarImageHash = completedHash;
@@ -222,15 +400,19 @@ final class WatchAssetCache {
     }
 
     Bitmap loadCachedCarImage(String brand) {
-        if (!matchesCachedBrand(brand, prefs.getString(CAR_IMAGE_BRAND_KEY, "GALAXY"))) return null;
-        String hash = prefs.getString(CAR_IMAGE_HASH_KEY, "");
-        String path = prefs.getString(CAR_IMAGE_FILE_KEY, "");
-        if (hash.isEmpty() || path.isEmpty()) return null;
-        File file = new File(path);
-        if (!file.isFile()) return null;
+        if (brand == null || brand.isEmpty()) return null;
+        LinkedHashMap<String, CachedCarEntry> index = readCarImageIndex();
+        CachedCarEntry entry = index.get(brand);
+        if (entry == null) return null;
+        File file = new File(entry.path());
+        if (!file.isFile()) {
+            index.remove(brand);
+            writeCarImageIndex(index);
+            return null;
+        }
         Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
         if (bitmap != null) {
-            carImageHash = hash;
+            carImageHash = entry.hash();
         }
         return bitmap;
     }
