@@ -160,6 +160,18 @@ final class MiHomeVoice implements VoiceAdapter {
                     CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE, SENTRY, LI_REMOTE, FIND -> true;
             default -> false;
         };
+        if (BrandConfig.ICAR_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, TRUNK,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, SUNROOF,
+                    ENGINE, COOL, HEAT, DEFROST, FIND -> true;
+            default -> false;
+        };
+        if (BrandConfig.YIPAI_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK, TRUNK, CLIMATE,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, SUNROOF,
+                    ENGINE, FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;

@@ -1,0 +1,131 @@
+{
+  "schema": 2,
+  "id": "YIPAI",
+  "name": "东风奕派",
+  "version": 1,
+  "minPhoneVersionCode": 198,
+  "officialVersionName": "2.2.1",
+  "packageName": "com.dfmc.dfpv.sapp",
+  "provider": "com.szlanyou.quickcontrol.widget.MiddleWidget",
+  "officialVersion": 58,
+  "certificate": "717b787a70077c6b5707a6ad933401e0e9b0cf85beac387e1358b3c57cbb4226",
+  "layout": "quickcontrol_app_middle_widget",
+  "icon": {
+    "path": "yipai/v1/icon.webp",
+    "sha256": "43277e14f0e180fe3a3ba5efb74d43f19d8c61b67f4a6e1c142a81c617d81bdb"
+  },
+  "changeNotes": "新增东风奕派 2.2.1 4x2 车控小组件（MiddleWidget）试装适配：支持常态续航、充电中状态与电量百分比、更新时间及车型图同步，支持车锁、后备箱、空调、车窗、遮阳帘、远程启动、寻车七项车控、米家/小布语音与快捷磁贴。",
+  "fields": {
+    "vehicleName": "tvName",
+    "vehicleImage": "pic",
+    "login": "llMiddleDefault",
+    "total": "tvEndurance",
+    "battery": "tvMiddleElectricQuantity",
+    "charge": "llIsRechargeMiddle",
+    "motion": "tvAddress",
+    "time": "tvTime"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "llMiddleBindCar",
+    "settings": "ivSet",
+    "refresh": [
+      "llTime",
+      "llRefreshAnimContainer",
+      "tvTime"
+    ],
+    "iconPrefix": "quickcontrol_",
+    "timePrecision": "minute",
+    "loading": [
+      "tvTime"
+    ],
+    "slots": [
+      {
+        "container": "llButton1",
+        "icon": "iv1"
+      },
+      {
+        "container": "llButton2",
+        "icon": "iv2"
+      },
+      {
+        "container": "llButton3",
+        "icon": "iv3"
+      },
+      {
+        "container": "llButton4",
+        "icon": "iv4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "ic_lock"
+        ],
+        "lock": [
+          "ic_lock_on"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "ic_trunk"
+        ],
+        "close": [
+          "ic_trunk_on"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "ic_fun"
+        ],
+        "close": [
+          "ic_fun_on"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "ic_window"
+        ],
+        "close": [
+          "ic_window_on"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "遮阳帘",
+        "open": [
+          "ic_sunshade"
+        ],
+        "close": [
+          "ic_sunshade_on"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "open": [
+          "ic_remote_boot"
+        ],
+        "close": [
+          "ic_remote_boot_on"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "ic_finding_car",
+          "ic_finding_car_on"
+        ]
+      }
+    ]
+  }
+}

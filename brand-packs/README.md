@@ -23,6 +23,8 @@
 - [萤火虫 v1](firefly-v1.brandpack)
 - [智己汽车 v1](zhiji-v1.brandpack)
 - [红旗 v1](hongqi-v1.brandpack)
+- [iCAR v1](icar-v1.brandpack)
+- [东风奕派 v1](yipai-v1.brandpack)
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -180,3 +182,15 @@
 官方 App 6.1.01（2026120213，`com.sunao.qm.qm_android`，红旗智联），支持官方 4×2 车况车控小组件 `com.qiming.hqzl.control.appwidget.VehStateAppWidget4x2Provider`（布局 `control_app_widget_veh_state_4x2`，同时兼容 `control_app_widget_veh_state_4x4`）；不要绑定 2×2 小号组件（`VehStateAppWidgetProvider`，无车控按钮）。红旗智联将总续航（`tv_value` + `tv_km`）、油电分项续航（`tv_percent_e*` / `tv_percent*`）与更新时间（`tv_time`）以定制「奇淼体（`Qimiao Type`）」渲染为透明 `Bitmap` 写入 `ImageView`，由手机端内置 `BitmapTextReader` 纯本地识别并结合原生油电 `ProgressBar`（`progress_percent_e*` / `progress_percent*`）同步总续航、纯电/燃油续航与百分比、充电/告警提示、分钟精度时间（含非数字相对时间位图摘要锚定）及车型渲染图（`iv_car_4_2` / `iv_car`），自动拦截访客引导层（`iv_visitor`）与 `--` 空占位条。统一 11 槽 `icon_buttons` 同时兼容红旗 2.0 四槽自定义区（`item_1..4`）、红旗 1.0 五槽区（`btn_lock` / `btn_air` / `btn_engine` / `btn_window` / `btn_find_car`）与 E-QM5 双槽区（`btn_eqm5_lock` / `btn_eqm5_air`），识别车锁、空调、发动机、车窗（含透气态关闭）、后备箱、天窗、充电口盖、哨兵模式、授权驾驶、寻车共十项车控，接入米家语音（`HONGQI_EXTERNAL`）、OPPO 小布确认页与快捷磁贴。
 
 红旗智联官方 App 签名证书 SHA-256 为 `92d90f16d159a838317f42347efbab5cc361b6f2701c42a9227ffd2b0f1d8eae`。该版本 `AppWidgetProvider` 声明 `android:exported="false"`（由系统 `AppWidgetService` 托管派发），且 APK 经梆梆加固；更多车型与固件版本下的实车表现仍请车主在安全环境下确认。
+
+## iCAR v1
+
+官方 App 6.5.5（60655，`com.chery.icar`，奇瑞 iCAR），支持官方 4×2「快捷车控」中号小组件 `com.ldk.vehicle_control.appwidget.widget.MyWidgetProviderM`（布局 `my_widget_layout_m`，同时兼容 4×4 `my_widget_layout_l` 双能源进度条）；不要绑定 2×2 小号小组件（`MyWidgetProviderS`，无车控按钮）。建议在系统多任务锁定 iCAR App 后台运行以保持后台广播响应，若个别机型或系统限制后台广播可按需在「授权确认」中开启「允许跳转官方 App 执行」。
+
+支持车辆名称（`car_name`）、车型图（`iv_car`）、总续航（`car_number` + `car_unit`）、纯电与增程车型的电量/油量百分比或分项续航（`car_electric` + `pb_electric`、`car_oil` + `pb_oil`）、告警提示（`car_warning`，如「车窗未关」）及分钟精度更新时间（`car_time`）回读，并在未绑车覆盖层（`ll_nocar`）或空占位（`--`）可见时自动拦截。四槽 `icon_buttons`（`car_action1..4` + `car_pb1..4`，前缀 `ldk_rke_`）利用开闭态「空心线框 vs 实心填充」异构轮廓兼容官方深黑/深灰/深蓝/浅白/红框五种背景配色，识别十项车控：车锁（`icon_lock_close_x` / `icon_lock_open_x`，未初始化四槽重复锁图标自动抑制）、空调、后备箱、车窗、天窗、发动机、快速降温、快速升温、除霜与寻车，排除官方 `WidgetManager` 过滤项及主驾单门解锁；支持米家语音（`ICAR_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `fae0a253de61cbf7923fe46fdaa72c0bbc7ba5edcf6146d684dcb1c82a7c3c0b`。
+
+## 东风奕派 v1
+
+> **平台差异提示（DF 后台直控 / 华为乾崑 DH 前台跳转）**：东风奕派常规 `DF` 平台车型官方小组件通过 `PendingIntent.getBroadcast` 后台静默直控（建议将东风奕派 App 锁定后台运行；DF 后备箱在 5 秒内收到「请确保车辆周边安全后再次点击」提示时支持二次点击确认）；华为乾崑 `DH` 平台车型（如奕派 008 乾崑版等）官方按钮通过 `episapp://` 协议跳转前台执行，车主可在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**。
+
+官方 App 2.2.1（58，`com.dfmc.dfpv.sapp`），支持官方 4×2 中号车控小组件 `com.szlanyou.quickcontrol.widget.MiddleWidget`（布局 `quickcontrol_app_middle_widget`）；不要绑定无车控按钮的 2×2 `SmallWidget` 或布局容器不同的 4×4 `BigWidget`。刷新动作精确绑定 `llTime` 时间行后台刷新广播（避开外层跳主页的 `llRefresh`），支持车辆名称（`tvName`）、车型图（`pic`）、常态续航（`tvEndurance`）、充电态容器（`llIsRechargeMiddle`「充电中」标签 + `tvMiddleElectricQuantity` 电量百分比）及分钟精度时间（`tvTime`）回读；当 `tvTime` 临时切换为「正在执行…指令」时自动进入加载保护态，切换为「请确保车辆周边安全后再次点击」或「…指令执行完成/失败/超时」等瞬态回执时自动保留上次有效车况且不阻塞二次点击。四槽 `icon_buttons`（`llButton1..4` + `iv1..4`，前缀 `quickcontrol_`）按灰态关闭与青色开启原图识别七项车控：车锁、后备箱、空调、车窗、遮阳帘、远程启动与寻车（排除临停模式、位置灯常亮开关与蓝牙跳转入口），接入米家语音（`YIPAI_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `717b787a70077c6b5707a6ad933401e0e9b0cf85beac387e1358b3c57cbb4226`。

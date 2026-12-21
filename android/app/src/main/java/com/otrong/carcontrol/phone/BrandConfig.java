@@ -232,6 +232,8 @@ final class BrandConfig {
     static final String FIREFLY_NAMESPACE = "FIREFLY_EXTERNAL";
     static final String ZHIJI_NAMESPACE = "ZHIJI_EXTERNAL";
     static final String HONGQI_NAMESPACE = "HONGQI_EXTERNAL";
+    static final String ICAR_NAMESPACE = "ICAR_EXTERNAL";
+    static final String YIPAI_NAMESPACE = "YIPAI_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

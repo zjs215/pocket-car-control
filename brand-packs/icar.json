@@ -1,0 +1,175 @@
+{
+  "schema": 2,
+  "id": "ICAR",
+  "name": "iCAR",
+  "version": 1,
+  "minPhoneVersionCode": 198,
+  "officialVersionName": "6.5.5",
+  "packageName": "com.chery.icar",
+  "provider": "com.ldk.vehicle_control.appwidget.widget.MyWidgetProviderM",
+  "officialVersion": 60655,
+  "certificate": "fae0a253de61cbf7923fe46fdaa72c0bbc7ba5edcf6146d684dcb1c82a7c3c0b",
+  "layout": "my_widget_layout_m",
+  "icon": {
+    "path": "icar/v1/icon.webp",
+    "sha256": "220f17217d93b3b45f1f2760664d1bbf06f1f9a42eac283b0a201df45931e8b0"
+  },
+  "changeNotes": "新增奇瑞 iCAR 6.5.5 4x2 快捷车控小组件试装适配：支持纯电与增程总续航、油电百分比与进度条、告警提示、更新时间及车型图同步，支持车锁、空调、后备箱、车窗、天窗、发动机、快速降温、快速升温、除霜、寻车十项车控、米家/小布语音与快捷磁贴。",
+  "fields": {
+    "vehicleName": "car_name",
+    "vehicleImage": "iv_car",
+    "login": "ll_nocar",
+    "total": "car_number",
+    "totalUnit": "car_unit",
+    "electric": "car_electric",
+    "electricBars": [
+      "pb_electric"
+    ],
+    "fuel": "car_oil",
+    "fuelBars": [
+      "pb_oil"
+    ],
+    "motion": "car_warning",
+    "time": "car_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_hascar",
+    "alternateLayout": "my_widget_layout_l",
+    "settings": "car_setting",
+    "refresh": [
+      "ll_update",
+      "iv_refresh",
+      "car_time"
+    ],
+    "iconPrefix": "ldk_rke_",
+    "timePrecision": "minute",
+    "loading": [
+      "car_time"
+    ],
+    "slots": [
+      {
+        "container": "car_action1",
+        "icon": "car_action1",
+        "progress": "car_pb1"
+      },
+      {
+        "container": "car_action2",
+        "icon": "car_action2",
+        "progress": "car_pb2"
+      },
+      {
+        "container": "car_action3",
+        "icon": "car_action3",
+        "progress": "car_pb3"
+      },
+      {
+        "container": "car_action4",
+        "icon": "car_action4",
+        "progress": "car_pb4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "icon_lock_close_x"
+        ],
+        "lock": [
+          "icon_lock_open_x"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_condition_x"
+        ],
+        "close": [
+          "air_condition_on_x"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "truckdoor_off_x"
+        ],
+        "close": [
+          "truckdoor_on_x"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "icon_window_off_x"
+        ],
+        "close": [
+          "icon_window_open_x"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "sunroof_off_x"
+        ],
+        "close": [
+          "sunroof_on_x"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "发动机",
+        "open": [
+          "remote_start_off_x"
+        ],
+        "close": [
+          "remote_start_x"
+        ]
+      },
+      {
+        "id": "cool",
+        "label": "快速降温",
+        "open": [
+          "car_control_cooldown_off_x"
+        ],
+        "close": [
+          "car_control_cooldown_on_x"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "快速升温",
+        "open": [
+          "car_control_warmup_off_x"
+        ],
+        "close": [
+          "car_control_warmup_on_x"
+        ]
+      },
+      {
+        "id": "defrost",
+        "label": "除霜",
+        "open": [
+          "defaust_off_x",
+          "defaust_rear_off_x"
+        ],
+        "close": [
+          "defaust_on_x",
+          "defaust_rear_on_x"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "car_noice_off_x",
+          "ic_light_noice_close_x"
+        ]
+      }
+    ]
+  }
+}

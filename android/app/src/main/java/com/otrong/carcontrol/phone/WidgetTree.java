@@ -175,7 +175,7 @@ final class WidgetTree {
         if (view instanceof ProgressBar bar) return bar.isIndeterminate();
         if (view instanceof TextView && (java.util.Objects.equals(config.time, resource(view))
                 || (config.pack != null && config.pack.times().contains(resource(view))))) {
-            return text(view).matches("(?i).*(正在刷新|刷新中|加载中|更新中|获取中|refreshing|loading).*");
+            return isTimeLoadingText(text(view));
         }
         return true;
     }
@@ -188,8 +188,29 @@ final class WidgetTree {
         return (config == BrandConfig.GALAXY || config == BrandConfig.ZEEKR || config.controls != null) && loading(root);
     }
 
+    static boolean isTimeLoadingText(String raw) {
+        return raw != null && raw.trim().matches(
+                "(?i).*(正在刷新|刷新中|加载中|更新中|获取中|正在执行|执行中|refreshing|loading).*");
+    }
+
+    static boolean isTransientTimeTipText(String raw) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        return !trimmed.isEmpty() && !isTimeLoadingText(trimmed)
+                && trimmed.matches(".*(指令执行(完成|失败|超时)|请.*再次点击|不支持远程).*");
+    }
+
     boolean transientStatusBannerVisible(View root) {
         return config == BrandConfig.ZEEKR && named(root, "tv_action_status_update") != null;
+    }
+
+    boolean externalTransientTimeTipVisible(View root) {
+        if (!config.external() || config.pack == null) return false;
+        for (String timeName : config.pack.times()) {
+            View view = named(root, timeName);
+            if (view instanceof TextView && isTransientTimeTipText(text(view))) return true;
+        }
+        return false;
     }
 
     View stalledRefreshTarget(ViewGroup root) {
@@ -797,10 +818,30 @@ final class WidgetTree {
         return "";
     }
 
+    private String chargeContainerLabel(ViewGroup group) {
+        if (config.pack == null) return "";
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE || !(child instanceof TextView)) continue;
+            String childId = resource(child);
+            if (!childId.isEmpty() && (config.pack.batteries().contains(childId)
+                    || config.pack.electrics().contains(childId))) {
+                continue;
+            }
+            String label = text(child);
+            if (!label.isEmpty()) return label;
+        }
+        return "";
+    }
+
     private String packIdentityText(View root, String name) {
         if (name == null || name.isEmpty()) return "";
         View view = named(root, name);
         String plain = text(view);
+        if (plain.isEmpty() && config.external() && view instanceof ViewGroup group
+                && config.pack != null && config.pack.charges().contains(name)) {
+            return chargeContainerLabel(group);
+        }
         if (!plain.isEmpty() || !config.external() || !(view instanceof ImageView iv)) return plain;
         BitmapTextReader.Inspection inspected = inspectImageViewBitmap(iv);
         if (!inspected.text().isEmpty()) return inspected.text();
@@ -811,6 +852,10 @@ final class WidgetTree {
         if (name == null || name.isEmpty()) return "";
         View view = named(root, name);
         String plain = text(view);
+        if (plain.isEmpty() && config.external() && view instanceof ViewGroup group
+                && config.pack != null && config.pack.charges().contains(name)) {
+            return chargeContainerLabel(group);
+        }
         if (!plain.isEmpty() || !config.external() || !(view instanceof ImageView iv)) return plain;
         BitmapTextReader.Inspection inspected = inspectImageViewBitmap(iv);
         boolean isTimeField = config.pack != null && config.pack.times().contains(name);

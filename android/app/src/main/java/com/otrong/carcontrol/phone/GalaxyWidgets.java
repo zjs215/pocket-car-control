@@ -800,7 +800,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
         if (config.external() && update.updatedAt() == 0) {
             if (shouldPreserveExternalReading(true, normal, false,
-                    card.validReading && card.latest.updatedAt() > 0L, refresh != null && refresh.card == card)) {
+                    card.validReading && card.latest.updatedAt() > 0L, refresh != null && refresh.card == card,
+                    normal && tree.externalTransientTimeTipVisible(card.view))) {
                 return null;
             }
             card.latest = VehicleStatus.EMPTY;
@@ -1459,7 +1460,13 @@ class GalaxyWidgets implements BrandAdapter {
     static boolean shouldPreserveExternalReading(boolean external, boolean normalLayout,
                                                  boolean loading, boolean hasPreviousReading,
                                                  boolean refreshing) {
-        return external && normalLayout && hasPreviousReading && (loading || refreshing);
+        return shouldPreserveExternalReading(external, normalLayout, loading, hasPreviousReading, refreshing, false);
+    }
+
+    static boolean shouldPreserveExternalReading(boolean external, boolean normalLayout,
+                                                 boolean loading, boolean hasPreviousReading,
+                                                 boolean refreshing, boolean transientTimeTip) {
+        return external && normalLayout && hasPreviousReading && (loading || refreshing || transientTimeTip);
     }
 
     static boolean shouldPreserveZeekrReading(boolean zeekr, boolean normalLayout,
