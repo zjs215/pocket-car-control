@@ -217,7 +217,11 @@ final class BluetoothKeyPanelController {
             case LYNK -> app.lynkKey.lock();
             case GENERIC -> app.genericKey.lock();
         };
-        boolean quickNoticeOn = backend == Backend.GALAXY && proximity.nearQuickNoticeEnabled();
+        boolean quickNoticeOn = switch (backend) {
+            case GALAXY -> proximity.nearQuickNoticeEnabled();
+            case LYNK -> app.lynkKey.nearQuickNoticeEnabled();
+            case GENERIC -> app.genericKey.nearQuickNoticeEnabled();
+        };
         String currentStatus = switch (backend) {
             case GALAXY -> proximity.status();
             case LYNK -> app.lynkKey.status();
@@ -225,9 +229,7 @@ final class BluetoothKeyPanelController {
         };
         String detail = switch (step) {
             case READY -> !unlockOn && !lockOn && !quickNoticeOn
-                    ? (backend == Backend.GALAXY
-                            ? "开启要使用的自动动作或近距离车锁通知后即可启用监测。"
-                            : "开启要使用的自动动作后即可启用监测。")
+                    ? "开启要使用的自动动作或近距离车锁通知后即可启用监测。"
                     : "监测已暂停".equals(currentStatus) ? "" : currentStatus;
             case MONITORING -> backend == Backend.GALAXY ? proximity.monitoringSummary() : currentStatus;
             case UNSUPPORTED -> "自动监测需要支持低功耗蓝牙的 Android 12 或更新版本手机。";
@@ -367,15 +369,11 @@ final class BluetoothKeyPanelController {
                 palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
         switches.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
         Switch lock = addProximitySwitch(switches, "离开自动上锁", backend, proximity, ControlDirection.LOCK);
-        Switch quickNotice = null;
-        if (backend == Backend.GALAXY) {
-            View divider2 = new View(activity);
-            ui.themeStyles().bind(divider2, (view, palette) -> view.setBackgroundColor(
-                    palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-            switches.addView(divider2, new LinearLayout.LayoutParams(-1, ui.dp(1)));
-            quickNotice = addNearQuickNoticeSwitch(switches, proximity);
-        }
-        Switch finalQuickNotice = quickNotice;
+        View divider2 = new View(activity);
+        ui.themeStyles().bind(divider2, (view, palette) -> view.setBackgroundColor(
+                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
+        switches.addView(divider2, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+        Switch finalQuickNotice = addNearQuickNoticeSwitch(switches, backend, proximity);
         ui.add(card, switches, 10);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
@@ -492,14 +490,28 @@ final class BluetoothKeyPanelController {
         return toggle;
     }
 
-    private Switch addNearQuickNoticeSwitch(LinearLayout content, GalaxyProximity proximity) {
+    private Switch addNearQuickNoticeSwitch(LinearLayout content, Backend backend, GalaxyProximity proximity) {
         LinearLayout line = ui.row();
         line.addView(ui.text("近距离车锁通知", 15, PhoneUiKit.INK, false), new LinearLayout.LayoutParams(0, -2, 1));
         Switch toggle = ui.styledSwitch("近距离车锁通知");
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (renderingKeySwitches) return;
-            if (proximity != null && app.loadedCarKey() == proximity) {
-                proximity.setNearQuickNoticeEnabled(checked);
+            switch (backend) {
+                case GALAXY -> {
+                    if (proximity != null && app.loadedCarKey() == proximity) {
+                        proximity.setNearQuickNoticeEnabled(checked);
+                    }
+                }
+                case LYNK -> {
+                    if (app.brand == BrandConfig.LYNKCO) {
+                        app.lynkKey.setNearQuickNoticeEnabled(checked);
+                    }
+                }
+                case GENERIC -> {
+                    if (app.genericKey.supportedForCurrentBrand()) {
+                        app.genericKey.setNearQuickNoticeEnabled(checked);
+                    }
+                }
             }
         });
         line.addView(toggle, new LinearLayout.LayoutParams(-2, ui.dp(48)));
@@ -661,7 +673,7 @@ final class BluetoothKeyPanelController {
         }
         if (backend == Backend.GENERIC) {
             var generic = app.genericKey;
-            if (!generic.unlock() && !generic.lock()) return;
+            if (!generic.hasEnabledAction()) return;
             var profileSnapshot = generic.profile();
             var card = generic.topCard();
             List<String> missing = new ArrayList<>(Arrays.asList(GalaxyKeyScan.missingPermissions(activity)));
@@ -680,7 +692,7 @@ final class BluetoothKeyPanelController {
             return;
         }
         var key = app.lynkKey;
-        if (!key.unlock() && !key.lock()) return;
+        if (!key.hasEnabledAction()) return;
         String address = key.address();
         var card = key.topCard();
         List<String> missing = new ArrayList<>(Arrays.asList(GalaxyKeyScan.missingPermissions(activity)));
@@ -703,7 +715,7 @@ final class BluetoothKeyPanelController {
         var lynkRun = backend == Backend.LYNK ? app.lynkKey.run() : null;
         var genericRun = backend == Backend.GENERIC ? app.genericKey.run() : null;
         dialogs.builder().setTitle("停止监测？")
-                .setMessage("靠近自动解锁和离开自动上锁会暂停。钥匙档案和设置会保留，可随时点「启用监测」。")
+                .setMessage("靠近自动解锁、离开自动上锁和近距离车锁通知会暂停。钥匙档案和设置会保留，可随时点「启用监测」。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("停止监测", (dialog, which) -> {
                     if (!host.isResumed() || keyPanel == null || !keyPanel.isShown()) return;

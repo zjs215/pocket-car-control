@@ -89,6 +89,8 @@ final class BrandProfileStore {
             new PrefKey("lynkKeyWidgetSignature", KeyType.STRING),
             new PrefKey("lynkKeyAutoUnlock", KeyType.BOOLEAN),
             new PrefKey("lynkKeyAutoLock", KeyType.BOOLEAN),
+            new PrefKey(LynkKeyAutomation.NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
+            new PrefKey(LynkKeyAutomation.NOTICE_DISMISSED, KeyType.BOOLEAN),
             new PrefKey("lynkKeySharedAllowWake", KeyType.BOOLEAN),
             new PrefKey("lynkReviewedKeyAllowWake", KeyType.BOOLEAN),
             new PrefKey("lynkKeyPocketUnlock", KeyType.INT));
@@ -116,6 +118,8 @@ final class BrandProfileStore {
             new PrefKey(GenericKeyAutomation.KEY_WIDGET_SIGNATURE, KeyType.STRING),
             new PrefKey(GenericKeyAutomation.KEY_UNLOCK, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_LOCK, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_NOTICE_DISMISSED, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT));
 
     record SwitchResult(boolean preservedPrevious, boolean restoredTarget) {}

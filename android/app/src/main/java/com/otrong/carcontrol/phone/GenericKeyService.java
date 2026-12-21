@@ -80,6 +80,17 @@ public final class GenericKeyService extends Service {
     private boolean gattDisconnectRefreshInFlight;
     private boolean gattDisconnectRefreshFailed;
 
+    private static final long QUICK_FEEDBACK_DURATION_MS = 4_000L;
+    private static final long WASH_IDLE_TICK_MS = 10_000L;
+
+    private final GalaxyLiveIsland liveIsland = new GalaxyLiveIsland(GenericKeyService.class, "通用");
+    private GalaxyProximityPolicy quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+    private String quickControlFeedback = "";
+    private long quickControlFeedbackUntilMs;
+    private long nextIslandControlAt;
+    private long washPhase;
+    private long washSampleFloor;
+
     private String lastAction = "";
     private boolean manualOverride;
     private long manualDispatchSeq;
@@ -122,6 +133,31 @@ public final class GenericKeyService extends Service {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             stopSelf(startId);
             return START_NOT_STICKY;
+        }
+        if (intent != null && (GalaxyLiveIsland.CONTROL.equals(intent.getAction())
+                || GalaxyLiveIsland.WASH.equals(intent.getAction())
+                || GalaxyLiveIsland.DISMISS.equals(intent.getAction()))) {
+            if (run == null || !app.genericKey.current(run)) {
+                if (run == null) stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+            if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
+                if (liveIsland.dismiss(this, intent, run.id())) {
+                    app.genericKey.setNoticeDismissed(true);
+                    hideQuickControlNotice();
+                }
+            } else if (GalaxyLiveIsland.WASH.equals(intent.getAction())) {
+                long active = Math.max(0, app.washMode.state());
+                if (app.genericKey.nearQuickNoticeEnabled() && !isPhoneLocked()
+                        && liveIsland.consumeWash(intent, run.id(), active)) {
+                    if (active > 0) app.washMode.resume();
+                    else app.washMode.start();
+                    scheduleNow();
+                }
+            } else {
+                executeQuickIslandControl(intent);
+            }
+            return START_STICKY;
         }
         var selected = app.genericKey.run();
         if (intent == null) {
@@ -186,6 +222,12 @@ public final class GenericKeyService extends Service {
         manualOverride = preserveManualOverride;
         manualDispatchSeq = app.actions.nonProximityDispatchSeq();
         lastAction = "";
+        quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+        quickControlFeedback = "";
+        quickControlFeedbackUntilMs = 0L;
+        nextIslandControlAt = 0L;
+        washPhase = 0L;
+        washSampleFloor = 0L;
         PowerManager power = getSystemService(PowerManager.class);
         if (power != null) screenOn = power.isInteractive();
         runtime.initWakeLock(this, "PocketCar:GenericKeyRanging");
@@ -282,9 +324,34 @@ public final class GenericKeyService extends Service {
             app.genericKey.pauseForUnauthorized();
             return;
         }
+        if (!app.genericKey.hasEnabledAction()) {
+            stop("自动动作与近距离车锁通知已关闭");
+            return;
+        }
         syncAuxiliaryMonitors();
         long nowCheck = SystemClock.elapsedRealtime();
         carAudioMonitor.pollNow(nowCheck);
+
+        long phase = app.washMode.state();
+        if (phase != washPhase) {
+            washPhase = phase;
+            washSampleFloor = nowCheck;
+            runtime.arbiter.reset();
+            engine.suspendAutomation(nowCheck);
+            clearGattDisconnectLockGrace();
+            carAudioMonitor.clearPendingDisconnect();
+            refreshCoordinator.resetAll();
+            pocket.reset();
+            releaseWake();
+            runtime.stopLocation();
+            quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+            app.genericKey.setNoticeDismissed(false);
+            hideQuickControlNotice();
+        }
+        if (phase > 0) {
+            evaluateWash(nowCheck, card);
+            return;
+        }
 
         boolean lockPending = pendingGattDisconnectLock != null
                 || carAudioMonitor.disconnectedAtElapsedMs() > 0L
@@ -305,7 +372,7 @@ public final class GenericKeyService extends Service {
         }
 
         ZonedDateTime time = ZonedDateTime.now();
-        window.update(time, run.unlock(), run.lock(), profiles);
+        window.update(time, run.unlock(), run.lock(), app.genericKey.nearQuickNoticeEnabled(), profiles);
         if (!Objects.equals(scheduledWake, window.wake())) {
             scheduledWake = window.wake();
             var alarms = getSystemService(AlarmManager.class);
@@ -400,11 +467,17 @@ public final class GenericKeyService extends Service {
         boolean inVehicleLink = gattConnected || carAudioMonitor.connected();
         engine.observeBoundLink(inVehicleLink ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
         engine.onSignalTick(now, inVehicleLink, lastBroadcastSampleAt, System.currentTimeMillis());
+        if (app.genericKey.noticeDismissed() && engine.currentlyAbsentForVisit(now)
+                && !inVehicleLink && !engine.sampleFresh(now)) {
+            app.genericKey.setNoticeDismissed(false);
+        }
         if (engine.resetAfterSignalLoss(now, () -> gattConnected || carAudioMonitor.connected())) {
             lastBroadcastSampleAt = -1L;
             refreshCoordinator.resetAll();
             clearGattDisconnectLockGrace();
             pocket.reset();
+            quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+            hideQuickControlNotice();
         }
 
         runtime.syncLocationTracking(
@@ -450,8 +523,14 @@ public final class GenericKeyService extends Service {
         if (automationBlockedByEnvironment() || !app.genericKey.current(run)) return;
         var card = app.genericKey.cardState();
         if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
+        if (app.washMode.active()) {
+            lastBroadcastSampleAt = sample.atElapsedMs();
+            broadcast.accepted(sample.atElapsedMs());
+            recordWashSignal(SOURCE_BLE_SCAN, sample.rssi(), sample.atElapsedMs(), now);
+            return;
+        }
         ZonedDateTime time = ZonedDateTime.now();
-        window.update(time, run.unlock(), run.lock(), profiles);
+        window.update(time, run.unlock(), run.lock(), app.genericKey.nearQuickNoticeEnabled(), profiles);
         if (window.phase() == KeyRangingWindow.Phase.PAUSED) return;
 
         lastBroadcastSampleAt = sample.atElapsedMs();
@@ -461,6 +540,8 @@ public final class GenericKeyService extends Service {
         if (!SOURCE_BLE_SCAN.equals(activeSampleSource)) {
             activeSampleSource = SOURCE_BLE_SCAN;
             engine.changeSampleSource();
+            if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT) quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+            else quickNoticeRssi.changeSampleSource();
         }
         ingestSample(sample, now, time.toLocalDateTime(), "BEACON");
         if (lastUiPublishAt < 0L || now - lastUiPublishAt >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
@@ -474,12 +555,33 @@ public final class GenericKeyService extends Service {
         if (automationBlockedByEnvironment() || !app.genericKey.current(run)) return;
         var card = app.genericKey.cardState();
         if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
+        if (app.washMode.active()) {
+            recordWashSignal(SOURCE_CONNECTION, rssi, at, now);
+            return;
+        }
         if (!SOURCE_CONNECTION.equals(activeSampleSource)) {
             activeSampleSource = SOURCE_CONNECTION;
             engine.changeSampleSource();
+            if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT) quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+            else quickNoticeRssi.changeSampleSource();
         }
         CarTransport.Sample sample = new CarTransport.Sample(address, rssi, at, now, SOURCE_CONNECTION);
         ingestSample(sample, now, LocalDateTime.now(), SOURCE_CONNECTION);
+    }
+
+    private void recordWashSignal(String source, int rssi, long at, long now) {
+        if (washPhase <= 0 || at < washSampleFloor) return;
+        if (SOURCE_BLE_SCAN.equals(source) && SOURCE_CONNECTION.equals(activeSampleSource)
+                && quickNoticeRssi.hasFreshSample(now)) {
+            return;
+        }
+        if (!Objects.equals(activeSampleSource, source)) {
+            quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+            activeSampleSource = source;
+        }
+        var previous = quickNoticeRssi.signalBand();
+        quickNoticeRssi.receive(rssi, at, now);
+        if (previous != quickNoticeRssi.signalBand()) scheduleNow();
     }
 
     private void ingestSample(CarTransport.Sample sample, long now, LocalDateTime time, String arbiterSource) {
@@ -501,6 +603,14 @@ public final class GenericKeyService extends Service {
                 clearGattDisconnectLockGrace();
             }
             if (runtime.arbiter.home()) return;
+            quickNoticeRssi.receive(sample.rssi(), sample.atElapsedMs(), now);
+            if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT
+                    && sample.atElapsedMs() >= washSampleFloor
+                    && quickNoticeRssi.sustainedFarAt(now)) {
+                app.washMode.departed();
+                washPhase = 0L;
+                scheduleNow();
+            }
             boolean watch = shouldWatchPocket(choice, now);
             pocket.observe(watch, sample.atElapsedMs(), now, sample.rssi() > engine.farDbm());
             if (watch) engine.recordPocketApproach(pocket.coveredSince(), now);
@@ -589,7 +699,8 @@ public final class GenericKeyService extends Service {
         }
 
         var proposal = engine.nextProposal(now);
-        if (runtime.arbiter.blockUnlock() && proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
+        if ((app.washMode.blocked() || runtime.arbiter.blockUnlock())
+                && proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
             proposal = null;
         }
         // In-cabin mislock suppression when associated Car Infotainment/Audio Bluetooth is connected.
@@ -610,7 +721,7 @@ public final class GenericKeyService extends Service {
             evaluateProposal(proposal, now);
         } else {
             refreshCoordinator.clearProposalOnly();
-            if (statefulLockMode && !runtime.arbiter.blockUnlock()) {
+            if (statefulLockMode && !app.washMode.blocked() && !runtime.arbiter.blockUnlock()) {
                 maybePreRefreshUnlockCard(now, time, app.genericKey.cardState());
             }
             evaluatePendingGattDisconnectLock(now);
@@ -773,11 +884,17 @@ public final class GenericKeyService extends Service {
             return;
         }
         boolean unlockActive = run.unlock() && profiles.canUnlockAt(time) && window.phase() == KeyRangingWindow.Phase.ACTIVE;
+        boolean quickNoticeApproaching = app.genericKey.nearQuickNoticeEnabled()
+                && !app.genericKey.noticeDismissed()
+                && quickNoticeRssi.hasFreshSample(now)
+                && (quickNoticeRssi.signalBand() == GalaxyProximityPolicy.Band.NEAR || quickNoticeRssi.approachingNear(now));
         boolean signatureReady = card == GenericKeyAutomation.CardState.READY;
         boolean controlReady = app.actions.controlPause() == ActionRouter.ControlPause.NONE && !vehicleDriving();
         if (!GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
-                unlockActive, engine.unlockPathChosenThisApproach(),
-                signatureReady, controlReady, engine.shouldPreRefreshForUnlock(now),
+                unlockActive || quickNoticeApproaching,
+                unlockActive && engine.unlockPathChosenThisApproach(),
+                signatureReady, controlReady,
+                engine.shouldPreRefreshForUnlock(now) || quickNoticeApproaching,
                 refreshCoordinator.inFlight(), refreshCoordinator.lastPreRefreshStartedAtMs(), now)) {
             return;
         }
@@ -985,9 +1102,11 @@ public final class GenericKeyService extends Service {
         boolean fresh = engine.sampleFresh(now);
         boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource) && gattConnected;
         LocalDateTime time = LocalDateTime.now();
-        boolean unlockInWindow = run.unlock() && profiles.canUnlockAt(time);
+        boolean unlockInWindow = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(time);
+        var noticePolicy = noticeSignal(unlockInWindow, run.lock());
         var signal = fresh ? BluetoothKeyDisplay.signal(engine, now, connectedSample || gattConnected,
-                unlockInWindow, engine.lockProfile() != null) : null;
+                unlockInWindow, engine.lockProfile() != null,
+                noticePolicy.hasFreshSample(now) ? noticePolicy.signalBand() : null) : null;
         var choice = chooseUnlockProfile(time);
         String status;
         if (window.phase() == KeyRangingWindow.Phase.PAUSED) {
@@ -1012,7 +1131,9 @@ public final class GenericKeyService extends Service {
                     ? "等待顶部小组件加载车辆信息"
                     : "息屏监测中，等待蓝牙钥匙信号";
         }
-        if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) {
+        if (app.washMode.blocked()) {
+            status = "洗车已结束 · 确认远离后恢复靠近解锁";
+        } else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) {
             status = runtime.arbiter.status();
         }
         String profile = BluetoothKeyDisplay.planMatchStatus(ControlDirection.UNLOCK, run.unlock(), profiles,
@@ -1039,8 +1160,136 @@ public final class GenericKeyService extends Service {
         if (choice != null && choice.pocketUnlock()) {
             details.append("\n口袋靠近解锁 · ").append(pocket.status(now));
         }
+        updateQuickControlNotice(now, time, unlockInWindow);
         app.genericKey.report(run, details.toString(), broadcast.state(), signal,
                 List.of(), engine.recentTransitions());
+    }
+
+    private String currentBrandLabel() {
+        return app == null || app.brand == null ? "通用" : app.brand.name;
+    }
+
+    private void hideQuickControlNotice() {
+        liveIsland.clear(this);
+    }
+
+    private boolean isPhoneLocked() {
+        var keyguard = getSystemService(android.app.KeyguardManager.class);
+        return !screenOn || keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked();
+    }
+
+    private GalaxyProximityPolicy noticeSignal(boolean unlockInWindow, boolean lockOn) {
+        return unlockInWindow && engine.effectiveUnlockProfile() != null
+                ? engine.activePolicy(ControlDirection.UNLOCK)
+                : lockOn ? engine.activePolicy(ControlDirection.LOCK) : quickNoticeRssi;
+    }
+
+    private boolean currentNearSignal(long now) {
+        boolean unlockInWindow = run != null && run.unlock() && !app.washMode.blocked()
+                && profiles.canUnlockAt(LocalDateTime.now());
+        var signal = app.washMode.active() ? quickNoticeRssi
+                : noticeSignal(unlockInWindow, run != null && run.lock());
+        return signal.hasFreshSample(now) && signal.signalBand() == GalaxyProximityPolicy.Band.NEAR;
+    }
+
+    private void updateQuickControlNotice(long now, LocalDateTime time, boolean unlockInWindow) {
+        var cardState = app.genericKey.cardState();
+        if (!app.genericKey.nearQuickNoticeEnabled() || app.genericKey.noticeDismissed()
+                || runtime.chargingPaused() || runtime.environmentPaused()
+                || cardState != GenericKeyAutomation.CardState.READY) {
+            hideQuickControlNotice();
+            return;
+        }
+        GalaxyProximityPolicy signal = noticeSignal(unlockInWindow, run.lock());
+        boolean fresh = engine.sampleFresh(now) && signal.hasFreshSample(now)
+                && signal.signalBand() != null
+                && signal.smoothedRssi() != Integer.MIN_VALUE;
+        if (!fresh && (!gattConnected || !profiles.hasActiveNoticePlan(
+                run.unlock(), run.lock(), runtime.location().current(), time))) {
+            hideQuickControlNotice();
+            return;
+        }
+        if (now >= quickControlFeedbackUntilMs) quickControlFeedback = "";
+        var band = fresh ? signal.signalBand() : null;
+        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource) && gattConnected;
+        String body = fresh ? new GalaxyProximity.Signal(connectedSample || gattConnected,
+                engine.lastRssi(), band).label() : "蓝牙已连接 · 等待测距";
+        liveIsland.update(this, currentBrandLabel(), band, signal.smoothedRssi(), body,
+                quickControlFeedback, true, run.id());
+    }
+
+    @SuppressLint("MissingPermission")
+    private void evaluateWash(long now, GenericKeyAutomation.CardState card) {
+        BluetoothManager btManager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
+        boolean canRange = app.genericKey.nearQuickNoticeEnabled() && !app.genericKey.noticeDismissed()
+                && !runtime.chargingPaused()
+                && btAdapter != null && btAdapter.isEnabled()
+                && card == GenericKeyAutomation.CardState.READY;
+        if (canRange) {
+            String liveGattAddress = app.genericKey.connectedGattKeyAddress();
+            gattConnected = !liveGattAddress.isEmpty();
+            boolean connectedFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
+                    && SOURCE_CONNECTION.equals(activeSampleSource) && quickNoticeRssi.hasFreshSample(now);
+            if (connectedFresh) {
+                broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
+            } else {
+                broadcast.update(now, false, false, screenOn, this::recordBroadcast);
+            }
+            updateConnectedRssi(btAdapter, now, liveGattAddress);
+        } else {
+            broadcast.pause(GalaxyProximity.ScanState.PAUSED);
+            stopConnectedRssi();
+        }
+        boolean fresh = canRange && quickNoticeRssi.hasFreshSample(now);
+        String status = "洗车模式 · 自动解闭锁已暂停";
+        app.genericKey.report(run, status, GalaxyProximity.ScanState.PAUSED, null,
+                List.of(), engine.recentTransitions());
+        if (app.genericKey.nearQuickNoticeEnabled() && !app.genericKey.noticeDismissed() && !runtime.chargingPaused()) {
+            if (now >= quickControlFeedbackUntilMs) quickControlFeedback = "";
+            liveIsland.update(this, currentBrandLabel(),
+                    fresh ? quickNoticeRssi.signalBand() : null,
+                    fresh ? quickNoticeRssi.smoothedRssi() : 0,
+                    washPhase == GalaxyWashMode.MANUAL ? "自动解闭锁已暂停 · 手动恢复" : "自动解闭锁已暂停",
+                    quickControlFeedback,
+                    fresh && card == GenericKeyAutomation.CardState.READY,
+                    run.id(),
+                    Math.max(0, washPhase));
+        } else {
+            hideQuickControlNotice();
+        }
+        long delay = washPhase != GalaxyWashMode.MANUAL
+                ? Math.min(WASH_IDLE_TICK_MS, Math.max(1L, washPhase - System.currentTimeMillis()))
+                : WASH_IDLE_TICK_MS;
+        main.removeCallbacks(tick);
+        main.postDelayed(tick, delay);
+    }
+
+    private void executeQuickIslandControl(Intent intent) {
+        long now = SystemClock.elapsedRealtime();
+        if (run == null) return;
+        ControlDirection direction = liveIsland.consume(intent, run.id());
+        if (direction == null) return;
+        if (now < nextIslandControlAt || isPhoneLocked() || runtime.environmentPaused()
+                || automationBlockedByEnvironment()
+                || !app.genericKey.current(run) || !app.genericKey.nearQuickNoticeEnabled()
+                || (!app.washMode.active() && !engine.sampleFresh(now))
+                || !currentNearSignal(now)
+                || app.genericKey.cardState() != GenericKeyAutomation.CardState.READY) {
+            hideQuickControlNotice();
+            scheduleNow();
+            return;
+        }
+        nextIslandControlAt = now + 2_000L;
+        ActionRouter.DispatchResult result = app.actions.executeGenericQuickNoticeControl(run, direction);
+        boolean warning = "blocked".equals(result.state()) || "unknown".equals(result.state());
+        if (warning) {
+            String label = direction == ControlDirection.UNLOCK ? "通知解锁" : "通知上锁";
+            app.note(label, result.note(), true);
+        }
+        quickControlFeedback = result.note();
+        quickControlFeedbackUntilMs = SystemClock.elapsedRealtime() + QUICK_FEEDBACK_DURATION_MS;
+        scheduleNow();
     }
 
     private boolean unlockChoiceStillMatches(boolean pocketUnlock) {
@@ -1082,9 +1331,10 @@ public final class GenericKeyService extends Service {
     private boolean eligible(GalaxyProximityPolicy.Proposal proposal) {
         ControlDirection direction = proposal.direction();
         long now = SystemClock.elapsedRealtime();
-        return !automationBlockedByEnvironment()
+        return !app.washMode.active()
+                && !automationBlockedByEnvironment()
                 && !runtime.arbiter.home()
-                && (direction == ControlDirection.LOCK || !runtime.arbiter.blockUnlock())
+                && (direction == ControlDirection.LOCK || (!app.washMode.blocked() && !runtime.arbiter.blockUnlock()))
                 && (direction != ControlDirection.LOCK || !carAudioMonitor.connected())
                 && app.genericKey.current(run) && run.enabled(direction) && !manualOverride
                 && (!(proposal.pocketUnlock() || proposal.pocketResume() || proposal.lateConnection())
@@ -1217,6 +1467,7 @@ public final class GenericKeyService extends Service {
             runtime.stopLocation();
             releaseWake();
         }
+        hideQuickControlNotice();
         app.genericKey.report(run, env.statusText(), GalaxyProximity.ScanState.PAUSED, null,
                 List.of(), engine.recentTransitions());
     }
@@ -1256,6 +1507,8 @@ public final class GenericKeyService extends Service {
         refreshCoordinator.resetAll();
         clearGattDisconnectLockGrace();
         gattConnected = false;
+        washPhase = 0L;
+        hideQuickControlNotice();
         releaseWake();
     }
 

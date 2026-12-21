@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.otrong.carcontrol.phone.GalaxyProximityPolicy.Band;
@@ -21,16 +22,30 @@ final class GalaxyLiveIsland {
     private static final String CHANNEL = "galaxy_key_live";
     static final String DISMISS = "com.otrong.carcontrol.phone.DISMISS_GALAXY_NOTICE";
     static final String WASH = "com.otrong.carcontrol.phone.GALAXY_WASH";
-    private String washToken;
-    private long washUntil;
-    private String dismissToken;
     static final String CONTROL = "com.otrong.carcontrol.phone.GALAXY_NOTICE_CONTROL";
     private static final String TOKEN = "noticeToken";
     private static final String DIRECTION = "noticeDirection";
     private static final long LEASE_MS = 120_000L;
+
+    private final Class<?> targetService;
+    private final String defaultBrandLabel;
+    private String washToken;
+    private long washUntil;
+    private String dismissToken;
     private final Controls controls = new Controls();
     private Display shown;
+    private String shownBrandLabel = "";
     private long postedAt;
+
+    GalaxyLiveIsland() {
+        this(GalaxyProximityService.class, "银河");
+    }
+
+    GalaxyLiveIsland(Class<?> targetService, String defaultBrandLabel) {
+        this.targetService = Objects.requireNonNull(targetService, "targetService");
+        this.defaultBrandLabel = (defaultBrandLabel == null || defaultBrandLabel.isEmpty())
+                ? "银河" : defaultBrandLabel;
+    }
 
     record Display(Band band, int progress, String feedback, boolean actionable, long session) {
         boolean needsUpdate(Display old, long elapsed) {
@@ -70,10 +85,18 @@ final class GalaxyLiveIsland {
         return Math.round((Math.min(-66, Math.max(-100, dbm)) + 100) * 100f / 34);
     }
 
+    static String formatTitle(String brandLabel, String fallbackBrandLabel, String status) {
+        String brand = (brandLabel == null || brandLabel.trim().isEmpty())
+                ? ((fallbackBrandLabel == null || fallbackBrandLabel.trim().isEmpty()) ? "通用" : fallbackBrandLabel.trim())
+                : brandLabel.trim();
+        return brand + "蓝牙钥匙 · " + status;
+    }
+
     void clear(Context context) {
         washToken = null;
         washUntil = 0;
         dismissToken = null;
+        shownBrandLabel = "";
         controls.sync(0, false);
         if (shown == null) return;
         shown = null;
@@ -81,7 +104,7 @@ final class GalaxyLiveIsland {
     }
 
     Intent dismissIntent(Context context) {
-        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(DISMISS)
+        Intent intent = new Intent(context, targetService).setAction(DISMISS)
                 .putExtra(TOKEN, dismissToken);
         if (Build.VERSION.SDK_INT >= 31) intent.setIdentifier(dismissToken);
         return intent;
@@ -103,7 +126,16 @@ final class GalaxyLiveIsland {
     }
 
     void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session) {
-        update(context, band, dbm, body, feedback, matched, session, 0);
+        update(context, defaultBrandLabel, band, dbm, body, feedback, matched, session, 0);
+    }
+
+    void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session, long until) {
+        update(context, defaultBrandLabel, band, dbm, body, feedback, matched, session, until);
+    }
+
+    void update(Context context, String brandLabel, Band band, int dbm, String body, String feedback,
+                boolean matched, long session) {
+        update(context, brandLabel, band, dbm, body, feedback, matched, session, 0);
     }
 
     boolean consumeWash(Intent intent, long current, long activeUntil) {
@@ -115,20 +147,25 @@ final class GalaxyLiveIsland {
     }
 
     Intent washIntent(Context context) {
-        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(WASH).putExtra(TOKEN, washToken);
+        Intent intent = new Intent(context, targetService).setAction(WASH).putExtra(TOKEN, washToken);
         if (Build.VERSION.SDK_INT >= 29) intent.setIdentifier(washToken);
         return intent;
     }
 
     @SuppressLint("MissingPermission")
-    void update(Context context, Band band, int dbm, String body, String feedback, boolean matched, long session, long until) {
+    void update(Context context, String brandLabel, Band band, int dbm, String body, String feedback,
+                boolean matched, long session, long until) {
         if (Build.VERSION.SDK_INT < 31) return;
+        String effectiveBrand = (brandLabel == null || brandLabel.trim().isEmpty())
+                ? defaultBrandLabel : brandLabel.trim();
         boolean actionable = band == Band.NEAR && matched && feedback.isEmpty();
         int progress = band == null ? 0 : percent(dbm);
         Display next = new Display(band, progress, feedback, actionable, session);
         long now = SystemClock.elapsedRealtime();
-        if (washUntil == until && !next.needsUpdate(shown, now - postedAt)) return;
-        if (shown == null || shown.session() != session || washUntil != until) {
+        if (washUntil == until && effectiveBrand.equals(shownBrandLabel) && !next.needsUpdate(shown, now - postedAt)) {
+            return;
+        }
+        if (shown == null || shown.session() != session || washUntil != until || !effectiveBrand.equals(shownBrandLabel)) {
             dismissToken = null;
             controls.sync(0, false);
         }
@@ -147,7 +184,7 @@ final class GalaxyLiveIsland {
                 clear(context);
                 return;
             }
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "银河钥匙实况通知",
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "蓝牙钥匙实况通知",
                     NotificationManager.IMPORTANCE_DEFAULT);
             channel.setSound(null, null);
             manager.createNotificationChannel(channel);
@@ -162,15 +199,16 @@ final class GalaxyLiveIsland {
                         .setProgressStartIcon(Icon.createWithResource(context, R.drawable.ic_key_bluetooth))
                         .setProgressEndIcon(Icon.createWithResource(context, R.drawable.ic_key_lock))
                         .setProgress(progress).setProgressIndeterminate(band == null);
-                manager.notify(ID, base(context, status, text, token).addExtras(extras)
+                manager.notify(ID, base(context, effectiveBrand, status, text, token).addExtras(extras)
                         .setShortCriticalText(status).setStyle(style).build());
                 posted = true;
             } catch (RuntimeException | LinkageError unsupported) {
                 // Some vendor builds only accept the standard progress style.
             }
-            if (!posted) manager.notify(ID, base(context, status, text, token)
+            if (!posted) manager.notify(ID, base(context, effectiveBrand, status, text, token)
                     .setProgress(100, progress, band == null).build());
             shown = next;
+            shownBrandLabel = effectiveBrand;
             postedAt = now;
         } catch (RuntimeException ignored) {
             clear(context);
@@ -181,7 +219,7 @@ final class GalaxyLiveIsland {
     private Notification.Action action(Context context, ControlDirection direction, String token) {
         if (Build.VERSION.SDK_INT < 31) throw new IllegalStateException("Android 12 required");
         boolean lock = direction == ControlDirection.LOCK;
-        Intent intent = new Intent(context, GalaxyProximityService.class).setAction(CONTROL)
+        Intent intent = new Intent(context, targetService).setAction(CONTROL)
                 .putExtra(TOKEN, token).putExtra(DIRECTION, direction.id);
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT;
         // PendingIntent identity ignores extras. Never update a previous visit's buttons in place.
@@ -197,10 +235,10 @@ final class GalaxyLiveIsland {
         return PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private Notification.Builder base(Context context, String status, String body, String token) {
+    private Notification.Builder base(Context context, String brandLabel, String status, String body, String token) {
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_key_bluetooth)
-                .setContentTitle("银河蓝牙钥匙 · " + status).setContentText(body)
+                .setContentTitle(formatTitle(brandLabel, defaultBrandLabel, status)).setContentText(body)
                 .setContentIntent(openKeyPanel(context, ID))
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
                 // Renew while monitoring. A killed process cannot leave permanent controls behind.

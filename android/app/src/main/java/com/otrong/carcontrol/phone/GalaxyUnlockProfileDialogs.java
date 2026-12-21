@@ -155,8 +155,8 @@ final class GalaxyUnlockProfileDialogs {
         Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
         addNetworkSuppressionSection(keyWake, app);
+        addWashSettings(keyWake, app);
         if (galaxy) {
-            addWashSettings(keyWake, app);
             Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
             quickRelock.setOnCheckedChangeListener((view, enabled) -> app.setQuickRelockEnabled(enabled));
             add(keyWake, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);

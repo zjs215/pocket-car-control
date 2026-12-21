@@ -921,6 +921,100 @@ final class ActionRouter {
                 CarAction.LOCK, evidence.target(), null, null));
     }
 
+    DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction) {
+        if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
+            return new DispatchResult("blocked", "不支持的车控方向");
+        }
+        if (app.brand != BrandConfig.LYNKCO || !(app.widgets instanceof LynkWidgets widgets) || !app.isArmed()) {
+            return new DispatchResult("blocked", "请先核对顶部领克小组件并开启允许车控");
+        }
+        if (!app.lynkKey.current(run) || !app.lynkKey.nearQuickNoticeEnabled()) {
+            return new DispatchResult("blocked", "近距离快捷通知或车辆绑定已变化");
+        }
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked()
+                || !app.lynkKey.matchesWidget()) {
+            return new DispatchResult("blocked", "请解锁手机并核对车辆绑定");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new DispatchResult("blocked", blocked);
+        if (confirmations.pendingMiHome() != null) {
+            return new DispatchResult("blocked", "已有语音车控在等待确认");
+        }
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+        if (check.needsRefresh()) {
+            if (!widgets.showingPrimaryRefresh()) {
+                refresh((state, note) -> app.lynkKey.recheckMonitoring());
+            }
+            return new DispatchResult("blocked", "正在刷新领克车况，请稍后重试");
+        }
+        if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
+            return new DispatchResult("satisfied", check.locked() ? "卡片当前已锁" : "卡片当前已解锁");
+        }
+        if (check.action() == null || check.target() == null || check.direction() != direction) {
+            return new DispatchResult("blocked", check.reason().isEmpty() ? "领克小组件车锁方向未核对" : check.reason());
+        }
+        return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null, check.action(),
+                check.target(), LynkConfirmation.forLockDirection(direction), null,
+                direction, this::canUseQuickIsland, false, false));
+    }
+
+    DispatchResult executeGenericQuickNoticeControl(GenericKeyAutomation.Run run, ControlDirection direction) {
+        if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
+            return new DispatchResult("blocked", "不支持的车控方向");
+        }
+        if (!app.genericKey.supportedForCurrentBrand() || app.widgets == null || !app.isArmed()) {
+            return new DispatchResult("blocked", "请先核对" + app.brand.name + "官方卡片并开启允许车控");
+        }
+        if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
+            return new DispatchResult("blocked", GenericKeyAutomation.CardState.FOREGROUND_BLOCKED.hint);
+        }
+        if (!app.genericKey.current(run) || !app.genericKey.nearQuickNoticeEnabled()) {
+            return new DispatchResult("blocked", "近距离快捷通知或钥匙绑定已变化");
+        }
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked()
+                || !app.genericKey.matchesWidget()) {
+            return new DispatchResult("blocked", "请解锁手机并核对车辆绑定");
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) return new DispatchResult("blocked", blocked);
+        if (liPending != null) {
+            return new DispatchResult("blocked", "正在等待" + externalCarApp() + "确认");
+        }
+        if (confirmations.pendingMiHome() != null) {
+            return new DispatchResult("blocked", "已有语音车控在等待确认");
+        }
+        var check = app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(), direction, null, false);
+        if (check.needsRefresh()) {
+            if (!app.widgets.showingPrimaryRefresh()) {
+                refresh((state, note) -> app.genericKey.recheckMonitoring());
+            }
+            return new DispatchResult("blocked", "正在刷新" + app.brand.name + "车况，请稍后重试");
+        }
+        if (check.separateButtons()) {
+            if (check.action() == null || check.target() == null) {
+                return new DispatchResult("blocked", check.reason().isEmpty() ? "官方卡片车锁按钮不可用" : check.reason());
+            }
+            AuthorizedTarget authorized = new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
+                    check.action(), check.target(), null, null, direction, this::canUseQuickIsland, false, false);
+            return app.brand.ownerButtons != null
+                    ? dispatchOwnerControl(authorized)
+                    : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+        }
+        if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
+            return new DispatchResult("satisfied", check.locked() ? "卡片当前已锁" : "卡片当前已解锁");
+        }
+        if (check.action() == null || check.target() == null || check.direction() != direction) {
+            return new DispatchResult("blocked", check.reason().isEmpty() ? "官方卡片车锁方向未证实，请核对" : check.reason());
+        }
+        AuthorizedTarget authorized = new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
+                check.action(), check.target(), null, null, direction, this::canUseQuickIsland, false, false);
+        return app.brand.ownerButtons != null
+                ? dispatchOwnerControl(authorized)
+                : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+    }
+
     private long nextLynkKeyActionAt;
     private Dispatch lastLynkAutoDispatch;
 
@@ -1077,6 +1171,10 @@ final class ActionRouter {
     }
 
     private DispatchResult dispatchGenericProximityControl(AuthorizedTarget authorized) {
+        return dispatchGenericQuickOrProximityControl(authorized, app.brand.name + "自动车锁");
+    }
+
+    private DispatchResult dispatchGenericQuickOrProximityControl(AuthorizedTarget authorized, String resultPrefix) {
         long started = SystemClock.elapsedRealtime();
         DispatchResult sent = executeDispatchControl(authorized);
         recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
@@ -1086,11 +1184,37 @@ final class ActionRouter {
             long timeoutMs = app.brand.controls != null ? app.brand.controls.secondTapTimeoutMs() : 3000L;
             LiPending pending = new LiPending(null, "", authorized.action(), authorized.target(),
                     authorized.entry(), confirmReady, new LiAuto.Confirmation(started, timeoutMs),
-                    (state, note) -> app.setResult(app.brand.name + "自动车锁 · " + note));
+                    (state, note) -> app.setResult(resultPrefix + " · " + note));
             liPending = pending;
             main.postDelayed(() -> finishLi(pending, false), timeoutMs);
         }
         return sent;
+    }
+
+    private boolean canUseQuickIsland() {
+        KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked()
+                || app.widgets == null || !app.isArmed()) {
+            return false;
+        }
+        if (app.brand == BrandConfig.GALAXY) {
+            GalaxyProximity proximity = app.loadedCarKey();
+            return proximity != null && proximity.running()
+                    && proximity.nearQuickNoticeEnabled()
+                    && proximity.matchesAuthorizedCard(proximity.binding())
+                    && proximity.matchesCardSignature(proximity.binding());
+        }
+        if (app.brand == BrandConfig.LYNKCO) {
+            var run = app.lynkKey.run();
+            return app.lynkKey.current(run)
+                    && app.lynkKey.nearQuickNoticeEnabled()
+                    && app.lynkKey.matchesWidget();
+        }
+        var run = app.genericKey.run();
+        return app.genericKey.current(run)
+                && app.genericKey.nearQuickNoticeEnabled()
+                && !GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
+                && app.genericKey.matchesWidget();
     }
 
     private boolean canUseGalaxyPhoneKey() {
@@ -1312,9 +1436,7 @@ if (app.brand.externalControl())
             case PHONE_WIDGET -> app.brand.externalControl();
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
-            case QUICK_ISLAND -> app.brand == BrandConfig.GALAXY && proximity != null && proximity.running()
-                    && proximity.nearQuickNoticeEnabled()
-                    && proximity.matchesAuthorizedCard(proximity.binding());
+            case QUICK_ISLAND -> canUseQuickIsland();
             case QUICK_TILE -> tileAuthorized();
             case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
@@ -1345,6 +1467,7 @@ if (app.brand.externalControl())
             BooleanSupplier confirmationReady = switch (authorized.entry()) {
                 case MI_HOME -> app::miHomeReady;
                 case QUICK_TILE -> this::tileAuthorized;
+                case QUICK_ISLAND -> this::canUseQuickIsland;
                 case LYNK_PROXIMITY -> authorized.confirmationSource();
                 default -> () -> app.hasService() && app.link.isCurrent(authorized.session());
             };
@@ -1353,7 +1476,8 @@ if (app.brand.externalControl())
         VoiceObservation voice = fromVoice
                 ? new VoiceObservation(authorized.voiceTitle(), app.widgets.read().updatedAt()) : null;
         ControlDirection phoneLock = switch (authorized.entry()) {
-            case PHONE_KEY, QUICK_ISLAND -> target.direction();
+            case PHONE_KEY, QUICK_ISLAND -> authorized.proximityDirection() != null
+                    ? authorized.proximityDirection() : target.direction();
             case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> authorized.proximityDirection() != null
                     ? authorized.proximityDirection() : target.direction();
             default -> null;
@@ -1399,8 +1523,9 @@ if (app.brand.externalControl())
                 && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
                 && (action == CarAction.LOCK || action == CarAction.UNLOCK
                         || action == CarAction.LYNK_UNLOCK || target.isLynkLock())) {
-            ControlDirection resolved = target.direction() != null ? target.direction()
-                    : (action == CarAction.LYNK_UNLOCK || action == CarAction.UNLOCK ? ControlDirection.UNLOCK : null);
+            ControlDirection resolved = phoneLock != null ? phoneLock
+                    : (target.direction() != null ? target.direction()
+                            : (action == CarAction.LYNK_UNLOCK || action == CarAction.UNLOCK ? ControlDirection.UNLOCK : null));
             if (resolved == ControlDirection.LOCK || resolved == ControlDirection.UNLOCK) {
                 lastNonProximityLockDirection = resolved;
             }
@@ -1627,7 +1752,8 @@ if (app.brand.externalControl())
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
                     handledConfirmation = finished.cardId();
-                    if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
+                    if (finished.entry() == LegacyEntry.LYNK_PROXIMITY
+                            || finished.entry() == LegacyEntry.QUICK_ISLAND) {
                         pending.confirmationSubmitted = true;
                         inFlight.add(pending.function, pending, pending.exclusive);
                         main.postDelayed(pending.timeout, LYNK_PROXIMITY_WAIT_MS);
@@ -1687,7 +1813,26 @@ if (app.brand.externalControl())
                 });
             } else app.setResult(app.brand.name + "自动车锁 · 结果待核对");
         } else if (finished.phoneLockDirection() != null && app.isArmed()) {
-            BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
+            if (app.brand == BrandConfig.LYNKCO) {
+                if (lynkLockReadBack(finished)) {
+                    app.setResult("蓝牙钥匙 · 顶部卡片回读"
+                            + (finished.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
+                    return;
+                }
+            } else if (app.brand != BrandConfig.GALAXY) {
+                if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                    app.setResult("蓝牙钥匙 · 已点按" + app.brand.name + "小组件"
+                            + (finished.phoneLockDirection() == ControlDirection.LOCK ? "上锁" : "解锁"));
+                    return;
+                }
+                if (genericLockReadBack(finished)) {
+                    app.setResult("蓝牙钥匙 · 顶部卡片回读"
+                            + (finished.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
+                    return;
+                }
+            }
+            BrandAdapter.Target observed = app.brand == BrandConfig.GALAXY
+                    ? app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target() : null;
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
                     && observed.direction() != finished.phoneLockDirection()) {
                 String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "蓝牙钥匙";

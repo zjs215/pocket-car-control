@@ -4,18 +4,27 @@ import android.content.Context;
 
 import java.time.LocalDateTime;
 
-/** Status text and signal values for the Galaxy and Lynk key panels. */
+/** Status text and signal values for the Galaxy, Lynk, and Generic key panels. */
 final class BluetoothKeyDisplay {
     private BluetoothKeyDisplay() {}
 
     static GalaxyProximity.Signal signal(CarProximityEngine engine, long now, boolean connected,
                                         boolean unlockInWindow, boolean lockOn) {
+        return signal(engine, now, connected, unlockInWindow, lockOn, null);
+    }
+
+    static GalaxyProximity.Signal signal(CarProximityEngine engine, long now, boolean connected,
+                                        boolean unlockInWindow, boolean lockOn,
+                                        GalaxyProximityPolicy.Band fallbackBand) {
         if (!engine.sampleFresh(now)) return null;
         GalaxyProximityPolicy.Band band = null;
         if (unlockInWindow && engine.effectiveUnlockProfile() != null) {
             band = engine.activePolicy(ControlDirection.UNLOCK).signalBand();
         } else if (lockOn) {
             band = engine.activePolicy(ControlDirection.LOCK).signalBand();
+        }
+        if (band == null) {
+            band = fallbackBand;
         }
         return new GalaxyProximity.Signal(connected, engine.lastRssi(), band);
     }
@@ -27,6 +36,7 @@ final class BluetoothKeyDisplay {
             return monitorLock ? "靠近解锁 · 等待地点匹配\n离开上锁 · " + lockDistanceStatus(engine, now) : "靠近解锁 · 等待地点匹配";
         }
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
+        if (!monitorLock && !monitorUnlock) return "近距离车锁通知 · 正在监测距离";
         String unlock = "";
         if (monitorUnlock) {
             unlock = "靠近解锁 · " + unlockDistanceStatus(engine);
@@ -94,5 +104,4 @@ final class BluetoothKeyDisplay {
     static String profileLabel(GalaxyUnlockProfiles.Choice choice) {
         return (choice.fallback() ? "默认方案" : choice.name()) + " · " + choice.dbm() + " dBm";
     }
-
 }

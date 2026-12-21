@@ -303,6 +303,95 @@ public final class GenericBluetoothKeyTest {
         return new BrandConfig(pack);
     }
 
+    @Test
+    public void preservesNearQuickNoticeAcrossOnlineBrandsAndLynkWhileClearingMonitoringAndWash() throws Exception {
+        Path packsDir = locateBrandPacksDir();
+        BrandPack bydPack = findPack(packsDir, "byd-v");
+        BrandPack arcfoxPack = findPack(packsDir, "arcfox-v");
+        BrandConfig byd = new BrandConfig(bydPack);
+        BrandConfig arcfox = new BrandConfig(arcfoxPack);
+
+        assertEquals(GenericKeyEligibility.LockMode.SEPARATE_BUTTONS, GenericKeyEligibility.lockMode(byd));
+        assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.lockMode(arcfox));
+
+        InMemoryPreferences prefs = new InMemoryPreferences();
+        InMemoryPreferences lynkPlanPrefs = new InMemoryPreferences();
+        InMemoryPreferences genericPlanPrefs = new InMemoryPreferences();
+        SharedPreferences main = prefs.asSharedPreferences();
+        SharedPreferences lynkPlans = lynkPlanPrefs.asSharedPreferences();
+        SharedPreferences genericPlans = genericPlanPrefs.asSharedPreferences();
+        ModuleSettings modules = new ModuleSettings(main);
+        modules.setExternalBrands(List.of(byd, arcfox));
+
+        // 1. Configure BYD with nearQuickNotice=true (unlock/lock off) and active wash mode
+        modules.selectBrand(byd, false);
+        main.edit()
+                .putString(GenericKeyAutomation.KEY_ADDRESS, "AA:BB:CC:11:22:33")
+                .putString(GenericKeyAutomation.KEY_NAME, "BYD_BLE_KEY")
+                .putString(GenericKeyAutomation.KEY_MATCH_MODE, GenericKeyProfile.MatchMode.EXACT_NAME.id)
+                .putInt(GenericKeyAutomation.KEY_WIDGET_ID, 501)
+                .putString(GenericKeyAutomation.KEY_WIDGET_SIGNATURE, "581:1700000000:byd_hash")
+                .putBoolean(GenericKeyAutomation.KEY_UNLOCK, false)
+                .putBoolean(GenericKeyAutomation.KEY_LOCK, false)
+                .putBoolean(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, true)
+                .putBoolean(GenericKeyAutomation.KEY_NOTICE_DISMISSED, true)
+                .putBoolean(GenericKeyAutomation.KEY_MONITORING, true)
+                .putLong("galaxyWash.until", 999_999_999L)
+                .apply();
+
+        // 2. Switch BYD -> ARCFOX (fresh online brand): BYD snapshot preserved, ARCFOX clean & disarmed
+        BrandProfileStore.switchBrand(main, lynkPlans, genericPlans, modules, byd, arcfox);
+        assertFalse(main.getBoolean(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, false));
+        assertFalse(main.getBoolean(GenericKeyAutomation.KEY_NOTICE_DISMISSED, false));
+        assertFalse(main.contains(GenericKeyAutomation.KEY_MONITORING));
+        assertFalse(main.contains("galaxyWash.until"));
+
+        // Configure ARCFOX with unlock=true, nearQuickNotice=false
+        main.edit()
+                .putString(GenericKeyAutomation.KEY_ADDRESS, "DD:EE:FF:44:55:66")
+                .putString(GenericKeyAutomation.KEY_NAME, "ARCFOX_KEY")
+                .putInt(GenericKeyAutomation.KEY_WIDGET_ID, 502)
+                .putBoolean(GenericKeyAutomation.KEY_UNLOCK, true)
+                .putBoolean(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, false)
+                .apply();
+
+        // 3. Switch ARCFOX -> LYNKCO and enable Lynk nearQuickNotice
+        BrandProfileStore.switchBrand(main, lynkPlans, genericPlans, modules, arcfox, BrandConfig.LYNKCO);
+        main.edit()
+                .putString("lynkKeyAddress", "11:22:33:44:55:77")
+                .putInt("lynkKeyWidgetId", 503)
+                .putBoolean(LynkKeyAutomation.NEAR_QUICK_NOTICE, true)
+                .putBoolean(LynkKeyAutomation.NOTICE_DISMISSED, true)
+                .putBoolean("lynkKeyMonitoringEnabled", true)
+                .apply();
+
+        // 4. Switch LYNKCO -> BYD: BYD nearQuickNotice=true restored, monitoring remains paused
+        BrandProfileStore.switchBrand(main, lynkPlans, genericPlans, modules, BrandConfig.LYNKCO, byd);
+        assertEquals("BYD_BLE_KEY", main.getString(GenericKeyAutomation.KEY_NAME, ""));
+        assertTrue(main.getBoolean(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, false));
+        assertTrue(main.getBoolean(GenericKeyAutomation.KEY_NOTICE_DISMISSED, false));
+        assertFalse(main.getBoolean(GenericKeyAutomation.KEY_UNLOCK, true));
+        assertFalse(main.contains(GenericKeyAutomation.KEY_MONITORING));
+        assertFalse(main.contains("lynkKeyMonitoringEnabled"));
+
+        // 5. Switch BYD -> LYNKCO: Lynk nearQuickNotice=true restored
+        BrandProfileStore.switchBrand(main, lynkPlans, genericPlans, modules, byd, BrandConfig.LYNKCO);
+        assertTrue(main.getBoolean(LynkKeyAutomation.NEAR_QUICK_NOTICE, false));
+        assertTrue(main.getBoolean(LynkKeyAutomation.NOTICE_DISMISSED, false));
+        assertFalse(main.contains("lynkKeyMonitoringEnabled"));
+    }
+
+    private static BrandPack findPack(Path packsDir, String prefix) throws Exception {
+        try (var stream = java.nio.file.Files.list(packsDir)) {
+            Path match = stream
+                    .filter(path -> path.getFileName().toString().startsWith(prefix)
+                            && path.getFileName().toString().endsWith(".brandpack"))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("Missing brandpack for " + prefix));
+            return BrandPackStore.verified(java.nio.file.Files.readAllBytes(match));
+        }
+    }
+
     private static Path locateBrandPacksDir() {
         Path cwd = Path.of("").toAbsolutePath();
         for (Path cursor = cwd; cursor != null; cursor = cursor.getParent()) {

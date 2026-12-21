@@ -27,12 +27,18 @@ final class GenericKeyAutomation {
     static final String KEY_WIDGET_SIGNATURE = "genericKey.widgetSignature";
     static final String KEY_UNLOCK = "genericKey.unlock";
     static final String KEY_LOCK = "genericKey.lock";
+    static final String KEY_NEAR_QUICK_NOTICE = "genericKey.nearQuickNotice";
+    static final String KEY_NOTICE_DISMISSED = "genericKey.noticeDismissed";
     static final String KEY_POCKET_UNLOCK = "genericKey.pocketUnlock";
     static final String KEY_MONITORING = "genericKey.monitoring";
     static final String PLAN_PREFS_NAME = "genericUnlockProfiles";
     static final String RUN_ID = "genericKeyRunId";
 
-    record Run(long id, String brandId, boolean unlock, boolean lock) {
+    record Run(long id, String brandId, boolean unlock, boolean lock, boolean quickNotice) {
+        Run(long id, String brandId, boolean unlock, boolean lock) {
+            this(id, brandId, unlock, lock, false);
+        }
+
         boolean enabled(ControlDirection direction) {
             return direction == ControlDirection.UNLOCK ? unlock : direction == ControlDirection.LOCK && lock;
         }
@@ -95,6 +101,25 @@ final class GenericKeyAutomation {
     Run run() { return run; }
     boolean unlock() { return prefs.getBoolean(KEY_UNLOCK, false); }
     boolean lock() { return prefs.getBoolean(KEY_LOCK, false); }
+
+    boolean nearQuickNoticeEnabled() {
+        return supported() && supportedForCurrentBrand() && !blockedByForegroundLaunch()
+                && profileConfigured() && prefs.getBoolean(KEY_NEAR_QUICK_NOTICE, false);
+    }
+
+    boolean hasEnabledAction() {
+        return unlock() || lock() || nearQuickNoticeEnabled();
+    }
+
+    boolean noticeDismissed() {
+        return prefs.getBoolean(KEY_NOTICE_DISMISSED, false);
+    }
+
+    void setNoticeDismissed(boolean dismissed) {
+        if (dismissed) prefs.edit().putBoolean(KEY_NOTICE_DISMISSED, true).apply();
+        else prefs.edit().remove(KEY_NOTICE_DISMISSED).apply();
+    }
+
     String status() { return status; }
     GalaxyProximity.Signal signal() { return signal; }
     GalaxyProximity.ScanState scanState() { return scanState; }
@@ -243,6 +268,7 @@ final class GenericKeyAutomation {
                 + " | 关联车机蓝牙=" + current.hasCarAudio()
                 + " | GATT在线=" + isGattKeyConnected()
                 + " | 车卡核对=" + cardState().name()
+                + " | 近距实况通知=" + nearQuickNoticeEnabled()
                 + " | 已启动监测=" + (run != null)
                 + " | 扫描=" + scanState.label
                 + " | 信号=" + (signal == null ? "暂无有效样本" : signal.label()) + "\n";
@@ -263,6 +289,7 @@ final class GenericKeyAutomation {
 
     void pauseForUnauthorized() {
         clearMonitoringIntent();
+        GalaxyLiveIsland.cancel(app);
         stop("车控授权已关闭，监测已暂停");
     }
 
@@ -271,8 +298,12 @@ final class GenericKeyAutomation {
                 .remove(KEY_WIDGET_ID)
                 .remove(KEY_WIDGET_SIGNATURE)
                 .remove(KEY_MONITORING)
+                .remove(KEY_NEAR_QUICK_NOTICE)
+                .remove(KEY_NOTICE_DISMISSED)
                 .remove(KEY_POCKET_UNLOCK)
                 .apply();
+        if (app.washMode != null) app.washMode.clear();
+        GalaxyLiveIsland.cancel(app);
         unlockProfiles().clearPocketUnlock();
         stop("顶部小组件或授权已变化，请重新保存钥匙绑定");
     }
@@ -290,13 +321,17 @@ final class GenericKeyAutomation {
         SharedPreferences.Editor editor = prefs.edit();
         writeProfile(editor, updatedProfile);
         editor.putInt(KEY_WIDGET_ID, reviewed.id())
-                .putString(KEY_WIDGET_SIGNATURE, reviewed.signature());
+                .putString(KEY_WIDGET_SIGNATURE, reviewed.signature())
+                .remove(KEY_NOTICE_DISMISSED);
         if (!keepActionToggles) {
             editor.putBoolean(KEY_UNLOCK, true)
                     .putBoolean(KEY_LOCK, true)
+                    .putBoolean(KEY_NEAR_QUICK_NOTICE, false)
                     .remove(KEY_POCKET_UNLOCK);
+            if (app.washMode != null) app.washMode.clear();
         }
         editor.apply();
+        GalaxyLiveIsland.cancel(app);
         if (!keepActionToggles) {
             unlockProfiles().clearPocketUnlock();
         }
@@ -317,7 +352,19 @@ final class GenericKeyAutomation {
         if (key == null || prefs.getBoolean(key, false) == enabled) return;
         prefs.edit().putBoolean(key, enabled).apply();
         if (run == null) app.changed();
-        else if (!unlock() && !lock()) stop();
+        else if (!hasEnabledAction()) stop();
+        else beginRun(true);
+    }
+
+    void setNearQuickNoticeEnabled(boolean enabled) {
+        if (!supportedForCurrentBrand() || !profileConfigured()) return;
+        if (prefs.getBoolean(KEY_NEAR_QUICK_NOTICE, false) == enabled) return;
+        prefs.edit().putBoolean(KEY_NEAR_QUICK_NOTICE, enabled)
+                .remove(KEY_NOTICE_DISMISSED)
+                .apply();
+        if (!enabled) GalaxyLiveIsland.cancel(app);
+        if (run == null) app.changed();
+        else if (!hasEnabledAction()) stop();
         else beginRun(true);
     }
 
@@ -331,8 +378,8 @@ final class GenericKeyAutomation {
         if (!profileConfigured()) {
             return "请先配置并绑定蓝牙钥匙";
         }
-        if (!unlock() && !lock()) {
-            return "请先开启至少一项自动动作";
+        if (!hasEnabledAction()) {
+            return "请先开启至少一项自动动作或近距离车锁通知";
         }
         CardState card = cardState();
         if (card != CardState.READY) {
@@ -347,7 +394,7 @@ final class GenericKeyAutomation {
 
     boolean wantsMonitoring() {
         if (!supported() || !supportedForCurrentBrand() || blockedByForegroundLaunch()
-                || !profileConfigured() || (!unlock() && !lock())
+                || !profileConfigured() || !hasEnabledAction()
                 || !prefs.getBoolean(KEY_MONITORING, false)
                 || GalaxyKeyScan.missingPermissions(app).length != 0) {
             return false;
@@ -368,7 +415,7 @@ final class GenericKeyAutomation {
         signal = null;
         connectedTransitions = List.of();
         broadcastTransitions = List.of();
-        Run selected = new Run(++nextId, app.brand.id, unlock(), lock());
+        Run selected = new Run(++nextId, app.brand.id, unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
         status = "正在恢复息屏监测";
         app.updateWidgetListening();
@@ -382,7 +429,8 @@ final class GenericKeyAutomation {
         signal = null;
         connectedTransitions = List.of();
         broadcastTransitions = List.of();
-        Run selected = new Run(++nextId, app.brand.id, unlock(), lock());
+        prefs.edit().remove(KEY_NOTICE_DISMISSED).apply();
+        Run selected = new Run(++nextId, app.brand.id, unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
         prefs.edit().putBoolean(KEY_MONITORING, true).apply();
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
@@ -401,10 +449,12 @@ final class GenericKeyAutomation {
 
     void stop() {
         clearMonitoringIntent();
+        if (app.washMode != null) app.washMode.clear();
         stop("监测已暂停");
     }
 
     private void stop(String reason) {
+        GalaxyLiveIsland.cancel(app);
         if (run == null) return;
         finished(run, reason);
         app.stopService(new Intent(app, GenericKeyService.class));
@@ -435,6 +485,7 @@ final class GenericKeyAutomation {
         signal = null;
         scanState = GalaxyProximity.ScanState.STOPPED;
         status = message;
+        GalaxyLiveIsland.cancel(app);
         app.updateWidgetListening();
         app.changed();
     }

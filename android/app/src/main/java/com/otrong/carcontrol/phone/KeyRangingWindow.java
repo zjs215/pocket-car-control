@@ -20,8 +20,13 @@ final class KeyRangingWindow {
     Phase phase() { return phase; }
 
     void update(ZonedDateTime now, boolean unlock, boolean lock, GalaxyUnlockProfiles profiles) {
+        update(now, unlock, lock, false, profiles);
+    }
+
+    void update(ZonedDateTime now, boolean unlock, boolean lock, boolean keepActive, GalaxyUnlockProfiles profiles) {
         Instant time = now.toInstant();
-        if (unlock && !lock && !profiles.defaultEnabled()) {
+        boolean continuous = lock || keepActive;
+        if (unlock && !continuous && !profiles.defaultEnabled()) {
             if (revision != profiles.selectionRevision() || !now.getZone().equals(zone)
                     || boundary != null && !time.isBefore(boundary)) {
                 zone = now.getZone();
@@ -32,7 +37,7 @@ final class KeyRangingWindow {
             revision = -1;
             boundary = null;
         }
-        phase = phase(lock, unlock && profiles.canUnlockAt(now.toLocalDateTime()), time, boundary);
+        phase = phase(continuous, unlock && profiles.canUnlockAt(now.toLocalDateTime()), time, boundary);
         wake = phase == Phase.PAUSED && boundary != null ? GalaxyUnlockPreScan.scanStart(boundary) : boundary;
     }
 

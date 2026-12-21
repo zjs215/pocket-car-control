@@ -16,6 +16,8 @@ final class LynkKeyAutomation {
     private static final String ADDRESS = "lynkKeyAddress";
     private static final String UNLOCK = "lynkKeyAutoUnlock";
     private static final String LOCK = "lynkKeyAutoLock";
+    static final String NEAR_QUICK_NOTICE = "lynkKeyNearQuickNotice";
+    static final String NOTICE_DISMISSED = "lynkKeyNoticeDismissed";
     private static final String WAKE = "lynkKeySharedAllowWake";
     private static final String LEGACY_WAKE = "lynkReviewedKeyAllowWake";
     private static final String POCKET_UNLOCK = "lynkKeyPocketUnlock";
@@ -30,7 +32,11 @@ final class LynkKeyAutomation {
     private static final String MONITORING = "lynkKeyMonitoringEnabled";
     static final String RUN_ID = "lynkKeyRunId";
 
-    record Run(long id, String address, boolean unlock, boolean lock) {
+    record Run(long id, String address, boolean unlock, boolean lock, boolean quickNotice) {
+        Run(long id, String address, boolean unlock, boolean lock) {
+            this(id, address, unlock, lock, false);
+        }
+
         boolean enabled(ControlDirection direction) {
             return direction == ControlDirection.UNLOCK ? unlock : direction == ControlDirection.LOCK && lock;
         }
@@ -80,6 +86,25 @@ final class LynkKeyAutomation {
     String address() { return prefs.getString(ADDRESS, ""); }
     boolean unlock() { return prefs.getBoolean(UNLOCK, false); }
     boolean lock() { return prefs.getBoolean(LOCK, false); }
+
+    boolean nearQuickNoticeEnabled() {
+        return supported() && app.brand == BrandConfig.LYNKCO && addressReviewed()
+                && prefs.getBoolean(NEAR_QUICK_NOTICE, false);
+    }
+
+    boolean hasEnabledAction() {
+        return unlock() || lock() || nearQuickNoticeEnabled();
+    }
+
+    boolean noticeDismissed() {
+        return prefs.getBoolean(NOTICE_DISMISSED, false);
+    }
+
+    void setNoticeDismissed(boolean dismissed) {
+        if (dismissed) prefs.edit().putBoolean(NOTICE_DISMISSED, true).apply();
+        else prefs.edit().remove(NOTICE_DISMISSED).apply();
+    }
+
     String status() { return status; }
     GalaxyProximity.Signal signal() { return signal; }
     GalaxyProximity.ScanState scanState() { return scanState; }
@@ -200,7 +225,7 @@ final class LynkKeyAutomation {
             prefs.edit().putString(REVIEWED_HISTORY, reviewed.encode()).putString(ADDRESS, peer.address()).apply();
             link.clear();
             signal = null;
-            if (run != null) run = new Run(++nextId, peer.address(), run.unlock(), run.lock());
+            if (run != null) run = new Run(++nextId, peer.address(), run.unlock(), run.lock(), run.quickNotice());
             status = previouslyReviewed ? "已恢复核对过的车机连接" : "已自动核对并恢复同名车机地址";
             verifyCurrentOfficialPeer();
         }
@@ -234,6 +259,7 @@ final class LynkKeyAutomation {
         return "领克钥匙连接: " + candidate(snapshot).state().name() + " | 低功耗连接: " + le
                 + " | 可读名称: " + named + " | 名称匹配: " + count
                 + " | 绑定地址在线: " + snapshot.includes(address()) + " | 本车地址已核对: " + verifiedAddress(address())
+                + " | 近距实况通知: " + nearQuickNoticeEnabled()
                 + " | 已启动监测: " + (run != null) + " | 扫描: " + scanState.label
                 + " | 信号: " + (signal == null ? "暂无有效样本" : signal.label()) + "\n";
     }
@@ -316,13 +342,17 @@ final class LynkKeyAutomation {
     void pauseForUnauthorized() {
         link.clear();
         clearMonitoringIntent();
+        GalaxyLiveIsland.cancel(app);
         stop("车控授权已关闭，监测已暂停");
     }
 
     void revokeWidget() {
         link.clear();
         prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(MONITORING)
+                .remove(NEAR_QUICK_NOTICE).remove(NOTICE_DISMISSED)
                 .putBoolean(WAKE, false).remove(POCKET_UNLOCK).apply();
+        if (app.washMode != null) app.washMode.clear();
+        GalaxyLiveIsland.cancel(app);
         unlockProfiles().clearPocketUnlock();
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
@@ -338,9 +368,15 @@ final class LynkKeyAutomation {
         var history = new GalaxyKeyAddresses(peer.address(), keepSettings ? reviewedAddresses().encode() : "");
         var editor = prefs.edit().putString(ADDRESS, peer.address()).putString(REVIEWED_NAME, peer.name())
                 .putString(REVIEWED_HISTORY, history.encode()).remove(CONFIRMED_ADDRESSES)
-                .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature());
-        if (!keepSettings) editor.remove(UNLOCK).remove(LOCK).putBoolean(WAKE, false).remove(POCKET_UNLOCK);
+                .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature())
+                .remove(NOTICE_DISMISSED);
+        if (!keepSettings) {
+            editor.remove(UNLOCK).remove(LOCK).putBoolean(NEAR_QUICK_NOTICE, false)
+                    .putBoolean(WAKE, false).remove(POCKET_UNLOCK);
+            if (app.washMode != null) app.washMode.clear();
+        }
         editor.apply();
+        GalaxyLiveIsland.cancel(app);
         if (!keepSettings) unlockProfiles().clearPocketUnlock();
         link.clear();
         status = "已核对本车和顶部小组件";
@@ -373,9 +409,15 @@ final class LynkKeyAutomation {
                 .putInt(WIDGET_ID, reviewed.id())
                 .putString(WIDGET_SIGNATURE, reviewed.signature())
                 .putString(CAR_AUDIO_ADDRESS, mapped.carAudioAddress())
-                .putString(CAR_AUDIO_NAME, mapped.carAudioName());
-        if (!sameVehicle) editor.remove(UNLOCK).remove(LOCK).putBoolean(WAKE, false).remove(POCKET_UNLOCK);
+                .putString(CAR_AUDIO_NAME, mapped.carAudioName())
+                .remove(NOTICE_DISMISSED);
+        if (!sameVehicle) {
+            editor.remove(UNLOCK).remove(LOCK).putBoolean(NEAR_QUICK_NOTICE, false)
+                    .putBoolean(WAKE, false).remove(POCKET_UNLOCK);
+            if (app.washMode != null) app.washMode.clear();
+        }
         editor.apply();
+        GalaxyLiveIsland.cancel(app);
         if (!sameVehicle) unlockProfiles().clearPocketUnlock();
         link.clear();
         status = sameVehicle ? "已更新领克钥匙配置，保留原有开关" : "已核对本车和顶部小组件";
@@ -393,14 +435,26 @@ final class LynkKeyAutomation {
         if (preference == null || prefs.getBoolean(preference, false) == enabled) return;
         prefs.edit().putBoolean(preference, enabled).apply();
         if (run == null) app.changed();
-        else if (!unlock() && !lock()) stop();
+        else if (!hasEnabledAction()) stop();
+        else beginRun(true);
+    }
+
+    void setNearQuickNoticeEnabled(boolean enabled) {
+        if (app.brand != BrandConfig.LYNKCO || !addressReviewed()) return;
+        if (prefs.getBoolean(NEAR_QUICK_NOTICE, false) == enabled) return;
+        prefs.edit().putBoolean(NEAR_QUICK_NOTICE, enabled)
+                .remove(NOTICE_DISMISSED)
+                .apply();
+        if (!enabled) GalaxyLiveIsland.cancel(app);
+        if (run == null) app.changed();
+        else if (!hasEnabledAction()) stop();
         else beginRun(true);
     }
 
     String start() {
         if (!supported() || !app.phoneVisible() || app.brand != BrandConfig.LYNKCO) return "请在领克蓝牙钥匙页开启监测";
         if (!addressReviewed()) return "请先完成本车识别";
-        if (!unlock() && !lock()) return "请先开启至少一项自动动作";
+        if (!hasEnabledAction()) return "请先开启至少一项自动动作或近距离车锁通知";
         CardState card = cardState();
         if (card != CardState.READY) return card.hint;
         if (GalaxyKeyScan.missingPermissions(app).length != 0) {
@@ -411,7 +465,7 @@ final class LynkKeyAutomation {
     }
 
     boolean wantsMonitoring() {
-        if (!supported() || !addressReviewed() || (!unlock() && !lock())
+        if (!supported() || !addressReviewed() || !hasEnabledAction()
                 || !prefs.getBoolean(MONITORING, false)
                 || GalaxyKeyScan.missingPermissions(app).length != 0) {
             return false;
@@ -433,7 +487,7 @@ final class LynkKeyAutomation {
         signal = null;
         connectedTransitions = List.of();
         broadcastTransitions = List.of();
-        Run selected = new Run(++nextId, address(), unlock(), lock());
+        Run selected = new Run(++nextId, address(), unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
         status = "正在恢复息屏监测";
         app.updateWidgetListening();
@@ -448,7 +502,8 @@ final class LynkKeyAutomation {
         signal = null;
         connectedTransitions = List.of();
         broadcastTransitions = List.of();
-        Run selected = new Run(++nextId, address(), unlock(), lock());
+        prefs.edit().remove(NOTICE_DISMISSED).apply();
+        Run selected = new Run(++nextId, address(), unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
         prefs.edit().putBoolean(MONITORING, true).apply();
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
@@ -467,10 +522,12 @@ final class LynkKeyAutomation {
 
     void stop() {
         clearMonitoringIntent();
+        if (app.washMode != null) app.washMode.clear();
         stop("监测已暂停");
     }
 
     private void stop(String reason) {
+        GalaxyLiveIsland.cancel(app);
         if (run == null) return;
         finished(run, reason);
         app.stopService(new Intent(app, LynkKeyService.class));
@@ -497,6 +554,7 @@ final class LynkKeyAutomation {
         scanState = GalaxyProximity.ScanState.STOPPED;
         link.clear();
         status = message;
+        GalaxyLiveIsland.cancel(app);
         app.updateWidgetListening();
         app.changed();
     }
