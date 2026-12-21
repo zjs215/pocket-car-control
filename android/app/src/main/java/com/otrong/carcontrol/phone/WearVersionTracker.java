@@ -9,17 +9,19 @@ import java.util.Set;
 
 /**
  * Persists and resolves the last handshake-reported wearable app version ({@code hello.bandApp})
- * across Vela, Android Watch SPP, and vivo BlueOS BLE channels so update checks work even when
- * the wearable screen is off or disconnected.
+ * across Vela, Android Watch SPP, vivo BlueOS BLE, and Huami Zepp OS channels so update checks
+ * work even when the wearable screen is off or disconnected.
  */
 final class WearVersionTracker {
     static final String KEY_VERSION_VELA = "wearHelloVersion_VELA";
     static final String KEY_VERSION_SPP = "wearHelloVersion_SPP";
     static final String KEY_VERSION_BLUEOS = "wearHelloVersion_BLUEOS_BLE";
+    static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
     static final String KEY_LAST_TRANSPORT = "wearHelloLastTransport";
     static final String KEY_BLUEOS_LEGACY_SEEN = "wearBlueOsLegacyHelloSeen";
 
     static final String LABEL_BLUEOS = "vivo / iQOO 蓝河手表";
+    static final String LABEL_ZEPP = "华米 Amazfit / Zepp 手表";
     static final String LABEL_VELA = "小米手环 / Vela 穿戴端";
     static final String LABEL_ANDROID_WATCH = "安卓手表端";
     static final String LABEL_GENERIC = "穿戴端";
@@ -122,10 +124,33 @@ final class WearVersionTracker {
         return changed;
     }
 
+    static boolean clearZeppVersion(Store store) {
+        if (store == null) return false;
+        boolean changed = false;
+        if (!store.get(KEY_VERSION_ZEPP).isEmpty()) {
+            store.put(KEY_VERSION_ZEPP, "");
+            changed = true;
+        }
+        if (ModuleRegistry.Wear.ZEPP_LOOPBACK.name().equals(store.get(KEY_LAST_TRANSPORT))) {
+            store.put(KEY_LAST_TRANSPORT, "");
+            changed = true;
+        }
+        return changed;
+    }
+
     static Snapshot resolve(Store store,
                             WearDeviceMode mode,
                             Set<ModuleRegistry.Wear> liveTransports,
                             boolean hasBlueOsTarget,
+                            boolean watchOnlyDetected) {
+        return resolve(store, mode, liveTransports, hasBlueOsTarget, true, watchOnlyDetected);
+    }
+
+    static Snapshot resolve(Store store,
+                            WearDeviceMode mode,
+                            Set<ModuleRegistry.Wear> liveTransports,
+                            boolean hasBlueOsTarget,
+                            boolean hasZeppTarget,
                             boolean watchOnlyDetected) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         if (effective == WearDeviceMode.BLUEOS) {
@@ -135,6 +160,13 @@ final class WearVersionTracker {
             String version = validOrEmpty(store.get(KEY_VERSION_BLUEOS));
             boolean legacy = version.isEmpty() && "1".equals(store.get(KEY_BLUEOS_LEGACY_SEEN));
             return new Snapshot(version, LABEL_BLUEOS, legacy);
+        }
+        if (effective == WearDeviceMode.ZEPP_OS) {
+            if (!hasZeppTarget || store == null) {
+                return new Snapshot("", LABEL_ZEPP, false);
+            }
+            String version = validOrEmpty(store.get(KEY_VERSION_ZEPP));
+            return new Snapshot(version, LABEL_ZEPP, false);
         }
         if (effective == WearDeviceMode.XIAOMI_VELA) {
             String version = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_VELA));
@@ -173,6 +205,7 @@ final class WearVersionTracker {
             case VELA -> KEY_VERSION_VELA;
             case SPP -> KEY_VERSION_SPP;
             case BLUEOS_BLE -> KEY_VERSION_BLUEOS;
+            case ZEPP_LOOPBACK -> KEY_VERSION_ZEPP;
         };
     }
 

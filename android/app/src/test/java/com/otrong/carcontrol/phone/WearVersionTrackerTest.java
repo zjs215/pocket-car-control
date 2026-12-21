@@ -23,6 +23,7 @@ public class WearVersionTrackerTest {
                 WearVersionTracker.recordHello(store, ModuleRegistry.Wear.VELA, "0.6.16"));
         assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.SPP, "0.6.15"));
         assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.BLUEOS_BLE, "0.6.17"));
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.ZEPP_LOOPBACK, "0.1.0"));
 
         WearVersionTracker.Snapshot vela = WearVersionTracker.resolve(
                 store, WearDeviceMode.XIAOMI_VELA, Set.of(), false, false);
@@ -44,6 +45,20 @@ public class WearVersionTrackerTest {
         assertEquals("0.6.17", boundBlueOs.version());
         assertEquals(WearVersionTracker.LABEL_BLUEOS, boundBlueOs.channelLabel());
         assertFalse(boundBlueOs.blueOsLegacySeen());
+
+        WearVersionTracker.Snapshot unpairedZepp = WearVersionTracker.resolve(
+                store, WearDeviceMode.ZEPP_OS, Set.of(), false, false, false);
+        assertEquals("", unpairedZepp.version());
+        assertEquals(WearVersionTracker.LABEL_ZEPP, unpairedZepp.channelLabel());
+
+        WearVersionTracker.Snapshot pairedZepp = WearVersionTracker.resolve(
+                store, WearDeviceMode.ZEPP_OS, Set.of(), false, true, false);
+        assertEquals("0.1.0", pairedZepp.version());
+        assertEquals(WearVersionTracker.LABEL_ZEPP, pairedZepp.channelLabel());
+
+        assertTrue(WearVersionTracker.clearZeppVersion(store));
+        assertEquals("", WearVersionTracker.resolve(
+                store, WearDeviceMode.ZEPP_OS, Set.of(), false, true, false).version());
     }
 
     @Test

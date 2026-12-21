@@ -57,6 +57,8 @@ public final class PhoneControllersTest {
         assertEquals("车控触发方式 · 长按触发", WearableSectionController.triggerModeButtonLabel(true));
         assertEquals("蓝河手表确认、执行与异常提示时短震",
                 WearableSectionController.hapticsSubtitleLabel(WearDeviceMode.BLUEOS));
+        assertEquals("华米手表确认、执行与异常提示时短震",
+                WearableSectionController.hapticsSubtitleLabel(WearDeviceMode.ZEPP_OS));
         assertEquals("轻量版手环确认、执行与异常提示时短震",
                 WearableSectionController.hapticsSubtitleLabel(WearDeviceMode.XIAOMI_VELA));
     }
@@ -72,6 +74,7 @@ public final class PhoneControllersTest {
         // Unset preference migrates smoothly from existing persisted device footprints.
         assertEquals(WearDeviceMode.BLUEOS, WearDeviceMode.resolve("", true, false));
         assertEquals(WearDeviceMode.BLUEOS, WearDeviceMode.resolve("", true, true));
+        assertEquals(WearDeviceMode.ZEPP_OS, WearDeviceMode.resolve("", false, true, false));
         assertEquals(WearDeviceMode.ANDROID_WATCH, WearDeviceMode.resolve("", false, true));
         assertEquals(WearDeviceMode.AUTO, WearDeviceMode.resolve("", false, false));
 
@@ -79,23 +82,33 @@ public final class PhoneControllersTest {
         assertEquals(WearDeviceMode.XIAOMI_VELA, WearDeviceMode.resolve("vela", true, true));
         assertEquals(WearDeviceMode.ANDROID_WATCH, WearDeviceMode.resolve("android_watch", true, false));
         assertEquals(WearDeviceMode.BLUEOS, WearDeviceMode.resolve("blueos", false, false));
+        assertEquals(WearDeviceMode.ZEPP_OS, WearDeviceMode.resolve("zepp", true, false, true));
         assertEquals(WearDeviceMode.AUTO, WearDeviceMode.resolve("auto", true, true));
 
-        // BlueOS UI and BLE GATT transport are strictly isolated to BLUEOS mode.
+        // BlueOS & Zepp OS UI and transports are strictly isolated to their respective modes.
         assertFalse(WearDeviceMode.XIAOMI_VELA.showsBlueOsControls());
         assertFalse(WearDeviceMode.ANDROID_WATCH.showsBlueOsControls());
+        assertFalse(WearDeviceMode.ZEPP_OS.showsBlueOsControls());
         assertFalse(WearDeviceMode.AUTO.showsBlueOsControls());
         assertTrue(WearDeviceMode.BLUEOS.showsBlueOsControls());
+
+        assertFalse(WearDeviceMode.XIAOMI_VELA.showsZeppControls());
+        assertFalse(WearDeviceMode.ANDROID_WATCH.showsZeppControls());
+        assertFalse(WearDeviceMode.BLUEOS.showsZeppControls());
+        assertFalse(WearDeviceMode.AUTO.showsZeppControls());
+        assertTrue(WearDeviceMode.ZEPP_OS.showsZeppControls());
 
         assertTrue(WearDeviceMode.XIAOMI_VELA.runsVela());
         assertFalse(WearDeviceMode.XIAOMI_VELA.runsSpp());
         assertFalse(WearDeviceMode.XIAOMI_VELA.runsBlueOs());
+        assertFalse(WearDeviceMode.XIAOMI_VELA.runsZepp());
         assertTrue(WearDeviceMode.XIAOMI_VELA.showsAutoExitControl());
         assertTrue(WearDeviceMode.AUTO.showsAutoExitControl());
 
         assertFalse(WearDeviceMode.ANDROID_WATCH.runsVela());
         assertTrue(WearDeviceMode.ANDROID_WATCH.runsSpp());
         assertFalse(WearDeviceMode.ANDROID_WATCH.runsBlueOs());
+        assertFalse(WearDeviceMode.ANDROID_WATCH.runsZepp());
         assertFalse(WearDeviceMode.ANDROID_WATCH.showsVelaBandControls());
         assertFalse(WearDeviceMode.ANDROID_WATCH.showsAutoExitControl());
         assertTrue(WearDeviceMode.ANDROID_WATCH.showsThemePreview());
@@ -103,12 +116,24 @@ public final class PhoneControllersTest {
         assertFalse(WearDeviceMode.BLUEOS.runsVela());
         assertFalse(WearDeviceMode.BLUEOS.runsSpp());
         assertTrue(WearDeviceMode.BLUEOS.runsBlueOs());
+        assertFalse(WearDeviceMode.BLUEOS.runsZepp());
         assertTrue(WearDeviceMode.BLUEOS.showsVelaBandControls());
         assertFalse(WearDeviceMode.BLUEOS.showsAutoExitControl());
         assertTrue(WearDeviceMode.BLUEOS.showsThemePreview());
+        assertTrue(WearDeviceMode.BLUEOS.usesWatchLayoutTerminology());
+
+        assertFalse(WearDeviceMode.ZEPP_OS.runsVela());
+        assertFalse(WearDeviceMode.ZEPP_OS.runsSpp());
+        assertFalse(WearDeviceMode.ZEPP_OS.runsBlueOs());
+        assertTrue(WearDeviceMode.ZEPP_OS.runsZepp());
+        assertTrue(WearDeviceMode.ZEPP_OS.showsVelaBandControls());
+        assertFalse(WearDeviceMode.ZEPP_OS.showsAutoExitControl());
+        assertTrue(WearDeviceMode.ZEPP_OS.showsThemePreview());
+        assertTrue(WearDeviceMode.ZEPP_OS.usesWatchLayoutTerminology());
 
         assertEquals("穿戴设备类型 · 安卓手表 APK", WearDeviceMode.buttonLabel(WearDeviceMode.ANDROID_WATCH));
-        assertEquals(4, WearDeviceMode.dialogChoiceLabels().length);
+        assertEquals("穿戴设备类型 · 华米手表（Amazfit / Zepp）", WearDeviceMode.buttonLabel(WearDeviceMode.ZEPP_OS));
+        assertEquals(5, WearDeviceMode.dialogChoiceLabels().length);
     }
 
     @Test public void blueOsWearCommunicationRequestsBluetoothScanOnApi31Plus() {
@@ -122,10 +147,11 @@ public final class PhoneControllersTest {
                 WearableSectionController.requiredWearCommunicationPermissions(30, false, false, true, true));
     }
 
-    @Test public void configBroadcastCoversVelaSppAndBlueOsBleTransports() {
+    @Test public void configBroadcastCoversVelaSppBlueOsAndZeppTransports() {
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.VELA));
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.SPP));
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.BLUEOS_BLE));
+        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.ZEPP_LOOPBACK));
     }
 
     @Test public void sanitizeBlueOsThemeAndWirePayloadsExcludeBandAutoExitSeconds() throws Exception {
@@ -150,7 +176,8 @@ public final class PhoneControllersTest {
         JSONObject bandDisplayJson = new JSONObject().put("twoPage", true).put("revision", 3);
         JSONObject hello = BandMessage.helloReply("hello_1", "0.6.29").put("autoExitSeconds", 10);
         GarageApp.applyBlueOsHelloFields(hello, cleaned, bandDisplayJson);
-        assertFalse("BLUEOS_BLE hello-reply must never carry band autoExitSeconds", hello.has("autoExitSeconds"));
+        assertFalse("BLUEOS_BLE/ZEPP_LOOPBACK hello-reply must never carry band autoExitSeconds",
+                hello.has("autoExitSeconds"));
         assertEquals("ridge", hello.getJSONObject("theme").getString("themeId"));
         assertTrue(hello.getJSONObject("bandDisplay").getBoolean("twoPage"));
 
@@ -161,7 +188,8 @@ public final class PhoneControllersTest {
                 .put("carImageChunks", 4)
                 .put("noCarImage", true);
         GarageApp.applyBlueOsStateFields(state, cleaned, bandDisplayJson);
-        assertFalse("BLUEOS_BLE state reply must never carry band autoExitSeconds", state.has("autoExitSeconds"));
+        assertFalse("BLUEOS_BLE/ZEPP_LOOPBACK state reply must never carry band autoExitSeconds",
+                state.has("autoExitSeconds"));
         assertFalse(state.has("carImageHash"));
         assertFalse(state.has("carImageChunks"));
         assertFalse(state.has("noCarImage"));

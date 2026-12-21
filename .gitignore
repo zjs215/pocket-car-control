@@ -11,6 +11,9 @@ band/.lite-build/
 band/dist/
 band/node_modules/
 band/sign/
+zepp/node_modules/
+zepp/dist/
+zepp/.zeus/
 *.log
 .idea/
 .vscode/
@@ -21,6 +24,8 @@ band/sign/
 *.keystore
 *.apk
 *.rpk
+*.zab
+*.zpk
 *.aar
 .env
 .env.*

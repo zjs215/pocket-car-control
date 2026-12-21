@@ -47,6 +47,7 @@ final class WearableSectionController {
     private final Runnable refreshThemeClock;
     private final Runnable showBatteryGuide;
     private final Consumer<String> toast;
+    private boolean armZeppPairOnServiceStart;
 
     private TextView linkStatus;
     private TextView connectedDevices;
@@ -57,6 +58,8 @@ final class WearableSectionController {
     private Button authorize;
     private Button blueOsWatchButton;
     private TextView blueOsWatchStatus;
+    private Button zeppWatchButton;
+    private TextView zeppWatchStatus;
     private View wearableThemeSection;
     private FrameLayout themePreview;
     private GradientDrawable themePreviewBackground;
@@ -113,6 +116,11 @@ final class WearableSectionController {
         blueOsWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
         blueOsWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, blueOsWatchStatus, 4);
+        zeppWatchButton = ui.button("华米手表（Amazfit / Zepp）", this::openZeppWatchMenu);
+        ui.add(bandPanel, zeppWatchButton, 8);
+        zeppWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
+        zeppWatchStatus.setVisibility(View.GONE);
+        ui.add(bandPanel, zeppWatchStatus, 4);
         wearableThemeSection = buildWearableThemePreview();
         ui.add(bandPanel, wearableThemeSection, 8);
         triggerModeButton = ui.button("车控触发方式", this::chooseTriggerMode);
@@ -176,6 +184,10 @@ final class WearableSectionController {
     }
 
     void refreshStatus() {
+        if (armZeppPairOnServiceStart && app.hasService()) {
+            armZeppPairOnServiceStart = false;
+            app.link.armZeppQuickPairWindow();
+        }
         WearDeviceMode mode = app.wearDeviceMode();
         deviceModeButton.setText(WearDeviceMode.buttonLabel(mode));
 
@@ -192,7 +204,8 @@ final class WearableSectionController {
         triggerModeButton.setText(triggerModeButtonLabel(app.wearableLongPress()));
 
         boolean showVelaControls = mode.showsVelaBandControls();
-        bandDisplayButton.setText((mode == WearDeviceMode.BLUEOS ? "穿戴布局 · " : "手环布局 · ") + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
+        bandDisplayButton.setText((mode.usesWatchLayoutTerminology() ? "穿戴布局 · " : "手环布局 · ")
+                + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
         bandDisplayButton.setVisibility(showVelaControls ? View.VISIBLE : View.GONE);
         int autoExit = app.wearableAutoExitSeconds();
         autoExitButton.setText("息屏自动退出 · " + (autoExit <= 0 ? "关闭" : autoExit + " 秒"));
@@ -230,6 +243,7 @@ final class WearableSectionController {
         authorize.setEnabled(app.link.canAuthorize());
         authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
         updateBlueOsWatchUi(mode);
+        updateZeppWatchUi(mode);
     }
 
     private void chooseDeviceMode() {
@@ -249,6 +263,8 @@ final class WearableSectionController {
                     dialog.dismiss();
                     if (chosen == WearDeviceMode.BLUEOS && !app.link.hasBlueOsTarget()) {
                         openBlueOsWatchMenu();
+                    } else if (chosen == WearDeviceMode.ZEPP_OS && !app.link.hasZeppTarget()) {
+                        openZeppWatchMenu();
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -271,6 +287,120 @@ final class WearableSectionController {
         blueOsWatchStatus.setText(statusText);
         boolean distinctStatus = bound && !statusText.isEmpty() && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
         blueOsWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateZeppWatchUi(WearDeviceMode mode) {
+        if (zeppWatchButton == null || zeppWatchStatus == null) return;
+        if (!mode.showsZeppControls()) {
+            zeppWatchButton.setVisibility(View.GONE);
+            zeppWatchStatus.setVisibility(View.GONE);
+            return;
+        }
+        zeppWatchButton.setVisibility(View.VISIBLE);
+        boolean pending = app.link.hasPendingZeppPair();
+        boolean paired = app.link.hasZeppTarget();
+        if (pending) {
+            zeppWatchButton.setText("确认绑定华米手表 · " + app.link.pendingZeppPairDeviceName());
+            zeppWatchButton.setActivated(true);
+        } else if (paired) {
+            zeppWatchButton.setText("华米手表 · " + app.link.zeppTargetSummary());
+            zeppWatchButton.setActivated(false);
+        } else if (app.link.isZeppQuickPairArmed()) {
+            zeppWatchButton.setText("华米手表 · 配对窗口已开启（90 秒）");
+            zeppWatchButton.setActivated(true);
+        } else {
+            zeppWatchButton.setText("配对华米手表（Amazfit / Zepp）");
+            zeppWatchButton.setActivated(false);
+        }
+        String statusText = app.link.zeppStatus();
+        zeppWatchStatus.setText(statusText);
+        boolean distinctStatus = (paired || pending) && !statusText.isEmpty()
+                && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
+        zeppWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
+    }
+
+    private void openZeppWatchMenu() {
+        if (app.link.hasPendingZeppPair()) {
+            String deviceName = app.link.pendingZeppPairDeviceName();
+            dialogs.builder()
+                    .setTitle("允许绑定华米手表？")
+                    .setMessage("检测到「" + deviceName + "」正在通过 Zepp App 请求连接口袋车控。\n\n允许后将生成本机专属加密令牌，手表打开小程序即可秒连控车。")
+                    .setPositiveButton("允许绑定", (d, w) -> {
+                        if (app.link.approveZeppPair()) {
+                            toast.accept("已允许绑定 " + deviceName);
+                        }
+                    })
+                    .setNegativeButton("拒绝", (d, w) -> {
+                        if (app.link.denyZeppPair()) {
+                            toast.accept("已拒绝绑定请求");
+                        }
+                    })
+                    .show();
+            return;
+        }
+        if (!app.link.hasZeppTarget()) {
+            String[] actions = {
+                    "开启 90 秒免确认配对（推荐）",
+                    "查看华米手表安装与连接说明"
+            };
+            dialogs.builder()
+                    .setTitle("配对华米手表（Zepp OS）")
+                    .setItems(actions, (d, which) -> {
+                        if (which == 0) {
+                            startZeppQuickPair();
+                        } else if (which == 1) {
+                            showZeppInstallGuide();
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        String[] actions = {
+                app.hasService() ? "重新开启 90 秒配对（更换或重绑手表）" : "启动穿戴通信",
+                "查看华米手表安装与保活说明",
+                "解除绑定"
+        };
+        dialogs.builder()
+                .setTitle("华米手表 · " + app.link.zeppTargetSummary())
+                .setItems(actions, (d, which) -> {
+                    if (which == 0) {
+                        if (app.hasService()) startZeppQuickPair();
+                        else requestWearCommunication();
+                    } else if (which == 1) {
+                        showZeppInstallGuide();
+                    } else if (which == 2) {
+                        app.link.clearZeppWatch();
+                        toast.accept("已解除华米手表绑定");
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void startZeppQuickPair() {
+        if (app.hasService()) {
+            app.link.armZeppQuickPairWindow();
+            toast.accept("已开启 90 秒配对窗口，请在手表打开「口袋车控」");
+        } else {
+            armZeppPairOnServiceStart = true;
+            toast.accept("正在启动通信并开启 90 秒配对窗口…");
+            requestWearCommunication();
+        }
+    }
+
+    private void showZeppInstallGuide() {
+        dialogs.builder()
+                .setTitle("华米手表（Zepp OS）连接说明")
+                .setMessage("1. 安装表端小程序：\n"
+                        + "   • 应用商店版：在手机「Zepp」App 应用商店搜索安装「口袋车控」；\n"
+                        + "   • 扫码内测版：在 Zepp App「我的 → 设置 → 关于」连点 Zepp 图标 7 次开启开发者模式，进入「小程序 → 开发者模式 → 扫码」安装。\n\n"
+                        + "2. 配对与日常使用：\n"
+                        + "   • 保持手机端「Zepp」App 与「口袋车控」穿戴通信后台运行（建议将两款 App 电池策略均设为「无限制」）；\n"
+                        + "   • 点击「开启 90 秒免确认配对」，再在手表上打开「口袋车控」即可自动完成一次性令牌绑定，后续抬腕打开即秒连。")
+                .setPositiveButton("开启 90 秒配对", (d, w) -> startZeppQuickPair())
+                .setNegativeButton("知道了", null)
+                .show();
     }
 
     private void openBlueOsWatchMenu() {
@@ -362,6 +492,7 @@ final class WearableSectionController {
 
     void toggleService() {
         if (app.hasService()) {
+            armZeppPairOnServiceStart = false;
             app.setWearServiceEnabled(false);
             activity.stopService(new Intent(activity, BandService.class));
             return;
@@ -409,6 +540,7 @@ final class WearableSectionController {
 
     void onBluetoothPermissionResult() {
         if (!canConnectBluetooth()) {
+            armZeppPairOnServiceStart = false;
             toast.accept("请在系统设置里允许连接附近设备");
             return;
         }
@@ -437,6 +569,7 @@ final class WearableSectionController {
         try {
             activity.startForegroundService(new Intent(activity, BandService.class));
         } catch (RuntimeException unavailable) {
+            armZeppPairOnServiceStart = false;
             app.note("穿戴通信待恢复", "系统未能启动通信，请检查附近设备权限后重新打开 App", true);
             toast.accept("系统未能启动手环通信");
         }
@@ -494,9 +627,13 @@ final class WearableSectionController {
     }
 
     static String hapticsSubtitleLabel(WearDeviceMode mode) {
-        return mode == WearDeviceMode.BLUEOS
-                ? "蓝河手表确认、执行与异常提示时短震"
-                : "轻量版手环确认、执行与异常提示时短震";
+        if (mode == WearDeviceMode.BLUEOS) {
+            return "蓝河手表确认、执行与异常提示时短震";
+        }
+        if (mode == WearDeviceMode.ZEPP_OS) {
+            return "华米手表确认、执行与异常提示时短震";
+        }
+        return "轻量版手环确认、执行与异常提示时短震";
     }
 
     private void chooseTriggerMode() {
@@ -513,7 +650,7 @@ final class WearableSectionController {
 
     private void chooseBandDisplay() {
         int selected = app.bandDisplay().twoPage() ? 1 : 0;
-        String title = app.wearDeviceMode() == WearDeviceMode.BLUEOS ? "穿戴布局" : "手环布局";
+        String title = app.wearDeviceMode().usesWatchLayoutTerminology() ? "穿戴布局" : "手环布局";
         dialogs.builder().setTitle(title)
                 .setSingleChoiceItems(new String[]{"单屏 · 车况与车控上下滚动", "双屏 · 车况与车控分开展示"}, selected,
                         (dialog, which) -> {

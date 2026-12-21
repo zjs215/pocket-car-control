@@ -214,10 +214,23 @@ final class AppUpdater {
                                                       String installedWear,
                                                       boolean blueOsMode,
                                                       CheckResult result) {
+        return buildManualCheckDisplay(
+                installedPhone,
+                installedWear,
+                blueOsMode ? WearDeviceMode.BLUEOS : WearDeviceMode.AUTO,
+                result);
+    }
+
+    static ManualCheckDisplay buildManualCheckDisplay(String installedPhone,
+                                                      String installedWear,
+                                                      WearDeviceMode deviceMode,
+                                                      CheckResult result) {
+        boolean blueOsMode = deviceMode == WearDeviceMode.BLUEOS;
+        boolean zeppMode = deviceMode == WearDeviceMode.ZEPP_OS;
         String safeInstalledPhone = (installedPhone == null || installedPhone.isBlank())
                 ? "未知" : installedPhone.trim();
         ReleaseInfo phone = result == null ? null : result.phone();
-        ReleaseInfo wear = result == null ? null : (blueOsMode ? result.vivo() : result.wear());
+        ReleaseInfo wear = (result == null || zeppMode) ? null : (blueOsMode ? result.vivo() : result.wear());
         boolean wearHasUpdate = wear != null && isVersion(installedWear)
                 && isNewerVersion(installedWear, wear.version());
 
@@ -238,9 +251,14 @@ final class AppUpdater {
         String errorLine = (result != null && result.error() != null && !result.error().isBlank())
                 ? result.error().trim() : "";
 
-        String wearLabel = blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端";
+        String wearLabel = zeppMode ? WearVersionTracker.LABEL_ZEPP
+                : (blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端");
         String wearStatusLine;
-        if (wear != null) {
+        if (zeppMode) {
+            wearStatusLine = isVersion(installedWear)
+                    ? (wearLabel + "：当前 v" + installedWear.trim() + "（通过 Zepp App 管理）")
+                    : (wearLabel + "：通过 Zepp App 安装与更新");
+        } else if (wear != null) {
             if (isVersion(installedWear)) {
                 String cleanWear = installedWear.trim();
                 wearStatusLine = wearHasUpdate
@@ -263,7 +281,9 @@ final class AppUpdater {
         }
 
         List<NotesSection> wearSections = new ArrayList<>();
-        List<ReleaseInfo> recentWears = blueOsMode
+        List<ReleaseInfo> recentWears = zeppMode
+                ? List.of()
+                : blueOsMode
                 ? (wear != null ? List.of(wear) : List.of())
                 : ((result != null && result.recentWears() != null && !result.recentWears().isEmpty())
                         ? result.recentWears()

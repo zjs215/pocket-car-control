@@ -42,6 +42,9 @@ final class WearLink {
     private String lastStatus = "通信服务未启动";
     private String lastVelaEnvironment = "未检查";
     private String lastBlueOsStatus = "";
+    private String lastZeppStatus = "";
+    private boolean lastZeppPendingPair;
+    private boolean lastZeppQuickPairArmed;
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
@@ -61,6 +64,7 @@ final class WearLink {
         return WearDeviceMode.resolve(
                 prefs.getString(PREF_DEVICE_MODE, ""),
                 hasBlueOsTarget(),
+                hasZeppTarget(),
                 prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false)
         );
     }
@@ -98,9 +102,15 @@ final class WearLink {
         WearDeviceMode mode = deviceMode();
         XiaomiLink xiaomi = vela();
         String base = "模式=" + mode.id + " | " + (xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary());
-        if (!mode.showsBlueOsControls() && !hasBlueOsTarget()) return base;
-        String blueStatus = blueOsStatus();
-        return base + " | 蓝河手表: " + blueOsTargetSummary() + (blueStatus.isEmpty() ? "" : " (" + blueStatus + ")");
+        if (mode.showsBlueOsControls() || hasBlueOsTarget()) {
+            String blueStatus = blueOsStatus();
+            base = base + " | 蓝河手表: " + blueOsTargetSummary() + (blueStatus.isEmpty() ? "" : " (" + blueStatus + ")");
+        }
+        if (mode.showsZeppControls() || hasZeppTarget()) {
+            String zStatus = zeppStatus();
+            base = base + " | 华米手表: " + zeppTargetSummary() + (zStatus.isEmpty() ? "" : " (" + zStatus + ")");
+        }
+        return base;
     }
 
     boolean hasBlueOsTarget() {
@@ -154,6 +164,92 @@ final class WearLink {
         }
     }
 
+    boolean hasZeppTarget() {
+        return !prefs.getString(ZeppLoopbackLink.PREF_TOKEN, "").trim().isEmpty();
+    }
+
+    String zeppTargetSummary() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp != null) return zepp.targetSummary();
+        if (!hasZeppTarget()) return "未配对";
+        String name = prefs.getString(ZeppLoopbackLink.PREF_DEVICE_NAME, "").trim();
+        return name.isEmpty() ? "华米 Zepp OS 手表" : name;
+    }
+
+    String zeppStatus() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp != null) return zepp.status();
+        return hasZeppTarget() ? "启动穿戴通信后可连接已配对华米手表" : "";
+    }
+
+    boolean hasPendingZeppPair() {
+        ZeppLoopbackLink zepp = zepp();
+        return zepp != null && zepp.hasPendingPair();
+    }
+
+    String pendingZeppPairDeviceName() {
+        ZeppLoopbackLink zepp = zepp();
+        return zepp == null ? "" : zepp.pendingPairDeviceName();
+    }
+
+    boolean isZeppQuickPairArmed() {
+        ZeppLoopbackLink zepp = zepp();
+        return zepp != null && zepp.isQuickPairArmed();
+    }
+
+    void armZeppQuickPairWindow() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp != null) {
+            zepp.armQuickPairWindow();
+            refreshStatus();
+        }
+    }
+
+    boolean approveZeppPair() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp == null) return false;
+        boolean ok = zepp.approvePendingPair();
+        refreshStatus();
+        return ok;
+    }
+
+    boolean approveZeppPairWithSecret(String secret) {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp == null) return false;
+        boolean ok = zepp.approvePendingPairWithSecret(secret);
+        refreshStatus();
+        return ok;
+    }
+
+    boolean denyZeppPair() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp == null) return false;
+        boolean ok = zepp.denyPendingPair();
+        refreshStatus();
+        return ok;
+    }
+
+    boolean denyZeppPairWithSecret(String secret) {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp == null) return false;
+        boolean ok = zepp.denyPendingPairWithSecret(secret);
+        refreshStatus();
+        return ok;
+    }
+
+    void clearZeppWatch() {
+        boolean versionCleared = WearVersionTracker.clearZeppVersion(WearVersionTracker.prefsStore(prefs));
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp != null) {
+            zepp.unpair();
+            refreshStatus();
+            if (versionCleared) onChange.run();
+            return;
+        }
+        ZeppLoopbackLink.prefsTokenStore(prefs).clear();
+        onChange.run();
+    }
+
     boolean isAuthorizing() {
         XiaomiLink xiaomi = vela();
         return xiaomi != null && xiaomi.isAuthorizing();
@@ -184,6 +280,9 @@ final class WearLink {
 
         if (mode.runsBlueOs()) open(ModuleRegistry.Wear.BLUEOS_BLE);
         else close(ModuleRegistry.Wear.BLUEOS_BLE);
+
+        if (mode.runsZepp()) open(ModuleRegistry.Wear.ZEPP_LOOPBACK);
+        else close(ModuleRegistry.Wear.ZEPP_LOOPBACK);
 
         if (!mode.runsVela()) close(ModuleRegistry.Wear.VELA);
     }
@@ -330,13 +429,15 @@ final class WearLink {
                 deviceMode(),
                 confirmedTransports(),
                 hasBlueOsTarget(),
+                hasZeppTarget(),
                 prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
     }
 
     static boolean supportsConfigBroadcast(ModuleRegistry.Wear transport) {
         return transport == ModuleRegistry.Wear.VELA
                 || transport == ModuleRegistry.Wear.SPP
-                || transport == ModuleRegistry.Wear.BLUEOS_BLE;
+                || transport == ModuleRegistry.Wear.BLUEOS_BLE
+                || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK;
     }
 
     void broadcastConfig(String payload) {
@@ -366,39 +467,67 @@ final class WearLink {
 
     private BlueOsWatchLink blueOs() { return (BlueOsWatchLink) active.get(ModuleRegistry.Wear.BLUEOS_BLE); }
 
+    private ZeppLoopbackLink zepp() { return (ZeppLoopbackLink) active.get(ModuleRegistry.Wear.ZEPP_LOOPBACK); }
+
     private void refreshStatus() {
         XiaomiLink xiaomi = vela();
         BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
         BlueOsWatchLink blueOs = blueOs();
+        ZeppLoopbackLink zepp = zepp();
         String x = xiaomi == null ? "通信服务未启动" : xiaomi.status();
         boolean sppConnected = watch != null && watch.isConnected();
         boolean blueConnected = blueOs != null && blueOs.isConnected();
-        boolean btConnected = sppConnected || blueConnected;
+        boolean zeppConnected = zepp != null && zepp.isConnected();
+        boolean btConnected = sppConnected || blueConnected || zeppConnected;
         boolean preferBluetoothWatch = discovery != null && discovery.prefersWatch();
         if (xiaomi != null) xiaomi.setPreferBluetoothWatch(preferBluetoothWatch);
-        String bluetooth = blueConnected ? blueOs.status()
-                : (watch == null ? "" : watch.status());
-        if (bluetooth.isEmpty() && blueOs != null && blueOs.hasTarget()) {
+        String bluetooth;
+        if (zepp != null && watch == null && blueOs == null) {
+            bluetooth = zepp.status();
+        } else if (blueConnected) {
             bluetooth = blueOs.status();
+        } else if (zeppConnected) {
+            bluetooth = zepp.status();
+        } else {
+            bluetooth = watch == null ? "" : watch.status();
+            if (bluetooth.isEmpty() && blueOs != null && blueOs.hasTarget()) {
+                bluetooth = blueOs.status();
+            } else if (bluetooth.isEmpty() && zepp != null) {
+                bluetooth = zepp.status();
+            }
         }
         boolean velaParked = xiaomi != null && xiaomi.isParkedWithoutService();
         String combined = resolveCombinedStatus(
                 x,
                 xiaomi == null || velaParked,
                 bluetooth,
-                watch != null || blueOs != null,
-                blueOs != null && watch == null,
+                watch != null || blueOs != null || zepp != null,
+                blueOs != null && watch == null && zepp == null,
                 btConnected,
                 preferBluetoothWatch);
         String blueStatus = blueOs == null ? "" : blueOs.status();
+        String zStatus = zepp == null ? "" : zepp.status();
+        boolean zPending = zepp != null && zepp.hasPendingPair();
+        boolean zQuick = zepp != null && zepp.isQuickPairArmed();
         List<String> devices = new ArrayList<>();
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
-        if (combined.equals(lastStatus) && blueStatus.equals(lastBlueOsStatus) && devices.equals(connectedDevices)
-                && canAuthorize == lastCanAuthorize && authorizing == lastAuthorizing) return;
+        if (combined.equals(lastStatus)
+                && blueStatus.equals(lastBlueOsStatus)
+                && zStatus.equals(lastZeppStatus)
+                && zPending == lastZeppPendingPair
+                && zQuick == lastZeppQuickPairArmed
+                && devices.equals(connectedDevices)
+                && canAuthorize == lastCanAuthorize
+                && authorizing == lastAuthorizing) {
+            return;
+        }
         lastStatus = combined;
         lastBlueOsStatus = blueStatus;
+        lastZeppStatus = zStatus;
+        lastZeppPendingPair = zPending;
+        lastZeppQuickPairArmed = zQuick;
         connectedDevices = List.copyOf(devices);
         lastCanAuthorize = canAuthorize;
         lastAuthorizing = authorizing;
@@ -429,7 +558,7 @@ final class WearLink {
                                 boolean bluetoothConnected, boolean preferBluetoothWatch) {
         String x = xiaomiStatus == null ? "" : xiaomiStatus;
         String b = bluetoothStatus == null ? "" : bluetoothStatus;
-        if (b.startsWith("蓝牙直连不可用：") || b.startsWith("蓝河直连不可用：")) {
+        if (b.startsWith("蓝牙直连不可用：") || b.startsWith("蓝河直连不可用：") || b.startsWith("华米本地通信不可用：")) {
             return b + (x.isEmpty() || x.equals("通信服务未启动") ? "" : "；" + x);
         }
         if (bluetoothConnected && !b.isEmpty()) {

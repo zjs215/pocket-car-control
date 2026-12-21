@@ -129,7 +129,8 @@ final class AppUpdateController {
 
     private void startCheck(boolean manual) {
         checking = true;
-        boolean blueOsMode = host.wearDeviceMode().runsBlueOs();
+        WearDeviceMode wearMode = host.wearDeviceMode();
+        boolean blueOsMode = wearMode.runsBlueOs();
         if (manual) {
             showActiveDialog(dialogs.builder()
                     .setTitle("检查更新")
@@ -143,21 +144,23 @@ final class AppUpdateController {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (manual) {
                     dismissActiveDialog();
-                    showManualCheckResult(result, blueOsMode);
+                    showManualCheckResult(result, wearMode);
                 } else {
-                    handleAutoCheckResult(result, blueOsMode);
+                    handleAutoCheckResult(result, wearMode);
                 }
             });
         });
     }
 
-    private void handleAutoCheckResult(AppUpdater.CheckResult result, boolean blueOsMode) {
+    private void handleAutoCheckResult(AppUpdater.CheckResult result, WearDeviceMode wearMode) {
+        boolean blueOsMode = wearMode.runsBlueOs();
+        boolean zeppMode = wearMode.runsZepp();
         String installedPhone = currentVersionName();
         String skippedPhone = prefs.getString(AppUpdater.KEY_SKIPPED_PHONE_VERSION, "");
         WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
         String installedWear = wearSnap.version();
         String skippedWear = prefs.getString(AppUpdater.KEY_SKIPPED_WEAR_VERSION, "");
-        AppUpdater.ReleaseInfo wearRelease = blueOsMode ? result.vivo() : result.wear();
+        AppUpdater.ReleaseInfo wearRelease = zeppMode ? null : (blueOsMode ? result.vivo() : result.wear());
 
         boolean otherDialog = host.isOtherDialogShowing() || isDialogShowing();
         boolean shouldPromptPhone = result.phone() != null && AppUpdater.shouldPromptPhoneUpdate(
@@ -193,12 +196,14 @@ final class AppUpdateController {
         }
     }
 
-    private void showManualCheckResult(AppUpdater.CheckResult result, boolean blueOsMode) {
+    private void showManualCheckResult(AppUpdater.CheckResult result, WearDeviceMode wearMode) {
+        boolean blueOsMode = wearMode.runsBlueOs();
+        boolean zeppMode = wearMode.runsZepp();
         String installedPhone = currentVersionName();
         WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
         String installedWear = wearSnap.version();
         AppUpdater.ReleaseInfo phone = result.phone();
-        AppUpdater.ReleaseInfo wear = blueOsMode ? result.vivo() : result.wear();
+        AppUpdater.ReleaseInfo wear = zeppMode ? null : (blueOsMode ? result.vivo() : result.wear());
         boolean phoneHasUpdate = phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version());
         boolean wearHasUpdate = wear != null && AppUpdater.isVersion(installedWear)
                 && AppUpdater.isNewerVersion(installedWear, wear.version());
@@ -209,7 +214,7 @@ final class AppUpdateController {
         }
 
         AppUpdater.ManualCheckDisplay display = AppUpdater.buildManualCheckDisplay(
-                installedPhone, installedWear, blueOsMode, result);
+                installedPhone, installedWear, wearMode, result);
 
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle(display.title())
@@ -219,6 +224,8 @@ final class AppUpdateController {
             String positiveLabel = wear != null ? "下载蓝河安装包" : "前往官网";
             builder.setPositiveButton(positiveLabel, (d, w) -> triggerWearUpdateAction(wear, true));
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
+        } else if (zeppMode) {
+            builder.setPositiveButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         } else {
             builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));

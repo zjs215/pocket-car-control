@@ -1,0 +1,217 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  createZeppGarageController,
+  formatControlLabel,
+  formatVehicleDisplay,
+  resolveControlDirections
+} from '../shared/zepp-garage-controller.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+test('app.json declares valid Zepp OS v2 manifest with non-overlapping round and square deviceSource targets', () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8'))
+  assert.equal(appJson.configVersion, 'v2')
+  assert.equal(appJson.runtime.apiVersion.minVersion, '2.0')
+  assert.equal(appJson.targets.round.designWidth, 480)
+  assert.equal(appJson.targets.square.designWidth, 390)
+
+  const seenSources = new Set()
+  for (const targetName of ['round', 'square']) {
+    const platforms = appJson.targets[targetName].platforms
+    assert.ok(platforms.length >= 15, `${targetName} should cover mainstream Amazfit models`)
+    for (const p of platforms) {
+      assert.equal(typeof p.deviceSource, 'number')
+      assert.ok(!seenSources.has(p.deviceSource), `duplicate deviceSource ${p.deviceSource}`)
+      seenSources.add(p.deviceSource)
+    }
+  }
+})
+
+test('quick-pair auto-connects on open, performs BandMessage v1 handshake, renders vehicle & controls, and executes confirm flow', async () => {
+  const sentRequests = []
+  const store = new Map()
+  let vibrations = 0
+  const confirmToken = '123e4567-e89b-12d3-a456-426614174000'
+
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.1.0',
+    appVersionCode: 1,
+    deviceName: 'Amazfit T-Rex 3',
+    deviceSource: 8716544,
+    storage: {
+      get: (k) => store.get(k) || '',
+      set: (k, v) => store.set(k, v)
+    },
+    haptics: {
+      short: () => { vibrations += 1 }
+    },
+    bridge: {
+      async request(req) {
+        sentRequests.push(req)
+        if (req.method === 'BRIDGE_HELLO') {
+          return { ok: true, state: 'unpaired' }
+        }
+        if (req.method === 'BRIDGE_PAIR') {
+          // Simulates phone having armed 90-second quick-pair window
+          return { ok: true, state: 'paired', node: 'zepp:8716544' }
+        }
+        if (req.method === 'BAND_MESSAGE') {
+          const payload = JSON.parse(req.payload)
+          if (payload.type === 'hello') {
+            assert.equal(payload.bandApp, '0.1.0')
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [
+                JSON.stringify({
+                  v: 1,
+                  id: payload.id,
+                  type: 'hello-reply',
+                  protocol: 1,
+                  phoneApp: '0.7.1',
+                  brand: 'ZEEKR',
+                  brandName: '极氪',
+                  haptics: true,
+                  trigger: 'dialog',
+                  features: ['confirm', 'cancel', 'refresh', 'theme_v1', 'band_display', 'compact_execute_ack'],
+                  theme: { themeId: 'sky', mode: 'fixed', variant: 'night', dayStartMinute: 360, nightStartMinute: 1080 },
+                  bandDisplay: { twoPage: false, revision: 2 }
+                })
+              ]
+            }
+          }
+          if (payload.type === 'status') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [
+                JSON.stringify({
+                  v: 1,
+                  id: payload.id,
+                  type: 'reply',
+                  status: 'ready',
+                  brand: 'ZEEKR',
+                  brandName: '极氪',
+                  vehicleName: '极氪 007',
+                  lockState: 'locked',
+                  mapped: ['lock', 'climate', 'trunk', 'find'],
+                  available: ['lock', 'climate', 'trunk', 'find'],
+                  controlDirections: { lock: 'unlock', climate: 'open' },
+                  vehicle: {
+                    totalKm: 518,
+                    electricKm: 518,
+                    electricPercent: 84,
+                    motion: '已驻车',
+                    updatedAt: 1700000000000,
+                    updatedLabel: '刚刚'
+                  }
+                })
+              ]
+            }
+          }
+          if (payload.type === 'prepare') {
+            assert.equal(payload.action, 'lock')
+            assert.equal(payload.controlDirection, 'unlock')
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [
+                JSON.stringify({
+                  v: 1,
+                  id: payload.id,
+                  type: 'reply',
+                  status: 'confirm',
+                  token: confirmToken,
+                  message: '确认向极氪发送解锁指令？'
+                })
+              ]
+            }
+          }
+          if (payload.type === 'execute') {
+            assert.equal(payload.token, confirmToken)
+            assert.equal(payload.compactAck, true)
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [
+                JSON.stringify({
+                  v: 1,
+                  id: payload.id,
+                  type: 'execute_ack',
+                  status: 'triggered',
+                  message: '指令已发送'
+                })
+              ]
+            }
+          }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 30))
+
+  const readyState = ctrl.getState()
+  assert.equal(readyState.connectionOnline, true)
+  assert.equal(readyState.needsPairingCard, false)
+  assert.equal(readyState.vehicleName, '极氪 007')
+  assert.equal(readyState.heroValue, '518')
+  assert.equal(readyState.heroUnit, 'km')
+  assert.equal(readyState.slots.length, 4)
+  assert.equal(readyState.slots[0].label, '解锁')
+  assert.equal(readyState.slots[0].hint, '当前已锁')
+  assert.equal(readyState.slots[1].label, '开空调')
+
+  // Tap unlock slot -> opens confirmation overlay
+  ctrl.tapSlot('lock')
+  await new Promise((r) => setTimeout(r, 20))
+  const confirmState = ctrl.getState()
+  assert.equal(confirmState.confirmVisible, true)
+  assert.equal(confirmState.confirmTitle, '确认解锁？')
+
+  // Confirm execution -> sends execute packet and closes overlay
+  ctrl.confirmExecute()
+  await new Promise((r) => setTimeout(r, 20))
+  const afterExec = ctrl.getState()
+  assert.equal(afterExec.confirmVisible, false)
+  assert.equal(afterExec.toastText, '指令已发送')
+  assert.ok(vibrations >= 2)
+
+  // Live config push from phone long-poll updates triggerMode immediately
+  ctrl.onSidePush({
+    type: 'PHONE_PUSH',
+    messages: [JSON.stringify({ v: 1, type: 'config', trigger: 'long_press', haptics: false })]
+  })
+  assert.equal(ctrl.getState().longPressEnabled, true)
+  assert.equal(ctrl.getState().hapticsEnabled, false)
+
+  ctrl.onDestroy()
+})
+
+test('direction and vehicle display helpers handle stateless tapActions and dual-fuel hybrids', () => {
+  const dirs = resolveControlDirections({ lock: 'lock', climate: 'open', window_open: 'close' }, 'unlocked', ['climate'])
+  assert.equal(dirs.lock, 'lock')
+  assert.equal(dirs.climate, undefined, 'stateless tapActions should not carry open/close direction')
+  assert.equal(dirs.window_open, 'close')
+  assert.equal(formatControlLabel('window_open', 'close', {}), '关窗')
+
+  const hybrid = formatVehicleDisplay({
+    totalKm: 980,
+    electricKm: 165,
+    electricPercent: 78,
+    fuelKm: 815,
+    fuelPercent: 90,
+    motion: '正在充电',
+    updatedLabel: '1 分钟前'
+  }, 'GALAXY')
+  assert.equal(hybrid.heroValue, '980')
+  assert.equal(hybrid.energyItems.length, 2)
+  assert.equal(hybrid.motion, '正在充电')
+})

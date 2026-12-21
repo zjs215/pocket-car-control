@@ -12,12 +12,17 @@ enum WearDeviceMode {
     ANDROID_WATCH(
             "android_watch",
             "安卓手表 APK",
-            "安卓手表 APK · 小米 Watch 5 / 6、Wear OS 等（经典蓝牙直连）"
+            "安卓手表 APK · 小米 Watch 5 / 6、OPPO / 一加手表等（经典蓝牙直连）"
     ),
     BLUEOS(
             "blueos",
             "蓝河手表（vivo / iQOO）",
             "蓝河手表（vivo / iQOO） · vivo / iQOO 手表（BLE 低功耗直连）"
+    ),
+    ZEPP_OS(
+            "zepp",
+            "华米手表（Amazfit / Zepp）",
+            "华米手表（Amazfit / Zepp） · Balance / GTR / T-Rex / Active / Bip 等（Zepp 本地伴生）"
     ),
     AUTO(
             "auto",
@@ -47,8 +52,16 @@ enum WearDeviceMode {
         return this == BLUEOS;
     }
 
+    boolean runsZepp() {
+        return this == ZEPP_OS;
+    }
+
     boolean showsBlueOsControls() {
         return this == BLUEOS;
+    }
+
+    boolean showsZeppControls() {
+        return this == ZEPP_OS;
     }
 
     boolean showsVelaBandControls() {
@@ -63,12 +76,23 @@ enum WearDeviceMode {
         return true;
     }
 
+    boolean usesWatchLayoutTerminology() {
+        return this == BLUEOS || this == ZEPP_OS;
+    }
+
     static String buttonLabel(WearDeviceMode mode) {
         WearDeviceMode resolved = mode == null ? AUTO : mode;
         return "穿戴设备类型 · " + resolved.shortLabel;
     }
 
     static WearDeviceMode resolve(String savedId, boolean hasBlueOsTarget, boolean autoWatchDetected) {
+        return resolve(savedId, hasBlueOsTarget, false, autoWatchDetected);
+    }
+
+    static WearDeviceMode resolve(String savedId,
+                                  boolean hasBlueOsTarget,
+                                  boolean hasZeppTarget,
+                                  boolean autoWatchDetected) {
         if (savedId != null) {
             String normalized = savedId.trim();
             for (WearDeviceMode candidate : values()) {
@@ -76,6 +100,7 @@ enum WearDeviceMode {
             }
         }
         if (hasBlueOsTarget) return BLUEOS;
+        if (hasZeppTarget) return ZEPP_OS;
         if (autoWatchDetected) return ANDROID_WATCH;
         return AUTO;
     }

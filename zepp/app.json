@@ -1,0 +1,415 @@
+{
+  "configVersion": "v2",
+  "app": {
+    "appId": 1086215,
+    "appName": "口袋车控",
+    "appType": "app",
+    "version": {
+      "code": 1,
+      "name": "0.1.0"
+    },
+    "icon": "icon.png",
+    "vender": "otrong",
+    "description": "连接手机端「口袋车控」，在华米 Amazfit 手表查看车况并快捷控车"
+  },
+  "permissions": [
+    "data:os.device.info",
+    "device:os.local_storage"
+  ],
+  "runtime": {
+    "apiVersion": {
+      "compatible": "2.0",
+      "target": "2.0",
+      "minVersion": "2.0"
+    }
+  },
+  "targets": {
+    "round": {
+      "module": {
+        "page": {
+          "pages": [
+            "pages/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "t-rex-dual-solar-11403521",
+          "deviceSource": 11403521
+        },
+        {
+          "name": "t-rex-dual-solar-11403520",
+          "deviceSource": 11403520
+        },
+        {
+          "name": "balance-3-ti-11145475",
+          "deviceSource": 11145475
+        },
+        {
+          "name": "balance-3-ti-11145473",
+          "deviceSource": 11145473
+        },
+        {
+          "name": "balance-3-ti-11145472",
+          "deviceSource": 11145472
+        },
+        {
+          "name": "balance-3-11141379",
+          "deviceSource": 11141379
+        },
+        {
+          "name": "balance-3-11141377",
+          "deviceSource": 11141377
+        },
+        {
+          "name": "balance-3-11141376",
+          "deviceSource": 11141376
+        },
+        {
+          "name": "balance-ultra-11092225",
+          "deviceSource": 11092225
+        },
+        {
+          "name": "balance-ultra-11092224",
+          "deviceSource": 11092224
+        },
+        {
+          "name": "balance-ultra-11075841",
+          "deviceSource": 11075841
+        },
+        {
+          "name": "balance-ultra-11075840",
+          "deviceSource": 11075840
+        },
+        {
+          "name": "cheetah-2-pro-11010307",
+          "deviceSource": 11010307
+        },
+        {
+          "name": "cheetah-2-pro-11010305",
+          "deviceSource": 11010305
+        },
+        {
+          "name": "cheetah-2-pro-11010304",
+          "deviceSource": 11010304
+        },
+        {
+          "name": "active-3-premium-10948867",
+          "deviceSource": 10948867
+        },
+        {
+          "name": "active-3-premium-10944771",
+          "deviceSource": 10944771
+        },
+        {
+          "name": "active-3-premium-10944769",
+          "deviceSource": 10944769
+        },
+        {
+          "name": "active-3-premium-10944768",
+          "deviceSource": 10944768
+        },
+        {
+          "name": "t-rex-ultra-2-10879235",
+          "deviceSource": 10879235
+        },
+        {
+          "name": "t-rex-ultra-2-10879233",
+          "deviceSource": 10879233
+        },
+        {
+          "name": "t-rex-ultra-2-10879232",
+          "deviceSource": 10879232
+        },
+        {
+          "name": "active-max-10813699",
+          "deviceSource": 10813699
+        },
+        {
+          "name": "active-max-10813697",
+          "deviceSource": 10813697
+        },
+        {
+          "name": "t-rex-3-pro-44mm-10682627",
+          "deviceSource": 10682627
+        },
+        {
+          "name": "t-rex-3-pro-44mm-10682625",
+          "deviceSource": 10682625
+        },
+        {
+          "name": "t-rex-3-pro-44mm-10682624",
+          "deviceSource": 10682624
+        },
+        {
+          "name": "active-2-round-10617091",
+          "deviceSource": 10617091
+        },
+        {
+          "name": "t-rex-3-pro-48mm-10551555",
+          "deviceSource": 10551555
+        },
+        {
+          "name": "t-rex-3-pro-48mm-10551553",
+          "deviceSource": 10551553
+        },
+        {
+          "name": "t-rex-3-pro-48mm-10551552",
+          "deviceSource": 10551552
+        },
+        {
+          "name": "balance-2-xt-10486019",
+          "deviceSource": 10486019
+        },
+        {
+          "name": "balance-2-xt-10486017",
+          "deviceSource": 10486017
+        },
+        {
+          "name": "balance-2-xt-10486016",
+          "deviceSource": 10486016
+        },
+        {
+          "name": "active-2-round-10092807",
+          "deviceSource": 10092807
+        },
+        {
+          "name": "active-2-round-10092803",
+          "deviceSource": 10092803
+        },
+        {
+          "name": "active-2-nfc-round-10092801",
+          "deviceSource": 10092801
+        },
+        {
+          "name": "active-2-nfc-round-10092800",
+          "deviceSource": 10092800
+        },
+        {
+          "name": "cheetah-2-ultra-9978113",
+          "deviceSource": 9978113
+        },
+        {
+          "name": "cheetah-2-ultra-9978112",
+          "deviceSource": 9978112
+        },
+        {
+          "name": "balance-2-9568515",
+          "deviceSource": 9568515
+        },
+        {
+          "name": "balance-2-9568513",
+          "deviceSource": 9568513
+        },
+        {
+          "name": "balance-2-9568512",
+          "deviceSource": 9568512
+        },
+        {
+          "name": "active-2-round-8913159",
+          "deviceSource": 8913159
+        },
+        {
+          "name": "active-2-round-8913155",
+          "deviceSource": 8913155
+        },
+        {
+          "name": "active-2-nfc-round-8913153",
+          "deviceSource": 8913153
+        },
+        {
+          "name": "active-2-nfc-round-8913152",
+          "deviceSource": 8913152
+        },
+        {
+          "name": "t-rex-3-8716547",
+          "deviceSource": 8716547
+        },
+        {
+          "name": "t-rex-3-8716545",
+          "deviceSource": 8716545
+        },
+        {
+          "name": "t-rex-3-8716544",
+          "deviceSource": 8716544
+        },
+        {
+          "name": "balance-8519939",
+          "deviceSource": 8519939
+        },
+        {
+          "name": "balance-8519937",
+          "deviceSource": 8519937
+        },
+        {
+          "name": "balance-8519936",
+          "deviceSource": 8519936
+        },
+        {
+          "name": "active-edge-8388865",
+          "deviceSource": 8388865
+        },
+        {
+          "name": "active-edge-8388864",
+          "deviceSource": 8388864
+        },
+        {
+          "name": "cheetah-round-8192257",
+          "deviceSource": 8192257
+        },
+        {
+          "name": "cheetah-round-8192256",
+          "deviceSource": 8192256
+        },
+        {
+          "name": "cheetah-pro-kelvin-kiptum-8126727",
+          "deviceSource": 8126727
+        },
+        {
+          "name": "cheetah-pro-8126721",
+          "deviceSource": 8126721
+        },
+        {
+          "name": "cheetah-pro-8126720",
+          "deviceSource": 8126720
+        },
+        {
+          "name": "gtr-4-7930113",
+          "deviceSource": 7930113
+        },
+        {
+          "name": "gtr-4-7930112",
+          "deviceSource": 7930112
+        },
+        {
+          "name": "gtr-4-limited-edition-7864577",
+          "deviceSource": 7864577
+        },
+        {
+          "name": "t-rex-ultra-6553857",
+          "deviceSource": 6553857
+        },
+        {
+          "name": "t-rex-ultra-6553856",
+          "deviceSource": 6553856
+        },
+        {
+          "name": "t-rex-2-419",
+          "deviceSource": 419
+        },
+        {
+          "name": "t-rex-2-418",
+          "deviceSource": 418
+        },
+        {
+          "name": "falcon-415",
+          "deviceSource": 415
+        },
+        {
+          "name": "falcon-414",
+          "deviceSource": 414
+        },
+        {
+          "name": "gtr-mini-251",
+          "deviceSource": 251
+        }
+      ],
+      "designWidth": 480
+    },
+    "square": {
+      "module": {
+        "page": {
+          "pages": [
+            "pages/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "bip-max-11206915",
+          "deviceSource": 11206915
+        },
+        {
+          "name": "active-2-square-10223875",
+          "deviceSource": 10223875
+        },
+        {
+          "name": "active-2-nfc-square-10223873",
+          "deviceSource": 10223873
+        },
+        {
+          "name": "active-2-nfc-square-10223872",
+          "deviceSource": 10223872
+        },
+        {
+          "name": "bip-6-10158337",
+          "deviceSource": 10158337
+        },
+        {
+          "name": "bip-6-9765121",
+          "deviceSource": 9765121
+        },
+        {
+          "name": "bip-6-9765120",
+          "deviceSource": 9765120
+        },
+        {
+          "name": "bip-5-core-8782089",
+          "deviceSource": 8782089
+        },
+        {
+          "name": "bip-5-unity-8782088",
+          "deviceSource": 8782088
+        },
+        {
+          "name": "bip-5-unity-8782081",
+          "deviceSource": 8782081
+        },
+        {
+          "name": "bip-5-8454401",
+          "deviceSource": 8454401
+        },
+        {
+          "name": "bip-5-8454400",
+          "deviceSource": 8454400
+        },
+        {
+          "name": "active-8323329",
+          "deviceSource": 8323329
+        },
+        {
+          "name": "active-8323328",
+          "deviceSource": 8323328
+        },
+        {
+          "name": "cheetah-square-8257793",
+          "deviceSource": 8257793
+        },
+        {
+          "name": "gts-4-7995649",
+          "deviceSource": 7995649
+        },
+        {
+          "name": "gts-4-7995648",
+          "deviceSource": 7995648
+        }
+      ],
+      "designWidth": 390
+    }
+  },
+  "i18n": {
+    "zh-CN": {
+      "appName": "口袋车控"
+    },
+    "en-US": {
+      "appName": "Pocket Car Control"
+    }
+  },
+  "defaultLanguage": "zh-CN"
+}

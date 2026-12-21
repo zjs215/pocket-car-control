@@ -1228,7 +1228,8 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
                     }
-                    if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
+                    if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
+                            || session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
                     }
                         hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
@@ -1238,7 +1239,11 @@ public final class GarageApp extends Application {
                 case "status" -> {
                     updateThemeSync(session, request.themeSync());
                     if (request.themeDay() != null) nodeThemeDay.put(session, request.themeDay());
-                    if (session.transport() == ModuleRegistry.Wear.VELA || session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) saveBandDisplay(bandDisplay.accept(request.bandDisplay()));
+                    if (session.transport() == ModuleRegistry.Wear.VELA
+                            || session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
+                            || session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
+                        saveBandDisplay(bandDisplay.accept(request.bandDisplay()));
+                    }
                     reply(session, request, "ready", brand.readOnly() && widgets.read().updatedAt() == 0
                             ? "暂无官方车况，请在手机打开官方 App" : "已读取手机车况");
                 }
@@ -1338,7 +1343,8 @@ public final class GarageApp extends Application {
             JSONObject response = wireState(builder.build(), themeDay);
             if (session.transport() == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
-            } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
+            } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
+                    || session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                 applyBlueOsStateFields(response, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
             }
             return response;

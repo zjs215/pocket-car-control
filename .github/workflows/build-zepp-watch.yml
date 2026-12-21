@@ -1,0 +1,31 @@
+name: build-zepp-watch
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'zepp/**'
+      - 'scripts/build-zepp-watch.mjs'
+      - '.github/workflows/build-zepp-watch.yml'
+  push:
+    paths:
+      - 'zepp/**'
+      - 'scripts/build-zepp-watch.mjs'
+      - '.github/workflows/build-zepp-watch.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Zepp OS unit tests and zeus build
+        run: node scripts/build-zepp-watch.mjs
+      - name: Upload Zepp OS ZAB package
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepp-watch-zab
+          path: zepp/dist/*.zab
+          retention-days: 14

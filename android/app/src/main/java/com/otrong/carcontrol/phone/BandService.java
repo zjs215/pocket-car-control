@@ -27,6 +27,21 @@ public final class BandService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ZeppLoopbackLink.ACTION_APPROVE_PAIR.equals(action)) {
+            String secret = intent.getStringExtra(ZeppLoopbackLink.EXTRA_PAIR_SECRET);
+            app.link.approveZeppPairWithSecret(secret);
+            if (!app.wearServiceEnabled()) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        } else if (ZeppLoopbackLink.ACTION_DENY_PAIR.equals(action)) {
+            String secret = intent.getStringExtra(ZeppLoopbackLink.EXTRA_PAIR_SECRET);
+            app.link.denyZeppPairWithSecret(secret);
+            if (!app.wearServiceEnabled()) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        }
         if ((intent == null || RESTART.equals(action)) && !app.wearServiceEnabled()) {
             stopSelf();
             return START_NOT_STICKY;
