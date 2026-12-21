@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Coordinates automatic (throttled) and manual update checks for the phone companion
- * and paired wearable channel, download progress UI, install-permission handoff, and
- * fallback browser links.
+ * and paired wearable channel, combined phone + wearable update prompts, download
+ * progress UI, install-permission handoff, and fallback browser links.
  */
 final class AppUpdateController {
     interface Host {
@@ -45,7 +45,7 @@ final class AppUpdateController {
         boolean isOtherDialogShowing();
         boolean isCoveredByOverlay();
         WearDeviceMode wearDeviceMode();
-        String installedWearVersion();
+        WearVersionTracker.Snapshot wearVersionSnapshot();
     }
 
     private final Activity activity;
@@ -82,10 +82,16 @@ final class AppUpdateController {
     void maybeAutoCheck() {
         if (checking || downloading) return;
         long now = System.currentTimeMillis();
-        if (!AppUpdater.shouldRunAutoCheck(AppUpdater.lastAutoCheck(prefs), now, AppUpdater.AUTO_CHECK_COOLDOWN_MS)) {
+        String installedPhone = currentVersionName();
+        if (!AppUpdater.shouldRunAutoCheck(
+                AppUpdater.lastAutoCheck(prefs),
+                now,
+                AppUpdater.AUTO_CHECK_COOLDOWN_MS,
+                AppUpdater.lastCheckedPhoneVersion(prefs),
+                installedPhone)) {
             return;
         }
-        AppUpdater.recordAutoCheck(prefs, now);
+        AppUpdater.recordAutoCheck(prefs, now, installedPhone);
         startCheck(false);
     }
 
@@ -148,39 +154,57 @@ final class AppUpdateController {
     private void handleAutoCheckResult(AppUpdater.CheckResult result, boolean blueOsMode) {
         String installedPhone = currentVersionName();
         String skippedPhone = prefs.getString(AppUpdater.KEY_SKIPPED_PHONE_VERSION, "");
-        if (result.phone() != null && AppUpdater.shouldPromptPhoneUpdate(
+        WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
+        String installedWear = wearSnap.version();
+        String skippedWear = prefs.getString(AppUpdater.KEY_SKIPPED_WEAR_VERSION, "");
+        AppUpdater.ReleaseInfo wearRelease = blueOsMode ? result.vivo() : result.wear();
+
+        boolean otherDialog = host.isOtherDialogShowing() || isDialogShowing();
+        boolean shouldPromptPhone = result.phone() != null && AppUpdater.shouldPromptPhoneUpdate(
                 installedPhone,
                 result.phone().version(),
                 skippedPhone,
                 false,
                 host.isScreenReady(),
-                host.isOtherDialogShowing() || isDialogShowing(),
-                host.isCoveredByOverlay())) {
-            showPhoneUpdateDialog(result.phone());
-            return;
-        }
-
-        AppUpdater.ReleaseInfo wearRelease = blueOsMode ? result.vivo() : result.wear();
-        String installedWear = host.installedWearVersion();
-        String skippedWear = prefs.getString(AppUpdater.KEY_SKIPPED_WEAR_VERSION, "");
-        if (wearRelease != null && AppUpdater.shouldPromptWearUpdate(
+                otherDialog,
+                host.isCoveredByOverlay());
+        boolean shouldPromptWear = wearRelease != null && AppUpdater.shouldPromptWearUpdate(
                 installedWear,
                 wearRelease.version(),
                 skippedWear,
                 false,
                 host.isScreenReady(),
-                host.isOtherDialogShowing() || isDialogShowing(),
-                host.isCoveredByOverlay())) {
-            showWearUpdateDialog(wearRelease, blueOsMode);
+                otherDialog,
+                host.isCoveredByOverlay());
+
+        if (shouldPromptPhone) {
+            showPhoneUpdateDialog(
+                    result.phone(),
+                    shouldPromptWear ? wearRelease : null,
+                    installedWear,
+                    wearSnap.channelLabel(),
+                    blueOsMode,
+                    false);
+            return;
+        }
+
+        if (shouldPromptWear) {
+            showWearUpdateDialog(wearRelease, installedWear, wearSnap.channelLabel(), blueOsMode);
         }
     }
 
     private void showManualCheckResult(AppUpdater.CheckResult result, boolean blueOsMode) {
         String installedPhone = currentVersionName();
-        String installedWear = host.installedWearVersion();
+        WearVersionTracker.Snapshot wearSnap = host.wearVersionSnapshot();
+        String installedWear = wearSnap.version();
         AppUpdater.ReleaseInfo phone = result.phone();
-        if (phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version())) {
-            showPhoneUpdateDialog(phone);
+        AppUpdater.ReleaseInfo wear = blueOsMode ? result.vivo() : result.wear();
+        boolean phoneHasUpdate = phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version());
+        boolean wearHasUpdate = wear != null && AppUpdater.isVersion(installedWear)
+                && AppUpdater.isNewerVersion(installedWear, wear.version());
+
+        if (phoneHasUpdate) {
+            showPhoneUpdateDialog(phone, wear, installedWear, wearSnap.channelLabel(), blueOsMode, true);
             return;
         }
 
@@ -192,7 +216,9 @@ final class AppUpdateController {
                 .setView(buildManualCheckView(display))
                 .setNegativeButton("关闭", null);
         if (blueOsMode) {
-            builder.setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
+            String positiveLabel = wear != null ? "下载蓝河安装包" : "前往官网";
+            builder.setPositiveButton(positiveLabel, (d, w) -> triggerWearUpdateAction(wear, true));
+            builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
         } else {
             builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
@@ -200,40 +226,77 @@ final class AppUpdateController {
         showActiveDialog(builder);
     }
 
-    private void showPhoneUpdateDialog(AppUpdater.ReleaseInfo release) {
-        String installed = currentVersionName();
-        String header = "当前版本：v" + installed + "  →  最新版本：v" + release.version();
-        String notes = release.body().isEmpty() ? "包含功能改进与稳定性修复。" : release.body();
+    private void showPhoneUpdateDialog(AppUpdater.ReleaseInfo phoneRelease,
+                                       AppUpdater.ReleaseInfo wearRelease,
+                                       String installedWear,
+                                       String wearLabel,
+                                       boolean blueOsMode,
+                                       boolean manual) {
+        String installedPhone = currentVersionName();
+        boolean wearHasUpdate = wearRelease != null
+                && AppUpdater.isNewerVersion(installedWear, wearRelease.version());
+        String title = AppUpdater.buildPhoneUpdateTitle(phoneRelease, installedWear, wearRelease);
+        String header = wearHasUpdate
+                ? ("手机端：v" + installedPhone + " → v" + phoneRelease.version()
+                        + "  ·  " + wearLabel + "：v" + installedWear + " → v" + wearRelease.version())
+                : ("当前版本：v" + installedPhone + "  →  最新版本：v" + phoneRelease.version());
+        String fullMessage = AppUpdater.buildPhoneUpdateMessage(
+                installedPhone, phoneRelease, wearLabel, installedWear, wearRelease, manual);
+        int bodySplit = fullMessage.indexOf("\n\n");
+        String notes = (!wearHasUpdate && bodySplit >= 0)
+                ? fullMessage.substring(bodySplit + 2)
+                : fullMessage;
 
-        showActiveDialog(dialogs.builder()
-                .setTitle("发现新版口袋车控 v" + release.version())
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle(title)
                 .setView(buildUpdatePromptView(header, notes))
-                .setPositiveButton("立即更新", (d, w) -> beginPhoneInstallFlow(release))
-                .setNeutralButton("跳过此版本", (d, w) -> {
-                    AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_PHONE_VERSION, release.version());
-                    Toast.makeText(activity, "已跳过 v" + release.version() + "（可在设置中手动检查）",
-                            Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("稍后", null));
+                .setPositiveButton(wearHasUpdate ? "立即更新手机端" : "立即更新",
+                        (d, w) -> beginPhoneInstallFlow(phoneRelease))
+                .setNegativeButton("稍后", null);
+
+        if (manual && wearHasUpdate) {
+            builder.setNeutralButton(blueOsMode ? "下载蓝河安装包" : "打开安装助手",
+                    (d, w) -> triggerWearUpdateAction(wearRelease, blueOsMode));
+        } else {
+            builder.setNeutralButton("跳过此版本", (d, w) -> {
+                AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_PHONE_VERSION, phoneRelease.version());
+                Toast.makeText(activity, "已跳过 v" + phoneRelease.version() + "（可在设置中手动检查）",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }
+        showActiveDialog(builder);
     }
 
-    private void showWearUpdateDialog(AppUpdater.ReleaseInfo release, boolean blueOsMode) {
-        String label = blueOsMode ? "vivo / iQOO 蓝河手表" : "腕上车控";
+    private void showWearUpdateDialog(AppUpdater.ReleaseInfo release,
+                                      String installedWear,
+                                      String wearLabel,
+                                      boolean blueOsMode) {
+        String label = (wearLabel == null || wearLabel.isBlank())
+                ? (blueOsMode ? "vivo / iQOO 蓝河手表" : "腕上车控")
+                : wearLabel.trim();
         String header = "发现新版" + label + " " + release.tag();
-        String notes = release.body();
+        String notes = AppUpdater.buildWearUpdateMessage(wearLabel, installedWear, release, blueOsMode);
 
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("发现穿戴端新版本")
                 .setView(buildUpdatePromptView(header, notes))
+                .setPositiveButton(blueOsMode ? "下载蓝河安装包" : "打开安装助手",
+                        (d, w) -> triggerWearUpdateAction(release, blueOsMode))
+                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(blueOsMode)))
                 .setNegativeButton("跳过此版本", (d, w) ->
                         AppUpdater.skipVersion(prefs, AppUpdater.KEY_SKIPPED_WEAR_VERSION, release.version()));
-        if (blueOsMode) {
-            builder.setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(true)));
-        } else {
-            builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
-            builder.setNeutralButton("前往官网下载", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
-        }
         showActiveDialog(builder);
+    }
+
+    private void triggerWearUpdateAction(AppUpdater.ReleaseInfo wearRelease, boolean blueOsMode) {
+        if (blueOsMode) {
+            String url = (wearRelease != null && !wearRelease.downloadUrl().isEmpty())
+                    ? wearRelease.downloadUrl()
+                    : AppUpdater.wearDownloadUrl(true);
+            openUrl(url);
+        } else {
+            openInstallerOrGuide();
+        }
     }
 
     private void beginPhoneInstallFlow(AppUpdater.ReleaseInfo release) {

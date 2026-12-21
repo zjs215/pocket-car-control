@@ -15,13 +15,20 @@ import java.util.regex.Pattern;
 
 record BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                    String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
-                   Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync) {
+                   Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync, String bandApp) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
+                Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync) {
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
+                themeDay, themeAsset, themeSync, "");
+    }
+
+    BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
+                String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
                 Boolean themeDay) {
-        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null, null);
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck, themeDay, null, null, "");
     }
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -74,7 +81,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
         CarAction action = CarAction.fromId(input.optString("action"));
         String token = input.optString("token");
         switch (type) {
-            case "hello", "refresh": return new BandMessage(id, type, null, "", null);
+            case "hello":
+                String rawBandApp = input.optString("bandApp", "").trim();
+                String validBandApp = AppUpdater.isVersion(rawBandApp) ? rawBandApp : "";
+                return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null, null, null, validBandApp);
+            case "refresh": return new BandMessage(id, type, null, "", null);
             case "status": return new BandMessage(id, type, null, "", null, "", -1, "",
                     BandDisplay.parse(input.optJSONObject("bandDisplay")), false,
                     input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null, null,

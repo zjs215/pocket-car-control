@@ -32,8 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
- * Manifest parsing, version comparison, cooldown/skip policy, SHA-256 verification,
- * and APK v3.1 rotation-safe signing compatibility checks for in-app updates.
+ * Manifest parsing, version comparison, cooldown/skip policy, combined phone + wearable
+ * dialog formatting, SHA-256 verification, and APK v3.1 rotation-safe signing compatibility
+ * checks for in-app updates.
  */
 final class AppUpdater {
     static final String MIRROR_BASE = "https://car.otrong.com";
@@ -47,6 +48,7 @@ final class AppUpdater {
     static final String WEAR_WATCH_ASSET_NAME = "wrist-car-control-watch.apk";
     static final String WEAR_BAND_ASSET_NAME = "wrist-car-control.rpk";
     static final String WEAR_LITE_ASSET_NAME = "wrist-car-control-lite.rpk";
+    static final String WEAR_VIVO_ASSET_NAME = "wrist-car-control-vivo.rpk";
 
     static final String PHONE_TAG_PREFIX = "phone-v";
     static final String WEAR_TAG_PREFIX = "wear-v";
@@ -54,6 +56,7 @@ final class AppUpdater {
 
     static final String PREFS_NAME = "app_updater";
     static final String KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms";
+    static final String KEY_LAST_CHECKED_PHONE_VERSION = "last_checked_phone_version";
     static final String KEY_SKIPPED_PHONE_VERSION = "skipped_phone_version";
     static final String KEY_SKIPPED_WEAR_VERSION = "skipped_wear_version";
 
@@ -84,13 +87,18 @@ final class AppUpdater {
     record UpdatesManifest(
             ReleaseInfo phone,
             ReleaseInfo wear,
+            ReleaseInfo vivo,
             List<ReleaseInfo> recentPhones,
             List<ReleaseInfo> recentWears
     ) {
-        UpdatesManifest(ReleaseInfo phone, ReleaseInfo wear) {
-            this(phone, wear,
+        UpdatesManifest(ReleaseInfo phone, ReleaseInfo wear, ReleaseInfo vivo) {
+            this(phone, wear, vivo,
                     phone == null ? List.of() : List.of(phone),
                     wear == null ? List.of() : List.of(wear));
+        }
+
+        UpdatesManifest(ReleaseInfo phone, ReleaseInfo wear) {
+            this(phone, wear, null);
         }
     }
 
@@ -156,6 +164,19 @@ final class AppUpdater {
     }
 
     static boolean shouldRunAutoCheck(long lastCheckMs, long nowMs, long cooldownMs) {
+        return shouldRunAutoCheck(lastCheckMs, nowMs, cooldownMs, "", "");
+    }
+
+    static boolean shouldRunAutoCheck(long lastCheckMs,
+                                      long nowMs,
+                                      long cooldownMs,
+                                      String lastCheckedPhoneVersion,
+                                      String currentPhoneVersion) {
+        if (isVersion(lastCheckedPhoneVersion) && isVersion(currentPhoneVersion)
+                && !lastCheckedPhoneVersion.equals(currentPhoneVersion)) {
+            // Re-run once immediately after a phone APK upgrade so a remaining paired wearable update can be offered.
+            return true;
+        }
         if (cooldownMs <= 0 || lastCheckMs <= 0 || nowMs < lastCheckMs) return true;
         return nowMs - lastCheckMs >= cooldownMs;
     }
@@ -270,6 +291,110 @@ final class AppUpdater {
         return new ManualCheckDisplay(title, phoneStatusLine, wearStatusLine, errorLine, List.copyOf(sections));
     }
 
+    static String buildPhoneUpdateTitle(ReleaseInfo phone, String installedWear, ReleaseInfo wear) {
+        if (wear != null && isNewerVersion(installedWear, wear.version())) {
+            return "发现手机与穿戴端新版本";
+        }
+        return "发现新版口袋车控 v" + phone.version();
+    }
+
+    static String buildPhoneUpdateMessage(String installedPhone,
+                                          ReleaseInfo phone,
+                                          String wearLabel,
+                                          String installedWear,
+                                          ReleaseInfo wear,
+                                          boolean includeUpToDateWear) {
+        String label = (wearLabel == null || wearLabel.isBlank()) ? "穿戴端" : wearLabel.trim();
+        boolean wearHasUpdate = wear != null && isNewerVersion(installedWear, wear.version());
+        String phoneBody = phone.body().isEmpty() ? "包含功能改进与稳定性修复。" : phone.body();
+
+        StringBuilder content = new StringBuilder();
+        if (wearHasUpdate) {
+            content.append("【手机端】v").append(installedPhone)
+                    .append("  →  v").append(phone.version())
+                    .append("\n").append(phoneBody);
+            content.append("\n\n【").append(label).append("】v").append(installedWear)
+                    .append("  →  v").append(wear.version())
+                    .append("（").append(wear.tag()).append("）");
+            if (!wear.body().isEmpty() && !wear.body().equals(phone.body())) {
+                content.append("\n").append(wear.body());
+            }
+            content.append("\n\n提示：请先更新手机端，安装完成后重新打开应用即可继续更新穿戴端。");
+            return content.toString();
+        }
+
+        content.append("当前版本：v").append(installedPhone)
+                .append("  →  最新版本：v").append(phone.version())
+                .append("\n\n").append(phoneBody);
+        if (includeUpToDateWear && wear != null && isVersion(installedWear)) {
+            content.append("\n\n").append(label)
+                    .append("：当前表端 v").append(installedWear)
+                    .append("（已是最新 ").append(wear.tag()).append("）");
+        }
+        return content.toString();
+    }
+
+    static String buildWearUpdateMessage(String wearLabel,
+                                         String installedWear,
+                                         ReleaseInfo wear,
+                                         boolean blueOsMode) {
+        String label = (wearLabel == null || wearLabel.isBlank())
+                ? (blueOsMode ? "vivo / iQOO 蓝河手表" : "腕上车控")
+                : wearLabel.trim();
+        StringBuilder content = new StringBuilder();
+        content.append("发现新版").append(label).append(" ").append(wear.tag());
+        if (isVersion(installedWear)) {
+            content.append("\n当前表端：v").append(installedWear)
+                    .append("  →  最新版本：v").append(wear.version());
+        }
+        if (!wear.body().isEmpty()) {
+            content.append("\n\n").append(wear.body());
+        }
+        if (blueOsMode) {
+            content.append("\n\n提示：下载 .rpk 安装包后，请先强行停止后台「vivo 运动健康」，再用 OrbitV 安装至手表（安装后恢复运动健康即可）。");
+        }
+        return content.toString();
+    }
+
+    static String buildManualCheckSummary(String installedPhone,
+                                          ReleaseInfo phone,
+                                          String wearLabel,
+                                          String installedWear,
+                                          boolean blueOsLegacySeen,
+                                          ReleaseInfo wear,
+                                          String error) {
+        String label = (wearLabel == null || wearLabel.isBlank()) ? "穿戴端" : wearLabel.trim();
+        boolean wearHasUpdate = wear != null && isVersion(installedWear)
+                && isNewerVersion(installedWear, wear.version());
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("手机端当前版本：v").append(installedPhone);
+        if (phone != null) {
+            msg.append("\n手机端最新版本：").append(phone.tag()).append("（已是最新）");
+        } else if (error != null && !error.isBlank()) {
+            msg.append("\n").append(error);
+        }
+
+        msg.append("\n\n").append(label).append("：");
+        if (wear != null) {
+            msg.append("最新可用 ").append(wear.tag());
+            if (isVersion(installedWear)) {
+                msg.append("（当前表端 v").append(installedWear)
+                        .append(wearHasUpdate ? "，建议更新）" : "，已是最新）");
+            } else if (blueOsLegacySeen) {
+                msg.append("（已连接旧版蓝河表端，升级新版后支持自动识别版本号）");
+            } else {
+                msg.append("（连接一次腕上车控后即可自动记录表端版本）");
+            }
+            if (!wear.body().isEmpty()) {
+                msg.append("\n\n").append(wear.body());
+            }
+        } else {
+            msg.append("暂未获取到版本信息");
+        }
+        return msg.toString();
+    }
+
     static boolean isSkippedVersion(SharedPreferences prefs, String key, String version) {
         if (prefs == null || !isVersion(version)) return false;
         return version.equals(prefs.getString(key, ""));
@@ -280,13 +405,21 @@ final class AppUpdater {
         prefs.edit().putString(key, version).apply();
     }
 
-    static void recordAutoCheck(SharedPreferences prefs, long nowMs) {
+    static void recordAutoCheck(SharedPreferences prefs, long nowMs, String currentPhoneVersion) {
         if (prefs == null) return;
-        prefs.edit().putLong(KEY_LAST_AUTO_CHECK_MS, nowMs).apply();
+        SharedPreferences.Editor editor = prefs.edit().putLong(KEY_LAST_AUTO_CHECK_MS, nowMs);
+        if (isVersion(currentPhoneVersion)) {
+            editor.putString(KEY_LAST_CHECKED_PHONE_VERSION, currentPhoneVersion);
+        }
+        editor.apply();
     }
 
     static long lastAutoCheck(SharedPreferences prefs) {
         return prefs == null ? 0L : prefs.getLong(KEY_LAST_AUTO_CHECK_MS, 0L);
+    }
+
+    static String lastCheckedPhoneVersion(SharedPreferences prefs) {
+        return prefs == null ? "" : prefs.getString(KEY_LAST_CHECKED_PHONE_VERSION, "");
     }
 
     static String wearDownloadUrl(boolean blueOsMode) {
@@ -341,6 +474,7 @@ final class AppUpdater {
             JSONArray releases = root.getJSONArray("releases");
             List<ReleaseInfo> phoneCandidates = new ArrayList<>();
             List<ReleaseInfo> wearCandidates = new ArrayList<>();
+            ReleaseInfo vivo = null;
             for (int i = 0; i < releases.length(); i++) {
                 JSONObject item = releases.optJSONObject(i);
                 if (item == null) continue;
@@ -353,6 +487,7 @@ final class AppUpdater {
 
                 boolean isPhoneChannel = tag.startsWith(PHONE_TAG_PREFIX) || tag.startsWith("v");
                 boolean isWearChannel = tag.startsWith(WEAR_TAG_PREFIX) || tag.startsWith("v");
+                boolean isVivoChannel = tag.startsWith(VIVO_TAG_PREFIX);
 
                 if (isPhoneChannel) {
                     ReleaseInfo candidate = findAsset(item, tag, version, assets, false, PHONE_ASSET_NAME);
@@ -366,13 +501,23 @@ final class AppUpdater {
                     if (candidate != null) {
                         wearCandidates.add(candidate);
                     }
+                    ReleaseInfo vivoCandidate = findAsset(item, tag, version, assets, true, WEAR_VIVO_ASSET_NAME);
+                    if (vivoCandidate != null && (vivo == null || compareVersions(vivoCandidate.version(), vivo.version()) > 0)) {
+                        vivo = vivoCandidate;
+                    }
+                }
+                if (isVivoChannel) {
+                    ReleaseInfo vivoCandidate = findVivoRpkAsset(item, tag, version, assets);
+                    if (vivoCandidate != null && (vivo == null || compareVersions(vivoCandidate.version(), vivo.version()) > 0)) {
+                        vivo = vivoCandidate;
+                    }
                 }
             }
             List<ReleaseInfo> recentPhones = selectRecentReleases(phoneCandidates, PHONE_TAG_PREFIX);
             List<ReleaseInfo> recentWears = selectRecentReleases(wearCandidates, WEAR_TAG_PREFIX);
             ReleaseInfo phone = recentPhones.isEmpty() ? null : recentPhones.get(0);
             ReleaseInfo wear = recentWears.isEmpty() ? null : recentWears.get(0);
-            return new UpdatesManifest(phone, wear, recentPhones, recentWears);
+            return new UpdatesManifest(phone, wear, vivo, recentPhones, recentWears);
         } catch (JSONException invalid) {
             throw new IOException("更新清单格式无效", invalid);
         }
@@ -411,22 +556,33 @@ final class AppUpdater {
             if (!isVersion(version)) throw new IOException("蓝河手表版本号无效");
             JSONArray assets = item.optJSONArray("assets");
             if (assets == null) throw new IOException("蓝河手表清单缺少安装包");
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.optJSONObject(i);
-                if (asset == null) continue;
-                String name = asset.optString("name", "").trim();
-                if (!name.endsWith(".rpk") || !"uploaded".equals(asset.optString("state"))) continue;
-                long size = asset.optLong("size", 0L);
-                String digest = normalizeDigest(asset.optString("digest", ""));
-                String url = asset.optString("browser_download_url", "").trim();
-                if (size <= 0 || digest.isEmpty() || !isAllowedAssetUrl(tag, name, url)) continue;
-                return new ReleaseInfo(tag, version, item.optString("name", "").trim(),
-                        formatNotes(item.optString("body", "")), name, size, digest, url, true);
-            }
+            ReleaseInfo candidate = findVivoRpkAsset(item, tag, version, assets);
+            if (candidate != null) return candidate;
             throw new IOException("蓝河手表清单未包含有效 RPK 安装包");
         } catch (JSONException invalid) {
             throw new IOException("蓝河手表更新清单格式无效", invalid);
         }
+    }
+
+    private static ReleaseInfo findVivoRpkAsset(JSONObject item,
+                                                String tag,
+                                                String version,
+                                                JSONArray assets) {
+        ReleaseInfo unversioned = findAsset(item, tag, version, assets, true, WEAR_VIVO_ASSET_NAME);
+        if (unversioned != null) return unversioned;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) continue;
+            String name = asset.optString("name", "").trim();
+            if (!name.endsWith(".rpk") || !"uploaded".equals(asset.optString("state"))) continue;
+            long size = asset.optLong("size", 0L);
+            String digest = normalizeDigest(asset.optString("digest", ""));
+            String url = asset.optString("browser_download_url", "").trim();
+            if (size <= 0 || size > MAX_APK_BYTES || digest.isEmpty() || !isAllowedAssetUrl(tag, name, url)) continue;
+            return new ReleaseInfo(tag, version, item.optString("name", "").trim(),
+                    formatNotes(item.optString("body", "")), name, size, digest, url, true);
+        }
+        return null;
     }
 
     private static ReleaseInfo findAsset(JSONObject release,
@@ -644,13 +800,14 @@ final class AppUpdater {
             UpdatesManifest manifest = parseUpdatesManifest(mainJson);
             phone = manifest.phone();
             wear = manifest.wear();
+            vivo = manifest.vivo();
             recentPhones = manifest.recentPhones();
             recentWears = manifest.recentWears();
         } catch (IOException failed) {
             error = "检查更新失败：" + safeReason(failed);
         }
 
-        if (blueOsMode) {
+        if (blueOsMode && vivo == null) {
             try {
                 String vivoJson = new String(
                         httpGetBytes(VIVO_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS),

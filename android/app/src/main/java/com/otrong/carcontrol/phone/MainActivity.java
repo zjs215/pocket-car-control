@@ -266,7 +266,7 @@ public final class MainActivity extends Activity {
                                 || app.needsBrandSelection();
                     }
                     @Override public WearDeviceMode wearDeviceMode() { return app.wearDeviceMode(); }
-                    @Override public String installedWearVersion() { return ""; }
+                    @Override public WearVersionTracker.Snapshot wearVersionSnapshot() { return app.wearVersionSnapshot(); }
                 });
     }
 

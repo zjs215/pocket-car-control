@@ -128,3 +128,11 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
     assertAsset('/common/day-icons/' + util)
   }
 })
+
+test('Garage/index.ux binds dynamic versionText without hardcoding version numbers', () => {
+  const uxText = fs.readFileSync(path.join(srcRoot, 'Garage/index.ux'), 'utf8')
+  assert.equal(uxText.includes('{{versionText}}'), true, 'Garage/index.ux must render {{versionText}}')
+  assert.equal(/腕上车控\s+\d+\.\d+\.\d+/.test(uxText), false, 'Garage/index.ux must not hardcode version strings')
+  const runtimeText = fs.readFileSync(path.join(srcRoot, 'lib/runtime.js'), 'utf8')
+  assert.equal(runtimeText.includes("import manifest from '../manifest.json'"), true, 'runtime.js must import manifest.json')
+})

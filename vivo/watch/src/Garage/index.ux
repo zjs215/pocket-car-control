@@ -282,7 +282,7 @@
     >
       <list-item type="st-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">设置</text>
-        <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">腕上车控 0.2.3 · 蓝河 BLE</text>
+        <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">{{versionText}}</text>
       </list-item>
 
       <list-item type="st-theme" class="{{themeDay ? 'st-card surface-day' : 'st-card'}}" onclick="onOpenThemeEditor">
@@ -458,6 +458,7 @@ export default {
     longPressEnabled: false,
     autoExitEnabled: true,
     autoExitSeconds: 30,
+    versionText: '腕上车控 · 蓝河 BLE',
     diagnosticLines: []
   },
 
@@ -518,6 +519,7 @@ export default {
         page.longPressEnabled = state.longPressEnabled
         page.autoExitEnabled = state.autoExitEnabled
         page.autoExitSeconds = state.autoExitSeconds
+        page.versionText = state.versionText
         page.diagnosticLines = state.diagnosticLines
       },
       {

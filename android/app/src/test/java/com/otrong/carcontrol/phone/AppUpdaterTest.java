@@ -263,4 +263,88 @@ public class AppUpdaterTest {
         assertFalse(AppUpdater.isAllowedHost("evil.example.com"));
         assertFalse(AppUpdater.isAllowedHost(null));
     }
+
+    @Test
+    public void parseMainUpdatesManifestExtractsUnifiedWearVivoAsset() throws Exception {
+        String json = "{"
+                + "\"releases\":["
+                + "  {\"tag_name\":\"phone-v0.6.30\",\"draft\":false,\"prerelease\":false,"
+                + "   \"assets\":[{\"name\":\"pocket-car-control.apk\",\"size\":2380062,\"state\":\"uploaded\","
+                + "     \"digest\":\"sha256:" + SAMPLE_SHA + "\","
+                + "     \"browser_download_url\":\"https://car.otrong.com/phone-v0.6.30/pocket-car-control.apk\"}]},"
+                + "  {\"tag_name\":\"wear-v0.6.17\",\"draft\":false,\"prerelease\":false,"
+                + "   \"body\":\"- 穿戴与蓝河版本统一\","
+                + "   \"assets\":["
+                + "     {\"name\":\"wrist-car-control.rpk\",\"size\":412000,\"state\":\"uploaded\","
+                + "      \"digest\":\"sha256:" + WEAR_SHA + "\","
+                + "      \"browser_download_url\":\"https://car.otrong.com/wear-v0.6.17/wrist-car-control.rpk\"},"
+                + "     {\"name\":\"wrist-car-control-vivo.rpk\",\"size\":535382,\"state\":\"uploaded\","
+                + "      \"digest\":\"sha256:" + VIVO_SHA + "\","
+                + "      \"browser_download_url\":\"https://car.otrong.com/wear-v0.6.17/wrist-car-control-vivo.rpk\"}"
+                + "   ]}"
+                + "]}";
+
+        AppUpdater.UpdatesManifest manifest = AppUpdater.parseUpdatesManifest(json);
+        assertNotNull(manifest.wear());
+        assertEquals("0.6.17", manifest.wear().version());
+        assertFalse(manifest.wear().isVivo());
+
+        assertNotNull(manifest.vivo());
+        assertEquals("wear-v0.6.17", manifest.vivo().tag());
+        assertEquals("0.6.17", manifest.vivo().version());
+        assertEquals("wrist-car-control-vivo.rpk", manifest.vivo().assetName());
+        assertEquals(VIVO_SHA, manifest.vivo().digestSha256());
+        assertTrue(manifest.vivo().isVivo());
+    }
+
+    @Test
+    public void combinedAndStandaloneUpdateDialogFormattingAndPostUpgradeCooldownBypass() {
+        long t0 = 1_700_000_000_000L;
+        // Same phone version within cooldown stays throttled
+        assertFalse(AppUpdater.shouldRunAutoCheck(
+                t0, t0 + 10_000L, AppUpdater.AUTO_CHECK_COOLDOWN_MS, "0.6.30", "0.6.30"));
+        // Right after phone APK upgrades from 0.6.30 -> 0.6.31, bypass cooldown once to check paired wearable
+        assertTrue(AppUpdater.shouldRunAutoCheck(
+                t0, t0 + 10_000L, AppUpdater.AUTO_CHECK_COOLDOWN_MS, "0.6.30", "0.6.31"));
+
+        AppUpdater.ReleaseInfo phone = new AppUpdater.ReleaseInfo(
+                "phone-v0.6.31", "0.6.31", "phone-v0.6.31", "• 修复蓝牙重连",
+                "pocket-car-control.apk", 2400000L, SAMPLE_SHA,
+                "https://car.otrong.com/phone-v0.6.31/pocket-car-control.apk", false);
+        AppUpdater.ReleaseInfo wear = new AppUpdater.ReleaseInfo(
+                "wear-v0.6.17", "0.6.17", "wear-v0.6.17", "• 新增表端同步优化",
+                "wrist-car-control.rpk", 412000L, WEAR_SHA,
+                "https://car.otrong.com/wear-v0.6.17/wrist-car-control.rpk", false);
+
+        // Both phone and wearable outdated -> combined title & dual breakdown
+        assertEquals("发现手机与穿戴端新版本",
+                AppUpdater.buildPhoneUpdateTitle(phone, "0.6.16", wear));
+        String combinedMsg = AppUpdater.buildPhoneUpdateMessage(
+                "0.6.30", phone, WearVersionTracker.LABEL_VELA, "0.6.16", wear, true);
+        assertTrue(combinedMsg.contains("【手机端】v0.6.30  →  v0.6.31"));
+        assertTrue(combinedMsg.contains("【小米手环 / Vela 穿戴端】v0.6.16  →  v0.6.17（wear-v0.6.17）"));
+        assertTrue(combinedMsg.contains("• 新增表端同步优化"));
+
+        // Only phone outdated, wearable already up to date -> phone title + up-to-date note on manual check
+        assertEquals("发现新版口袋车控 v0.6.31",
+                AppUpdater.buildPhoneUpdateTitle(phone, "0.6.17", wear));
+        String manualPhoneOnly = AppUpdater.buildPhoneUpdateMessage(
+                "0.6.30", phone, WearVersionTracker.LABEL_VELA, "0.6.17", wear, true);
+        assertTrue(manualPhoneOnly.contains("已是最新 wear-v0.6.17"));
+
+        // Standalone BlueOS wearable update message
+        AppUpdater.ReleaseInfo vivoWear = new AppUpdater.ReleaseInfo(
+                "wear-v0.6.17", "0.6.17", "wear-v0.6.17", "• 蓝河表端统一版本",
+                "wrist-car-control-vivo.rpk", 535382L, VIVO_SHA,
+                "https://car.otrong.com/wear-v0.6.17/wrist-car-control-vivo.rpk", true);
+        String vivoWearMsg = AppUpdater.buildWearUpdateMessage(
+                WearVersionTracker.LABEL_BLUEOS, "0.2.1", vivoWear, true);
+        assertTrue(vivoWearMsg.contains("当前表端：v0.2.1  →  最新版本：v0.6.17"));
+        assertTrue(vivoWearMsg.contains("OrbitV"));
+
+        // Manual check summary with legacy BlueOS watch vs cached version
+        String legacySummary = AppUpdater.buildManualCheckSummary(
+                "0.6.31", phone, WearVersionTracker.LABEL_BLUEOS, "", true, vivoWear, null);
+        assertTrue(legacySummary.contains("已连接旧版蓝河表端"));
+    }
 }

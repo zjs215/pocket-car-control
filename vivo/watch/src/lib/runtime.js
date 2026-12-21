@@ -5,6 +5,7 @@ import bluetooth from '@blueos.bluetooth.ble'
 import storage from '@blueos.storage.storage'
 import vibrator from '@blueos.hardware.vibrator.vibrator'
 import brightness from '@blueos.hardware.display.brightness'
+import manifest from '../manifest.json'
 import { createBleMailboxServer } from './ble-server-core.mjs'
 import { createGarageController } from './garage-controller.mjs'
 
@@ -12,8 +13,8 @@ export function checkRuntimeCapabilities() {
   const missing = []
   if (typeof Uint8Array === 'undefined') missing.push('Uint8Array')
   if (typeof ArrayBuffer === 'undefined') missing.push('ArrayBuffer')
-  if (typeof setTimeout !== 'function') missing.push('setTimeout')
-  if (typeof clearTimeout !== 'function') missing.push('clearTimeout')
+  if (typeof setTimeout === 'undefined' || typeof setTimeout !== 'function') missing.push('setTimeout')
+  if (typeof clearTimeout === 'undefined' || typeof clearTimeout !== 'function') missing.push('clearTimeout')
   if (typeof Object.assign !== 'function') missing.push('Object.assign')
   return missing
 }
@@ -59,6 +60,12 @@ export function createWatchAppSession(onRender, hostHooks) {
   let controller = null
   const missing = checkRuntimeCapabilities()
   const hooks = hostHooks || {}
+  const bundledVersion = manifest && typeof manifest.versionName === 'string'
+    ? manifest.versionName
+    : (typeof hooks.appVersion === 'string' ? hooks.appVersion : '')
+  const bundledCode = manifest && typeof manifest.versionCode === 'number'
+    ? manifest.versionCode
+    : (typeof hooks.appVersionCode === 'number' ? hooks.appVersionCode : 0)
 
   const bleServer = createBleMailboxServer({
     ble: bluetooth,
@@ -80,6 +87,8 @@ export function createWatchAppSession(onRender, hostHooks) {
     storage: storageAdapter,
     haptics: hapticsAdapter,
     brightness: brightnessAdapter,
+    appVersion: bundledVersion,
+    appVersionCode: bundledCode,
     deviceType: typeof hooks.deviceType === 'string' ? hooks.deviceType : 'watch-square',
     exitApp: typeof hooks.exitApp === 'function' ? hooks.exitApp : null,
     onRender: function (state) {

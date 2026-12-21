@@ -78,6 +78,7 @@ final class SettingsPageController {
     private Switch hideFromRecentsSwitch;
     private TextView batteryStatus;
     private TextView lockGuideStatus;
+    private TextView updateVersionStatus;
 
     SettingsPageController(Activity activity, GarageApp app, SharedPreferences homeDisplay,
                            ThemeDialogs dialogs, PhoneUiKit ui, WidgetProbeSandbox probeSandbox, Host host) {
@@ -198,7 +199,7 @@ final class SettingsPageController {
         ui.addSettingsRow(background, "通知监听保活", "后台回收或通知读取失效时检查", host::showNotificationKeepAliveGuide);
 
         LinearLayout about = ui.addSettingsGroup(fields, AppNotices.SUPPORT_GROUP_TITLE, 12);
-        ui.addSettingsRow(about, "检查更新", currentVersionSubtitle(),
+        updateVersionStatus = ui.addSettingsRow(about, "检查更新", currentVersionSubtitle(),
                 host::checkForUpdates);
         ui.addSettingsRow(about, AppNotices.SUPPORT_ROW_TITLE, AppNotices.SUPPORT_ROW_SUBTITLE,
                 this::showSupportDialog);
@@ -307,6 +308,9 @@ final class SettingsPageController {
                 exempt, VendorKeepAlive.isColorOsFamily()));
         hideFromRecentsSwitch.setChecked(app.hideFromRecents());
         updateLockGuideStatus();
+        if (updateVersionStatus != null) {
+            updateVersionStatus.setText(currentVersionSubtitle());
+        }
     }
 
     private void updateLockGuideStatus() {
@@ -409,6 +413,10 @@ final class SettingsPageController {
     }
 
     private String currentVersionSubtitle() {
+        String wearVersion = app.installedWearVersion();
+        if (AppUpdater.isVersion(wearVersion)) {
+            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴 v" + wearVersion;
+        }
         return "当前版本 v" + BuildConfig.VERSION_NAME;
     }
 

@@ -35,6 +35,10 @@ public final class BandMessageTest {
         BandMessage request = decode(new JSONObject().put("v", 1).put("id", "test-123")
                 .put("type", "hello").put("bandApp", "0.1.16").put("minPhoneApp", "0.1.14"));
         assertEquals("hello", request.type());
+        assertEquals("0.1.16", request.bandApp());
+        BandMessage untaggedHello = decode(new JSONObject().put("v", 1).put("id", "test-124")
+                .put("type", "hello").put("bandApp", "malformed"));
+        assertEquals("", untaggedHello.bandApp());
         JSONObject reply = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME);
         assertEquals(1, reply.getInt("v"));
         assertEquals("hello-reply", reply.getString("type"));

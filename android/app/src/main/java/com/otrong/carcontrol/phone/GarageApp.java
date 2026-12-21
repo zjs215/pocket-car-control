@@ -928,6 +928,10 @@ public final class GarageApp extends Application {
 
     WearDeviceMode wearDeviceMode() { return link.deviceMode(); }
 
+    WearVersionTracker.Snapshot wearVersionSnapshot() { return link.wearVersionSnapshot(); }
+
+    String installedWearVersion() { return link.wearVersionSnapshot().version(); }
+
     void setWearDeviceMode(WearDeviceMode mode) {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
         if (target == link.deviceMode()) return;
@@ -1201,8 +1205,13 @@ public final class GarageApp extends Application {
             link.confirm(session);
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
-                case "hello" -> sendReply(session, request.id(), () -> {
-                    JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
+                case "hello" -> {
+                    if (WearVersionTracker.recordHello(
+                            WearVersionTracker.prefsStore(prefs), session.transport(), request.bandApp())) {
+                        changed();
+                    }
+                    sendReply(session, request.id(), () -> {
+                        JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.id).put("brandName", brand.name)
                             .put("haptics", wearableHaptics)
                             .put("trigger", wearableTriggerMode)
@@ -1213,9 +1222,10 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
                     }
-                    hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
-                    return hello;
-                });
+                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
+                        return hello;
+                    });
+                }
                 case "status" -> {
                     updateThemeSync(session, request.themeSync());
                     if (request.themeDay() != null) nodeThemeDay.put(session, request.themeDay());

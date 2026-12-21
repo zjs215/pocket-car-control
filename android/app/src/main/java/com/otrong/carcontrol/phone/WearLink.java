@@ -124,14 +124,19 @@ final class WearLink {
     }
 
     void bindBlueOsWatch(String address, String name) {
+        String previousAddress = prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim();
+        String nextAddress = address == null ? "" : address.trim();
+        boolean versionCleared = WearVersionTracker.clearBlueOsIfTargetChanged(
+                WearVersionTracker.prefsStore(prefs), previousAddress, nextAddress);
         BlueOsWatchLink blueOs = blueOs();
         if (blueOs != null) {
             blueOs.bindTarget(address, name);
             refreshStatus();
+            if (versionCleared) onChange.run();
             return;
         }
         prefs.edit()
-                .putString(BlueOsWatchLink.PREF_ADDRESS, address == null ? "" : address.trim())
+                .putString(BlueOsWatchLink.PREF_ADDRESS, nextAddress)
                 .putString(BlueOsWatchLink.PREF_NAME, name == null ? "" : name.trim())
                 .apply();
         onChange.run();
@@ -309,6 +314,23 @@ final class WearLink {
 
     boolean hasConfirmedSessions() {
         return !confirmedSessions.isEmpty();
+    }
+
+    Set<ModuleRegistry.Wear> confirmedTransports() {
+        Set<ModuleRegistry.Wear> out = new HashSet<>();
+        for (WearTransport.Session session : confirmedSessions) {
+            out.add(session.transport());
+        }
+        return Set.copyOf(out);
+    }
+
+    WearVersionTracker.Snapshot wearVersionSnapshot() {
+        return WearVersionTracker.resolve(
+                WearVersionTracker.prefsStore(prefs),
+                deviceMode(),
+                confirmedTransports(),
+                hasBlueOsTarget(),
+                prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
     }
 
     static boolean supportsConfigBroadcast(ModuleRegistry.Wear transport) {

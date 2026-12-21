@@ -55,6 +55,8 @@ function createHarness(options = {}) {
   const controller = createGarageController({
     transport,
     storage,
+    appVersion: options.appVersion || '',
+    appVersionCode: options.appVersionCode || 0,
     deviceType: options.deviceType || 'watch-square',
     exitApp() { exitCount += 1 },
     haptics: { short() { hapticsCount += 1 } },
@@ -402,4 +404,16 @@ test('syncs phone theme, two-page bandDisplay, tapActions, live config push, and
   assert.equal(h.getExitCount(), 0)
   h.advance(1500)
   assert.equal(h.getExitCount(), 1)
+})
+
+test('hello handshake reports bandApp version from manifest and exposes dynamic settings versionText', () => {
+  const h = createHarness({ appVersion: '0.6.17', appVersionCode: 141 })
+  h.controller.onShow()
+  assert.equal(h.getRender().versionText, '腕上车控 0.6.17（#141） · 蓝河 BLE')
+
+  h.controller.onConnectionChange(true)
+  assert.equal(h.outbound.length, 1)
+  assert.equal(h.outbound[0].type, 'hello')
+  assert.equal(h.outbound[0].bandApp, '0.6.17')
+  assert.equal(h.outbound[0].minPhoneApp, '0.1.14')
 })

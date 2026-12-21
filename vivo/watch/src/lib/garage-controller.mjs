@@ -252,6 +252,13 @@ export function createGarageController(options) {
   }
   const clock = cfg.now || function () { return Date.now() }
   const nowDateFn = cfg.nowDate || function () { return new Date(clock()) }
+  const appVersion = typeof cfg.appVersion === 'string' ? cfg.appVersion.trim() : ''
+  const appVersionCode = typeof cfg.appVersionCode === 'number' && cfg.appVersionCode > 0
+    ? Math.floor(cfg.appVersionCode)
+    : 0
+  const versionText = appVersion
+    ? ('腕上车控 ' + appVersion + (appVersionCode > 0 ? '（#' + appVersionCode + '）' : '') + ' · 蓝河 BLE')
+    : '腕上车控 · 蓝河 BLE'
 
   let isRound = cfg.deviceType === 'watch-round'
   let seq = 1
@@ -345,6 +352,7 @@ export function createGarageController(options) {
     longPressEnabled: false,
     autoExitEnabled: false,
     autoExitSeconds: 30,
+    versionText: versionText,
     diagnosticLines: []
   }
 
@@ -668,7 +676,14 @@ export function createGarageController(options) {
 
   function requestHello() {
     if (!bleConnected) return
-    sendRequest({ v: PROTOCOL_VERSION, id: nextId('hello'), type: 'hello' }, 5000)
+    const req = {
+      v: PROTOCOL_VERSION,
+      id: nextId('hello'),
+      type: 'hello',
+      minPhoneApp: MIN_PHONE_APP
+    }
+    if (appVersion) req.bandApp = appVersion
+    sendRequest(req, 5000)
   }
 
   function requestStatus() {
