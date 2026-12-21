@@ -45,6 +45,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
   actions: write
   checks: read
 
@@ -188,7 +189,6 @@ jobs:
           wear_next = resolve_code(os.environ["INPUT_WEAR_CODE"], wear_cur_code, "wear")
           vivo_next = resolve_code(os.environ["INPUT_VIVO_CODE"], vivo_cur_code, "vivo")
 
-          # Validate optional sign-brand-pack.yml inputs (reuse existing PR #215 workflow)
           raw_packs = " ".join(os.environ["INPUT_BRAND_PACKS"].split())
           min_phone_raw = os.environ["INPUT_MIN_PHONE_CODE"].strip()
           if min_phone_raw and not re.fullmatch(r"\d+", min_phone_raw):
@@ -248,7 +248,7 @@ jobs:
               fh.write(f"brand_packs={raw_packs}\n")
 
           if run_sign_bp:
-              bp_note = f"将复用 `sign-brand-pack.yml`（`BRANDPACK_SIGN_KEY_PEM`, kid `50d365f3cdc03364`）签发：`{raw_packs}`"
+              bp_note = f"将复用 `sign-brand-pack.yml`（`mode=artifact`, `BRANDPACK_SIGN_KEY_PEM`, kid `50d365f3cdc03364`）签发 `{raw_packs}`，并与升号改动**原子合入同一发版 PR `release/v{version}`**"
               if min_phone_raw:
                   bp_note += f"（`min_phone_version_code={min_phone_raw}`）"
           elif os.environ["HAS_BRANDPACK_KEY"] == "true":
@@ -270,6 +270,7 @@ jobs:
               f"- **模式**：`{'DRY RUN（仅演练预览，不修改仓库/不发版）' if dry_run else 'LIVE（真实发车）'}`",
               f"- **目标版本**：`{version}`",
               f"- **执行通道（严格顺序）**：`{', '.join(channels)}`",
+              f"- **分支保护兼容**：发版改动通过 `release/v{version}` PR 合入 `main`（等待 `build` 通过后合并）",
               f"- **品牌包签名（复用 PR #215）**：{bp_note}",
               f"- **标签冲突**：`{', '.join(tag_conflicts) if tag_conflicts else '无'}`",
               "",
@@ -284,13 +285,16 @@ jobs:
           PY
 
   sign-brand-packs:
-    name: Sign Brand Packs (Reuse sign-brand-pack.yml)
+    name: Sign Brand Packs (Artifact Mode)
     needs: preflight
     if: ${{ !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.run_sign_brand_packs == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      sign_run_id: ${{ steps.dispatch.outputs.sign_run_id }}
     steps:
-      - name: Dispatch sign-brand-pack.yml and wait
+      - name: Dispatch sign-brand-pack.yml (mode=artifact) and wait
+        id: dispatch
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -299,11 +303,11 @@ jobs:
         run: |
           set -euo pipefail
           START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          ARGS=(-f "packs=${PACKS}")
+          ARGS=(-f "packs=${PACKS}" -f "mode=artifact")
           if [[ -n "${MIN_CODE}" ]]; then
             ARGS+=(-f "min_phone_version_code=${MIN_CODE}")
           fi
-          echo "Dispatching sign-brand-pack.yml at ${START_TS}..."
+          echo "Dispatching sign-brand-pack.yml (mode=artifact) at ${START_TS}..."
           gh workflow run sign-brand-pack.yml --repo "${GITHUB_REPOSITORY}" --ref main "${ARGS[@]}"
           RUN_ID=""
           for i in $(seq 1 24); do
@@ -319,14 +323,15 @@ jobs:
           fi
           echo "Watching sign-brand-pack.yml run ${RUN_ID}..."
           gh run watch "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --exit-status
-          echo "- **品牌包签名完成**：复用 \`sign-brand-pack.yml\` 签发 \`${PACKS}\` (run ${RUN_ID})" >> "$GITHUB_STEP_SUMMARY"
+          echo "sign_run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "- **品牌包签名产物就绪**：复用 \`sign-brand-pack.yml\`（\`mode=artifact\`）签发 \`${PACKS}\` (run ${RUN_ID})，将合入同一发版 PR" >> "$GITHUB_STEP_SUMMARY"
 
   bump-and-tag:
-    name: Bump Versions (Live Only)
+    name: Create Release PR & Wait/Merge (Live Only)
     needs: [preflight, sign-brand-packs]
     if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && (needs.sign-brand-packs.result == 'success' || needs.sign-brand-packs.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -334,9 +339,23 @@ jobs:
           ref: main
           token: ${{ github.token }}
 
-      - name: Apply version bumps for selected channels
+      - name: Download signed brand packs artifact (if any)
+        if: ${{ needs.sign-brand-packs.outputs.sign_run_id != '' }}
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          SIGN_RUN_ID: ${{ needs.sign-brand-packs.outputs.sign_run_id }}
+        run: |
+          set -euo pipefail
+          echo "Downloading signed-brand-packs artifact from run ${SIGN_RUN_ID}..."
+          gh run download "${SIGN_RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n signed-brand-packs --dir brand-packs
+          ls -la brand-packs/ | grep -E 'aion|arcfox|\.brandpack' || true
+
+      - name: Apply version bumps and open atomic release PR
+        id: pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
           TARGET_VERSION: ${{ needs.preflight.outputs.version }}
           RUN_PHONE: ${{ needs.preflight.outputs.run_phone }}
           RUN_WEAR: ${{ needs.preflight.outputs.run_wear }}
@@ -345,6 +364,7 @@ jobs:
           WEAR_CODE: ${{ needs.preflight.outputs.wear_code }}
           VIVO_CODE: ${{ needs.preflight.outputs.vivo_code }}
           CHANNELS_CSV: ${{ needs.preflight.outputs.channels_csv }}
+          BRAND_PACKS: ${{ needs.preflight.outputs.brand_packs }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -390,16 +410,68 @@ jobs:
               vdata["versionCode"] = int(os.environ["VIVO_CODE"])
               vp.write_text(json.dumps(vdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
-          git diff --stat
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git status --short
           git add -A
           if git diff --cached --quiet; then
-            echo "No version changes needed."
+            echo "No version or brand-pack changes needed."
+            echo "pr_number=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          BRANCH="release/v${TARGET_VERSION}"
+          git checkout -B "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "release(${CHANNELS_CSV}): bump version to ${TARGET_VERSION}"
-          git push origin HEAD:main
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          EXISTING_PR="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "${EXISTING_PR}" ]]; then
+            PR_NUM="${EXISTING_PR}"
+            PR_URL="$(gh pr view "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --json url --jq '.url')"
+          else
+            BP_LINE=""
+            if [[ -n "${BRAND_PACKS}" ]]; then
+              BP_LINE="- Atomically includes signed brand packs: \`${BRAND_PACKS}\`"
+            fi
+            PR_URL="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${BRANCH}" \
+              --title "release(${CHANNELS_CSV}): v${TARGET_VERSION}" \
+              --body "$(cat <<EOF
+          Automated release PR created by \`release-train.yml\` (compatible with \`main\` branch protection).
+
+          - Target version: \`${TARGET_VERSION}\`
+          - Channels: \`${CHANNELS_CSV}\`
+          ${BP_LINE}
+          EOF
+          )")"
+            PR_NUM="$(gh pr view "${PR_URL}" --repo "${GITHUB_REPOSITORY}" --json number --jq '.number')"
+          fi
+          echo "pr_number=${PR_NUM}" >> "$GITHUB_OUTPUT"
+          echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+          echo "- **发版 PR 已就绪**：${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for required checks and merge release PR
+        if: ${{ steps.pr.outputs.pr_number != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ steps.pr.outputs.pr_number }}
+          PR_URL: ${{ steps.pr.outputs.pr_url }}
+        run: |
+          set -euo pipefail
+          echo "Waiting for required checks on PR #${PR_NUM} (${PR_URL})..."
+          sleep 10
+          gh pr checks "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --watch --interval 20 --fail-fast
+          echo "Checks passed! Attempting to merge PR #${PR_NUM}..."
+          if gh pr merge "${PR_NUM}" --repo "${GITHUB_REPOSITORY}" --squash --delete-branch; then
+            echo "Merged PR #${PR_NUM} into main."
+            echo "- **发版 PR 已自动合并**：${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::PR #${PR_NUM} 的检查已全部通过，但自动合并失败（可能因 GITHUB_TOKEN 无合并权限或仓库策略限制）。请手动合并后重新触发发布通道。PR 链接：${PR_URL}"
+            echo "- **待手动合并 PR**：${PR_URL}（\`build\` 已通过，但 \`GITHUB_TOKEN\` 无法自动合并）" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   release-phone:
     name: Release Phone (APK v3.1 Dual-Sign)
@@ -524,7 +596,6 @@ jobs:
 
           > 隔离预发布通道（prerelease），不写入主 \`latest.json\` / \`updates/latest.json\` / \`installer/latest.json\`。
           EOF
-          # Strictly enforce --prerelease and --latest=false
           gh release create "${TAG}" "${RPK}" "${SUM}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target main \

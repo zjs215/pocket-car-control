@@ -4,6 +4,13 @@ name: sign-brand-pack
 # kid 50d365f3cdc03364). Manual trigger only. Packs signed here require a phone
 # build that trusts the unified public key (versionCode >= 203); set each pack's
 # minPhoneVersionCode accordingly in its rules JSON before signing.
+#
+# Modes:
+# - pr (default): pushes signed files to a new branch and opens a PR against main
+#   (compatible with GH013 branch protection requiring PR + build check).
+# - artifact: uploads signed files as workflow artifact `signed-brand-packs` so
+#   release-train.yml can bundle them atomically in the same release PR as the
+#   phone version bump.
 on:
   workflow_dispatch:
     inputs:
@@ -15,15 +22,26 @@ on:
         description: 'Optional: set minPhoneVersionCode to this value before signing'
         required: false
         type: string
+      mode:
+        description: 'Output mode: pr (open PR to main) or artifact (upload for release-train.yml)'
+        required: false
+        default: 'pr'
+        type: choice
+        options:
+          - pr
+          - artifact
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   sign:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Sign packs
         env:
           BRANDPACK_SIGN_KEY_PEM: ${{ secrets.BRANDPACK_SIGN_KEY_PEM }}
@@ -32,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          mkdir -p /tmp/signed-out
           printf '%s' "$BRANDPACK_SIGN_KEY_PEM" > /tmp/bp-key.pem
           trap 'rm -f /tmp/bp-key.pem' EXIT
           openssl pkey -in /tmp/bp-key.pem -pubout -outform DER -out /tmp/bp-pub.der
@@ -52,16 +71,38 @@ jobs:
                   --arg payload "$(base64 -w0 "$path")" \
                   --arg signature "$(base64 -w0 /tmp/bp-sig.bin)" \
                   '{kid:$kid,payload:$payload,signature:$signature}' > "$out"
+            cp "$path" /tmp/signed-out/
+            cp "$out" /tmp/signed-out/
             echo "signed $out (minPhoneVersionCode=$(jq -r '.minPhoneVersionCode' "$path"))"
           done
-      - name: Commit signed packs
+      - name: Upload signed brand packs artifact (artifact mode)
+        if: ${{ inputs.mode == 'artifact' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-brand-packs
+          path: /tmp/signed-out/*
+          retention-days: 1
+          if-no-files-found: error
+      - name: Open PR with signed packs (pr mode)
+        if: ${{ inputs.mode != 'artifact' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKS: ${{ inputs.packs }}
+          MIN_CODE: ${{ inputs.min_phone_version_code }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
           git add brand-packs/
           if git diff --cached --quiet; then
             echo "no changes"
-          else
-            git commit -m "chore(brand-packs): sign with unified key (${{ inputs.packs }})"
-            git push
+            exit 0
           fi
+          BRANCH="chore/sign-brand-packs-${GITHUB_RUN_ID}"
+          git checkout -b "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(brand-packs): sign with unified key (${PACKS})"
+          git push origin "$BRANCH"
+          BODY="Signed with unified long-term key (\`BRANDPACK_SIGN_KEY_PEM\`, \`kid=50d365f3cdc03364\`).\n\n- Packs: \`${PACKS}\`\n- minPhoneVersionCode: \`${MIN_CODE:-unchanged}\`"
+          PR_URL="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "$BRANCH" --title "chore(brand-packs): sign ${PACKS}" --body "$(printf '%b' "$BODY")")"
+          echo "Created PR: ${PR_URL}"
+          echo "Created PR: ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
