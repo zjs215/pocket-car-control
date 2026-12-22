@@ -50,7 +50,8 @@ class GalaxyWidgets implements BrandAdapter {
     private static final long LYNK_REFRESH_BUTTON_WAIT_MS = 1_200;
     private static final long PHONE_KEY_LOCK_MAX_AGE_MS = 45_000;
     static final long EXTERNAL_CONTROL_MAX_AGE_MS = 10 * 60_000L;
-    private static final Control WAITING_FOR_WIDGET = new Control(null, "等待官方卡片更新");
+    static final String WAITING_FOR_WIDGET_REASON = "等待官方卡片更新";
+    private static final Control WAITING_FOR_WIDGET = new Control(null, WAITING_FOR_WIDGET_REASON);
     private static final String STATE_CONFIGURE_ID = "pendingConfigureWidgetId";
     private static final String STATE_CONFIGURE_PAUSED = "pendingConfigurePaused";
     private static final String STATE_CONFIGURE_DEADLINE = "pendingConfigureDeadline";

@@ -144,24 +144,42 @@ final class ActionRouter {
             finishLi(liPending, false);
     }
 
+    static boolean canCompleteSecondTap(boolean hasControls,
+                                        boolean armed,
+                                        boolean entryReady,
+                                        boolean brandDeclaresForeground,
+                                        boolean foregroundLaunchEnabled,
+                                        boolean screenInteractive,
+                                        boolean keyguardLocked) {
+        return hasControls
+                && armed
+                && entryReady
+                && !ForegroundLaunchPolicy.shouldBlockDispatch(
+                        brandDeclaresForeground, foregroundLaunchEnabled, screenInteractive, keyguardLocked);
+    }
+
     private void finishLi(LiPending pending, boolean prompt) {
         if (liPending != pending) return;
         liPending = null;
         String appName = externalCarApp();
         String brandName = externalCarBrand();
-        boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
-        ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
-                foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
-        boolean foregroundWakeAttempt = ForegroundLaunchPolicy.needsWakeAttempt(readiness);
+        boolean hasControls = app.brand.controls != null;
+        boolean brandDeclaresForeground = hasControls && app.brand.controls.foregroundLaunch();
+        boolean foregroundLaunch = hasControls && confirmations.foregroundLaunchEnabled();
+        boolean gateRequired = ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch);
+        boolean screenInteractive = gateRequired && app.widgets.isScreenInteractive();
+        boolean keyguardLocked = gateRequired && app.widgets.isKeyguardLocked();
+        boolean foregroundWakeAttempt = ForegroundLaunchPolicy.needsDispatchWakeAttempt(
+                brandDeclaresForeground, foregroundLaunch, screenInteractive, keyguardLocked);
         PowerManager.WakeLock wakeLock = foregroundWakeAttempt ? acquireForegroundWakeLock() : null;
         boolean clicked = false;
         try {
-            if (app.brand.controls != null && app.isArmed()
-                    && pending.entryReady().getAsBoolean()
-                    && !ForegroundLaunchPolicy.shouldBlock(readiness)
+            if (canCompleteSecondTap(hasControls, app.isArmed(), pending.entryReady().getAsBoolean(),
+                    brandDeclaresForeground, foregroundLaunch, screenInteractive, keyguardLocked)
                     && pending.window().consume(SystemClock.elapsedRealtime(), prompt)
                     && app.widgets.confirmLi(pending.action(), pending.target(), foregroundLaunch)) {
                 clicked = true;
+                handledConfirmation = pending.target().cardId();
                 if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
                         foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE)) {
                     scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
@@ -1526,7 +1544,7 @@ if (app.brand.externalControl())
         boolean brandDeclaresForeground = app.brand.controls != null && app.brand.controls.foregroundLaunch();
         boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
         boolean foregroundWakeAttempt = false;
-        if (brandDeclaresForeground || foregroundLaunch) {
+        if (ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch)) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {

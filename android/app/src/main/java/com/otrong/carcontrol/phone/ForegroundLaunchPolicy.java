@@ -52,6 +52,10 @@ final class ForegroundLaunchPolicy {
         return label != null && label.startsWith("需跳官方App");
     }
 
+    static boolean requiresForegroundGate(boolean brandDeclaresForeground, boolean foregroundLaunchEnabled) {
+        return brandDeclaresForeground || foregroundLaunchEnabled;
+    }
+
     static Readiness checkReadiness(boolean enabled, boolean screenInteractive, boolean keyguardLocked) {
         if (!enabled) return Readiness.DISABLED;
         if (!screenInteractive) return Readiness.SCREEN_OFF;
@@ -65,6 +69,22 @@ final class ForegroundLaunchPolicy {
 
     static boolean needsWakeAttempt(Readiness readiness) {
         return readiness == Readiness.SCREEN_OFF || readiness == Readiness.LOCKED;
+    }
+
+    static boolean shouldBlockDispatch(boolean brandDeclaresForeground,
+                                       boolean foregroundLaunchEnabled,
+                                       boolean screenInteractive,
+                                       boolean keyguardLocked) {
+        return requiresForegroundGate(brandDeclaresForeground, foregroundLaunchEnabled)
+                && shouldBlock(checkReadiness(foregroundLaunchEnabled, screenInteractive, keyguardLocked));
+    }
+
+    static boolean needsDispatchWakeAttempt(boolean brandDeclaresForeground,
+                                            boolean foregroundLaunchEnabled,
+                                            boolean screenInteractive,
+                                            boolean keyguardLocked) {
+        return requiresForegroundGate(brandDeclaresForeground, foregroundLaunchEnabled)
+                && needsWakeAttempt(checkReadiness(foregroundLaunchEnabled, screenInteractive, keyguardLocked));
     }
 
     static boolean shouldActivelyLaunchOfficialApp(boolean foregroundLaunchEnabled,

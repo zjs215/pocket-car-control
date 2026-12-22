@@ -40,9 +40,10 @@ public final class ControlPolicyTest {
         assertEquals("正在同步银河车况", ControlPolicy.liveControlNotice("正在同步银河车况", false, false, true));
     }
 
-    @Test public void treatsWidgetLoadingAsTransientBlock() {
+    @Test public void treatsWidgetLoadingAndConfirmationOverlayWaitAsTransientBlocks() {
         assertTrue(ControlPolicy.isTransientWidgetBlock("loading", "加载中"));
         assertTrue(ControlPolicy.isTransientWidgetBlock("", "加载中"));
+        assertTrue(ControlPolicy.isTransientWidgetBlock("", "等待官方卡片更新"));
         assertFalse(ControlPolicy.isTransientWidgetBlock("unknown", "请在手机核对车门锁态"));
         assertFalse(ControlPolicy.isTransientWidgetBlock("", ""));
     }

@@ -371,8 +371,33 @@ final class WidgetTree {
         return icon != null;
     }
 
+    static boolean viewNeedsLayoutBounds(int width, int height, boolean layoutRequested) {
+        return width <= 0 || height <= 0 || layoutRequested;
+    }
+
+    private static boolean viewNeedsLayout(View view) {
+        return view != null && viewNeedsLayoutBounds(view.getWidth(), view.getHeight(), view.isLayoutRequested());
+    }
+
+    boolean confirmOverlayNeedsLayout(View root) {
+        if (root == null) return false;
+        var overlay = config.controls != null ? config.controls.confirmOverlay() : null;
+        String containerName = overlay != null ? overlay.container() : config.confirm;
+        if (containerName == null || containerName.isEmpty()) return false;
+        View panel = named(root, containerName);
+        if (panel == null) return false;
+        if (viewNeedsLayout(panel)) return true;
+        String acceptName = overlay != null ? overlay.accept() : config.accept;
+        if (acceptName != null && !acceptName.isEmpty() && viewNeedsLayout(named(panel, acceptName))) {
+            return true;
+        }
+        String cancelName = overlay != null ? overlay.cancel() : config.cancel;
+        return cancelName != null && !cancelName.isEmpty() && viewNeedsLayout(named(panel, cancelName));
+    }
+
     boolean anyVisibleSlotNeedsLayout(View root) {
         if (root == null) return false;
+        if (confirmOverlayNeedsLayout(root)) return true;
         for (BrandConfig.Slot model : config.slotModels) {
             if (model.isCollectionItem()) {
                 View col = named(root, model.collection());

@@ -91,8 +91,10 @@ final class ControlPolicy {
         return armed ? "" : "请在手机点击「允许车控」";
     }
 
-    /** Transient widget refresh states ("loading") should not spam passive diagnostic warnings. */
+    /** Transient widget refresh or confirmation-overlay wait states should not spam passive diagnostic warnings. */
     static boolean isTransientWidgetBlock(String slotState, String blockedReason) {
-        return "loading".equals(slotState) || "加载中".equals(blockedReason);
+        return "loading".equals(slotState)
+                || "加载中".equals(blockedReason)
+                || GalaxyWidgets.WAITING_FOR_WIDGET_REASON.equals(blockedReason);
     }
 }

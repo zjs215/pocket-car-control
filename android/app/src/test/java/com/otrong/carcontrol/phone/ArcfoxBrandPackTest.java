@@ -358,4 +358,51 @@ public final class ArcfoxBrandPackTest {
         var lockTile = QuickSettingsTilePolicy.evaluate(CarAction.LOCK, true, realCarControls.get(CarAction.LOCK), true);
         assertEquals(QuickSettingsTilePolicy.TileState.ACTIVE, lockTile.state());
     }
+
+    @Test public void allowsSecondTapConfirmOverlayWithoutForegroundLaunchAndSuppressesTransientWaitWarnings() throws Exception {
+        BrandPack arcfoxPack = BrandPack.parse(arcfoxJson());
+        BrandConfig arcfox = new BrandConfig(arcfoxPack);
+        assertFalse(arcfox.controls.foregroundLaunch());
+
+        // Real-car Alpha S5 ("我的新阿尔法S5", "电量 91% 续航 606km") telemetry reading
+        long now = LocalDateTime.of(2026, 12, 22, 9, 6, 28).atZone(ZONE).toInstant().toEpochMilli();
+        Map<String, String> texts = Map.of(
+                "tv_vehicle_model", "我的新阿尔法S5",
+                "tv_millage_info", "电量 91% 续航 606km",
+                "tv_widget_feedback", ""
+        );
+        VehicleStatus alphaS5 = arcfoxPack.read(k -> texts.getOrDefault(k, ""),
+                "widget_root_layout"::equals, names -> null, now, ZONE, true);
+        assertEquals(Integer.valueOf(606), alphaS5.electricKm());
+        assertEquals(Integer.valueOf(91), alphaS5.electricPercent());
+
+        // Regression for 09:06:28 immediate failure on OPPO Watch X3:
+        // Arcfox (and Li Auto) have foregroundLaunch=false in pack controls, so second-tap confirmOverlay
+        // completion MUST succeed when user leaves foregroundLaunchEnabled=false, even with screen off / locked.
+        assertTrue(ActionRouter.canCompleteSecondTap(
+                true, true, true, arcfox.controls.foregroundLaunch(), false, false, true));
+        assertTrue(ActionRouter.canCompleteSecondTap(
+                true, true, true, arcfox.controls.foregroundLaunch(), false, true, false));
+        // Opt-in foregroundLaunch=true also succeeds
+        assertTrue(ActionRouter.canCompleteSecondTap(
+                true, true, true, arcfox.controls.foregroundLaunch(), true, false, true));
+        // Disarmed or disconnected wear session still blocks second tap safely
+        assertFalse(ActionRouter.canCompleteSecondTap(
+                true, false, true, arcfox.controls.foregroundLaunch(), false, true, false));
+        assertFalse(ActionRouter.canCompleteSecondTap(
+                true, true, false, arcfox.controls.foregroundLaunch(), false, true, false));
+        // A brand that explicitly requires foregroundLaunch=true blocks when toggle is disabled
+        assertFalse(ActionRouter.canCompleteSecondTap(
+                true, true, true, true, false, true, false));
+
+        // Newly visible confirmOverlay buttons transitioning from GONE (0x0) force a layoutForScan pass
+        assertTrue(WidgetTree.viewNeedsLayoutBounds(0, 0, false));
+        assertTrue(WidgetTree.viewNeedsLayoutBounds(120, 0, false));
+        assertTrue(WidgetTree.viewNeedsLayoutBounds(120, 32, true));
+        assertFalse(WidgetTree.viewNeedsLayoutBounds(120, 32, false));
+
+        // While layout_confirm_overlay is visible before :widget_system dismisses it asynchronously,
+        // WAITING_FOR_WIDGET ("等待官方卡片更新") must not spam "车锁暂不可用" / "车窗暂不可用" warnings.
+        assertTrue(ControlPolicy.isTransientWidgetBlock("", GalaxyWidgets.WAITING_FOR_WIDGET_REASON));
+    }
 }

@@ -40,6 +40,29 @@ public final class ForegroundLaunchPolicyTest {
                 && ForegroundLaunchPolicy.WAKE_LOCK_TIMEOUT_MS <= 3_000L);
     }
 
+    @Test public void brandAwareDispatchGateNeverBlocksPureBackgroundBrandsWhenToggleDisabled() {
+        // Pure background-broadcast brands (e.g. Arcfox, Li Auto) with foregroundLaunchEnabled=false
+        // must NEVER be blocked or acquire foreground wake locks, even if screen is off / keyguard locked.
+        assertFalse(ForegroundLaunchPolicy.requiresForegroundGate(false, false));
+        assertFalse(ForegroundLaunchPolicy.shouldBlockDispatch(false, false, true, false));
+        assertFalse(ForegroundLaunchPolicy.shouldBlockDispatch(false, false, false, true));
+        assertFalse(ForegroundLaunchPolicy.needsDispatchWakeAttempt(false, false, false, true));
+
+        // Brands declaring foregroundLaunch=true ARE blocked until user enables foregroundLaunchEnabled.
+        assertTrue(ForegroundLaunchPolicy.requiresForegroundGate(true, false));
+        assertTrue(ForegroundLaunchPolicy.shouldBlockDispatch(true, false, true, false));
+        assertFalse(ForegroundLaunchPolicy.needsDispatchWakeAttempt(true, false, false, true));
+
+        // Once foregroundLaunchEnabled=true (on either declared or opt-in brands), dispatch proceeds
+        // and triggers wake attempts only when screen is off or keyguard is locked.
+        assertTrue(ForegroundLaunchPolicy.requiresForegroundGate(false, true));
+        assertFalse(ForegroundLaunchPolicy.shouldBlockDispatch(false, true, true, false));
+        assertFalse(ForegroundLaunchPolicy.needsDispatchWakeAttempt(false, true, true, false));
+        assertFalse(ForegroundLaunchPolicy.shouldBlockDispatch(false, true, false, true));
+        assertTrue(ForegroundLaunchPolicy.needsDispatchWakeAttempt(false, true, false, true));
+        assertTrue(ForegroundLaunchPolicy.needsDispatchWakeAttempt(true, true, true, true));
+    }
+
     @Test public void blockedHintOnlyAppliesWhenDisabled() {
         assertTrue(ForegroundLaunchPolicy.blockedHint(ForegroundLaunchPolicy.Readiness.DISABLED, "奇瑞汽车")
                 .contains("允许跳转官方 App 执行"));
