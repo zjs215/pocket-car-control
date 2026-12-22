@@ -155,6 +155,68 @@ public final class GalaxyLynkUnifiedKeyPickerTest {
         assertFalse(LynkKeyAutomation.shouldSuppressAutoLock(false));
     }
 
+    @Test
+    public void lynkZ20GeelyVehicleNameAndAllPickerModesStayBoundInsteadOfFallingBackToPendingBind() {
+        // 1. Real-car Lynk Z20 reproduction: even on pre-existing v0.7.3 saved prefs (no lynkKeyMatchMode),
+        // GeelyVehicle951 + 6B:F3:91:07:04:19 + car audio "领克Z20" must immediately be recognized as bound!
+        SharedPreferences z20SavedOn073 = fakePrefs();
+        z20SavedOn073.edit()
+                .putString("lynkKeyAddress", "6B:F3:91:07:04:19")
+                .putString("lynkReviewedPeerName", "GeelyVehicle951")
+                .putString("lynkOwnerReviewedAddressesV2", "6B:F3:91:07:04:19")
+                .putString(LynkKeyAutomation.CAR_AUDIO_ADDRESS, "AA:BB:CC:DD:E0:C1")
+                .putString(LynkKeyAutomation.CAR_AUDIO_NAME, "领克Z20")
+                .apply();
+        assertTrue(LynkKeyAutomation.isAddressReviewed(z20SavedOn073));
+        GenericKeyProfile z20Profile = LynkKeyAutomation.toPickerProfile(z20SavedOn073);
+        assertEquals("6B:F3:91:07:04:19", z20Profile.address());
+        assertEquals("GeelyVehicle951", z20Profile.keyName());
+        assertEquals(GenericKeyProfile.MatchMode.EXACT_NAME, z20Profile.matchMode());
+        assertEquals("领克Z20", z20Profile.carAudioName());
+
+        // 2. Explicit NAME_PREFIX mode saved from GenericKeyBindDialog stays bound and preserves mode across brand switch
+        SharedPreferences prefixPrefs = fakePrefs();
+        SharedPreferences lynkPlan = fakePrefs();
+        prefixPrefs.edit()
+                .putString("brand", BrandConfig.LYNKCO.id)
+                .putString("lynkKeyAddress", "6B:F3:91:07:04:19")
+                .putString("lynkReviewedPeerName", "GeelyVehicle")
+                .putString(LynkKeyAutomation.MATCH_MODE, GenericKeyProfile.MatchMode.NAME_PREFIX.id)
+                .putString("lynkOwnerReviewedAddressesV2", "6B:F3:91:07:04:19")
+                .apply();
+        assertTrue(LynkKeyAutomation.isAddressReviewed(prefixPrefs));
+        assertEquals(GenericKeyProfile.MatchMode.NAME_PREFIX,
+                LynkKeyAutomation.toPickerProfile(prefixPrefs).matchMode());
+
+        BrandProfileStore.saveSnapshot(prefixPrefs, lynkPlan, BrandConfig.LYNKCO);
+        prefixPrefs.edit().remove(LynkKeyAutomation.MATCH_MODE).apply();
+        BrandProfileStore.restoreSnapshot(prefixPrefs, lynkPlan, BrandConfig.LYNKCO);
+        assertEquals(GenericKeyProfile.MatchMode.NAME_PREFIX.id,
+                prefixPrefs.getString(LynkKeyAutomation.MATCH_MODE, ""));
+        assertTrue(LynkKeyAutomation.isAddressReviewed(prefixPrefs));
+
+        // 3. Explicit ADDRESS_ONLY ("仅 MAC") mode for unnamed BLE key ("未命名蓝牙设备") stays bound
+        SharedPreferences macOnlyPrefs = fakePrefs();
+        macOnlyPrefs.edit()
+                .putString("lynkKeyAddress", "51:2E:39:34:EB:5D")
+                .putString("lynkReviewedPeerName", "")
+                .putString(LynkKeyAutomation.MATCH_MODE, GenericKeyProfile.MatchMode.ADDRESS_ONLY.id)
+                .putString("lynkOwnerReviewedAddressesV2", "51:2E:39:34:EB:5D")
+                .apply();
+        assertTrue(LynkKeyAutomation.isAddressReviewed(macOnlyPrefs));
+        assertEquals(GenericKeyProfile.MatchMode.ADDRESS_ONLY,
+                LynkKeyAutomation.toPickerProfile(macOnlyPrefs).matchMode());
+        GalaxyKeyPeer unnamedConnected = new GalaxyKeyPeer("51:2E:39:34:EB:5D", "", true);
+        CarKeyConnections unnamedSnapshot = new CarKeyConnections(
+                CarKeyConnections.State.READY, java.util.List.of(unnamedConnected));
+        assertTrue(LynkKeyLink.canControl(
+                unnamedSnapshot,
+                "51:2E:39:34:EB:5D",
+                "",
+                GenericKeyProfile.MatchMode.ADDRESS_ONLY,
+                LynkKeyAutomation.readReviewedAddresses(macOnlyPrefs)));
+    }
+
     @SuppressWarnings("unchecked")
     private static SharedPreferences fakePrefs() {
         Map<String, Object> data = new HashMap<>();

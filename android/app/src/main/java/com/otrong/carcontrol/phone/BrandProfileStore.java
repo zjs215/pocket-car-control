@@ -81,6 +81,7 @@ final class BrandProfileStore {
     private static final List<PrefKey> LYNK_KEY_PREFS = List.of(
             new PrefKey("lynkKeyAddress", KeyType.STRING),
             new PrefKey("lynkReviewedPeerName", KeyType.STRING),
+            new PrefKey(LynkKeyAutomation.MATCH_MODE, KeyType.STRING),
             new PrefKey("lynkOwnerReviewedAddressesV2", KeyType.STRING),
             new PrefKey("lynkKeyConfirmedAddresses", KeyType.STRING),
             new PrefKey(LynkKeyAutomation.CAR_AUDIO_ADDRESS, KeyType.STRING),

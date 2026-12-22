@@ -19,6 +19,22 @@ public final class LynkKeyRangingTest {
             assertFalse(LynkKeyLink.matchesAdvertisement(ADDRESS, NAME, ADDRESS, other));
         }
         assertFalse(LynkKeyLink.matchesAdvertisement(ADDRESS, "Lynk&Co007", ADDRESS, "Lynk&Co007"));
+
+        // SEA-platform Lynk Z20 BLE key ("GeelyVehicle951") & picker modes (prefix / MAC-only)
+        String z20Addr = "6B:F3:91:07:04:19";
+        assertTrue(LynkKeyLink.matchesAdvertisement(z20Addr, "GeelyVehicle951", z20Addr, "GeelyVehicle951"));
+        assertTrue(LynkKeyLink.matchesAdvertisement(z20Addr, "GeelyVehicle951", z20Addr, ""));
+        assertFalse(LynkKeyLink.matchesAdvertisement(z20Addr, "GeelyVehicle951", z20Addr, "GeelyVehicle999"));
+
+        assertTrue(LynkKeyLink.matchesAdvertisement(
+                z20Addr, "GeelyVehicle", GenericKeyProfile.MatchMode.NAME_PREFIX, z20Addr, "GeelyVehicle951"));
+        assertFalse(LynkKeyLink.matchesAdvertisement(
+                z20Addr, "GeelyVehicle", GenericKeyProfile.MatchMode.NAME_PREFIX, z20Addr, "OtherDevice"));
+
+        assertTrue(LynkKeyLink.matchesAdvertisement(
+                z20Addr, "", GenericKeyProfile.MatchMode.ADDRESS_ONLY, z20Addr, ""));
+        assertTrue(LynkKeyLink.matchesAdvertisement(
+                z20Addr, "", GenericKeyProfile.MatchMode.ADDRESS_ONLY, z20Addr, "UnnamedKey"));
     }
 
     @Test public void onlyTimedUnlockStartsThirtySecondsEarlyAndIdleWindowsPause() {

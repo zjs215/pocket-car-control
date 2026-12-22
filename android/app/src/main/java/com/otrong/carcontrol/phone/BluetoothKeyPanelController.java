@@ -627,9 +627,9 @@ final class BluetoothKeyPanelController {
             @Override public BrandConfig expectedBrand() { return BrandConfig.LYNKCO; }
             @Override public GenericKeyProfile existingProfile() { return key.toPickerProfile(); }
             @Override public GenericKeyProfile.MatchMode defaultMatchMode() {
-                return LynkKeyAutomation.defaultPickerMatchMode(key.savedName(), key.address());
+                return key.pickerOrDefaultMatchMode();
             }
-            @Override public String nameHint() { return "如 Lynk&CoVehicle12345"; }
+            @Override public String nameHint() { return "如 Lynk&CoVehicle12345 或 GeelyVehicle951"; }
             @Override public boolean requiresMacAddress() { return true; }
             @Override public String ruleNote() {
                 return "说明：领克专有测距引擎继续以 MAC + 车机名称（lynkReviewedPeerName）工作，匹配模式与 UUID/厂商 ID 不改变现有底层广播解析与测距状态机。";

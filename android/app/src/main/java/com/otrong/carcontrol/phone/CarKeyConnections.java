@@ -31,7 +31,7 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
         String lynkHint() {
             return switch (this) {
                 case NO_GATT_CONNECTION -> "等待领克钥匙连接。";
-                case NO_RECOGNIZED_VEHICLE -> "已读取蓝牙连接，未找到名称为 Lynk&CoVehicle 加数字的领克钥匙。";
+                case NO_RECOGNIZED_VEHICLE -> "已读取蓝牙连接，未找到 Lynk&CoVehicle 或 GeelyVehicle 开头的领克蓝牙钥匙。";
                 case MULTIPLE_VEHICLES -> "检测到多台领克车机，等待唯一的本车连接。";
                 default -> detail;
             };

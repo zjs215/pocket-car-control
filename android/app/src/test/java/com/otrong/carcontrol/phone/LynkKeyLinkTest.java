@@ -125,8 +125,41 @@ public final class LynkKeyLinkTest {
 
     @Test public void upgradeReusesReviewedAddressesOnlyForAnAcceptedSavedName() {
         assertTrue(LynkKeyLink.reviewedAddresses(BOUND_CAR.name(), CAR).contains(CAR));
+        assertTrue(LynkKeyLink.reviewedAddresses("GeelyVehicle951", CAR).contains(CAR));
         assertFalse(LynkKeyLink.reviewedAddresses(BOUND_CAR.name(), "").contains(CAR));
         assertFalse(LynkKeyLink.reviewedAddresses("Lynk&Co007", CAR).contains(CAR));
+        assertFalse(LynkKeyLink.reviewedAddresses("GeelyAuto", CAR).contains(CAR));
         assertFalse(LynkKeyLink.reviewedAddresses("", CAR).contains(CAR));
+    }
+
+    @Test public void seaPlatformGeelyVehicleKeySupportsBoundControlAddressRotationAndDisconnectLock() {
+        String z20Mac = "6B:F3:91:07:04:19";
+        GalaxyKeyPeer z20 = new GalaxyKeyPeer(z20Mac, "GeelyVehicle951", true);
+        GalaxyKeyPeer z20Rotated = new GalaxyKeyPeer(SECOND, "GEELYVEHICLE951", true);
+        GalaxyKeyPeer otherZ20 = new GalaxyKeyPeer(SECOND, "GeelyVehicle999", true);
+        GalaxyKeyPeer watch = new GalaxyKeyPeer(WATCH, "OPPO Watch", true);
+        GalaxyKeyAddresses z20Reviewed = LynkKeyLink.reviewedAddresses(z20.name(), z20Mac);
+
+        assertTrue(z20Reviewed.contains(z20Mac));
+        assertEquals(BOUND, link.observe(connected(z20, watch), z20, z20Reviewed, () -> false, 10));
+        assertTrue(LynkKeyLink.canControl(connected(z20, watch), z20Mac, z20.name(), z20Reviewed));
+        assertFalse(LynkKeyAutomation.isSnapshotDisconnectedForLock(connected(z20, watch), z20Mac, z20.name(), null));
+
+        // Same-name RPA rotation on SEA GeelyVehicle951
+        assertEquals(CHECKING_NAME, link.observe(connected(z20Rotated), z20, z20Reviewed, () -> false, 20));
+        assertEquals(RESTORED, link.observe(connected(z20Rotated), z20, z20Reviewed, () -> false, 1025));
+        // Rotated car still connected -> must NOT trigger disconnect auto-lock
+        assertFalse(LynkKeyAutomation.isSnapshotDisconnectedForLock(connected(z20Rotated), z20Mac, z20.name(), null));
+
+        // Another SEA car nearby does NOT match our bound Z20
+        assertEquals(OFFLINE, link.observe(connected(otherZ20), z20, z20Reviewed, () -> false, 2000));
+
+        // When Z20 disconnects while a BLE smartwatch stays GATT-connected, disconnect lock IS ready
+        assertTrue(LynkKeyAutomation.isSnapshotDisconnectedForLock(connected(watch), z20Mac, z20.name(), null));
+        assertTrue(LynkKeyAutomation.isSnapshotDisconnectedForLock(
+                new CarKeyConnections(CarKeyConnections.State.NO_GATT_CONNECTION), z20Mac, z20.name(), null));
+        // Bluetooth off or permission loss must never false-trigger disconnect lock
+        assertFalse(LynkKeyAutomation.isSnapshotDisconnectedForLock(
+                new CarKeyConnections(CarKeyConnections.State.BLUETOOTH_OFF), z20Mac, z20.name(), null));
     }
 }

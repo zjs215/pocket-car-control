@@ -28,6 +28,7 @@ final class LynkKeyAutomation {
     static final String CAR_AUDIO_ADDRESS = "lynkKeyCarAudioAddress";
     static final String CAR_AUDIO_NAME = "lynkKeyCarAudioName";
     private static final String REVIEWED_NAME = "lynkReviewedPeerName";
+    static final String MATCH_MODE = "lynkKeyMatchMode";
     private static final String REVIEWED_HISTORY = "lynkOwnerReviewedAddressesV2";
     private static final String MONITORING = "lynkKeyMonitoringEnabled";
     static final String RUN_ID = "lynkKeyRunId";
@@ -129,7 +130,7 @@ final class LynkKeyAutomation {
 
     String savedKeyLabel() {
         String active = address();
-        if (!BluetoothAdapter.checkBluetoothAddress(active)) return "";
+        if (!GenericKeyProfile.isValidMac(active)) return "";
         String name = savedName();
         String base = (name.isEmpty() ? "车机" : name) + " · 地址尾号 " + active.substring(active.length() - 5);
         String audioAddr = carAudioAddress();
@@ -159,6 +160,21 @@ final class LynkKeyAutomation {
         return GenericKeyProfile.MatchMode.EXACT_NAME;
     }
 
+    static GenericKeyProfile.MatchMode readPickerMatchMode(SharedPreferences prefs) {
+        if (prefs == null) return null;
+        String raw = prefs.getString(MATCH_MODE, "");
+        return raw == null || raw.isBlank() ? null : GenericKeyProfile.MatchMode.fromId(raw);
+    }
+
+    GenericKeyProfile.MatchMode pickerMatchMode() {
+        return readPickerMatchMode(prefs);
+    }
+
+    GenericKeyProfile.MatchMode pickerOrDefaultMatchMode() {
+        GenericKeyProfile.MatchMode explicit = pickerMatchMode();
+        return explicit != null ? explicit : defaultPickerMatchMode(savedName(), address());
+    }
+
     static GenericKeyProfile toPickerProfile(SharedPreferences prefs) {
         if (prefs == null) return GenericKeyProfile.EMPTY;
         String addr = GenericKeyProfile.normalizeMac(prefs.getString(ADDRESS, ""));
@@ -166,10 +182,12 @@ final class LynkKeyAutomation {
         String history = prefs.getString(REVIEWED_HISTORY, "");
         String audioAddr = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
         String audioName = prefs.getString(CAR_AUDIO_NAME, "");
+        GenericKeyProfile.MatchMode explicit = readPickerMatchMode(prefs);
+        GenericKeyProfile.MatchMode mode = explicit != null ? explicit : defaultPickerMatchMode(name, addr);
         return new GenericKeyProfile(
                 addr,
                 name,
-                defaultPickerMatchMode(name, addr),
+                mode,
                 "",
                 GenericKeyProfile.NO_MANUFACTURER_ID,
                 history,
@@ -188,15 +206,30 @@ final class LynkKeyAutomation {
         return new PickerMapping(addr, deviceName, profile.carAudioAddress(), profile.carAudioName());
     }
 
+    static GalaxyKeyAddresses readReviewedAddresses(SharedPreferences prefs) {
+        if (prefs == null) return new GalaxyKeyAddresses("", "");
+        return LynkKeyLink.reviewedAddresses(
+                prefs.getString(REVIEWED_NAME, ""),
+                readPickerMatchMode(prefs),
+                prefs.getString(REVIEWED_HISTORY, ""));
+    }
+
+    static boolean isAddressReviewed(SharedPreferences prefs) {
+        return prefs != null
+                && GenericKeyProfile.isValidMac(prefs.getString(ADDRESS, ""))
+                && !readReviewedAddresses(prefs).encode().isEmpty();
+    }
+
     private GalaxyKeyAddresses reviewedAddresses() {
-        return LynkKeyLink.reviewedAddresses(savedName(), prefs.getString(REVIEWED_HISTORY, ""));
+        return readReviewedAddresses(prefs);
     }
 
     boolean addressReviewed() {
-        return BluetoothAdapter.checkBluetoothAddress(address()) && !reviewedAddresses().encode().isEmpty();
+        return isAddressReviewed(prefs);
     }
     boolean verifiedAddress(String address) { return reviewedAddresses().contains(address); }
     String savedName() { return prefs.getString(REVIEWED_NAME, ""); }
+    boolean canDiscoverBySavedName() { return LynkKeyLink.canDiscoverByName(savedName(), pickerMatchMode()); }
 
     String reviewedScanAddress(Run selected) {
         var addresses = reviewedAddresses();
@@ -204,7 +237,21 @@ final class LynkKeyAutomation {
     }
 
     CarKeyConnections.Candidate candidate(CarKeyConnections snapshot) {
-        return snapshot.candidate(GalaxyKeyPeer.Names.LYNK);
+        String name = savedName();
+        GenericKeyProfile.MatchMode mode = pickerMatchMode();
+        if (!name.isEmpty() || mode != null) {
+            if (LynkKeyLink.isRecognizedFullKeyName(name)) {
+                return snapshot.candidate(LynkKeyLink.namesFamilyFor(name));
+            }
+            var matched = LynkKeyLink.matchingPeer(snapshot, address(), name, mode);
+            if (matched != null) return new CarKeyConnections.Candidate(CarKeyConnections.State.READY, matched);
+            if (snapshot.state() != CarKeyConnections.State.READY) {
+                return new CarKeyConnections.Candidate(snapshot.state(), null);
+            }
+        }
+        var lynk = snapshot.candidate(GalaxyKeyPeer.Names.LYNK);
+        if (lynk.state() != CarKeyConnections.State.NO_RECOGNIZED_VEHICLE) return lynk;
+        return snapshot.candidate(GalaxyKeyPeer.Names.GALAXY);
     }
 
     LynkKeyLink.Match checkAddress(CarKeyConnections snapshot, long now) {
@@ -213,13 +260,15 @@ final class LynkKeyAutomation {
             return LynkKeyLink.Match.OFFLINE;
         }
         String active = address();
+        String name = savedName();
+        var mode = pickerMatchMode();
         var reviewed = reviewedAddresses();
-        var match = link.observe(snapshot, new GalaxyKeyPeer(active, savedName(), true), reviewed,
+        var match = link.observe(snapshot, new GalaxyKeyPeer(active, name, true), mode, reviewed,
                 () -> transport.isConnected(app, active), now);
-        var peer = candidate(snapshot).peer();
+        var peer = LynkKeyLink.matchingPeer(snapshot, active, name, mode);
         if (match == LynkKeyLink.Match.RESTORED && peer != null) {
             boolean previouslyReviewed = reviewed.contains(peer.address());
-            if (previouslyReviewed || GalaxyKeyPeer.Names.LYNK.isFullName(savedName())) {
+            if (previouslyReviewed || LynkKeyLink.canDiscoverByName(name, mode)) {
                 reviewed = new GalaxyKeyAddresses(peer.address(), reviewed.encode());
             }
             prefs.edit().putString(REVIEWED_HISTORY, reviewed.encode()).putString(ADDRESS, peer.address()).apply();
@@ -237,7 +286,7 @@ final class LynkKeyAutomation {
         if ((!app.phoneVisible() && run == null) || active.isEmpty() || !addressReviewed() || verifiedAddress(active)
                 || !matchesWidget() || !MiHomeNotificationListener.identifiesCurrentKeyPeer(BrandConfig.LYNKCO, active)) return;
         // A connected notice with no device, another address or a conflicting live car cannot vouch for a rotation.
-        if (!LynkKeyLink.matchesConnectedPeer(CarKeyConnections.read(app), active, savedName())) return;
+        if (!LynkKeyLink.matchesConnectedPeer(CarKeyConnections.read(app), active, savedName(), pickerMatchMode())) return;
         var history = new GalaxyKeyAddresses(active, reviewedAddresses().encode());
         prefs.edit().putString(REVIEWED_HISTORY, history.encode()).apply();
         status = "领克钥匙已核对新的本车地址";
@@ -247,12 +296,25 @@ final class LynkKeyAutomation {
     void clearObservation() { link.clear(); }
 
     boolean matchesReviewedName(GalaxyKeyPeer peer) {
-        return addressReviewed() && GalaxyKeyPeer.Names.LYNK.fullMatch(savedName(), peer);
+        if (!addressReviewed() || peer == null || !peer.lowEnergy()) return false;
+        String name = savedName();
+        if (LynkKeyLink.isRecognizedFullKeyName(name)) {
+            return LynkKeyLink.namesFamilyFor(name).fullMatch(name, peer);
+        }
+        GenericKeyProfile.MatchMode mode = pickerMatchMode();
+        if (mode == GenericKeyProfile.MatchMode.ADDRESS_ONLY) {
+            return peer.address().equalsIgnoreCase(address());
+        }
+        if (mode == GenericKeyProfile.MatchMode.NAME_PREFIX) {
+            String clean = name.trim();
+            return clean.length() >= 2 && peer.name().regionMatches(true, 0, clean, 0, clean.length());
+        }
+        return !name.isBlank() && peer.name().equalsIgnoreCase(name.trim());
     }
 
     String diagnostic() {
         var snapshot = CarKeyConnections.read(app);
-        int count = GalaxyKeyPeer.Names.LYNK.candidates(snapshot.peers()).size();
+        int count = LynkKeyLink.namesFamilyFor(savedName()).candidates(snapshot.peers()).size();
         long le = snapshot.peers().stream().filter(GalaxyKeyPeer::lowEnergy).map(GalaxyKeyPeer::address).distinct().count();
         long named = snapshot.peers().stream().filter(peer -> peer.lowEnergy() && !peer.name().isEmpty())
                 .map(GalaxyKeyPeer::address).distinct().count();
@@ -266,19 +328,31 @@ final class LynkKeyAutomation {
 
     boolean matchesBroadcast(Run selected, String address, String observedName) {
         return current(selected) && verifiedAddress(address)
-                && LynkKeyLink.matchesAdvertisement(selected.address(), savedName(), address, observedName);
+                && LynkKeyLink.matchesAdvertisement(selected.address(), savedName(), pickerMatchMode(), address, observedName);
     }
 
     boolean connectedForControl(Run selected) {
         return current(selected) && matchesWidget() && LynkKeyLink.canControl(CarKeyConnections.read(app),
-                selected.address(), savedName(), reviewedAddresses());
+                selected.address(), savedName(), pickerMatchMode(), reviewedAddresses());
     }
 
     boolean readyForDisconnectLock(Run selected) {
         if (!current(selected) || !matchesWidget() || !verifiedAddress(selected.address())) return false;
-        var candidate = candidate(CarKeyConnections.read(app));
-        return candidate.state() == CarKeyConnections.State.NO_GATT_CONNECTION
-                || candidate.state() == CarKeyConnections.State.READY && candidate.peer() == null;
+        return isSnapshotDisconnectedForLock(CarKeyConnections.read(app), selected.address(), savedName(), pickerMatchMode());
+    }
+
+    static boolean isSnapshotDisconnectedForLock(CarKeyConnections snapshot, String boundAddress,
+                                                 String savedName, GenericKeyProfile.MatchMode pickerMode) {
+        if (snapshot == null) return false;
+        if (snapshot.state() == CarKeyConnections.State.NO_GATT_CONNECTION) return true;
+        if (snapshot.state() != CarKeyConnections.State.READY) return false;
+        if (snapshot.includes(boundAddress)) return false;
+        if (LynkKeyLink.matchingPeer(snapshot, boundAddress, savedName, pickerMode) != null) return false;
+        if (LynkKeyLink.isRecognizedFullKeyName(savedName)) {
+            return snapshot.candidate(LynkKeyLink.namesFamilyFor(savedName)).state()
+                    == CarKeyConnections.State.NO_RECOGNIZED_VEHICLE;
+        }
+        return true;
     }
 
     boolean officialWakeEnabled() {
@@ -367,6 +441,7 @@ final class LynkKeyAutomation {
         if (run != null) stop("重新绑定车机，监测已暂停");
         var history = new GalaxyKeyAddresses(peer.address(), keepSettings ? reviewedAddresses().encode() : "");
         var editor = prefs.edit().putString(ADDRESS, peer.address()).putString(REVIEWED_NAME, peer.name())
+                .remove(MATCH_MODE)
                 .putString(REVIEWED_HISTORY, history.encode()).remove(CONFIRMED_ADDRESSES)
                 .putInt(WIDGET_ID, reviewed.id()).putString(WIDGET_SIGNATURE, reviewed.signature())
                 .remove(NOTICE_DISMISSED);
@@ -404,6 +479,7 @@ final class LynkKeyAutomation {
         var editor = prefs.edit()
                 .putString(ADDRESS, mapped.address())
                 .putString(REVIEWED_NAME, mapped.deviceName())
+                .putString(MATCH_MODE, draft.matchMode().id)
                 .putString(REVIEWED_HISTORY, history.encode())
                 .remove(CONFIRMED_ADDRESSES)
                 .putInt(WIDGET_ID, reviewed.id())

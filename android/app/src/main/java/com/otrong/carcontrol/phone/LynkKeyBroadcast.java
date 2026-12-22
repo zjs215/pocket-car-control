@@ -91,7 +91,7 @@ final class LynkKeyBroadcast {
                         if (key.matchesBroadcast(run, sample.address(), name)) samples.accept(sample);
                         else if (KeyReconnectDiscovery.matchesName(nameFilter, advertised)
                                 || !nameFilter.isEmpty()
-                                && LynkKeyLink.matchesAdvertisement(reviewedAddress, nameFilter, sample.address(), name)) {
+                                && LynkKeyLink.matchesAdvertisement(reviewedAddress, nameFilter, key.pickerMatchMode(), sample.address(), name)) {
                             reconnectSamples.accept(sample);
                         }
                     }, code -> failed(SystemClock.elapsedRealtime(), code));

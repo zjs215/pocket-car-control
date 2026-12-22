@@ -590,7 +590,7 @@ public final class LynkKeyService extends Service {
             keepAwakeForRanging(now);
         }
         sameVehicle = verified;
-        boolean discoverByName = !verified && (allowWake || GalaxyKeyPeer.Names.LYNK.isFullName(app.lynkKey.savedName()));
+        boolean discoverByName = !verified && (allowWake || app.lynkKey.canDiscoverBySavedName());
         if (!discoverByName) reconnectDiscovery.clear();
         if (verified && engine.sampleFresh(now)) broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
         else if (snapshot.state() == CarKeyConnections.State.BLUETOOTH_OFF) broadcast.pause(GalaxyProximity.ScanState.PAUSED);
