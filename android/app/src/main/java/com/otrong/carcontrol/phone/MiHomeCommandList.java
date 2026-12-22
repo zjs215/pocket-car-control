@@ -13,13 +13,27 @@ import java.util.Set;
 final class MiHomeCommandList {
     enum CardState { UNBOUND, UNREADABLE, PARTIAL, READABLE }
 
-    record Row(String label, String status, String code) {
-        @Override public String toString() { return label + " · " + status + "\n" + code; }
+    record Row(MiHomeVoice.Command command, String label, String status, String code, boolean customized) {
+        Row(String label, String status, String code) {
+            this(null, label, status, code, false);
+        }
+
+        @Override public String toString() {
+            return label + " · " + status + (customized ? " · 已自定义" : "") + "\n" + code;
+        }
     }
     record Snapshot(CardState state, List<String> functions, List<Row> rows) {}
 
     static Snapshot read(BrandConfig brand, int cardId, boolean readable, Set<String> visibleSlots,
                          Map<CarAction, BrandAdapter.Control> controls) {
+        return read(brand, cardId, readable, visibleSlots, controls, MiHomeCustomCommands.Rules.DEFAULT);
+    }
+
+    static Snapshot read(BrandConfig brand, int cardId, boolean readable, Set<String> visibleSlots,
+                         Map<CarAction, BrandAdapter.Control> controls,
+                         MiHomeCustomCommands.Rules customRules) {
+        MiHomeCustomCommands.Rules activeRules = customRules == null
+                ? MiHomeCustomCommands.Rules.DEFAULT : customRules;
         Map<CarAction, BrandAdapter.Control> visibleControls = new LinkedHashMap<>();
         Set<String> resolvedSlots = new LinkedHashSet<>();
         Set<String> functions = new LinkedHashSet<>();
@@ -43,8 +57,12 @@ final class MiHomeCommandList {
 
         List<Row> rows = new ArrayList<>();
         for (MiHomeVoice.Command command : brand.readOnly() ? new MiHomeVoice.Command[0] : MiHomeVoice.commands(brand.namespace)) {
-            rows.add(new Row(label(brand, command), status(brand, command, visibleControls, state),
-                    brand.namespace + ":" + command.name()));
+            rows.add(new Row(
+                    command,
+                    label(brand, command),
+                    status(brand, command, visibleControls, state),
+                    activeRules.effectiveCode(brand.namespace, command),
+                    activeRules.isCustomized(command)));
         }
         return new Snapshot(state, List.copyOf(functions), List.copyOf(rows));
     }

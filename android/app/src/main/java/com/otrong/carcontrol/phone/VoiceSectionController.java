@@ -21,7 +21,11 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.ArrayAdapter;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -59,6 +63,7 @@ final class VoiceSectionController {
     }
 
     private record MiHomeCopyPage(BrandConfig brand, AlertDialog dialog, TextView summary,
+                                  TextView customHint, Button resetCustomBtn,
                                   List<MiHomeCommandList.Row> rows, ArrayAdapter<MiHomeCommandList.Row> adapter) {}
 
     private final Activity activity;
@@ -213,11 +218,16 @@ final class VoiceSectionController {
             voiceStatus.setText(status);
             return;
         }
+        String customBadge = app.miHomeCustomRules().summaryBadge();
+        if (!customBadge.isEmpty()) {
+            status.append(" · ").append(customBadge);
+        }
         var attempt = app.miHomeVoiceStatus.testAttempt(app.brand);
         if (attempt != null) {
             long remaining = attempt.timeRemaining(System.currentTimeMillis());
+            String expectedTest = app.miHomeCommandCode(MiHomeVoice.Command.TEST);
             status.append("\n").append(attempt.entry().label)
-                    .append(remaining > 0 ? " · 等待 TEST" : " · 本次测试超时");
+                    .append(remaining > 0 ? (" · 等待 " + expectedTest) : " · 本次测试超时");
             if (remaining > 0) voiceStatus.postDelayed(refreshVoiceTest, remaining);
         }
         var control = app.miHomeVoiceStatus.lastControl(app.brand);
@@ -319,10 +329,21 @@ final class VoiceSectionController {
     private void showVoiceSetup() {
         if (app.needsBrandSelection()) return;
         TestEntry[] entries = TestEntry.values();
-        String[] choices = {"复制米家指令码", "米家手动测试", "手机按键锁屏测试", "穿戴小爱锁屏测试"};
+        String customBadge = app.miHomeCustomRules().summaryBadge();
+        String prefixItem = customBadge.isEmpty()
+                ? "自定义指令与多车隔离（防两辆同品牌车同时触发）"
+                : ("自定义指令与多车隔离 · " + customBadge);
+        String[] choices = {
+                "复制与自定义米家指令码",
+                prefixItem,
+                "米家手动测试",
+                "手机按键锁屏测试",
+                "穿戴小爱锁屏测试"
+        };
         dialogs.builder().setTitle("米家语音配置与测试").setItems(choices, (dialog, index) -> {
             if (index == 0) showVoiceCommands();
-            else showMiHomeTestGuide(entries[index - 1]);
+            else if (index == 1) showEditCustomPrefixDialog(app.brand, this::showVoiceSetup);
+            else showMiHomeTestGuide(entries[index - 2]);
         }).setNegativeButton("关闭", null).show();
     }
 
@@ -332,9 +353,10 @@ final class VoiceSectionController {
             case PHONE -> "先在手机系统设置开启按键唤醒小爱。开始后锁屏，用系统设置的按键唤起小爱，再说「执行车控测试」。";
             case WEARABLE -> "确认手环或手表已连接手机。开始后锁住手机，在穿戴设备上唤起小爱，再说「执行车控测试」。";
         };
+        String testCode = app.miHomeCommandCode(MiHomeVoice.Command.TEST);
         dialogs.builder().setTitle(entry.label + "测试")
                 .setMessage("先在米家准备名为「车控测试」的手动场景，手机通知内容填入 "
-                        + app.brand.namespace + ":TEST。\n\n" + steps
+                        + testCode + "。\n\n" + steps
                         + "\n\n请在 3 分钟内仅用此次选定的入口触发，再回到这里查看时间或超时状态。TEST 只测试通知接收。")
                 .setNegativeButton("返回", (dialog, which) -> showVoiceSetup())
                 .setPositiveButton("开始测试", (dialog, which) -> {
@@ -362,8 +384,51 @@ final class VoiceSectionController {
         ui.add(header, ui.text("米家语音仅支持当前官方小组件已配置的功能。"
                 + "请在" + brand.appName + " App 的小组件配置中添加功能，返回后点「刷新配置」。",
                 15, PhoneUiKit.INK, false), 0);
-        TextView summary = ui.text("", 15, PhoneUiKit.MUTED, false);
-        ui.add(header, summary, 10);
+        TextView summary = ui.text("", 14, PhoneUiKit.MUTED, false);
+        ui.add(header, summary, 8);
+
+        LinearLayout customBox = ui.column();
+        customBox.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        ui.bindSurface(customBox, PhoneUiKit.CONTROL, 12);
+        TextView customHint = ui.text("", 13, PhoneUiKit.INK, false);
+        customHint.setLineSpacing(ui.dp(2), 1f);
+        customBox.addView(customHint);
+
+        LinearLayout customActions = ui.row();
+        AlertDialog[] holder = new AlertDialog[1];
+        Button prefixBtn = ui.button("设置车辆专属前缀", () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showEditCustomPrefixDialog(brand, this::showVoiceCommands);
+        });
+        prefixBtn.setTextSize(13f);
+        prefixBtn.setMinHeight(ui.dp(38));
+        prefixBtn.setMinimumHeight(ui.dp(38));
+        customActions.addView(prefixBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button resetCustomBtn = ui.button("恢复默认", () -> {
+            dialogs.builder()
+                    .setTitle("恢复默认米家指令？")
+                    .setMessage("将清除当前" + brand.name + "设置的车辆专属前缀与所有单条自定义通知内容，恢复为 " + brand.namespace + ":指令。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认恢复", (d, w) -> {
+                        app.resetAllMiHomeCustomCommands();
+                        updateMiHomeVoiceStatus();
+                        if (app.widgets != null) {
+                            updateMiHomeCopyPage(app.widgets.primary(), app.widgets.resolve());
+                        }
+                        host.toast("已恢复默认米家指令");
+                    })
+                    .show();
+        });
+        resetCustomBtn.setTextSize(13f);
+        resetCustomBtn.setMinHeight(ui.dp(38));
+        resetCustomBtn.setMinimumHeight(ui.dp(38));
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(-2, -2);
+        resetLp.setMarginStart(ui.dp(8));
+        customActions.addView(resetCustomBtn, resetLp);
+        ui.add(customBox, customActions, 8);
+        ui.add(header, customBox, 10);
+
         list.addHeaderView(header, null, false);
         List<MiHomeCommandList.Row> rows = new ArrayList<>();
         ArrayAdapter<MiHomeCommandList.Row> adapter =
@@ -375,21 +440,23 @@ final class VoiceSectionController {
                 .setNegativeButton("返回", (ignored, which) -> showVoiceSetup())
                 .setPositiveButton("刷新配置", null)
                 .show();
-        MiHomeCopyPage page = new MiHomeCopyPage(brand, dialog, summary, rows, adapter);
+        holder[0] = dialog;
+        MiHomeCopyPage page = new MiHomeCopyPage(brand, dialog, summary, customHint, resetCustomBtn, rows, adapter);
         miHomeCopyPage = page;
         dialog.setOnDismissListener(ignored -> {
             if (miHomeCopyPage == page) miHomeCopyPage = null;
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (brand != app.brand
-                    || !(parent.getItemAtPosition(position) instanceof MiHomeCommandList.Row command)) return;
+                    || !(parent.getItemAtPosition(position) instanceof MiHomeCommandList.Row commandRow)) return;
             dialog.dismiss();
-            showMiHomeSetupGuide(command.code());
+            showMiHomeSetupGuide(commandRow);
         });
-        updateMiHomeCopyPage(app.widgets.primary(), app.widgets.resolve());
+        updateMiHomeCopyPage(app.widgets == null ? null : app.widgets.primary(),
+                app.widgets == null ? Map.of() : app.widgets.resolve());
         Button refresh = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         refresh.setOnClickListener(view -> {
-            if (miHomeCopyPage != page || brand != app.brand) return;
+            if (miHomeCopyPage != page || brand != app.brand || app.widgets == null) return;
             refresh.setEnabled(false);
             app.actions.refresh((state, note) -> {
                 if (miHomeCopyPage != page || brand != app.brand) return;
@@ -407,10 +474,11 @@ final class VoiceSectionController {
             page.dialog().dismiss();
             return;
         }
-        boolean readable = card != null && app.widgets.canReadControlConfiguration(card);
+        boolean readable = card != null && app.widgets != null && app.widgets.canReadControlConfiguration(card);
         Set<String> slots = readable ? app.widgets.visibleControlSlots(card) : Set.of();
+        MiHomeCustomCommands.Rules customRules = app.miHomeCustomRules();
         MiHomeCommandList.Snapshot snapshot = MiHomeCommandList.read(
-                app.brand, card == null ? NO_WIDGET : card.id, readable, slots, controls);
+                app.brand, card == null ? NO_WIDGET : card.id, readable, slots, controls, customRules);
         String functions = String.join("、", snapshot.functions());
         String summary = switch (snapshot.state()) {
             case UNBOUND -> "尚未绑定" + app.brand.name + "官方小组件。";
@@ -420,13 +488,120 @@ final class VoiceSectionController {
             case READABLE -> functions.isEmpty() ? "当前小组件未配置车控功能。" : "已配置的功能：" + functions;
         };
         if (!summary.contentEquals(page.summary().getText())) page.summary().setText(summary);
+
+        String customDesc = customRules.isDefault()
+                ? ("多车隔离与自定义：当前使用默认前缀 " + app.brand.namespace
+                        + "。若同一米家账号下有两辆同品牌车，可设「车辆专属前缀」避免同时触发；点击下方任意条目也可单独自定义通知文案。")
+                : ("已启用自定义 · " + customRules.summaryBadge()
+                        + "\n本车仅响应下方自定义通知内容，不再响应默认 " + app.brand.namespace + " 指令，多车互不干扰。");
+        if (!customDesc.contentEquals(page.customHint().getText())) {
+            page.customHint().setText(customDesc);
+        }
+        page.resetCustomBtn().setVisibility(customRules.isDefault() ? View.GONE : View.VISIBLE);
+
         if (snapshot.rows().equals(page.rows())) return;
         page.rows().clear();
         page.rows().addAll(snapshot.rows());
         page.adapter().notifyDataSetChanged();
     }
 
-    private void showMiHomeSetupGuide(String code) {
+    private void showEditCustomPrefixDialog(BrandConfig brand, Runnable onBackOrDone) {
+        if (brand == null || brand != app.brand) return;
+        MiHomeCustomCommands.Rules currentRules = app.miHomeCustomRules();
+        ScrollView scroll = new ScrollView(dialogs.context());
+        LinearLayout box = ui.column();
+        box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
+        scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
+
+        TextView intro = ui.text("同一米家账号绑定两辆同品牌车时，为每台手机/每辆车设置不同前缀（如「星舰7」「银河E5」），"
+                + "即可让本车全部指令自动变为「前缀:指令」并屏蔽默认指令，彻底避免一个通知两辆车同时解锁。",
+                14, PhoneUiKit.MUTED, false);
+        intro.setLineSpacing(ui.dp(3), 1f);
+        ui.add(box, intro, 0);
+
+        EditText input = new EditText(dialogs.context());
+        dialogs.styleInput(input);
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
+        input.setHint("默认：" + brand.namespace + "（留空恢复默认）");
+        input.setText(currentRules.customPrefix());
+        input.setSelection(input.getText().length());
+        ui.add(box, input, 10);
+
+        String vehicleName = app.vehicleName().trim();
+        if (!vehicleName.isEmpty()) {
+            Button fillVehicleBtn = ui.button("一键填入当前车名「" + vehicleName + "」", () -> {
+                String sanitized = vehicleName.replace(":", "").replace("：", "").trim();
+                input.setText(sanitized);
+                input.setSelection(input.getText().length());
+            });
+            fillVehicleBtn.setTextSize(13f);
+            fillVehicleBtn.setMinHeight(ui.dp(38));
+            fillVehicleBtn.setMinimumHeight(ui.dp(38));
+            ui.add(box, fillVehicleBtn, 8);
+        }
+
+        TextView preview = ui.text("", 13, PhoneUiKit.MINT, true);
+        preview.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        ui.add(box, preview, 10);
+
+        Runnable updatePreview = () -> {
+            String typed = input.getText().toString().trim();
+            while (typed.endsWith(":") || typed.endsWith("：")) {
+                typed = typed.substring(0, typed.length() - 1).trim();
+            }
+            String effective = typed.isEmpty() ? brand.namespace : typed;
+            MiHomeVoice.Command sampleCmd = MiHomeVoice.enabled(brand.namespace, MiHomeVoice.Command.UNLOCK)
+                    ? MiHomeVoice.Command.UNLOCK : MiHomeVoice.Command.LOCK_TOGGLE;
+            preview.setText("示例通知内容：" + effective + ":" + sampleCmd.name()
+                    + "  /  " + effective + ":TEST");
+        };
+        updatePreview.run();
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { updatePreview.run(); }
+        });
+
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle(brand.name + " · 车辆专属指令前缀")
+                .setView(scroll)
+                .setNegativeButton("取消", (d, w) -> {
+                    if (onBackOrDone != null) onBackOrDone.run();
+                })
+                .setPositiveButton("保存", null);
+        if (!currentRules.customPrefix().isEmpty()) {
+            builder.setNeutralButton("恢复默认前缀", (d, w) -> {
+                app.saveMiHomeCustomPrefix("");
+                updateMiHomeVoiceStatus();
+                host.toast("已恢复默认前缀 " + brand.namespace);
+                if (onBackOrDone != null) onBackOrDone.run();
+            });
+        }
+        AlertDialog dialog = builder.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            MiHomeCustomCommands.ValidationResult res =
+                    app.saveMiHomeCustomPrefix(input.getText().toString());
+            if (!res.valid()) {
+                host.toast(res.error());
+                return;
+            }
+            updateMiHomeVoiceStatus();
+            host.toast(res.normalized().isEmpty()
+                    ? ("已恢复默认前缀 " + brand.namespace)
+                    : ("已启用专属前缀「" + res.normalized() + "」，请复制新指令填入米家"));
+            dialog.dismiss();
+            if (onBackOrDone != null) onBackOrDone.run();
+        });
+    }
+
+    private void showMiHomeSetupGuide(MiHomeCommandList.Row row) {
+        BrandConfig brand = app.brand;
+        MiHomeVoice.Command cmd = row.command();
+        String code = cmd == null ? row.code() : app.miHomeCommandCode(cmd);
+        boolean hasOverride = cmd != null && app.miHomeCustomRules().hasCustomOverride(cmd);
+        boolean isTest = cmd == MiHomeVoice.Command.TEST || code.endsWith(":TEST");
+
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(24), ui.dp(2), ui.dp(24), ui.dp(12));
@@ -435,7 +610,57 @@ final class VoiceSectionController {
         TextView command = ui.text(code, 16, PhoneUiKit.INK, true);
         command.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         ui.add(content, command, 0);
-        String sceneName = code.endsWith(":TEST") ? "将测试场景命名为「车控测试」。"
+
+        if (cmd != null) {
+            AlertDialog[] holder = new AlertDialog[1];
+            LinearLayout editRow = ui.row();
+            Button customBtn = ui.button(hasOverride ? "修改自定义通知内容" : "自定义此条通知内容", () -> {
+                if (holder[0] != null) holder[0].dismiss();
+                showEditCommandOverrideDialog(brand, row);
+            });
+            customBtn.setTextSize(13f);
+            customBtn.setMinHeight(ui.dp(38));
+            customBtn.setMinimumHeight(ui.dp(38));
+            editRow.addView(customBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            if (hasOverride) {
+                Button resetOneBtn = ui.button("恢复此条默认", () -> {
+                    app.saveMiHomeCommandOverride(cmd, "");
+                    updateMiHomeVoiceStatus();
+                    host.toast("已恢复此条默认指令");
+                    if (holder[0] != null) holder[0].dismiss();
+                    showMiHomeSetupGuide(new MiHomeCommandList.Row(
+                            cmd, row.label(), row.status(), app.miHomeCommandCode(cmd),
+                            app.miHomeCustomRules().isCustomized(cmd)));
+                });
+                resetOneBtn.setTextSize(13f);
+                resetOneBtn.setMinHeight(ui.dp(38));
+                resetOneBtn.setMinimumHeight(ui.dp(38));
+                LinearLayout.LayoutParams resetOneLp = new LinearLayout.LayoutParams(-2, -2);
+                resetOneLp.setMarginStart(ui.dp(8));
+                editRow.addView(resetOneBtn, resetOneLp);
+            }
+            ui.add(content, editRow, 10);
+
+            String sceneName = isTest ? "将测试场景命名为「车控测试」。"
+                    : "把手动控制名称设为要对小爱说的口令。";
+            TextView steps = ui.text("1. 在米家进入「智能」，点「＋」新建手动控制。\n"
+                    + "2. 点「添加执行动作」，选择「通知」（手机通知）。\n"
+                    + "3. 将上方通知内容完整粘贴到米家「通知内容」。\n"
+                    + "4. " + sceneName + "然后保存。", 15, PhoneUiKit.MUTED, false);
+            steps.setLineSpacing(ui.dp(4), 1f);
+            ui.add(content, steps, 10);
+            ui.add(content, ui.text("米家示例 · 银河解锁", 13, PhoneUiKit.MUTED, true), 14);
+            ui.add(content, miHomeSceneExample(), 6);
+
+            holder[0] = dialogs.builder().setTitle("在米家添加手动控制 · " + row.label()).setView(scroll)
+                    .setNegativeButton("返回列表", (dialog, which) -> showVoiceCommands())
+                    .setPositiveButton("复制并打开米家", (dialog, which) -> copyVoiceCommandAndOpenMiHome(code))
+                    .show();
+            return;
+        }
+
+        String sceneName = isTest ? "将测试场景命名为「车控测试」。"
                 : "把手动控制名称设为要对小爱说的口令。";
         TextView steps = ui.text("1. 在米家进入「智能」，点「＋」新建手动控制。\n"
                 + "2. 点「添加执行动作」，选择「通知」（手机通知）。\n"
@@ -450,6 +675,65 @@ final class VoiceSectionController {
                 .setNegativeButton("取消", (dialog, which) -> showVoiceCommands())
                 .setPositiveButton("复制并打开米家", (dialog, which) -> copyVoiceCommandAndOpenMiHome(code))
                 .show();
+    }
+
+    private void showEditCommandOverrideDialog(BrandConfig brand, MiHomeCommandList.Row row) {
+        if (brand == null || brand != app.brand || row.command() == null) return;
+        MiHomeVoice.Command cmd = row.command();
+        MiHomeCustomCommands.Rules rules = app.miHomeCustomRules();
+        String defaultForPrefix = rules.effectivePrefix(brand.namespace) + ":" + cmd.name();
+        String currentOverride = rules.customOverride(cmd);
+
+        LinearLayout box = ui.column();
+        box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(6));
+        String shortAction = MiHomeVoice.commandLabel(brand.namespace, cmd);
+        String exampleText = app.vehicleName().trim() + shortAction;
+        TextView tip = ui.text("可输入任意专属通知内容（2–48 个字符，如「" + exampleText + "」）。"
+                + "保存后米家发送该通知即可触发「" + shortAction + "」，原默认指令将不再触发本车。",
+                14, PhoneUiKit.MUTED, false);
+        tip.setLineSpacing(ui.dp(3), 1f);
+        ui.add(box, tip, 0);
+
+        EditText input = new EditText(dialogs.context());
+        dialogs.styleInput(input);
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        input.setHint("默认：" + defaultForPrefix);
+        input.setText(currentOverride);
+        input.setSelection(input.getText().length());
+        ui.add(box, input, 10);
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle("自定义通知内容 · " + shortAction)
+                .setView(box)
+                .setNeutralButton("填入「" + exampleText + "」", null)
+                .setNegativeButton("取消", (d, w) -> showMiHomeSetupGuide(row))
+                .setPositiveButton("保存", null)
+                .show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            input.setText(exampleText);
+            input.setSelection(input.getText().length());
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            MiHomeCustomCommands.ValidationResult res =
+                    app.saveMiHomeCommandOverride(cmd, input.getText().toString());
+            if (!res.valid()) {
+                host.toast(res.error());
+                return;
+            }
+            updateMiHomeVoiceStatus();
+            host.toast(res.normalized().isEmpty()
+                    ? "已恢复跟随当前前缀"
+                    : ("已设为「" + res.normalized() + "」"));
+            dialog.dismiss();
+            MiHomeCustomCommands.Rules updatedRules = app.miHomeCustomRules();
+            showMiHomeSetupGuide(new MiHomeCommandList.Row(
+                    cmd,
+                    row.label(),
+                    row.status(),
+                    updatedRules.effectiveCode(brand.namespace, cmd),
+                    updatedRules.isCustomized(cmd)));
+        });
     }
 
     private View miHomeSceneExample() {

@@ -1,7 +1,20 @@
 package com.otrong.carcontrol.phone;
 
+import java.util.function.Function;
+
 final class MiHomeVoice implements VoiceAdapter {
     static final String PACKAGE = "com.xiaomi.smarthome";
+    private final Function<BrandConfig, MiHomeCustomCommands.Rules> rulesProvider;
+
+    MiHomeVoice() {
+        this(brand -> MiHomeCustomCommands.Rules.DEFAULT);
+    }
+
+    MiHomeVoice(Function<BrandConfig, MiHomeCustomCommands.Rules> rulesProvider) {
+        this.rulesProvider = rulesProvider == null
+                ? (brand -> MiHomeCustomCommands.Rules.DEFAULT)
+                : rulesProvider;
+    }
     private static final String[] FIELDS = {"正文", "展开正文", "标题"};
 
     enum Command {
@@ -344,38 +357,77 @@ final class MiHomeVoice implements VoiceAdapter {
     static boolean isSource(String packageName) { return PACKAGE.equals(packageName); }
 
     static Match match(CharSequence text, CharSequence bigText, CharSequence title) {
-        return match(BrandConfig.GALAXY_NAMESPACE, text, bigText, title);
+        return match(BrandConfig.GALAXY_NAMESPACE, MiHomeCustomCommands.Rules.DEFAULT, text, bigText, title);
     }
 
     static Match match(String namespace, CharSequence text, CharSequence bigText, CharSequence title) {
+        return match(namespace, MiHomeCustomCommands.Rules.DEFAULT, text, bigText, title);
+    }
+
+    static Match match(
+            String namespace,
+            MiHomeCustomCommands.Rules rules,
+            CharSequence text,
+            CharSequence bigText,
+            CharSequence title) {
         String activeNamespace = BrandConfig.canonicalVoiceNamespace(namespace);
+        MiHomeCustomCommands.Rules activeRules = rules == null ? MiHomeCustomCommands.Rules.DEFAULT : rules;
+        Command[] enabledCommands = commands(activeNamespace);
         CharSequence[] values = {text, bigText, title};
         Match match = null;
         for (int index = 0; index < values.length; index++) {
             CharSequence value = values[index];
             if (value == null) continue;
             String textField = value.toString();
+
+            Command matchedCommand = matchActiveCommand(activeNamespace, activeRules, enabledCommands, textField);
+            if (matchedCommand != null) {
+                if (match == null) match = new Match(matchedCommand, FIELDS[index]);
+                else if (match.command() != matchedCommand) return null;
+                continue;
+            }
+
             int separator = textField.indexOf(':');
             if (separator < 0) continue;
-            String fieldNamespace = BrandConfig.canonicalVoiceNamespace(textField.substring(0, separator));
+            String rawNamespace = textField.substring(0, separator);
+            String fieldNamespace = BrandConfig.canonicalVoiceNamespace(rawNamespace);
             String action = textField.substring(separator + 1);
-            Command command = null;
+            Command structuredCommand = null;
             for (Command candidate : Command.values()) {
                 if (candidate.name().equals(action)) {
-                    command = candidate;
+                    structuredCommand = candidate;
                     break;
                 }
             }
-            if (command == null) continue;
-            if (!fieldNamespace.equals(activeNamespace)) {
-                if (BrandConfig.knownVoiceNamespace(fieldNamespace)) return null;
-                continue;
+            if (structuredCommand == null) continue;
+            if (fieldNamespace.equals(activeNamespace)
+                    || BrandConfig.knownVoiceNamespace(fieldNamespace)
+                    || (!activeRules.customPrefix().isEmpty() && rawNamespace.equals(activeRules.customPrefix()))) {
+                return null;
             }
-            if (!enabled(activeNamespace, command)) return null;
-            if (match == null) match = new Match(command, FIELDS[index]);
-            else if (match.command() != command) return null;
         }
         return match;
+    }
+
+    private static Command matchActiveCommand(
+            String activeNamespace,
+            MiHomeCustomCommands.Rules activeRules,
+            Command[] enabledCommands,
+            String textField) {
+        if (textField == null || textField.isEmpty()) return null;
+        boolean allowGalaxyLegacyAlias = activeRules.customPrefix().isEmpty()
+                && BrandConfig.GALAXY_NAMESPACE.equals(activeNamespace);
+        for (Command candidate : enabledCommands) {
+            if (textField.equals(activeRules.effectiveCode(activeNamespace, candidate))) {
+                return candidate;
+            }
+            if (allowGalaxyLegacyAlias
+                    && !activeRules.hasCustomOverride(candidate)
+                    && textField.equals("GARAGE_V1:" + candidate.name())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     static LynkConfirmation toggle(String namespace, Command command) {
@@ -399,7 +451,7 @@ final class MiHomeVoice implements VoiceAdapter {
 
     @Override public Proposal parse(BrandConfig brand, Notice notice) {
         if (brand.readOnly() || !isSource(notice.sourcePackage())) return null;
-        Match match = match(brand.namespace, notice.text(), notice.bigText(), notice.title());
+        Match match = match(brand.namespace, rulesProvider.apply(brand), notice.text(), notice.bigText(), notice.title());
         if (match == null) return null;
         Command command = match.command();
         return new Proposal(ModuleRegistry.Voice.MI_HOME, brand.namespace, command == Command.TEST ? Kind.TEST : Kind.CONTROL,

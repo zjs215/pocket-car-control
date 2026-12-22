@@ -69,13 +69,14 @@ public final class GarageApp extends Application {
     java.util.concurrent.ExecutorService ioExecutor() {
         return ioExecutor;
     }
-    private final VoiceIngress voiceIngress = new VoiceIngress();
+    private final VoiceIngress voiceIngress = new VoiceIngress(this::miHomeCustomRules);
     private int widgetGeneration;
     BrandConfig brand = BrandConfig.GALAXY;
     GalaxyWidgets widgets;
     WearLink link;
     ActionRouter actions;
     MiHomeVoiceStatus miHomeVoiceStatus;
+    private MiHomeCustomCommands miHomeCustomCommands;
     private GalaxyProximity carKey;
     LynkKeyAutomation lynkKey;
     GenericKeyAutomation genericKey;
@@ -127,6 +128,7 @@ public final class GarageApp extends Application {
         brandPacks = new BrandPackStore(this);
         loadExternalBrands();
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
+        miHomeCustomCommands = new MiHomeCustomCommands(prefs);
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
         ThemeConfig savedWearableTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
         if (savedWearableTheme != null) wearableTheme = savedWearableTheme;
@@ -951,6 +953,73 @@ public final class GarageApp extends Application {
     }
 
     boolean miHomeReady() { return canReceiveVoice(ModuleRegistry.Voice.MI_HOME, brand); }
+
+    MiHomeCustomCommands.Rules miHomeCustomRules() {
+        return miHomeCustomRules(brand);
+    }
+
+    MiHomeCustomCommands.Rules miHomeCustomRules(BrandConfig targetBrand) {
+        if (miHomeCustomCommands == null || targetBrand == null) {
+            return MiHomeCustomCommands.Rules.DEFAULT;
+        }
+        return miHomeCustomCommands.load(targetBrand.id);
+    }
+
+    String miHomeCommandCode(MiHomeVoice.Command command) {
+        return miHomeCustomRules().effectiveCode(brand.namespace, command);
+    }
+
+    MiHomeCustomCommands.ValidationResult saveMiHomeCustomPrefix(String rawPrefix) {
+        if (miHomeCustomCommands == null) {
+            return MiHomeCustomCommands.ValidationResult.fail("存储未就绪");
+        }
+        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        MiHomeCustomCommands.ValidationResult check =
+                MiHomeCustomCommands.validatePrefix(brand, current, rawPrefix);
+        if (!check.valid()) return check;
+        MiHomeCustomCommands.Rules next = current.withPrefix(check.normalized());
+        if (!next.equals(current)) {
+            miHomeCustomCommands.save(brand.id, next);
+            String detail = check.normalized().isEmpty()
+                    ? ("恢复默认前缀 " + brand.namespace)
+                    : ("专属前缀「" + check.normalized() + "」");
+            appendEvent("米家指令前缀已更新", brand.name + " · " + detail, false);
+            changed();
+        }
+        return check;
+    }
+
+    MiHomeCustomCommands.ValidationResult saveMiHomeCommandOverride(
+            MiHomeVoice.Command command,
+            String rawOverride) {
+        if (miHomeCustomCommands == null) {
+            return MiHomeCustomCommands.ValidationResult.fail("存储未就绪");
+        }
+        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        MiHomeCustomCommands.ValidationResult check =
+                MiHomeCustomCommands.validateCommandOverride(brand, current, command, rawOverride);
+        if (!check.valid()) return check;
+        MiHomeCustomCommands.Rules next = current.withCommandOverride(command, check.normalized());
+        if (!next.equals(current)) {
+            miHomeCustomCommands.save(brand.id, next);
+            String label = MiHomeVoice.commandLabel(brand.namespace, command);
+            String detail = check.normalized().isEmpty()
+                    ? (label + " 已恢复跟随前缀")
+                    : (label + " 已设为自定义通知内容");
+            appendEvent("米家自定义指令已更新", brand.name + " · " + detail, false);
+            changed();
+        }
+        return check;
+    }
+
+    void resetAllMiHomeCustomCommands() {
+        if (miHomeCustomCommands == null) return;
+        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        if (current.isDefault()) return;
+        miHomeCustomCommands.reset(brand.id);
+        appendEvent("米家自定义指令已恢复默认", brand.name + " · " + brand.namespace, false);
+        changed();
+    }
 
     void startMiHomeTest(MiHomeVoiceStatus.TestEntry entry) {
         miHomeVoiceStatus.startTest(brand, entry, System.currentTimeMillis());

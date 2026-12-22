@@ -330,6 +330,7 @@ final class BrandProfileStore {
                                                       SharedPreferences genericPlanPrefs,
                                                       BrandConfig brand) {
         if (WearDialConfig.hasSavedBrandConfig(prefs, brand.id)) return true;
+        if (MiHomeCustomCommands.hasSavedBrandConfig(prefs, brand.id)) return true;
         if (hasNonEmptyJsonArray(prefs.getString(brand.cardsKey, "[]"))) return true;
         if (prefs.getBoolean(oppoVoiceKey(brand), false)) return true;
         if (captureConfirmations(prefs, brand.id).length() > 0) return true;

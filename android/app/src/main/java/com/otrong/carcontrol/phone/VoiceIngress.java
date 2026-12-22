@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 /** Main-thread admission. Only identifiers and normalized actions survive parsing. */
 final class VoiceIngress {
@@ -39,8 +40,19 @@ final class VoiceIngress {
         }
     }
 
+    private final Function<BrandConfig, MiHomeCustomCommands.Rules> miHomeRules;
     private final Map<ModuleRegistry.Voice, VoiceAdapter> active = new EnumMap<>(ModuleRegistry.Voice.class);
     private final Map<ModuleRegistry.Voice, Recent> recent = new EnumMap<>(ModuleRegistry.Voice.class);
+
+    VoiceIngress() {
+        this(brand -> MiHomeCustomCommands.Rules.DEFAULT);
+    }
+
+    VoiceIngress(Function<BrandConfig, MiHomeCustomCommands.Rules> miHomeRules) {
+        this.miHomeRules = miHomeRules == null
+                ? (brand -> MiHomeCustomCommands.Rules.DEFAULT)
+                : miHomeRules;
+    }
 
     Accepted receive(BrandConfig brand, VoiceAdapter.Notice notice,
                      BiPredicate<ModuleRegistry.Voice, BrandConfig> allowed, long now, long elapsed) {
@@ -49,7 +61,8 @@ final class VoiceIngress {
         long age = now - notice.postedAt();
         if (notice.postedAt() <= 0 || age < 0 || age > MAX_AGE_MS) return null;
 
-        VoiceAdapter adapter = active.computeIfAbsent(source, entry -> entry.factory.get());
+        VoiceAdapter adapter = active.computeIfAbsent(source, entry ->
+                entry == ModuleRegistry.Voice.MI_HOME ? new MiHomeVoice(miHomeRules) : entry.factory.get());
         VoiceAdapter.Proposal proposal = adapter.parse(brand, notice);
         if (proposal == null || proposal.source() != source || !brand.namespace.equals(proposal.namespace())
                 || proposal.postedAt() != notice.postedAt()) return null;
