@@ -34,8 +34,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Drives Vela smart-band Bluetooth discovery, bond reset/pairing, RFCOMM session authentication,
- * idle keepalive probing, and RPK push installation.
+ * Drives Vela smart-band Bluetooth discovery, log-claimed device binding, bond reset/pairing,
+ * RFCOMM session authentication, idle keepalive probing, and RPK push installation.
  */
 final class BandInstallController {
     private static final long BAND_IDLE_MS = 90_000;
@@ -54,8 +54,8 @@ final class BandInstallController {
         void showWatchSettingsAndNotice();
         void showWearableChoices(String mac, boolean installAfter);
         void withBluetooth(boolean scan, Runnable action);
-        void requestLogFolderPicker(boolean installAfter);
-        void requestLogZipPicker(boolean installAfter);
+        void requestLogClaim(boolean installAfter);
+        void requestLogImportDialog(boolean installAfter);
         void chooseRpkDestination();
         void openMiFitness();
         void showWearableInstallComplete(String message);
@@ -142,6 +142,17 @@ final class BandInstallController {
         this.host = host;
     }
 
+    static int onboardingTextRes(WearableProfile profile) {
+        if (profile == null) return R.string.band_pair_onboarding;
+        return switch (profile) {
+            case BAND_10_PRO -> R.string.band_pair_onboarding_10_pro;
+            case BAND_8_PRO, BAND_9_PRO -> R.string.band_pair_onboarding_pro_band;
+            case STRAIGHT_BAND -> R.string.band_pair_onboarding_straight_band;
+            case WATCH_S4, VELA_WATCH -> R.string.band_pair_onboarding_vela_watch;
+            default -> R.string.band_pair_onboarding;
+        };
+    }
+
     void bindViews(TextView bandTitleView, TextView bandProductView, TextView bandDeviceView,
                    TextView bandOnboardingView, Button connectBandButton, Button installBandButton,
                    LinearLayout bandActionsView, LinearLayout bandSettingsView,
@@ -225,6 +236,43 @@ final class BandInstallController {
         nearbyBandPicker.show();
     }
 
+    void claimLogDevice(WearableLog.DeviceRecord record, boolean updateAddress, boolean installAfter) {
+        if (record == null) return;
+        String mac = record.address();
+        WearableProfile profile = record.profile();
+        if (profile == WearableProfile.WATCH_5) {
+            host.changeWearable(WearableProfile.WATCH_5, null);
+            host.showWatchSettingsAndNotice();
+            host.setStatus(activity.getString(R.string.band_log_watch_claimed));
+            return;
+        }
+        if (profile == null && !mac.isEmpty()) {
+            profile = WearableProfile.known(host.deviceSettings().getString("bandProfile:" + mac, ""));
+        }
+        if (profile != null && profile.target.isRpk()) {
+            SharedPreferences.Editor editor = host.deviceSettings().edit()
+                    .putString("bandProfile:" + mac, profile.name());
+            if (!mac.isEmpty()) {
+                editor.putString("bandAddress:" + profile.name(), mac);
+            }
+            editor.apply();
+            host.changeWearable(profile, updateAddress ? mac : null);
+            if (installAfter) {
+                prepareBand(false, true);
+            } else {
+                String title = record.displayName().isEmpty()
+                        ? activity.getString(profile.label)
+                        : record.displayName();
+                host.setStatus(activity.getString(R.string.band_log_claimed, title, mac));
+            }
+            return;
+        }
+        if (updateAddress && addressInput != null && !mac.isEmpty()) {
+            addressInput.setText(mac);
+        }
+        host.showWearableChoices(mac, installAfter);
+    }
+
     void selectWearable(String name, String mac, boolean installAfter) {
         WearableProfile model = WearableProfile.fromBluetoothName(name);
         if (model == WearableProfile.WATCH_5) {
@@ -246,7 +294,12 @@ final class BandInstallController {
     }
 
     void selectBand(WearableProfile profile, String mac, boolean installAfter) {
-        host.deviceSettings().edit().putString("bandProfile:" + mac, profile.name()).apply();
+        SharedPreferences.Editor editor = host.deviceSettings().edit()
+                .putString("bandProfile:" + mac, profile.name());
+        if (!mac.isEmpty()) {
+            editor.putString("bandAddress:" + profile.name(), mac);
+        }
+        editor.apply();
         host.changeWearable(profile, mac);
         if (installAfter) prepareBand(true);
         else host.setStatus("已选定手环。点「安装或更新」开始。");
@@ -293,7 +346,10 @@ final class BandInstallController {
         for (BluetoothDevice device : devices) names.add(deviceLabel(device));
         if (allDevices != null) names.add(activity.getString(R.string.band_paired_show_other));
         AlertDialog.Builder picker = new AlertDialog.Builder(activity).setTitle(R.string.band_device)
-                .setNeutralButton(R.string.band_nearby, (dialog, which) -> host.withBluetooth(true, () -> searchBand(installAfter)))
+                .setPositiveButton(R.string.band_claim_from_log,
+                        (dialog, which) -> host.requestLogClaim(installAfter))
+                .setNeutralButton(R.string.band_nearby,
+                        (dialog, which) -> host.withBluetooth(true, () -> searchBand(installAfter)))
                 .setNegativeButton(android.R.string.cancel, null);
         if (names.isEmpty()) {
             picker.setMessage(R.string.band_paired_empty);
@@ -352,7 +408,11 @@ final class BandInstallController {
         if (runner.isBusy() || host.packages() == null) return;
         String mac = WearableLog.address(addressText());
         if (mac.isEmpty()) {
-            host.withBluetooth(false, () -> pickBand(installAfter));
+            if (diagnostics.hasImportedKeys() || diagnostics.canAutoReadLatestLogFolder()) {
+                host.requestLogClaim(installAfter);
+            } else {
+                host.withBluetooth(false, () -> pickBand(installAfter));
+            }
             return;
         }
         WearableProfile fromAddress = WearableProfile.known(host.deviceSettings().getString("bandProfile:" + mac, ""));
@@ -364,15 +424,15 @@ final class BandInstallController {
 
     private void requestBandLog(boolean installAfter) {
         if (bandSettingsView != null) bandSettingsView.setVisibility(View.VISIBLE);
-        new AlertDialog.Builder(activity).setTitle(R.string.band_log_title).setMessage(R.string.band_log_guide)
-                .setPositiveButton(R.string.band_select_log_folder, (dialog, which) -> host.requestLogFolderPicker(installAfter))
-                .setNeutralButton(R.string.band_import_zip, (dialog, which) -> host.requestLogZipPicker(installAfter))
-                .setNegativeButton(R.string.band_go_export, (dialog, which) -> host.openMiFitness()).show();
+        host.requestLogImportDialog(installAfter);
     }
 
     void showMiFitnessGuide() {
         new AlertDialog.Builder(activity).setTitle(R.string.band_health_help).setMessage(R.string.band_log_guide)
-                .setPositiveButton(R.string.open_health, (dialog, which) -> host.openMiFitness())
+                .setPositiveButton(R.string.open_health, (dialog, which) -> {
+                    diagnostics.markWentToExportLog();
+                    host.openMiFitness();
+                })
                 .setNegativeButton(android.R.string.cancel, null).show();
     }
 
@@ -692,7 +752,7 @@ final class BandInstallController {
         String mac = WearableLog.address(addressText());
         WearableProfile selectedWearable = host.selectedWearable();
         WearableProfile profile = selectedWearable != null && selectedWearable.target.isRpk()
-                ? selectedWearable : WearableProfile.BAND_10_PRO;
+                ? selectedWearable : WearableProfile.MANUAL_FULL;
         boolean known = !mac.isEmpty() && mac.equals(host.profileAddress(profile));
         bandTitleView.setText(profile.label);
         bandProductView.setText(activity.getString(R.string.band_product,
@@ -702,6 +762,7 @@ final class BandInstallController {
                 : !mac.isEmpty() ? activity.getString(R.string.band_selected, mac)
                 : activity.getString(R.string.band_unselected));
         bandDeviceView.setTextColor(bandSession != null ? host.accentColor() : host.secondaryColor());
+        bandOnboardingView.setText(onboardingTextRes(profile));
         bandOnboardingView.setVisibility(bandSession == null ? View.VISIBLE : View.GONE);
         installBandButton.setText(mac.isEmpty() ? R.string.band_find_install : R.string.install_or_update);
     }

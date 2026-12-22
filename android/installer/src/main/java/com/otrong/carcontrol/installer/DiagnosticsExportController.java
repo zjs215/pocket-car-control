@@ -2,6 +2,7 @@ package com.otrong.carcontrol.installer;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
@@ -11,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.view.View;
@@ -22,17 +24,39 @@ import java.io.OutputStream;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * Handles Mi Fitness log folder/ZIP key extraction, RPK file export, and Vela protocol
- * diagnostics saving/sharing.
+ * Handles Mi Fitness log folder/ZIP key extraction, automatic device model & MAC claiming,
+ * cross-app resume folder re-scanning, RPK file export, and Vela diagnostics saving/sharing.
  */
 final class DiagnosticsExportController {
     private static final String LOG_SETTINGS = "mi-fitness-log";
     private static final String LOG_FOLDER_URI = "folder";
 
+    enum ClaimAction {
+        NONE,
+        KEEP_CURRENT,
+        UPGRADE_PROFILE,
+        AUTO_CLAIM,
+        PROMPT_PICKER
+    }
+
+    record ClaimDecision(ClaimAction action, WearableLog.DeviceRecord primary,
+                         List<WearableLog.DeviceRecord> candidates) {}
+
+    private record LoadedLog(WearableLog.Keys keys, String folderSignature) implements AutoCloseable {
+        @Override
+        public void close() {
+            if (keys != null) keys.close();
+        }
+    }
+
     interface Host {
+        boolean isVisible();
+        boolean isWearableTabChecked();
+        boolean hasActiveBandSession();
         BundledPackages packages();
         InstallPackages installPackages();
         GitHubRelease.Updates updates();
@@ -40,6 +64,8 @@ final class DiagnosticsExportController {
         InstallPackages.LocalPackage bandLocalPackage();
         String currentBandAddressText();
         void clearManualAuthKeyInput();
+        void claimDeviceFromLog(WearableLog.DeviceRecord record, boolean updateAddress, boolean installAfter);
+        void openMiFitness();
         void setStatus(String message);
         void showShareDiagnosticsAction(Runnable shareAction);
         void resumeBandInstallAfterLogImported();
@@ -49,6 +75,7 @@ final class DiagnosticsExportController {
     private record SavedDiagnostics(Uri file, int status) {}
 
     private final Activity activity;
+    private final Handler main;
     private final BandDiagnostics bandDiagnostics;
     private final InstallerOperationRunner runner;
     private final Host host;
@@ -57,14 +84,18 @@ final class DiagnosticsExportController {
     private TextView logStatusView;
     private Uri logFolder;
     private WearableLog.Keys importedKeys;
+    private String lastAutoImportedSignature;
+    private boolean checkingFolderOnResume;
+    private boolean wentToExportLog;
     private boolean usingPickedZip;
     private boolean resumeBandInstallAfterLog;
     private InstallTarget pendingExport;
     private boolean pendingLocalExport;
 
-    DiagnosticsExportController(Activity activity, BandDiagnostics bandDiagnostics,
+    DiagnosticsExportController(Activity activity, Handler main, BandDiagnostics bandDiagnostics,
                                 InstallerOperationRunner runner, Bundle savedState, Host host) {
         this.activity = activity;
+        this.main = main;
         this.bandDiagnostics = bandDiagnostics;
         this.runner = runner;
         this.host = host;
@@ -85,6 +116,55 @@ final class DiagnosticsExportController {
         return "vela-diagnostics-" + stamp + ".txt";
     }
 
+    static ClaimDecision decideLogClaim(WearableLog.Keys keys, String currentAddress,
+                                        WearableProfile currentProfile, boolean autoRescan) {
+        if (keys == null) return new ClaimDecision(ClaimAction.NONE, null, List.of());
+        List<WearableLog.DeviceRecord> records = keys.devices();
+        if (autoRescan && currentProfile == WearableProfile.WATCH_5) {
+            return new ClaimDecision(ClaimAction.KEEP_CURRENT, null, records);
+        }
+        String selected = WearableLog.address(currentAddress == null ? "" : currentAddress);
+        if (!selected.isEmpty()) {
+            if (keys.hasAddress(selected)) {
+                WearableLog.DeviceRecord matched = keys.device(selected);
+                if (matched != null && matched.profile() != null && matched.profile() != currentProfile) {
+                    return new ClaimDecision(ClaimAction.UPGRADE_PROFILE, matched, records);
+                }
+                return new ClaimDecision(ClaimAction.KEEP_CURRENT, matched, records);
+            }
+            if (keys.matches(selected)) {
+                return new ClaimDecision(ClaimAction.KEEP_CURRENT, null, records);
+            }
+            if (!records.isEmpty()) {
+                return new ClaimDecision(ClaimAction.PROMPT_PICKER,
+                        records.size() == 1 ? records.get(0) : null, records);
+            }
+            return new ClaimDecision(ClaimAction.NONE, null, records);
+        }
+        if (records.size() == 1) {
+            return new ClaimDecision(ClaimAction.AUTO_CLAIM, records.get(0), records);
+        }
+        if (records.size() > 1) {
+            return new ClaimDecision(ClaimAction.PROMPT_PICKER, null, records);
+        }
+        return new ClaimDecision(ClaimAction.NONE, null, records);
+    }
+
+    static String formatLogDeviceOption(WearableLog.DeviceRecord record, String unnamedFallback,
+                                        String profileLabel, String packageBadge) {
+        String title = record.titleOrFallback(unnamedFallback);
+        StringBuilder detail = new StringBuilder(record.address());
+        if (profileLabel != null && !profileLabel.isEmpty()
+                && !title.equalsIgnoreCase(profileLabel)
+                && WearableProfile.fromBluetoothName(title) == null) {
+            detail.append("  ·  ").append(profileLabel);
+        }
+        if (packageBadge != null && !packageBadge.isEmpty()) {
+            detail.append("  ·  ").append(packageBadge);
+        }
+        return title + "\n" + detail;
+    }
+
     void bindViews(Button folderButton, TextView logStatusView) {
         this.folderButton = folderButton;
         this.logStatusView = logStatusView;
@@ -99,7 +179,89 @@ final class DiagnosticsExportController {
     }
 
     void readLatestLogFolder(Runnable next) {
-        if (logFolder != null) readLog(logFolder, true, next);
+        if (logFolder != null) readLog(logFolder, true, false, false, next, null);
+    }
+
+    void promptOrReadLogForClaim(boolean installAfter, int folderRequestCode, int zipRequestCode) {
+        if (runner.isBusy()) return;
+        if (canAutoReadLatestLogFolder()) {
+            Runnable next = installAfter ? host::resumeBandInstallAfterLogImported : null;
+            readLog(logFolder, true, false, false, next, failure -> {
+                if (failure instanceof InstallFailure && failure.getMessage() != null
+                        && failure.getMessage().contains("没有 ZIP")) {
+                    lastAutoImportedSignature = "";
+                }
+                showLogImportDialog(installAfter, folderRequestCode, zipRequestCode);
+            });
+            return;
+        }
+        showLogImportDialog(installAfter, folderRequestCode, zipRequestCode);
+    }
+
+    void showLogImportDialog(boolean installAfter, int folderRequestCode, int zipRequestCode) {
+        if (activity.isFinishing()) return;
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.band_log_title)
+                .setMessage(R.string.band_log_guide)
+                .setPositiveButton(R.string.band_select_log_folder,
+                        (dialog, which) -> requestLogPicker(true, installAfter, folderRequestCode))
+                .setNeutralButton(R.string.band_import_zip,
+                        (dialog, which) -> requestLogPicker(false, installAfter, zipRequestCode))
+                .setNegativeButton(R.string.band_go_export, (dialog, which) -> {
+                    wentToExportLog = true;
+                    host.openMiFitness();
+                })
+                .show();
+    }
+
+    void markWentToExportLog() {
+        this.wentToExportLog = true;
+    }
+
+    void checkLatestLogFolderOnResume() {
+        boolean returnedFromExport = wentToExportLog;
+        wentToExportLog = false;
+        if (returnedFromExport && !canAutoReadLatestLogFolder() && !hasImportedKeys()) {
+            host.setStatus(activity.getString(R.string.band_log_returned_hint));
+            return;
+        }
+        if (!canAutoReadLatestLogFolder() || checkingFolderOnResume
+                || runner.isBusy() || host.hasActiveBandSession()) {
+            return;
+        }
+        if (!host.isWearableTabChecked() && !hasImportedKeys() && !returnedFromExport) {
+            return;
+        }
+        checkingFolderOnResume = true;
+        Uri folder = logFolder;
+        runner.versionWorker().execute(() -> {
+            LogDocuments.ZipDocument latest = null;
+            Exception probeError = null;
+            try {
+                latest = LogDocuments.latestZipDocument(activity.getContentResolver(), folder);
+            } catch (Exception unavailable) {
+                probeError = unavailable;
+            }
+            LogDocuments.ZipDocument found = latest;
+            Exception failed = probeError;
+            main.post(() -> {
+                checkingFolderOnResume = false;
+                if (activity.isDestroyed() || !host.isVisible() || !folder.equals(logFolder) || usingPickedZip) {
+                    return;
+                }
+                if (failed != null) {
+                    if (lastAutoImportedSignature == null && failed.getMessage() != null
+                            && failed.getMessage().contains("没有 ZIP")) {
+                        lastAutoImportedSignature = "";
+                    }
+                    return;
+                }
+                if (found == null || found.signature().equals(lastAutoImportedSignature)) return;
+                if (runner.isBusy() || host.hasActiveBandSession()) return;
+                boolean initialSessionScan = lastAutoImportedSignature == null && !returnedFromExport;
+                readResolvedFolderZip(found, initialSessionScan);
+            });
+        });
     }
 
     boolean hasMatchingLogAddress(String mac) {
@@ -162,6 +324,7 @@ final class DiagnosticsExportController {
             }
             Uri previous = logFolder;
             logFolder = uri;
+            lastAutoImportedSignature = null;
             activity.getSharedPreferences(LOG_SETTINGS, Context.MODE_PRIVATE)
                     .edit().putString(LOG_FOLDER_URI, uri.toString()).apply();
             if (folderButton != null) folderButton.setText(R.string.band_change_log_folder);
@@ -173,28 +336,128 @@ final class DiagnosticsExportController {
             }
             usingPickedZip = false;
         }
-        readLog(uri, folder, continueInstall ? host::resumeBandInstallAfterLogImported : null);
+        readLog(uri, folder, false, false, continueInstall ? host::resumeBandInstallAfterLogImported : null, failure -> {
+            if (folder && failure instanceof InstallFailure && failure.getMessage() != null
+                    && failure.getMessage().contains("没有 ZIP")) {
+                lastAutoImportedSignature = "";
+            }
+            host.setStatus(InstallerOperationRunner.failureMessage(failure,
+                    "无法读取日志，请重新选择运动健康导出的 ZIP。"));
+        });
     }
 
-    private void readLog(Uri source, boolean folder, Runnable next) {
-        runner.runOperation("正在读取小米运动健康日志", "无法读取日志，请重新选择运动健康导出的 ZIP。", 60,
-                true, operation -> {
-                    Uri file = folder ? LogDocuments.latestZip(activity.getContentResolver(), source) : source;
+    private void readResolvedFolderZip(LogDocuments.ZipDocument zipDocument, boolean initialSessionScan) {
+        runner.runOperation("正在读取最新运动健康日志", 60, true,
+                operation -> {
+                    try (InputStream stream = activity.getContentResolver().openInputStream(zipDocument.uri())) {
+                        if (stream == null) throw new InstallFailure("无法打开日志 ZIP，请重新选择文件。");
+                        operation.attach(stream);
+                        return new LoadedLog(WearableLog.read(stream), zipDocument.signature());
+                    }
+                },
+                loaded -> applyImportedLog(loaded, true, true, initialSessionScan, null),
+                LoadedLog::close,
+                failure -> {
+                    if (!initialSessionScan) {
+                        host.setStatus(InstallerOperationRunner.failureMessage(failure,
+                                "无法读取最新日志 ZIP，请在助手里重新选择。"));
+                    }
+                });
+    }
+
+    private void readLog(Uri source, boolean folder, boolean autoRescan, boolean initialSessionScan,
+                         Runnable next, java.util.function.Consumer<Exception> customFailure) {
+        runner.runOperation("正在读取小米运动健康日志", 60, true,
+                operation -> {
+                    LogDocuments.ZipDocument doc = folder
+                            ? LogDocuments.latestZipDocument(activity.getContentResolver(), source)
+                            : null;
+                    Uri file = doc != null ? doc.uri() : source;
                     try (InputStream stream = activity.getContentResolver().openInputStream(file)) {
                         if (stream == null) throw new InstallFailure("无法打开日志 ZIP，请重新选择文件。");
                         operation.attach(stream);
-                        return WearableLog.read(stream);
+                        return new LoadedLog(WearableLog.read(stream), doc != null ? doc.signature() : null);
                     }
                 },
-                keys -> {
-                    if (importedKeys != null) importedKeys.close();
-                    importedKeys = keys;
-                    usingPickedZip = !folder;
-                    host.clearManualAuthKeyInput();
+                loaded -> applyImportedLog(loaded, folder, autoRescan, initialSessionScan, next),
+                LoadedLog::close,
+                failure -> {
+                    if (customFailure != null) {
+                        customFailure.accept(failure);
+                    } else {
+                        host.setStatus(InstallerOperationRunner.failureMessage(failure,
+                                "无法读取日志，请重新选择运动健康导出的 ZIP。"));
+                    }
+                });
+    }
+
+    private void applyImportedLog(LoadedLog loaded, boolean folder, boolean autoRescan,
+                                  boolean initialSessionScan, Runnable next) {
+        if (importedKeys != null) importedKeys.close();
+        importedKeys = loaded.keys();
+        usingPickedZip = !folder;
+        if (loaded.folderSignature() != null) {
+            lastAutoImportedSignature = loaded.folderSignature();
+        }
+        host.clearManualAuthKeyInput();
+        ClaimDecision decision = decideLogClaim(importedKeys, host.currentBandAddressText(),
+                host.selectedWearable(), autoRescan);
+        boolean installAfter = next != null;
+
+        switch (decision.action()) {
+            case UPGRADE_PROFILE -> {
+                host.claimDeviceFromLog(decision.primary(), false, false);
+                refreshLogStatus();
+                if (next != null) next.run();
+            }
+            case AUTO_CLAIM -> {
+                host.claimDeviceFromLog(decision.primary(), true, installAfter);
+                refreshLogStatus();
+            }
+            case PROMPT_PICKER -> {
+                refreshLogStatus();
+                boolean hasSelectedMac = !WearableLog.address(host.currentBandAddressText()).isEmpty();
+                if (initialSessionScan && hasSelectedMac) {
+                    return;
+                }
+                if (host.isVisible() && !activity.isFinishing()) {
+                    showLogDevicePicker(decision.candidates(), hasSelectedMac, installAfter);
+                } else if (logStatusView != null) {
+                    host.setStatus(logStatusView.getText().toString());
+                }
+            }
+            case KEEP_CURRENT, NONE -> {
+                refreshLogStatus();
+                if (next != null) {
+                    next.run();
+                } else if (!initialSessionScan && logStatusView != null) {
+                    host.setStatus(logStatusView.getText().toString());
+                }
+            }
+        }
+    }
+
+    private void showLogDevicePicker(List<WearableLog.DeviceRecord> candidates,
+                                     boolean switchingFromCurrent, boolean installAfter) {
+        String unnamed = activity.getString(R.string.band_log_unnamed_device);
+        String[] labels = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            WearableLog.DeviceRecord item = candidates.get(i);
+            WearableProfile profile = item.profile();
+            String profileLabel = profile == null ? "" : activity.getString(profile.label);
+            String packageBadge = profile == null ? "" : activity.getString(host.packageLabelRes(profile.target));
+            labels[i] = formatLogDeviceOption(item, unnamed, profileLabel, packageBadge);
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle(switchingFromCurrent ? R.string.band_log_switch_title : R.string.band_log_picker_title)
+                .setItems(labels, (dialog, index) -> {
+                    host.claimDeviceFromLog(candidates.get(index), true, installAfter);
                     refreshLogStatus();
-                    if (next != null) next.run();
-                    else if (logStatusView != null) host.setStatus(logStatusView.getText().toString());
-                }, WearableLog.Keys::close);
+                })
+                .setNegativeButton(android.R.string.cancel, (dialog, which) -> {
+                    if (logStatusView != null) host.setStatus(logStatusView.getText().toString());
+                })
+                .show();
     }
 
     void refreshLogStatus() {

@@ -8,9 +8,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -18,16 +22,20 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** Reads binding records from an explicitly selected Mi Fitness ZIP. */
+/** Reads binding records and device display metadata from an explicitly selected Mi Fitness ZIP. */
 final class WearableLog {
     private static final long MAX_EXPANDED_BYTES = 256L * 1024 * 1024;
     private static final int MAX_ENTRIES = 512;
     private static final int MAX_LINE_BYTES = 256 * 1024;
     private static final int MAX_DEPTH = 32;
     private static final int MAX_DEVICES = 64;
+    private static final int MAX_META_LENGTH = 64;
     private static final String[] ADDRESS_FIELDS = {"mac", "macAddress", "deviceMac", "bluetoothAddress",
             "deviceAddress", "bluetoothMac", "bleMac", "bleMacAddress", "bleAddress",
             "btMac", "btMacAddress", "btAddress", "address"};
+    private static final String[] NAME_FIELDS = {"productName", "deviceName", "bleName", "btName",
+            "bluetoothName", "name", "displayName", "nickName", "nickname"};
+    private static final String[] MODEL_FIELDS = {"model", "deviceModel", "productModel", "subModel", "sku"};
     private static final Pattern KEY_FIELD = Pattern.compile(
             "(?i)(?<![\\w])(?:\"(?:encryptKey|authKey)\"\\s*:\\s*\""
                     + "|(?:encryptKey|authKey)\\s*=\\s*)(?:0x)?([0-9a-f]{32})(?=$|[\"\\s,})])");
@@ -37,7 +45,23 @@ final class WearableLog {
     private static final Pattern TEXT_ADDRESS = Pattern.compile("(?i)(?<!\\w)(?:"
             + String.join("|", ADDRESS_FIELDS) + ")\\s*=\\s*\"?((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12})"
             + "(?=$|[\"\\s,})])");
+    private static final Pattern TEXT_NAME = Pattern.compile("(?i)(?<!\\w)(?:"
+            + String.join("|", NAME_FIELDS) + ")\\s*=\\s*(?:\"([^\"\\r\\n]{1,64})\"|([^,\\r\\n()]{1,64}))");
+    private static final Pattern TEXT_MODEL = Pattern.compile("(?i)(?<!\\w)(?:"
+            + String.join("|", MODEL_FIELDS) + ")\\s*=\\s*(?:\"([^\"\\r\\n]{1,64})\"|([^,\\r\\n()]{1,64}))");
     private static final Pattern KEY = Pattern.compile("(?:0[xX])?[0-9a-fA-F]{32}");
+
+    record DeviceRecord(String address, String displayName, String model, WearableProfile profile) {
+        String titleOrFallback(String fallback) {
+            if (!displayName.isEmpty()) return displayName;
+            if (!model.isEmpty()) return model;
+            return fallback;
+        }
+    }
+
+    private record DeviceMeta(String address, String name, String model) {
+        static final DeviceMeta EMPTY = new DeviceMeta("", "", "");
+    }
 
     private WearableLog() {}
 
@@ -94,6 +118,7 @@ final class WearableLog {
     }
 
     static String address(String value) {
+        if (value == null) return "";
         String address = value.trim().replace('-', ':');
         if (COMPACT_ADDRESS.matcher(address).matches()) {
             address = address.replaceAll("([0-9a-fA-F]{2})(?=.)", "$1:");
@@ -101,6 +126,89 @@ final class WearableLog {
         if (!ADDRESS.matcher(address).matches() || address.equals("00:00:00:00:00:00")
                 || address.equals("02:00:00:00:00:00")) return "";
         return address.toUpperCase(Locale.ROOT);
+    }
+
+    static String sanitizeMeta(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[\\u0000-\\u001f\\u007f]+", " ")
+                .replaceAll("[\\s\\p{Zs}]+", " ")
+                .trim();
+        if (cleaned.isEmpty() || cleaned.length() > MAX_META_LENGTH) return "";
+        if ("null".equalsIgnoreCase(cleaned) || "undefined".equalsIgnoreCase(cleaned)) return "";
+        if (KEY.matcher(cleaned).matches() || !address(cleaned).isEmpty()) return "";
+        return cleaned;
+    }
+
+    private static String chooseBetterName(String current, String candidate) {
+        if (candidate.isEmpty()) return current;
+        if (current.isEmpty()) return candidate;
+        boolean currentRecognized = WearableProfile.fromLogMetadata(current, "") != null;
+        boolean candidateRecognized = WearableProfile.fromLogMetadata(candidate, "") != null;
+        if (candidateRecognized && !currentRecognized) return candidate;
+        if (currentRecognized && !candidateRecognized) return current;
+        boolean currentLikely = WearableProfile.isLikelyXiaomiWearable(current);
+        boolean candidateLikely = WearableProfile.isLikelyXiaomiWearable(candidate);
+        if (candidateLikely && !currentLikely) return candidate;
+        if (currentLikely && !candidateLikely) return current;
+        return candidate;
+    }
+
+    private static String chooseBetterModel(String current, String candidate) {
+        if (candidate.isEmpty()) return current;
+        if (current.isEmpty()) return candidate;
+        boolean currentRecognized = WearableProfile.fromLogMetadata("", current) != null;
+        boolean candidateRecognized = WearableProfile.fromLogMetadata("", candidate) != null;
+        if (candidateRecognized && !currentRecognized) return candidate;
+        if (currentRecognized && !candidateRecognized) return current;
+        return candidate;
+    }
+
+    private static String bestJsonName(JSONObject object) {
+        String best = "";
+        for (String field : NAME_FIELDS) {
+            if (!object.isNull(field)) {
+                String candidate = sanitizeMeta(object.optString(field, ""));
+                best = chooseBetterName(best, candidate);
+                if (WearableProfile.fromLogMetadata(best, "") != null) return best;
+            }
+        }
+        return best;
+    }
+
+    private static String bestJsonModel(JSONObject object) {
+        String best = "";
+        for (String field : MODEL_FIELDS) {
+            if (!object.isNull(field)) {
+                String candidate = sanitizeMeta(object.optString(field, ""));
+                best = chooseBetterModel(best, candidate);
+                if (WearableProfile.fromLogMetadata("", best) != null) return best;
+            }
+        }
+        return best;
+    }
+
+    private static String bestTextName(String record) {
+        String best = "";
+        Matcher matcher = TEXT_NAME.matcher(record);
+        while (matcher.find()) {
+            String raw = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            String candidate = sanitizeMeta(raw);
+            best = chooseBetterName(best, candidate);
+            if (WearableProfile.fromLogMetadata(best, "") != null) return best;
+        }
+        return best;
+    }
+
+    private static String bestTextModel(String record) {
+        String best = "";
+        Matcher matcher = TEXT_MODEL.matcher(record);
+        while (matcher.find()) {
+            String raw = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            String candidate = sanitizeMeta(raw);
+            best = chooseBetterModel(best, candidate);
+            if (WearableProfile.fromLogMetadata("", best) != null) return best;
+        }
+        return best;
     }
 
     private static final class LogLines {
@@ -157,7 +265,7 @@ final class WearableLog {
             if (end < 0) break;
             try {
                 JSONObject object = new JSONObject(line.substring(start, end));
-                parsed |= readObject(object, "", 0, keys, priority);
+                parsed |= readObject(object, DeviceMeta.EMPTY, 0, keys, priority);
             } catch (JSONException invalidObject) {
                 // The log prefix can itself contain brace-delimited text.
             }
@@ -169,7 +277,7 @@ final class WearableLog {
         // address and can only be used when it is the sole unbound key.
         Matcher fields = KEY_FIELD.matcher(line);
         while (fields.find()) {
-            keys.add("", fields.group(1), priority);
+            keys.add("", fields.group(1), "", "", priority);
         }
     }
 
@@ -189,7 +297,11 @@ final class WearableLog {
             Matcher fields = KEY_FIELD.matcher(record);
             if (!fields.find()) continue;
             String key = fields.group(1);
-            if (!fields.find()) parsed |= keys.add(mac, key, priority);
+            if (!fields.find()) {
+                String name = bestTextName(record);
+                String model = bestTextModel(record);
+                parsed |= keys.add(mac, key, name, model, priority);
+            }
         }
         return parsed;
     }
@@ -212,7 +324,12 @@ final class WearableLog {
         return -1;
     }
 
-    private static boolean readObject(JSONObject object, String parentAddress, int depth, Keys keys, int priority)
+    private static boolean isSameDeviceField(String field) {
+        return "detail".equals(field) || "device".equals(field)
+                || "deviceInfo".equals(field) || "deviceDetail".equals(field);
+    }
+
+    private static boolean readObject(JSONObject object, DeviceMeta parent, int depth, Keys keys, int priority)
             throws InstallFailure {
         if (depth >= MAX_DEPTH) return false;
         String device = "";
@@ -227,28 +344,38 @@ final class WearableLog {
                 device = candidate;
             }
         }
+        boolean inheritParent = !conflictingAddress
+                && (device.isEmpty() || parent.address().isEmpty() || parent.address().equals(device));
         if (conflictingAddress) device = "";
-        else if (device.isEmpty()) device = parentAddress;
+        else if (device.isEmpty()) device = parent.address();
+
+        String mergedName = chooseBetterName(inheritParent ? parent.name() : "", bestJsonName(object));
+        String mergedModel = chooseBetterModel(inheritParent ? parent.model() : "", bestJsonModel(object));
+        if (!device.isEmpty() && (!mergedName.isEmpty() || !mergedModel.isEmpty())) {
+            keys.updateMetadata(device, mergedName, mergedModel, priority);
+        }
+
         String key = object.optString("encryptKey", "");
         if (!KEY.matcher(key).matches()) key = object.optString("authKey", "");
-        boolean found = keys.add(device, key, priority);
+        boolean found = keys.add(device, key, mergedName, mergedModel, priority);
+
+        DeviceMeta currentMeta = new DeviceMeta(device, mergedName, mergedModel);
         Iterator<String> names = object.keys();
         while (names.hasNext()) {
             String name = names.next();
             Object child = object.opt(name);
-            boolean sameDevice = name.equals("detail") || name.equals("device")
-                    || name.equals("deviceInfo") || name.equals("deviceDetail");
+            boolean sameDevice = isSameDeviceField(name);
             if (child instanceof JSONObject nested) {
-                found |= readObject(nested, sameDevice ? device : "", depth + 1, keys, priority);
+                found |= readObject(nested, sameDevice ? currentMeta : DeviceMeta.EMPTY, depth + 1, keys, priority);
             } else if (child instanceof JSONArray array) {
                 for (int i = 0; i < array.length(); i++) {
                     JSONObject item = array.optJSONObject(i);
-                    if (item != null) found |= readObject(item, "", depth + 1, keys, priority);
+                    if (item != null) found |= readObject(item, DeviceMeta.EMPTY, depth + 1, keys, priority);
                 }
             } else if (sameDevice && child instanceof String text && text.startsWith("{")
                     && objectEnd(text, 0) == text.length()) {
                 try {
-                    found |= readObject(new JSONObject(text), device, depth + 1, keys, priority);
+                    found |= readObject(new JSONObject(text), currentMeta, depth + 1, keys, priority);
                 } catch (JSONException invalidDetail) {
                     // Other fields in this record may still be usable.
                 }
@@ -258,12 +385,73 @@ final class WearableLog {
     }
 
     static final class Keys implements AutoCloseable {
+        private record PendingMeta(String name, String model, int priority) {}
+
+        private static final class DeviceEntry {
+            byte[] value;
+            int keyPriority;
+            String displayName;
+            String model;
+            int metaPriority;
+
+            DeviceEntry(byte[] value, int keyPriority, String displayName, String model, int metaPriority) {
+                this.value = value;
+                this.keyPriority = keyPriority;
+                this.displayName = displayName;
+                this.model = model;
+                this.metaPriority = metaPriority;
+            }
+
+            void mergeMetadata(String candidateName, String candidateModel, int priority) {
+                if (!candidateName.isEmpty()) {
+                    if (displayName.isEmpty() || priority >= metaPriority
+                            || (WearableProfile.fromLogMetadata(displayName, "") == null
+                            && WearableProfile.fromLogMetadata(candidateName, "") != null)) {
+                        displayName = chooseBetterName(displayName, candidateName);
+                    }
+                }
+                if (!candidateModel.isEmpty()) {
+                    if (model.isEmpty() || priority >= metaPriority
+                            || (WearableProfile.fromLogMetadata("", model) == null
+                            && WearableProfile.fromLogMetadata("", candidateModel) != null)) {
+                        model = chooseBetterModel(model, candidateModel);
+                    }
+                }
+                if (!candidateName.isEmpty() || !candidateModel.isEmpty()) {
+                    metaPriority = Math.max(metaPriority, priority);
+                }
+            }
+
+            DeviceRecord toRecord(String address) {
+                return new DeviceRecord(address, displayName, model,
+                        WearableProfile.fromLogMetadata(displayName, model));
+            }
+        }
+
         private record Key(byte[] value, int priority) {}
-        private final Map<String, Key> devices = new HashMap<>();
+
+        private final Map<String, DeviceEntry> devices = new HashMap<>();
+        private final Map<String, PendingMeta> pendingMeta = new HashMap<>();
         private Key unbound;
         private boolean ambiguousUnbound;
 
-        private boolean add(String address, String text, int priority) throws InstallFailure {
+        private void updateMetadata(String address, String name, String model, int priority) {
+            if (address.isEmpty() || (name.isEmpty() && model.isEmpty())) return;
+            DeviceEntry existing = devices.get(address);
+            if (existing != null) {
+                existing.mergeMetadata(name, model, priority);
+                return;
+            }
+            PendingMeta prev = pendingMeta.get(address);
+            if (prev == null && pendingMeta.size() >= MAX_DEVICES * 2) return;
+            String nextName = prev == null ? name : chooseBetterName(prev.name(), name);
+            String nextModel = prev == null ? model : chooseBetterModel(prev.model(), model);
+            int nextPriority = prev == null ? priority : Math.max(prev.priority(), priority);
+            pendingMeta.put(address, new PendingMeta(nextName, nextModel, nextPriority));
+        }
+
+        private boolean add(String address, String text, String name, String model, int priority)
+                throws InstallFailure {
             if (!KEY.matcher(text).matches() || text.matches("(?:0[xX])?0{32}")) return false;
             byte[] value = BandProtocol.parseKey(text);
             if (address.isEmpty()) {
@@ -281,16 +469,31 @@ final class WearableLog {
                 }
                 return true;
             }
-            Key previous = devices.get(address);
+            DeviceEntry previous = devices.get(address);
             if (previous == null && devices.size() >= MAX_DEVICES) {
                 Arrays.fill(value, (byte) 0);
                 throw tooLarge();
             }
-            if (previous == null || previous.priority() <= priority) {
-                if (previous != null) Arrays.fill(previous.value(), (byte) 0);
-                devices.put(address, new Key(value, priority));
+            PendingMeta pending = pendingMeta.remove(address);
+            if (previous == null) {
+                DeviceEntry created = new DeviceEntry(value, priority, name, model,
+                        (!name.isEmpty() || !model.isEmpty()) ? priority : -1);
+                if (pending != null) {
+                    created.mergeMetadata(pending.name(), pending.model(), pending.priority());
+                }
+                devices.put(address, created);
             } else {
-                Arrays.fill(value, (byte) 0);
+                if (previous.keyPriority <= priority) {
+                    Arrays.fill(previous.value, (byte) 0);
+                    previous.value = value;
+                    previous.keyPriority = priority;
+                } else {
+                    Arrays.fill(value, (byte) 0);
+                }
+                previous.mergeMetadata(name, model, priority);
+                if (pending != null) {
+                    previous.mergeMetadata(pending.name(), pending.model(), pending.priority());
+                }
             }
             return true;
         }
@@ -304,27 +507,56 @@ final class WearableLog {
         }
 
         boolean hasAddress(String selectedAddress) {
-            return devices.containsKey(selectedAddress);
+            return devices.containsKey(address(selectedAddress));
         }
 
         boolean matches(String selectedAddress) {
-            return key(selectedAddress) != null;
+            return key(address(selectedAddress)) != null;
         }
 
         byte[] copyFor(String selectedAddress) {
-            Key key = key(selectedAddress);
-            return key == null ? null : key.value().clone();
+            byte[] key = key(address(selectedAddress));
+            return key == null ? null : key.clone();
         }
 
-        private Key key(String selectedAddress) {
-            if (selectedAddress.isEmpty()) return null;
-            return devices.isEmpty() && !ambiguousUnbound ? unbound : devices.get(selectedAddress);
+        DeviceRecord device(String selectedAddress) {
+            String normalized = address(selectedAddress);
+            if (normalized.isEmpty()) return null;
+            DeviceEntry entry = devices.get(normalized);
+            return entry == null ? null : entry.toRecord(normalized);
+        }
+
+        List<DeviceRecord> devices() {
+            if (devices.isEmpty()) return List.of();
+            List<Map.Entry<String, DeviceEntry>> entries = new ArrayList<>(devices.entrySet());
+            entries.removeIf(item -> WearableProfile.isVehicleBluetooth(item.getValue().displayName, 0));
+            entries.sort(Comparator
+                    .<Map.Entry<String, DeviceEntry>>comparingInt(item ->
+                            WearableProfile.fromLogMetadata(item.getValue().displayName, item.getValue().model) != null ? 0 : 1)
+                    .thenComparing((a, b) -> Integer.compare(b.getValue().keyPriority, a.getValue().keyPriority))
+                    .thenComparingInt(item -> item.getValue().displayName.isEmpty() ? 1 : 0)
+                    .thenComparing(Map.Entry::getKey));
+            List<DeviceRecord> records = new ArrayList<>(entries.size());
+            for (Map.Entry<String, DeviceEntry> item : entries) {
+                records.add(item.getValue().toRecord(item.getKey()));
+            }
+            return Collections.unmodifiableList(records);
+        }
+
+        private byte[] key(String normalizedAddress) {
+            if (normalizedAddress.isEmpty()) return null;
+            if (devices.isEmpty() && !ambiguousUnbound) {
+                return unbound == null ? null : unbound.value();
+            }
+            DeviceEntry entry = devices.get(normalizedAddress);
+            return entry == null ? null : entry.value;
         }
 
         @Override
         public void close() {
-            devices.values().forEach(key -> Arrays.fill(key.value(), (byte) 0));
+            devices.values().forEach(entry -> Arrays.fill(entry.value, (byte) 0));
             devices.clear();
+            pendingMeta.clear();
             if (unbound != null) Arrays.fill(unbound.value(), (byte) 0);
             unbound = null;
             ambiguousUnbound = false;

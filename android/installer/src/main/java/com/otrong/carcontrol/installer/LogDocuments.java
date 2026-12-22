@@ -12,9 +12,19 @@ final class LogDocuments {
     static final Uri INITIAL_FOLDER = DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents", "primary:Download/wearablelog");
 
+    record ZipDocument(Uri uri, String displayName, long lastModified) {
+        String signature() {
+            return uri + "|" + lastModified + "|" + displayName;
+        }
+    }
+
     private LogDocuments() {}
 
     static Uri latestZip(ContentResolver resolver, Uri folder) throws IOException {
+        return latestZipDocument(resolver, folder).uri();
+    }
+
+    static ZipDocument latestZipDocument(ContentResolver resolver, Uri folder) throws IOException {
         String[] columns = {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -44,7 +54,7 @@ final class LogDocuments {
             if (id == null) {
                 throw new InstallFailure("日志目录里没有 ZIP。请先在小米运动健康导出日志。");
             }
-            return DocumentsContract.buildDocumentUriUsingTree(folder, id);
+            return new ZipDocument(DocumentsContract.buildDocumentUriUsingTree(folder, id), name, modified);
         } catch (SecurityException | IllegalArgumentException unavailable) {
             throw new InstallFailure("无法访问日志目录，请在助手里重新授权。", unavailable);
         }
