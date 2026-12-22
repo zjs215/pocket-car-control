@@ -17,6 +17,8 @@ import java.util.Set;
 final class LiAuto {
     static final long DEFAULT_CONFIRM_WINDOW_MS = 3_000L;
     static final long DEFAULT_OVERLAY_CONFIRM_WINDOW_MS = 4_500L;
+    static final long DEFAULT_DOUBLE_TAP_MIN_DELAY_MS = 700L;
+    static final long DEFAULT_DOUBLE_TAP_WINDOW_MS = 4_000L;
 
     private LiAuto() {}
 
@@ -101,6 +103,63 @@ final class LiAuto {
         }
     }
 
+    /**
+     * Same-slot repeat-tap confirmation for widgets that require clicking the same control button
+     * twice within a short safety window (e.g. XPeng trunk toast "请确认周边安全后再次点击").
+     * An empty {@code actions} set explicitly opts out of any built-in brand default.
+     */
+    record DoubleTapConfirm(Set<CarAction> actions, long minDelayMs, long timeoutMs) {
+        static DoubleTapConfirm xpengDefault() {
+            return new DoubleTapConfirm(
+                    Collections.unmodifiableSet(EnumSet.of(CarAction.TRUNK)),
+                    DEFAULT_DOUBLE_TAP_MIN_DELAY_MS,
+                    DEFAULT_DOUBLE_TAP_WINDOW_MS);
+        }
+
+        static DoubleTapConfirm parse(JSONObject value,
+                                      Set<CarAction> declaredActions,
+                                      ConfirmOverlay overlay) throws JSONException {
+            JSONArray list = value.getJSONArray("actions");
+            if (list.length() > 12) {
+                throw new JSONException("二次点按车控动作数量超出范围");
+            }
+            Set<CarAction> actions = EnumSet.noneOf(CarAction.class);
+            for (int i = 0; i < list.length(); i++) {
+                Object rawItem = list.get(i);
+                if (!(rawItem instanceof String rawId)) {
+                    throw new JSONException("无效的二次点按车控动作");
+                }
+                CarAction action = CarAction.fromId(rawId);
+                if (action == null || !declaredActions.contains(action)) {
+                    throw new JSONException("二次点按包含未声明的车控动作");
+                }
+                if (!actions.add(action)) {
+                    throw new JSONException("重复的二次点按车控动作");
+                }
+                if (overlay != null && overlay.covers(action)) {
+                    throw new JSONException("同一车控动作不能同时声明遮罩确认与二次点按");
+                }
+            }
+            long minDelayMs = value.has("minDelayMs")
+                    ? value.getLong("minDelayMs")
+                    : DEFAULT_DOUBLE_TAP_MIN_DELAY_MS;
+            if (minDelayMs < 200L || minDelayMs > 3_000L) {
+                throw new JSONException("无效的二次点按最小间隔");
+            }
+            long timeoutMs = value.has("timeoutMs")
+                    ? value.getLong("timeoutMs")
+                    : DEFAULT_DOUBLE_TAP_WINDOW_MS;
+            if (timeoutMs < 1_500L || timeoutMs > 8_000L || minDelayMs >= timeoutMs) {
+                throw new JSONException("无效的二次点按超时窗口");
+            }
+            return new DoubleTapConfirm(Collections.unmodifiableSet(actions), minDelayMs, timeoutMs);
+        }
+
+        boolean covers(CarAction action) {
+            return action != null && actions.contains(action);
+        }
+    }
+
     record Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                    String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                    String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -108,7 +167,21 @@ final class LiAuto {
                    Map<String, WidgetIcons.Match> textMatches,
                    Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
                    boolean foregroundLaunch, Set<CarAction> statelessTapActions,
-                   ConfirmOverlay confirmOverlay) {
+                   ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<String, WidgetIcons.Match> textMatches,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> statelessTapActions,
+                ConfirmOverlay confirmOverlay) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    textMatches, actionLabels, loading, minutePrecision, foregroundLaunch,
+                    statelessTapActions, confirmOverlay, null);
+        }
+
         Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                 String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                 String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -118,7 +191,7 @@ final class LiAuto {
             this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
                     settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
                     Map.of(), actionLabels, loading, minutePrecision, foregroundLaunch,
-                    statelessTapActions, null);
+                    statelessTapActions, null, null);
         }
 
         boolean isLiAuto() {
@@ -142,8 +215,14 @@ final class LiAuto {
             return confirmOverlay != null && confirmOverlay.covers(action);
         }
 
+        boolean requiresDoubleTapConfirm(CarAction action) {
+            return doubleTapConfirm != null && doubleTapConfirm.covers(action);
+        }
+
         long secondTapTimeoutMs() {
-            return confirmOverlay != null ? confirmOverlay.timeoutMs() : DEFAULT_CONFIRM_WINDOW_MS;
+            if (confirmOverlay != null) return confirmOverlay.timeoutMs();
+            if (doubleTapConfirm != null) return doubleTapConfirm.timeoutMs();
+            return DEFAULT_CONFIRM_WINDOW_MS;
         }
 
         static Profile parse(JSONObject value, int version) throws JSONException {
@@ -335,6 +414,9 @@ final class LiAuto {
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
                     ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet())
                     : null;
+            DoubleTapConfirm doubleTapConfirm = value.has("doubleTapConfirm") && !value.isNull("doubleTapConfirm")
+                    ? DoubleTapConfirm.parse(value.getJSONObject("doubleTapConfirm"), actionLabels.keySet(), confirmOverlay)
+                    : null;
             return new Profile("icon_buttons", BrandPack.resource(value, "vehicleContainer"),
                     alternateLayout, alternateLayouts,
                     refreshViews.get(0), refreshViews, settings, settingsViews,
@@ -345,7 +427,7 @@ final class LiAuto {
                     Collections.unmodifiableMap(new LinkedHashMap<>(actionLabels)),
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
                     foregroundLaunch, Collections.unmodifiableSet(statelessTapActions),
-                    confirmOverlay);
+                    confirmOverlay, doubleTapConfirm);
         }
 
         private static boolean supportsOpenClose(CarAction action) {

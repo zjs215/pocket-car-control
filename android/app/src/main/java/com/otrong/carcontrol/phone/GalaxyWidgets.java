@@ -87,8 +87,32 @@ class GalaxyWidgets implements BrandAdapter {
         private long liveLockEventWall;
         private Target lastLockTarget;
         private String lockReadingSignature = "";
+        private record SlotSettle(long baseRevision, long untilElapsed) {}
         private boolean wasConfirming;
         private long overlaySettleUntilElapsed;
+        private final Map<String, SlotSettle> slotDispatchSettle = new LinkedHashMap<>();
+
+        void markSlotDispatchSettling(String slot, long baseRevision, long untilElapsed) {
+            if (slot == null || slot.isEmpty()) return;
+            slotDispatchSettle.put(slot, new SlotSettle(baseRevision, untilElapsed));
+        }
+
+        void observeLiveSlot(String slot, long currentRevision) {
+            SlotSettle settle = slotDispatchSettle.get(slot);
+            if (settle != null && currentRevision > settle.baseRevision()) {
+                slotDispatchSettle.remove(slot);
+            }
+        }
+
+        boolean isSlotDispatchSettling(String slot, long nowElapsed) {
+            SlotSettle settle = slotDispatchSettle.get(slot);
+            if (settle == null) return false;
+            if (nowElapsed >= settle.untilElapsed()) {
+                slotDispatchSettle.remove(slot);
+                return false;
+            }
+            return true;
+        }
         private long carImageRevision = -1;
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
@@ -617,6 +641,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.lockReadingSignature = "";
             card.lastMapped = Map.of();
             card.overlaySettleUntilElapsed = 0L;
+            card.slotDispatchSettle.clear();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
         }
@@ -1174,13 +1199,14 @@ class GalaxyWidgets implements BrandAdapter {
             CarAction action = liveSlots.get(slot);
             Control control;
             if (action != null) {
+                card.observeLiveSlot(slot, card.view.revision);
                 control = live.get(action);
             } else if (config.externalControl()) {
                 action = card.lastMapped.get(slot);
                 if (action == null || live.containsKey(action)
                         || !shouldPreserveExternalSlotAsLoading(
                                 tree.slotLoading(card.view, slot),
-                                overlaySettling,
+                                overlaySettling || card.isSlotDispatchSettling(slot, nowElapsed),
                                 tree.slotVisibleWithoutClickTarget(card.view, slot))) {
                     continue;
                 }
@@ -1743,14 +1769,88 @@ class GalaxyWidgets implements BrandAdapter {
         if (current != null && current.ready() && authorized.equals(current.target())
                 && card.view.revision == authorized.revision()) {
             WidgetTree.Button button = findButton(buttons(card), authorized);
-            return button != null && performWidgetClick(button.view(), allowForegroundLaunch);
+            boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
+            if (clicked && config.externalControl()) {
+                card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
+                        SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+            }
+            return clicked;
         }
         if (allowLoadingFallback && action == CarAction.LOCK && current != null && "loading".equals(current.slotState())
                 && card.lastLockTarget != null && card.lastLockTarget.slot().equals(authorized.slot())) {
             View slotView = tree.slotClickTarget(card.view, authorized.slot());
-            return slotView != null && performWidgetClick(slotView, allowForegroundLaunch);
+            boolean clicked = slotView != null && performWidgetClick(slotView, allowForegroundLaunch);
+            if (clicked && config.externalControl()) {
+                card.markSlotDispatchSettling(authorized.slot(), card.view.revision,
+                        SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+            }
+            return clicked;
         }
         return false;
+    }
+
+    enum SecondTapOutcome {
+        CLICKED_SECOND_TAP,
+        WAIT_SLOT_LOADING,
+        ALREADY_COMPLETED_FIRST_TAP,
+        ABORTED
+    }
+
+    static SecondTapOutcome evaluateDoubleTapReadiness(Target firstTarget,
+                                                       boolean treeLoading,
+                                                       Control current,
+                                                       String expectedVehicle,
+                                                       String currentVehicle) {
+        if (firstTarget == null) return SecondTapOutcome.ABORTED;
+        if (expectedVehicle != null && !expectedVehicle.isEmpty()
+                && !expectedVehicle.equals(currentVehicle == null ? "" : currentVehicle)) {
+            return SecondTapOutcome.ABORTED;
+        }
+        if (treeLoading || (current != null && "loading".equals(current.slotState()))) {
+            return SecondTapOutcome.WAIT_SLOT_LOADING;
+        }
+        if (current == null || !current.ready() || current.target() == null) {
+            return SecondTapOutcome.ABORTED;
+        }
+        Target currentTarget = current.target();
+        if (currentTarget.cardId() != firstTarget.cardId()
+                || !firstTarget.slot().equals(currentTarget.slot())) {
+            return SecondTapOutcome.ABORTED;
+        }
+        if (!firstTarget.title().equals(currentTarget.title())
+                || !java.util.Objects.equals(firstTarget.direction(), currentTarget.direction())
+                || !firstTarget.lockState().equals(currentTarget.lockState())) {
+            return SecondTapOutcome.ALREADY_COMPLETED_FIRST_TAP;
+        }
+        return SecondTapOutcome.CLICKED_SECOND_TAP;
+    }
+
+    SecondTapOutcome attemptDoubleTap(CarAction action,
+                                      Target firstTarget,
+                                      String expectedVehicle,
+                                      boolean allowForegroundLaunch) {
+        if (action == null || firstTarget == null) return SecondTapOutcome.ABORTED;
+        Card card = primary();
+        if (config.controls == null || card == null || card.id != firstTarget.cardId()
+                || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
+            return SecondTapOutcome.ABORTED;
+        }
+        layoutForScan(card);
+        String currentVehicle = config.mileageValue.isEmpty() ? "" : liVehicle();
+        boolean treeLoading = tree.loading(card.view);
+        Control current = treeLoading ? null : resolve().get(action);
+        SecondTapOutcome readiness = evaluateDoubleTapReadiness(
+                firstTarget, treeLoading, current, expectedVehicle, currentVehicle);
+        if (readiness != SecondTapOutcome.CLICKED_SECOND_TAP) {
+            return readiness;
+        }
+        Target currentTarget = current.target();
+        WidgetTree.Button button = findButton(buttons(card), currentTarget);
+        boolean clicked = button != null && performWidgetClick(button.view(), allowForegroundLaunch);
+        if (!clicked) return SecondTapOutcome.ABORTED;
+        card.markSlotDispatchSettling(currentTarget.slot(), card.view.revision,
+                SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
+        return SecondTapOutcome.CLICKED_SECOND_TAP;
     }
 
     private boolean performWidgetClick(View targetView, boolean allowForegroundLaunch) {

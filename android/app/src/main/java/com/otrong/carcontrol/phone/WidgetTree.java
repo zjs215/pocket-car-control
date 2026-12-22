@@ -424,11 +424,26 @@ final class WidgetTree {
         return slotLoading(slot, slot == null ? null : config.slot(resource(slot)));
     }
 
+    static boolean isAnimatedLoadingDrawable(Drawable drawable) {
+        return drawable instanceof android.graphics.drawable.Animatable
+                || drawable instanceof android.graphics.drawable.RotateDrawable;
+    }
+
     private boolean slotLoading(View slot, BrandConfig.Slot model) {
-        if (slot == null || model == null || model.progress() == null || model.progress().isEmpty()) return false;
-        if (named(slot, model.progress()) != null) return true;
-        return !(slot instanceof ViewGroup) && slot.getParent() instanceof ViewGroup parent
-                && parent.getId() == View.NO_ID && named(parent, model.progress()) != null;
+        if (slot == null || model == null) return false;
+        if (model.progress() != null && !model.progress().isEmpty()) {
+            if (named(slot, model.progress()) != null) return true;
+            if (!(slot instanceof ViewGroup) && slot.getParent() instanceof ViewGroup parent
+                    && parent.getId() == View.NO_ID && named(parent, model.progress()) != null) {
+                return true;
+            }
+        }
+        if (model.icon() != null && !model.icon().isEmpty()
+                && named(slot, model.icon()) instanceof ImageView iv
+                && isAnimatedLoadingDrawable(iv.getDrawable())) {
+            return true;
+        }
+        return false;
     }
 
     private WidgetReadings.Energy energy(View root, String containerName, String barName) {

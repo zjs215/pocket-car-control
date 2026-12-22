@@ -19,10 +19,37 @@ final class BrandConfig {
     final LiAuto.Profile controls;
     final OwnerButtons ownerButtons;
     boolean external() { return pack != null; }
+    LiAuto.DoubleTapConfirm doubleTapConfirm() {
+        if (controls == null || !controls.isIconButtons()) return null;
+        if (controls.doubleTapConfirm() != null) return controls.doubleTapConfirm();
+        if ("XPENG".equals(id)
+                && controls.actionLabels().containsKey(CarAction.TRUNK)
+                && !controls.requiresOverlayConfirm(CarAction.TRUNK)) {
+            return LiAuto.DoubleTapConfirm.xpengDefault();
+        }
+        return null;
+    }
+
+    boolean requiresDoubleTapConfirm(CarAction action) {
+        LiAuto.DoubleTapConfirm dt = doubleTapConfirm();
+        return dt != null && dt.covers(action);
+    }
+
     boolean requiresSecondTap(CarAction action) {
         if (controls == null) return false;
         if (controls.isLiAuto()) return LiAuto.twice(action);
-        return controls.requiresOverlayConfirm(action);
+        return controls.requiresOverlayConfirm(action) || requiresDoubleTapConfirm(action);
+    }
+
+    long secondTapTimeoutMs(CarAction action) {
+        if (controls == null) return LiAuto.DEFAULT_CONFIRM_WINDOW_MS;
+        if (requiresDoubleTapConfirm(action)) return doubleTapConfirm().timeoutMs();
+        return controls.secondTapTimeoutMs();
+    }
+
+    long secondTapMinDelayMs(CarAction action) {
+        LiAuto.DoubleTapConfirm dt = doubleTapConfirm();
+        return dt != null && dt.covers(action) ? dt.minDelayMs() : 0L;
     }
 
     boolean externalControl() { return controls != null || ownerButtons != null; }

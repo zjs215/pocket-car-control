@@ -124,8 +124,10 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         if (BrandConfig.XPENG_NAMESPACE.equals(namespace)) return switch (command) {
-            case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, COOL, HEAT, PURIFY,
-                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, TRUNK, SENTRY, FIND -> true;
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE, COOL, HEAT, PURIFY,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE,
+                    TRUNK, TRUNK_OPEN, TRUNK_CLOSE, SENTRY, FIND -> true;
             default -> false;
         };
         if (BrandConfig.MG_NAMESPACE.equals(namespace)) return switch (command) {

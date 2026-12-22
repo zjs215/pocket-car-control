@@ -129,7 +129,9 @@ final class ActionRouter {
     private record LiPending(WearTransport.Session session, String token, CarAction action,
                              BrandAdapter.Target target, LegacyEntry entry,
                              BooleanSupplier entryReady,
-                             LiAuto.Confirmation window, GalaxyWidgets.RefreshResult result) {}
+                             LiAuto.Confirmation window, GalaxyWidgets.RefreshResult result,
+                             boolean doubleTap, long minDelayMs, long startedElapsed,
+                             String vehicleIdentity) {}
     private LiPending liPending;
     private long liGeneration;
 
@@ -209,6 +211,117 @@ final class ActionRouter {
         pending.result().accept("blocked", brandName + "确认已取消、超时或卡片变化");
     }
 
+    private void scheduleSecondTapPending(AuthorizedTarget authorized,
+                                          String token,
+                                          long startedElapsed,
+                                          BooleanSupplier entryReady,
+                                          GalaxyWidgets.RefreshResult result) {
+        boolean doubleTap = app.brand.requiresDoubleTapConfirm(authorized.action());
+        long timeoutMs = app.brand.secondTapTimeoutMs(authorized.action());
+        long minDelayMs = app.brand.secondTapMinDelayMs(authorized.action());
+        String vehicleIdentity = (app.widgets != null && !app.brand.mileageValue.isEmpty())
+                ? app.widgets.liVehicle() : "";
+        LiPending pending = new LiPending(
+                authorized.session(),
+                token,
+                authorized.action(),
+                authorized.target(),
+                authorized.entry(),
+                entryReady,
+                new LiAuto.Confirmation(startedElapsed, timeoutMs),
+                result,
+                doubleTap,
+                minDelayMs,
+                startedElapsed,
+                vehicleIdentity);
+        liPending = pending;
+        if (doubleTap) {
+            main.postDelayed(() -> tryCompleteDoubleTap(pending, false), minDelayMs);
+            main.postDelayed(() -> tryCompleteDoubleTap(pending, true), timeoutMs);
+        } else {
+            main.postDelayed(() -> finishLi(pending, false), timeoutMs);
+        }
+    }
+
+    private void tryCompleteDoubleTap(LiPending pending, boolean timedOut) {
+        if (liPending != pending || !pending.doubleTap()) return;
+        String appName = externalCarApp();
+        String brandName = externalCarBrand();
+        boolean hasControls = app.brand.controls != null;
+        boolean brandDeclaresForeground = hasControls && app.brand.controls.foregroundLaunch();
+        boolean foregroundLaunch = hasControls && confirmations.foregroundLaunchEnabled();
+        boolean gateRequired = ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch);
+        boolean screenInteractive = gateRequired && app.widgets.isScreenInteractive();
+        boolean keyguardLocked = gateRequired && app.widgets.isKeyguardLocked();
+        if (!canCompleteSecondTap(hasControls, app.isArmed(), pending.entryReady().getAsBoolean(),
+                brandDeclaresForeground, foregroundLaunch, screenInteractive, keyguardLocked)) {
+            liPending = null;
+            pending.window().cancel();
+            pending.result().accept("blocked", brandName + "确认已取消、超时或卡片变化");
+            return;
+        }
+        boolean foregroundWakeAttempt = ForegroundLaunchPolicy.needsDispatchWakeAttempt(
+                brandDeclaresForeground, foregroundLaunch, screenInteractive, keyguardLocked);
+        PowerManager.WakeLock wakeLock = foregroundWakeAttempt ? acquireForegroundWakeLock() : null;
+        boolean dispatched = false;
+        try {
+            long nowElapsed = SystemClock.elapsedRealtime();
+            GalaxyWidgets.SecondTapOutcome outcome = app.widgets.attemptDoubleTap(
+                    pending.action(), pending.target(), pending.vehicleIdentity(), foregroundLaunch);
+            if (outcome == GalaxyWidgets.SecondTapOutcome.WAIT_SLOT_LOADING && !timedOut) {
+                return;
+            }
+            liPending = null;
+            boolean withinWindow = pending.window().consume(nowElapsed, true);
+            if ((outcome == GalaxyWidgets.SecondTapOutcome.CLICKED_SECOND_TAP && (withinWindow || timedOut))
+                    || outcome == GalaxyWidgets.SecondTapOutcome.ALREADY_COMPLETED_FIRST_TAP
+                    || (outcome == GalaxyWidgets.SecondTapOutcome.WAIT_SLOT_LOADING && timedOut)) {
+                dispatched = true;
+                if (outcome == GalaxyWidgets.SecondTapOutcome.CLICKED_SECOND_TAP) {
+                    if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
+                            foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE)) {
+                        scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
+                    }
+                    String function = ControlDispatches.function(pending.action(), pending.target(), "");
+                    Dispatch secondDispatch = new Dispatch(
+                            pending.target().cardId(),
+                            app.widgets.primaryRevision(),
+                            System.currentTimeMillis(),
+                            pending.action(),
+                            pending.target().slot(),
+                            pending.target().key(),
+                            null,
+                            null,
+                            null,
+                            pending.entry(),
+                            foregroundLaunch,
+                            foregroundWakeAttempt);
+                    observeControl(secondDispatch, function, false, true);
+                }
+                String note = foregroundLaunch
+                        ? ForegroundLaunchPolicy.dispatchedNote(appName, foregroundWakeAttempt)
+                        : "已转交" + appName + "，请核对车况";
+                pending.result().accept("dispatched", note);
+                return;
+            }
+        } catch (RuntimeException unavailable) {
+            liPending = null;
+            pending.window().cancel();
+            pending.result().accept("unknown", "请在" + appName + " App 核对结果");
+            return;
+        } finally {
+            if (wakeLock != null) {
+                if (dispatched) {
+                    scheduleReleaseWakeLock(wakeLock);
+                } else {
+                    releaseWakeLockQuietly(wakeLock);
+                }
+            }
+        }
+        pending.window().cancel();
+        pending.result().accept("blocked", brandName + "二次点击未完成，请核对小组件状态");
+    }
+
     private void resetLi() {
         liGeneration++;
         if (liPending != null) finishLi(liPending, false);
@@ -251,8 +364,14 @@ final class ActionRouter {
             app.reportMiHomeControl(pending.title(), ControlStage.BLOCKED, "车控按钮已变化，确认已取消");
         }
         boolean confirming = app.widgets.hasOfficialConfirmation(id);
-        if (liPending != null && liPending.target().cardId() == id && confirming) {
+        if (liPending != null && !liPending.doubleTap() && liPending.target().cardId() == id && confirming) {
             finishLi(liPending, true);
+            return;
+        }
+        if (liPending != null && liPending.doubleTap() && liPending.target().cardId() == id) {
+            if (SystemClock.elapsedRealtime() - liPending.startedElapsed() >= liPending.minDelayMs()) {
+                tryCompleteDoubleTap(liPending, false);
+            }
             return;
         }
         if (handledConfirmation == id && !confirming) {
@@ -672,11 +791,7 @@ final class ActionRouter {
             result.accept(sent.state(), sent.note());
             return;
         }
-        long timeoutMs = app.brand.controls.secondTapTimeoutMs();
-        LiPending pending = new LiPending(authorized.session(), token, authorized.action(), authorized.target(),
-                authorized.entry(), entryReady, new LiAuto.Confirmation(started, timeoutMs), result);
-        liPending = pending;
-        main.postDelayed(() -> finishLi(pending, false), timeoutMs);
+        scheduleSecondTapPending(authorized, token, started, entryReady, result);
     }
 
     private void prepareCurrent(WearTransport.Session session, BandMessage request) {
@@ -1240,12 +1355,8 @@ final class ActionRouter {
         if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(authorized.action())) {
             BooleanSupplier confirmReady = authorized.confirmationSource() != null
                     ? authorized.confirmationSource() : app::isArmed;
-            long timeoutMs = app.brand.controls != null ? app.brand.controls.secondTapTimeoutMs() : 3000L;
-            LiPending pending = new LiPending(null, "", authorized.action(), authorized.target(),
-                    authorized.entry(), confirmReady, new LiAuto.Confirmation(started, timeoutMs),
+            scheduleSecondTapPending(authorized, "", started, confirmReady,
                     (state, note) -> app.setResult(resultPrefix + " · " + note));
-            liPending = pending;
-            main.postDelayed(() -> finishLi(pending, false), timeoutMs);
         }
         return sent;
     }
