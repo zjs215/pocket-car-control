@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import android.bluetooth.BluetoothGatt;
+
 import org.junit.Test;
 
 import java.util.List;
@@ -118,13 +120,63 @@ public final class BlueOsReconnectPolicyTest {
     @Test public void logicalNodeIdAndDirectWatchdogEscalationStayCompatibleWithWearLinkSessions() {
         assertEquals("blueos:C4:12:34:56:CD:03", BlueOsWatchLink.logicalNodeId(" C4:12:34:56:CD:03 "));
 
-        assertTrue(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true));
-        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, false));
-        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(true, true));
+        assertTrue(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, false));
+        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, true));
+        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, false, false));
+        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(true, true, false));
+
+        assertEquals(5_500L, BlueOsWatchLink.directConnectWatchdogMs(true, false));
+        assertEquals(10_000L, BlueOsWatchLink.directConnectWatchdogMs(true, true));
+        assertEquals(10_000L, BlueOsWatchLink.directConnectWatchdogMs(false, false));
 
         assertEquals(650L, BlueOsWatchLink.GATT_REFRESH_REDISCOVER_MS);
-        assertEquals(4_000L, BlueOsWatchLink.DIRECT_CONNECT_WATCHDOG_MS);
+        assertEquals(5_500L, BlueOsWatchLink.DIRECT_CONNECT_WATCHDOG_MS);
+        assertEquals(10_000L, BlueOsWatchLink.COEXIST_DIRECT_CONNECT_WATCHDOG_MS);
         assertEquals(5_000L, BlueOsWatchLink.ACTIVE_SCAN_WINDOW_MS);
+    }
+
+    @Test public void vivoHealthCoexistenceConvergesOntoLiveGattAddressAndBacksOffOnTransientAttContention() {
+        String boundIdentity = "C4:12:34:56:CD:03";
+        String staleScannedRpa = "5E:9A:BC:11:22:33";
+
+        // When vivo Health reconnects on boundIdentity while Pocket Car Control previously cached an
+        // unbonded RPA, selectPreferredDirectAddress immediately converges onto boundIdentity so both
+        // apps share Android's single BLE ACL connection instead of kicking each other off.
+        assertEquals(boundIdentity,
+                BlueOsWatchLink.selectPreferredDirectAddress(boundIdentity, staleScannedRpa, true, false));
+        // On dual-mode vivo WATCH 6 where vivo Health holds BLE GATT on cachedBleRpa while bound is Classic BT:
+        assertEquals(staleScannedRpa,
+                BlueOsWatchLink.selectPreferredDirectAddress(boundIdentity, staleScannedRpa, false, true));
+        // When neither address is currently OS-connected, preserves cached -> bound fallback:
+        assertEquals(staleScannedRpa,
+                BlueOsWatchLink.selectPreferredDirectAddress(boundIdentity, staleScannedRpa, false, false));
+        assertEquals(boundIdentity,
+                BlueOsWatchLink.selectPreferredDirectAddress(boundIdentity, "", false, false));
+
+        // Transient ATT busy/congestion/timeout while vivo Health syncs backs off up to 3 times
+        assertTrue(BlueOsWatchLink.isRetryableAttStatus(132)); // GATT_BUSY
+        assertTrue(BlueOsWatchLink.isRetryableAttStatus(BluetoothGatt.GATT_CONNECTION_CONGESTED));
+        assertTrue(BlueOsWatchLink.isRetryableAttStatus(133)); // GATT_ERROR
+        assertFalse(BlueOsWatchLink.isRetryableAttStatus(BluetoothGatt.GATT_READ_NOT_PERMITTED));
+        assertFalse(BlueOsWatchLink.isRetryableAttStatus(BluetoothGatt.GATT_WRITE_NOT_PERMITTED));
+        assertFalse(BlueOsWatchLink.isRetryableAttStatus(BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION));
+
+        assertEquals(BlueOsWatchLink.AttFailureAction.RETRY_BACKOFF,
+                BlueOsWatchLink.decideAttFailureAction(1, true, true));
+        assertEquals(BlueOsWatchLink.AttFailureAction.RETRY_BACKOFF,
+                BlueOsWatchLink.decideAttFailureAction(2, true, true));
+        assertEquals(BlueOsWatchLink.AttFailureAction.RETRY_BACKOFF,
+                BlueOsWatchLink.decideAttFailureAction(3, true, true));
+        assertEquals(BlueOsWatchLink.AttFailureAction.TEARDOWN_SESSION,
+                BlueOsWatchLink.decideAttFailureAction(4, true, true));
+        assertEquals(BlueOsWatchLink.AttFailureAction.TEARDOWN_SESSION,
+                BlueOsWatchLink.decideAttFailureAction(1, false, true));
+        assertEquals(BlueOsWatchLink.AttFailureAction.TEARDOWN_SESSION,
+                BlueOsWatchLink.decideAttFailureAction(1, true, false));
+
+        assertEquals(450L, BlueOsWatchLink.computeAttRetryDelayMs(1));
+        assertEquals(900L, BlueOsWatchLink.computeAttRetryDelayMs(2));
+        assertEquals(1_800L, BlueOsWatchLink.computeAttRetryDelayMs(3));
     }
 
     @Test public void standbyKeepaliveAndCappedAutoReconnectNeverStallPermanentlyAfterScreenOff() {

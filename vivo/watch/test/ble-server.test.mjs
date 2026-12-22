@@ -272,7 +272,7 @@ test('GATT server replies to ATT write synchronously before dispatching reassemb
   server.close()
 })
 
-test('promotes connection on GATT read/write when BlueOS skips subscribeConnectStateChange over existing ACL link, and recovers on peer silence', () => {
+test('promotes connection on GATT read/write when BlueOS skips subscribeConnectStateChange over existing ACL link, tolerates 20s vivo Health sync burst, and recovers on 35s silence', () => {
   const env = createFakeBleEnvironment()
   const connectionChanges = []
   let sessionResets = 0
@@ -299,6 +299,7 @@ test('promotes connection on GATT read/write when BlueOS skips subscribeConnectS
 
   assert.equal(server.start(), true)
   assert.equal(server.isConnected(), false)
+  assert.equal(PEER_SILENCE_DISCONNECT_MS, 35000)
 
   env.phoneWrite(buildPhoneResetFrame(), 10, true)
   assert.equal(server.isConnected(), true)
@@ -327,8 +328,14 @@ test('promotes connection on GATT read/write when BlueOS skips subscribeConnectS
   assert.equal(JSON.parse(step2.text).id, 'hello_reset')
   env.phoneWrite(buildPhoneCursorFrame(step2.msgId, CURSOR_DONE))
 
+  // A 22s vivo Health sync pause MUST NOT prematurely mark the watch offline or restart advertising
   const advBeforeSilence = env.getAdvertiseCount()
-  env.advance(PEER_SILENCE_DISCONNECT_MS + HEALTH_INTERVAL_MS)
+  env.advance(22000)
+  assert.equal(server.isConnected(), true)
+  assert.equal(env.getAdvertiseCount(), advBeforeSilence)
+
+  // Genuine peer silence past 35s drops cleanly and re-advertises
+  env.advance(PEER_SILENCE_DISCONNECT_MS - 22000 + HEALTH_INTERVAL_MS)
   assert.equal(server.isConnected(), false)
   assert.deepEqual(connectionChanges, [true, false])
   assert.ok(env.getAdvertiseCount() > advBeforeSilence)
