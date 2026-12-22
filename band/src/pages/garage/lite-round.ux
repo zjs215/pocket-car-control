@@ -1,0 +1,752 @@
+<template>
+  <stack class="page">
+    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}">
+      <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') }}">{{ vehicleName }}</text>
+        <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+        <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
+          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <div class="round-motion-group" if="{{ motion }}">
+            <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
+            <text class="round-motion">{{ motion }}</text>
+          </div>
+        </div>
+        <div class="{{ 'round-energy' + (hasRealCarImage ? '' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
+          <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
+            <div class="round-energy-reading">
+              <image class="round-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+              <text class="round-energy-value">{{ $item.value }}</text>
+            </div>
+            <div class="round-energy-track" if="{{ $item.percent !== null }}">
+              <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="{{ 'round-meta' + (hasRealCarImage ? '' : ' round-meta-no-car') }}">
+          <div class="round-refresh" @click="refresh">
+            <image class="round-icon" src="/common/images/refresh.png"></image>
+            <text class="round-meta-text">{{ refreshText }}</text>
+          </div>
+          <text class="round-meta-text round-mode" @click="refresh">{{ modeLabel }}</text>
+        </div>
+        <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}">
+          <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
+            <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+              <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+              <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="watch-cell-hint round-tile-hint" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
+              <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
+                <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+              </div>
+            </div>
+          </div>
+          <text class="round-empty" if="{{ compatibilityNotice || singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
+        </div>
+      </div>
+    </div>
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}">
+      <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
+        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
+          <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
+            <div class="watch-connection-row watch-connection-row-circle">
+              <div class="watch-connection" @click="refresh">
+                <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
+                <text class="watch-connection-text">{{ modeLabel }}</text>
+              </div>
+            </div>
+            <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
+              <text class="{{ watchHomeUi.model }}">{{ vehicleName }}</text>
+              <div class="watch-hero-num-row">
+                <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
+                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
+              </div>
+              <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
+                <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
+                  <div class="watch-energy-reading">
+                    <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+                    <text class="watch-energy-value">{{ $item.value }}</text>
+                  </div>
+                  <div class="watch-energy-track">
+                    <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          </div>
+          <div class="watch-home-footer">
+            <div class="watch-motion-group" if="{{ motion }}">
+              <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
+              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
+              <text class="watch-motion">{{ motion }}</text>
+            </div>
+            <div class="watch-next-page" @click="setWatchPage(1)">
+              <image class="watch-next-icon" src="/common/images/chevron-down.png"></image>
+            </div>
+          </div>
+        </div>
+        <div class="{{ watchControlsUi.controlsPage + ' watch-controls-page-classic' }}"
+             @touchstart="startControlsPull" @touchmove="moveControlsPull" @touchend="endControlsPull">
+          <div class="{{ watchControlsUi.topPill }}" @click="refresh">
+            <div class="watch-top-pill-row">
+              <image class="{{ watchControlsUi.refreshIcon }}" src="/common/images/refresh.png"></image>
+              <text class="{{ watchControlsUi.topText }}">{{ controlsPullText || refreshText }}</text>
+            </div>
+            <div class="watch-pull-progress" if="{{ controlsPullProgress > 0 || refreshing }}">
+              <div class="watch-pull-fill" style="width: {{ refreshing ? 100 : controlsPullProgress }}%"></div>
+            </div>
+          </div>
+          <text class="{{ watchControlsUi.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
+          <div class="{{ watchControlsUi.grid }}" if="{{ !compatibilityNotice }}">
+            <div class="{{ watchControlsUi.controlRow }}" for="{{ displayRows }}" tid="id">
+              <div class="{{ $item.first.watchCellStyle + $item.first.watchCellStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+                <div class="{{ $item.first.watchOrbStyle + ' ' + $item.first.watchOrbSizeStyle }}">
+                  <image class="{{ $item.first.watchOrbIconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
+                </div>
+                <div class="{{ $item.first.watchCellCopyStyle }}">
+                  <text class="{{ $item.first.watchCellLabelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
+                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="watch-cell-hint">{{ $item.first.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.first.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
+                </div>
+              </div>
+              <div if="{{ $item.second.id }}" class="{{ $item.second.watchCellStyle + $item.second.watchCellStateStyle + (holdingAction === $item.second.id ? ' tile-holding' : '') }}" @click="onTileClick($item.second.id)" @touchstart="onTileTouchStart($item.second.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+                <div class="{{ $item.second.watchOrbStyle + ' ' + $item.second.watchOrbSizeStyle }}">
+                  <image class="{{ $item.second.watchOrbIconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
+                </div>
+                <div class="{{ $item.second.watchCellCopyStyle }}">
+                  <text class="{{ $item.second.watchCellLabelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
+                  <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="watch-cell-hint">{{ $item.second.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.second.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
+                </div>
+              </div>
+              <div if="{{ $item.third && $item.third.id }}" class="{{ $item.third.watchCellStyle + $item.third.watchCellStateStyle + (holdingAction === $item.third.id ? ' tile-holding' : '') }}" @click="onTileClick($item.third.id)" @touchstart="onTileTouchStart($item.third.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+                <div class="{{ $item.third.watchOrbStyle + ' ' + $item.third.watchOrbSizeStyle }}">
+                  <image class="{{ $item.third.watchOrbIconStyle }}" src="{{ $item.third.icon }}" @error="onControlIconError($item.third.id)"></image>
+                </div>
+                <div class="{{ $item.third.watchCellCopyStyle }}">
+                  <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
+                  <text if="{{ $item.third.displayHint && holdingAction !== $item.third.id }}" class="watch-cell-hint">{{ $item.third.displayHint }}</text>
+                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.third.id }}">
+                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+          </div>
+          <div class="watch-controls-spacer"></div>
+        </div>
+      </swiper>
+      <div class="{{ watchControlsUi.pager }}">
+        <div class="{{ watchPage === 0 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(0)"></div>
+        <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
+      </div>
+    </stack>
+    <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
+      <div class="{{ ui.confirmation }}">
+        <div class="{{ ui.confirmAction }}">
+          <image class="{{ ui.confirmIcon }}" src="{{ themeConfirmIcon }}"></image>
+          <text class="{{ ui.confirmTitle }}">{{ confirmTitle }}</text>
+        </div>
+        <div class="{{ ui.confirmActions }}">
+          <text class="{{ ui.confirmButton }}" @click="execute">确认</text>
+          <text class="{{ ui.cancelButton }}" @click="cancel">取消</text>
+        </div>
+      </div>
+    </div>
+    <div class="{{ ui.toast }}" if="{{ toastText && !confirmTitle }}">
+      <text class="{{ ui.toastText }}">{{ toastText }}</text>
+    </div>
+  </stack>
+</template>
+
+<script>
+import { createGaragePage } from '../../common/garage-page.js'
+
+export default createGaragePage({ lite: true, liteRoundPage: true })
+</script>
+
+<style>
+  @import '../../common/garage-base.css';
+
+  .confirm-overlay {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+  .vehicle-motion-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+
+  .confirm-button, .cancel-button {
+  width: 100%;
+  height: 64px;
+  border-radius: 18px;
+  font-size: 23px;
+  text-align: center;
+}
+
+  .watch-mileage-page {
+  padding: 15px 14px 8px;
+  justify-content: space-between;
+}
+
+  .watch-home-top {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+  .watch-home-top-no-car {
+  padding-top: 2px;
+}
+
+  .watch-mileage-page-compact {
+  padding: 12px 12px 6px;
+}
+
+  .watch-mileage-page-large {
+  padding: 17px 14px 8px;
+}
+
+  .watch-hero-unit, .watch-hero-unit-ghost {
+  width: 44px;
+  color: #c8d7eb;
+  font-size: 17px;
+  font-weight: normal;
+  padding-bottom: 7px;
+  lines: 1;
+}
+
+  .watch-energy-summary {
+  width: 100%;
+  height: 36px;
+  margin-top: 3px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .watch-energy-reading {
+  height: 24px;
+  flex-direction: row;
+  align-items: center;
+}
+
+  .watch-connection-row {
+  width: 100%;
+  height: 22px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 6px;
+}
+
+  .watch-connection-row-circle {
+  justify-content: center;
+  padding-right: 0px;
+}
+
+  .watch-connection {
+  height: 22px;
+  flex-direction: row;
+  align-items: center;
+}
+
+  .watch-connection-text, .watch-motion {
+  color: #f4f8ff;
+  font-size: 16px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+  .watch-top-pill {
+  height: 32px;
+  padding: 0 12px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+  .watch-top-pill-row {
+  height: 26px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .watch-pull-progress {
+  width: 72px;
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 2px;
+  background-color: rgba(219, 232, 247, 0.35);
+}
+
+  .watch-control-row {
+  width: 244px;
+  margin-top: 8px;
+  flex-direction: row;
+  justify-content: space-around;
+}
+
+  .watch-cell-hero {
+  width: 156px;
+  height: 102px;
+}
+
+  .watch-cell-pair {
+  width: 116px;
+  height: 86px;
+}
+
+  .watch-cell-trio {
+  width: 76px;
+  height: 74px;
+  padding: 2px 3px;
+}
+
+  .watch-cell-grid {
+  width: 114px;
+  height: 76px;
+}
+
+  .watch-orb-hero {
+  width: 62px;
+  height: 62px;
+  border-radius: 31px;
+}
+
+  .watch-orb-pair {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+}
+
+  .watch-orb-trio {
+  width: 34px;
+  height: 34px;
+  border-radius: 17px;
+}
+
+  .watch-orb-grid {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+}
+
+  .watch-orb-paused,
+.watch-orb-ready,
+.watch-orb-active,
+.watch-orb-paused-day,
+.watch-orb-ready-day,
+.watch-orb-active-day {
+  border-width: 0px;
+  background-color: rgba(0, 0, 0, 0);
+}
+
+  .watch-orb-icon-hero {
+  width: 60px;
+  height: 60px;
+}
+
+  .watch-orb-icon-pair {
+  width: 46px;
+  height: 46px;
+}
+
+  .watch-orb-icon-trio {
+  width: 30px;
+  height: 30px;
+}
+
+  .watch-orb-icon-grid {
+  width: 38px;
+  height: 38px;
+}
+
+  .watch-cell-label-hero {
+  font-size: 18px;
+  line-height: 20px;
+}
+
+  .watch-cell-label-pair {
+  font-size: 16px;
+  line-height: 18px;
+}
+
+  .watch-cell-label-trio {
+  font-size: 13px;
+  line-height: 15px;
+}
+
+  .watch-cell-label-grid {
+  font-size: 14px;
+  line-height: 16px;
+}
+
+  .watch-controls-spacer {
+  width: 112px;
+  height: 28px;
+}
+
+  .watch-home-footer {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+  .watch-motion-group {
+  width: 176px;
+  height: 22px;
+  margin-bottom: 3px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .watch-motion-icon {
+  width: 17px;
+  height: 17px;
+  margin-right: 5px;
+  object-fit: contain;
+}
+
+  .watch-car-circle {
+  width: 248px;
+  height: 94px;
+  margin-top: 4px;
+}
+
+  .watch-hero-header-no-car {
+  margin-top: 38px;
+  justify-content: center;
+}
+
+  .watch-hero-no-car {
+  font-size: 58px;
+}
+
+  .watch-energy-summary-no-car {
+  margin-top: 12px;
+}
+
+  .watch-cell-ready {
+  border-width: 0px;
+  background-color: rgba(29, 44, 67, 0.72);
+}
+
+  .watch-cell-active {
+  border-width: 0px;
+  background-color: rgba(24, 98, 232, 0.62);
+}
+
+  .tile-active {
+  border-width: 0px;
+  background-color: rgba(24, 98, 232, 0.58);
+}
+
+  .round-dial {
+  width: 100%;
+  height: 100%;
+  padding-top: 30px;
+  flex-direction: column;
+  align-items: center;
+}
+
+  .round-name {
+  width: 170px;
+  height: 21px;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+  .round-car {
+  width: 212px;
+  height: 72px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+  .round-car,
+.round-icon,
+.round-tile-icon {
+  object-fit: contain;
+}
+
+  .round-name,
+.round-total,
+.round-motion,
+.round-energy-value,
+.round-meta-text,
+.round-empty {
+  color: #eaf3fa;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+  .round-summary,
+.round-energy,
+.round-meta {
+  width: 224px;
+  flex-shrink: 0;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .round-summary {
+  height: 25px;
+  margin-top: 2px;
+}
+
+  .round-total {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+  .round-motion-group {
+  margin-left: 9px;
+  flex-direction: row;
+  align-items: center;
+}
+
+  .round-motion {
+  max-width: 86px;
+  font-size: 12px;
+}
+
+  .round-energy {
+  height: 23px;
+  margin-top: 1px;
+}
+
+  .round-energy-item {
+  width: 96px;
+  margin: 0 3px;
+  flex-direction: column;
+  align-items: center;
+}
+
+  .round-energy-reading {
+  height: 17px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .round-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+}
+
+  .round-energy-value,
+.round-meta-text {
+  font-size: 12px;
+}
+
+  .round-energy-track {
+  width: 78px;
+  height: 2px;
+  margin-top: 1px;
+  background-color: #3a4653;
+}
+
+  .round-energy-fill {
+  height: 2px;
+}
+
+  .round-meta {
+  height: 26px;
+  margin-top: 2px;
+  margin-bottom: 3px;
+}
+
+  .round-refresh {
+  width: 144px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: #192636;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+  .round-mode {
+  width: 74px;
+  margin-left: 4px;
+}
+
+  .round-grid {
+  width: 232px;
+  height: 92px;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+}
+
+  .round-row {
+  width: 224px;
+  height: 44px;
+  flex-shrink: 0;
+  flex-direction: row;
+  justify-content: space-around;
+}
+
+  .round-row-lower {
+  width: 188px;
+  margin-top: 4px;
+}
+
+  .round-row-single {
+  margin-top: 21px;
+}
+
+  .round-tile {
+  width: 104px;
+  height: 44px;
+  border-radius: 13px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+  .round-tile-lower {
+  width: 88px;
+}
+
+  .round-tile-trio {
+  width: 70px;
+}
+
+  .round-tile-icon {
+  width: 18px;
+  height: 18px;
+}
+
+  .round-tile-label {
+  margin-top: 0;
+  font-size: 13px;
+  line-height: 14px;
+}
+
+  .round-tile-hint {
+  margin-top: 0;
+  font-size: 10px;
+  line-height: 11px;
+}
+
+  .round-empty {
+  width: 194px;
+  margin-top: 22px;
+  font-size: 13px;
+  lines: 2;
+}
+
+  .round-dial-no-car {
+  padding-top: 42px;
+}
+
+  .round-name-no-car {
+  height: 24px;
+  font-size: 17px;
+}
+
+  .round-summary-no-car {
+  height: 44px;
+  margin-top: 6px;
+}
+
+  .round-total-no-car {
+  font-size: 28px;
+}
+
+  .round-energy-no-car {
+  height: 28px;
+  margin-top: 4px;
+}
+
+  .round-meta-no-car {
+  height: 30px;
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+
+  .round-grid-no-car {
+  height: 100px;
+}
+
+  .round-row-no-car {
+  height: 48px;
+}
+
+  .round-tile-no-car {
+  height: 48px;
+}
+
+  .toast-circle {
+  width: 236px;
+  height: 70px;
+  left: 50px;
+  top: 133px;
+  padding: 5px 12px;
+  border-radius: 14px;
+}
+
+  .toast-text-circle {
+  width: 212px;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+  .confirmation-circle {
+  width: 242px;
+  padding: 14px;
+}
+
+  .confirm-action-circle {
+  min-height: 46px;
+}
+
+  .confirm-icon-circle {
+  width: 26px;
+  height: 26px;
+  margin-right: 8px;
+}
+
+  .confirm-title-circle {
+  font-size: 20px;
+}
+
+  .confirm-actions-circle {
+  margin-top: 10px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+  .confirm-button-circle, .cancel-button-circle {
+  width: 48%;
+  height: 50px;
+  border-radius: 13px;
+  font-size: 17px;
+}
+
+  .cancel-button-circle {
+  margin-top: 0;
+}
+</style>

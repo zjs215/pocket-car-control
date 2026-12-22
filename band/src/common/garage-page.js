@@ -332,7 +332,10 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
 /** Build the QuickApp garage page component definition (full or lite variant). */
 export function createGaragePage(options = {}) {
   const LITE = !!options.lite
-  const INITIAL_LAYOUT = LITE ? 'rect' : DEFAULT_LAYOUT
+  const LITE_ROUND_PAGE = LITE && !!options.liteRoundPage
+  const REDIRECT_TO_ROUND = LITE && !LITE_ROUND_PAGE && typeof options.redirectToRound === 'function'
+    ? options.redirectToRound : null
+  const INITIAL_LAYOUT = LITE ? (LITE_ROUND_PAGE ? 'circle' : 'rect') : DEFAULT_LAYOUT
   return {
   private: {
     layoutProfile: INITIAL_LAYOUT,
@@ -661,7 +664,9 @@ export function createGaragePage(options = {}) {
     this.deferredTheme = null
     this.downloadedThemes = []
     this.phoneThemeReceived = false
+    this.redirectedToRound = false
     this.detectLayout()
+    if (this.destroyed) return
     this.loadTriggerModeSetting()
     this.updateRangeBreakdown()
     this.loadThemes()
@@ -821,6 +826,19 @@ export function createGaragePage(options = {}) {
     this.layoutDetected = true
     detectDeviceProfile((profile, watchHomeSize, shortRect) => {
       if (this.destroyed) return
+      if (REDIRECT_TO_ROUND && profile === 'circle') {
+        let redirected = false
+        try {
+          redirected = REDIRECT_TO_ROUND() !== false
+        } catch (_) {
+          redirected = false
+        }
+        if (redirected) {
+          this.redirectedToRound = true
+          this.onDestroy()
+          return
+        }
+      }
       this.layoutResolved = true
       this.applyLayoutProfile(profile, watchHomeSize, shortRect)
       this.updateHomeLayoutReady()
@@ -830,9 +848,11 @@ export function createGaragePage(options = {}) {
   applyLayoutProfile(profile, watchHomeSize, shortRect = false) {
     const nextSize = watchHomeSize || 'standard'
     const resolved = profile || INITIAL_LAYOUT
-    const next = LITE
-      ? (resolved === 'circle' ? 'circle' : resolved === 'capsule' ? 'capsule' : 'rect')
-      : resolved
+    const next = LITE_ROUND_PAGE
+      ? 'circle'
+      : LITE
+        ? (resolved === 'capsule' ? 'capsule' : 'rect')
+        : resolved
     if (this.watchHomeSize !== nextSize || this.layoutProfile !== next || this.shortRect !== shortRect) {
       this.shortRect = shortRect
       this.watchHomeSize = nextSize
@@ -917,11 +937,13 @@ export function createGaragePage(options = {}) {
   },
 
   onReady() {
+    if (this.destroyed) return
     this.ready = true
     this.startSession()
   },
 
   onShow() {
+    if (this.destroyed) return
     if (this.shouldAutoExitOnShow()) {
       this.exitToWatchface()
       return

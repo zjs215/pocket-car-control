@@ -57,6 +57,26 @@
   background-color: #9ee9ce;
 }
 
+.motion-dot-warning {
+  background-color: #ffb16a;
+}
+
+.motion-dot-charging {
+  background-color: #c7a7ff;
+}
+
+.motion-dot-parked {
+  background-color: #53b9f5;
+}
+
+.motion-dot-driving {
+  background-color: #55d8c8;
+}
+
+.motion-dot-unknown {
+  background-color: #8999a6;
+}
+
 .settings-icon {
   width: 20px;
   height: 20px;
@@ -679,7 +699,6 @@
 
 .watch-hero-header {
   width: 288px;
-  flex-grow: 0;
   padding-bottom: 0px;
   flex-direction: column;
   align-items: center;

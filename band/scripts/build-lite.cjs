@@ -22,11 +22,30 @@ if (fs.existsSync(path.join(bandDir, 'node_modules'))) {
   fs.symlinkSync(path.join(bandDir, 'node_modules'), path.join(stageDir, 'node_modules'), 'junction')
 }
 
-const manifest = { ...require('../src/manifest.json'), ...require('../lite-version.json') }
+const baseManifest = JSON.parse(fs.readFileSync(path.join(srcDir, 'manifest.json'), 'utf8'))
+const liteVersion = JSON.parse(fs.readFileSync(path.join(bandDir, 'lite-version.json'), 'utf8'))
+const features = Array.isArray(baseManifest.features) ? baseManifest.features.slice() : []
+if (!features.some(item => item && item.name === 'system.router')) {
+  features.push({ name: 'system.router' })
+}
+const manifest = {
+  ...baseManifest,
+  ...liteVersion,
+  features,
+  router: {
+    ...baseManifest.router,
+    pages: {
+      ...(baseManifest.router && baseManifest.router.pages),
+      'pages/round': { component: 'index', path: '/round' }
+    }
+  }
+}
 fs.writeFileSync(path.join(stageSrc, 'manifest.json'), JSON.stringify(manifest, null, 2))
 fs.copyFileSync(path.join(srcDir, 'app.ux'), path.join(stageSrc, 'app.ux'))
 fs.mkdirSync(path.join(stageSrc, 'pages/garage'), { recursive: true })
 fs.copyFileSync(path.join(srcDir, 'pages/garage/lite.ux'), path.join(stageSrc, 'pages/garage/index.ux'))
+fs.mkdirSync(path.join(stageSrc, 'pages/round'), { recursive: true })
+fs.copyFileSync(path.join(srcDir, 'pages/garage/lite-round.ux'), path.join(stageSrc, 'pages/round/index.ux'))
 
 // Copy common scripts and icons without bundled theme wallpapers or settings icons.
 const stageCommon = path.join(stageSrc, 'common')
@@ -49,6 +68,20 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
   })
 }
 
+fs.writeFileSync(path.join(stageCommon, 'lite-router.js'), [
+  'export function redirectToLiteRound() {',
+  '  try {',
+  "    const router = require('@system.router')",
+  "    if (!router || typeof router.replace !== 'function') return false",
+  "    router.replace({ uri: '/round' })",
+  '    return true',
+  '  } catch (_) {',
+  '    return false',
+  '  }',
+  '}',
+  ''
+].join('\n'))
+
 const aiotBin = path.join(bandDir, 'node_modules/.bin', process.platform === 'win32' ? 'aiot.cmd' : 'aiot')
 execSync(`"${aiotBin}" build`, { cwd: stageDir, stdio: 'inherit' })
 
@@ -58,9 +91,11 @@ fs.mkdirSync(outDist, { recursive: true })
 const outRpk = path.join(outDist, `${manifest.package}.lite.${manifest.versionName}.rpk`)
 fs.copyFileSync(builtRpk, outRpk)
 
-const outBuildJsDir = path.join(bandDir, 'build-lite/pages/garage')
-fs.mkdirSync(outBuildJsDir, { recursive: true })
-fs.copyFileSync(path.join(stageDir, 'build/pages/garage/index.js'), path.join(outBuildJsDir, 'index.js'))
+for (const route of ['pages/garage', 'pages/round']) {
+  const outBuildJsDir = path.join(bandDir, 'build-lite', route)
+  fs.mkdirSync(outBuildJsDir, { recursive: true })
+  fs.copyFileSync(path.join(stageDir, 'build', route, 'index.js'), path.join(outBuildJsDir, 'index.js'))
+}
 
 fs.rmSync(stageRoot, { recursive: true, force: true })
 console.log('Lite RPK built:', outRpk, fs.statSync(outRpk).size)

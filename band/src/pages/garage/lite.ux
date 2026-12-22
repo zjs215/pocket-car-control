@@ -1,143 +1,97 @@
 <template>
   <stack class="page">
-    <stack class="single-page-shell" if="{{ !useTwoPageShell }}">
-      <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" if="{{ showRoundSingle }}">
-        <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
-          <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') }}">{{ vehicleName }}</text>
-          <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-          <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
-            <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-            <div class="round-motion-group" if="{{ motion }}">
-              <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
-              <text class="round-motion">{{ motion }}</text>
-            </div>
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}">
+      <div class="{{ ui.homeScreen }}">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" @click="toggleRange">
+          <div class="{{ ui.rangeHeader }}">
+            <text class="{{ ui.model }}">{{ vehicleName }}</text>
+            <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
           </div>
-          <div class="{{ 'round-energy' + (hasRealCarImage ? '' : ' round-energy-no-car') }}" if="{{ rangeBreakdown.length }}">
-            <div class="round-energy-item" for="{{ rangeBreakdown }}" tid="id">
-              <div class="round-energy-reading">
-                <image class="round-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                <text class="round-energy-value">{{ $item.value }}</text>
-              </div>
-              <div class="round-energy-track" if="{{ $item.percent !== null }}">
-                <div class="{{ 'round-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
+          <div class="range-summary" if="{{ !showTotalRange }}">
+            <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
+            <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
+              <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
+                <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
+                <text class="{{ 'range-breakdown-value' + (layoutProfile === 'capsule' ? ' range-breakdown-value-narrow' : '') }}">{{ $item.value }}</text>
               </div>
             </div>
           </div>
-          <div class="{{ 'round-meta' + (hasRealCarImage ? '' : ' round-meta-no-car') }}">
-            <div class="round-refresh" @click="refresh">
-              <image class="round-icon" src="/common/images/refresh.png"></image>
-              <text class="round-meta-text">{{ refreshText }}</text>
+          <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
+            <div class="{{ ui.energy }}">
+              <div class="{{ ui.energyReading }}">
+                <image class="{{ ui.energyIcon }}" src="/common/images/energy-electric.png"></image>
+                <text class="{{ electric.length > 3 ? ui.distanceCompact : ui.distance }}">{{ electric }}<span class="{{ ui.unit }}">{{ electricUnit }}</span></text>
+              </div>
+              <div class="{{ ui.energyTrack }}">
+                <div class="{{ ui.energyFill }} electric-fill" if="{{ electricPercent > 0 }}" style="width: {{ electricPercent }}%"></div>
+              </div>
             </div>
-            <text class="round-meta-text round-mode" @click="refresh">{{ modeLabel }}</text>
+            <div class="{{ ui.energy }}">
+              <div class="{{ ui.energyReading }}">
+                <image class="{{ ui.energyIcon }}" src="/common/images/energy-fuel.png"></image>
+                <text class="{{ fuel.length > 3 ? ui.distanceCompact : ui.distance }}">{{ fuel }}<span class="{{ ui.unit }}">{{ fuelUnit }}</span></text>
+              </div>
+              <div class="{{ ui.energyTrack }}">
+                <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelPercent > 0 }}" style="width: {{ fuelPercent }}%"></div>
+              </div>
+            </div>
           </div>
-          <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}">
-            <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-              <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
-                <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
-                <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
-                <text class="watch-cell-hint round-tile-hint" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
-                <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
+          <div class="{{ ui.rangeIndicators }}" if="{{ rangeBreakdown.length }}">
+            <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
+            <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
+          </div>
+        </div>
+        <div class="{{ ui.vehicleMeta }}">
+          <div class="{{ ui.refresh }}" @click="refresh">
+            <image class="{{ ui.refreshIcon }}" src="/common/images/refresh.png"></image>
+            <text class="{{ ui.updated }}">{{ refreshText }}</text>
+          </div>
+          <div class="{{ ui.metaDivider }}"></div>
+          <div class="{{ ui.connection }}" @click="refresh">
+            <div class="{{ ui.connectionStatus }}">
+              <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? ui.dot + ' online' : ui.dot }}"></div>
+              <text class="{{ ui.mode }}">{{ modeLabel }}</text>
+            </div>
+          </div>
+        </div>
+        <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
+        <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
+          <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
+            <div class="{{ $item.first.style + $item.first.tileStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+              <div class="{{ $item.first.symbolStyle }}">
+                <image class="{{ $item.first.iconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
+              </div>
+              <div class="{{ $item.first.copyStyle }}">
+                <text class="{{ $item.first.labelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
+                <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ $item.first.hintStyle }}">{{ $item.first.displayHint }}</text>
+                <div class="tile-hold-track" if="{{ holdingAction === $item.first.id }}">
                   <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
                 </div>
               </div>
             </div>
-            <text class="round-empty" if="{{ compatibilityNotice || singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
+            <div if="{{ $item.second.id }}" class="{{ $item.second.style + $item.second.tileStateStyle + (holdingAction === $item.second.id ? ' tile-holding' : '') }}" @click="onTileClick($item.second.id)" @touchstart="onTileTouchStart($item.second.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+              <div class="{{ $item.second.symbolStyle }}">
+                <image class="{{ $item.second.iconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
+              </div>
+              <div class="{{ $item.second.copyStyle }}">
+                <text class="{{ $item.second.labelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
+                <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ $item.second.hintStyle }}">{{ $item.second.displayHint }}</text>
+                <div class="tile-hold-track" if="{{ holdingAction === $item.second.id }}">
+                  <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+                </div>
+              </div>
+            </div>
           </div>
+          <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
         </div>
       </div>
-      <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ !showRoundSingle }}">
-        <div class="{{ ui.homeScreen }}">
-          <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) }}" @click="toggleRange">
-            <div class="{{ ui.rangeHeader }}">
-              <text class="{{ ui.model }}">{{ vehicleName }}</text>
-              <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
-            </div>
-            <div class="range-summary" if="{{ !showTotalRange }}">
-              <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
-              <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
-                <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
-                  <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                  <text class="{{ 'range-breakdown-value' + (layoutProfile === 'capsule' ? ' range-breakdown-value-narrow' : '') }}">{{ $item.value }}</text>
-                </div>
-              </div>
-            </div>
-            <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-            <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
-              <div class="{{ ui.energy }}">
-                <div class="{{ ui.energyReading }}">
-                  <image class="{{ ui.energyIcon }}" src="/common/images/energy-electric.png"></image>
-                  <text class="{{ electric.length > 3 ? ui.distanceCompact : ui.distance }}">{{ electric }}<span class="{{ ui.unit }}">{{ electricUnit }}</span></text>
-                </div>
-                <div class="{{ ui.energyTrack }}">
-                  <div class="{{ ui.energyFill }} electric-fill" if="{{ electricPercent > 0 }}" style="width: {{ electricPercent }}%"></div>
-                </div>
-              </div>
-              <div class="{{ ui.energy }}">
-                <div class="{{ ui.energyReading }}">
-                  <image class="{{ ui.energyIcon }}" src="/common/images/energy-fuel.png"></image>
-                  <text class="{{ fuel.length > 3 ? ui.distanceCompact : ui.distance }}">{{ fuel }}<span class="{{ ui.unit }}">{{ fuelUnit }}</span></text>
-                </div>
-                <div class="{{ ui.energyTrack }}">
-                  <div class="{{ ui.energyFill }} fuel-fill" if="{{ fuelPercent > 0 }}" style="width: {{ fuelPercent }}%"></div>
-                </div>
-              </div>
-            </div>
-            <div class="{{ ui.rangeIndicators }}" if="{{ rangeBreakdown.length }}">
-              <div class="{{ showTotalRange ? ui.rangeDot : ui.activeRangeDot }}"></div>
-              <div class="{{ showTotalRange ? ui.activeRangeDot : ui.rangeDot }}"></div>
-            </div>
-          </div>
-          <div class="{{ ui.vehicleMeta }}">
-            <div class="{{ ui.refresh }}" @click="refresh">
-              <image class="{{ ui.refreshIcon }}" src="/common/images/refresh.png"></image>
-              <text class="{{ ui.updated }}">{{ refreshText }}</text>
-            </div>
-            <div class="{{ ui.metaDivider }}"></div>
-            <div class="{{ ui.connection }}" @click="refresh">
-              <div class="{{ ui.connectionStatus }}">
-                <div class="{{ modeLabel === '已连接' || modeLabel === '演示' ? ui.dot + ' online' : ui.dot }}"></div>
-                <text class="{{ ui.mode }}">{{ modeLabel }}</text>
-              </div>
-            </div>
-          </div>
-          <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
-          <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
-            <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
-              <div class="{{ $item.first.style + $item.first.tileStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
-                <div class="{{ $item.first.symbolStyle }}">
-                  <image class="{{ $item.first.iconStyle }}" src="{{ $item.first.icon }}" @error="onControlIconError($item.first.id)"></image>
-                </div>
-                <div class="{{ $item.first.copyStyle }}">
-                  <text class="{{ $item.first.labelStyle + $item.first.labelToneStyle }}">{{ $item.first.displayLabel }}</text>
-                  <text if="{{ $item.first.displayHint && holdingAction !== $item.first.id }}" class="{{ $item.first.hintStyle }}">{{ $item.first.displayHint }}</text>
-                  <div class="tile-hold-track" if="{{ holdingAction === $item.first.id }}">
-                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
-                  </div>
-                </div>
-              </div>
-              <div if="{{ $item.second.id }}" class="{{ $item.second.style + $item.second.tileStateStyle + (holdingAction === $item.second.id ? ' tile-holding' : '') }}" @click="onTileClick($item.second.id)" @touchstart="onTileTouchStart($item.second.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
-                <div class="{{ $item.second.symbolStyle }}">
-                  <image class="{{ $item.second.iconStyle }}" src="{{ $item.second.icon }}" @error="onControlIconError($item.second.id)"></image>
-                </div>
-                <div class="{{ $item.second.copyStyle }}">
-                  <text class="{{ $item.second.labelStyle + $item.second.labelToneStyle }}">{{ $item.second.displayLabel }}</text>
-                  <text if="{{ $item.second.displayHint && holdingAction !== $item.second.id }}" class="{{ $item.second.hintStyle }}">{{ $item.second.displayHint }}</text>
-                  <div class="tile-hold-track" if="{{ holdingAction === $item.second.id }}">
-                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
-          </div>
-        </div>
-      </scroll>
-    </stack>
-    <stack class="watch-shell watch-shell-classic" if="{{ useTwoPageShell }}">
+    </scroll>
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
-            <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '')) }}">
+            <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
               <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
@@ -148,7 +102,7 @@
               <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
-                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car watch-hero-tall-no-car') }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
               <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
@@ -168,7 +122,7 @@
           <div class="watch-home-footer">
             <div class="watch-motion-group" if="{{ motion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
-              <div class="vehicle-motion-dot" if="{{ motion !== '已驻车' }}" style="background-color: {{ motionDotColor }}"></div>
+              <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
               <text class="watch-motion">{{ motion }}</text>
             </div>
             <div class="watch-next-page" @click="setWatchPage(1)">
@@ -214,22 +168,9 @@
                   </div>
                 </div>
               </div>
-              <div if="{{ $item.third && $item.third.id }}" class="{{ $item.third.watchCellStyle + $item.third.watchCellStateStyle + (holdingAction === $item.third.id ? ' tile-holding' : '') }}" @click="onTileClick($item.third.id)" @touchstart="onTileTouchStart($item.third.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
-                <div class="{{ $item.third.watchOrbStyle + ' ' + $item.third.watchOrbSizeStyle }}">
-                  <image class="{{ $item.third.watchOrbIconStyle }}" src="{{ $item.third.icon }}" @error="onControlIconError($item.third.id)"></image>
-                </div>
-                <div class="{{ $item.third.watchCellCopyStyle }}">
-                  <text class="{{ $item.third.watchCellLabelStyle + $item.third.labelToneStyle }}">{{ $item.third.displayLabel }}</text>
-                  <text if="{{ $item.third.displayHint && holdingAction !== $item.third.id }}" class="watch-cell-hint">{{ $item.third.displayHint }}</text>
-                  <div class="tile-hold-track-compact" if="{{ holdingAction === $item.third.id }}">
-                    <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
-                  </div>
-                </div>
-              </div>
             </div>
             <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
           </div>
-          <div class="watch-controls-spacer" if="{{ layoutProfile === 'circle' }}"></div>
         </div>
       </swiper>
       <div class="{{ watchControlsUi.pager }}">
@@ -257,31 +198,20 @@
 
 <script>
 import { createGaragePage } from '../../common/garage-page.js'
+import { redirectToLiteRound } from '../../common/lite-router.js'
 
-export default createGaragePage({ lite: true })
+export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRound })
 </script>
 
 <style>
   @import '../../common/garage-base.css';
 
-  .single-page-shell {
-  width: 100%;
-  height: 100%;
-}
-
-  .home-layout-pending,
-.confirm-overlay {
+  .confirm-overlay {
   width: 100%;
   height: 100%;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-}
-
-  .home-layout-pending-text {
-  color: #ebf2fc;
-  font-size: 20px;
-  text-align: center;
 }
 
   .vehicle-motion-dot {
@@ -375,6 +305,11 @@ export default createGaragePage({ lite: true })
   font-size: 28px;
 }
 
+  .range-total {
+  font-size: 46px;
+  text-align: center;
+}
+
   .watch-mileage-page {
   padding: 15px 14px 8px;
   justify-content: space-between;
@@ -382,17 +317,12 @@ export default createGaragePage({ lite: true })
 
   .watch-home-top {
   width: 100%;
-  flex-grow: 0;
   flex-direction: column;
   align-items: center;
 }
 
-  .watch-mileage-page-compact {
-  padding: 12px 12px 6px;
-}
-
-  .watch-mileage-page-large {
-  padding: 17px 14px 8px;
+  .watch-home-top-no-car {
+  padding-top: 4px;
 }
 
   .watch-hero-unit, .watch-hero-unit-ghost {
@@ -426,11 +356,6 @@ export default createGaragePage({ lite: true })
   align-items: center;
   justify-content: flex-end;
   padding-right: 6px;
-}
-
-  .watch-connection-row-circle {
-  justify-content: center;
-  padding-right: 0px;
 }
 
   .watch-connection-row-rect {
@@ -497,51 +422,6 @@ export default createGaragePage({ lite: true })
   justify-content: space-around;
 }
 
-  .watch-cell-hero {
-  width: 156px;
-  height: 102px;
-}
-
-  .watch-cell-pair {
-  width: 116px;
-  height: 86px;
-}
-
-  .watch-cell-trio {
-  width: 76px;
-  height: 74px;
-  padding: 2px 3px;
-}
-
-  .watch-cell-grid {
-  width: 114px;
-  height: 76px;
-}
-
-  .watch-orb-hero {
-  width: 62px;
-  height: 62px;
-  border-radius: 31px;
-}
-
-  .watch-orb-pair {
-  width: 48px;
-  height: 48px;
-  border-radius: 24px;
-}
-
-  .watch-orb-trio {
-  width: 34px;
-  height: 34px;
-  border-radius: 17px;
-}
-
-  .watch-orb-grid {
-  width: 40px;
-  height: 40px;
-  border-radius: 20px;
-}
-
   .watch-orb-paused,
 .watch-orb-ready,
 .watch-orb-active,
@@ -550,51 +430,6 @@ export default createGaragePage({ lite: true })
 .watch-orb-active-day {
   border-width: 0px;
   background-color: rgba(0, 0, 0, 0);
-}
-
-  .watch-orb-icon-hero {
-  width: 60px;
-  height: 60px;
-}
-
-  .watch-orb-icon-pair {
-  width: 46px;
-  height: 46px;
-}
-
-  .watch-orb-icon-trio {
-  width: 30px;
-  height: 30px;
-}
-
-  .watch-orb-icon-grid {
-  width: 38px;
-  height: 38px;
-}
-
-  .watch-cell-label-hero {
-  font-size: 18px;
-  line-height: 20px;
-}
-
-  .watch-cell-label-pair {
-  font-size: 16px;
-  line-height: 18px;
-}
-
-  .watch-cell-label-trio {
-  font-size: 13px;
-  line-height: 15px;
-}
-
-  .watch-cell-label-grid {
-  font-size: 14px;
-  line-height: 16px;
-}
-
-  .watch-controls-spacer {
-  width: 112px;
-  height: 28px;
 }
 
   .watch-home-footer {
@@ -639,18 +474,8 @@ export default createGaragePage({ lite: true })
   margin-top: 10px;
 }
 
-  .watch-car-circle {
-  width: 248px;
-  height: 94px;
-  margin-top: 4px;
-}
-
-  .watch-home-top-no-car {
-  flex: 1;
-}
-
   .watch-hero-header-no-car {
-  flex: 1;
+  margin-top: 76px;
   justify-content: center;
 }
 
@@ -734,372 +559,5 @@ export default createGaragePage({ lite: true })
   .tile-active {
   border-width: 0px;
   background-color: rgba(24, 98, 232, 0.58);
-}
-
-  .round-dial {
-  width: 100%;
-  height: 100%;
-  padding-top: 30px;
-  flex-direction: column;
-  align-items: center;
-}
-
-  .round-name {
-  width: 170px;
-  height: 21px;
-  font-size: 15px;
-  font-weight: bold;
-}
-
-  .round-car {
-  width: 212px;
-  height: 72px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-}
-
-  .round-car,
-.round-icon,
-.round-tile-icon {
-  object-fit: contain;
-}
-
-  .round-name,
-.round-total,
-.round-motion,
-.round-energy-value,
-.round-meta-text,
-.round-empty {
-  color: #eaf3fa;
-  text-align: center;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-
-  .round-summary,
-.round-energy,
-.round-meta {
-  width: 224px;
-  flex-shrink: 0;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-
-  .round-summary {
-  height: 25px;
-  margin-top: 2px;
-}
-
-  .round-total {
-  font-size: 20px;
-  font-weight: bold;
-}
-
-  .round-motion-group {
-  margin-left: 9px;
-  flex-direction: row;
-  align-items: center;
-}
-
-  .round-motion {
-  max-width: 86px;
-  font-size: 12px;
-}
-
-  .round-energy {
-  height: 23px;
-  margin-top: 1px;
-}
-
-  .round-energy-item {
-  width: 96px;
-  margin: 0 3px;
-  flex-direction: column;
-  align-items: center;
-}
-
-  .round-energy-reading {
-  height: 17px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-
-  .round-icon {
-  width: 13px;
-  height: 13px;
-  margin-right: 4px;
-}
-
-  .round-energy-value,
-.round-meta-text {
-  font-size: 12px;
-}
-
-  .round-energy-track {
-  width: 78px;
-  height: 2px;
-  margin-top: 1px;
-  background-color: #3a4653;
-}
-
-  .round-energy-fill {
-  height: 2px;
-}
-
-  .round-meta {
-  height: 26px;
-  margin-top: 2px;
-  margin-bottom: 3px;
-}
-
-  .round-refresh {
-  width: 144px;
-  height: 24px;
-  border-radius: 12px;
-  background-color: #192636;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-
-  .round-mode {
-  width: 74px;
-  margin-left: 4px;
-}
-
-  .round-grid {
-  width: 232px;
-  height: 92px;
-  flex-shrink: 0;
-  flex-direction: column;
-  align-items: center;
-}
-
-  .round-row {
-  width: 224px;
-  height: 44px;
-  flex-shrink: 0;
-  flex-direction: row;
-  justify-content: space-around;
-}
-
-  .round-row-lower {
-  width: 188px;
-  margin-top: 4px;
-}
-
-  .round-row-single {
-  margin-top: 21px;
-}
-
-  .round-tile {
-  width: 104px;
-  height: 44px;
-  border-radius: 13px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-  .round-tile-lower {
-  width: 88px;
-}
-
-  .round-tile-trio {
-  width: 70px;
-}
-
-  .round-tile-icon {
-  width: 18px;
-  height: 18px;
-}
-
-  .round-tile-label {
-  margin-top: 0;
-  font-size: 13px;
-  line-height: 14px;
-}
-
-  .round-tile-hint {
-  margin-top: 0;
-  font-size: 10px;
-  line-height: 11px;
-}
-
-  .round-empty {
-  width: 194px;
-  margin-top: 22px;
-  font-size: 13px;
-  lines: 2;
-}
-
-  .round-dial-no-car {
-  padding-top: 42px;
-}
-
-  .round-name-no-car {
-  height: 24px;
-  font-size: 17px;
-}
-
-  .round-summary-no-car {
-  height: 44px;
-  margin-top: 6px;
-}
-
-  .round-total-no-car {
-  font-size: 28px;
-}
-
-  .round-energy-no-car {
-  height: 28px;
-  margin-top: 4px;
-}
-
-  .round-meta-no-car {
-  height: 30px;
-  margin-top: 4px;
-  margin-bottom: 6px;
-}
-
-  .round-grid-no-car {
-  height: 100px;
-}
-
-  .round-row-no-car {
-  height: 48px;
-}
-
-  .round-tile-no-car {
-  height: 48px;
-}
-
-  .range-total {
-  font-size: 46px;
-  text-align: center;
-}
-
-  .home-screen-circle {
-  padding: 58px 34px 68px;
-  align-items: center;
-}
-
-  .range-circle {
-  width: 268px;
-  height: 232px;
-}
-
-  .range-circle-no-car {
-  height: 142px;
-}
-
-  .range-header-circle {
-  width: 244px;
-  height: 48px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-  .model-circle {
-  max-width: 196px;
-  font-size: 20px;
-  text-align: center;
-}
-
-  .motion-circle {
-  max-width: 140px;
-  margin-top: 2px;
-  font-size: 15px;
-}
-
-  .vehicle-image-circle {
-  width: 232px;
-  height: 84px;
-  object-fit: contain;
-}
-
-  .split-circle {
-  width: 244px;
-}
-
-  .vehicle-meta-circle {
-  width: 268px;
-}
-
-  .grid-circle {
-  width: 268px;
-}
-
-  .control-row-circle {
-  width: 268px;
-}
-
-  .tile-circle {
-  width: 129px;
-  height: 88px;
-  border-radius: 20px;
-}
-
-  .empty-circle {
-  width: 236px;
-  height: 64px;
-  margin-top: 8px;
-  border-radius: 14px;
-  font-size: 15px;
-}
-
-  .toast-circle {
-  width: 236px;
-  height: 70px;
-  left: 50px;
-  top: 133px;
-  padding: 5px 12px;
-  border-radius: 14px;
-}
-
-  .toast-text-circle {
-  width: 212px;
-  font-size: 14px;
-  line-height: 18px;
-}
-
-  .confirmation-circle {
-  width: 242px;
-  padding: 14px;
-}
-
-  .confirm-action-circle {
-  min-height: 46px;
-}
-
-  .confirm-icon-circle {
-  width: 26px;
-  height: 26px;
-  margin-right: 8px;
-}
-
-  .confirm-title-circle {
-  font-size: 20px;
-}
-
-  .confirm-actions-circle {
-  margin-top: 10px;
-  flex-direction: row;
-  justify-content: space-between;
-}
-
-  .confirm-button-circle, .cancel-button-circle {
-  width: 48%;
-  height: 50px;
-  border-radius: 13px;
-  font-size: 17px;
-}
-
-  .cancel-button-circle {
-  margin-top: 0;
 }
 </style>

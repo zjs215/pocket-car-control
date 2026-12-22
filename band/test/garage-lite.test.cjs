@@ -1,14 +1,17 @@
 const assert = require('node:assert/strict')
-const { existsSync, readFileSync } = require('node:fs')
+const { existsSync, readFileSync, statSync } = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
 
-const compiled = readFileSync(path.join(__dirname, '../build-lite/pages/garage/index.js'), 'utf8')
+const compiledGarage = readFileSync(path.join(__dirname, '../build-lite/pages/garage/index.js'), 'utf8')
+  .trim().replace(/^export default /, '')
+const compiledRound = readFileSync(path.join(__dirname, '../build-lite/pages/round/index.js'), 'utf8')
   .trim().replace(/^export default /, '')
 
 function startLite(options = {}) {
   const sent = []
+  const routed = []
   const stored = new Map(Object.entries(options.stored || {}))
   const pulses = []
   const connection = {
@@ -31,12 +34,15 @@ function startLite(options = {}) {
       if (complete) complete()
     }
   }
-  const deviceInfo = options.deviceInfo || { screenWidth: 336, screenHeight: 480 }
+  const deviceInfo = options.deviceInfo || (options.route === 'round'
+    ? { screenWidth: 466, screenHeight: 466, screenShape: 'circle' }
+    : { screenWidth: 336, screenHeight: 480 })
   const native = {
     '@app-module/system.interconnect': { instance: () => connection },
     '@app-module/system.storage': storage,
     '@app-module/system.device': { getInfo: ({ success }) => success(deviceInfo) },
     '@app-module/system.vibrator': { vibrate: ({ mode }) => pulses.push(mode) },
+    '@app-module/system.router': { replace: ({ uri }) => routed.push(uri) },
     ...options.native
   }
 
@@ -47,7 +53,8 @@ function startLite(options = {}) {
   const runtime = {
     aiot: {
       __ce__(tag, { __opts__: opts }, children) {
-        return { id: opts.id, text: evaluate(opts.value), src: evaluate(opts.src), classes: evaluate(opts.classList) || [], style: evaluate(opts.style), events: opts.events, children }
+        const show = opts.show === undefined ? true : Boolean(evaluate(opts.show))
+        return { tag, id: opts.id, show, text: evaluate(opts.value), src: evaluate(opts.src), classes: evaluate(opts.classList) || [], style: evaluate(opts.style), events: opts.events, children }
       },
       __ci__({ __opts__: opts }, build) {
         return evaluate(opts.shown) ? build() : []
@@ -86,8 +93,9 @@ function startLite(options = {}) {
     clock = end
   }
 
+  const bundle = options.route === 'round' ? compiledRound : compiledGarage
   const exports = {}
-  vm.runInNewContext('(' + compiled + ')', runtime)(runtime, runtime, runtime, exports, null)
+  vm.runInNewContext('(' + bundle + ')', runtime)(runtime, runtime, runtime, exports, null)
   const component = {}
   exports.entry(component)
   const page = Object.assign(component.default, component.default.data)
@@ -111,11 +119,20 @@ function startLite(options = {}) {
     receive({ v: 1, id: sent.at(-1).data.id, type: 'reply', mode: 'live', status: 'ready',
       mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' }, ...overrides })
   }
-  return { page, sent, stored, pulses, advance, receive, hello, reply }
+  return { page, sent, routed, stored, pulses, timersCount: () => timers.size, advance, receive, hello, reply }
+}
+
+function startLiteRound(options = {}) {
+  return startLite({ ...options, route: 'round' })
 }
 
 function walk(nodes) {
-  return nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
+  return nodes.flat(Infinity).filter(Boolean).flatMap(node => [node, ...walk(node.children || [])])
+}
+
+function walkVisible(nodes) {
+  return nodes.flat(Infinity).filter(node => node && node.show !== false)
+    .flatMap(node => [node, ...walkVisible(node.children || [])])
 }
 
 test('Lite renders the 9 Pro main screen immediately after homeLayoutReady without phone connection', () => {
@@ -288,8 +305,9 @@ test('Lite opens rectangular dual-page and capsule single-column vertical cards 
   assert.equal(capsule.page.layoutProfile, 'capsule')
   assert.equal(capsule.page.useTwoPageShell, false)
   assert.equal(capsule.page.canSyncBandDisplay(), false)
-  const capsuleScreen = walk([capsule.page.template(capsule.page)])
+  const capsuleScreen = walkVisible([capsule.page.template(capsule.page)])
   assert.equal(capsuleScreen.some(node => node.id === 'watchSwiper'), false)
+  assert.ok(walk([capsule.page.template(capsule.page)]).some(node => node.id === 'watchSwiper'))
   const capsuleTiles = capsuleScreen.filter(node => node.classes.includes('tile-capsule'))
   assert.equal(capsuleTiles.length, 4)
   assert.equal(capsuleTiles.map(node =>
@@ -320,9 +338,42 @@ test('Lite syncs car image and control icons without requesting themes', () => {
   assert.ok(link.page.controlIconUris.climate)
 })
 
-test('Lite adapts circular watches to native two-page cockpit and multi-column control grid without blocking on stalled storage', () => {
+test('Lite entry pages/garage redirects circular watches to /round without leaking timers or interconnect traffic', () => {
+  for (const deviceInfo of [
+    { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
+    { screenWidth: 466, screenHeight: 466 }
+  ]) {
+    const entry = startLite({ deviceInfo })
+    assert.deepEqual(entry.routed, ['/round'])
+    assert.equal(entry.page.redirectedToRound, true)
+    assert.equal(entry.page.destroyed, true)
+    assert.equal(entry.sent.length, 0)
+    entry.advance(5000)
+    assert.equal(entry.sent.length, 0)
+    assert.equal(entry.timersCount(), 0)
+  }
+
+  // Deferred async device.getInfo callback (resolving 30ms after onInit/onShow/onReady) also tears down cleanly before 100ms startSession.
+  let deferredDeviceSuccess = null
+  const delayed = startLite({
+    native: {
+      '@app-module/system.device': { getInfo({ success }) { deferredDeviceSuccess = success } }
+    },
+    beforeSession() {
+      deferredDeviceSuccess({ screenWidth: 480, screenHeight: 480, screenShape: 'circle' })
+    }
+  })
+  assert.deepEqual(delayed.routed, ['/round'])
+  assert.equal(delayed.page.redirectedToRound, true)
+  assert.equal(delayed.page.destroyed, true)
+  delayed.advance(5000)
+  assert.equal(delayed.sent.length, 0)
+  assert.equal(delayed.timersCount(), 0)
+})
+
+test('Lite pages/round adapts circular watches to native two-page cockpit and multi-column control grid without blocking on stalled storage', () => {
   let resolveStalledCircleDisplay = null
-  const link = startLite({
+  const link = startLiteRound({
     deviceInfo: { screenWidth: 466, screenHeight: 466, screenShape: 'circle' },
     native: { '@app-module/system.storage': {
       get({ key, success, fail }) {
@@ -378,16 +429,24 @@ test('Lite adapts circular watches to native two-page cockpit and multi-column c
   assert.equal(link.page.useTwoPageShell, false)
   assert.equal(link.page.showRoundSingle, true)
 
-  // Round devices that omit screenShape (equal width/height >= 200) also resolve to circle in Lite.
-  const shapeOmitted = startLite({ deviceInfo: { screenWidth: 466, screenHeight: 466 } })
+  // Round devices that omit screenShape or stall device.getInfo stay on circle in pages/round from Frame 0.
+  const shapeOmitted = startLiteRound({ deviceInfo: { screenWidth: 466, screenHeight: 466 } })
   assert.equal(shapeOmitted.page.layoutProfile, 'circle')
   assert.equal(shapeOmitted.page.useTwoPageShell, true)
+
+  const stalledDevice = startLiteRound({
+    native: { '@app-module/system.device': { getInfo() {} } }
+  })
+  assert.equal(stalledDevice.page.layoutProfile, 'circle')
+  stalledDevice.advance(500)
+  assert.equal(stalledDevice.page.layoutProfile, 'circle')
+  assert.equal(stalledDevice.page.useTwoPageShell, true)
 })
 
 test('round Lite syncs single-screen round dial and persists display preference across offline restarts', () => {
   const mapped = ['lock', 'cool', 'find', 'window_vent']
   for (const [diameter, expectedTier] of [[390, 'watch-mileage-page-compact'], [466, 'watch-mileage-page'], [480, 'watch-mileage-page-large']]) {
-    const link = startLite({ deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' } })
+    const link = startLiteRound({ deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' } })
     link.hello({ bandDisplay: { twoPage: true, revision: 2 } })
     link.reply({
       mapped,
@@ -412,9 +471,11 @@ test('round Lite syncs single-screen round dial and persists display preference 
     })
     assert.equal(link.page.useTwoPageShell, false)
     assert.equal(link.page.showRoundSingle, true)
-    const singleNodes = walk([link.page.template(link.page)])
+    const singleNodes = walkVisible([link.page.template(link.page)])
     assert.ok(singleNodes.some(node => node.id === 'circleSingleShell'))
-    assert.equal(singleNodes.some(node => node.classes.includes('scroll-page')), false)
+    assert.equal(singleNodes.some(node => node.id === 'watchSwiper'), false)
+    assert.ok(walk([link.page.template(link.page)]).some(node => node.id === 'watchSwiper'))
+    assert.equal(walk([link.page.template(link.page)]).some(node => node.classes.includes('scroll-page')), false)
     const roundTiles = singleNodes.filter(node => node.classes.includes('round-tile'))
     assert.equal(roundTiles.length, 4)
     assert.equal(roundTiles.filter(node => node.classes.includes('round-tile-lower')).length, 2)
@@ -425,7 +486,7 @@ test('round Lite syncs single-screen round dial and persists display preference 
     // Saved preference restores single-screen round dial offline on reopen.
     const savedCircle = link.stored.get('circle-two-page')
     assert.equal(savedCircle, JSON.stringify({ twoPage: false, revision: 3 }))
-    const offlineReopen = startLite({
+    const offlineReopen = startLiteRound({
       alreadyOpen: false,
       deviceInfo: { screenWidth: diameter, screenHeight: diameter, screenShape: 'circle' },
       stored: {
@@ -436,7 +497,7 @@ test('round Lite syncs single-screen round dial and persists display preference 
     assert.equal(offlineReopen.page.layoutProfile, 'circle')
     assert.equal(offlineReopen.page.useTwoPageShell, false)
     assert.equal(offlineReopen.page.showRoundSingle, true)
-    assert.ok(walk([offlineReopen.page.template(offlineReopen.page)]).some(node => node.id === 'circleSingleShell'))
+    assert.ok(walkVisible([offlineReopen.page.template(offlineReopen.page)]).some(node => node.id === 'circleSingleShell'))
   }
 })
 
@@ -496,24 +557,39 @@ test('lite disables local settings and syncs preferences from the phone', () => 
   assert.deepEqual(link.pulses, ['short'])
 
   const liteSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite.ux'), 'utf8')
+  const liteRoundSource = readFileSync(path.join(__dirname, '../src/pages/garage/lite-round.ux'), 'utf8')
   const sharedBaseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
-  assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:/.test(liteSource), false)
-  assert.equal(/position:\s*absolute|letter-spacing:|transform:/.test(sharedBaseCss), false)
-  assert.match(liteSource, /if="\{\{ !useTwoPageShell \}\}"/)
-  assert.match(liteSource, /if="\{\{ useTwoPageShell \}\}"/)
-  const { package: appPackage } = require('../src/manifest.json')
+  for (const source of [liteSource, liteRoundSource]) {
+    assert.equal(/focusable=|enableswipe=|position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:|background-color:\s*\{\{/.test(source), false)
+    assert.match(source, /show="\{\{ !useTwoPageShell \}\}"/)
+    assert.match(source, /show="\{\{ useTwoPageShell \}\}"/)
+  }
+  assert.equal(/circleSingleShell|round-dial|\.round-|-circle/.test(liteSource), false)
+  assert.equal(/scroll-page|tile-capsule|watch-cell-rect/.test(liteRoundSource), false)
+  assert.equal(/position:\s*absolute|letter-spacing:|transform:|flex:|flex-grow:/.test(sharedBaseCss), false)
+  assert.equal(/flex:\s*1|flexGrow:\s*0/.test(compiledGarage), false)
+  assert.equal(/flex:\s*1|flexGrow:\s*0/.test(compiledRound), false)
+  const { package: appPackage, features: fullFeatures, router: fullRouter } = require('../src/manifest.json')
+  assert.equal(fullFeatures.some(item => item.name === 'system.router'), false)
+  assert.deepEqual(Object.keys(fullRouter.pages), ['pages/garage'])
   const { versionName } = require('../lite-version.json')
-  assert.equal(existsSync(path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)), true)
+  const liteRpkPath = path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)
+  assert.equal(existsSync(liteRpkPath), true)
+  assert.ok(statSync(liteRpkPath).size < 512 * 1024)
 })
 
 test('wearable motion dots distinguish parked, driving, charging, warning and unknown states', () => {
   const link = startLite()
-  for (const [motion, color] of [
-    ['已驻车', '#53b9f5'], ['行驶中', '#55d8c8'], ['正在充电', '#c7a7ff'],
-    ['已驻车 · 车窗未关', '#ffb16a'], ['状态未知', '#8999a6']
+  for (const [motion, color, dotClass] of [
+    ['已驻车', '#53b9f5', 'motion-dot-parked'],
+    ['行驶中', '#55d8c8', 'motion-dot-driving'],
+    ['正在充电', '#c7a7ff', 'motion-dot-charging'],
+    ['已驻车 · 车窗未关', '#ffb16a', 'motion-dot-warning'],
+    ['状态未知', '#8999a6', 'motion-dot-unknown']
   ]) {
     link.page.showVehicle({ motion })
     assert.equal(link.page.motionDotColor, color)
+    assert.equal(link.page.motionDotClass, dotClass)
   }
 })
 
@@ -686,23 +762,35 @@ test('Lite keeps five offline slots only for Jiyue and cannot prepare from cache
   }
 })
 
-test('Lite mounts and unmounts watchSwiper with if when toggling single and dual screen', () => {
+test('Lite keeps watchSwiper permanently mounted from Frame 0 and switches single and dual screen visibility with show', () => {
   const link = startLite({ deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' } })
+  const allNodes = () => walk([link.page.template(link.page)])
+  const visible = () => walkVisible([link.page.template(link.page)])
+
+  // Frame 0 before phone reply: watchSwiper is already mounted in the VDOM tree (hidden via show=false).
+  assert.ok(allNodes().some(node => node.id === 'watchSwiper'))
+  assert.equal(visible().some(node => node.id === 'watchSwiper'), false)
+  assert.ok(visible().some(node => node.classes.includes('home-screen')))
+
   link.hello({ bandDisplay: { twoPage: false, revision: 1 } })
   link.reply({ vehicle: { totalKm: 280 } })
-  const render = () => walk([link.page.template(link.page)])
   assert.equal(link.page.useTwoPageShell, false)
-  assert.equal(render().some(node => node.id === 'watchSwiper'), false)
+  assert.ok(allNodes().some(node => node.id === 'watchSwiper'))
+  assert.equal(visible().some(node => node.id === 'watchSwiper'), false)
+  assert.ok(visible().some(node => node.classes.includes('home-screen')))
+
   link.page.syncStatus()
   link.reply({ bandDisplay: { twoPage: true, revision: 2 } })
   assert.equal(link.page.useTwoPageShell, true)
-  const dual = render()
-  assert.ok(dual.some(node => node.id === 'watchSwiper'))
-  assert.equal(dual.some(node => node.classes.includes('home-screen')), false)
+  assert.ok(visible().some(node => node.id === 'watchSwiper'))
+  assert.equal(visible().some(node => node.classes.includes('home-screen')), false)
+
   link.page.syncStatus()
   link.reply({ bandDisplay: { twoPage: false, revision: 3 } })
   assert.equal(link.page.useTwoPageShell, false)
-  assert.equal(render().some(node => node.id === 'watchSwiper'), false)
+  assert.ok(allNodes().some(node => node.id === 'watchSwiper'))
+  assert.equal(visible().some(node => node.id === 'watchSwiper'), false)
+  assert.ok(visible().some(node => node.classes.includes('home-screen')))
 })
 
 test('disabling switchStateCheck and wearable confirmation dispatches directionless control in one tap', () => {
