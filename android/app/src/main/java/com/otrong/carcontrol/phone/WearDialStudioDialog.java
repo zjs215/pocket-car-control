@@ -8,7 +8,6 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -32,7 +31,6 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,8 +40,8 @@ import java.util.function.Consumer;
 
 /**
  * Interactive phone-side studio dialog for customizing wearable dial layout, car-image mode
- * (official widget, off, built-in sedan/SUV/MPV/sport silhouettes, or custom album photo with
- * automatic studio-backdrop cutout), S/M/L typography scale, primary range metric, energy bars,
+ * (official widget, off, or custom album photo with automatic studio-backdrop cutout),
+ * S/M/L typography scale, primary range metric, energy bars,
  * title/footer density, and per-brand control button ordering, visibility, and 1..4-character
  * custom short labels.
  */
@@ -88,8 +86,6 @@ final class WearDialStudioDialog {
     private Bitmap draftCustomBitmap;
     private Bitmap officialPreviewBitmap;
     private boolean officialPreviewLoaded;
-    private final Map<WearDialConfig.CarMode, Bitmap> silhouetteBitmaps =
-            new EnumMap<>(WearDialConfig.CarMode.class);
     private boolean dialogOpen;
 
     private final List<CarAction> draftOrder = new ArrayList<>();
@@ -397,10 +393,6 @@ final class WearDialStudioDialog {
             labels[i] = switch (mode) {
                 case AUTO -> "自动（跟随官方卡片车图）";
                 case OFF -> "关闭车图（居中大字 · 免蓝牙传图）";
-                case SEDAN -> "轿车剪影（内置高清 · 秒同步）";
-                case SUV -> "SUV 剪影（内置高清 · 秒同步）";
-                case MPV -> "MPV 剪影（内置高清 · 秒同步）";
-                case SPORT -> "轿跑剪影（内置高清 · 秒同步）";
                 case CUSTOM -> hasCustom ? "自定义车图（已导入爱车照片）" : "自定义车图（从相册选择照片…）";
             };
             if (mode == draftCarMode) selected = i;
@@ -494,19 +486,6 @@ final class WearDialStudioDialog {
             }
             return null;
         }
-        if (draftCarMode.isBuiltinSilhouette() && store != null) {
-            Bitmap cached = silhouetteBitmaps.get(draftCarMode);
-            if (cached != null && !cached.isRecycled()) return cached;
-            byte[] png = store.silhouettePngBytes(draftCarMode);
-            if (png != null && png.length > 0) {
-                Bitmap decoded = BitmapFactory.decodeByteArray(png, 0, png.length);
-                if (decoded != null) {
-                    silhouetteBitmaps.put(draftCarMode, decoded);
-                    return decoded;
-                }
-            }
-            return null;
-        }
         if (!officialPreviewLoaded) {
             officialPreviewLoaded = true;
             byte[] raw = app.officialWidgetCarPngBytes();
@@ -527,10 +506,6 @@ final class WearDialStudioDialog {
             officialPreviewBitmap.recycle();
         }
         officialPreviewBitmap = null;
-        for (Bitmap bmp : silhouetteBitmaps.values()) {
-            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
-        }
-        silhouetteBitmaps.clear();
     }
 
     private void applyPreset(WearDialConfig.Preset preset) {
@@ -764,11 +739,9 @@ final class WearDialStudioDialog {
 
     private String describeCarModeHint() {
         return switch (draftCarMode) {
-            case OFF -> "已关闭车图，表端切换居中大数字仪表布局并免除蓝牙车图分片传输。";
-            case SEDAN, SUV, MPV, SPORT ->
-                    "内置高清" + draftCarMode.label + "（仅 5–6 片秒同步），无车图品牌与蓝河表端均可直接展示。";
-            case CUSTOM -> "已启用「" + app.brand.name + "」专属相册车图，支持透明 PNG 与纯色底官图自动抠底（蓝河 BLE 表端仅支持内置剪影）。";
-            case AUTO -> "自动提取官方小组件车辆图；若当前品牌卡片无车图，可切换内置剪影或从相册导入爱车图。";
+            case OFF -> "已关闭车图，座舱与表端切换居中大数字仪表布局，并免除蓝牙车图分片传输。";
+            case CUSTOM -> "已启用「" + app.brand.name + "」专属相册车图，支持透明 PNG 与纯色底官图自动抠底。";
+            case AUTO -> "自动提取官方小组件车辆图；若当前品牌卡片无车图，将自动展示大字数字仪表，也可从相册导入爱车图。";
         };
     }
 
@@ -971,7 +944,6 @@ final class WearDialStudioDialog {
         private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private final Path carPath = new Path();
 
         MiniDialPreviewView(Context context) {
             super(context);
@@ -1042,11 +1014,16 @@ final class WearDialStudioDialog {
             paint.setStyle(Paint.Style.FILL);
 
             PreviewReading reading = computePreviewReading();
-            boolean showCar = !draftCarMode.disablesCarImage();
+            Bitmap previewCarBmp = draftCarMode.disablesCarImage() ? null : resolvePreviewCarBitmap();
+            boolean showCar = previewCarBmp != null
+                    && !previewCarBmp.isRecycled()
+                    && previewCarBmp.getWidth() > 0
+                    && previewCarBmp.getHeight() > 0;
             boolean capsule = previewFrame == PreviewFrame.CAPSULE;
             float scale = draftScale.factor;
 
-            float cursorY = top + (previewFrame == PreviewFrame.ROUND ? 18 * d : 13 * d);
+            float cursorY = top + (previewFrame == PreviewFrame.ROUND ? 18 * d : 13 * d)
+                    + (showCar ? 0f : (capsule ? 10 * d : 12 * d));
 
             // 1. Optional Vehicle Title
             if (draftShowTitle) {
@@ -1089,23 +1066,17 @@ final class WearDialStudioDialog {
                 cursorY += 9 * d;
             }
 
-            // 4. Optional Car Bitmap (Built-in Silhouette / Custom Cutout / Official Widget) or Fallback Vector
+            // 4. Real Car Bitmap (Custom Cutout / Official Widget); pure numeric layout when absent
             float footerTop = bottom - (capsule ? 38 * d : 44 * d);
             if (showCar && footerTop - cursorY >= 20 * d) {
                 float carW = Math.min(bezelW * 0.72f, 92 * d);
                 float carH = Math.min(footerTop - cursorY - 3 * d, 30 * d);
-                float carX = cx - carW / 2f;
                 float carY = cursorY + (footerTop - cursorY - carH) / 2f;
-                Bitmap bmp = resolvePreviewCarBitmap();
-                if (bmp != null && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
-                    float fit = Math.min(carW / bmp.getWidth(), carH / bmp.getHeight());
-                    float dw = bmp.getWidth() * fit;
-                    float dh = bmp.getHeight() * fit;
-                    rect.set(cx - dw / 2f, carY + (carH - dh) / 2f, cx + dw / 2f, carY + (carH + dh) / 2f);
-                    canvas.drawBitmap(bmp, null, rect, bitmapPaint);
-                } else {
-                    drawCarSilhouette(canvas, carX, carY, carW, Math.min(carH, 24 * d), d);
-                }
+                float fit = Math.min(carW / previewCarBmp.getWidth(), carH / previewCarBmp.getHeight());
+                float dw = previewCarBmp.getWidth() * fit;
+                float dh = previewCarBmp.getHeight() * fit;
+                rect.set(cx - dw / 2f, carY + (carH - dh) / 2f, cx + dw / 2f, carY + (carH + dh) / 2f);
+                canvas.drawBitmap(previewCarBmp, null, rect, bitmapPaint);
             }
 
             // 5. Mini Control Buttons Grid
@@ -1163,30 +1134,6 @@ final class WearDialStudioDialog {
             rect.set(x, y, x + filled, y + 3.5f * d);
             paint.setColor(fillColor);
             canvas.drawRoundRect(rect, 2 * d, 2 * d, paint);
-        }
-
-        private void drawCarSilhouette(Canvas canvas, float x, float y, float w, float h, float d) {
-            carPath.reset();
-            float base = y + h * 0.78f;
-            carPath.moveTo(x + w * 0.06f, base);
-            carPath.lineTo(x + w * 0.12f, y + h * 0.48f);
-            carPath.lineTo(x + w * 0.30f, y + h * 0.44f);
-            carPath.lineTo(x + w * 0.44f, y + h * 0.16f);
-            carPath.lineTo(x + w * 0.72f, y + h * 0.16f);
-            carPath.lineTo(x + w * 0.88f, y + h * 0.44f);
-            carPath.lineTo(x + w * 0.95f, y + h * 0.56f);
-            carPath.lineTo(x + w * 0.94f, base);
-            carPath.close();
-            paint.setColor(0x448ab8e6);
-            canvas.drawPath(carPath, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.4f * d);
-            paint.setColor(0xccbcd8f5);
-            canvas.drawPath(carPath, paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xffe6f0fa);
-            canvas.drawCircle(x + w * 0.24f, base, h * 0.17f, paint);
-            canvas.drawCircle(x + w * 0.78f, base, h * 0.17f, paint);
         }
 
         private void drawMiniButton(Canvas canvas, RectF bounds, String label, boolean active, float scale, float d) {

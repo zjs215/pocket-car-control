@@ -9,7 +9,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -35,6 +34,8 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -675,10 +676,17 @@ final class PhoneCockpitCard extends LinearLayout {
     private final TextView armHintStrip;
 
     private ThemeStyles.Palette activePalette;
+    private GarageApp lastRenderedApp;
     private Model lastRenderedModel;
+    private Map<CarAction, BrandAdapter.Control> lastRenderedControls = Map.of();
     private StatusTone currentTone = StatusTone.NORMAL;
     private String cachedCarBitmapKey = "";
+    private String cachedAutoBrandId = "";
     private Bitmap cachedCarBitmap;
+    private String cachedControlIconsBrandId = "";
+    private Boolean cachedControlIconsDay;
+    private final Map<String, String> cachedControlIconHashes = new LinkedHashMap<>();
+    private final Map<String, Bitmap> cachedControlIconBitmaps = new LinkedHashMap<>();
 
     PhoneCockpitCard(
             Context context,
@@ -823,14 +831,29 @@ final class PhoneCockpitCard extends LinearLayout {
             carStageView.invalidate();
             if (lastRenderedModel != null) {
                 renderEnergyBars(lastRenderedModel.energyBars(), lastRenderedModel.textScaleFactor());
-                renderControlTiles(lastRenderedModel.tiles(), lastRenderedModel.textScaleFactor(), lastRenderedModel.refreshEnabled());
+                Map<String, Bitmap> officialIcons = resolveControlIconBitmaps(
+                        lastRenderedApp,
+                        lastRenderedControls,
+                        !lastRenderedModel.refreshEnabled(),
+                        palette == ThemeStyles.DAY);
+                renderControlTiles(
+                        lastRenderedModel.tiles(),
+                        lastRenderedModel.textScaleFactor(),
+                        lastRenderedModel.refreshEnabled(),
+                        officialIcons);
             }
         });
     }
 
     void render(GarageApp app, Model model) {
+        render(app, model, app == null ? Map.of() : app.resolveLiveControlsSnapshot());
+    }
+
+    void render(GarageApp app, Model model, Map<CarAction, BrandAdapter.Control> liveControls) {
         if (model == null) return;
+        this.lastRenderedApp = app;
         this.lastRenderedModel = model;
+        this.lastRenderedControls = liveControls == null ? Map.of() : liveControls;
         float scale = model.textScaleFactor();
         currentTone = model.statusTone();
 
@@ -852,7 +875,15 @@ final class PhoneCockpitCard extends LinearLayout {
         heroNumberView.setText(model.heroNumber());
         heroUnitView.setText(model.heroUnit());
 
-        if (model.showCarStage()) {
+        Bitmap carBmp = model.showCarStage()
+                ? resolveCarBitmap(app, model.carMode(), !model.refreshEnabled())
+                : null;
+        boolean showRealCarStage = carBmp != null
+                && !carBmp.isRecycled()
+                && carBmp.getWidth() > 0
+                && carBmp.getHeight() > 0;
+        if (showRealCarStage) {
+            carStageView.setCarBitmap(carBmp);
             carStageView.setVisibility(View.VISIBLE);
             heroTextColumn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             heroValueLine.setGravity(Gravity.START | Gravity.BOTTOM);
@@ -862,10 +893,8 @@ final class PhoneCockpitCard extends LinearLayout {
             heroTextColumn.setLayoutParams(textLp);
             heroNumberView.setTextSize(38f * scale);
             heroUnitView.setTextSize(15f * scale);
-
-            Bitmap carBmp = resolveCarBitmap(app, model.carMode());
-            carStageView.setCarBitmap(carBmp);
         } else {
+            carStageView.setCarBitmap(null);
             carStageView.setVisibility(View.GONE);
             heroTextColumn.setGravity(Gravity.CENTER_HORIZONTAL);
             heroValueLine.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
@@ -878,46 +907,196 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         renderEnergyBars(model.energyBars(), scale);
-        renderControlTiles(model.tiles(), scale, model.refreshEnabled());
+        Map<String, Bitmap> officialIcons = resolveControlIconBitmaps(
+                app, this.lastRenderedControls, !model.refreshEnabled(), activePalette == ThemeStyles.DAY);
+        renderControlTiles(model.tiles(), scale, model.refreshEnabled(), officialIcons);
 
         boolean showArmPrompt = !model.readOnly() && !model.armed() && !model.tiles().isEmpty();
         armHintStrip.setVisibility(showArmPrompt ? View.VISIBLE : View.GONE);
     }
 
-    private Bitmap resolveCarBitmap(GarageApp app, WearDialConfig.CarMode carMode) {
+    static boolean shouldRetainPreviousAutoCarBitmap(
+            String currentBrandId,
+            String cachedAutoBrandId,
+            boolean hasCachedBitmap,
+            boolean cardDisablesCarImage,
+            boolean widgetRefreshingOrControlBusy) {
+        return hasCachedBitmap
+                && currentBrandId != null
+                && !currentBrandId.isEmpty()
+                && currentBrandId.equals(cachedAutoBrandId)
+                && !cardDisablesCarImage
+                && widgetRefreshingOrControlBusy;
+    }
+
+    private Bitmap resolveCarBitmap(GarageApp app, WearDialConfig.CarMode carMode, boolean controlBusy) {
         if (app == null || carMode == null || carMode.disablesCarImage()) return null;
         String brandId = app.brand == null ? "GALAXY" : app.brand.id;
         CustomCarImageStore store = app.customCarImages();
 
-        String nextKey;
-        if (carMode.isBuiltinSilhouette()) {
-            nextKey = "silhouette:" + carMode.id;
-        } else if (carMode == WearDialConfig.CarMode.CUSTOM && store != null && store.hasCustomImage(brandId)) {
+        if (carMode == WearDialConfig.CarMode.CUSTOM && store != null && store.hasCustomImage(brandId)) {
             File f = store.fileForBrand(brandId);
-            nextKey = "custom:" + brandId + ":" + f.lastModified() + ":" + f.length();
-        } else {
-            CarImage.Packaged official = app.widgets == null ? null : app.widgets.carImage();
-            nextKey = "auto:" + brandId + ":" + (official == null ? "none" : official.hash());
+            String customKey = "custom:" + brandId + ":" + f.lastModified() + ":" + f.length();
+            if (customKey.equals(cachedCarBitmapKey)
+                    && cachedCarBitmap != null && !cachedCarBitmap.isRecycled()) {
+                return cachedCarBitmap;
+            }
+            byte[] customBytes = store.readCustomPngBytes(brandId);
+            Bitmap decodedCustom = (customBytes != null && customBytes.length > 0)
+                    ? BitmapFactory.decodeByteArray(customBytes, 0, customBytes.length)
+                    : null;
+            if (decodedCustom != null) {
+                cachedCarBitmapKey = customKey;
+                cachedAutoBrandId = "";
+                cachedCarBitmap = decodedCustom;
+                return cachedCarBitmap;
+            }
         }
 
-        if (nextKey.equals(cachedCarBitmapKey)) {
+        CarImage.Packaged official = app.cockpitOfficialCarImage();
+        if (official != null) {
+            String autoKey = "auto:" + brandId + ":" + official.hash();
+            if (autoKey.equals(cachedCarBitmapKey)
+                    && cachedCarBitmap != null && !cachedCarBitmap.isRecycled()) {
+                return cachedCarBitmap;
+            }
+            byte[] pngBytes = app.officialWidgetCarPngBytes();
+            Bitmap decodedOfficial = (pngBytes != null && pngBytes.length > 0)
+                    ? BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.length)
+                    : null;
+            if (decodedOfficial != null) {
+                cachedCarBitmapKey = autoKey;
+                cachedAutoBrandId = brandId;
+                cachedCarBitmap = decodedOfficial;
+                return cachedCarBitmap;
+            }
+        }
+
+        boolean hasCached = cachedCarBitmap != null && !cachedCarBitmap.isRecycled();
+        boolean cardDisables = app.widgets != null && app.widgets.currentCardDisablesCarImage();
+        boolean refreshingOrBusy = controlBusy
+                || (app.widgets != null && app.widgets.isPrimaryCarImageRefreshing());
+        if (shouldRetainPreviousAutoCarBitmap(
+                brandId, cachedAutoBrandId, hasCached, cardDisables, refreshingOrBusy)) {
             return cachedCarBitmap;
         }
-        cachedCarBitmapKey = nextKey;
 
-        byte[] pngBytes = null;
-        if (carMode.isBuiltinSilhouette() && store != null) {
-            pngBytes = store.silhouettePngBytes(carMode);
-        } else if (carMode == WearDialConfig.CarMode.CUSTOM && store != null) {
-            pngBytes = store.readCustomPngBytes(brandId);
+        cachedCarBitmapKey = "auto:" + brandId + ":none";
+        cachedAutoBrandId = "";
+        cachedCarBitmap = null;
+        return null;
+    }
+
+    static boolean shouldUseOfficialControlIcon(TileModel tile, boolean hasOfficialBitmap) {
+        if (tile == null || !hasOfficialBitmap) return false;
+        if (tile.slotAction().id.startsWith("lynk_") && "待验证".equals(tile.label())) {
+            return false;
         }
-        if (pngBytes == null) {
-            pngBytes = app.officialWidgetCarPngBytes();
+        return true;
+    }
+
+    static Map<String, String> mergeControlIconHashesForFrame(
+            String currentBrandId,
+            boolean themeDay,
+            String cachedBrandId,
+            Boolean cachedDay,
+            Map<String, String> previousHashes,
+            Map<String, String> incomingHashes,
+            boolean widgetRefreshingOrControlBusy) {
+        boolean sameContext = currentBrandId != null
+                && !currentBrandId.isEmpty()
+                && currentBrandId.equals(cachedBrandId)
+                && cachedDay != null
+                && cachedDay == themeDay;
+        Map<String, String> base = (sameContext && previousHashes != null)
+                ? new LinkedHashMap<>(previousHashes)
+                : new LinkedHashMap<>();
+        if (incomingHashes != null && !incomingHashes.isEmpty()) {
+            if (widgetRefreshingOrControlBusy) {
+                base.putAll(incomingHashes);
+                return base;
+            }
+            return new LinkedHashMap<>(incomingHashes);
         }
-        cachedCarBitmap = (pngBytes != null && pngBytes.length > 0)
-                ? BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.length)
-                : null;
-        return cachedCarBitmap;
+        if (sameContext && widgetRefreshingOrControlBusy) {
+            return base;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private Map<String, Bitmap> resolveControlIconBitmaps(
+            GarageApp app,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            boolean controlBusy,
+            boolean themeDay) {
+        if (app == null || app.brand == null || app.brand.readOnly()) {
+            cachedControlIconsBrandId = "";
+            cachedControlIconsDay = null;
+            cachedControlIconHashes.clear();
+            cachedControlIconBitmaps.clear();
+            return Map.of();
+        }
+        String brandId = app.brand.id;
+        boolean sameContext = brandId.equals(cachedControlIconsBrandId)
+                && cachedControlIconsDay != null
+                && cachedControlIconsDay == themeDay;
+        if (!sameContext) {
+            cachedControlIconHashes.clear();
+            cachedControlIconBitmaps.clear();
+            cachedControlIconsBrandId = brandId;
+            cachedControlIconsDay = themeDay;
+        }
+
+        Map<String, CarImage.Packaged> extracted = app.cockpitOfficialControlIcons(liveControls, themeDay);
+        Map<String, String> incomingHashes = new LinkedHashMap<>();
+        for (Map.Entry<String, CarImage.Packaged> entry : extracted.entrySet()) {
+            CarImage.Packaged pkg = entry.getValue();
+            if (pkg != null && !pkg.hash().isEmpty() && !pkg.chunks().isEmpty()) {
+                incomingHashes.put(entry.getKey(), pkg.hash());
+            }
+        }
+
+        boolean refreshingOrBusy = controlBusy
+                || (app.widgets != null && app.widgets.isPrimaryCarImageRefreshing());
+        Map<String, String> targetHashes = mergeControlIconHashesForFrame(
+                brandId,
+                themeDay,
+                cachedControlIconsBrandId,
+                cachedControlIconsDay,
+                cachedControlIconHashes,
+                incomingHashes,
+                refreshingOrBusy);
+
+        cachedControlIconHashes.keySet().retainAll(targetHashes.keySet());
+        cachedControlIconBitmaps.keySet().retainAll(targetHashes.keySet());
+
+        for (Map.Entry<String, String> entry : targetHashes.entrySet()) {
+            String actionId = entry.getKey();
+            String wantedHash = entry.getValue();
+            Bitmap existing = cachedControlIconBitmaps.get(actionId);
+            if (wantedHash.equals(cachedControlIconHashes.get(actionId))
+                    && existing != null && !existing.isRecycled()) {
+                continue;
+            }
+            CarImage.Packaged pkg = extracted.get(actionId);
+            if (pkg == null) continue;
+            Bitmap decoded = decodePackagedPng(pkg);
+            if (decoded != null) {
+                cachedControlIconHashes.put(actionId, wantedHash);
+                cachedControlIconBitmaps.put(actionId, decoded);
+            }
+        }
+        return cachedControlIconBitmaps.isEmpty() ? Map.of() : Map.copyOf(cachedControlIconBitmaps);
+    }
+
+    private static Bitmap decodePackagedPng(CarImage.Packaged packaged) {
+        if (packaged == null || packaged.chunks().isEmpty()) return null;
+        try {
+            byte[] png = Base64.getDecoder().decode(String.join("", packaged.chunks()));
+            return png.length > 0 ? BitmapFactory.decodeByteArray(png, 0, png.length) : null;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     private void renderEnergyBars(List<EnergyBarModel> bars, float scale) {
@@ -966,7 +1145,11 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
-    private void renderControlTiles(List<TileModel> tiles, float scale, boolean interactionEnabled) {
+    private void renderControlTiles(
+            List<TileModel> tiles,
+            float scale,
+            boolean interactionEnabled,
+            Map<String, Bitmap> officialIcons) {
         tilesGridContainer.removeAllViews();
         if (tiles == null || tiles.isEmpty()) {
             tilesGridContainer.setVisibility(View.GONE);
@@ -974,6 +1157,7 @@ final class PhoneCockpitCard extends LinearLayout {
         }
         tilesGridContainer.setVisibility(View.VISIBLE);
         ThemeStyles.Palette palette = activePalette;
+        Map<String, Bitmap> icons = officialIcons == null ? Map.of() : officialIcons;
 
         List<Integer> rowSizes = tileRowCounts(tiles.size());
         int cursor = 0;
@@ -983,7 +1167,8 @@ final class PhoneCockpitCard extends LinearLayout {
             row.setOrientation(HORIZONTAL);
             for (int colIndex = 0; colIndex < cols && cursor < tiles.size(); colIndex++, cursor++) {
                 TileModel tile = tiles.get(cursor);
-                View tileView = buildControlTileView(tile, scale, interactionEnabled, palette);
+                Bitmap officialBmp = icons.get(tile.slotAction().id);
+                View tileView = buildControlTileView(tile, scale, interactionEnabled, palette, officialBmp);
                 LayoutParams cellLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
                 if (colIndex > 0) cellLp.setMarginStart(ui.dp(8));
                 row.addView(tileView, cellLp);
@@ -998,7 +1183,8 @@ final class PhoneCockpitCard extends LinearLayout {
             TileModel tile,
             float scale,
             boolean interactionEnabled,
-            ThemeStyles.Palette palette) {
+            ThemeStyles.Palette palette,
+            Bitmap officialIconBitmap) {
         boolean day = palette == ThemeStyles.DAY;
         LinearLayout cell = new LinearLayout(getContext());
         cell.setOrientation(HORIZONTAL);
@@ -1023,15 +1209,28 @@ final class PhoneCockpitCard extends LinearLayout {
         cell.setAlpha(tile.ready() && interactionEnabled ? 1f : 0.62f);
 
         ImageView icon = new ImageView(getContext());
-        int iconRes = tile.unlockedIcon()
-                ? R.drawable.ic_tile_unlocked
-                : QuickTiles.iconFor(tile.iconAction());
-        icon.setImageResource(iconRes);
-        int iconTint = tile.active()
-                ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
-                : PhoneUiKit.foreground(tile.ready() ? PhoneUiKit.INK : PhoneUiKit.MUTED, palette);
-        icon.setImageTintList(ColorStateList.valueOf(iconTint));
-        LayoutParams iconLp = new LayoutParams(ui.dp(20), ui.dp(20));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        boolean hasOfficialBmp = officialIconBitmap != null
+                && !officialIconBitmap.isRecycled()
+                && officialIconBitmap.getWidth() > 0
+                && officialIconBitmap.getHeight() > 0;
+        LayoutParams iconLp;
+        if (shouldUseOfficialControlIcon(tile, hasOfficialBmp)) {
+            icon.setImageTintList(null);
+            icon.clearColorFilter();
+            icon.setImageBitmap(officialIconBitmap);
+            iconLp = new LayoutParams(ui.dp(24), ui.dp(24));
+        } else {
+            int iconRes = tile.unlockedIcon()
+                    ? R.drawable.ic_tile_unlocked
+                    : QuickTiles.iconFor(tile.iconAction());
+            icon.setImageResource(iconRes);
+            int iconTint = tile.active()
+                    ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
+                    : PhoneUiKit.foreground(tile.ready() ? PhoneUiKit.INK : PhoneUiKit.MUTED, palette);
+            icon.setImageTintList(ColorStateList.valueOf(iconTint));
+            iconLp = new LayoutParams(ui.dp(20), ui.dp(20));
+        }
         iconLp.setMarginEnd(ui.dp(9));
         cell.addView(icon, iconLp);
 
@@ -1175,12 +1374,11 @@ final class PhoneCockpitCard extends LinearLayout {
     private final class CarStageCanvasView extends View {
         private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint vectorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF dstRect = new RectF();
-        private final Path fallbackPath = new Path();
         private Bitmap carBitmap;
         private int lastGlowW;
         private int lastGlowH;
+        private Boolean lastGlowDay;
 
         CarStageCanvasView(Context context) {
             super(context);
@@ -1199,12 +1397,17 @@ final class PhoneCockpitCard extends LinearLayout {
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
+            if (carBitmap == null || carBitmap.isRecycled()
+                    || carBitmap.getWidth() <= 0 || carBitmap.getHeight() <= 0) {
+                return;
+            }
             float d = getResources().getDisplayMetrics().density;
             boolean day = activePalette == ThemeStyles.DAY;
 
-            if (w != lastGlowW || h != lastGlowH) {
+            if (w != lastGlowW || h != lastGlowH || !Objects.equals(lastGlowDay, day)) {
                 lastGlowW = w;
                 lastGlowH = h;
+                lastGlowDay = day;
                 float cx = w * 0.52f;
                 float cy = h * 0.80f;
                 float radius = Math.max(w * 0.48f, 1f);
@@ -1220,55 +1423,17 @@ final class PhoneCockpitCard extends LinearLayout {
             canvas.drawCircle(w * 0.52f, h * 0.82f, w * 0.46f, glowPaint);
             canvas.restore();
 
-            if (carBitmap != null && !carBitmap.isRecycled()
-                    && carBitmap.getWidth() > 0 && carBitmap.getHeight() > 0) {
-                float padX = 4f * d;
-                float padY = 4f * d;
-                float availW = Math.max(1f, w - padX * 2f);
-                float availH = Math.max(1f, h - padY * 2f);
-                float fit = Math.min(availW / carBitmap.getWidth(), availH / carBitmap.getHeight());
-                float drawW = carBitmap.getWidth() * fit;
-                float drawH = carBitmap.getHeight() * fit;
-                float left = (w - drawW) * 0.5f;
-                float top = (h - drawH) * 0.52f;
-                dstRect.set(left, top, left + drawW, top + drawH);
-                canvas.drawBitmap(carBitmap, null, dstRect, bitmapPaint);
-            } else {
-                drawFallbackCoupeVector(canvas, w, h, d, day);
-            }
-        }
-
-        private void drawFallbackCoupeVector(Canvas canvas, float w, float h, float d, boolean day) {
-            float cw = Math.min(w * 0.88f, 156f * d);
-            float ch = Math.min(h * 0.56f, 48f * d);
-            float x = (w - cw) * 0.5f;
-            float y = (h - ch) * 0.52f;
-            float base = y + ch * 0.80f;
-
-            fallbackPath.reset();
-            fallbackPath.moveTo(x + cw * 0.05f, base);
-            fallbackPath.lineTo(x + cw * 0.11f, y + ch * 0.50f);
-            fallbackPath.lineTo(x + cw * 0.30f, y + ch * 0.44f);
-            fallbackPath.lineTo(x + cw * 0.46f, y + ch * 0.16f);
-            fallbackPath.lineTo(x + cw * 0.74f, y + ch * 0.17f);
-            fallbackPath.lineTo(x + cw * 0.90f, y + ch * 0.45f);
-            fallbackPath.lineTo(x + cw * 0.96f, y + ch * 0.58f);
-            fallbackPath.lineTo(x + cw * 0.95f, base);
-            fallbackPath.close();
-
-            vectorPaint.setStyle(Paint.Style.FILL);
-            vectorPaint.setColor(day ? 0x22326b96 : 0x3376a9d8);
-            canvas.drawPath(fallbackPath, vectorPaint);
-
-            vectorPaint.setStyle(Paint.Style.STROKE);
-            vectorPaint.setStrokeWidth(1.6f * d);
-            vectorPaint.setColor(day ? 0x882c618a : 0xbb9ec7ee);
-            canvas.drawPath(fallbackPath, vectorPaint);
-
-            vectorPaint.setStyle(Paint.Style.FILL);
-            vectorPaint.setColor(day ? 0xaa2c618a : 0xdde0eefb);
-            canvas.drawCircle(x + cw * 0.24f, base, ch * 0.16f, vectorPaint);
-            canvas.drawCircle(x + cw * 0.78f, base, ch * 0.16f, vectorPaint);
+            float padX = 4f * d;
+            float padY = 4f * d;
+            float availW = Math.max(1f, w - padX * 2f);
+            float availH = Math.max(1f, h - padY * 2f);
+            float fit = Math.min(availW / carBitmap.getWidth(), availH / carBitmap.getHeight());
+            float drawW = carBitmap.getWidth() * fit;
+            float drawH = carBitmap.getHeight() * fit;
+            float left = (w - drawW) * 0.5f;
+            float top = (h - drawH) * 0.52f;
+            dstRect.set(left, top, left + drawW, top + drawH);
+            canvas.drawBitmap(carBitmap, null, dstRect, bitmapPaint);
         }
     }
 }

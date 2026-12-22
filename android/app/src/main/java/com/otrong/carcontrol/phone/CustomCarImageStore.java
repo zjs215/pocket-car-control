@@ -7,21 +7,17 @@ import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
 
 /**
- * Manages built-in vehicle silhouettes ({@code sedan}, {@code suv}, {@code mpv}, {@code sport})
- * and per-brand user-imported custom album car images ({@code filesDir/custom_car_images/<brandId>.png}).
+ * Manages per-brand user-imported custom album car images ({@code filesDir/custom_car_images/<brandId>.png}).
  *
  * <p>Architecture Redline: serves {@link CarImage.Packaged} strictly to {@code GarageApp.wireState()}
  * and {@code GarageApp.sendCarImageChunk()}, leaving {@code GalaxyWidgets.carImage()} completely untouched.
@@ -31,22 +27,16 @@ final class CustomCarImageStore {
     static final int MAX_DECODE_DIMENSION = 1280;
 
     private final File storeDir;
-    private final Function<String, byte[]> assetLoader;
-    private final Map<WearDialConfig.CarMode, byte[]> silhouetteBytesCache =
-            new EnumMap<>(WearDialConfig.CarMode.class);
-    private final Map<WearDialConfig.CarMode, CarImage.Packaged> silhouettePackagedCache =
-            new EnumMap<>(WearDialConfig.CarMode.class);
     private final Map<String, byte[]> customBytesCache = new HashMap<>();
     private final Map<String, CarImage.Packaged> customPackagedCache = new HashMap<>();
     private final CarImage.Cache hashLookupCache = new CarImage.Cache(16);
 
     CustomCarImageStore(Context context) {
-        this(new File(context.getFilesDir(), DIR_NAME), path -> readAssetBytes(context, path));
+        this(new File(context.getFilesDir(), DIR_NAME));
     }
 
-    CustomCarImageStore(File storeDir, Function<String, byte[]> assetLoader) {
+    CustomCarImageStore(File storeDir) {
         this.storeDir = Objects.requireNonNull(storeDir, "storeDir");
-        this.assetLoader = Objects.requireNonNull(assetLoader, "assetLoader");
     }
 
     static String safeBrandId(String brandId) {
@@ -118,38 +108,13 @@ final class CustomCarImageStore {
         return file.exists() && file.delete();
     }
 
-    synchronized byte[] silhouettePngBytes(WearDialConfig.CarMode mode) {
-        if (mode == null || !mode.isBuiltinSilhouette()) return null;
-        byte[] cached = silhouetteBytesCache.get(mode);
-        if (cached != null) return cached;
-        String assetPath = mode.silhouetteAssetPath();
-        if (assetPath == null) return null;
-        byte[] loaded = assetLoader.apply(assetPath);
-        if (loaded == null || loaded.length == 0) return null;
-        CarImage.Packaged packaged = CarImage.packagePng(loaded);
-        if (packaged == null) return null;
-        silhouetteBytesCache.put(mode, loaded);
-        silhouettePackagedCache.put(mode, packaged);
-        hashLookupCache.remember(packaged);
-        return loaded;
-    }
-
     synchronized CarImage.Packaged packagedForMode(String brandId, WearDialConfig.CarMode mode) {
-        if (mode == null) return null;
-        if (mode.isBuiltinSilhouette()) {
-            if (!silhouettePackagedCache.containsKey(mode)) {
-                silhouettePngBytes(mode);
-            }
-            return silhouettePackagedCache.get(mode);
+        if (mode != WearDialConfig.CarMode.CUSTOM) return null;
+        String key = safeBrandId(brandId);
+        if (!customPackagedCache.containsKey(key)) {
+            readCustomPngBytes(key);
         }
-        if (mode == WearDialConfig.CarMode.CUSTOM) {
-            String key = safeBrandId(brandId);
-            if (!customPackagedCache.containsKey(key)) {
-                readCustomPngBytes(key);
-            }
-            return customPackagedCache.get(key);
-        }
-        return null;
+        return customPackagedCache.get(key);
     }
 
     synchronized CarImage.Packaged packagedByHash(String brandId, WearDialConfig.CarMode activeMode, String hash) {
@@ -160,17 +125,10 @@ final class CustomCarImageStore {
         if (active != null && hash.equals(active.hash())) return active;
         CarImage.Packaged custom = packagedForMode(brandId, WearDialConfig.CarMode.CUSTOM);
         if (custom != null && hash.equals(custom.hash())) return custom;
-        for (WearDialConfig.CarMode candidate : WearDialConfig.CarMode.values()) {
-            if (!candidate.isBuiltinSilhouette()) continue;
-            CarImage.Packaged silhouette = packagedForMode(brandId, candidate);
-            if (silhouette != null && hash.equals(silhouette.hash())) return silhouette;
-        }
         return null;
     }
 
     synchronized byte[] previewPngBytes(String brandId, WearDialConfig.CarMode mode) {
-        if (mode == null || mode.disablesCarImage()) return null;
-        if (mode.isBuiltinSilhouette()) return silhouettePngBytes(mode);
         if (mode == WearDialConfig.CarMode.CUSTOM) return readCustomPngBytes(brandId);
         return null;
     }
@@ -243,19 +201,5 @@ final class CustomCarImageStore {
         Bitmap transformed = Bitmap.createBitmap(
                 bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
         return transformed != null ? transformed : bitmap;
-    }
-
-    private static byte[] readAssetBytes(Context context, String assetPath) {
-        try (InputStream in = context.getAssets().open(assetPath)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        } catch (IOException ignored) {
-            return null;
-        }
     }
 }

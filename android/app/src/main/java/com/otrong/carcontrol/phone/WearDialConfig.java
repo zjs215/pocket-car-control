@@ -55,10 +55,6 @@ final class WearDialConfig {
     enum CarMode {
         AUTO("auto", "显示车图（官方卡片）"),
         OFF("off", "关闭车图（大字仪表）"),
-        SEDAN("sedan", "轿车剪影"),
-        SUV("suv", "SUV 剪影"),
-        MPV("mpv", "MPV 剪影"),
-        SPORT("sport", "轿跑剪影"),
         CUSTOM("custom", "自定义车图");
 
         final String id;
@@ -73,16 +69,8 @@ final class WearDialConfig {
             return this == OFF;
         }
 
-        boolean isBuiltinSilhouette() {
-            return this == SEDAN || this == SUV || this == MPV || this == SPORT;
-        }
-
         boolean isCustomOverride() {
-            return isBuiltinSilhouette() || this == CUSTOM;
-        }
-
-        String silhouetteAssetPath() {
-            return isBuiltinSilhouette() ? ("car_silhouettes/" + id + ".png") : null;
+            return this == CUSTOM;
         }
 
         static CarMode fromId(String raw) {

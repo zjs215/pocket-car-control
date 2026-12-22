@@ -1,8 +1,5 @@
 // Pure ES2015 visual & theme helpers aligned with band/src/common/{theme,action-icons,motion-dot}.js.
 
-export const DEFAULT_CAR_IMAGE = '/common/images/default-car.png'
-export const ROUND_CAR_DIR = '/common/round-car/'
-
 export const THEME_SCENES = [
   ['classic', '经典'],
   ['sky', '蓝天与星空'],
@@ -165,24 +162,6 @@ export function resolveMotionDot(motion, themeDay) {
     return themeDay ? '#176e63' : '#55d8c8'
   }
   return themeDay ? '#667787' : '#8999a6'
-}
-
-export function resolveRoundCarImage(vehicleName, brand) {
-  const name = typeof vehicleName === 'string' ? vehicleName.toUpperCase() : ''
-  if (/MPV|^极氪\s*(009|MIX)|\b(009|MIX|MEGA|X9|D9)\b|翼真|高山|梦想家/.test(name)) {
-    return ROUND_CAR_DIR + 'mpv.png'
-  }
-  if (/轿跑|跑车|COUPE|\b(001|001FR|SU7\s*ULTRA|MG7|Z9\s*GT|U9|SSR)\b|哪吒GT/.test(name)) {
-    return ROUND_CAR_DIR + 'sport.png'
-  }
-  if (/轿车|星耀|星瑞|帝豪|缤瑞|博瑞|\b(E8|L6|007|007GT|Z10|SU7|P7|S03|L07|ET5|ET7)\b/.test(name)) {
-    return ROUND_CAR_DIR + 'sedan.png'
-  }
-  if (/SUV|星舰|星越|博越|缤越|豪越|\b(E5|L7|L8|L9|7X|9X|Z20|YU7|G6|G9|S05|S07|S09|ES6|ES8|L60)\b/.test(name)
-      || (brand === 'LYNKCO' && /\b(01|05|06|08|09)\b/.test(name))) {
-    return ROUND_CAR_DIR + 'suv.png'
-  }
-  return ROUND_CAR_DIR + 'neutral.png'
 }
 
 export function groupSlotRows(slots) {

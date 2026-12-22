@@ -95,7 +95,7 @@ public final class WearableCardModelTest {
                 WearDialConfig.TextScale.LARGE,
                 3L,
                 new WearDialConfig.BrandProfile(
-                        WearDialConfig.CarMode.SEDAN,
+                        WearDialConfig.CarMode.CUSTOM,
                         WearDialConfig.HeroMetric.AUTO,
                         true,
                         true,
@@ -103,7 +103,7 @@ public final class WearableCardModelTest {
                         List.of(),
                         Set.of(),
                         Map.of()));
-        assertEquals("轿车剪影 · 大字 L", WearableCardModel.dialTileSummary(customCarAndLarge));
+        assertEquals("自定义车图 · 大字 L", WearableCardModel.dialTileSummary(customCarAndLarge));
     }
 
     @Test public void interactionTileAdaptsTitleAndSummaryToEachWearDeviceMode() {

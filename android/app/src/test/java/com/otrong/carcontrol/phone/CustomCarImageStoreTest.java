@@ -35,42 +35,26 @@ public final class CustomCarImageStoreTest {
     }
 
     @Test
-    public void loadsAllFourBundledSilhouettesWithinSixChunksAndResolvesByHash() throws Exception {
+    public void removesBundledSilhouettesAndMigratesLegacyPersistedSilhouetteIdsToAuto() {
         Path assetsRoot = resolveAssetsRoot();
-        Path tempDir = Files.createTempDirectory("custom_car_store_test");
-        CustomCarImageStore store = new CustomCarImageStore(tempDir.toFile(), relPath -> {
-            try {
-                return Files.readAllBytes(assetsRoot.resolve(relPath));
-            } catch (IOException e) {
-                return null;
-            }
-        });
-
-        WearDialConfig.CarMode[] silhouettes = {
-                WearDialConfig.CarMode.SEDAN,
-                WearDialConfig.CarMode.SUV,
-                WearDialConfig.CarMode.MPV,
-                WearDialConfig.CarMode.SPORT
-        };
-        for (WearDialConfig.CarMode mode : silhouettes) {
-            assertTrue(mode.isBuiltinSilhouette());
-            byte[] png = store.silhouettePngBytes(mode);
-            assertNotNull("Missing silhouette asset for " + mode, png);
-            assertTrue("Expected PNG header for " + mode,
-                    png.length > 100 && (png[0] & 0xFF) == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
-
-            CarImage.Packaged packaged = store.packagedForMode("GALAXY", mode);
-            assertNotNull(packaged);
-            assertTrue("Silhouette should transfer in <= 7 chunks, got " + packaged.chunks().size(),
-                    packaged.chunks().size() <= 7);
-            assertEquals(packaged, store.packagedByHash("GALAXY", WearDialConfig.CarMode.AUTO, packaged.hash()));
+        for (String removed : List.of("sedan.png", "suv.png", "mpv.png", "sport.png")) {
+            assertFalse("Bundled silhouette must be removed: " + removed,
+                    Files.exists(assetsRoot.resolve("car_silhouettes").resolve(removed)));
+        }
+        assertEquals(List.of(
+                WearDialConfig.CarMode.AUTO,
+                WearDialConfig.CarMode.OFF,
+                WearDialConfig.CarMode.CUSTOM),
+                List.of(WearDialConfig.CarMode.values()));
+        for (String legacy : List.of("sedan", "suv", "mpv", "sport", "SEDAN", "SPORT")) {
+            assertEquals(WearDialConfig.CarMode.AUTO, WearDialConfig.CarMode.fromId(legacy));
         }
     }
 
     @Test
     public void isolatesCustomPngsPerBrandSanitizesIdsAndSupportsAtomicOverwriteAndClear() throws Exception {
         Path tempDir = Files.createTempDirectory("custom_car_brand_isolation");
-        CustomCarImageStore store = new CustomCarImageStore(tempDir.toFile(), rel -> null);
+        CustomCarImageStore store = new CustomCarImageStore(tempDir.toFile());
 
         assertEquals("WULING_V1", CustomCarImageStore.safeBrandId("WULING/V1"));
         assertEquals("GALAXY", CustomCarImageStore.safeBrandId("  "));
@@ -90,7 +74,7 @@ public final class CustomCarImageStoreTest {
         assertArrayEquals(zeekrCar, store.readCustomPngBytes("ZEEKR"));
 
         // Fresh store instance reading from disk preserves per-brand custom images
-        CustomCarImageStore reloaded = new CustomCarImageStore(tempDir.toFile(), rel -> null);
+        CustomCarImageStore reloaded = new CustomCarImageStore(tempDir.toFile());
         assertEquals(pGalaxy1.hash(),
                 reloaded.packagedForMode("GALAXY", WearDialConfig.CarMode.CUSTOM).hash());
         assertEquals(pZeekr.hash(),

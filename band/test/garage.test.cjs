@@ -3408,14 +3408,14 @@ test('dial S/M/L typography scale updates reactive scale classes and config push
   assert.ok(link.page.displayRows[0].first.watchCellLabelStyle.includes('dial-cell-grid-s'))
   assert.equal(link.sent.at(-1).data.type, 'car_image')
 
-  // While chunk 0 of official_heavy_40 is still pending/busy, phone pushes config rev=2 switching scale='L' & car='sport'
+  // While chunk 0 of official_heavy_40 is still pending/busy, phone pushes config rev=2 switching scale='L' & car='custom'
   link.receive({
     v: 1,
     id: 'cfg_p2',
     type: 'config',
     trigger: 'dialog',
     haptics: true,
-    dial: { rev: 2, car: 'sport', scale: 'L', hero: 'auto', bars: true, title: true, meta: 'full' }
+    dial: { rev: 2, car: 'custom', scale: 'L', hero: 'auto', bars: true, title: true, meta: 'full' }
   })
   assert.equal(link.page.dialScale, 'L')
   assert.ok(link.page.dialWatchHeroScale.includes('dial-watch-hero-nocar-l'))

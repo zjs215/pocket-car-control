@@ -4,7 +4,6 @@
 
 import {
   CLASSIC_THEME,
-  DEFAULT_CAR_IMAGE,
   THEME_SCENES,
   describeThemeSummary,
   groupSlotRows,
@@ -12,7 +11,6 @@ import {
   resolveActionIcon,
   resolveConfirmIcon,
   resolveMotionDot,
-  resolveRoundCarImage,
   resolveThemeArt,
   resolveThemeVariant
 } from './appearance.mjs'
@@ -331,9 +329,9 @@ export function createGarageController(options) {
     themeScenes: THEME_SCENES.map(function (item) {
       return { id: item[0], name: item[1] }
     }),
-    carImage: DEFAULT_CAR_IMAGE,
-    roundCarImage: resolveRoundCarImage('我的座驾', ''),
-    showCarImage: true,
+    carImage: '',
+    roundCarImage: '',
+    showCarImage: false,
     showTitle: true,
     textScale: 'M',
     vehicleName: '我的座驾',
@@ -409,17 +407,11 @@ export function createGarageController(options) {
     view.activeThemeId = activeTheme.themeId
     view.activeThemeMode = activeTheme.mode
     view.activeThemeVariant = activeTheme.variant
-    view.showCarImage = !(dialConfig && dialConfig.car === 'off')
     view.showTitle = !(dialConfig && dialConfig.title === false)
     view.textScale = dialConfig && (dialConfig.scale === 'S' || dialConfig.scale === 'L') ? dialConfig.scale : 'M'
-    if (dialConfig && (dialConfig.car === 'sedan' || dialConfig.car === 'suv' || dialConfig.car === 'mpv' || dialConfig.car === 'sport')) {
-      const silhouette = '/common/round-car/' + dialConfig.car + '.png'
-      view.carImage = silhouette
-      view.roundCarImage = silhouette
-    } else {
-      view.carImage = DEFAULT_CAR_IMAGE
-      view.roundCarImage = resolveRoundCarImage(view.vehicleName, brand)
-    }
+    view.carImage = ''
+    view.roundCarImage = ''
+    view.showCarImage = false
     view.motionDotColor = resolveMotionDot(view.motion, isDay)
     view.heroCompact = view.heroValue.length >= 4
     view.hapticsEnabled = hapticsEnabled

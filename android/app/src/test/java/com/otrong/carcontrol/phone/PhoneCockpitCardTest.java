@@ -123,7 +123,7 @@ public final class PhoneCockpitCardTest {
                 WearDialConfig.TextScale.MEDIUM,
                 2L,
                 new WearDialConfig.BrandProfile(
-                        WearDialConfig.CarMode.SUV,
+                        WearDialConfig.CarMode.CUSTOM,
                         WearDialConfig.HeroMetric.AUTO,
                         true,
                         true,
@@ -180,7 +180,7 @@ public final class PhoneCockpitCardTest {
                 WearDialConfig.TextScale.SMALL,
                 4L,
                 new WearDialConfig.BrandProfile(
-                        WearDialConfig.CarMode.SPORT,
+                        WearDialConfig.CarMode.AUTO,
                         WearDialConfig.HeroMetric.AUTO,
                         false,
                         true,
@@ -213,6 +213,52 @@ public final class PhoneCockpitCardTest {
         assertEquals("待验证", model.tiles().get(1).label());
         assertEquals("点此标记", model.tiles().get(1).subtitle());
         assertFalse(model.tiles().get(1).ready());
+    }
+
+    @Test
+    public void retainsOfficialCarBitmapAndControlIconsAcrossRefreshFramesWithoutCrossBrandLeak() {
+        // 1. Official car bitmap stays cached during refresh / loading / control-busy on the same brand
+        assertTrue(PhoneCockpitCard.shouldRetainPreviousAutoCarBitmap(
+                "GALAXY", "GALAXY", true, false, true));
+        // Clears immediately when brand switches, card explicitly disables car image, or widget is idle with no car
+        assertFalse(PhoneCockpitCard.shouldRetainPreviousAutoCarBitmap(
+                "WULING", "GALAXY", true, false, true));
+        assertFalse(PhoneCockpitCard.shouldRetainPreviousAutoCarBitmap(
+                "GALAXY", "GALAXY", true, true, true));
+        assertFalse(PhoneCockpitCard.shouldRetainPreviousAutoCarBitmap(
+                "GALAXY", "GALAXY", true, false, false));
+        assertFalse(PhoneCockpitCard.shouldRetainPreviousAutoCarBitmap(
+                "GALAXY", "GALAXY", false, false, true));
+
+        // 2. Official widget control icons stay retained across transient empty refresh frames on same brand & theme
+        Map<String, String> cachedNight = Map.of(
+                "find", "h_find_1",
+                "lock", "h_lock_1",
+                "purify", "h_purify_1",
+                "trunk", "h_trunk_1");
+        assertEquals(cachedNight, PhoneCockpitCard.mergeControlIconHashesForFrame(
+                "GALAXY", false, "GALAXY", false, cachedNight, Map.of(), true));
+
+        // Clears when idle with no extracted icons, or when brand / Day-Night theme changes
+        assertTrue(PhoneCockpitCard.mergeControlIconHashesForFrame(
+                "GALAXY", false, "GALAXY", false, cachedNight, Map.of(), false).isEmpty());
+        assertTrue(PhoneCockpitCard.mergeControlIconHashesForFrame(
+                "ZEEKR", false, "GALAXY", false, cachedNight, Map.of(), true).isEmpty());
+        assertTrue(PhoneCockpitCard.mergeControlIconHashesForFrame(
+                "GALAXY", true, "GALAXY", false, cachedNight, Map.of(), true).isEmpty());
+
+        // 3. Verified tiles use official widget icon bitmap; unverified Lynk "待验证" falls back cleanly
+        PhoneCockpitCard.TileModel galaxyLock = new PhoneCockpitCard.TileModel(
+                CarAction.LOCK, CarAction.LOCK, "车锁", "已上锁", true, false, false, "");
+        PhoneCockpitCard.TileModel verifiedLynk = new PhoneCockpitCard.TileModel(
+                CarAction.LYNK_UNLOCK, CarAction.LOCK, "解锁", "", true, false, false, "");
+        PhoneCockpitCard.TileModel unverifiedLynk = new PhoneCockpitCard.TileModel(
+                CarAction.LYNK_KJCK, CarAction.LYNK_KJCK, "待验证", "点此标记", false, false, false, "请先识别");
+
+        assertTrue(PhoneCockpitCard.shouldUseOfficialControlIcon(galaxyLock, true));
+        assertFalse(PhoneCockpitCard.shouldUseOfficialControlIcon(galaxyLock, false));
+        assertTrue(PhoneCockpitCard.shouldUseOfficialControlIcon(verifiedLynk, true));
+        assertFalse(PhoneCockpitCard.shouldUseOfficialControlIcon(unverifiedLynk, true));
     }
 
     @Test

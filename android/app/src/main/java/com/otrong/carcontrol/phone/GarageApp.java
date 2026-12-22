@@ -705,9 +705,20 @@ public final class GarageApp extends Application {
         return customCarImages;
     }
 
+    CarImage.Packaged cockpitOfficialCarImage() {
+        return widgets == null ? null : widgets.retainedDisplayCarImage();
+    }
+
+    Map<String, CarImage.Packaged> cockpitOfficialControlIcons(
+            Map<CarAction, BrandAdapter.Control> controls, boolean themeDay) {
+        if (widgets == null) return Map.of();
+        Map<CarAction, BrandAdapter.Control> effective = (controls == null || controls.isEmpty())
+                ? widgets.resolve() : controls;
+        return widgets.retainedDisplayControlIcons(effective, themeDay);
+    }
+
     byte[] officialWidgetCarPngBytes() {
-        if (widgets == null) return null;
-        CarImage.Packaged official = widgets.carImage();
+        CarImage.Packaged official = cockpitOfficialCarImage();
         if (official == null || official.chunks().isEmpty()) return null;
         try {
             return java.util.Base64.getDecoder().decode(String.join("", official.chunks()));
@@ -1472,9 +1483,7 @@ public final class GarageApp extends Application {
             if (shouldLogCarImageSyncStart(lastLoggedCarImageKey, lastLoggedCarImageAtMs, logKey, now)) {
                 lastLoggedCarImageKey = logKey;
                 lastLoggedCarImageAtMs = now;
-                String kind = override != null
-                        ? (carMode.isBuiltinSilhouette() ? ("内置" + carMode.label) : "自定义相册车图")
-                        : "官方卡片车图";
+                String kind = override != null ? "自定义相册车图" : "官方卡片车图";
                 appendEvent("同步车辆图片", "向穿戴端发送" + kind + "（" + image.chunks().size() + " 片）", false);
             }
         }
@@ -1620,7 +1629,9 @@ public final class GarageApp extends Application {
                 if (cardDisablesCar) {
                     response.put("noCarImage", true);
                 }
-                if (!loggedMissingCarImage && widgets.read().updatedAt() > 0) {
+                if (!loggedMissingCarImage && widgets.read().updatedAt() > 0
+                        && widgets.retainedDisplayCarImage() == null
+                        && !widgets.isPrimaryCarImageRefreshing()) {
                     loggedMissingCarImage = true;
                     appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
                 }

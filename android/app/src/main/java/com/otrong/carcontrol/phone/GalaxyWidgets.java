@@ -753,6 +753,30 @@ class GalaxyWidgets implements BrandAdapter {
         return card.carImage;
     }
 
+    CarImage.Packaged retainedDisplayCarImage() {
+        CarImage.Packaged live = carImage();
+        if (live != null) return live;
+        if (tree.disablesVehicleImage()) return null;
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || card.carImageRejected
+                || showsSetup(card) || showsUnavailable(card)) {
+            return null;
+        }
+        return card.carImage;
+    }
+
+    boolean isPrimaryCarImageRefreshing() {
+        if (tree.disablesVehicleImage()) return false;
+        Card card = primary();
+        if (card == null || card.carImageRejected || showsSetup(card) || showsUnavailable(card)) {
+            return false;
+        }
+        return (refresh != null && refresh.card == card)
+                || !hasNormalLayout(card)
+                || tree.loading(card.view)
+                || (config == BrandConfig.ZEEKR && !card.validReading);
+    }
+
     boolean currentCardDisablesCarImage() {
         if (tree.disablesVehicleImage()) return true;
         Card card = primary();
@@ -790,6 +814,41 @@ class GalaxyWidgets implements BrandAdapter {
         card.controlIconsRevision = card.view.revision;
         card.controlIconsDay = themeDay;
         return card.controlIcons;
+    }
+
+    Map<String, CarImage.Packaged> retainedDisplayControlIcons(
+            Map<CarAction, Control> controls, Boolean themeDay) {
+        Map<String, CarImage.Packaged> live = controlIcons(controls, themeDay);
+        if (!live.isEmpty()) return live;
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
+            return Map.of();
+        }
+        if (!tree.loading(card.view) && config.ownerButtons != null && !tree.showsGuest(card.view)) {
+            if (card.controlIconsRevision == card.view.revision
+                    && java.util.Objects.equals(card.controlIconsDay, themeDay)
+                    && !card.controlIcons.isEmpty()) {
+                return card.controlIcons;
+            }
+            layoutForScan(card);
+            Map<String, CarImage.Packaged> ownerExtracted = new LinkedHashMap<>();
+            for (WidgetTree.Button button : buttons(card)) {
+                if (!button.role().isEmpty() || button.match() == null || button.iconView() == null) {
+                    continue;
+                }
+                String actionId = button.match().action().id;
+                if (ownerExtracted.containsKey(actionId)) continue;
+                CarImage.Packaged icon = ControlIcons.extract(button.iconView(), themeDay);
+                if (icon != null) ownerExtracted.put(actionId, icon);
+            }
+            if (!ownerExtracted.isEmpty()) {
+                return Collections.unmodifiableMap(ownerExtracted);
+            }
+        }
+        if (!card.controlIcons.isEmpty() && java.util.Objects.equals(card.controlIconsDay, themeDay)) {
+            return card.controlIcons;
+        }
+        return Map.of();
     }
 
     CarImage.Packaged controlIcon(String hash) {

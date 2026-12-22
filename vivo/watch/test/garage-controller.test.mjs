@@ -129,7 +129,9 @@ test('isolated startup restores cached vehicle reading or survives storage failu
   assert.equal(h1.getRender().heroValue, '512')
   assert.equal(h1.getRender().isCached, true)
   assert.equal(h1.getRender().energyItems.length, 2)
-  assert.equal(h1.getRender().roundCarImage, '/common/round-car/suv.png')
+  assert.equal(h1.getRender().showCarImage, false)
+  assert.equal(h1.getRender().carImage, '')
+  assert.equal(h1.getRender().roundCarImage, '')
   assert.equal(h1.getRender().autoExitEnabled, false, 'autoExitEnabled must default to false on BlueOS watches')
 
   const h2 = createHarness({ throwingStorage: true })
@@ -609,7 +611,7 @@ test('dial customization supports all-brand 4-char labels, 5 slots, car-image of
   assert.equal(view.slots[1].label, '极速降温')
 })
 
-test('dial sport silhouette and S/M/L scale update both square and round BlueOS carImage and textScale', () => {
+test('BlueOS pure-numeric dashboard eliminates cartoon silhouettes while preserving S/M/L textScale', () => {
   const h = createHarness({ deviceType: 'watch-square' })
   h.controller.onShow()
   h.controller.onConnectionChange(true)
@@ -630,17 +632,17 @@ test('dial sport silhouette and S/M/L scale update both square and round BlueOS 
     brand: 'ZEEKR',
     brandName: '极氪',
     vehicleName: '极氪 001',
-    dial: { rev: 3, car: 'sport', scale: 'S', hero: 'auto', bars: true, title: true, meta: 'full' },
+    dial: { rev: 3, car: 'auto', scale: 'S', hero: 'auto', bars: true, title: true, meta: 'full' },
     mapped: ['lock', 'climate'],
     available: ['lock', 'climate'],
     controlDirections: { lock: 'unlock', climate: 'open' },
     vehicle: { totalKm: 650, electricPercent: 85, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1700000600000 }
   })
   const view = h.getRender()
-  assert.equal(view.showCarImage, true)
+  assert.equal(view.showCarImage, false)
   assert.equal(view.textScale, 'S')
-  assert.equal(view.carImage, '/common/round-car/sport.png')
-  assert.equal(view.roundCarImage, '/common/round-car/sport.png')
+  assert.equal(view.carImage, '')
+  assert.equal(view.roundCarImage, '')
 })
 
 test('proactive brand-switch config push clears stale old-brand slots/confirmation and immediately requests new brand status on BlueOS', () => {

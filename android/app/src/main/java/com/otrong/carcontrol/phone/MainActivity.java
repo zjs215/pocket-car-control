@@ -842,7 +842,7 @@ public final class MainActivity extends Activity {
                     app.isArmed(),
                     cockpitBusy,
                     app.actions.confirmations.switchStateCheckEnabled());
-            cockpitCard.render(app, cockpitModel);
+            cockpitCard.render(app, cockpitModel, controls);
         }
         voiceSection.updateMiHomeCopyPage(card, controls);
         updateBandControls(controls);

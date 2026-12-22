@@ -5,11 +5,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  DEFAULT_CAR_IMAGE,
   THEME_SCENES,
   resolveActionIcon,
   resolveConfirmIcon,
-  resolveRoundCarImage,
   resolveThemeArt
 } from '../src/lib/appearance.mjs'
 import { ACTIONS } from '../src/lib/garage-controller.mjs'
@@ -102,12 +100,8 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
     assert.equal(fs.existsSync(diskPath), true, `missing bundled asset ${relUrl}`)
   }
 
-  assertAsset(DEFAULT_CAR_IMAGE)
-  assertAsset(resolveRoundCarImage('极氪 009', 'ZEEKR'))
-  assertAsset(resolveRoundCarImage('小米 SU7', 'XIAOMI_EXTERNAL'))
-  assertAsset(resolveRoundCarImage('深蓝 S07', 'DEEPAL_EXTERNAL'))
-  assertAsset(resolveRoundCarImage('极氪 001', 'ZEEKR'))
-  assertAsset(resolveRoundCarImage('我的座驾', ''))
+  assert.equal(fs.existsSync(path.join(srcRoot, 'common/images/default-car.png')), false)
+  assert.equal(fs.existsSync(path.join(srcRoot, 'common/round-car')), false)
 
   for (const [sceneId] of THEME_SCENES) {
     if (sceneId === 'classic') continue

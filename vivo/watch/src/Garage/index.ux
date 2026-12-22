@@ -34,7 +34,7 @@
         </div>
       </div>
 
-      <div class="square-hero" if="{{showCarImage}}" onclick="onTapRefresh">
+      <div class="square-hero" if="{{showCarImage && carImage}}" onclick="onTapRefresh">
         <image class="square-car" src="{{carImage}}"></image>
       </div>
 
@@ -109,7 +109,7 @@
       if="{{!settingsOpen && !useTwoPage && isRound}}"
     >
       <text class="{{(themeDay ? 'round-name ink-day' : 'round-name') + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
-      <image class="round-car" if="{{showCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
+      <image class="round-car" if="{{showCarImage && roundCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
 
       <div class="round-summary">
         <text class="{{(themeDay ? 'round-total ink-day' : 'round-total') + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
@@ -224,7 +224,7 @@
             </div>
           </div>
 
-          <image class="{{isRound ? 'tp-car tp-car-round' : 'tp-car'}}" if="{{showCarImage}}" src="{{carImage}}" onclick="onTapRefresh"></image>
+          <image class="{{isRound ? 'tp-car tp-car-round' : 'tp-car'}}" if="{{showCarImage && carImage}}" src="{{carImage}}" onclick="onTapRefresh"></image>
 
           <div class="tp-footer">
             <div class="round-motion-group" if="{{motion}}">
@@ -427,9 +427,9 @@ export default {
     activeThemeMode: 'schedule',
     activeThemeVariant: 'night',
     themeScenes: [],
-    carImage: '/common/images/default-car.png',
-    roundCarImage: '/common/round-car/neutral.png',
-    showCarImage: true,
+    carImage: '',
+    roundCarImage: '',
+    showCarImage: false,
     showTitle: true,
     textScale: 'M',
     vehicleName: '我的座驾',
@@ -892,46 +892,47 @@ export default {
 
 .square-summary {
   width: 424px;
-  height: 60px;
-  flex-direction: row;
+  height: 142px;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
 }
 
 .square-total {
-  width: 170px;
-  height: 60px;
+  height: 74px;
   flex-direction: row;
   align-items: flex-end;
+  justify-content: center;
 }
 
 .square-range {
   color: #f2f7fa;
-  font-size: 52px;
+  font-size: 66px;
   font-weight: bold;
   lines: 1;
 }
 
 .square-range-compact {
   color: #f2f7fa;
-  font-size: 42px;
+  font-size: 54px;
   font-weight: bold;
   lines: 1;
 }
 
 .square-unit {
-  margin-left: 5px;
-  margin-bottom: 8px;
+  margin-left: 6px;
+  margin-bottom: 11px;
   color: #a9bac8;
-  font-size: 20px;
+  font-size: 22px;
   lines: 1;
 }
 
 .square-energy {
-  width: 246px;
+  width: 312px;
+  margin-top: 8px;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
 }
 
 .square-energy-item {
@@ -1201,8 +1202,8 @@ export default {
 }
 
 .round-summary {
-  width: 320px;
-  height: 32px;
+  width: 332px;
+  height: 46px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -1210,7 +1211,7 @@ export default {
 
 .round-total {
   color: #f2f7fa;
-  font-size: 27px;
+  font-size: 34px;
   font-weight: bold;
   lines: 1;
 }
@@ -2013,18 +2014,18 @@ export default {
 /* Dial S / L Typography Modifiers (BlueOS-safe font-size only) */
 .scale-sq-model-s { font-size: 30px; }
 .scale-sq-model-l { font-size: 38px; }
-.scale-sq-range-s { font-size: 46px; }
-.scale-sq-range-l { font-size: 58px; }
-.scale-sq-range-compact-s { font-size: 37px; }
-.scale-sq-range-compact-l { font-size: 46px; }
+.scale-sq-range-s { font-size: 58px; }
+.scale-sq-range-l { font-size: 74px; }
+.scale-sq-range-compact-s { font-size: 48px; }
+.scale-sq-range-compact-l { font-size: 60px; }
 .scale-sq-energy-s { font-size: 18px; }
 .scale-sq-energy-l { font-size: 24px; }
 .scale-sq-tile-s { font-size: 19px; }
 .scale-sq-tile-l { font-size: 25px; }
 .scale-rd-name-s { font-size: 19px; }
 .scale-rd-name-l { font-size: 25px; }
-.scale-rd-total-s { font-size: 24px; }
-.scale-rd-total-l { font-size: 30px; }
+.scale-rd-total-s { font-size: 30px; }
+.scale-rd-total-l { font-size: 38px; }
 .scale-rd-energy-s { font-size: 16px; }
 .scale-rd-energy-l { font-size: 20px; }
 .scale-rd-tile-s { font-size: 17px; }
