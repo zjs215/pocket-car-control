@@ -171,7 +171,9 @@ final class BluetoothKeyPanelController {
                 if (galaxy.running()) yield MainActivity.KeyStep.MONITORING;
                 if (app.widgets == null || app.widgets.primary() == null) yield MainActivity.KeyStep.CARD;
                 if (!app.isArmed()) yield MainActivity.KeyStep.AUTHORIZATION;
-                yield galaxy.matchesAuthorizedCard(galaxy.binding()) ? MainActivity.KeyStep.READY : MainActivity.KeyStep.KEY;
+                if (!galaxy.matchesAuthorizedCard(galaxy.binding())) yield MainActivity.KeyStep.KEY;
+                galaxy.cardSignatureState(galaxy.binding());
+                yield MainActivity.KeyStep.READY;
             }
             case LYNK -> {
                 if (app.brand != BrandConfig.LYNKCO) yield MainActivity.KeyStep.INACTIVE;

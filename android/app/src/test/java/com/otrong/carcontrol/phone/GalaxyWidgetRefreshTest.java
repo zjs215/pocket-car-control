@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import java.util.Set;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -122,5 +123,52 @@ public final class GalaxyWidgetRefreshTest {
         assertEquals("DEEPAL", switched.getString("brand"));
         assertEquals("深蓝汽车", switched.getString("brandName"));
         assertEquals(0, switched.getJSONObject("dial").getInt("rev"));
+    }
+
+    @Test public void evaluateKeySignatureMigratesLegacyImageTiersAndOfficialAppUpdatesSafely() {
+        Set<String> compatibleCarA = Set.of("px_CarA12345678", "tier320_CarA", "tier420_CarA");
+
+        // 1. Exact canonical signature match (including installUpdateTime refresh on same version)
+        assertEquals(GalaxyWidgets.KeySignatureMatch.EXACT,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:px_CarA12345678", "1590:100:px_CarA12345678", compatibleCarA, true));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.EXACT,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:px_CarA12345678", "1590:999:px_CarA12345678", compatibleCarA, false));
+
+        // 2. Same official App version + legacy pre-PR-#208 (420x180) or 320x136 PNG hash -> MIGRATABLE
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:tier420_CarA", "1590:100:px_CarA12345678", compatibleCarA, false));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:0:tier420_CarA", "1590:999:px_CarA12345678", compatibleCarA, false));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:tier320_CarA", "1590:100:px_CarA12345678", compatibleCarA, false));
+
+        // 3. Official App upgraded (1590 -> 1591) + SAME car + lock controls recognized -> MIGRATABLE
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:px_CarA12345678", "1591:500:px_CarA12345678", compatibleCarA, true));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:tier420_CarA", "1591:500:px_CarA12345678", compatibleCarA, true));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MIGRATABLE,
+                GalaxyWidgets.evaluateKeySignature(
+                        "30437:100:veh_我的αT5", "30438:500:veh_我的αT5", Set.of(), true));
+
+        // 4. Official App upgraded (1590 -> 1591) + lock controls NOT recognized -> MISMATCH (require review)
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MISMATCH,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:px_CarA12345678", "1591:500:px_CarA12345678", compatibleCarA, false));
+
+        // 5. Different vehicle image or different vehicle name -> strictly MISMATCH even if lock controls work
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MISMATCH,
+                GalaxyWidgets.evaluateKeySignature(
+                        "1590:100:otherCarHash", "1590:100:px_CarA12345678", compatibleCarA, true));
+        assertEquals(GalaxyWidgets.KeySignatureMatch.MISMATCH,
+                GalaxyWidgets.evaluateKeySignature(
+                        "30437:100:veh_车辆A", "30437:100:veh_车辆B", Set.of(), true));
     }
 }

@@ -16,14 +16,20 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class CarImage {
     static final int CHUNK_CHARS = 1400;
     static final int MAX_CHUNKS = 160;
     static final int TARGET_CHUNKS = 48;
+    private static final int LEGACY_PRE208_TARGET_CHUNKS = 96;
+    private static final int KEY_FINGERPRINT_WIDTH = 96;
+    private static final int KEY_FINGERPRINT_HEIGHT = 40;
     private static final int MIN_VEHICLE_WIDTH = 24;
     private static final int MIN_VEHICLE_HEIGHT = 12;
     private static final int TRIM_ALPHA_THRESHOLD = 16;
@@ -34,10 +40,24 @@ final class CarImage {
             {200, 86},
             {180, 76}
     };
+    private static final int[][] LEGACY_PRE208_TIERS = {
+            {420, 180},
+            {360, 154},
+            {300, 128},
+            {240, 102},
+            {180, 76}
+    };
 
     record Packaged(String hash, List<String> chunks) {}
 
-    record ExtractionResult(Packaged packaged, boolean rejectedBackdrop) {}
+    record ExtractionResult(Packaged packaged, boolean rejectedBackdrop,
+                            String canonicalKeyHash, Set<String> compatibleKeyHashes) {
+        ExtractionResult(Packaged packaged, boolean rejectedBackdrop) {
+            this(packaged, rejectedBackdrop,
+                    packaged == null ? "" : packaged.hash(),
+                    packaged == null ? Set.of() : Set.of(packaged.hash()));
+        }
+    }
 
     record CustomImportResult(byte[] pngBytes, Packaged packaged, int width, int height, boolean mattedBackdrop) {}
 
@@ -93,13 +113,19 @@ final class CarImage {
             if (normalized.rejectedBackdrop() || normalized.pixels() == null) {
                 return new ExtractionResult(null, normalized.rejectedBackdrop());
             }
+            String canonicalKeyHash = computePixelKeyFingerprint(
+                    normalized.pixels(), normalized.width(), normalized.height());
             Bitmap subject = Bitmap.createBitmap(normalized.width(), normalized.height(), Bitmap.Config.ARGB_8888);
             subject.setPixels(normalized.pixels(), 0, normalized.width(), 0, 0, normalized.width(), normalized.height());
             try {
                 Packaged best = null;
+                int bestW = -1;
+                int bestH = -1;
                 for (int[] tier : TIERS) {
                     Bitmap scaled = scaleDown(subject, tier[0], tier[1]);
                     if (scaled == null) continue;
+                    int scaledW = scaled.getWidth();
+                    int scaledH = scaled.getHeight();
                     byte[] png;
                     try {
                         png = toPng(scaled);
@@ -110,9 +136,18 @@ final class CarImage {
                     Packaged candidate = packagePng(png);
                     if (candidate == null) continue;
                     best = candidate;
+                    bestW = scaledW;
+                    bestH = scaledH;
                     if (candidate.chunks().size() <= TARGET_CHUNKS) break;
                 }
-                return new ExtractionResult(best, false);
+                if (best == null) return new ExtractionResult(null, false);
+                String primaryKeyHash = canonicalKeyHash.isEmpty() ? best.hash() : canonicalKeyHash;
+                LinkedHashSet<String> compatible = new LinkedHashSet<>();
+                compatible.add(primaryKeyHash);
+                compatible.add(best.hash());
+                String legacyHash = extractLegacyPre208Hash(subject, bestW, bestH, best.hash());
+                if (!legacyHash.isEmpty()) compatible.add(legacyHash);
+                return new ExtractionResult(best, false, primaryKeyHash, Collections.unmodifiableSet(compatible));
             } finally {
                 subject.recycle();
             }
@@ -256,6 +291,80 @@ final class CarImage {
             return new CustomImportResult(bestPng, bestPackaged, bestW, bestH, normalized.mattedBackdrop());
         } finally {
             subject.recycle();
+        }
+    }
+
+    private static String extractLegacyPre208Hash(Bitmap subject, int currentBestW, int currentBestH,
+                                                  String currentBestHash) {
+        Packaged bestLegacy = null;
+        for (int[] tier : LEGACY_PRE208_TIERS) {
+            int srcW = subject.getWidth();
+            int srcH = subject.getHeight();
+            float scale = Math.min(1f, Math.min((float) tier[0] / srcW, (float) tier[1] / srcH));
+            int dstW = Math.max(1, Math.round(srcW * scale));
+            int dstH = Math.max(1, Math.round(srcH * scale));
+            if (dstW == currentBestW && dstH == currentBestH && currentBestHash != null && !currentBestHash.isEmpty()) {
+                return currentBestHash;
+            }
+            Bitmap scaled = scaleDown(subject, tier[0], tier[1]);
+            if (scaled == null) continue;
+            byte[] png;
+            try {
+                png = toPng(scaled);
+            } finally {
+                if (scaled != subject) scaled.recycle();
+            }
+            if (png == null) continue;
+            Packaged candidate = packagePng(png);
+            if (candidate == null) continue;
+            bestLegacy = candidate;
+            if (candidate.chunks().size() <= LEGACY_PRE208_TARGET_CHUNKS) break;
+        }
+        return bestLegacy == null ? "" : bestLegacy.hash();
+    }
+
+    /**
+     * Computes a transfer-tier-independent and libpng-independent vehicle identity fingerprint
+     * by resampling normalized subject pixels onto a fixed grid and hashing quantized ARGB values.
+     */
+    static String computePixelKeyFingerprint(int[] pixels, int w, int h) {
+        if (pixels == null || w <= 0 || h <= 0 || pixels.length < w * h) return "";
+        float scale = Math.min(1f, Math.min((float) KEY_FINGERPRINT_WIDTH / w, (float) KEY_FINGERPRINT_HEIGHT / h));
+        int dstW = Math.max(1, Math.round(w * scale));
+        int dstH = Math.max(1, Math.round(h * scale));
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update((byte) ((dstW >>> 8) & 0xFF));
+            md.update((byte) (dstW & 0xFF));
+            md.update((byte) ((dstH >>> 8) & 0xFF));
+            md.update((byte) (dstH & 0xFF));
+            byte[] rowBuf = new byte[dstW * 4];
+            for (int dy = 0; dy < dstH; dy++) {
+                int sy = Math.min(h - 1, (int) (((dy + 0.5f) * h) / dstH));
+                int srcRow = sy * w;
+                int o = 0;
+                for (int dx = 0; dx < dstW; dx++) {
+                    int sx = Math.min(w - 1, (int) (((dx + 0.5f) * w) / dstW));
+                    int p = pixels[srcRow + sx];
+                    int a = (p >>> 24) & 0xFF;
+                    if (a <= TRIM_ALPHA_THRESHOLD) {
+                        rowBuf[o++] = 0;
+                        rowBuf[o++] = 0;
+                        rowBuf[o++] = 0;
+                        rowBuf[o++] = 0;
+                    } else {
+                        rowBuf[o++] = (byte) (a & 0xFC);
+                        rowBuf[o++] = (byte) (((p >>> 16) & 0xFF) & 0xFC);
+                        rowBuf[o++] = (byte) (((p >>> 8) & 0xFF) & 0xFC);
+                        rowBuf[o++] = (byte) ((p & 0xFF) & 0xFC);
+                    }
+                }
+                md.update(rowBuf);
+            }
+            String b64 = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest());
+            return "px_" + b64.substring(0, 12);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 

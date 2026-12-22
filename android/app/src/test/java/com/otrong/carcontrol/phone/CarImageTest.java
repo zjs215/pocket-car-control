@@ -306,4 +306,28 @@ public final class CarImageTest {
             }
         }
     }
+
+    @Test public void pixelKeyFingerprintIsDeterministicColonFreeAndDistinguishesDifferentCars() {
+        int w = 420;
+        int h = 180;
+        int[] whiteCar = new int[w * h];
+        int[] blackCar = new int[w * h];
+        for (int y = 40; y < 150; y++) {
+            for (int x = 60; x < 360; x++) {
+                whiteCar[y * w + x] = argb(255, 236, 240, 245);
+                blackCar[y * w + x] = argb(255, 28, 32, 38);
+            }
+        }
+        String whiteFp1 = CarImage.computePixelKeyFingerprint(whiteCar, w, h);
+        String whiteFp2 = CarImage.computePixelKeyFingerprint(whiteCar, w, h);
+        String blackFp = CarImage.computePixelKeyFingerprint(blackCar, w, h);
+
+        assertTrue(whiteFp1.startsWith("px_"));
+        assertEquals(15, whiteFp1.length());
+        assertFalse(whiteFp1.contains(":"));
+        assertEquals(whiteFp1, whiteFp2);
+        assertFalse(whiteFp1.equals(blackFp));
+        assertEquals("", CarImage.computePixelKeyFingerprint(null, w, h));
+        assertEquals("", CarImage.computePixelKeyFingerprint(whiteCar, 0, h));
+    }
 }

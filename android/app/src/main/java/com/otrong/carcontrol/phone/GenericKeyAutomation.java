@@ -236,8 +236,32 @@ final class GenericKeyAutomation {
                     ? CardState.LOADING : CardState.UNAUTHORIZED;
         }
         if (!app.isArmed()) return CardState.UNAUTHORIZED;
-        var top = new ReviewedWidget(card.id, app.widgets.genericKeyCardSignature());
-        return CardState.compare(top, prefs.getInt(KEY_WIDGET_ID, -1), prefs.getString(KEY_WIDGET_SIGNATURE, ""));
+        int savedId = prefs.getInt(KEY_WIDGET_ID, -1);
+        if (card.id != savedId) return CardState.NEEDS_REVIEW;
+        String liveSig = app.widgets.genericKeyCardSignature();
+        if (liveSig.isEmpty()) return CardState.LOADING;
+        String savedSig = prefs.getString(KEY_WIDGET_SIGNATURE, "");
+        GalaxyWidgets.KeySignatureMatch match = app.widgets.evaluatePrimaryKeySignature(savedSig, liveSig);
+        if (match == GalaxyWidgets.KeySignatureMatch.EXACT) {
+            if (CardState.NEEDS_REVIEW.hint.equals(status)) status = "";
+            return CardState.READY;
+        }
+        if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
+            if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
+                return CardState.LOADING;
+            }
+            boolean versionChanged = !GalaxyWidgets.sameSignatureVersion(savedSig, liveSig);
+            prefs.edit().putString(KEY_WIDGET_SIGNATURE, liveSig).apply();
+            if (CardState.NEEDS_REVIEW.hint.equals(status)) status = "";
+            if (versionChanged) {
+                app.appendEvent(app.brand.name + "钥匙签名已自动同步", "检测到官方 App 版本更新，核对同车与车锁正常后已无感更新绑定", false);
+            }
+            return CardState.READY;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(savedSig, liveSig) && app.widgets.isLoadingPrimaryCard()) {
+            return CardState.LOADING;
+        }
+        return CardState.NEEDS_REVIEW;
     }
 
     boolean matchesWidget() {

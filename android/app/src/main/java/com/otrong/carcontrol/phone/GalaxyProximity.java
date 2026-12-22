@@ -648,8 +648,14 @@ final class GalaxyProximity {
         return sameVehicle ? "已保存银河钥匙配置，保留原有开关" : "钥匙档案已保存，选择要启用的自动动作";
     }
 
+    boolean sameBoundPeerAndCard(Binding candidate) {
+        return candidate != null && binding != null
+                && candidate.cardId() == binding.cardId()
+                && candidate.address().equalsIgnoreCase(binding.address());
+    }
+
     boolean matchesAuthorizedCard(Binding selected) {
-        if (selected == null || !selected.equals(binding) || app.brand != BrandConfig.GALAXY || !app.isArmed()
+        if (!sameBoundPeerAndCard(selected) || app.brand != BrandConfig.GALAXY || !app.isArmed()
                 || app.widgets == null) return false;
         GalaxyWidgets.Card card = app.widgets.primary();
         return card != null && card.id == selected.cardId();
@@ -667,17 +673,48 @@ final class GalaxyProximity {
 
     SignatureState cardSignatureState(Binding selected, String providerIdentity) {
         if (!matchesAuthorizedCard(selected)) return SignatureState.CHANGED;
-        String saved = selected.cardSignature();
-        if (providerIdentity == null) return SignatureState.CHANGED;
-        String[] savedParts = saved.split(":");
-        String[] idParts = providerIdentity.split(":");
-        if (!saved.startsWith(providerIdentity + ":")
-                && (savedParts.length < 2 || idParts.length < 1 || !savedParts[0].equals(idParts[0]))) {
-            return SignatureState.CHANGED;
-        }
+        if (providerIdentity == null) return SignatureState.LOADING;
+        String saved = binding != null ? binding.cardSignature() : selected.cardSignature();
         String live = app.widgets.galaxyKeyCardSignature(providerIdentity);
         if (live.isEmpty()) return SignatureState.LOADING;
-        return GalaxyWidgets.sameAppVersionAndCarImage(saved, live) ? SignatureState.MATCHED : SignatureState.CHANGED;
+        GalaxyWidgets.KeySignatureMatch match = app.widgets.evaluatePrimaryKeySignature(saved, live);
+        if (match == GalaxyWidgets.KeySignatureMatch.EXACT) {
+            clearStaleSignatureWarning();
+            return SignatureState.MATCHED;
+        }
+        if (match == GalaxyWidgets.KeySignatureMatch.MIGRATABLE) {
+            if (!GalaxyWidgets.sameSignatureVersion(saved, live) && app.widgets.isLoadingPrimaryCard()) {
+                return SignatureState.LOADING;
+            }
+            migrateCardSignature(live);
+            return SignatureState.MATCHED;
+        }
+        if (!GalaxyWidgets.sameSignatureVersion(saved, live) && app.widgets.isLoadingPrimaryCard()) {
+            return SignatureState.LOADING;
+        }
+        return SignatureState.CHANGED;
+    }
+
+    private void migrateCardSignature(String newSignature) {
+        if (binding == null || newSignature == null || newSignature.isEmpty()
+                || newSignature.equals(binding.cardSignature())) {
+            clearStaleSignatureWarning();
+            return;
+        }
+        boolean versionChanged = !GalaxyWidgets.sameSignatureVersion(binding.cardSignature(), newSignature);
+        binding = new Binding(binding.cardId(), newSignature, binding.address());
+        prefs.edit().putString(SIGNATURE, newSignature).apply();
+        clearStaleSignatureWarning();
+        if (versionChanged) {
+            app.note("银河钥匙签名已自动同步", "检测到官方 App 版本更新，核对同车与车锁正常后已无感更新绑定", false);
+        }
+    }
+
+    private void clearStaleSignatureWarning() {
+        if ("车辆图或官方 App 版本已变化，请重新核对绑定".equals(status)
+                || "请核对当前银河卡片、允许车控与车辆绑定".equals(status)) {
+            status = "";
+        }
     }
 
     boolean wantsMonitoring() {

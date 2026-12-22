@@ -116,6 +116,8 @@ class GalaxyWidgets implements BrandAdapter {
         private long carImageRevision = -1;
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
+        private String canonicalCarKeyHash = "";
+        private Set<String> compatibleCarKeyHashes = Set.of();
         private final CarImage.Cache carImageCache = new CarImage.Cache(4);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
@@ -136,6 +138,8 @@ class GalaxyWidgets implements BrandAdapter {
 
         void clearImages() {
             carImage = null;
+            canonicalCarKeyHash = "";
+            compatibleCarKeyHashes = Set.of();
             carImageRejected = false;
             carImageRevision = -1;
             carImageCache.clear();
@@ -731,11 +735,17 @@ class GalaxyWidgets implements BrandAdapter {
             CarImage.ExtractionResult result = CarImage.extractResult(view);
             if (result.packaged() != null) {
                 card.carImage = result.packaged();
+                card.canonicalCarKeyHash = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
+                        ? result.packaged().hash() : result.canonicalKeyHash();
+                card.compatibleCarKeyHashes = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
+                        ? Set.of(card.canonicalCarKeyHash) : result.compatibleKeyHashes();
                 card.carImageRejected = false;
                 card.carImageRevision = card.view.revision;
                 card.carImageCache.remember(result.packaged());
             } else if (result.rejectedBackdrop()) {
                 card.carImage = null;
+                card.canonicalCarKeyHash = "";
+                card.compatibleCarKeyHashes = Set.of();
                 card.carImageRejected = true;
                 card.carImageRevision = card.view.revision;
             }
@@ -1367,7 +1377,9 @@ class GalaxyWidgets implements BrandAdapter {
         Card card = primary();
         if (card == null) return "";
         CarImage.Packaged image = carImage();
-        return image == null || card.carImageRevision != card.view.revision ? "" : identity + ":" + image.hash();
+        if (image == null || card.carImageRevision != card.view.revision) return "";
+        String hash = card.canonicalCarKeyHash.isEmpty() ? image.hash() : card.canonicalCarKeyHash;
+        return identity + ":" + hash;
     }
 
     String genericKeyCardSignature() {
@@ -1386,7 +1398,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
         CarImage.Packaged image = carImage();
         if (image != null && card.carImageRevision == card.view.revision) {
-            return identity + ":" + image.hash();
+            String hash = card.canonicalCarKeyHash.isEmpty() ? image.hash() : card.canonicalCarKeyHash;
+            return identity + ":" + hash;
         }
         if ((currentCardDisablesCarImage() || card.validReading) && !tree.loading(card.view)) {
             return identity + ":card_" + card.id;
@@ -1522,6 +1535,12 @@ class GalaxyWidgets implements BrandAdapter {
                 observedAtWallMs, card.view.revision, false);
     }
 
+    enum KeySignatureMatch {
+        EXACT,
+        MIGRATABLE,
+        MISMATCH
+    }
+
     static boolean sameAppVersionAndCarImage(String saved, String live) {
         if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) return false;
         if (saved.equals(live)) return true;
@@ -1534,6 +1553,85 @@ class GalaxyWidgets implements BrandAdapter {
         return savedParts.length == 4 && liveParts.length == 3
                 && savedParts[0].equals(liveParts[0])
                 && savedParts[3].equals(liveParts[2]);
+    }
+
+    static boolean sameSignatureVersion(String saved, String live) {
+        if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) return false;
+        String[] savedParts = saved.split(":");
+        String[] liveParts = live.split(":");
+        return savedParts.length >= 3 && liveParts.length >= 3 && savedParts[0].equals(liveParts[0]);
+    }
+
+    static KeySignatureMatch evaluateKeySignature(String saved, String live,
+                                                  Set<String> liveCompatibleImageHashes,
+                                                  boolean lockControlsRecognized) {
+        if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) {
+            return KeySignatureMatch.MISMATCH;
+        }
+        if (saved.equals(live)) return KeySignatureMatch.EXACT;
+        String[] savedParts = saved.split(":");
+        String[] liveParts = live.split(":");
+        if ((savedParts.length != 3 && savedParts.length != 4) || liveParts.length != 3) {
+            return KeySignatureMatch.MISMATCH;
+        }
+        String savedVersion = savedParts[0];
+        String liveVersion = liveParts[0];
+        String savedToken = savedParts[savedParts.length - 1];
+        String liveToken = liveParts[2];
+        if (savedToken.isEmpty() || liveToken.isEmpty()) return KeySignatureMatch.MISMATCH;
+
+        boolean exactToken = savedToken.equals(liveToken);
+        boolean compatibleImageToken = !exactToken
+                && liveCompatibleImageHashes != null
+                && liveCompatibleImageHashes.contains(savedToken)
+                && liveCompatibleImageHashes.contains(liveToken);
+        if (!exactToken && !compatibleImageToken) {
+            return KeySignatureMatch.MISMATCH;
+        }
+        if (savedVersion.equals(liveVersion)) {
+            return exactToken && savedParts.length == 3
+                    ? KeySignatureMatch.EXACT
+                    : KeySignatureMatch.MIGRATABLE;
+        }
+        return lockControlsRecognized ? KeySignatureMatch.MIGRATABLE : KeySignatureMatch.MISMATCH;
+    }
+
+    boolean isLoadingPrimaryCard() {
+        Card card = primary();
+        return card == null || !hasNormalLayout(card) || tree.loading(card.view)
+                || (config.external() && !card.validReading);
+    }
+
+    boolean hasRecognizedKeyLockControl() {
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)
+                || tree.loading(card.view)) {
+            return false;
+        }
+        Map<CarAction, Control> controls = resolve();
+        if (config == BrandConfig.LYNKCO) {
+            return controls.values().stream()
+                    .anyMatch(c -> c != null && c.ready() && c.target() != null && c.target().isLynkLock());
+        }
+        if (GenericKeyEligibility.lockMode(config) == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+            Control unlock = controls.get(CarAction.UNLOCK);
+            Control lock = controls.get(CarAction.LOCK);
+            return unlock != null && unlock.ready() && unlock.target() != null
+                    && lock != null && lock.ready() && lock.target() != null
+                    && lock.target().direction() == ControlDirection.LOCK;
+        }
+        Control lock = controls.get(CarAction.LOCK);
+        if (lock != null && lock.ready() && lock.target() != null && lock.target().direction() != null) {
+            return true;
+        }
+        return card.lastLockTarget != null && card.lastLockTarget.cardId() == card.id
+                && card.lastLockTarget.direction() != null;
+    }
+
+    KeySignatureMatch evaluatePrimaryKeySignature(String saved, String live) {
+        Card card = primary();
+        Set<String> compatibleHashes = card == null ? Set.of() : card.compatibleCarKeyHashes;
+        return evaluateKeySignature(saved, live, compatibleHashes, hasRecognizedKeyLockControl());
     }
 
     boolean hasPersistedCard(int cardId) {

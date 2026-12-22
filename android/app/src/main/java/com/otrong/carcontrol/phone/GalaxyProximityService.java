@@ -290,7 +290,10 @@ public final class GalaxyProximityService extends Service {
         keyAcl = new GalaxyKeyAcl(target.address());
         clearDisconnectLockGrace();
         connectedRssi = new GalaxyConnectedRssi(this, main, target.address(), (rssi, at) -> {
-            if (selected != target || proximity.binding() != target || !proximity.current(session)) return;
+            if (selected == null || !proximity.sameBoundPeerAndCard(target)
+                    || !selected.address().equalsIgnoreCase(target.address())
+                    || selected.cardId() != target.cardId()
+                    || !proximity.current(session)) return;
             if (keyAcl.disconnected() && connectedRssi.recoveredOriginalBond()) {
                 keyAcl.observe(target.address(), true, at);
             }
@@ -355,6 +358,7 @@ public final class GalaxyProximityService extends Service {
             lastSignatureRevision = currentRevision;
             lastSignatureProviderIdentity = providerIdentity;
             cachedSignatureState = proximity.cardSignatureState(selected, providerIdentity);
+            adoptMigratedBindingIfSamePeer();
         }
         if (cachedSignatureState == GalaxyProximity.SignatureState.MATCHED) {
             confirmedSignatureThisBinding = true;
@@ -1164,7 +1168,17 @@ public final class GalaxyProximityService extends Service {
     }
 
     @SuppressLint("MissingPermission")
+    private void adoptMigratedBindingIfSamePeer() {
+        GalaxyProximity.Binding latest = proximity == null ? null : proximity.binding();
+        if (selected != null && latest != null && selected != latest
+                && selected.cardId() == latest.cardId()
+                && selected.address().equalsIgnoreCase(latest.address())) {
+            selected = latest;
+        }
+    }
+
     private void evaluateWash() {
+        adoptMigratedBindingIfSamePeer();
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding(), false);
         var card = signatureState();
         if (card == GalaxyProximity.SignatureState.CHANGED) {
@@ -1301,6 +1315,7 @@ public final class GalaxyProximityService extends Service {
             pauseRanging(now);
             return;
         }
+        adoptMigratedBindingIfSamePeer();
         if (selected != proximity.binding()) selectRangingTarget(proximity.binding(), false);
         GalaxyProximity.SignatureState cardState = signatureState();
         if (cardState == GalaxyProximity.SignatureState.CHANGED) {
