@@ -3,7 +3,7 @@
   "id": "ARCFOX",
   "name": "极狐",
   "version": 2,
-  "minPhoneVersionCode": 201,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "3.4.37",
   "packageName": "com.bjev.arcfox",
   "provider": "com.arcfox.widget.RemoteControlWidgetProvider",

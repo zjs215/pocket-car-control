@@ -3,7 +3,7 @@
   "id": "AION",
   "name": "广汽埃安",
   "version": 1,
-  "minPhoneVersionCode": 201,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "3.9.26",
   "packageName": "com.gacne.www",
   "provider": "com.gacne.www.main.widget.MiddleAppWidget",
