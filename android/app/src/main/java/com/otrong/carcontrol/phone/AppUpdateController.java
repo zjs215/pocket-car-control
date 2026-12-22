@@ -36,8 +36,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Coordinates automatic (throttled) and manual update checks for the phone companion
- * and paired wearable channel, combined phone + wearable update prompts, download
- * progress UI, install-permission handoff, and fallback browser links.
+ * and paired wearable channel, combined phone + wearable update prompts, in-app download
+ * and installation of {@code 车控安装助手}, deep-link handoff to its Wearable tab,
+ * and fallback browser links.
  */
 final class AppUpdateController {
     interface Host {
@@ -46,6 +47,9 @@ final class AppUpdateController {
         boolean isCoveredByOverlay();
         WearDeviceMode wearDeviceMode();
         WearVersionTracker.Snapshot wearVersionSnapshot();
+        boolean isCompanionVehicleReady();
+        String companionBrandName();
+        void onLatestWearVersionKnown(String latestWearVersion);
     }
 
     private final Activity activity;
@@ -64,7 +68,9 @@ final class AppUpdateController {
     private boolean checking;
     private boolean downloading;
     private boolean waitingForInstallPermission;
+    private boolean pendingIsInstallerApk;
     private AppUpdater.ReleaseInfo pendingInstallRelease;
+    private boolean awaitingInstallerReturn;
     private AtomicBoolean activeCancel;
 
     AppUpdateController(Activity activity, ThemeDialogs dialogs, SharedPreferences prefs, Host host) {
@@ -77,6 +83,11 @@ final class AppUpdateController {
     boolean isDialogShowing() {
         return (activeDialog != null && activeDialog.isShowing())
                 || (progressDialog != null && progressDialog.isShowing());
+    }
+
+    String cachedLatestWearVersion() {
+        String ver = prefs == null ? "" : prefs.getString(AppUpdater.KEY_CACHED_LATEST_WEAR_VERSION, "");
+        return AppUpdater.isVersion(ver) ? ver : "";
     }
 
     void maybeAutoCheck() {
@@ -97,7 +108,7 @@ final class AppUpdateController {
 
     void checkManually() {
         if (downloading) {
-            Toast.makeText(activity, "正在下载更新，请稍候", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "正在下载安装包，请稍候", Toast.LENGTH_SHORT).show();
             return;
         }
         if (checking) {
@@ -107,15 +118,58 @@ final class AppUpdateController {
         startCheck(true);
     }
 
+    void openOrDownloadInstaller() {
+        if (downloading) {
+            Toast.makeText(activity, "正在下载安装包，请稍候", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent launch = WearInstallerLink.buildInstallerLaunchIntent(
+                activity.getPackageManager(),
+                host.wearDeviceMode(),
+                host.isCompanionVehicleReady(),
+                host.companionBrandName());
+        if (launch != null) {
+            try {
+                activity.startActivity(launch);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Fall through to in-app download prompt.
+            }
+        }
+        showActiveDialog(dialogs.builder()
+                .setTitle("一键下载「车控安装助手」")
+                .setMessage("车控安装助手可从小米运动健康日志自动识别穿戴型号，一键将「腕上车控」刷入手环或手表（支持手环 8 Pro / 9 / 10 系列、REDMI Watch 4 / 5、小米 Watch S3 / S4 / 5 / 6）。\n\n是否立即在应用内下载并校验安装？")
+                .setPositiveButton("立即下载安装", (d, w) -> fetchAndInstallInstallerApk())
+                .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
+                .setNegativeButton("取消", null));
+    }
+
     void continuePendingInstall() {
-        if (!waitingForInstallPermission || pendingInstallRelease == null) return;
+        if (awaitingInstallerReturn) {
+            if (WearInstallerLink.isInstallerInstalled(activity.getPackageManager())) {
+                awaitingInstallerReturn = false;
+                showActiveDialog(dialogs.builder()
+                        .setTitle("车控安装助手已就绪")
+                        .setMessage("安装助手已安装完成，现在即可打开穿戴安装向导为手环或手表刷入「腕上车控」。")
+                        .setPositiveButton("打开穿戴安装向导", (d, w) -> openOrDownloadInstaller())
+                        .setNegativeButton("稍后", null));
+                return;
+            }
+        }
+        if (!waitingForInstallPermission) return;
         waitingForInstallPermission = false;
+        boolean installerApk = pendingIsInstallerApk;
         AppUpdater.ReleaseInfo release = pendingInstallRelease;
         pendingInstallRelease = null;
+        pendingIsInstallerApk = false;
         if (canInstallPackages()) {
-            startPhoneDownloadAndInstall(release);
+            if (release != null) {
+                startApkDownloadAndInstall(release, installerApk);
+            } else if (installerApk) {
+                fetchAndInstallInstallerApk();
+            }
         } else {
-            Toast.makeText(activity, "尚未开启允许安装未知应用权限，可在「设置 → 关于 → 检查更新」重试",
+            Toast.makeText(activity, "尚未开启允许安装未知应用权限，授权后可再次点击下载安装",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -142,6 +196,7 @@ final class AppUpdateController {
             main.post(() -> {
                 checking = false;
                 if (activity.isFinishing() || activity.isDestroyed()) return;
+                cacheLatestWearVersion(result);
                 if (manual) {
                     dismissActiveDialog();
                     showManualCheckResult(result, wearMode);
@@ -150,6 +205,17 @@ final class AppUpdateController {
                 }
             });
         });
+    }
+
+    private void cacheLatestWearVersion(AppUpdater.CheckResult result) {
+        if (result == null || result.wear() == null || !AppUpdater.isVersion(result.wear().version())) {
+            return;
+        }
+        String wearVer = result.wear().version();
+        if (prefs != null && !wearVer.equals(prefs.getString(AppUpdater.KEY_CACHED_LATEST_WEAR_VERSION, ""))) {
+            prefs.edit().putString(AppUpdater.KEY_CACHED_LATEST_WEAR_VERSION, wearVer).apply();
+        }
+        host.onLatestWearVersionKnown(wearVer);
     }
 
     private void handleAutoCheckResult(AppUpdater.CheckResult result, WearDeviceMode wearMode) {
@@ -205,8 +271,6 @@ final class AppUpdateController {
         AppUpdater.ReleaseInfo phone = result.phone();
         AppUpdater.ReleaseInfo wear = zeppMode ? null : (blueOsMode ? result.vivo() : result.wear());
         boolean phoneHasUpdate = phone != null && AppUpdater.isNewerVersion(installedPhone, phone.version());
-        boolean wearHasUpdate = wear != null && AppUpdater.isVersion(installedWear)
-                && AppUpdater.isNewerVersion(installedWear, wear.version());
 
         if (phoneHasUpdate) {
             showPhoneUpdateDialog(phone, wear, installedWear, wearSnap.channelLabel(), blueOsMode, true);
@@ -227,7 +291,9 @@ final class AppUpdateController {
         } else if (zeppMode) {
             builder.setPositiveButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         } else {
-            builder.setPositiveButton("打开安装助手", (d, w) -> openInstallerOrGuide());
+            boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+            builder.setPositiveButton(hasInstaller ? "打开安装助手" : "下载安装助手",
+                    (d, w) -> openOrDownloadInstaller());
             builder.setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(false)));
         }
         showActiveDialog(builder);
@@ -258,11 +324,12 @@ final class AppUpdateController {
                 .setTitle(title)
                 .setView(buildUpdatePromptView(header, notes))
                 .setPositiveButton(wearHasUpdate ? "立即更新手机端" : "立即更新",
-                        (d, w) -> beginPhoneInstallFlow(phoneRelease))
+                        (d, w) -> beginApkInstallFlow(phoneRelease, false))
                 .setNegativeButton("稍后", null);
 
         if (manual && wearHasUpdate) {
-            builder.setNeutralButton(blueOsMode ? "下载蓝河安装包" : "打开安装助手",
+            boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+            builder.setNeutralButton(blueOsMode ? "下载蓝河安装包" : (hasInstaller ? "打开安装助手" : "下载安装助手"),
                     (d, w) -> triggerWearUpdateAction(wearRelease, blueOsMode));
         } else {
             builder.setNeutralButton("跳过此版本", (d, w) -> {
@@ -283,11 +350,12 @@ final class AppUpdateController {
                 : wearLabel.trim();
         String header = "发现新版" + label + " " + release.tag();
         String notes = AppUpdater.buildWearUpdateMessage(wearLabel, installedWear, release, blueOsMode);
+        boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
 
         AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("发现穿戴端新版本")
                 .setView(buildUpdatePromptView(header, notes))
-                .setPositiveButton(blueOsMode ? "下载蓝河安装包" : "打开安装助手",
+                .setPositiveButton(blueOsMode ? "下载蓝河安装包" : (hasInstaller ? "打开安装助手" : "下载安装助手"),
                         (d, w) -> triggerWearUpdateAction(release, blueOsMode))
                 .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.wearDownloadUrl(blueOsMode)))
                 .setNegativeButton("跳过此版本", (d, w) ->
@@ -302,28 +370,71 @@ final class AppUpdateController {
                     : AppUpdater.wearDownloadUrl(true);
             openUrl(url);
         } else {
-            openInstallerOrGuide();
+            openOrDownloadInstaller();
         }
     }
 
-    private void beginPhoneInstallFlow(AppUpdater.ReleaseInfo release) {
+    private void fetchAndInstallInstallerApk() {
+        if (downloading || checking) return;
         if (Build.VERSION.SDK_INT >= 26 && !canInstallPackages()) {
-            pendingInstallRelease = release;
+            pendingInstallRelease = null;
+            pendingIsInstallerApk = true;
             waitingForInstallPermission = true;
-            showActiveDialog(dialogs.builder()
-                    .setTitle("需要安装权限")
-                    .setMessage("请在系统设置中允许口袋车控安装未知来源应用，授权完成后返回本应用即可自动继续下载并更新。")
-                    .setPositiveButton("前往授权", (d, w) -> openUnknownSourcesSettings())
-                    .setNegativeButton("取消", (d, w) -> {
-                        waitingForInstallPermission = false;
-                        pendingInstallRelease = null;
-                    }));
+            promptInstallPermission();
             return;
         }
-        startPhoneDownloadAndInstall(release);
+        checking = true;
+        showActiveDialog(dialogs.builder()
+                .setTitle("准备下载车控安装助手")
+                .setMessage("正在获取安装助手最新版本信息…")
+                .setCancelable(false));
+        executor.execute(() -> {
+            AppUpdater.ReleaseInfo release = null;
+            String error = null;
+            try {
+                release = AppUpdater.fetchLatestInstaller();
+            } catch (IOException failed) {
+                error = failed.getMessage() == null ? "未能获取安装助手版本信息" : failed.getMessage();
+            }
+            final AppUpdater.ReleaseInfo resolved = release;
+            final String finalError = error;
+            main.post(() -> {
+                checking = false;
+                dismissActiveDialog();
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (resolved == null) {
+                    showFailureDialog(finalError == null ? "未能获取安装助手下载信息" : finalError);
+                    return;
+                }
+                beginApkInstallFlow(resolved, true);
+            });
+        });
     }
 
-    private void startPhoneDownloadAndInstall(AppUpdater.ReleaseInfo release) {
+    private void beginApkInstallFlow(AppUpdater.ReleaseInfo release, boolean installerApk) {
+        if (Build.VERSION.SDK_INT >= 26 && !canInstallPackages()) {
+            pendingInstallRelease = release;
+            pendingIsInstallerApk = installerApk;
+            waitingForInstallPermission = true;
+            promptInstallPermission();
+            return;
+        }
+        startApkDownloadAndInstall(release, installerApk);
+    }
+
+    private void promptInstallPermission() {
+        showActiveDialog(dialogs.builder()
+                .setTitle("需要安装权限")
+                .setMessage("请在系统设置中允许口袋车控安装未知来源应用，授权完成后返回本应用即可自动继续下载并安装。")
+                .setPositiveButton("前往授权", (d, w) -> openUnknownSourcesSettings())
+                .setNegativeButton("取消", (d, w) -> {
+                    waitingForInstallPermission = false;
+                    pendingInstallRelease = null;
+                    pendingIsInstallerApk = false;
+                }));
+    }
+
+    private void startApkDownloadAndInstall(AppUpdater.ReleaseInfo release, boolean installerApk) {
         if (downloading) return;
         downloading = true;
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -354,14 +465,15 @@ final class AppUpdateController {
         barParams.topMargin = dp(12);
         container.addView(progressBar, barParams);
 
+        String titlePrefix = installerApk ? "正在下载车控安装助手 v" : "正在下载 v";
         dismissProgressDialog();
         AlertDialog dialog = dialogs.builder()
-                .setTitle("正在下载 v" + release.version())
+                .setTitle(titlePrefix + release.version())
                 .setView(container)
                 .setCancelable(false)
                 .setNegativeButton("取消", (d, w) -> {
                     cancelled.set(true);
-                    Toast.makeText(activity, "已取消更新下载", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "已取消安装包下载", Toast.LENGTH_SHORT).show();
                 })
                 .create();
         progressDialog = dialog;
@@ -371,7 +483,8 @@ final class AppUpdateController {
         dialog.show();
         dialogs.decorate(dialog);
 
-        File apkFile = UpdateApkProvider.apkFile(activity);
+        String assetName = installerApk ? AppUpdater.INSTALLER_ASSET_NAME : AppUpdater.PHONE_ASSET_NAME;
+        File apkFile = UpdateApkProvider.apkFile(activity, assetName);
         long currentCode = currentVersionCode();
         String expectedPackage = activity.getPackageName();
 
@@ -400,8 +513,9 @@ final class AppUpdateController {
                             statusView.setText("正在校验包名与签名兼容性…");
                         }
                     });
-                    error = AppUpdater.verifyApkPackageAndSignature(
-                            activity, apkFile, expectedPackage, currentCode);
+                    error = installerApk
+                            ? AppUpdater.verifyInstallerApkPackageAndSignature(activity, apkFile)
+                            : AppUpdater.verifyApkPackageAndSignature(activity, apkFile, expectedPackage, currentCode);
                 }
             } catch (IOException failed) {
                 error = failed.getMessage() == null ? "下载或校验失败" : failed.getMessage();
@@ -418,43 +532,28 @@ final class AppUpdateController {
                     showFailureDialog(finalError);
                     return;
                 }
-                launchSystemInstaller();
+                if (installerApk) awaitingInstallerReturn = true;
+                launchSystemInstaller(assetName);
             });
         });
     }
 
-    private void launchSystemInstaller() {
+    private void launchSystemInstaller(String assetName) {
         Intent install = new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(UpdateApkProvider.apkUri(), "application/vnd.android.package-archive")
+                .setDataAndType(UpdateApkProvider.apkUri(assetName), "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             activity.startActivity(install);
         } catch (ActivityNotFoundException | SecurityException failed) {
+            awaitingInstallerReturn = false;
             showFailureDialog("未能拉起系统安装器，请前往官网手动下载安装。");
         }
     }
 
     private void showFailureDialog(String reason) {
         showActiveDialog(dialogs.builder()
-                .setTitle("更新失败")
+                .setTitle("下载或校验未完成")
                 .setMessage(reason)
-                .setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
-                .setNegativeButton("关闭", null));
-    }
-
-    private void openInstallerOrGuide() {
-        Intent launch = activity.getPackageManager().getLaunchIntentForPackage(AppUpdater.INSTALLER_PACKAGE);
-        if (launch != null) {
-            try {
-                activity.startActivity(launch);
-                return;
-            } catch (ActivityNotFoundException | SecurityException ignored) {
-                // Fall through to guidance dialog.
-            }
-        }
-        showActiveDialog(dialogs.builder()
-                .setTitle("未检测到车控安装助手")
-                .setMessage("请前往官网下载安装助手或对应的穿戴端安装包，以完成手表/手环升级。")
                 .setPositiveButton("前往官网下载", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
                 .setNegativeButton("关闭", null));
     }
@@ -468,6 +567,7 @@ final class AppUpdateController {
         } catch (ActivityNotFoundException unavailable) {
             waitingForInstallPermission = false;
             pendingInstallRelease = null;
+            pendingIsInstallerApk = false;
             Toast.makeText(activity, "请在系统设置中手动允许安装未知应用", Toast.LENGTH_LONG).show();
         }
     }

@@ -35,12 +35,12 @@ final class WatchInstallController {
         SharedPreferences deviceSettings();
         void refreshUpdates();
         void setStatus(String message);
-        void showWearableInstallComplete(String message);
+        void showWearableInstallComplete(InstallTarget installedTarget, String installedVersion, String message);
         int accentColor();
         int secondaryColor();
     }
 
-    private record WatchInstallOutcome(AppUpdate.Installed version, String message) {}
+    private record WatchInstallOutcome(AppUpdate.Installed version, String selectedVersion, String message) {}
 
     private final Activity activity;
     private final Handler main;
@@ -383,14 +383,14 @@ final class WatchInstallController {
                         String message = selected.label() + "\n" + (result.versionChecked()
                                 ? activity.getString(R.string.watch_confirmed, model)
                                 : activity.getString(R.string.watch_accepted));
-                        return new WatchInstallOutcome(version, message);
+                        return new WatchInstallOutcome(version, selected.isLocal() ? "" : selected.version(), message);
                     }
                 }, outcome -> {
                     if (watchManualSectionView != null) {
                         watchManualSectionView.setVisibility(View.GONE);
                     }
                     acceptWatchVersion(endpoint, outcome.version() != null, outcome.version());
-                    host.showWearableInstallComplete(outcome.message());
+                    host.showWearableInstallComplete(InstallTarget.WATCH, outcome.selectedVersion(), outcome.message());
                 }, ignored -> {}, failure -> {
                     revealManualInputs(Stage.CONNECT);
                     host.setStatus(InstallerOperationRunner.failureMessage(failure,

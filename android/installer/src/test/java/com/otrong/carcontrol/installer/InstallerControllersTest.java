@@ -229,6 +229,57 @@ public final class InstallerControllersTest {
     }
 
     @Test
+    public void companionBridgeParsesLaunchRequestsEvaluatesStep0ReadinessAndResolvesHints() {
+        CompanionBridge.LaunchRequest wearableReq = CompanionBridge.parseLaunchRequest(
+                "wearable", "android_watch", true, true, true, "吉利银河");
+        assertEquals(CompanionBridge.TargetTab.WEARABLE, wearableReq.targetTab());
+        assertEquals("android_watch", wearableReq.wearModeHint());
+        assertTrue(wearableReq.fromCompanion());
+        assertEquals(Boolean.TRUE, wearableReq.companionReady());
+        assertEquals("吉利银河", wearableReq.companionBrand());
+
+        CompanionBridge.LaunchRequest defaultReq = CompanionBridge.parseLaunchRequest(
+                null, null, false, false, false, null);
+        assertEquals(CompanionBridge.TargetTab.DEFAULT, defaultReq.targetTab());
+        assertEquals( null, defaultReq.companionReady());
+
+        assertEquals(WearableProfile.WATCH_5, CompanionBridge.resolveProfileForHint(
+                "android_watch", WearableProfile.BAND_8_PRO, WearableProfile.BAND_8_PRO));
+        assertEquals(WearableProfile.BAND_8_PRO, CompanionBridge.resolveProfileForHint(
+                "vela", WearableProfile.WATCH_5, WearableProfile.BAND_8_PRO));
+        assertEquals(WearableProfile.BAND_10_PRO, CompanionBridge.resolveProfileForHint(
+                "vela", WearableProfile.BAND_10_PRO, WearableProfile.BAND_8_PRO));
+
+        BundledPackages.Package bundled = new BundledPackages.Package(
+                "pocket-car-control.apk", 1000, "0.7.4", 204, "sha");
+        CompanionBridge.PhoneReadiness missing = CompanionBridge.evaluatePhoneReadiness(
+                null, null, null, "");
+        assertEquals(CompanionBridge.ReadinessState.MISSING, missing.state());
+
+        AppUpdate.Installed installedOld = new AppUpdate.Installed("0.7.3", 203);
+        AppUpdate outdated = AppUpdate.compare(bundled, null, InstallTarget.PHONE, installedOld);
+        CompanionBridge.PhoneReadiness updateAvail = CompanionBridge.evaluatePhoneReadiness(
+                installedOld, outdated, true, "领克");
+        assertEquals(CompanionBridge.ReadinessState.UPDATE_AVAILABLE, updateAvail.state());
+        assertEquals("0.7.4", updateAvail.availableVersion());
+
+        AppUpdate.Installed installedCurrent = new AppUpdate.Installed("0.7.4", 204);
+        AppUpdate current = AppUpdate.compare(bundled, null, InstallTarget.PHONE, installedCurrent);
+        CompanionBridge.PhoneReadiness needsSetup = CompanionBridge.evaluatePhoneReadiness(
+                installedCurrent, current, false, "");
+        assertEquals(CompanionBridge.ReadinessState.NEEDS_VEHICLE_SETUP, needsSetup.state());
+
+        CompanionBridge.PhoneReadiness ready = CompanionBridge.evaluatePhoneReadiness(
+                installedCurrent, current, true, "广汽埃安");
+        assertEquals(CompanionBridge.ReadinessState.READY, ready.state());
+        assertEquals("广汽埃安", ready.brandLabel());
+
+        assertEquals("android_watch", CompanionBridge.wearTargetHint(InstallTarget.WATCH));
+        assertEquals("vela", CompanionBridge.wearTargetHint(InstallTarget.BAND_LITE));
+        assertEquals("vela", CompanionBridge.wearTargetHint(InstallTarget.BAND));
+    }
+
+    @Test
     public void failureMessageExposesInstallFailureAndMasksUnexpectedExceptions() {
         assertEquals("自定义安装失败原因",
                 InstallerOperationRunner.failureMessage(new InstallFailure("自定义安装失败原因"), "默认错误"));

@@ -188,6 +188,17 @@
     <string name="wearable_install_connection_guide">请打开小米运动健康，确认刚安装应用的设备已恢复连接。连接后，在穿戴设备上打开腕上车控并刷新车况。</string>
     <string name="wearable_open_health_later">稍后</string>
     <string name="open_companion">打开口袋车控</string>
+    <string name="verify_in_companion">回口袋车控核对连接</string>
+    <string name="companion_step0_missing_title">第 0 步 · 手机尚未安装「口袋车控」主应用</string>
+    <string name="companion_step0_missing_body">腕上车控需要配合手机端「口袋车控」同步车况与执行控车。推荐先一键安装手机端（也可先刷入穿戴包稍后再装）。</string>
+    <string name="companion_step0_install_action">一键安装手机端口袋车控</string>
+    <string name="companion_step0_update">手机端口袋车控 %1$s · 可更新至 v%2$s（点此前往升级 ›）</string>
+    <string name="companion_step0_setup_vehicle">✓ 手机端口袋车控 %1$s 已安装 · 装完表端后请回主应用绑定车辆卡片</string>
+    <string name="companion_step0_ready">✓ 手机端口袋车控 %1$s 已就绪</string>
+    <string name="companion_step0_ready_brand">✓ 手机端口袋车控 %1$s 已就绪（%2$s）</string>
+    <string name="watch_install_connection_guide">手表 APK 已安装完成！请确保手表与手机保持蓝牙配对，点下方按钮回到「口袋车控」自动开启穿戴通信，再在手表上打开「腕上车控」即可完成首次握手。</string>
+    <string name="watch_complete_box_title">手表 APK 已就绪 · 回主应用核对连接</string>
+    <string name="watch_complete_box_body">确认手表与手机保持蓝牙配对后，点下方按钮回到手机「口袋车控」，并在手表应用列表打开「腕上车控」核对通信握手。</string>
     <string name="asset_error">内置安装包清单不可用，请重新安装助手。</string>
     <string name="band_confirmed">穿戴端已确认安装。打开小米运动健康恢复连接，再在穿戴设备上打开腕上车控并刷新车况。</string>
     <string name="band_local_confirmed">穿戴端已确认安装。请在设备应用列表查看所安装的应用。</string>

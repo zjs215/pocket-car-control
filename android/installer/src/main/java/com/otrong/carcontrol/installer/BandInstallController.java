@@ -63,7 +63,8 @@ final class BandInstallController {
         void requestLogImportDialog(boolean installAfter);
         void exportRpkToDownloadsOrChoose();
         void openMiFitness();
-        void showWearableInstallComplete(String message);
+        void showWearableInstallComplete(InstallTarget installedTarget, String installedVersion, String message);
+        void onWearablePackageSent(InstallTarget installedTarget, String installedVersion);
         void setStatus(String message);
         int packageLabelRes(InstallTarget target);
         int accentColor();
@@ -539,10 +540,12 @@ final class BandInstallController {
             refreshButtons();
             String label = (selected.isLocal() ? selected.label()
                     : activity.getString(host.packageLabelRes(target)) + " · " + selected.label()) + "\n";
+            String installedVer = selected.isLocal() ? "" : selected.version();
             if (result == BandProtocol.Result.CONFIRMED) {
-                host.showWearableInstallComplete(label + activity.getString(
+                host.showWearableInstallComplete(target, installedVer, label + activity.getString(
                         selected.isLocal() ? R.string.band_local_confirmed : R.string.band_confirmed));
             } else {
+                host.onWearablePackageSent(target, installedVer);
                 host.setStatus(label + activity.getString(R.string.band_sent));
             }
         }, ignored -> {}, failure -> {

@@ -43,6 +43,7 @@ final class ReleaseUpdateController {
         InstallPackages.LocalPackage watchLocalPackage();
         WatchInstallController watchController();
         void setStatus(String message);
+        void onPhoneReadinessUpdated(AppUpdate.Installed installedPhone, AppUpdate phoneUpdate);
         int dp(int size);
         int accentColor();
         int secondaryColor();
@@ -278,7 +279,10 @@ final class ReleaseUpdateController {
                 : activity.getString(R.string.phone_installed, phone.label()));
         openPhoneButton.setVisibility(phone == null ? View.GONE : View.VISIBLE);
         BundledPackages packages = host.packages();
-        if (packages == null) return;
+        if (packages == null) {
+            host.onPhoneReadinessUpdated(phone, null);
+            return;
+        }
 
         GitHubRelease.Release visibleRelease = updates.forTarget(visibleUpdateTarget());
         if (checkingRelease) {
@@ -309,6 +313,7 @@ final class ReleaseUpdateController {
         AppUpdate.Installed watch = matchesWatch && watchController.isWatchRead() ? watchController.watchedVersion() : null;
 
         AppUpdate phoneResult = showUpdate(packages, InstallTarget.PHONE, phone, phoneUpdateView, "", null);
+        host.onPhoneReadinessUpdated(phone, phoneResult);
         boolean phoneHasUpdate = phoneResult.comparison() == AppUpdate.Comparison.UPDATE;
         InstallPackages.LocalPackage bandPackage = host.bandLocalPackage();
         AppUpdate bandResult = showUpdate(packages, rpk, band, bandUpdateView,

@@ -29,6 +29,7 @@
             android:name=".InstallerActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"
             android:exported="false"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
         <!-- Preserve the launcher component used by earlier versions. -->
         <activity-alias

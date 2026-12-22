@@ -90,6 +90,15 @@ public final class InstallerActivity extends Activity {
     private InstallPackages.LocalPackage bandPackage;
     private InstallPackages.LocalPackage watchPackage;
 
+    private Boolean companionVehicleReadyHint;
+    private String companionBrandHint = "";
+    private String lastInstalledWearVersion = "";
+    private LinearLayout companionReadinessCard;
+    private TextView companionReadinessTitle;
+    private TextView companionReadinessBody;
+    private Button companionReadinessInstallButton;
+    private LinearLayout watchCompleteBox;
+
     private LinearLayout phonePanel;
     private LinearLayout wearPanel;
     private LinearLayout wearEmpty;
@@ -128,6 +137,11 @@ public final class InstallerActivity extends Activity {
             String localTarget = savedState.getString("localPackageTarget");
             if (localTarget != null) pendingLocalPackage = InstallTarget.valueOf(localTarget);
             showingCatalog = savedState.getBoolean("showingCatalog", false);
+            if (savedState.containsKey("companionReadyHint")) {
+                companionVehicleReadyHint = savedState.getBoolean("companionReadyHint");
+            }
+            companionBrandHint = savedState.getString("companionBrandHint", "");
+            lastInstalledWearVersion = savedState.getString("lastInstalledWearVersion", "");
         }
         try {
             packages = new BundledPackages(getAssets());
@@ -137,6 +151,7 @@ public final class InstallerActivity extends Activity {
 
         initControllers(bandDiagnostics, savedState);
         createScreen();
+        applyCompanionLaunchIntent(getIntent(), savedState == null);
         releaseController.registerPhoneResults();
         bandController.registerLinkEvents();
     }
@@ -216,8 +231,9 @@ public final class InstallerActivity extends Activity {
             @Override public SharedPreferences deviceSettings() { return InstallerActivity.this.deviceSettings(); }
             @Override public void refreshUpdates() { releaseController.refreshUpdates(); }
             @Override public void setStatus(String message) { InstallerActivity.this.setStatus(message); }
-            @Override public void showWearableInstallComplete(String message) {
-                InstallerActivity.this.showWearableInstallComplete(message);
+            @Override public void showWearableInstallComplete(InstallTarget installedTarget,
+                                                              String installedVersion, String message) {
+                InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
             }
             @Override public int accentColor() { return COLOR_ACCENT; }
             @Override public int secondaryColor() { return COLOR_SECONDARY; }
@@ -237,6 +253,9 @@ public final class InstallerActivity extends Activity {
             @Override public InstallPackages.LocalPackage watchLocalPackage() { return watchPackage; }
             @Override public WatchInstallController watchController() { return watchController; }
             @Override public void setStatus(String message) { InstallerActivity.this.setStatus(message); }
+            @Override public void onPhoneReadinessUpdated(AppUpdate.Installed installedPhone, AppUpdate phoneUpdate) {
+                InstallerActivity.this.updateCompanionReadiness(installedPhone, phoneUpdate);
+            }
             @Override public int dp(int size) { return InstallerActivity.this.dp(size); }
             @Override public int accentColor() { return COLOR_ACCENT; }
             @Override public int secondaryColor() { return COLOR_SECONDARY; }
@@ -277,8 +296,12 @@ public final class InstallerActivity extends Activity {
                         diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK);
                     }
                     @Override public void openMiFitness() { launch(HEALTH_PACKAGES, getString(R.string.health_unavailable)); }
-                    @Override public void showWearableInstallComplete(String message) {
-                        InstallerActivity.this.showWearableInstallComplete(message);
+                    @Override public void showWearableInstallComplete(InstallTarget installedTarget,
+                                                                      String installedVersion, String message) {
+                        InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
+                    }
+                    @Override public void onWearablePackageSent(InstallTarget installedTarget, String installedVersion) {
+                        lastInstalledWearVersion = installedVersion == null ? "" : installedVersion;
                     }
                     @Override public void setStatus(String message) { InstallerActivity.this.setStatus(message); }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
@@ -363,9 +386,11 @@ public final class InstallerActivity extends Activity {
         watchPanel = card();
         add(content, phonePanel, 12);
         add(content, wearPanel, 12);
-        add(wearPanel, wearEmpty, 0);
-        add(wearPanel, bandPanel, 0);
-        add(wearPanel, watchPanel, 0);
+        createCompanionReadinessCard();
+        add(wearPanel, companionReadinessCard, 0);
+        add(wearPanel, wearEmpty, 10);
+        add(wearPanel, bandPanel, 10);
+        add(wearPanel, watchPanel, 10);
 
         feedback = inset();
         feedback.setVisibility(View.GONE);
@@ -596,8 +621,10 @@ public final class InstallerActivity extends Activity {
         LinearLayout completeActions = new LinearLayout(this);
         addAction(completeActions, button(R.string.open_health, false,
                 () -> launch(HEALTH_PACKAGES, getString(R.string.health_unavailable))));
-        addAction(completeActions, button(R.string.open_companion, false,
-                () -> launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。")));
+        addAction(completeActions, button(R.string.verify_in_companion, false,
+                () -> openCompanionForWearVerification(
+                        selectedWearable != null ? selectedWearable.target : InstallTarget.BAND,
+                        lastInstalledWearVersion)));
         add(wizardCompleteBox, completeActions, 8);
         wizardCompleteBox.setVisibility(View.GONE);
         add(bandPanel, wizardCompleteBox, 8);
@@ -740,6 +767,25 @@ public final class InstallerActivity extends Activity {
         Button install = button(R.string.install_or_update, true, watchController::installWatch);
         install.setEnabled(packages != null);
         add(connectStagePanel, install, 12);
+
+        watchCompleteBox = inset();
+        GradientDrawable watchCompleteBg = rounded(COLOR_INSET, 12);
+        watchCompleteBg.setStroke(dp(1), COLOR_ACCENT);
+        watchCompleteBox.setBackground(watchCompleteBg);
+        TextView watchCompleteTitle = text(getString(R.string.watch_complete_box_title), 14, COLOR_ACCENT);
+        watchCompleteTitle.setTypeface(null, Typeface.BOLD);
+        add(watchCompleteBox, watchCompleteTitle, 0);
+        add(watchCompleteBox, text(getString(R.string.watch_complete_box_body), 13, COLOR_SECONDARY), 4);
+        Button verifyWatchInCompanion = button(R.string.verify_in_companion, false,
+                () -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion));
+        GradientDrawable verifyWatchOutline = rounded(COLOR_SURFACE, 10);
+        verifyWatchOutline.setStroke(dp(1), COLOR_ACCENT);
+        verifyWatchInCompanion.setBackground(
+                new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), verifyWatchOutline, null));
+        verifyWatchInCompanion.setTextColor(COLOR_ACCENT);
+        add(watchCompleteBox, verifyWatchInCompanion, 8);
+        watchCompleteBox.setVisibility(View.GONE);
+        add(connectStagePanel, watchCompleteBox, 8);
         LinearLayout watchActions = new LinearLayout(this);
         addAction(watchActions, button(R.string.watch_read_version, false, () -> watchController.probeWatch(true)));
         addAction(watchActions, button(R.string.watch_scan, false, watchController::rescan));
@@ -981,6 +1027,11 @@ public final class InstallerActivity extends Activity {
         diagnosticsController.saveInstanceState(state);
         if (pendingLocalPackage != null) state.putString("localPackageTarget", pendingLocalPackage.name());
         state.putBoolean("showingCatalog", showingCatalog);
+        if (companionVehicleReadyHint != null) {
+            state.putBoolean("companionReadyHint", companionVehicleReadyHint);
+        }
+        state.putString("companionBrandHint", companionBrandHint);
+        state.putString("lastInstalledWearVersion", lastInstalledWearVersion);
         super.onSaveInstanceState(state);
     }
 
@@ -1020,13 +1071,177 @@ public final class InstallerActivity extends Activity {
         }
     }
 
-    private void showWearableInstallComplete(String statusMessage) {
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyCompanionLaunchIntent(intent, true);
+    }
+
+    private void createCompanionReadinessCard() {
+        companionReadinessCard = inset();
+        companionReadinessTitle = text("", 13, COLOR_ACCENT);
+        companionReadinessTitle.setTypeface(null, Typeface.BOLD);
+        add(companionReadinessCard, companionReadinessTitle, 0);
+        companionReadinessBody = text("", 13, COLOR_SECONDARY);
+        companionReadinessBody.setVisibility(View.GONE);
+        add(companionReadinessCard, companionReadinessBody, 4);
+        companionReadinessInstallButton = button(R.string.companion_step0_install_action, false,
+                () -> releaseController.installPhone(REQUEST_INSTALL_PERMISSION));
+        GradientDrawable btnOutline = rounded(COLOR_SURFACE, 10);
+        btnOutline.setStroke(dp(1), COLOR_ACCENT);
+        companionReadinessInstallButton.setBackground(
+                new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), btnOutline, null));
+        companionReadinessInstallButton.setTextColor(COLOR_ACCENT);
+        companionReadinessInstallButton.setVisibility(View.GONE);
+        add(companionReadinessCard, companionReadinessInstallButton, 8);
+    }
+
+    private void updateCompanionReadiness(AppUpdate.Installed installedPhone, AppUpdate phoneUpdate) {
+        if (companionReadinessCard == null) return;
+        CompanionBridge.PhoneReadiness readiness = CompanionBridge.evaluatePhoneReadiness(
+                installedPhone, phoneUpdate, companionVehicleReadyHint, companionBrandHint);
+        GradientDrawable bg = rounded(COLOR_INSET, 12);
+        companionReadinessCard.setOnClickListener(null);
+        companionReadinessCard.setClickable(false);
+        switch (readiness.state()) {
+            case MISSING -> {
+                bg.setStroke(dp(1), 0xffc6882c);
+                companionReadinessCard.setBackground(bg);
+                companionReadinessTitle.setTextColor(0xffffcf86);
+                companionReadinessTitle.setText(R.string.companion_step0_missing_title);
+                companionReadinessBody.setText(R.string.companion_step0_missing_body);
+                companionReadinessBody.setVisibility(View.VISIBLE);
+                companionReadinessInstallButton.setVisibility(View.VISIBLE);
+                companionReadinessInstallButton.setEnabled(!runner.isBusy() && packages != null);
+            }
+            case UPDATE_AVAILABLE -> {
+                bg.setStroke(dp(1), COLOR_ACCENT);
+                companionReadinessCard.setBackground(
+                        new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), bg, null));
+                companionReadinessTitle.setTextColor(COLOR_ACCENT);
+                companionReadinessTitle.setText(getString(
+                        R.string.companion_step0_update, readiness.installedLabel(), readiness.availableVersion()));
+                companionReadinessBody.setVisibility(View.GONE);
+                companionReadinessInstallButton.setVisibility(View.GONE);
+                companionReadinessCard.setOnClickListener(v -> {
+                    if (!runner.isBusy()) targets.check(phoneTarget.getId());
+                });
+            }
+            case NEEDS_VEHICLE_SETUP -> {
+                bg.setStroke(dp(1), COLOR_BORDER);
+                companionReadinessCard.setBackground(bg);
+                companionReadinessTitle.setTextColor(COLOR_ACCENT);
+                companionReadinessTitle.setText(getString(
+                        R.string.companion_step0_setup_vehicle, readiness.installedLabel()));
+                companionReadinessBody.setVisibility(View.GONE);
+                companionReadinessInstallButton.setVisibility(View.GONE);
+            }
+            case READY -> {
+                bg.setStroke(dp(1), COLOR_BORDER);
+                companionReadinessCard.setBackground(bg);
+                companionReadinessTitle.setTextColor(COLOR_ACCENT);
+                companionReadinessTitle.setText(readiness.brandLabel().isEmpty()
+                        ? getString(R.string.companion_step0_ready, readiness.installedLabel())
+                        : getString(R.string.companion_step0_ready_brand,
+                                readiness.installedLabel(), readiness.brandLabel()));
+                companionReadinessBody.setVisibility(View.GONE);
+                companionReadinessInstallButton.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void applyCompanionLaunchIntent(Intent intent, boolean applyNavigation) {
+        CompanionBridge.LaunchRequest req = CompanionBridge.parseLaunchIntent(intent);
+        if (req.companionReady() != null) {
+            companionVehicleReadyHint = req.companionReady();
+        }
+        if (!req.companionBrand().isEmpty()) {
+            companionBrandHint = req.companionBrand();
+        }
+        CompanionBridge.consumeLaunchExtras(intent);
+        if (applyNavigation && !runner.isBusy()) {
+            if (req.targetTab() == CompanionBridge.TargetTab.WEARABLE) {
+                WearableProfile targetProfile = CompanionBridge.resolveProfileForHint(
+                        req.wearModeHint(), selectedWearable, findRememberedRpkProfile());
+                if (targetProfile == WearableProfile.WATCH_5) {
+                    changeWearable(WearableProfile.WATCH_5, null);
+                } else {
+                    if (targetProfile != selectedWearable) {
+                        bandController.closeSession();
+                        selectedWearable = targetProfile;
+                        showingCatalog = (targetProfile == null);
+                        if (targetProfile != null && targetProfile.target.isRpk()) {
+                            address.setText(profileAddress(targetProfile));
+                        }
+                    }
+                    if (targets.getCheckedRadioButtonId() == wearTarget.getId()) showTarget();
+                    else targets.check(wearTarget.getId());
+                }
+            } else if (req.targetTab() == CompanionBridge.TargetTab.PHONE) {
+                targets.check(phoneTarget.getId());
+            }
+        }
+        releaseController.refreshUpdates();
+    }
+
+    private WearableProfile findRememberedRpkProfile() {
+        for (WearableProfile candidate : WearableProfile.values()) {
+            if (candidate.target.isRpk() && !WearableLog.address(profileAddress(candidate)).isEmpty()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private void openCompanionForWearVerification(InstallTarget installedTarget, String installedVersion) {
+        String deviceLabel = selectedWearable != null
+                ? getString(selectedWearable.label)
+                : getString(R.string.wearable_product);
+        Intent verify = CompanionBridge.buildVerifyWearableIntent(
+                getPackageManager(),
+                InstallTarget.PHONE.packageName,
+                installedTarget,
+                installedVersion,
+                deviceLabel);
+        if (verify != null) {
+            try {
+                startActivity(verify);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Fall through to phone tab install guidance.
+            }
+        }
+        targets.check(phoneTarget.getId());
+        setStatus("手机尚未安装口袋车控，请先点下方「安装或更新」安装手机主应用。");
+    }
+
+    private void showWearableInstallComplete(InstallTarget installedTarget,
+                                             String installedVersion,
+                                             String statusMessage) {
+        lastInstalledWearVersion = installedVersion == null ? "" : installedVersion;
+        if (installedTarget == InstallTarget.WATCH && watchCompleteBox != null) {
+            watchCompleteBox.setVisibility(View.VISIBLE);
+        }
         setStatus(statusMessage);
         if (isFinishing()) return;
-        new AlertDialog.Builder(this).setTitle(R.string.wearable_install_complete)
+        if (installedTarget == InstallTarget.WATCH) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.wearable_install_complete)
+                    .setMessage(R.string.watch_install_connection_guide)
+                    .setPositiveButton(R.string.verify_in_companion,
+                            (dialog, which) -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion))
+                    .setNegativeButton(R.string.wearable_open_health_later, null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.wearable_install_complete)
                 .setMessage(R.string.wearable_install_connection_guide)
                 .setPositiveButton(R.string.open_health, (dialog, which) -> launch(HEALTH_PACKAGES,
                         statusMessage + "\n" + getString(R.string.health_unavailable)))
+                .setNeutralButton(R.string.verify_in_companion,
+                        (dialog, which) -> openCompanionForWearVerification(installedTarget, lastInstalledWearVersion))
                 .setNegativeButton(R.string.wearable_open_health_later, null)
                 .show();
     }

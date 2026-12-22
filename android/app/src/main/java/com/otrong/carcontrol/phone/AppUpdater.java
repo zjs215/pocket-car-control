@@ -34,17 +34,19 @@ import javax.net.ssl.HttpsURLConnection;
 /**
  * Manifest parsing, version comparison, cooldown/skip policy, combined phone + wearable
  * dialog formatting, SHA-256 verification, and APK v3.1 rotation-safe signing compatibility
- * checks for in-app updates.
+ * checks for in-app updates and companion Wear Installer downloads.
  */
 final class AppUpdater {
     static final String MIRROR_BASE = "https://car.otrong.com";
     static final String UPDATES_MANIFEST_URL = MIRROR_BASE + "/updates/latest.json";
     static final String VIVO_MANIFEST_URL = MIRROR_BASE + "/vivo/latest.json";
+    static final String INSTALLER_MANIFEST_URL = MIRROR_BASE + "/installer/latest.json";
     static final String OFFICIAL_SITE_URL = "https://otrong.com/";
     static final String VIVO_DOWNLOAD_URL = "https://otrong.com/?tab=download&device=vivo";
     static final String INSTALLER_PACKAGE = "com.otrong.carcontrol.installer";
     static final String APK_PROVIDER_AUTHORITY = "com.otrong.carcontrol.phone.updates";
     static final String PHONE_ASSET_NAME = "pocket-car-control.apk";
+    static final String INSTALLER_ASSET_NAME = "wrist-car-control-installer.apk";
     static final String WEAR_WATCH_ASSET_NAME = "wrist-car-control-watch.apk";
     static final String WEAR_BAND_ASSET_NAME = "wrist-car-control.rpk";
     static final String WEAR_LITE_ASSET_NAME = "wrist-car-control-lite.rpk";
@@ -53,12 +55,14 @@ final class AppUpdater {
     static final String PHONE_TAG_PREFIX = "phone-v";
     static final String WEAR_TAG_PREFIX = "wear-v";
     static final String VIVO_TAG_PREFIX = "vivo-v";
+    static final String INSTALLER_TAG_PREFIX = "installer-v";
 
     static final String PREFS_NAME = "app_updater";
     static final String KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms";
     static final String KEY_LAST_CHECKED_PHONE_VERSION = "last_checked_phone_version";
     static final String KEY_SKIPPED_PHONE_VERSION = "skipped_phone_version";
     static final String KEY_SKIPPED_WEAR_VERSION = "skipped_wear_version";
+    static final String KEY_CACHED_LATEST_WEAR_VERSION = "cached_latest_wear_version";
 
     static final long AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
     static final int MAX_MANIFEST_BYTES = 512 * 1024;
@@ -69,6 +73,9 @@ final class AppUpdater {
     private static final int DOWNLOAD_TIMEOUT_SECONDS = 120;
     private static final int MAX_NOTES_CHARS = 4000;
 
+    private static final String GITHUB_API_BASE = "https://api.github.com/repos/zjs215/pocket-car-control";
+    private static final String GITHUB_INSTALLER_REFS_URL = GITHUB_API_BASE + "/git/matching-refs/tags/" + INSTALLER_TAG_PREFIX;
+    private static final String GITHUB_RELEASE_BY_TAG_URL = GITHUB_API_BASE + "/releases/tags/";
     private static final String DOWNLOAD_GITHUB = "https://github.com/zjs215/pocket-car-control/releases/download/";
     private static final String LEGACY_DOWNLOAD_GITHUB = "https://github.com/zjs215/geely-band-control/releases/download/";
 
@@ -143,6 +150,7 @@ final class AppUpdater {
         if (tag.startsWith(PHONE_TAG_PREFIX)) return tag.substring(PHONE_TAG_PREFIX.length());
         if (tag.startsWith(WEAR_TAG_PREFIX)) return tag.substring(WEAR_TAG_PREFIX.length());
         if (tag.startsWith(VIVO_TAG_PREFIX)) return tag.substring(VIVO_TAG_PREFIX.length());
+        if (tag.startsWith(INSTALLER_TAG_PREFIX)) return tag.substring(INSTALLER_TAG_PREFIX.length());
         if (tag.startsWith("v")) return tag.substring(1);
         return "";
     }
@@ -584,6 +592,53 @@ final class AppUpdater {
         }
     }
 
+    static ReleaseInfo parseInstallerManifest(String json) throws IOException {
+        if (json == null || json.isBlank()) throw new IOException("安装助手清单为空");
+        try {
+            JSONObject item = new JSONObject(json);
+            if (item.optBoolean("draft") || item.optBoolean("prerelease")) {
+                throw new IOException("暂无可用的安装助手正式版");
+            }
+            String tag = item.optString("tag_name", "").trim();
+            if (!tag.startsWith(INSTALLER_TAG_PREFIX) && !tag.startsWith("v")) {
+                throw new IOException("安装助手版本标签无效");
+            }
+            String version = versionOfTag(tag);
+            if (!isVersion(version)) throw new IOException("安装助手版本号无效");
+            JSONArray assets = item.optJSONArray("assets");
+            if (assets == null) throw new IOException("安装助手清单缺少安装包");
+            ReleaseInfo candidate = findAsset(item, tag, version, assets, false, INSTALLER_ASSET_NAME);
+            if (candidate != null) return candidate;
+            throw new IOException("安装助手清单未包含有效 APK 安装包");
+        } catch (JSONException invalid) {
+            throw new IOException("安装助手清单格式无效", invalid);
+        }
+    }
+
+    static List<String> selectNewestInstallerTagsFromRefs(String refsJson) throws IOException {
+        if (refsJson == null || refsJson.isBlank()) return List.of();
+        try {
+            JSONArray refs = new JSONArray(refsJson);
+            String refPrefix = "refs/tags/" + INSTALLER_TAG_PREFIX;
+            List<String> tags = new ArrayList<>();
+            for (int i = 0; i < refs.length(); i++) {
+                JSONObject ref = refs.optJSONObject(i);
+                if (ref == null) continue;
+                String name = ref.optString("ref", "").trim();
+                if (name.startsWith(refPrefix)) {
+                    String ver = name.substring(refPrefix.length());
+                    if (isVersion(ver)) {
+                        tags.add(name.substring("refs/tags/".length()));
+                    }
+                }
+            }
+            tags.sort((left, right) -> compareVersions(versionOfTag(right), versionOfTag(left)));
+            return List.copyOf(tags);
+        } catch (JSONException invalid) {
+            throw new IOException("安装助手标签列表格式无效", invalid);
+        }
+    }
+
     private static ReleaseInfo findVivoRpkAsset(JSONObject item,
                                                 String tag,
                                                 String version,
@@ -805,6 +860,38 @@ final class AppUpdater {
         return null;
     }
 
+    /**
+     * Verifies a downloaded {@code wrist-car-control-installer.apk} (which uses an isolated
+     * installer keystore). Allows fresh installation when not yet present on the phone, and
+     * enforces versionCode + certificate compatibility when upgrading an existing installer.
+     */
+    static String verifyInstallerApkPackageAndSignature(Context context, File apkFile) {
+        PackageManager pm = context.getPackageManager();
+        PackageInfo archive = pm.getPackageArchiveInfo(
+                apkFile.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        if (archive == null) return "无法解析下载的安装助手 APK";
+        if (!INSTALLER_PACKAGE.equals(archive.packageName)) {
+            return "安装助手包名不匹配（预期 " + INSTALLER_PACKAGE + "）";
+        }
+        long archiveCode = archive.getLongVersionCode();
+        if (archiveCode <= 0) return "安装助手构建号无效";
+        Set<String> archiveCerts = extractSigningCertSha256s(archive.signingInfo);
+        if (archiveCerts.isEmpty()) return "下载的安装助手缺少有效签名";
+        try {
+            PackageInfo installed = pm.getPackageInfo(INSTALLER_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (archiveCode < installed.getLongVersionCode()) {
+                return "安装助手构建号（#" + archiveCode + "）低于已安装版本（#" + installed.getLongVersionCode() + "）";
+            }
+            Set<String> installedCerts = extractSigningCertSha256s(installed.signingInfo);
+            if (!verifySigningCompatibility(installedCerts, archiveCerts)) {
+                return "安装助手签名与本机已装版本不兼容，请先卸载旧版安装助手后重试";
+            }
+        } catch (PackageManager.NameNotFoundException freshInstall) {
+            // Fresh installation: SHA-256 against official SHA256SUMS.txt was already verified.
+        }
+        return null;
+    }
+
     static CheckResult fetchLatest(boolean blueOsMode) {
         ReleaseInfo phone = null;
         ReleaseInfo wear = null;
@@ -838,6 +925,39 @@ final class AppUpdater {
             }
         }
         return new CheckResult(phone, wear, vivo, recentPhones, recentWears, error);
+    }
+
+    static ReleaseInfo fetchLatestInstaller() throws IOException {
+        IOException primaryFailure;
+        try {
+            String mirrorJson = new String(
+                    httpGetBytes(INSTALLER_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS),
+                    StandardCharsets.UTF_8);
+            return parseInstallerManifest(mirrorJson);
+        } catch (IOException mirrorFailed) {
+            primaryFailure = mirrorFailed;
+        }
+        try {
+            String refsJson = new String(
+                    httpGetBytes(GITHUB_INSTALLER_REFS_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS),
+                    StandardCharsets.UTF_8);
+            List<String> tags = selectNewestInstallerTagsFromRefs(refsJson);
+            for (int i = 0; i < Math.min(3, tags.size()); i++) {
+                String tag = tags.get(i);
+                try {
+                    String releaseJson = new String(
+                            httpGetBytes(GITHUB_RELEASE_BY_TAG_URL + tag, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS),
+                            StandardCharsets.UTF_8);
+                    ReleaseInfo parsed = parseInstallerManifest(releaseJson);
+                    if (tag.equals(parsed.tag())) return parsed;
+                } catch (IOException unpublished) {
+                    // Tag may exist before release assets finish uploading.
+                }
+            }
+        } catch (IOException githubFailed) {
+            primaryFailure.addSuppressed(githubFailed);
+        }
+        throw new IOException("未能获取安装助手下载清单：" + safeReason(primaryFailure), primaryFailure);
     }
 
     static void downloadAndVerifyPhoneApk(ReleaseInfo release,

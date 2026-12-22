@@ -32,10 +32,12 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
- * Manages the Wearable home card, BandService communication lifecycle, phone & wearable
- * appearance theme pickers, launcher icon switcher, and day/night backdrop rendering.
+ * Manages the Wearable home card, BandService communication lifecycle, Wear Installer companion
+ * deep-link & handshake verification loop, phone & wearable appearance theme pickers,
+ * launcher icon switcher, and day/night backdrop rendering.
  */
 final class WearableSectionController {
     private final Activity activity;
@@ -47,11 +49,18 @@ final class WearableSectionController {
     private final Runnable refreshThemeClock;
     private final Runnable showBatteryGuide;
     private final Consumer<String> toast;
+    private Runnable openOrDownloadInstaller = () -> {};
+    private Supplier<String> latestWearVersionSupplier = () -> "";
     private boolean armZeppPairOnServiceStart;
+    private WearInstallerLink.HandshakeSession handshakeSession;
+    private boolean handshakeConfirmed;
 
+    private LinearLayout panelRoot;
     private TextView linkStatus;
     private TextView connectedDevices;
+    private TextView handshakeBannerView;
     private Button deviceModeButton;
+    private Button wearInstallerButton;
     private Button connection;
     private Button notificationKeepAliveHint;
     private Button batteryKeepAliveHint;
@@ -90,16 +99,43 @@ final class WearableSectionController {
         this.toast = toast;
     }
 
+    void bindInstallerActions(Runnable openOrDownloadInstaller, Supplier<String> latestWearVersionSupplier) {
+        this.openOrDownloadInstaller = openOrDownloadInstaller == null ? () -> {} : openOrDownloadInstaller;
+        this.latestWearVersionSupplier = latestWearVersionSupplier == null ? () -> "" : latestWearVersionSupplier;
+    }
+
+    LinearLayout panelView() {
+        return panelRoot;
+    }
+
     LinearLayout buildWearablePanel() {
         LinearLayout bandPanel = ui.panel();
+        panelRoot = bandPanel;
         ui.add(bandPanel, ui.text("穿戴设备", 18, PhoneUiKit.INK, true), 0);
         linkStatus = ui.text("", 14, PhoneUiKit.MUTED, false);
         ui.add(bandPanel, linkStatus, 4);
         connectedDevices = ui.text("", 14, PhoneUiKit.INK, false);
         connectedDevices.setLineSpacing(ui.dp(3), 1f);
         ui.add(bandPanel, connectedDevices, 4);
+        handshakeBannerView = ui.text("", 13, PhoneUiKit.INK, false);
+        handshakeBannerView.setLineSpacing(ui.dp(3), 1f);
+        handshakeBannerView.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        handshakeBannerView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.themeStyles().bind(handshakeBannerView, (view, palette) -> styleHandshakeBanner((TextView) view, palette));
+        handshakeBannerView.setOnClickListener(view -> {
+            if (handshakeConfirmed) {
+                handshakeSession = null;
+                handshakeBannerView.setVisibility(View.GONE);
+            } else if (!app.hasService()) {
+                requestWearCommunication();
+            }
+        });
+        handshakeBannerView.setVisibility(View.GONE);
+        ui.add(bandPanel, handshakeBannerView, 8);
         deviceModeButton = ui.button("穿戴设备类型", this::chooseDeviceMode);
         ui.add(bandPanel, deviceModeButton, 12);
+        wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", () -> openOrDownloadInstaller.run());
+        ui.add(bandPanel, wearInstallerButton, 8);
         connection = ui.button("启动通信", this::toggleService);
         ui.add(bandPanel, connection, 8);
         notificationKeepAliveHint = ui.button(VendorKeepAlive.FOREGROUND_NOTIFICATION_HINT_LABEL,
@@ -147,6 +183,48 @@ final class WearableSectionController {
         return bandPanel;
     }
 
+    private void styleHandshakeBanner(TextView view, ThemeStyles.Palette palette) {
+        boolean day = palette == ThemeStyles.DAY;
+        int bg;
+        int border;
+        int fg;
+        if (handshakeConfirmed) {
+            bg = day ? 0xffdcf5ec : 0xff163831;
+            border = day ? 0xff369b7b : 0xff4ea98e;
+            fg = day ? 0xff115e46 : PhoneUiKit.MINT;
+        } else {
+            bg = day ? 0xffffefcf : 0xff3d2a14;
+            border = day ? 0xffc6882c : 0xff9e6f27;
+            fg = day ? 0xff7a4708 : 0xffffcf86;
+        }
+        GradientDrawable box = ui.rounded(bg, 12);
+        box.setStroke(ui.dp(1), border);
+        view.setBackground(box);
+        view.setTextColor(fg);
+    }
+
+    boolean handleInstallerReturnIntent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(WearInstallerLink.EXTRA_VERIFY_WEARABLE, false)) {
+            return false;
+        }
+        intent.removeExtra(WearInstallerLink.EXTRA_VERIFY_WEARABLE);
+        String targetHint = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_TARGET);
+        String installedVer = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_VERSION);
+        String deviceLabel = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_DEVICE);
+        WearDeviceMode currentMode = app.wearDeviceMode();
+        WearDeviceMode reconciled = WearInstallerLink.reconcileModeAfterInstall(currentMode, targetHint);
+        if (reconciled != currentMode) {
+            app.setWearDeviceMode(reconciled);
+        }
+        handshakeSession = new WearInstallerLink.HandshakeSession(targetHint, installedVer, deviceLabel);
+        handshakeConfirmed = false;
+        if (!app.hasService()) {
+            requestWearCommunication();
+        }
+        refreshStatus();
+        return true;
+    }
+
     private View buildWearableThemePreview() {
         themePreview = new FrameLayout(activity);
         themePreviewBackground = ui.rounded(PhoneUiKit.CONTROL, 14);
@@ -191,14 +269,27 @@ final class WearableSectionController {
         WearDeviceMode mode = app.wearDeviceMode();
         deviceModeButton.setText(WearDeviceMode.buttonLabel(mode));
 
+        String installedWear = app.installedWearVersion();
+        if (wearInstallerButton != null) {
+            boolean showInstallerEntry = WearInstallerLink.supportsInstallerHelper(mode);
+            wearInstallerButton.setVisibility(showInstallerEntry ? View.VISIBLE : View.GONE);
+            if (showInstallerEntry) {
+                boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+                String latestWear = latestWearVersionSupplier.get();
+                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
+                wearInstallerButton.setActivated(WearInstallerLink.hasWearUpdate(installedWear, latestWear));
+            }
+        }
+
         var sync = app.wearableThemeSync();
         if (!sync.text().contentEquals(wearableThemeSyncStatus.getText())) {
             wearableThemeSyncStatus.setText(sync.text());
         }
         wearableThemeSection.setVisibility(mode.showsThemePreview() ? View.VISIBLE : View.GONE);
-        wearableThemeSyncStatus.setVisibility(mode.showsThemePreview() && !sync.text().isEmpty() ? View.GONE : View.GONE);
         if (mode.showsThemePreview() && !sync.text().isEmpty()) {
             wearableThemeSyncStatus.setVisibility(View.VISIBLE);
+        } else {
+            wearableThemeSyncStatus.setVisibility(View.GONE);
         }
         retryWearableTheme.setVisibility(mode.showsThemePreview() && sync.canRetry() ? View.VISIBLE : View.GONE);
         triggerModeButton.setText(triggerModeButtonLabel(app.wearableLongPress()));
@@ -222,6 +313,25 @@ final class WearableSectionController {
         List<String> devices = app.link.connectedDevices();
         connectedDevices.setText(String.join("\n", devices));
         connectedDevices.setVisibility(devices.isEmpty() ? View.GONE : View.VISIBLE);
+
+        if (handshakeBannerView != null) {
+            WearInstallerLink.HandshakeBanner banner = WearInstallerLink.evaluateHandshakeBanner(
+                    handshakeSession, app.hasService(), devices, installedWear);
+            if (banner == null) {
+                handshakeBannerView.setVisibility(View.GONE);
+            } else {
+                boolean changedState = handshakeConfirmed != banner.confirmed();
+                handshakeConfirmed = banner.confirmed();
+                handshakeBannerView.setText(banner.message());
+                if (changedState) {
+                    styleHandshakeBanner(handshakeBannerView,
+                            ThemeStyles.forVariant(app.phoneTheme().activeVariant(
+                                    ZonedDateTime.now(), ThemeStyles.systemVariant(activity))));
+                }
+                handshakeBannerView.setVisibility(View.VISIBLE);
+            }
+        }
+
         connection.setText(app.hasService() ? "停止通信" : "启动通信");
         connection.setActivated(!app.hasService());
         boolean wearActive = app.hasService() || app.wearServiceEnabled();

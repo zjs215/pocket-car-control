@@ -267,7 +267,19 @@ public final class MainActivity extends Activity {
                     }
                     @Override public WearDeviceMode wearDeviceMode() { return app.wearDeviceMode(); }
                     @Override public WearVersionTracker.Snapshot wearVersionSnapshot() { return app.wearVersionSnapshot(); }
+                    @Override public boolean isCompanionVehicleReady() {
+                        return !app.needsBrandSelection() && app.widgets != null && app.widgets.primary() != null;
+                    }
+                    @Override public String companionBrandName() {
+                        return app.needsBrandSelection() ? "" : app.brand.name;
+                    }
+                    @Override public void onLatestWearVersionKnown(String latestWearVersion) {
+                        wearableSection.refreshStatus();
+                    }
                 });
+        wearableSection.bindInstallerActions(
+                appUpdater::openOrDownloadInstaller,
+                appUpdater::cachedLatestWearVersion);
     }
 
     private void chooseBrand() {
@@ -405,6 +417,7 @@ public final class MainActivity extends Activity {
             }
         }
         handleConfirmationIntent(entry);
+        handleWearInstallerReturn(entry);
         if (brandCenter != null && entry != null) brandCenter.handleDeepLink(entry);
         if (app.wearServiceEnabled() && !app.hasService()) app.tryResumeWearCommunication();
         app.tryResumeKeyMonitoring();
@@ -421,7 +434,28 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleConfirmationIntent(intent);
+        handleWearInstallerReturn(intent);
         if (brandCenter != null) brandCenter.handleDeepLink(intent);
+    }
+
+    private void handleWearInstallerReturn(Intent intent) {
+        if (wearableSection == null || !wearableSection.handleInstallerReturnIntent(intent)) {
+            return;
+        }
+        if (brandCenter != null && brandCenter.pageOpen() && !app.needsBrandSelection()) {
+            brandCenter.close();
+        }
+        if (ledger.pageOpen()) setLedgerOpen(false);
+        setSettingsOpen(false);
+        if (!settingsController.showsHomeFeature(HomeFeature.WEARABLE)) {
+            homeDisplay.edit().putBoolean(HomeFeature.WEARABLE.key, true).apply();
+        }
+        updateHomeFeature(HomeFeature.WEARABLE);
+        LinearLayout wearPanel = wearableSection.panelView();
+        if (wearPanel != null && wearPanel.getVisibility() == View.VISIBLE) {
+            wearPanel.post(() -> wearPanel.requestRectangleOnScreen(
+                    new Rect(0, 0, wearPanel.getWidth(), dp(140)), true));
+        }
     }
 
     @Override protected void onPause() {
