@@ -348,7 +348,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Downloading signed-brand-packs artifact from run ${SIGN_RUN_ID}..."
-          gh run download "${SIGN_RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n signed-brand-packs --dir brand-packs
+          rm -rf /tmp/signed-brand-packs && gh run download "${SIGN_RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n signed-brand-packs --dir /tmp/signed-brand-packs && cp -f /tmp/signed-brand-packs/* brand-packs/
           ls -la brand-packs/ | grep -E 'aion|arcfox|\.brandpack' || true
 
       - name: Apply version bumps and open atomic release PR
