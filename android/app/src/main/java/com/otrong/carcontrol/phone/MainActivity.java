@@ -15,7 +15,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -28,7 +27,6 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -112,7 +110,13 @@ public final class MainActivity extends Activity {
     private final Map<HomeFeature, View> homeFeaturePanels = new EnumMap<>(HomeFeature.class);
     private int pendingBind = NO_WIDGET;
     private GalaxyWidgets.Card shownWidget;
-    private FrameLayout widgetContainer;
+    private PhoneCockpitCard.KeepAliveWidgetContainer widgetContainer;
+    private PhoneCockpitCard.StageView cockpitStage;
+    private PhoneCockpitCard cockpitCard;
+    private LinearLayout cockpitSwitcherBar;
+    private Button cockpitModeNativeBtn;
+    private Button cockpitModeOfficialBtn;
+    private TextView cockpitAutoRevealTag;
     private Button lynkSample;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
@@ -596,16 +600,21 @@ public final class MainActivity extends Activity {
         addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
         add(screen, vehicleHeader, 0);
 
-        widgetContainer = new FrameLayout(this);
-        widgetContainer.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(20));
-            }
-        });
-        widgetContainer.setClipToOutline(true);
-        LinearLayout.LayoutParams widgetBounds = new LinearLayout.LayoutParams(-1, dp(app.brand.heightDp));
-        widgetBounds.topMargin = dp(10);
-        screen.addView(widgetContainer, widgetBounds);
+        cockpitSwitcherBar = buildCockpitSwitcherBar();
+        cockpitSwitcherBar.setVisibility(View.GONE);
+        add(screen, cockpitSwitcherBar, 8);
+
+        widgetContainer = new PhoneCockpitCard.KeepAliveWidgetContainer(this, dp(20));
+        cockpitCard = new PhoneCockpitCard(
+                this,
+                ui,
+                this::refreshCockpitReading,
+                () -> wearableSection.openWearDialStudio(this::updateScreen),
+                this::toggleControl,
+                this::onCockpitTileClicked);
+        cockpitStage = new PhoneCockpitCard.StageView(this, widgetContainer, cockpitCard, dp(app.brand.heightDp));
+        cockpitStage.setVisibility(View.GONE);
+        add(screen, cockpitStage, 8);
         readOnlyStatus = text("", 16, INK, false);
         readOnlyStatus.setVisibility(View.GONE);
         add(screen, readOnlyStatus, 12);
@@ -783,8 +792,17 @@ public final class MainActivity extends Activity {
         vehicleNameText.setText(app.vehicleName());
         settingsController.updateVehicleNameSetting(app.vehicleName());
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
-        showWidget(card);
-        boolean showReadOnlySummary = card != null && app.brand.readOnly();
+        boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
+        boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
+        boolean showsSetup = card != null && app.widgets.showsSetup(card);
+        boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
+        boolean hasOfficialConfirm = app.actions.phoneConfirmationCard() != null;
+        boolean autoRevealOfficial = card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
+                prefersCockpit, needsConfig, showsSetup, showsUnavailable, hasOfficialConfirm);
+        boolean showCockpit = card != null && !autoRevealOfficial;
+        updateCockpitSwitcherBar(card != null, prefersCockpit, autoRevealOfficial, showCockpit, hasOfficialConfirm);
+        showWidget(card, showCockpit);
+        boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
         if (showReadOnlySummary) updateReadOnlyStatus();
         runtimeLogs.refreshWifiHintIfThresholdChanged();
@@ -813,6 +831,19 @@ public final class MainActivity extends Activity {
             return;
         }
         Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
+        if (showCockpit) {
+            boolean cockpitBusy = externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE;
+            PhoneCockpitCard.Model cockpitModel = PhoneCockpitCard.compileModel(
+                    app.brand,
+                    app.vehicleName(),
+                    app.widgets.read(),
+                    app.wearDialSnapshot(),
+                    controls,
+                    app.isArmed(),
+                    cockpitBusy,
+                    app.actions.confirmations.switchStateCheckEnabled());
+            cockpitCard.render(app, cockpitModel);
+        }
         voiceSection.updateMiHomeCopyPage(card, controls);
         updateBandControls(controls);
         String statusOverride = WidgetConfigurationPolicy.mappingStatusOverride(
@@ -911,9 +942,10 @@ public final class MainActivity extends Activity {
             liveBounds.topMargin = desiredTop;
             liveControl.setLayoutParams(liveBounds);
         }
-        externalRefresh.setVisibility(app.brand.externalControl() ? View.VISIBLE : View.GONE);
+        boolean showingCockpit = cockpitStage != null && cockpitStage.isShowingCockpit();
+        externalRefresh.setVisibility(app.brand.externalControl() && !showingCockpit ? View.VISIBLE : View.GONE);
         externalRefresh.setEnabled(idleForControl);
-        externalControl.setVisibility(app.brand.externalControl() && armed ? View.VISIBLE : View.GONE);
+        externalControl.setVisibility(app.brand.externalControl() && armed && !showingCockpit ? View.VISIBLE : View.GONE);
         externalControl.setEnabled(hasReady && idleForControl);
         rebindWidget.setVisibility(WidgetConfigurationPolicy.showsRebindButton(armed, hasReady) ? View.VISIBLE : View.GONE);
         rebindWidget.setEnabled(idleForControl);
@@ -1391,15 +1423,162 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showWidget(GalaxyWidgets.Card card) {
-        ViewGroup.LayoutParams bounds = widgetContainer.getLayoutParams();
-        int targetHeight = dp(app.brand.heightDp);
-        if (bounds != null && bounds.height != targetHeight) {
-            bounds.height = targetHeight;
-            widgetContainer.setLayoutParams(bounds);
+    private LinearLayout buildCockpitSwitcherBar() {
+        LinearLayout bar = row();
+        cockpitModeNativeBtn = buildCockpitModePill("原生座舱", () -> selectCockpitMode(true));
+        bar.addView(cockpitModeNativeBtn, new LinearLayout.LayoutParams(-2, dp(32)));
+
+        cockpitModeOfficialBtn = buildCockpitModePill("官方原卡", () -> selectCockpitMode(false));
+        LinearLayout.LayoutParams officialLp = new LinearLayout.LayoutParams(-2, dp(32));
+        officialLp.setMarginStart(dp(6));
+        bar.addView(cockpitModeOfficialBtn, officialLp);
+
+        cockpitAutoRevealTag = text("", 11, 0xffffbd69, true);
+        cockpitAutoRevealTag.setSingleLine(true);
+        cockpitAutoRevealTag.setPadding(dp(7), dp(3), dp(7), dp(3));
+        themeStyles.bind(cockpitAutoRevealTag, (view, palette) -> {
+            boolean day = palette == ThemeStyles.DAY;
+            view.setBackground(rounded(day ? 0xffffe3bd : 0xff492810, 9));
+            ((TextView) view).setTextColor(day ? 0xff8d4b13 : 0xffffbd69);
+        });
+        cockpitAutoRevealTag.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
+        tagLp.setMarginStart(dp(6));
+        bar.addView(cockpitAutoRevealTag, tagLp);
+
+        View spacer = new View(this);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        Button customizeBtn = buildCockpitModePill("定制外观",
+                () -> wearableSection.openWearDialStudio(this::updateScreen));
+        bar.addView(customizeBtn, new LinearLayout.LayoutParams(-2, dp(32)));
+        return bar;
+    }
+
+    private Button buildCockpitModePill(String title, Runnable clicked) {
+        Button pill = button(title, clicked);
+        pill.setTextSize(12f);
+        pill.setMinHeight(dp(32));
+        pill.setMinimumHeight(dp(32));
+        pill.setPadding(dp(11), dp(3), dp(11), dp(3));
+        return pill;
+    }
+
+    private void updateCockpitSwitcherBar(
+            boolean hasCard,
+            boolean prefersCockpit,
+            boolean autoRevealOfficial,
+            boolean showingCockpit,
+            boolean hasOfficialConfirm) {
+        if (cockpitSwitcherBar == null) return;
+        cockpitSwitcherBar.setVisibility(hasCard ? View.VISIBLE : View.GONE);
+        if (!hasCard) return;
+        cockpitModeNativeBtn.setActivated(showingCockpit);
+        cockpitModeOfficialBtn.setActivated(!showingCockpit);
+        if (prefersCockpit && autoRevealOfficial) {
+            cockpitAutoRevealTag.setText(hasOfficialConfirm ? "待确认原卡" : "待配置原卡");
+            cockpitAutoRevealTag.setVisibility(View.VISIBLE);
+        } else {
+            cockpitAutoRevealTag.setVisibility(View.GONE);
         }
-        widgetContainer.setVisibility(card == null ? View.GONE : View.VISIBLE);
-        lynkSample.setVisibility(card != null && app.brand == BrandConfig.LYNKCO ? View.VISIBLE : View.GONE);
+    }
+
+    private void selectCockpitMode(boolean wantCockpit) {
+        PhoneCockpitCard.setNativeCockpitPreferred(homeDisplay, wantCockpit);
+        if (wantCockpit && app.widgets != null) {
+            GalaxyWidgets.Card card = app.widgets.primary();
+            if (card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
+                    true,
+                    app.widgets.needsConfiguration(card),
+                    app.widgets.showsSetup(card),
+                    app.widgets.showsUnavailable(card),
+                    app.actions.phoneConfirmationCard() != null)) {
+                toast("请先在下方官方小组件完成登录、选车或确认操作，就绪后自动切回原生座舱");
+            }
+        }
+        updateScreen();
+    }
+
+    private void refreshCockpitReading() {
+        if (externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE) {
+            toast("正在执行车控或等待确认，请稍候");
+            return;
+        }
+        app.actions.refresh((state, note) -> {
+            toast(note);
+            updateScreen();
+        });
+    }
+
+    private void onCockpitTileClicked(PhoneCockpitCard.TileModel tile) {
+        if (tile == null || app.brand.readOnly() || app.widgets == null) return;
+        if (externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE) {
+            toast("正在执行车控或等待确认，请稍候");
+            return;
+        }
+        if (app.brand == BrandConfig.LYNKCO
+                && tile.slotAction().id.startsWith("lynk_")
+                && !tile.ready()
+                && hasMarkableLynkSlot()) {
+            showLynkManualMarkDialog();
+            return;
+        }
+        Map<CarAction, BrandAdapter.Control> live = app.widgets.resolve();
+        if (!app.isArmed()) {
+            boolean anyReady = live.values().stream().anyMatch(BrandAdapter.Control::ready);
+            if (anyReady) {
+                toggleControl();
+            } else {
+                toast("请先配置" + app.brand.name + "官方小组件并开启允许车控");
+            }
+            return;
+        }
+        BrandAdapter.Control selected = live.get(tile.slotAction());
+        boolean stateCheck = app.actions.confirmations.switchStateCheckEnabled();
+        boolean usable = selected != null && selected.target() != null
+                && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
+        if (!usable) {
+            toast(tile.blockedReason().isEmpty() ? "该车控按钮当前不可用，请刷新车况" : tile.blockedReason());
+            return;
+        }
+        BrandConfig brand = app.brand;
+        String rawLiVehicle = (brand.externalControl() && brand.ownerButtons == null) ? app.widgets.liVehicle() : "";
+        String vehicleDisplay = !rawLiVehicle.isEmpty()
+                ? rawLiVehicle
+                : (app.vehicleName() + "（" + brand.name + "）");
+        String targetTitle = selected.target().title();
+        String dialogTitle = tile.label().equals(targetTitle) || targetTitle.isEmpty()
+                ? tile.label()
+                : (tile.label() + " · " + targetTitle);
+        dialogs.builder()
+                .setTitle(dialogTitle)
+                .setMessage("车辆 · " + vehicleDisplay)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认执行", (confirm, which) -> {
+                    externalControlBusy = true;
+                    updateScreen();
+                    app.actions.confirmPhoneCockpitOnPhone(
+                            brand,
+                            tile.slotAction(),
+                            selected,
+                            () -> controlScreenReady()
+                                    && (!brand.externalControl()
+                                    || brand.ownerButtons != null
+                                    || rawLiVehicle.equals(app.widgets.liVehicle())),
+                            (state, note) -> {
+                                externalControlBusy = false;
+                                toast(note);
+                                updateScreen();
+                            });
+                })
+                .show();
+    }
+
+    private void showWidget(GalaxyWidgets.Card card, boolean showCockpit) {
+        int targetHeight = dp(app.brand.heightDp);
+        cockpitStage.updateStageState(card != null, targetHeight, showCockpit);
+        lynkSample.setVisibility(card != null && !showCockpit && app.brand == BrandConfig.LYNKCO
+                ? View.VISIBLE : View.GONE);
         setupPanel.setVisibility(card == null ? View.VISIBLE : View.GONE);
         if (card == shownWidget && (card == null || card.view.getParent() == widgetContainer)) return;
         widgetContainer.removeAllViews();

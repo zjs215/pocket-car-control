@@ -711,7 +711,14 @@ final class WearableSectionController {
     }
 
     void openWearDialStudio() {
-        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, this::refreshStatus, this::launchCustomCarImagePicker);
+        openWearDialStudio(null);
+    }
+
+    void openWearDialStudio(Runnable afterSaved) {
+        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, () -> {
+            refreshStatus();
+            if (afterSaved != null) afterSaved.run();
+        }, this::launchCustomCarImagePicker);
     }
 
     private void launchCustomCarImagePicker(Consumer<Uri> callback) {

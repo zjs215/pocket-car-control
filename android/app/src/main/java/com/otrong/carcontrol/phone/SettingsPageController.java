@@ -75,6 +75,7 @@ final class SettingsPageController {
     private TextView widgetManageSetting;
     private TextView phoneThemeSetting;
     private TextView launcherIconSetting;
+    private Switch nativeCockpitSwitch;
     private Switch hideFromRecentsSwitch;
     private TextView batteryStatus;
     private TextView lockGuideStatus;
@@ -156,7 +157,8 @@ final class SettingsPageController {
                 () -> host.openLauncherIcons(this::refreshLauncherIconTitle));
 
         LinearLayout homeDisplayGroup = ui.addSettingsGroup(fields, "首页功能展示", 12);
-        ui.add(homeDisplayGroup, buildLedgerDisplaySetting(), 5);
+        ui.add(homeDisplayGroup, buildNativeCockpitDisplaySetting(), 5);
+        ui.add(homeDisplayGroup, buildLedgerDisplaySetting(), 8);
         ui.add(homeDisplayGroup, ui.text("按住右侧把手拖动下方功能排序", 13, PhoneUiKit.MUTED, false), 8);
         homeFeatureSettings = new ReorderableRows(activity, scroll, this::moveHomeFeature);
         ui.add(homeDisplayGroup, homeFeatureSettings, 6);
@@ -206,6 +208,27 @@ final class SettingsPageController {
         return page;
     }
 
+    private View buildNativeCockpitDisplaySetting() {
+        LinearLayout item = ui.row();
+        ui.bindSurface(item, PhoneUiKit.PANEL, 10);
+        LinearLayout labels = ui.column();
+        ui.add(labels, ui.text("原生座舱卡片", 15, PhoneUiKit.INK, true), 0);
+        ui.add(labels, ui.text("首页使用穿戴同款高清座舱展示车况与控车，支持一键切回官方原卡", 12, PhoneUiKit.MUTED, false), 3);
+        labels.setPadding(ui.dp(8), ui.dp(5), ui.dp(6), ui.dp(5));
+        item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        nativeCockpitSwitch = ui.styledSwitch("原生座舱卡片");
+        nativeCockpitSwitch.setMinimumHeight(ui.dp(48));
+        nativeCockpitSwitch.setChecked(PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay));
+        nativeCockpitSwitch.setOnCheckedChangeListener((view, checked) -> {
+            if (PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay) == checked) return;
+            PhoneCockpitCard.setNativeCockpitPreferred(homeDisplay, checked);
+            host.updateScreen();
+        });
+        labels.setOnClickListener(view -> nativeCockpitSwitch.toggle());
+        item.addView(nativeCockpitSwitch, new LinearLayout.LayoutParams(-2, -2));
+        return item;
+    }
+
     private View buildLedgerDisplaySetting() {
         LinearLayout item = ui.row();
         ui.bindSurface(item, PhoneUiKit.PANEL, 10);
@@ -237,6 +260,9 @@ final class SettingsPageController {
         hideFromRecentsSwitch.setMinimumHeight(ui.dp(48));
         ui.themeStyles().bind(hideFromRecentsSwitch,
                 (view, palette) -> ((Switch) view).setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, palette)));
+        if (nativeCockpitSwitch != null) {
+            nativeCockpitSwitch.setChecked(PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay));
+        }
         hideFromRecentsSwitch.setChecked(app.hideFromRecents());
         hideFromRecentsSwitch.setOnCheckedChangeListener((button, hide) -> {
             if (app.hideFromRecents() == hide) return;

@@ -741,6 +741,45 @@ final class ActionRouter {
         confirmLi(brand, action, selected, LegacyEntry.PHONE_WIDGET, screenReady, result);
     }
 
+    void confirmPhoneCockpitOnPhone(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
+                                    BooleanSupplier screenReady, GalaxyWidgets.RefreshResult result) {
+        if (brand == null || brand.readOnly() || action == null) {
+            result.accept("blocked", "当前品牌不支持远程车控");
+            return;
+        }
+        if (brand.externalControl()) {
+            confirmExternalOnPhone(brand, action, selected, screenReady, result);
+            return;
+        }
+        if (!screenReady.getAsBoolean() || !app.isArmed() || app.brand != brand
+                || confirmations.pendingMiHome() != null) {
+            result.accept("blocked", "车控授权已变化或有语音操作等待确认");
+            return;
+        }
+        String blocked = liveControlNotice(controlPause(), false);
+        if (!blocked.isEmpty()) {
+            result.accept("blocked", blocked);
+            return;
+        }
+        BrandAdapter.Control current = control(action);
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        boolean selectedUsable = selected != null && selected.target() != null
+                && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
+        boolean currentUsable = current != null && current.target() != null
+                && (current.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(current)));
+        if (!selectedUsable || !currentUsable
+                || !selected.target().slot().equals(current.target().slot())
+                || !selected.target().fingerprint().equals(current.target().fingerprint())
+                || (stateCheck && selected.target().direction() != current.target().direction())) {
+            result.accept("blocked", "车控按钮或状态已变化，请重新点击");
+            return;
+        }
+        DispatchResult sent = dispatchControl(new AuthorizedTarget(
+                LegacyEntry.PHONE_WIDGET, null, action, current.target(),
+                lynkConfirmation(current.target()), null));
+        result.accept(sent.state(), sent.note());
+    }
+
     private void confirmLi(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
                            LegacyEntry entry, BooleanSupplier entryReady, GalaxyWidgets.RefreshResult result) {
         if (app.brand != brand || brand.controls == null || selected == null || !selected.equals(control(action))) {
@@ -1603,7 +1642,7 @@ if (app.brand.externalControl())
         GalaxyProximity proximity = app.loadedCarKey();
         boolean sourceReady = switch (authorized.entry()) {
             case MI_HOME -> app.miHomeReady();
-            case PHONE_WIDGET -> app.brand.externalControl();
+            case PHONE_WIDGET -> !app.brand.readOnly();
             case WEAR -> app.hasService() && app.link.isCurrent(authorized.session());
             case PHONE_KEY -> canUseGalaxyPhoneKey();
             case QUICK_ISLAND -> canUseQuickIsland();
@@ -1636,6 +1675,7 @@ if (app.brand.externalControl())
         if (app.brand == BrandConfig.LYNKCO) {
             BooleanSupplier confirmationReady = switch (authorized.entry()) {
                 case MI_HOME -> app::miHomeReady;
+                case PHONE_WIDGET -> app::isArmed;
                 case QUICK_TILE -> this::tileAuthorized;
                 case QUICK_ISLAND -> this::canUseQuickIsland;
                 case LYNK_PROXIMITY -> authorized.confirmationSource();

@@ -312,12 +312,12 @@ final class WearDialStudioDialog {
         refreshUiState();
 
         var alertDialog = dialogs.builder()
-                .setTitle("自定义穿戴表盘")
+                .setTitle("自定义座舱与穿戴表盘")
                 .setView(scroll)
                 .setNeutralButton("恢复默认", (d, w) -> {
                     app.resetWearDialConfig();
                     onChanged.run();
-                    toast.accept("已恢复默认穿戴表盘设置");
+                    toast.accept("已恢复默认座舱与表盘设置");
                 })
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (d, w) -> commitChanges())
@@ -406,7 +406,7 @@ final class WearDialStudioDialog {
             if (mode == draftCarMode) selected = i;
         }
         dialogs.builder()
-                .setTitle("选择穿戴车辆图片")
+                .setTitle("选择座舱与表盘车辆图片")
                 .setSingleChoiceItems(labels, selected, (d, which) -> {
                     WearDialConfig.CarMode chosen = modes[which];
                     d.dismiss();
