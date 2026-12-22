@@ -109,6 +109,21 @@ public final class InstallerControllersTest {
     }
 
     @Test
+    public void logClaimKeepsSelectedDeviceReadyForAutoMatchWhenMultipleUnboundKeysExist() throws Exception {
+        String log = "encryptKey=" + KEY_A + "\nencryptKey=" + KEY_B;
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", log))) {
+            assertEquals(2, keys.unboundCount());
+            DiagnosticsExportController.ClaimDecision selectedReady =
+                    DiagnosticsExportController.decideLogClaim(keys, MAC_A, WearableProfile.STRAIGHT_BAND, false);
+            assertEquals(DiagnosticsExportController.ClaimAction.KEEP_CURRENT, selectedReady.action());
+
+            DiagnosticsExportController.ClaimDecision unselected =
+                    DiagnosticsExportController.decideLogClaim(keys, "", WearableProfile.STRAIGHT_BAND, false);
+            assertEquals(DiagnosticsExportController.ClaimAction.NONE, unselected.action());
+        }
+    }
+
+    @Test
     public void logClaimPromptsPickerForMultipleDevicesOrMismatchedCurrentAddress() throws Exception {
         String log = "{\"mac\":\"" + MAC_A + "\",\"deviceName\":\"小米手环 8 Pro\",\"encryptKey\":\"" + KEY_A + "\"}\n"
                 + "{\"mac\":\"" + MAC_B + "\",\"deviceName\":\"小米手环 10 Pro\",\"encryptKey\":\"" + KEY_B + "\"}";

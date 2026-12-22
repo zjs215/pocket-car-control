@@ -297,6 +297,10 @@ final class DiagnosticsExportController {
         return importedKeys == null ? null : importedKeys.copyFor(mac);
     }
 
+    List<byte[]> copyImportedKeys(String mac) {
+        return importedKeys == null ? List.of() : importedKeys.copyCandidatesFor(mac);
+    }
+
     void saveInstanceState(Bundle state) {
         if (pendingExport != null) state.putString("rpkExport", pendingExport.name());
         if (pendingLocalExport) state.putBoolean("rpkExportLocal", true);
@@ -492,6 +496,12 @@ final class DiagnosticsExportController {
         String selected = WearableLog.address(host.currentBandAddressText());
         if (selected.isEmpty() && importedKeys.deviceCount() > 1) {
             logStatusView.setText(activity.getString(R.string.band_log_select_multiple, importedKeys.deviceCount()));
+        } else if (selected.isEmpty() && importedKeys.hasMultipleUnboundKeys()) {
+            logStatusView.setText(activity.getString(
+                    R.string.band_log_select_device_multi_unbound, importedKeys.unboundCount()));
+        } else if (!selected.isEmpty() && !importedKeys.hasAddress(selected) && importedKeys.hasMultipleUnboundKeys()) {
+            logStatusView.setText(activity.getString(
+                    R.string.band_log_multi_unbound, importedKeys.unboundCount()));
         } else {
             logStatusView.setText(selected.isEmpty() ? R.string.band_log_select_device
                     : importedKeys.hasAddress(selected) ? R.string.band_match_log

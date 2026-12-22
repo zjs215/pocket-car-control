@@ -16,6 +16,8 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
@@ -202,11 +204,19 @@ final class BandProtocol implements AutoCloseable {
     }
 
     void authenticate(byte[] key, int phoneApi, String phoneModel) throws Exception {
+        authenticate(Collections.singletonList(key), phoneApi, phoneModel);
+    }
+
+    int authenticate(List<byte[]> candidateKeys, int phoneApi, String phoneModel) throws Exception {
+        if (candidateKeys == null || candidateKeys.isEmpty()) {
+            throw new InstallFailure("缺少可用的 AuthKey，请先导入运动健康日志或手动填写。");
+        }
         sequence = 0;
         v1EncCounter = 0;
         activeMode = preferredMode;
         wire.setMode(activeMode);
-        trace.event("auth.start", "preferred_mode", preferredMode, "allow_v1_fallback", allowV1Fallback);
+        trace.event("auth.start", "preferred_mode", preferredMode, "allow_v1_fallback", allowV1Fallback,
+                "candidates", candidateKeys.size());
 
         if (activeMode == BandWire.Mode.V2) {
             wire.write(HELLO);
@@ -244,18 +254,39 @@ final class BandProtocol implements AutoCloseable {
             return BandMessages.challenge(body);
         });
         trace.event("auth.challenge_received", "mode", activeMode);
-        byte[] material = sessionMaterial(key, phoneNonce, challenge.nonce());
-        fromBandKey = Arrays.copyOfRange(material, 0, 16);
-        toBandKey = Arrays.copyOfRange(material, 16, 32);
-        fromBandNonce = Arrays.copyOfRange(material, 32, 36);
-        toBandNonce = Arrays.copyOfRange(material, 36, 40);
-        byte[] deviceInfoNonce = ccmNonce(toBandNonce, (short) 0);
-        Arrays.fill(material, (byte) 0);
 
-        byte[] expectedProof = hmac(fromBandKey, BandMessages.join(challenge.nonce(), phoneNonce));
-        if (!MessageDigest.isEqual(expectedProof, challenge.hmac())) {
-            trace.event("auth.proof_rejected");
-            throw new InstallFailure("手环认证失败，请核对当前绑定的 AuthKey");
+        int matchedIndex = -1;
+        byte[] deviceInfoNonce = null;
+        byte[] proofInput = BandMessages.join(challenge.nonce(), phoneNonce);
+        for (int i = 0; i < candidateKeys.size(); i++) {
+            byte[] candidateKey = candidateKeys.get(i);
+            if (candidateKey == null || candidateKey.length != 16) continue;
+            byte[] material = sessionMaterial(candidateKey, phoneNonce, challenge.nonce());
+            byte[] candidateFromBandKey = Arrays.copyOfRange(material, 0, 16);
+            byte[] expectedProof = hmac(candidateFromBandKey, proofInput);
+            if (MessageDigest.isEqual(expectedProof, challenge.hmac())) {
+                fromBandKey = candidateFromBandKey;
+                toBandKey = Arrays.copyOfRange(material, 16, 32);
+                fromBandNonce = Arrays.copyOfRange(material, 32, 36);
+                toBandNonce = Arrays.copyOfRange(material, 36, 40);
+                deviceInfoNonce = ccmNonce(toBandNonce, (short) 0);
+                Arrays.fill(material, (byte) 0);
+                matchedIndex = i;
+                break;
+            }
+            Arrays.fill(candidateFromBandKey, (byte) 0);
+            Arrays.fill(material, (byte) 0);
+        }
+        if (matchedIndex < 0) {
+            trace.event("auth.proof_rejected", "candidates", candidateKeys.size());
+            if (candidateKeys.size() > 1) {
+                throw new InstallFailure("日志中的 " + candidateKeys.size()
+                        + " 把 AuthKey 均与当前设备不匹配。若曾绑定多台设备或残留旧密钥，建议卸载并重新安装「小米运动健康」App，重新连接同步目标穿戴后再导出新日志重试。");
+            }
+            throw new InstallFailure("手环认证失败，AuthKey 与当前设备不匹配。若日志存在旧密钥残留，建议卸载并重新安装「小米运动健康」App，重新连接同步后再导出新日志。");
+        }
+        if (candidateKeys.size() > 1) {
+            trace.event("auth.multi_key_matched", "matched_index", matchedIndex, "candidates", candidateKeys.size());
         }
         byte[] phoneProof = hmac(toBandKey, BandMessages.join(phoneNonce, challenge.nonce()));
         String region = Locale.getDefault().getCountry();
@@ -277,6 +308,7 @@ final class BandProtocol implements AutoCloseable {
         trace.event("auth.verified", "mode", activeMode);
         // ACKs still reach the device while the user decides whether to install.
         wire.collectReplies(false);
+        return matchedIndex;
     }
 
     private void throwAuthError(int code) throws InstallFailure {

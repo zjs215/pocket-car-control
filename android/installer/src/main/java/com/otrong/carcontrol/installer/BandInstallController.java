@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -607,11 +608,11 @@ final class BandInstallController {
             diagnostics.readLatestLogFolder(() -> prepareBand(false, installAfter));
             return;
         }
-        byte[] key;
+        List<byte[]> candidateKeys;
         try {
-            key = manual.isEmpty() && diagnostics.hasImportedKeys()
-                    ? diagnostics.copyImportedKey(mac)
-                    : BandProtocol.parseKey(manual);
+            candidateKeys = manual.isEmpty() && diagnostics.hasImportedKeys()
+                    ? diagnostics.copyImportedKeys(mac)
+                    : Collections.singletonList(BandProtocol.parseKey(manual));
         } catch (IllegalArgumentException invalid) {
             trace.event("connect.key_unavailable", "manual", !manual.isEmpty());
             if (manual.isEmpty()) requestBandLog(installAfter);
@@ -621,7 +622,7 @@ final class BandInstallController {
             }
             return;
         }
-        if (key == null) {
+        if (candidateKeys.isEmpty()) {
             trace.event("connect.key_unmatched");
             host.setStatus(activity.getString(R.string.band_log_no_match));
             requestBandLog(installAfter);
@@ -636,7 +637,7 @@ final class BandInstallController {
         observedBandTrace = trace;
         observeBandUntil = SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4);
         trace.event("connect.parameters", "profile", profile, "prefers_v1", profile.prefersV1Spp(),
-                "bond", bondState, "manual_key", !manual.isEmpty());
+                "bond", bondState, "manual_key", !manual.isEmpty(), "candidates", candidateKeys.size());
         runner.runOperation(activity.getString(R.string.band_connect), installAfter ? 210 : 150, false,
                 operation -> {
                     operation.setBandTrace(trace);
@@ -650,12 +651,14 @@ final class BandInstallController {
                                 == PackageManager.PERMISSION_GRANTED) && adapter.isDiscovering()) {
                             adapter.cancelDiscovery();
                         }
-                        return new PreparedBand(openBand(device, mac, key, profile, operation, trace), selected);
+                        return new PreparedBand(openBand(device, mac, candidateKeys, profile, operation, trace), selected);
                     } catch (Exception failure) {
                         trace.failure("connect.operation_failed", failure);
                         throw failure;
                     } finally {
-                        Arrays.fill(key, (byte) 0);
+                        for (byte[] candidate : candidateKeys) {
+                            if (candidate != null) Arrays.fill(candidate, (byte) 0);
+                        }
                     }
                 }, prepared -> {
                     BandSession session = prepared.session();
@@ -721,7 +724,7 @@ final class BandInstallController {
     }
 
     @SuppressLint("MissingPermission")
-    private BandSession openBand(BluetoothDevice device, String mac, byte[] key, WearableProfile profile,
+    private BandSession openBand(BluetoothDevice device, String mac, List<byte[]> candidateKeys, WearableProfile profile,
                                  InstallerOperationRunner.Operation operation, BandDiagnostics.Trace trace)
             throws Exception {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
@@ -732,7 +735,7 @@ final class BandInstallController {
         if (prefersV1 && device.getBondState() == BluetoothDevice.BOND_BONDED) {
             trace.event("v1.direct_bonded_try");
             operation.report("正在通过已配对蓝牙直连穿戴设备", -1);
-            BandSession directCandidate = tryConnectAndAuth(device, mac, key, profile, false, operation, trace, true);
+            BandSession directCandidate = tryConnectAndAuth(device, mac, candidateKeys, profile, false, operation, trace, true);
             if (directCandidate != null) {
                 trace.event("v1.direct_bonded_ok");
                 return directCandidate;
@@ -744,10 +747,10 @@ final class BandInstallController {
         trace.event("pairing.begin", "bond", device.getBondState());
         awaitPairing(device, operation, trace);
         trace.event("pairing.end", "bond", device.getBondState());
-        return tryConnectAndAuth(device, mac, key, profile, !prefersV1, operation, trace, false);
+        return tryConnectAndAuth(device, mac, candidateKeys, profile, !prefersV1, operation, trace, false);
     }
 
-    private BandSession tryConnectAndAuth(BluetoothDevice device, String mac, byte[] key,
+    private BandSession tryConnectAndAuth(BluetoothDevice device, String mac, List<byte[]> candidateKeys,
                                           WearableProfile profile, boolean preferDirectChannel,
                                           InstallerOperationRunner.Operation operation,
                                           BandDiagnostics.Trace trace, boolean swallowLinkErrors)
@@ -772,8 +775,8 @@ final class BandInstallController {
                 }
                 throw new BandConnectionFailure(failed);
             }
-            operation.report("正在认证手环", -1);
-            candidate.protocol.authenticate(key, Build.VERSION.SDK_INT, Build.MODEL);
+            operation.report(candidateKeys.size() > 1 ? "正在自动匹配手环 AuthKey" : "正在认证手环", -1);
+            candidate.protocol.authenticate(candidateKeys, Build.VERSION.SDK_INT, Build.MODEL);
             authenticated = true;
             return candidate;
         } catch (InterruptedException interrupted) {

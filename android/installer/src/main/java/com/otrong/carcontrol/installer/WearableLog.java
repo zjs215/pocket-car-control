@@ -38,17 +38,18 @@ final class WearableLog {
     private static final String[] MODEL_FIELDS = {"model", "deviceModel", "productModel", "subModel", "sku"};
     private static final Pattern KEY_FIELD = Pattern.compile(
             "(?i)(?<![\\w])(?:\"(?:encryptKey|authKey)\"\\s*:\\s*\""
-                    + "|(?:encryptKey|authKey)\\s*=\\s*)(?:0x)?([0-9a-f]{32})(?=$|[\"\\s,})])");
+                    + "|'(?:encryptKey|authKey)'\\s*:\\s*'"
+                    + "|(?:encryptKey|authKey)\\s*[=:]\\s*['\"]?)(?:0x)?([0-9a-f]{32})(?=$|['\"\\s,})\\]])");
     private static final Pattern ADDRESS = Pattern.compile("(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}");
     private static final Pattern COMPACT_ADDRESS = Pattern.compile("[0-9a-fA-F]{12}");
     private static final Pattern TEXT_DEVICE = Pattern.compile("(?<!\\w)(?:DeviceInfo|DeviceDetail)\\(");
     private static final Pattern TEXT_ADDRESS = Pattern.compile("(?i)(?<!\\w)(?:"
-            + String.join("|", ADDRESS_FIELDS) + ")\\s*=\\s*\"?((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12})"
-            + "(?=$|[\"\\s,})])");
+            + String.join("|", ADDRESS_FIELDS) + ")\\s*[=:]\\s*['\"]?((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12})"
+            + "(?=$|['\"\\s,})\\]])");
     private static final Pattern TEXT_NAME = Pattern.compile("(?i)(?<!\\w)(?:"
-            + String.join("|", NAME_FIELDS) + ")\\s*=\\s*(?:\"([^\"\\r\\n]{1,64})\"|([^,\\r\\n()]{1,64}))");
+            + String.join("|", NAME_FIELDS) + ")\\s*[=:]\\s*(?:\"([^\"\\r\\n]{1,64})\"|'([^'\\r\\n]{1,64})'|([^,\\r\\n(){}]{1,64}))");
     private static final Pattern TEXT_MODEL = Pattern.compile("(?i)(?<!\\w)(?:"
-            + String.join("|", MODEL_FIELDS) + ")\\s*=\\s*(?:\"([^\"\\r\\n]{1,64})\"|([^,\\r\\n()]{1,64}))");
+            + String.join("|", MODEL_FIELDS) + ")\\s*[=:]\\s*(?:\"([^\"\\r\\n]{1,64})\"|'([^'\\r\\n]{1,64})'|([^,\\s\\r\\n(){}]{1,64}))");
     private static final Pattern KEY = Pattern.compile("(?:0[xX])?[0-9a-fA-F]{32}");
 
     record DeviceRecord(String address, String displayName, String model, WearableProfile profile) {
@@ -92,10 +93,7 @@ final class WearableLog {
             }
             if (entries == 0) throw new InstallFailure("请选择小米运动健康导出的日志 ZIP。");
             if (!keys.found()) {
-                throw new InstallFailure("这份日志里未找到可用的 AuthKey。请先连接手环并同步，再重新导出日志。");
-            }
-            if (keys.devices.isEmpty() && keys.ambiguousUnbound) {
-                throw new InstallFailure("日志里的多把 AuthKey 缺少对应的设备地址。请在小米运动健康连接并同步目标穿戴，再导出新日志，或为所选设备手动填写 AuthKey。");
+                throw new InstallFailure("这份日志里未找到可用的 AuthKey。请先连接手环并同步，再重新导出日志；若多次导出仍无密钥，建议卸载并重新安装「小米运动健康」App 后重试。");
             }
             return keys;
         } catch (IOException | InterruptedException | RuntimeException failure) {
@@ -187,12 +185,19 @@ final class WearableLog {
         return best;
     }
 
+    private static String firstGroup(Matcher matcher) {
+        for (int i = 1; i <= matcher.groupCount(); i++) {
+            String value = matcher.group(i);
+            if (value != null) return value;
+        }
+        return null;
+    }
+
     private static String bestTextName(String record) {
         String best = "";
         Matcher matcher = TEXT_NAME.matcher(record);
         while (matcher.find()) {
-            String raw = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-            String candidate = sanitizeMeta(raw);
+            String candidate = sanitizeMeta(firstGroup(matcher));
             best = chooseBetterName(best, candidate);
             if (WearableProfile.fromLogMetadata(best, "") != null) return best;
         }
@@ -203,8 +208,7 @@ final class WearableLog {
         String best = "";
         Matcher matcher = TEXT_MODEL.matcher(record);
         while (matcher.find()) {
-            String raw = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-            String candidate = sanitizeMeta(raw);
+            String candidate = sanitizeMeta(firstGroup(matcher));
             best = chooseBetterModel(best, candidate);
             if (WearableProfile.fromLogMetadata("", best) != null) return best;
         }
@@ -272,13 +276,38 @@ final class WearableLog {
             start = line.indexOf('{', end);
         }
         if (readTextBindings(line, keys, priority) || parsed) return;
+        if (readFlatLineBinding(line, keys, priority)) return;
 
-        // Some log versions emit just the field. It has no dependable
-        // address and can only be used when it is the sole unbound key.
+        // Some log versions emit bare encryptKey/authKey fields without an address.
+        // Retain all distinct candidates so the handshake can cryptographically match
+        // the connected wearable's challenge HMAC automatically.
         Matcher fields = KEY_FIELD.matcher(line);
         while (fields.find()) {
             keys.add("", fields.group(1), "", "", priority);
         }
+    }
+
+    private static boolean readFlatLineBinding(String line, Keys keys, int priority) throws InstallFailure {
+        Matcher addresses = TEXT_ADDRESS.matcher(line);
+        String uniqueMac = "";
+        while (addresses.find()) {
+            String candidate = address(addresses.group(1));
+            if (candidate.isEmpty()) continue;
+            if (!uniqueMac.isEmpty() && !uniqueMac.equals(candidate)) return false;
+            uniqueMac = candidate;
+        }
+        if (uniqueMac.isEmpty()) return false;
+
+        Matcher fields = KEY_FIELD.matcher(line);
+        String uniqueKey = "";
+        while (fields.find()) {
+            String candidate = fields.group(1);
+            if (candidate == null || candidate.matches("(?i)0{32}")) continue;
+            if (!uniqueKey.isEmpty() && !uniqueKey.equalsIgnoreCase(candidate)) return false;
+            uniqueKey = candidate;
+        }
+        if (uniqueKey.isEmpty()) return false;
+        return keys.add(uniqueMac, uniqueKey, bestTextName(line), bestTextModel(line), priority);
     }
 
     private static boolean readTextBindings(String line, Keys keys, int priority) throws InstallFailure {
@@ -428,12 +457,22 @@ final class WearableLog {
             }
         }
 
-        private record Key(byte[] value, int priority) {}
+        private static final class UnboundKey {
+            final byte[] value;
+            int priority;
+            long order;
+
+            UnboundKey(byte[] value, int priority, long order) {
+                this.value = value;
+                this.priority = priority;
+                this.order = order;
+            }
+        }
 
         private final Map<String, DeviceEntry> devices = new HashMap<>();
         private final Map<String, PendingMeta> pendingMeta = new HashMap<>();
-        private Key unbound;
-        private boolean ambiguousUnbound;
+        private final List<UnboundKey> unboundKeys = new ArrayList<>();
+        private long unboundSequence;
 
         private void updateMetadata(String address, String name, String model, int priority) {
             if (address.isEmpty() || (name.isEmpty() && model.isEmpty())) return;
@@ -455,18 +494,33 @@ final class WearableLog {
             if (!KEY.matcher(text).matches() || text.matches("(?:0[xX])?0{32}")) return false;
             byte[] value = BandProtocol.parseKey(text);
             if (address.isEmpty()) {
-                if (ambiguousUnbound) {
-                    Arrays.fill(value, (byte) 0);
-                } else if (unbound == null) {
-                    unbound = new Key(value, priority);
-                } else if (!Arrays.equals(unbound.value(), value)) {
-                    Arrays.fill(unbound.value(), (byte) 0);
-                    Arrays.fill(value, (byte) 0);
-                    unbound = null;
-                    ambiguousUnbound = true;
-                } else {
-                    Arrays.fill(value, (byte) 0);
+                for (UnboundKey existing : unboundKeys) {
+                    if (Arrays.equals(existing.value, value)) {
+                        Arrays.fill(value, (byte) 0);
+                        existing.priority = Math.max(existing.priority, priority);
+                        existing.order = ++unboundSequence;
+                        return true;
+                    }
                 }
+                if (unboundKeys.size() >= MAX_DEVICES) {
+                    int evictIndex = 0;
+                    for (int i = 1; i < unboundKeys.size(); i++) {
+                        UnboundKey cur = unboundKeys.get(i);
+                        UnboundKey min = unboundKeys.get(evictIndex);
+                        if (cur.priority < min.priority
+                                || (cur.priority == min.priority && cur.order < min.order)) {
+                            evictIndex = i;
+                        }
+                    }
+                    UnboundKey min = unboundKeys.get(evictIndex);
+                    if (priority < min.priority) {
+                        Arrays.fill(value, (byte) 0);
+                        return true;
+                    }
+                    Arrays.fill(min.value, (byte) 0);
+                    unboundKeys.remove(evictIndex);
+                }
+                unboundKeys.add(new UnboundKey(value, priority, ++unboundSequence));
                 return true;
             }
             DeviceEntry previous = devices.get(address);
@@ -499,11 +553,19 @@ final class WearableLog {
         }
 
         private boolean found() {
-            return !devices.isEmpty() || unbound != null || ambiguousUnbound;
+            return !devices.isEmpty() || !unboundKeys.isEmpty();
         }
 
         int deviceCount() {
             return devices.size();
+        }
+
+        int unboundCount() {
+            return unboundKeys.size();
+        }
+
+        boolean hasMultipleUnboundKeys() {
+            return unboundKeys.size() > 1;
         }
 
         boolean hasAddress(String selectedAddress) {
@@ -511,12 +573,48 @@ final class WearableLog {
         }
 
         boolean matches(String selectedAddress) {
-            return key(address(selectedAddress)) != null;
+            String normalized = address(selectedAddress);
+            if (normalized.isEmpty()) return false;
+            return devices.containsKey(normalized) || !unboundKeys.isEmpty();
         }
 
         byte[] copyFor(String selectedAddress) {
-            byte[] key = key(address(selectedAddress));
-            return key == null ? null : key.clone();
+            List<byte[]> candidates = copyCandidatesFor(selectedAddress);
+            if (candidates.isEmpty()) return null;
+            for (int i = 1; i < candidates.size(); i++) {
+                Arrays.fill(candidates.get(i), (byte) 0);
+            }
+            return candidates.get(0);
+        }
+
+        List<byte[]> copyCandidatesFor(String selectedAddress) {
+            String normalized = address(selectedAddress);
+            if (normalized.isEmpty()) return List.of();
+            List<byte[]> result = new ArrayList<>();
+            DeviceEntry exact = devices.get(normalized);
+            if (exact != null) {
+                result.add(exact.value.clone());
+            }
+            if (!unboundKeys.isEmpty()) {
+                List<UnboundKey> ordered = new ArrayList<>(unboundKeys);
+                ordered.sort((a, b) -> {
+                    int prio = Integer.compare(b.priority, a.priority);
+                    return prio != 0 ? prio : Long.compare(b.order, a.order);
+                });
+                for (UnboundKey item : ordered) {
+                    boolean duplicate = false;
+                    for (byte[] existing : result) {
+                        if (Arrays.equals(existing, item.value)) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate) {
+                        result.add(item.value.clone());
+                    }
+                }
+            }
+            return result;
         }
 
         DeviceRecord device(String selectedAddress) {
@@ -543,23 +641,13 @@ final class WearableLog {
             return Collections.unmodifiableList(records);
         }
 
-        private byte[] key(String normalizedAddress) {
-            if (normalizedAddress.isEmpty()) return null;
-            if (devices.isEmpty() && !ambiguousUnbound) {
-                return unbound == null ? null : unbound.value();
-            }
-            DeviceEntry entry = devices.get(normalizedAddress);
-            return entry == null ? null : entry.value;
-        }
-
         @Override
         public void close() {
             devices.values().forEach(entry -> Arrays.fill(entry.value, (byte) 0));
             devices.clear();
             pendingMeta.clear();
-            if (unbound != null) Arrays.fill(unbound.value(), (byte) 0);
-            unbound = null;
-            ambiguousUnbound = false;
+            unboundKeys.forEach(item -> Arrays.fill(item.value, (byte) 0));
+            unboundKeys.clear();
         }
     }
 }

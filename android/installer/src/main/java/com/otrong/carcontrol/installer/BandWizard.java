@@ -50,7 +50,7 @@ final class BandWizard {
         if (stage.contains("发送 RPK") || stage.contains("请求设备安装") || stage.contains("初始化穿戴安装")) {
             return TransferNode.PUSH_RPK;
         }
-        if (stage.contains("认证") || stage.contains("正在连接穿戴设备")) {
+        if (stage.contains("认证") || stage.contains("匹配") || stage.contains("AuthKey") || stage.contains("正在连接穿戴设备")) {
             return TransferNode.AUTHENTICATE;
         }
         if (stage.contains("配对") || stage.contains("直连") || stage.contains("准备穿戴安装包")

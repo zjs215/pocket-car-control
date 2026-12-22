@@ -82,7 +82,7 @@
     <string name="band_log_title">导入运动健康日志自动识别</string>
     <string name="band_health_help">如何导出运动健康日志</string>
     <string name="band_go_export">去运动健康导出</string>
-    <string name="band_log_guide">1. 打开小米运动健康，确认穿戴设备已连接，并下拉同步一次。\n\n2. 进入「我的 → 关于」，连续点击页面上方的小米运动健康图标，直到弹出导出或迁移日志提示，点「确定」等待完成。\n\n3. 导出的 ZIP 通常保存在「下载 → wearablelog」（若提示其他目录，以提示为准）。\n\n4. 切回助手：已授权 wearablelog 目录会自动识别设备型号与 AuthKey；首次使用点「授权日志目录以自动读取」或「选 ZIP」即可。</string>
+    <string name="band_log_guide">1. 打开小米运动健康，确认穿戴设备已连接，并下拉同步一次。\n\n2. 进入「我的 → 关于」，连续点击页面上方的小米运动健康图标，直到弹出导出或迁移日志提示，点「确定」等待完成。\n\n3. 导出的 ZIP 通常保存在「下载 → wearablelog」（若提示其他目录，以提示为准）。\n\n4. 切回助手：已授权 wearablelog 目录会自动识别设备型号与 AuthKey；首次使用点「授权日志目录以自动读取」或「选 ZIP」即可。\n\n提示：若日志里有多把无地址 AuthKey，助手会在连接时自动逐把匹配；若因历史残留旧密钥导致始终不匹配，建议卸载并重新安装「小米运动健康」App，重新连接同步后再导出日志。</string>
     <string name="band_import_zip">选 ZIP</string>
     <string name="catalog_return_current">返回当前设备：%1$s ›</string>
     <string name="catalog_resume_saved">继续上次设备：%1$s ›</string>
@@ -164,7 +164,9 @@
     <string name="band_log_select_device">已读取日志。请先选择要安装的穿戴设备。</string>
     <string name="band_log_select_multiple">日志中有 %1$d 台设备的 AuthKey。请选择要安装的穿戴设备，助手会按蓝牙地址匹配。</string>
     <string name="band_log_unbound">日志中的单把 AuthKey 未标记地址。请确认所选设备就是导出日志时同步的设备。</string>
-    <string name="band_log_no_match">所选设备在日志中没有可匹配的 AuthKey。</string>
+    <string name="band_log_multi_unbound">日志含 %1$d 把未标记地址的 AuthKey，点「安装或更新」将自动逐把匹配；若均不匹配，建议卸载并重新安装「小米运动健康」App，重新连接同步后再导出新日志。</string>
+    <string name="band_log_select_device_multi_unbound">日志含 %1$d 把未标记地址的 AuthKey。请先选择要安装的穿戴设备，连接时将自动匹配；若仍失败建议卸载重装小米运动健康。</string>
+    <string name="band_log_no_match">所选设备在日志中没有可匹配的 AuthKey。若曾换绑设备或残留多把旧密钥，建议卸载并重新安装「小米运动健康」App，重新连接同步目标穿戴后再导出新日志。</string>
     <string name="band_scan_filter">仅显示已识别的穿戴和日志匹配设备</string>
     <string name="band_vehicle_excluded">此地址属于车机蓝牙。请选择要安装的手环或手表。</string>
     <string name="watch_host">手表无线调试 IP</string>

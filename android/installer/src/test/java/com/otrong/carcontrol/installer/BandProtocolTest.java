@@ -19,6 +19,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -106,6 +107,74 @@ public class BandProtocolTest {
         assertEquals(4096, BandProtocol.transferSlice(0, 0));
         assertEquals(2048, BandProtocol.transferSlice(0, 0, true));
         assertEquals(1024, BandProtocol.transferSlice(0, 1024, true));
+    }
+
+    @Test(timeout = 10000)
+    public void matchesTrueAuthKeyFromMultipleCandidatesInSingleSppV1HandshakeAndInstalls() throws Exception {
+        byte[] wrong1 = hex("11111111222222223333333344444444");
+        byte[] wrong2 = hex("aaaaaaaabbbbbbbbccccccccdddddddd");
+        byte[] rpkFixture = new byte[2048];
+        new Random(21).nextBytes(rpkFixture);
+        ExecutorService band = Executors.newSingleThreadExecutor();
+        try (PipedInputStream phoneIn = new PipedInputStream(16384);
+             PipedOutputStream bandOut = new PipedOutputStream(phoneIn);
+             PipedInputStream bandIn = new PipedInputStream(16384);
+             PipedOutputStream phoneOut = new PipedOutputStream(bandIn);
+             BandWire wire = new BandWire(phoneIn, phoneOut, BandWire.Mode.V1, BandDiagnostics.Trace.OFF);
+             BandProtocol protocol = new BandProtocol(wire, BandWire.Mode.V1, false, BandDiagnostics.Trace.OFF)) {
+            Future<?> hardware = band.submit(() -> {
+                try (PipedOutputStream output = bandOut) {
+                    emulateV1Band(new DataInputStream(bandIn), output, rpkFixture, false);
+                }
+                return null;
+            });
+            int matched = protocol.authenticate(List.of(wrong1, wrong2, TEST_KEY), 35, "Xiaomi 15");
+            assertEquals(2, matched);
+            assertTrue(protocol.keepSessionAlive());
+            BandProtocol.Result result = protocol.install(rpkFixture, VELA_PACKAGE, (stage, percent) -> {});
+            hardware.get(3, TimeUnit.SECONDS);
+            assertEquals(BandProtocol.Result.CONFIRMED, result);
+        } finally {
+            band.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void advisesReinstallingMiFitnessWhenAllMultipleCandidateKeysMismatchChallenge() throws Exception {
+        byte[] wrong1 = hex("11111111222222223333333344444444");
+        byte[] wrong2 = hex("aaaaaaaabbbbbbbbccccccccdddddddd");
+        ExecutorService band = Executors.newSingleThreadExecutor();
+        try (PipedInputStream phoneIn = new PipedInputStream(16384);
+             PipedOutputStream bandOut = new PipedOutputStream(phoneIn);
+             PipedInputStream bandIn = new PipedInputStream(16384);
+             PipedOutputStream phoneOut = new PipedOutputStream(bandIn);
+             BandWire wire = new BandWire(phoneIn, phoneOut, BandWire.Mode.V1, BandDiagnostics.Trace.OFF);
+             BandProtocol protocol = new BandProtocol(wire, BandWire.Mode.V1, false, BandDiagnostics.Trace.OFF)) {
+            Future<?> hardware = band.submit(() -> {
+                try (PipedOutputStream output = bandOut) {
+                    DataInputStream in = new DataInputStream(bandIn);
+                    BandWire.Frame nonceFrame = BandWire.decodeV1(in);
+                    byte[] phoneNonce = Arrays.copyOfRange(nonceFrame.payload(),
+                            nonceFrame.payload().length - 16, nonceFrame.payload().length);
+                    byte[] watchNonce = hex("11223344556677889900aabbccddeeff");
+                    byte[] material = BandProtocol.sessionMaterial(TEST_KEY, phoneNonce, watchNonce);
+                    byte[] toPhoneKey = Arrays.copyOfRange(material, 0, 16);
+                    Mac hmac = Mac.getInstance("HmacSHA256");
+                    hmac.init(new SecretKeySpec(toPhoneKey, "HmacSHA256"));
+                    byte[] proof = hmac.doFinal(BandMessages.join(watchNonce, phoneNonce));
+                    replyV1(output, 1, BandMessages.join(hex("0801101a"), BandMessages.bytes(3, BandMessages.bytes(31,
+                            BandMessages.join(BandMessages.bytes(1, watchNonce), BandMessages.bytes(2, proof))))), null, null);
+                }
+                return null;
+            });
+            InstallFailure error = assertThrows(InstallFailure.class,
+                    () -> protocol.authenticate(List.of(wrong1, wrong2), 35, "Xiaomi 15"));
+            hardware.get(3, TimeUnit.SECONDS);
+            assertTrue(error.getMessage().contains("2 把 AuthKey 均与当前设备不匹配"));
+            assertTrue(error.getMessage().contains("卸载并重新安装「小米运动健康」"));
+        } finally {
+            band.shutdownNow();
+        }
     }
 
     @Test(timeout = 10000)

@@ -2,6 +2,7 @@ package com.otrong.carcontrol.installer;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
@@ -124,10 +125,59 @@ public class WearableLogTest {
     }
 
     @Test
-    public void refusesUnboundKeysWhenMoreThanOneCouldApply() {
-        InstallFailure error = assertThrows(InstallFailure.class, () -> WearableLog.read(zip("XiaomiFit.device.log",
-                "encryptKey=" + KEY_A + "\nencryptKey=" + KEY_B)));
-        assertTrue(error.getMessage().contains("多把"));
+    public void retainsMultipleUnboundKeysNewestAndHighestPriorityFirstForHandshakeAutoMatch() throws Exception {
+        String rotatedOld = "encryptKey=" + KEY_A;
+        String activeDeviceLog = "encryptKey=" + KEY_A + "\nencryptKey=" + KEY_B;
+        try (WearableLog.Keys keys = WearableLog.read(zip(
+                "XiaomiFit.device.log.1", rotatedOld,
+                "XiaomiFit.device.log", activeDeviceLog))) {
+            assertEquals(0, keys.deviceCount());
+            assertEquals(2, keys.unboundCount());
+            assertTrue(keys.hasMultipleUnboundKeys());
+            assertFalse(keys.matches(""));
+            assertTrue(keys.matches(FIRST));
+            assertTrue(keys.copyCandidatesFor("").isEmpty());
+
+            List<byte[]> candidates = keys.copyCandidatesFor(FIRST);
+            assertEquals(2, candidates.size());
+            assertArrayEquals(BandProtocol.parseKey(KEY_B), candidates.get(0));
+            assertArrayEquals(BandProtocol.parseKey(KEY_A), candidates.get(1));
+        }
+    }
+
+    @Test
+    public void extractsFlatAndSingleQuotedObfuscatedDeviceBindings() throws Exception {
+        String obfuscated = "03-22 15:08 BleAuth: ek0{mac='" + FIRST + "', deviceName='小米手环 9', encryptKey='" + KEY_A + "'}";
+        String flatLine = "03-22 15:09 ConnectMgr: connect deviceMac=" + SECOND + " model=miwear.watch.n67 authKey=" + KEY_B;
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", obfuscated + "\n" + flatLine))) {
+            assertEquals(2, keys.deviceCount());
+            assertEquals(0, keys.unboundCount());
+            assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
+            assertArrayEquals(BandProtocol.parseKey(KEY_B), keys.copyFor(SECOND));
+            assertEquals(WearableProfile.STRAIGHT_BAND, keys.device(FIRST).profile());
+            assertEquals(WearableProfile.BAND_9_PRO, keys.device(SECOND).profile());
+        }
+    }
+
+    @Test
+    public void allowsUnboundFallbackCandidatesEvenWhenAnotherOldDeviceHasExplicitMac() throws Exception {
+        String oldBound = binding(FIRST, KEY_A);
+        String newUnbound = "authKey=" + KEY_B;
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", oldBound + "\n" + newUnbound))) {
+            assertEquals(1, keys.deviceCount());
+            assertEquals(1, keys.unboundCount());
+            // Exact MAC gets its bound key first, followed by unbound fallback.
+            List<byte[]> forFirst = keys.copyCandidatesFor(FIRST);
+            assertEquals(2, forFirst.size());
+            assertArrayEquals(BandProtocol.parseKey(KEY_A), forFirst.get(0));
+            assertArrayEquals(BandProtocol.parseKey(KEY_B), forFirst.get(1));
+
+            // Newly paired band without explicit MAC in log still gets the unbound key candidate.
+            assertTrue(keys.matches(SECOND));
+            List<byte[]> forSecond = keys.copyCandidatesFor(SECOND);
+            assertEquals(1, forSecond.size());
+            assertArrayEquals(BandProtocol.parseKey(KEY_B), forSecond.get(0));
+        }
     }
 
     @Test
