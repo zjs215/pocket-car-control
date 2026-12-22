@@ -41,7 +41,7 @@ public final class ArcfoxBrandPackTest {
         assertEquals("ARCFOX", pack.id());
         assertEquals("极狐", pack.name());
         assertEquals(2, pack.version());
-        assertEquals(201, pack.minPhoneVersionCode());
+        assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("3.4.37", pack.officialVersionName());
         assertEquals("com.bjev.arcfox", pack.packageName());
         assertEquals("com.arcfox.widget.RemoteControlWidgetProvider", pack.provider());

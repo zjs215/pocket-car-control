@@ -42,7 +42,7 @@ public final class AionBrandPackTest {
         assertEquals("AION", pack.id());
         assertEquals("广汽埃安", pack.name());
         assertEquals(1, pack.version());
-        assertEquals(201, pack.minPhoneVersionCode());
+        assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("3.9.26", pack.officialVersionName());
         assertEquals("com.gacne.www", pack.packageName());
         assertEquals("com.gacne.www.main.widget.MiddleAppWidget", pack.provider());
