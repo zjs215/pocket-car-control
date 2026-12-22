@@ -192,6 +192,26 @@ test('quick-pair auto-connects on open, performs BandMessage v1 handshake, rende
   assert.equal(ctrl.getState().longPressEnabled, true)
   assert.equal(ctrl.getState().hapticsEnabled, false)
 
+  // Live brand-switch config push clears old ZEEKR slots and pulls fresh status even when dial.rev is unchanged
+  const sentBeforeSwitch = sentRequests.filter((r) => r.method === 'BAND_MESSAGE').length
+  ctrl.onSidePush({
+    type: 'PHONE_PUSH',
+    messages: [JSON.stringify({
+      v: 1,
+      id: 'cfg_deepal',
+      type: 'config',
+      brand: 'DEEPAL',
+      brandName: '深蓝汽车',
+      trigger: 'dialog',
+      haptics: true,
+      dial: { rev: 0 }
+    })]
+  })
+  const sentAfterSwitch = sentRequests.filter((r) => r.method === 'BAND_MESSAGE')
+  assert.equal(sentAfterSwitch.length, sentBeforeSwitch + 1)
+  assert.equal(JSON.parse(sentAfterSwitch.at(-1).payload).type, 'status')
+  await new Promise((r) => setTimeout(r, 20))
+
   ctrl.onDestroy()
 })
 

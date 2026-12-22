@@ -981,11 +981,53 @@ export function createZeppGarageController(options) {
     if (!msg || typeof msg !== 'object' || msg.v !== PROTOCOL_VERSION) return
 
     if (msg.type === 'config') {
+      const hasBrand = typeof msg.brand === 'string' && msg.brand.length > 0
+      const brandChanged = hasBrand && msg.brand !== brand
       const prevRev = dialConfig && typeof dialConfig.rev === 'number' ? dialConfig.rev : -1
+      if (brandChanged) {
+        clearHold()
+        autoExecuteAction = ''
+        brand = msg.brand
+        brandName = typeof msg.brandName === 'string' ? msg.brandName : ''
+        if (pendingReq && pendingReq.type !== 'hello') {
+          clearPendingRequest()
+        }
+        view.confirmVisible = false
+        view.confirmToken = ''
+        view.confirmAction = ''
+        view.confirmActionLabel = ''
+        view.confirmTitle = ''
+        view.confirmBody = ''
+        view.executing = false
+        mappedActions = []
+        availableActions = []
+        tapActions = []
+        blockedReasons = {}
+        lockState = ''
+        controlDirections = {}
+        controlStates = {}
+        lynkLabels = {}
+        phoneConfirmation = false
+        controlPending = false
+        controlNotice = '正在同步' + (brandName || '车辆') + '车况…'
+        dialConfig = null
+        view.vehicleName = brandName || '我的座驾'
+        view.heroValue = '--'
+        view.heroUnit = 'km'
+        view.energyItems = []
+        view.motion = ''
+        view.isCached = false
+        view.updatedText = '同步中'
+      } else if (hasBrand && typeof msg.brandName === 'string') {
+        brandName = msg.brandName
+      }
       applyRemoteSettings(msg)
       rebuildSlots()
       emit()
-      if (msg.dial && typeof msg.dial === 'object' && msg.dial.rev !== prevRev && bridgeState === 'paired' && handshakeDone && !pendingReq && !view.confirmVisible) {
+      const dialChanged = !!(msg.dial && typeof msg.dial === 'object' && msg.dial.rev !== prevRev)
+      if (brandChanged && bridgeState === 'paired' && handshakeDone) {
+        requestStatus()
+      } else if (dialChanged && bridgeState === 'paired' && handshakeDone && !pendingReq && !view.confirmVisible) {
         requestStatus()
       }
       return

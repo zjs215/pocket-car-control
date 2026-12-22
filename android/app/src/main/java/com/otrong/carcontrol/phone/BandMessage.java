@@ -61,9 +61,16 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     }
 
     static String configPush(String trigger, boolean haptics, JSONObject dial) throws JSONException {
+        return configPush(trigger, haptics, dial, "", "");
+    }
+
+    static String configPush(String trigger, boolean haptics, JSONObject dial,
+                             String brandId, String brandName) throws JSONException {
         JSONObject payload = envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
                 .put("trigger", normalizeTrigger(trigger))
                 .put("haptics", haptics);
+        if (brandId != null && !brandId.isEmpty()) payload.put("brand", brandId);
+        if (brandName != null && !brandName.isEmpty()) payload.put("brandName", brandName);
         if (dial != null) payload.put("dial", dial);
         return payload.toString();
     }

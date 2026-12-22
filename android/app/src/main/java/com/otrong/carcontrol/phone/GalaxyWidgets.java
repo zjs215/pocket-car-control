@@ -1088,7 +1088,7 @@ class GalaxyWidgets implements BrandAdapter {
             boolean guest = tree.showsGuest(card.view);
             if (card.latest.updatedAt() <= 0L || guest) return Collections.emptyMap();
             if (ConfirmationCoordinator.readStrictRefresh(prefs, config)) {
-                long age = System.currentTimeMillis() - card.latest.updatedAt();
+                long age = externalControlReadingAgeMs(System.currentTimeMillis());
                 if (age < 0L || age > EXTERNAL_CONTROL_MAX_AGE_MS) return Collections.emptyMap();
             }
         }
@@ -1637,6 +1637,31 @@ class GalaxyWidgets implements BrandAdapter {
         return card.confirmedReadingElapsed >= 0L && age >= 0L
                 && age <= KeyLockRefreshCoordinator.MAX_STALE_LOCK_AGE_MS && card.confirmedReadingWall <= now
                 ? Math.max(card.confirmedReadingWall, report) : report;
+    }
+
+    static boolean isOwnerStrictRefreshStale(boolean hasOwnerButtons, boolean strictRefresh,
+                                             boolean normalLayout, boolean validReading,
+                                             boolean guest, boolean loading, boolean confirming,
+                                             long updatedAt, long readingAgeMs) {
+        return hasOwnerButtons && strictRefresh && normalLayout && validReading
+                && !guest && !loading && !confirming && updatedAt > 0L
+                && (readingAgeMs < 0L || readingAgeMs > EXTERNAL_CONTROL_MAX_AGE_MS);
+    }
+
+    @Override public boolean isStrictRefreshStale() {
+        if (config.ownerButtons == null || config.readOnly()
+                || !ConfirmationCoordinator.readStrictRefresh(prefs, config)) {
+            return false;
+        }
+        Card card = primary();
+        if (card == null || !hasNormalLayout(card) || (config.external() && !card.validReading)) {
+            return false;
+        }
+        long age = externalControlReadingAgeMs(card.latest.updatedAt(), card.confirmedReadingElapsed,
+                System.currentTimeMillis(), SystemClock.elapsedRealtime());
+        return isOwnerStrictRefreshStale(true, true, true, card.validReading,
+                tree.showsGuest(card.view), tree.loading(card.view), tree.confirmationVisible(card.view),
+                card.latest.updatedAt(), age);
     }
 
     long externalControlReadingAgeMs(long nowWallMs) {

@@ -150,6 +150,14 @@ public final class WidgetReadingsTest {
         VehicleStatus shortDate = WidgetReadings.parse(distance("510", "km"), energy("", "", null),
                 energy("", "", 65), "", "12.18 11:03", dec18, SHANGHAI);
         assertEquals(Instant.parse("2026-12-18T03:03:00Z").toEpochMilli(), shortDate.updatedAt());
+
+        // Cloud clock up to +5 minutes ahead is accepted, while >5 minutes ahead is rejected
+        VehicleStatus threeMinAhead = WidgetReadings.parse(distance("510", "km"), energy("", "", null),
+                energy("", "", 65), "", "12.18 11:15", dec18, SHANGHAI);
+        assertEquals(Instant.parse("2026-12-18T03:15:00Z").toEpochMilli(), threeMinAhead.updatedAt());
+        VehicleStatus tenMinAhead = WidgetReadings.parse(distance("510", "km"), energy("", "", null),
+                energy("", "", 65), "", "12.18 11:22", dec18, SHANGHAI);
+        assertEquals(VehicleStatus.EMPTY, tenMinAhead);
     }
 
     private static WidgetReadings.Distance distance(String value, String unit) {

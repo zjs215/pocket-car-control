@@ -882,41 +882,50 @@ public final class MainActivity extends Activity {
     private void updateBandControls(Map<CarAction, BrandAdapter.Control> controls) {
         boolean armed = app.isArmed();
         boolean hasReady = controls.values().stream().anyMatch(BrandAdapter.Control::ready);
-        long lynkVerified = app.brand == BrandConfig.LYNKCO
-                ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
-        mappingStatus.setText(app.brand == BrandConfig.LYNKCO
-                ? (lynkVerified < controls.size()
-                        ? "已同步 " + lynkVerified + "/" + controls.size() + " 个功能"
-                        : "已同步 " + controls.size() + " 个功能")
-                : "功能已同步 · " + controls.size() + "/" + app.brand.slots.size());
-        List<String> recognized = new ArrayList<>();
-        if (app.brand == BrandConfig.LYNKCO) {
-            for (BrandAdapter.Control control : controls.values()) {
-                if (control.target() == null) continue;
-                LynkWidgetIcons.Kind icon = control.target().lynkIcon();
-                String item = icon != null ? icon.label()
-                        : (!control.target().lockState().isEmpty() ? control.target().lockState() + "（已标记）" : "");
-                if (!item.isEmpty() && !recognized.contains(item)) recognized.add(item);
-            }
-        }
-        if (app.brand.recognizedIconsOnly()) {
-            for (String slot : app.brand.slots) {
-                String label = "待识别";
-                for (var entry : controls.entrySet()) {
-                    var target = entry.getValue().target();
-                    if (target != null && slot.equals(target.slot())) {
-                        String actionLabel = app.brand.controls != null && app.brand.controls.isIconButtons()
-                                ? app.brand.controls.actionLabels().getOrDefault(entry.getKey(), entry.getKey().label)
-                                : entry.getKey().label;
-                        label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
-                        break;
-                    }
+        boolean showingCockpit = cockpitStage != null && cockpitStage.isShowingCockpit();
+        boolean strictRefreshStale = controls.isEmpty() && app.widgets != null && app.widgets.isStrictRefreshStale();
+        String refreshTarget = showingCockpit ? "座舱卡片右上角刷新" : "下方「刷新车况」";
+        if (strictRefreshStale) {
+            mappingStatus.setText("车况待刷新 · 超 10 分钟");
+            lynkIconStatus.setVisibility(View.VISIBLE);
+            lynkIconStatus.setText("已开启控车前强制刷新 · 请点击" + refreshTarget + "更新后再控车");
+        } else {
+            long lynkVerified = app.brand == BrandConfig.LYNKCO
+                    ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
+            mappingStatus.setText(app.brand == BrandConfig.LYNKCO
+                    ? (lynkVerified < controls.size()
+                            ? "已同步 " + lynkVerified + "/" + controls.size() + " 个功能"
+                            : "已同步 " + controls.size() + " 个功能")
+                    : "功能已同步 · " + controls.size() + "/" + app.brand.slots.size());
+            List<String> recognized = new ArrayList<>();
+            if (app.brand == BrandConfig.LYNKCO) {
+                for (BrandAdapter.Control control : controls.values()) {
+                    if (control.target() == null) continue;
+                    LynkWidgetIcons.Kind icon = control.target().lynkIcon();
+                    String item = icon != null ? icon.label()
+                            : (!control.target().lockState().isEmpty() ? control.target().lockState() + "（已标记）" : "");
+                    if (!item.isEmpty() && !recognized.contains(item)) recognized.add(item);
                 }
-                recognized.add((recognized.size() + 1) + " " + label);
             }
+            if (app.brand.recognizedIconsOnly()) {
+                for (String slot : app.brand.slots) {
+                    String label = "待识别";
+                    for (var entry : controls.entrySet()) {
+                        var target = entry.getValue().target();
+                        if (target != null && slot.equals(target.slot())) {
+                            String actionLabel = app.brand.controls != null && app.brand.controls.isIconButtons()
+                                    ? app.brand.controls.actionLabels().getOrDefault(entry.getKey(), entry.getKey().label)
+                                    : entry.getKey().label;
+                            label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
+                            break;
+                        }
+                    }
+                    recognized.add((recognized.size() + 1) + " " + label);
+                }
+            }
+            lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         }
-        lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
-        if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         boolean hasSystemConfigure = card != null && app.widgets.hasSystemConfigure(card);
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
@@ -924,11 +933,13 @@ public final class MainActivity extends Activity {
         String setupHint = WidgetConfigurationPolicy.setupHint(needsConfig, app.brand.appName);
         String armedHint = !app.brand.externalControl() ? "车控已授权 · 可用米家语音或穿戴端控车"
                 : "车控已授权 · 按授权确认设置执行（默认均需确认）";
+        String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
         boolean compactControl = armed
                 && app.actions.confirmations.pendingMiHome() == null
                 && app.actions.phoneConfirmationCard() == null;
         controlStatus.setVisibility(compactControl ? View.GONE : View.VISIBLE);
         controlStatus.setText(armed ? armedHint
+                : strictRefreshStale ? staleControlHint
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = WidgetConfigurationPolicy.showsConfigureButton(
@@ -942,7 +953,6 @@ public final class MainActivity extends Activity {
             liveBounds.topMargin = desiredTop;
             liveControl.setLayoutParams(liveBounds);
         }
-        boolean showingCockpit = cockpitStage != null && cockpitStage.isShowingCockpit();
         externalRefresh.setVisibility(app.brand.externalControl() && !showingCockpit ? View.VISIBLE : View.GONE);
         externalRefresh.setEnabled(idleForControl);
         externalControl.setVisibility(app.brand.externalControl() && armed && !showingCockpit ? View.VISIBLE : View.GONE);
@@ -952,7 +962,8 @@ public final class MainActivity extends Activity {
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
-        confirmationSettings.setEnabled(controls.values().stream().anyMatch(control -> control.target() != null));
+        confirmationSettings.setEnabled(strictRefreshStale
+                || controls.values().stream().anyMatch(control -> control.target() != null));
         boolean showLynkMark = app.brand == BrandConfig.LYNKCO && hasMarkableLynkSlot();
         lynkManualMark.setVisibility(showLynkMark ? View.VISIBLE : View.GONE);
         voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);

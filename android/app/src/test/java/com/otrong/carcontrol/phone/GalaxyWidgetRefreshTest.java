@@ -85,4 +85,42 @@ public final class GalaxyWidgetRefreshTest {
         assertFalse(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1921, t1921, false, true));
         assertTrue(GalaxyWidgets.confirmedLiveLockEvent(t1921, t1922_18, t1922_18, false, true));
     }
+
+    @Test public void ownerStrictRefreshStaleFlagAndBrandConfigPushPayload() throws Exception {
+        long tboxThirtyMinAgo = 1_000_000L;
+        long nowWall = tboxThirtyMinAgo + 30 * 60_000L;
+
+        // Without live refresh confirmation, 30-min-old T-Box timestamp is stale when strictRefresh=true
+        long unconfirmedAge = GalaxyWidgets.externalControlReadingAgeMs(tboxThirtyMinAgo, -1L, nowWall, 80_000L);
+        assertTrue(GalaxyWidgets.isOwnerStrictRefreshStale(
+                true, true, true, true, false, false, false, tboxThirtyMinAgo, unconfirmedAge));
+
+        // After live refresh confirms reading 5s ago on a parked car, age is 5s -> NOT stale!
+        long confirmedAge = GalaxyWidgets.externalControlReadingAgeMs(tboxThirtyMinAgo, 75_000L, nowWall, 80_000L);
+        assertEquals(5_000L, confirmedAge);
+        assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
+                true, true, true, true, false, false, false, tboxThirtyMinAgo, confirmedAge));
+
+        // Not stale when strictRefresh=false, guest=true, loading=true, confirming=true, or non-owner brand
+        assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
+                true, false, true, true, false, false, false, tboxThirtyMinAgo, unconfirmedAge));
+        assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
+                true, true, true, true, true, false, false, tboxThirtyMinAgo, unconfirmedAge));
+        assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
+                true, true, true, true, false, true, false, tboxThirtyMinAgo, unconfirmedAge));
+        assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
+                false, true, true, true, false, false, false, tboxThirtyMinAgo, unconfirmedAge));
+
+        // BandMessage.configPush embeds brand and brandName on brand-switch push while keeping legacy overload intact
+        org.json.JSONObject legacy = new org.json.JSONObject(BandMessage.configPush("long_press", true));
+        assertEquals("config", legacy.getString("type"));
+        assertEquals("", legacy.optString("brand"));
+
+        org.json.JSONObject switched = new org.json.JSONObject(BandMessage.configPush(
+                "long_press", true, new org.json.JSONObject().put("rev", 0), "DEEPAL", "深蓝汽车"));
+        assertEquals("config", switched.getString("type"));
+        assertEquals("DEEPAL", switched.getString("brand"));
+        assertEquals("深蓝汽车", switched.getString("brandName"));
+        assertEquals(0, switched.getJSONObject("dial").getInt("rev"));
+    }
 }

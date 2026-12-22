@@ -642,3 +642,87 @@ test('dial sport silhouette and S/M/L scale update both square and round BlueOS 
   assert.equal(view.carImage, '/common/round-car/sport.png')
   assert.equal(view.roundCarImage, '/common/round-car/sport.png')
 })
+
+test('proactive brand-switch config push clears stale old-brand slots/confirmation and immediately requests new brand status on BlueOS', () => {
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.7.7',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    vehicleName: '极氪 007GT',
+    dial: { rev: 0 },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 512, electricPercent: 84, updatedLabel: '刚刚', updatedAt: 1700000700000 }
+  })
+
+  // Open confirmation overlay on old brand ZEEKR
+  h.controller.tapSlot('lock')
+  const prep1 = h.outbound.at(-1)
+  assert.equal(prep1.type, 'prepare')
+  assert.equal(prep1.brand, 'ZEEKR')
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: prep1.id,
+    type: 'reply',
+    status: 'confirm',
+    brand: 'ZEEKR',
+    action: 'lock',
+    token: 'b'.repeat(36),
+    message: '解锁'
+  })
+  assert.equal(h.getRender().confirmVisible, true)
+
+  // Phone pushes real-time config switching to DEEPAL (even with dial rev=0)
+  const beforeLen = h.outbound.length
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: 'cfg_deepal',
+    type: 'config',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    trigger: 'dialog',
+    haptics: true,
+    dial: { rev: 0 }
+  })
+  const interim = h.getRender()
+  assert.equal(interim.confirmVisible, false)
+  assert.equal(interim.slots.length, 0)
+  assert.equal(interim.emptyText, '正在同步深蓝汽车车况…')
+  assert.equal(h.outbound.length, beforeLen + 1)
+  assert.equal(h.outbound.at(-1).type, 'status')
+
+  // Phone replies with DEEPAL state; next prepare carries brand: DEEPAL
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    mapped: ['lock', 'find', 'climate', 'window_toggle'],
+    available: ['lock', 'find', 'climate', 'window_toggle'],
+    tapActions: ['window_toggle'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { electricKm: 434, electricPercent: 96, updatedLabel: '11:37', updatedAt: 1700000710000 }
+  })
+  h.controller.tapSlot('lock')
+  assert.equal(h.outbound.at(-1).type, 'prepare')
+  assert.equal(h.outbound.at(-1).brand, 'DEEPAL')
+})

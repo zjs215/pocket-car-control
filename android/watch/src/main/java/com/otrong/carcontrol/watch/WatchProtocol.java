@@ -63,6 +63,16 @@ final class WatchProtocol {
         return message != null && message.optInt("v") == PROTOCOL
                 && "config".equals(message.optString("type"));
     }
+
+    static String normalizeBrand(String value) {
+        return value != null && value.matches("[A-Z][A-Z0-9_]{1,23}") ? value : "GALAXY";
+    }
+
+    static boolean isBrandSwitchPush(JSONObject message, String currentBrand) {
+        if (!isConfigPush(message)) return false;
+        String raw = message.optString("brand");
+        return !raw.isEmpty() && !normalizeBrand(raw).equals(normalizeBrand(currentBrand));
+    }
     static int homeActions(String brand) {
         return "JIYUE".equals(brand) ? 5 : 4;
     }

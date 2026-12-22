@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class WidgetReadings {
+    static final long FUTURE_CLOCK_SKEW_TOLERANCE_MS = 300_000L;
     private static final Pattern RANGE = Pattern.compile(
             "(\\d{1,3}(?:,\\d{3})|\\d{1,5})\\s*(?:km|㎞|公里)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PERCENT = Pattern.compile("(\\d{1,3})\\s*%");
@@ -126,7 +127,7 @@ final class WidgetReadings {
             LocalDateTime value = LocalDateTime.of(year, month, Integer.parseInt(time.group(3)),
                     hour, Integer.parseInt(time.group(6)));
             long epoch = value.atZone(zone).toInstant().toEpochMilli();
-            return epoch > 0 && epoch <= now + 120_000 ? epoch : 0;
+            return epoch > 0 && epoch <= now + FUTURE_CLOCK_SKEW_TOLERANCE_MS ? epoch : 0;
         } catch (DateTimeException invalid) {
             return 0;
         }

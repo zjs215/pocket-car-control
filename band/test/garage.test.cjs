@@ -3423,3 +3423,61 @@ test('dial S/M/L typography scale updates reactive scale classes and config push
   assert.ok(link.page.displayRows[0].first.watchCellLabelStyle.includes('dial-cell-grid-l'))
   assert.equal(link.sent.at(-1).data.type, 'status', 'Config push must pre-empt in-flight car_image request immediately')
 })
+
+test('proactive brand-switch config push cancels old confirmation/hold, pre-empts car_image, and syncs new brand even at dial rev 0', () => {
+  const link = start()
+  link.hello({ brand: 'ZEEKR', brandName: '极氪', features: ['confirm', 'cancel', 'car_image'] })
+  link.reply({
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    vehicleName: '极氪 007GT',
+    carImageHash: 'zeekr_heavy_20',
+    carImageChunks: 20,
+    dial: { rev: 0 },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 520, electricPercent: 80, updatedAt: 1766030000000 }
+  })
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+
+  // Simulate active confirmation dialog from old brand ZEEKR
+  link.page.confirmTitle = '确认解锁？'
+  link.page.confirmAction = 'lock'
+  link.page.confirmToken = 'a'.repeat(36)
+
+  // Phone user switches brand from ZEEKR -> DEEPAL (both at default dial rev=0)
+  link.receive({
+    v: 1,
+    id: 'cfg_brand_deepal',
+    type: 'config',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    trigger: 'long_press',
+    haptics: true,
+    dial: { rev: 0 }
+  })
+
+  assert.equal(link.page.brand, 'DEEPAL')
+  assert.equal(link.page.brandName(), '深蓝汽车')
+  assert.equal(link.page.confirmTitle, '')
+  assert.equal(link.page.confirmToken, '')
+  assert.equal(link.page.mapped.length, 0)
+  assert.equal(link.sent.at(-1).data.type, 'status', 'Brand switch config push must immediately pull fresh status')
+
+  // Phone replies with DEEPAL state; next prepare carries brand: DEEPAL (no brand-mismatch rejection)
+  link.reply({
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    brandControls: true,
+    mapped: ['lock', 'find', 'climate', 'window_toggle'],
+    available: ['lock', 'find', 'climate', 'window_toggle'],
+    tapActions: ['window_toggle'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { electricKm: 434, electricPercent: 96, updatedAt: 1766030010000 }
+  })
+  link.page.select('lock', true)
+  const prepare = link.sent.at(-1).data
+  assert.equal(prepare.type, 'prepare')
+  assert.equal(prepare.brand, 'DEEPAL')
+})

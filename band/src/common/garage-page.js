@@ -2623,17 +2623,33 @@ export function createGaragePage(options = {}) {
       return
     }
     if (reply && reply.v === PROTOCOL && reply.type === 'config') {
+      const hasBrand = typeof reply.brand === 'string' && reply.brand.length > 0
+      const brandChanged = hasBrand && this.normalizeBrand(reply.brand) !== this.brand
+      if (brandChanged) {
+        this.cancelHold()
+        if (this.pending && this.pending.type !== 'hello') {
+          if (this.pending.type === 'control_icon') this.iconSync = null
+          this.clearRequest()
+        }
+      }
+      if (hasBrand) {
+        this.applyBrand(reply.brand, reply.brandName)
+      }
       this.receiveTriggerMode(reply.trigger)
       this.receiveHaptics(reply.haptics)
+      let dialChanged = false
       if (reply.dial && typeof reply.dial === 'object') {
         const prevRev = this.dial && typeof this.dial.rev === 'number' ? this.dial.rev : -1
         this.receiveDial(reply.dial)
-        this.updateRows()
-        if (reply.dial.rev !== prevRev && this.linked && !this.confirmTitle
-            && (!this.busy || (this.pending && this.pending.type === 'car_image'))) {
-          if (this.pending && this.pending.type === 'car_image') this.clearRequest()
-          this.syncStatus()
-        }
+        dialChanged = reply.dial.rev !== prevRev
+      }
+      this.updateRows()
+      if (brandChanged && this.handshakeComplete) {
+        this.syncStatus()
+      } else if (dialChanged && this.linked && !this.confirmTitle
+          && (!this.busy || (this.pending && this.pending.type === 'car_image'))) {
+        if (this.pending && this.pending.type === 'car_image') this.clearRequest()
+        this.syncStatus()
       }
       return
     }

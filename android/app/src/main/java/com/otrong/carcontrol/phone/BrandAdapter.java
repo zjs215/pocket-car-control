@@ -8,6 +8,7 @@ interface BrandAdapter {
     boolean probe();
     VehicleStatus read();
     Map<CarAction, Control> resolve();
+    default boolean isStrictRefreshStale() { return false; }
 
     record Target(BrandConfig.Brand brand, int cardId, long revision, String slot, String fingerprint,
                   String title, String lockState, ControlDirection direction, LynkWidgetIcons.Kind lynkIcon,

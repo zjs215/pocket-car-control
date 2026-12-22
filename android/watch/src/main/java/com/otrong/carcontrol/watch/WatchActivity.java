@@ -440,14 +440,35 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         try {
             JSONObject reply = new JSONObject(new String(data, StandardCharsets.UTF_8));
             if (WatchProtocol.isConfigPush(reply)) {
+                String pushedBrand = reply.optString("brand");
+                boolean brandChanged = WatchProtocol.isBrandSwitchPush(reply, brand);
+                if (brandChanged) {
+                    if (views != null) views.cancelActiveHold();
+                    if (pending != null && !"hello".equals(pending.type())) {
+                        if ("control_icon".equals(pending.type())) assetCache.resetIconSync();
+                        clearPending();
+                    }
+                    applyBrand(pushedBrand, reply.optString("brandName"));
+                } else if (!pushedBrand.isEmpty()) {
+                    applyBrand(pushedBrand, reply.optString("brandName"));
+                }
                 receiveTriggerMode(reply);
                 JSONObject nextDial = reply.optJSONObject("dial");
+                boolean dialChanged = false;
                 if (nextDial != null) {
                     long prevRev = dialConfig == null ? -1L : dialConfig.optLong("rev", -1L);
                     receiveDial(nextDial);
-                    if (nextDial.optLong("rev", -1L) != prevRev && linked && !isBusy() && confirmTitle.isEmpty()) {
-                        syncStatus();
+                    dialChanged = nextDial.optLong("rev", -1L) != prevRev;
+                }
+                if (brandChanged) {
+                    renderAll();
+                    if (handshakeComplete) syncStatus();
+                } else if (dialChanged && linked && !isBusy() && confirmTitle.isEmpty()) {
+                    if (pending != null && assetRequest(pending.type())) {
+                        if ("control_icon".equals(pending.type())) assetCache.resetIconSync();
+                        clearPending();
                     }
+                    syncStatus();
                 }
                 return;
             }
@@ -1180,7 +1201,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private static String normalizeBrand(String value) {
-        return value.matches("[A-Z][A-Z0-9_]{1,23}") ? value : "GALAXY";
+        return WatchProtocol.normalizeBrand(value);
     }
 
     private static String displayBrandName(String name) {

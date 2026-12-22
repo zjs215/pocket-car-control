@@ -342,6 +342,7 @@ public final class GarageApp extends Application {
         lastResult = "适配包已更新，请重新核对" + updated.name + "小组件并重新开启车控授权";
         syncNotificationListener();
         updateWidgetListening();
+        pushWearableConfig();
         changed();
     }
 
@@ -437,6 +438,7 @@ public final class GarageApp extends Application {
             OppoVoiceShortcut.sync(this, oppoEnabled());
             updateWidgetListening();
             syncNotificationListener();
+            pushWearableConfig();
             changed();
             return;
         }
@@ -470,6 +472,7 @@ public final class GarageApp extends Application {
         OppoVoiceShortcut.sync(this, oppoEnabled());
         syncNotificationListener();
         updateWidgetListening();
+        pushWearableConfig();
         changed();
     }
 
@@ -764,13 +767,14 @@ public final class GarageApp extends Application {
     }
 
     private void pushWearableConfig() {
-        if (!serviceRunning || link == null) return;
+        if (!serviceRunning || link == null || needsBrandSelection()) return;
         try {
             WearDialConfig.Snapshot dial = wearDialSnapshot();
             JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
             int slotBudget = WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile());
             link.broadcastConfig(BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dial.toDialJson(rawVehicle, slotBudget)));
+                    wearableTriggerMode, wearableHaptics, dial.toDialJson(rawVehicle, slotBudget),
+                    brand.id, brand.name));
         } catch (JSONException ignored) {
         }
     }
@@ -1561,6 +1565,9 @@ public final class GarageApp extends Application {
         JSONObject blocked = new JSONObject();
         JSONObject directions = new JSONObject();
         Map<CarAction, BrandAdapter.Control> controls = widgets.resolve();
+        if (notice.isEmpty() && controls.isEmpty() && widgets.isStrictRefreshStale()) {
+            notice = "请在手机或表端刷新" + brand.name + "车况";
+        }
         Set<CarAction> busy = EnumSet.noneOf(CarAction.class);
         if (notice.isEmpty()) {
             for (var entry : controls.entrySet()) {

@@ -431,4 +431,23 @@ public final class WatchProtocolTest {
         assertFalse(WatchProtocol.energyBreakdown(phev, noBarsDial).showsBreakdown());
         assertEquals("920 km", WatchProtocol.singleScreenRangeSummary(phev, noBarsDial));
     }
+
+    @Test public void detectsProactiveBrandSwitchConfigPushEvenWhenDialRevisionRemainsZero() throws Exception {
+        JSONObject switchPush = new JSONObject()
+                .put("v", 1)
+                .put("id", "cfg_switch")
+                .put("type", "config")
+                .put("brand", "DEEPAL")
+                .put("brandName", "深蓝汽车")
+                .put("trigger", "long_press")
+                .put("haptics", true)
+                .put("dial", new JSONObject().put("rev", 0));
+
+        assertTrue(WatchProtocol.isBrandSwitchPush(switchPush, "ZEEKR"));
+        assertFalse(WatchProtocol.isBrandSwitchPush(switchPush, "DEEPAL"));
+        assertFalse(WatchProtocol.isBrandSwitchPush(
+                new JSONObject().put("v", 1).put("id", "cfg_plain").put("type", "config"), "ZEEKR"));
+        assertEquals("DEEPAL", WatchProtocol.normalizeBrand("DEEPAL"));
+        assertEquals("GALAXY", WatchProtocol.normalizeBrand("invalid-brand"));
+    }
 }

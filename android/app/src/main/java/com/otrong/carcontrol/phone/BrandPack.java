@@ -357,10 +357,10 @@ record BrandPack(String id, String name, int version, String packageName, String
                 if (owner == null && !clock24 && !hasPeriod && rawHour >= 1 && rawHour <= 12) {
                     hour = (rawHour % 12) + (local.getHour() / 12) * 12;
                     candidate = local.toLocalDate().atTime(hour, minute, seconds).atZone(zone);
-                    if (candidate.toInstant().toEpochMilli() > now + 120_000L) {
+                    if (candidate.toInstant().toEpochMilli() > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
                         candidate = candidate.minusHours(12);
                     }
-                } else if (candidate.toInstant().toEpochMilli() > now + 120_000L) {
+                } else if (candidate.toInstant().toEpochMilli() > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
                     candidate = candidate.minusDays(1);
                 }
                 stamp = candidate.toLocalDate() + " " + candidate.getHour() + ":" + clock.group(3);
@@ -552,7 +552,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         if (reading.updatedAt() == 0) return VehicleStatus.EMPTY;
         long updated = usedHostTime ? now : reading.updatedAt() + seconds * 1000L;
-        if (updated > now + 120_000L) return VehicleStatus.EMPTY;
+        if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
@@ -588,7 +588,7 @@ record BrandPack(String id, String name, int version, String packageName, String
             NormalizedStamp normalized = normalizeTimestamp(label, now, zone, clock24);
             if (normalized == null) return "time_unparsed";
             long parsedTime = WidgetReadings.parseTimestamp(normalized.stamp(), now, zone);
-            if (parsedTime == 0 || parsedTime + normalized.seconds() * 1000L > now + 120_000L) {
+            if (parsedTime == 0 || parsedTime + normalized.seconds() * 1000L > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
                 return "time_unparsed";
             }
             String trimmedLabel = label.trim();

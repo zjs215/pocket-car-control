@@ -189,4 +189,38 @@ public final class DeepalBrandPackTest {
 
         assertTrue(deepal.externalControl());
     }
+
+    @Test public void toleratesUpToFiveMinuteCloudClockAheadWithoutRollingBackToYesterday() throws Exception {
+        BrandPack v4 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("deepal-v4.brandpack")));
+        Set<String> ownerVisible = Set.of("rlLoginView");
+        // Phone time 11:34:30 while Deepal T-Box cloud clock reports 11:37 (+2m30s ahead, within 5m tolerance)
+        long phoneNow = LocalDateTime.of(2026, 12, 22, 11, 34, 30).atZone(ZONE).toInstant().toEpochMilli();
+        Map<String, String> texts = Map.of(
+                "tvWidgetPowerMileage", "434",
+                "tvWidgetPowerMileageUnit", "km",
+                "tvWidgetPowerPercent", "96",
+                "tvWidgetPowerPercentUnit", "%",
+                "tvWidgetTime", "11:37");
+        Map<String, Integer> bars = Map.of("pbWidgetBattery", 96);
+
+        VehicleStatus fresh = v4.read(k -> texts.getOrDefault(k, ""), ownerVisible::contains,
+                names -> names.stream().filter(bars::containsKey).map(bars::get).findFirst().orElse(null),
+                phoneNow, ZONE, true);
+        assertEquals(Integer.valueOf(434), fresh.electricKm());
+        assertEquals(Integer.valueOf(96), fresh.electricPercent());
+        assertEquals(phoneNow, fresh.updatedAt());
+
+        // Genuine yesterday evening timestamp (20:23 when phone is 11:34, >5m ahead) still rolls back 1 day
+        Map<String, String> yesterdayTexts = Map.of(
+                "tvWidgetPowerMileage", "434",
+                "tvWidgetPowerMileageUnit", "km",
+                "tvWidgetPowerPercent", "96",
+                "tvWidgetPowerPercentUnit", "%",
+                "tvWidgetTime", "20:23");
+        VehicleStatus yesterday = v4.read(k -> yesterdayTexts.getOrDefault(k, ""), ownerVisible::contains,
+                names -> names.stream().filter(bars::containsKey).map(bars::get).findFirst().orElse(null),
+                phoneNow, ZONE, true);
+        long expectedYesterday = LocalDateTime.of(2026, 12, 21, 20, 23, 0).atZone(ZONE).toInstant().toEpochMilli();
+        assertEquals(expectedYesterday, yesterday.updatedAt());
+    }
 }
