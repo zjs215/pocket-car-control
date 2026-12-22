@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.installer;
 
+import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.crypto.engines.AESEngine;
 import org.bouncycastle.crypto.modes.CCMBlockCipher;
 import org.bouncycastle.crypto.modes.CCMModeCipher;
@@ -24,7 +25,11 @@ import javax.crypto.Mac;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Authenticated Vela V2 quick-app transfer, adapted from minstall (MIT). */
+/**
+ * Authenticated quick-app RPK transfer supporting both Vela SPP V2 (AES-CTR + windowed ACKs,
+ * adapted from minstall under MIT) and Xiaomi SPP V1 (AES-CCM-32 over SppPacket framing for
+ * Xiaomi Smart Band 8 Pro and REDMI Watch 4).
+ */
 final class BandProtocol implements AutoCloseable {
     private static final byte[] HELLO = {
             (byte) 0xba, (byte) 0xdc, (byte) 0xfe, 0, (byte) 0xc0, 3, 0, 0, 1, 0, (byte) 0xef
@@ -36,10 +41,13 @@ final class BandProtocol implements AutoCloseable {
     private static final int PLAIN = 1;
     private static final int ENCRYPTED = 2;
     private static final int TRANSFER_HEADER = 6;
+    private static final int V1_TRANSFER_HEADER = 4;
     private static final int DEFAULT_SLICE = 4096;
+    static final int DEFAULT_V1_SLICE = 2048;
     private static final int PACKETS_PER_WINDOW = 18;
     private static final int TRANSFER_ATTEMPTS = 3;
     private static final int IDLE_REPLY_MS = 650;
+    private static final int V2_PROBE_FOR_FALLBACK_SECONDS = 4;
 
     enum Result { CONFIRMED, SENT }
 
@@ -60,29 +68,49 @@ final class BandProtocol implements AutoCloseable {
     }
 
     private final BandWire wire;
+    private final BandWire.Mode preferredMode;
+    private final boolean allowV1Fallback;
     private final BandDiagnostics.Trace trace;
+    private BandWire.Mode activeMode;
     private BandMessages.Response receivedDuringTransfer;
     private int sequence;
+    private int v1EncCounter;
     private int window = PACKETS_PER_WINDOW;
     private boolean authenticated;
     private boolean transferCompleted;
     private long authenticatedAt;
     private byte[] toBandKey;
     private byte[] fromBandKey;
+    private byte[] toBandNonce;
+    private byte[] fromBandNonce;
 
     BandProtocol(BandWire wire) {
-        this(wire, BandDiagnostics.Trace.OFF);
+        this(wire, BandWire.Mode.V2, false, BandDiagnostics.Trace.OFF);
     }
 
     BandProtocol(BandWire wire, BandDiagnostics.Trace trace) {
+        this(wire, BandWire.Mode.V2, false, trace);
+    }
+
+    BandProtocol(BandWire wire, BandWire.Mode preferredMode, boolean allowV1Fallback,
+                 BandDiagnostics.Trace trace) {
         this.wire = wire;
+        this.preferredMode = preferredMode == null ? BandWire.Mode.V2 : preferredMode;
+        this.activeMode = this.preferredMode;
+        this.allowV1Fallback = allowV1Fallback;
         this.trace = trace;
+        wire.setMode(this.activeMode);
+    }
+
+    BandWire.Mode activeMode() {
+        return activeMode;
     }
 
     Result install(byte[] rpk, String packageName, Progress progress) throws Exception {
         transferCompleted = false;
-        trace.event("install.begin", "bytes", rpk.length, "authenticated", authenticated,
-                "wire_open", wire.isOpen(), "ms_since_auth", timeSinceAuth());
+        boolean v1 = activeMode == BandWire.Mode.V1;
+        trace.event("install.begin", "bytes", rpk.length, "mode", activeMode,
+                "authenticated", authenticated, "wire_open", wire.isOpen(), "ms_since_auth", timeSinceAuth());
         if (!authenticated || !wire.isOpen()) {
             throw new InstallFailure("发送安装请求前连接已断开，请重试连接。");
         }
@@ -91,7 +119,7 @@ final class BandProtocol implements AutoCloseable {
         Stage stage = Stage.APP_PREPARE;
         try {
             progress.report("正在请求设备安装 RPK", -1);
-            sendEncrypted(BandMessages.prepareApp(packageName, rpk.length));
+            sendEncrypted(BandMessages.prepareApp(packageName, rpk.length, v1));
             BandMessages.Response app = awaitResponse(BandMessages.APP, BandMessages.PREPARE_APP, 30,
                     "等待手环准备安装超时");
             trace.event("install.app_prepare", "status", app.status(), "slice_hint", app.sliceLength());
@@ -103,26 +131,30 @@ final class BandProtocol implements AutoCloseable {
             sendEncrypted(BandMessages.prepareTransfer(contentId, rpk.length));
             BandMessages.Response transfer = awaitResponse(BandMessages.MASS, BandMessages.PREPARE_MASS,
                     30, "等待手环准备传输超时");
-            int sliceLength = transferSlice(transfer.sliceLength(), app.sliceLength());
+            int sliceLength = transferSlice(transfer.sliceLength(), app.sliceLength(), v1);
             trace.event("install.mass_prepare", "status", transfer.status(), "slice_hint", transfer.sliceLength(),
-                    "selected_slice", sliceLength, "window", window);
+                    "selected_slice", sliceLength, "window", window, "mode", activeMode);
             requireAccepted(transfer, "手环拒绝接收安装包");
             stage = Stage.TRANSFER;
-            sendPackage(rpk, contentId, sliceLength, progress);
+            if (v1) {
+                sendPackageV1(rpk, contentId, sliceLength, progress);
+            } else {
+                sendPackage(rpk, contentId, sliceLength, progress);
+            }
             transferCompleted = true;
 
             stage = Stage.RECEIPT;
             progress.report("等待手环确认安装", -1);
             BandMessages.Response result;
             try {
-                result = awaitResponse(BandMessages.APP, BandMessages.INSTALL_RESULT, 15,
+                result = awaitResponse(BandMessages.APP, BandMessages.INSTALL_RESULT, v1 ? 20 : 15,
                         "等待手环安装结果超时");
             } catch (IOException noReceipt) {
                 if (noReceipt instanceof SessionRestarted) throw noReceipt;
                 trace.failure("install.receipt_missing", noReceipt);
                 return Result.SENT;
             }
-            trace.event("install.receipt", "status", result.status());
+            trace.event("install.receipt", "status", result.status(), "mode", activeMode);
             if (result.status() != 0) throw rejectedInstall(result.status(), packageName);
             return Result.CONFIRMED;
         } catch (SessionRestarted restarted) {
@@ -170,18 +202,40 @@ final class BandProtocol implements AutoCloseable {
     }
 
     void authenticate(byte[] key, int phoneApi, String phoneModel) throws Exception {
-        trace.event("auth.start");
-        wire.write(HELLO);
-        wire.write(BandWire.encode(BandWire.SESSION, 0, START_SESSION));
-        byte[] start = await(15, "设备未响应 Vela V2 会话，请检查蓝牙连接或保存 RPK 后使用 AstroBox", frame ->
-                frame.type() == BandWire.SESSION && frame.payload().length > 0
-                        && frame.payload()[0] == 2 ? frame.payload() : null);
-        window = transferWindow(start);
-        trace.event("auth.session_reply", "window", window);
+        sequence = 0;
+        v1EncCounter = 0;
+        activeMode = preferredMode;
+        wire.setMode(activeMode);
+        trace.event("auth.start", "preferred_mode", preferredMode, "allow_v1_fallback", allowV1Fallback);
+
+        if (activeMode == BandWire.Mode.V2) {
+            wire.write(HELLO);
+            wire.write(BandWire.encode(BandWire.SESSION, 0, START_SESSION));
+            int sessionWaitSeconds = allowV1Fallback ? V2_PROBE_FOR_FALLBACK_SECONDS : 15;
+            try {
+                byte[] start = await(sessionWaitSeconds,
+                        "设备未响应 Vela V2 会话，请检查蓝牙连接或保存 RPK 后使用 AstroBox", frame ->
+                                frame.type() == BandWire.SESSION && frame.payload().length > 0
+                                        && frame.payload()[0] == 2 ? frame.payload() : null);
+                window = transferWindow(start);
+                trace.event("auth.session_reply", "window", window);
+            } catch (InstallFailure v2Timeout) {
+                if (!allowV1Fallback || !wire.isOpen()
+                        || !(v2Timeout.getCause() instanceof SocketTimeoutException)) {
+                    throw v2Timeout;
+                }
+                activeMode = BandWire.Mode.V1;
+                wire.setMode(BandWire.Mode.V1);
+                sequence = 0;
+                trace.event("auth.v1_fallback");
+            }
+        } else {
+            trace.event("auth.v1_direct");
+        }
 
         byte[] phoneNonce = new byte[16];
         new SecureRandom().nextBytes(phoneNonce);
-        send(BandWire.DATA, BandMessages.join(new byte[]{PROTOBUF, PLAIN}, BandMessages.phoneNonce(phoneNonce)));
+        sendPlainProtobuf(BandMessages.phoneNonce(phoneNonce));
         BandMessages.Challenge challenge = await(10, "手环未返回认证消息", frame -> {
             byte[] body = protobufBody(frame, false);
             if (body == null) return null;
@@ -189,12 +243,13 @@ final class BandProtocol implements AutoCloseable {
             if (error > 0) throwAuthError(error);
             return BandMessages.challenge(body);
         });
-        trace.event("auth.challenge_received");
+        trace.event("auth.challenge_received", "mode", activeMode);
         byte[] material = sessionMaterial(key, phoneNonce, challenge.nonce());
         fromBandKey = Arrays.copyOfRange(material, 0, 16);
         toBandKey = Arrays.copyOfRange(material, 16, 32);
-        byte[] nonce = new byte[12];
-        System.arraycopy(material, 36, nonce, 0, 4);
+        fromBandNonce = Arrays.copyOfRange(material, 32, 36);
+        toBandNonce = Arrays.copyOfRange(material, 36, 40);
+        byte[] deviceInfoNonce = ccmNonce(toBandNonce, (short) 0);
         Arrays.fill(material, (byte) 0);
 
         byte[] expectedProof = hmac(fromBandKey, BandMessages.join(challenge.nonce(), phoneNonce));
@@ -205,14 +260,13 @@ final class BandProtocol implements AutoCloseable {
         byte[] phoneProof = hmac(toBandKey, BandMessages.join(phoneNonce, challenge.nonce()));
         String region = Locale.getDefault().getCountry();
         byte[] deviceInfo = BandMessages.deviceInfo(phoneApi, phoneModel, region.isEmpty() ? "CN" : region);
-        byte[] encryptedInfo = encryptDeviceInfo(toBandKey, nonce, deviceInfo);
-        send(BandWire.DATA, BandMessages.join(new byte[]{PROTOBUF, PLAIN},
-                BandMessages.authProof(phoneProof, encryptedInfo)));
+        byte[] encryptedInfo = encryptDeviceInfo(toBandKey, deviceInfoNonce, deviceInfo);
+        sendPlainProtobuf(BandMessages.authProof(phoneProof, encryptedInfo));
         BandMessages.AuthReply reply = await(10, "手环未确认认证，请核对绑定状态", frame -> {
             byte[] body = protobufBody(frame, true);
             return body == null ? null : BandMessages.authConfirmation(body);
         });
-        trace.event("auth.confirmation", "result", reply.status(), "code", reply.errorCode());
+        trace.event("auth.confirmation", "result", reply.status(), "code", reply.errorCode(), "mode", activeMode);
         if (reply.status() == BandMessages.AuthStatus.ERROR) throwAuthError(reply.errorCode());
         if (reply.status() == BandMessages.AuthStatus.REJECTED) {
             throw new InstallFailure("设备拒绝了认证确认。请检查当前手机的蓝牙配对，再重试。");
@@ -220,7 +274,7 @@ final class BandProtocol implements AutoCloseable {
         checkSessionReady(reply.status() == BandMessages.AuthStatus.APPROVED);
         authenticatedAt = System.nanoTime();
         authenticated = true;
-        trace.event("auth.verified");
+        trace.event("auth.verified", "mode", activeMode);
         // ACKs still reach the device while the user decides whether to install.
         wire.collectReplies(false);
     }
@@ -232,7 +286,7 @@ final class BandProtocol implements AutoCloseable {
     }
 
     private void checkSessionReady(boolean explicitlyApproved) throws Exception {
-        trace.event("auth.readiness_probe", "explicit_confirmation", explicitlyApproved);
+        trace.event("auth.readiness_probe", "explicit_confirmation", explicitlyApproved, "mode", activeMode);
         try {
             readDeviceInfo(1200);
             trace.event("auth.readiness_reply");
@@ -282,8 +336,13 @@ final class BandProtocol implements AutoCloseable {
         while (true) {
             BandWire.Frame frame = wire.receive(deadline);
             checkPeerRestart(frame);
-            byte[] payload = frame.payload();
-            if (frame.type() != BandWire.DATA || payload.length < 2 || payload[1] != ENCRYPTED) continue;
+            if (activeMode == BandWire.Mode.V2) {
+                byte[] payload = frame.payload();
+                if (frame.type() != BandWire.DATA || payload.length < 2 || payload[1] != ENCRYPTED) continue;
+            } else if (frame.type() != BandWire.V1_PACKET
+                    || frame.dataType() != BandWire.V1_ENCRYPTED) {
+                continue;
+            }
             byte[] body = protobufBody(frame, true);
             if (body == null) continue;
             try {
@@ -303,8 +362,55 @@ final class BandProtocol implements AutoCloseable {
         authenticated = false;
         if (toBandKey != null) Arrays.fill(toBandKey, (byte) 0);
         if (fromBandKey != null) Arrays.fill(fromBandKey, (byte) 0);
+        if (toBandNonce != null) Arrays.fill(toBandNonce, (byte) 0);
+        if (fromBandNonce != null) Arrays.fill(fromBandNonce, (byte) 0);
         toBandKey = null;
         fromBandKey = null;
+        toBandNonce = null;
+        fromBandNonce = null;
+    }
+
+    private void sendPackageV1(byte[] rpk, byte[] contentId, int sliceLength, Progress progress)
+            throws Exception {
+        if (sliceLength <= V1_TRANSFER_HEADER || sliceLength > 0xffff) {
+            throw new InstallFailure("手环返回了无效的传输分片长度");
+        }
+        byte[] content = envelope(rpk, contentId);
+        int chunkSize = sliceLength - V1_TRANSFER_HEADER;
+        int chunks = (content.length + chunkSize - 1) / chunkSize;
+        if (chunks > 0xffff) throw new InstallFailure("安装包超出手环传输限制");
+        progress.report("正在发送 RPK", 0);
+        trace.event("transfer.v1_begin", "frames", chunks, "frame_data_bytes", chunkSize);
+        byte[] zeroCounterNonce = ccmNonce(toBandNonce, (short) 0);
+        for (int chunk = 0; chunk < chunks; chunk++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            int offset = chunk * chunkSize;
+            int size = Math.min(chunkSize, content.length - offset);
+            byte[] plainChunk = ByteBuffer.allocate(V1_TRANSFER_HEADER + size).order(ByteOrder.LITTLE_ENDIAN)
+                    .putShort((short) chunks)
+                    .putShort((short) (chunk + 1))
+                    .put(content, offset, size)
+                    .array();
+            byte[] encryptedChunk = encryptDeviceInfo(toBandKey, zeroCounterNonce, plainChunk);
+            sendV1(BandWire.V1_CHANNEL_MASS, BandWire.V1_ENCRYPTED, encryptedChunk);
+            drainEarlyReceiptNonBlocking();
+            progress.report("正在发送 RPK", (chunk + 1) * 100 / chunks);
+        }
+        trace.event("transfer.v1_sent", "frames", chunks);
+    }
+
+    private void drainEarlyReceiptNonBlocking() throws Exception {
+        BandWire.Frame pending;
+        while ((pending = wire.pollImmediate()) != null) {
+            BandMessages.Response response = response(pending);
+            if (receivedDuringTransfer == null && response != null
+                    && response.type() == BandMessages.APP
+                    && response.action() == BandMessages.INSTALL_RESULT
+                    && response.status() >= 0) {
+                receivedDuringTransfer = response;
+                trace.event("transfer.early_receipt", "status", response.status());
+            }
+        }
     }
 
     private void sendPackage(byte[] rpk, byte[] contentId, int sliceLength, Progress progress)
@@ -383,7 +489,11 @@ final class BandProtocol implements AutoCloseable {
     }
 
     static int transferSlice(int mass, int app) {
-        return mass > 0 ? mass : app > 0 ? app : DEFAULT_SLICE;
+        return transferSlice(mass, app, false);
+    }
+
+    static int transferSlice(int mass, int app, boolean v1) {
+        return mass > 0 ? mass : app > 0 ? app : (v1 ? DEFAULT_V1_SLICE : DEFAULT_SLICE);
     }
 
     static int transferWindow(byte[] start) {
@@ -451,6 +561,17 @@ final class BandProtocol implements AutoCloseable {
 
     private byte[] protobufBody(BandWire.Frame frame, boolean allowEncrypted) throws Exception {
         byte[] payload = frame.payload();
+        if (frame.type() == BandWire.V1_PACKET) {
+            if (frame.channel() != BandWire.V1_CHANNEL_DEVICE
+                    && frame.channel() != BandWire.V1_CHANNEL_COMMAND) {
+                return null;
+            }
+            if (frame.dataType() == BandWire.V1_PLAIN) return payload;
+            if (allowEncrypted && frame.dataType() == BandWire.V1_ENCRYPTED) {
+                return decryptV1Reply(payload);
+            }
+            return null;
+        }
         if (frame.type() != BandWire.DATA || payload.length < 2 || (payload[0] & 0x0f) != PROTOBUF) {
             return null;
         }
@@ -461,13 +582,50 @@ final class BandProtocol implements AutoCloseable {
         return null;
     }
 
+    private byte[] decryptV1Reply(byte[] payload) throws Exception {
+        if (payload.length <= 4) throw new InstallFailure("设备返回了过短的加密响应。");
+        try {
+            return decryptCcm(fromBandKey, ccmNonce(fromBandNonce, (short) 0), payload);
+        } catch (InvalidCipherTextException counterZeroRejected) {
+            if (payload.length > 6) {
+                short embeddedCounter = ByteBuffer.wrap(payload, 0, 2)
+                        .order(ByteOrder.LITTLE_ENDIAN).getShort();
+                byte[] body = Arrays.copyOfRange(payload, 2, payload.length);
+                return decryptCcm(fromBandKey, ccmNonce(fromBandNonce, embeddedCounter), body);
+            }
+            throw new InstallFailure("设备加密响应校验失败，请核对 AuthKey。", counterZeroRejected);
+        }
+    }
+
+    private void sendPlainProtobuf(byte[] body) throws IOException, InterruptedException {
+        if (activeMode == BandWire.Mode.V1) {
+            sendV1(BandWire.V1_CHANNEL_COMMAND, BandWire.V1_PLAIN, body);
+        } else {
+            send(BandWire.DATA, BandMessages.join(new byte[]{PROTOBUF, PLAIN}, body));
+        }
+    }
+
     private void sendEncrypted(byte[] body) throws Exception {
-        send(BandWire.DATA, BandMessages.join(new byte[]{PROTOBUF, ENCRYPTED}, crypt(toBandKey, body)));
+        if (activeMode == BandWire.Mode.V1) {
+            short counter = (short) (++v1EncCounter);
+            byte[] ccm = encryptDeviceInfo(toBandKey, ccmNonce(toBandNonce, counter), body);
+            byte[] payload = ByteBuffer.allocate(2 + ccm.length).order(ByteOrder.LITTLE_ENDIAN)
+                    .putShort(counter).put(ccm).array();
+            sendV1(BandWire.V1_CHANNEL_COMMAND, BandWire.V1_ENCRYPTED, payload);
+        } else {
+            send(BandWire.DATA, BandMessages.join(new byte[]{PROTOBUF, ENCRYPTED}, crypt(toBandKey, body)));
+        }
     }
 
     private void send(int type, byte[] payload) throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         wire.write(BandWire.encode(type, sequence, payload));
+        sequence = (sequence + 1) & 0xff;
+    }
+
+    private void sendV1(int channel, int dataType, byte[] payload) throws IOException, InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        wire.write(BandWire.encodeV1(channel, sequence, dataType, payload));
         sequence = (sequence + 1) & 0xff;
     }
 
@@ -514,6 +672,15 @@ final class BandProtocol implements AutoCloseable {
         return BandMessages.join(first, second);
     }
 
+    static byte[] ccmNonce(byte[] prefix4, short counter) {
+        return ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .put(prefix4, 0, 4)
+                .putInt(0)
+                .putShort(counter)
+                .putShort((short) 0)
+                .array();
+    }
+
     private static byte[] hmac(byte[] key, byte[] data) throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
@@ -527,8 +694,17 @@ final class BandProtocol implements AutoCloseable {
     }
 
     static byte[] encryptDeviceInfo(byte[] key, byte[] nonce, byte[] data) throws Exception {
+        return ccmTransform(true, key, nonce, data);
+    }
+
+    static byte[] decryptCcm(byte[] key, byte[] nonce, byte[] data) throws InvalidCipherTextException {
+        return ccmTransform(false, key, nonce, data);
+    }
+
+    private static byte[] ccmTransform(boolean encrypt, byte[] key, byte[] nonce, byte[] data)
+            throws InvalidCipherTextException {
         CCMModeCipher cipher = CCMBlockCipher.newInstance(AESEngine.newInstance());
-        cipher.init(true, new AEADParameters(new KeyParameter(key), 32, nonce));
+        cipher.init(encrypt, new AEADParameters(new KeyParameter(key), 32, nonce));
         byte[] output = new byte[cipher.getOutputSize(data.length)];
         int written = cipher.processBytes(data, 0, data.length, output, 0);
         written += cipher.doFinal(output, written);

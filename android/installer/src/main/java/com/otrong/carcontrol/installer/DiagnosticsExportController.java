@@ -29,11 +29,12 @@ import java.util.Locale;
 
 /**
  * Handles Mi Fitness log folder/ZIP key extraction, automatic device model & MAC claiming,
- * cross-app resume folder re-scanning, RPK file export, and Vela diagnostics saving/sharing.
+ * cross-app resume folder re-scanning, one-tap Download/腕上车控 RPK export, and Vela diagnostics saving/sharing.
  */
 final class DiagnosticsExportController {
     private static final String LOG_SETTINGS = "mi-fitness-log";
     private static final String LOG_FOLDER_URI = "folder";
+    static final String RPK_DOWNLOAD_SUBDIR = "腕上车控";
 
     enum ClaimAction {
         NONE,
@@ -69,6 +70,7 @@ final class DiagnosticsExportController {
         void setStatus(String message);
         void showShareDiagnosticsAction(Runnable shareAction);
         void resumeBandInstallAfterLogImported();
+        void onLogStateUpdated();
         int packageLabelRes(InstallTarget target);
     }
 
@@ -114,6 +116,21 @@ final class DiagnosticsExportController {
         String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
                 .withZone(zone).format(instant);
         return "vela-diagnostics-" + stamp + ".txt";
+    }
+
+    static String formatExportedRpkFilename(InstallTarget target, String version, String localName) {
+        if (localName != null && !localName.trim().isEmpty()) {
+            String cleaned = localName.trim().replaceAll("[\\\\/:*?\"<>|\\u0000-\\u001f]+", "_");
+            return cleaned.toLowerCase(Locale.ROOT).endsWith(".rpk") ? cleaned : cleaned + ".rpk";
+        }
+        String asset = target != null && target.isRpk() ? target.asset : InstallTarget.BAND.asset;
+        if (version == null || version.trim().isEmpty()) return asset;
+        String cleanVer = version.trim().replaceAll("^[vV]", "")
+                .replaceAll("[^0-9A-Za-z._-]+", "");
+        if (cleanVer.isEmpty()) return asset;
+        int dot = asset.lastIndexOf(".rpk");
+        String stem = dot > 0 ? asset.substring(0, dot) : asset;
+        return stem + "-v" + cleanVer + ".rpk";
     }
 
     static ClaimDecision decideLogClaim(WearableLog.Keys keys, String currentAddress,
@@ -268,6 +285,10 @@ final class DiagnosticsExportController {
         return importedKeys != null && importedKeys.hasAddress(mac);
     }
 
+    boolean hasUsableKeyFor(String mac) {
+        return importedKeys != null && importedKeys.matches(mac);
+    }
+
     boolean hasImportedKeys() {
         return importedKeys != null;
     }
@@ -335,6 +356,7 @@ final class DiagnosticsExportController {
                 }
             }
             usingPickedZip = false;
+            host.onLogStateUpdated();
         }
         readLog(uri, folder, false, false, continueInstall ? host::resumeBandInstallAfterLogImported : null, failure -> {
             if (folder && failure instanceof InstallFailure && failure.getMessage() != null
@@ -400,6 +422,7 @@ final class DiagnosticsExportController {
             lastAutoImportedSignature = loaded.folderSignature();
         }
         host.clearManualAuthKeyInput();
+        host.onLogStateUpdated();
         ClaimDecision decision = decideLogClaim(importedKeys, host.currentBandAddressText(),
                 host.selectedWearable(), autoRescan);
         boolean installAfter = next != null;
@@ -475,6 +498,60 @@ final class DiagnosticsExportController {
                     : importedKeys.matches(selected) ? R.string.band_log_unbound : R.string.band_log_no_match);
         }
         logStatusView.setVisibility(View.VISIBLE);
+    }
+
+    void exportRpkToDownloadsOrChoose(int requestCode) {
+        WearableProfile selected = host.selectedWearable();
+        if (host.packages() == null || runner.isBusy() || selected == null || !selected.target.isRpk()) return;
+        if (Build.VERSION.SDK_INT >= 29) {
+            saveRpkDirectToDownloads(selected.target, host.bandLocalPackage());
+            return;
+        }
+        chooseRpkDestination(requestCode);
+    }
+
+    @TargetApi(29)
+    private void saveRpkDirectToDownloads(InstallTarget target, InstallPackages.LocalPackage local) {
+        if (host.packages() == null) return;
+        GitHubRelease.Release release = host.updates().forTarget(target);
+        runner.start("正在保存 RPK 到下载目录", "保存失败，请检查手机存储空间后重试。", 75, operation -> {
+            InstallPackages.Selected selected = host.installPackages().resolve(target, release, local, operation::report);
+            String filename = formatExportedRpkFilename(
+                    target,
+                    selected.isLocal() ? "" : selected.version(),
+                    selected.isLocal() ? selected.label() : null);
+            String relativeDir = Environment.DIRECTORY_DOWNLOADS + "/" + RPK_DOWNLOAD_SUBDIR;
+            ContentValues metadata = new ContentValues();
+            metadata.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+            metadata.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+            metadata.put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir);
+            metadata.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+            Uri file = activity.getContentResolver().insert(downloads, metadata);
+            if (file == null) throw new InstallFailure("无法在下载目录创建 RPK 文件。");
+            boolean saved = false;
+            try {
+                try (OutputStream output = activity.getContentResolver().openOutputStream(file, "wt")) {
+                    if (output == null) throw new InstallFailure("无法写入 RPK 文件。");
+                    operation.attach(output);
+                    output.write(selected.bytes());
+                }
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                ContentValues finished = new ContentValues();
+                finished.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                saved = activity.getContentResolver().update(file, finished, null, null) == 1;
+                if (!saved) throw new InstallFailure("RPK 写入后无法发布到下载目录。");
+                return activity.getString(R.string.reject_saved_downloads,
+                        "Download/" + RPK_DOWNLOAD_SUBDIR + "/" + filename);
+            } finally {
+                if (!saved) {
+                    try {
+                        activity.getContentResolver().delete(file, null, null);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")

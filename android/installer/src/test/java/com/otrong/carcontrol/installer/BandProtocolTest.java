@@ -44,6 +44,9 @@ public class BandProtocolTest {
         byte[] plain = hex("6bc1bee22e409f96e93d7e117393172a");
         assertArrayEquals(hex("eed3267521be8d33e40d8b9a42022d3cb1f7d769"),
                 BandProtocol.encryptDeviceInfo(key, hex("deadbeef0000000007000000"), plain));
+        assertArrayEquals(plain,
+                BandProtocol.decryptCcm(key, hex("deadbeef0000000007000000"),
+                        hex("eed3267521be8d33e40d8b9a42022d3cb1f7d769")));
         assertArrayEquals(hex("14f42f3141958835925097f1ac005c504d271f9022197c014f5a8dee8f83adaf"),
                 BandProtocol.crypt(key, BandMessages.join(plain, plain)));
     }
@@ -57,6 +60,20 @@ public class BandProtocolTest {
         BandWire.Frame frame = BandWire.decode(new DataInputStream(new ByteArrayInputStream(stream)));
         assertEquals(5, frame.sequence());
         assertArrayEquals(new byte[]{3, 4}, frame.payload());
+    }
+
+    @Test
+    public void v1FramesEncodeAndDecodeSppPacketWithResync() throws Exception {
+        byte[] badEpilogue = BandWire.encodeV1(BandWire.V1_CHANNEL_COMMAND, 2, BandWire.V1_PLAIN, new byte[]{9, 8});
+        badEpilogue[badEpilogue.length - 1] = (byte) 0xee;
+        byte[] valid = BandWire.encodeV1(BandWire.V1_CHANNEL_MASS, 7, BandWire.V1_ENCRYPTED, new byte[]{1, 2, 3, 4});
+        byte[] stream = BandMessages.join(hex("00badc00"), badEpilogue, valid);
+        BandWire.Frame frame = BandWire.decodeV1(new DataInputStream(new ByteArrayInputStream(stream)));
+        assertEquals(BandWire.V1_PACKET, frame.type());
+        assertEquals(BandWire.V1_CHANNEL_MASS, frame.channel());
+        assertEquals(7, frame.sequence());
+        assertEquals(BandWire.V1_ENCRYPTED, frame.dataType());
+        assertArrayEquals(new byte[]{1, 2, 3, 4}, frame.payload());
     }
 
     @Test(timeout = 10000)
@@ -87,6 +104,63 @@ public class BandProtocolTest {
         assertEquals(96, BandProtocol.transferSlice(96, 1024));
         assertEquals(1024, BandProtocol.transferSlice(0, 1024));
         assertEquals(4096, BandProtocol.transferSlice(0, 0));
+        assertEquals(2048, BandProtocol.transferSlice(0, 0, true));
+        assertEquals(1024, BandProtocol.transferSlice(0, 1024, true));
+    }
+
+    @Test(timeout = 10000)
+    public void installsOverXiaomiSppV1WithAesCcmAndOmittedInstallResultField() throws Exception {
+        byte[] rpkFixture = new byte[4500];
+        new Random(8).nextBytes(rpkFixture);
+        ExecutorService band = Executors.newSingleThreadExecutor();
+        try (PipedInputStream phoneIn = new PipedInputStream(16384);
+             PipedOutputStream bandOut = new PipedOutputStream(phoneIn);
+             PipedInputStream bandIn = new PipedInputStream(16384);
+             PipedOutputStream phoneOut = new PipedOutputStream(bandIn);
+             BandWire wire = new BandWire(phoneIn, phoneOut, BandWire.Mode.V1, BandDiagnostics.Trace.OFF);
+             BandProtocol protocol = new BandProtocol(wire, BandWire.Mode.V1, false, BandDiagnostics.Trace.OFF)) {
+            Future<?> hardware = band.submit(() -> {
+                try (PipedOutputStream output = bandOut) {
+                    emulateV1Band(new DataInputStream(bandIn), output, rpkFixture, false);
+                }
+                return null;
+            });
+            protocol.authenticate(TEST_KEY, 35, "Xiaomi 14");
+            assertEquals(BandWire.Mode.V1, protocol.activeMode());
+            assertTrue(protocol.keepSessionAlive());
+            BandProtocol.Result result = protocol.install(rpkFixture, VELA_PACKAGE, (stage, percent) -> {});
+            hardware.get(3, TimeUnit.SECONDS);
+            assertEquals(BandProtocol.Result.CONFIRMED, result);
+        } finally {
+            band.shutdownNow();
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void fallsBackFromVelaV2TimeoutToXiaomiSppV1Automatically() throws Exception {
+        byte[] rpkFixture = new byte[2200];
+        new Random(11).nextBytes(rpkFixture);
+        ExecutorService band = Executors.newSingleThreadExecutor();
+        try (PipedInputStream phoneIn = new PipedInputStream(16384);
+             PipedOutputStream bandOut = new PipedOutputStream(phoneIn);
+             PipedInputStream bandIn = new PipedInputStream(16384);
+             PipedOutputStream phoneOut = new PipedOutputStream(bandIn);
+             BandWire wire = new BandWire(phoneIn, phoneOut, BandWire.Mode.V2, BandDiagnostics.Trace.OFF);
+             BandProtocol protocol = new BandProtocol(wire, BandWire.Mode.V2, true, BandDiagnostics.Trace.OFF)) {
+            Future<?> hardware = band.submit(() -> {
+                try (PipedOutputStream output = bandOut) {
+                    emulateV1Band(new DataInputStream(bandIn), output, rpkFixture, true);
+                }
+                return null;
+            });
+            protocol.authenticate(TEST_KEY, 35, "Xiaomi 14");
+            assertEquals(BandWire.Mode.V1, protocol.activeMode());
+            BandProtocol.Result result = protocol.install(rpkFixture, VELA_PACKAGE, (stage, percent) -> {});
+            hardware.get(3, TimeUnit.SECONDS);
+            assertEquals(BandProtocol.Result.CONFIRMED, result);
+        } finally {
+            band.shutdownNow();
+        }
     }
 
     @Test
@@ -301,6 +375,90 @@ public class BandProtocolTest {
         }
     }
 
+    private static void emulateV1Band(DataInputStream input, PipedOutputStream output, byte[] rpk,
+                                      boolean ignoreInitialV2Probe) throws Exception {
+        if (ignoreInitialV2Probe) {
+            byte[] greeting = new byte[11];
+            input.readFully(greeting);
+            assertArrayEquals(hex("badcfe00c00300000100ef"), greeting);
+            BandWire.Frame v2Start = BandWire.decode(input);
+            assertEquals(BandWire.SESSION, v2Start.type());
+            // Do not reply to V2 START_SESSION: Band 8 Pro / REDMI Watch 4 stay silent on A5 A5 frames.
+        }
+
+        BandWire.Frame nonceFrame = BandWire.decodeV1(input);
+        assertEquals(BandWire.V1_CHANNEL_COMMAND, nonceFrame.channel());
+        assertEquals(BandWire.V1_PLAIN, nonceFrame.dataType());
+        assertEquals(0, nonceFrame.sequence());
+        byte[] phoneNonce = Arrays.copyOfRange(nonceFrame.payload(),
+                nonceFrame.payload().length - 16, nonceFrame.payload().length);
+
+        byte[] watchNonce = hex("11223344556677889900aabbccddeeff");
+        byte[] material = BandProtocol.sessionMaterial(TEST_KEY, phoneNonce, watchNonce);
+        byte[] toPhoneKey = Arrays.copyOfRange(material, 0, 16);
+        byte[] toBandKey = Arrays.copyOfRange(material, 16, 32);
+        byte[] toPhoneNonce = Arrays.copyOfRange(material, 32, 36);
+        byte[] toBandNonce = Arrays.copyOfRange(material, 36, 40);
+
+        Mac hmac = Mac.getInstance("HmacSHA256");
+        hmac.init(new SecretKeySpec(toPhoneKey, "HmacSHA256"));
+        byte[] proof = hmac.doFinal(BandMessages.join(watchNonce, phoneNonce));
+        replyV1(output, 1, BandMessages.join(hex("0801101a"), BandMessages.bytes(3, BandMessages.bytes(31,
+                BandMessages.join(BandMessages.bytes(1, watchNonce), BandMessages.bytes(2, proof))))), null, null);
+
+        BandWire.Frame authProof = BandWire.decodeV1(input);
+        assertEquals(BandWire.V1_CHANNEL_COMMAND, authProof.channel());
+        assertEquals(BandWire.V1_PLAIN, authProof.dataType());
+        assertEquals(1, authProof.sequence());
+        replyV1(output, 2, authConfirmation(1), null, null);
+
+        // Encrypted command 1: readiness probe requestDeviceInfo()
+        assertArrayEquals(BandMessages.requestDeviceInfo(),
+                decryptedV1Command(BandWire.decodeV1(input), toBandKey, toBandNonce, (short) 1));
+        byte[] info = BandMessages.join(BandMessages.bytes(2, new byte[]{'8'}), BandMessages.bytes(4, new byte[]{'P'}));
+        byte[] infoReply = BandMessages.join(hex("08021002"), BandMessages.bytes(4, BandMessages.bytes(3, info)));
+        replyV1(output, 3, infoReply, toPhoneKey, toPhoneNonce);
+
+        if (!ignoreInitialV2Probe) {
+            // Encrypted command 2: keepSessionAlive() requestDeviceInfo()
+            assertArrayEquals(BandMessages.requestDeviceInfo(),
+                    decryptedV1Command(BandWire.decodeV1(input), toBandKey, toBandNonce, (short) 2));
+            replyV1(output, 4, infoReply, toPhoneKey, toPhoneNonce);
+        }
+
+        short nextExpectedCounter = (short) (ignoreInitialV2Probe ? 2 : 3);
+        // Encrypted command: prepareApp(..., v1=true -> unknown2=3)
+        assertArrayEquals(BandMessages.prepareApp(VELA_PACKAGE, rpk.length, true),
+                decryptedV1Command(BandWire.decodeV1(input), toBandKey, toBandNonce, nextExpectedCounter++));
+        replyV1(output, 5, hex("08141001b201041a020800"), toPhoneKey, toPhoneNonce);
+
+        // Encrypted command: prepareTransfer (reply omits chunkSize -> V1 defaults to 2048)
+        byte[] contentId = MessageDigest.getInstance("MD5").digest(rpk);
+        assertArrayEquals(BandMessages.prepareTransfer(contentId, rpk.length),
+                decryptedV1Command(BandWire.decodeV1(input), toBandKey, toBandNonce, nextExpectedCounter));
+        replyV1(output, 6, hex("08161000c2010412021000"), toPhoneKey, toPhoneNonce);
+
+        byte[] expectedEnvelope = BandProtocol.envelope(rpk, contentId);
+        int expectedChunkPayload = BandProtocol.DEFAULT_V1_SLICE - 4;
+        int expectedTotalChunks = (expectedEnvelope.length + expectedChunkPayload - 1) / expectedChunkPayload;
+        ByteArrayOutputStream uploaded = new ByteArrayOutputStream();
+        byte[] zeroNonce = BandProtocol.ccmNonce(toBandNonce, (short) 0);
+        for (int part = 1; part <= expectedTotalChunks; part++) {
+            BandWire.Frame massFrame = BandWire.decodeV1(input);
+            assertEquals(BandWire.V1_CHANNEL_MASS, massFrame.channel());
+            assertEquals(BandWire.V1_ENCRYPTED, massFrame.dataType());
+            byte[] plainChunk = BandProtocol.decryptCcm(toBandKey, zeroNonce, massFrame.payload());
+            ByteBuffer buf = ByteBuffer.wrap(plainChunk).order(ByteOrder.LITTLE_ENDIAN);
+            assertEquals(expectedTotalChunks, buf.getShort() & 0xffff);
+            assertEquals(part, buf.getShort() & 0xffff);
+            uploaded.write(plainChunk, 4, buf.remaining());
+        }
+        assertArrayEquals(expectedEnvelope, uploaded.toByteArray());
+
+        // V1 XiaomiProto$RpkMessage omits field 4 on INSTALL_RESULT (Type=20, Subtype=2, empty field 22)
+        replyV1(output, 7, hex("08141002b20100"), toPhoneKey, toPhoneNonce);
+    }
+
     private static BandWire.Frame nextData(DataInputStream input) throws Exception {
         BandWire.Frame frame;
         do {
@@ -320,10 +478,31 @@ public class BandProtocolTest {
         return BandProtocol.crypt(key, Arrays.copyOfRange(frame.payload(), 2, frame.payload().length));
     }
 
+    private static byte[] decryptedV1Command(BandWire.Frame frame, byte[] key, byte[] nonce4, short expectedCounter)
+            throws Exception {
+        assertEquals(BandWire.V1_CHANNEL_COMMAND, frame.channel());
+        assertEquals(BandWire.V1_ENCRYPTED, frame.dataType());
+        short counter = ByteBuffer.wrap(frame.payload(), 0, 2).order(ByteOrder.LITTLE_ENDIAN).getShort();
+        assertEquals(expectedCounter, counter);
+        byte[] cipher = Arrays.copyOfRange(frame.payload(), 2, frame.payload().length);
+        return BandProtocol.decryptCcm(key, BandProtocol.ccmNonce(nonce4, counter), cipher);
+    }
+
     private static void reply(PipedOutputStream output, int seq, byte[] content, byte[] key) throws Exception {
         byte[] data = key == null ? content : BandProtocol.crypt(key, content);
         output.write(BandWire.encode(BandWire.DATA, seq,
                 BandMessages.join(new byte[]{1, (byte) (key == null ? 1 : 2)}, data)));
+        output.flush();
+    }
+
+    private static void replyV1(PipedOutputStream output, int seq, byte[] content, byte[] key, byte[] nonce4)
+            throws Exception {
+        boolean encrypted = key != null;
+        byte[] payload = encrypted
+                ? BandProtocol.encryptDeviceInfo(key, BandProtocol.ccmNonce(nonce4, (short) 0), content)
+                : content;
+        output.write(BandWire.encodeV1(BandWire.V1_CHANNEL_DEVICE, seq,
+                encrypted ? BandWire.V1_ENCRYPTED : BandWire.V1_PLAIN, payload));
         output.flush();
     }
 

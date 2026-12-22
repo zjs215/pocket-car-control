@@ -17,15 +17,18 @@ final class BandSession implements AutoCloseable {
     private final BandWire wire;
 
     BandSession(String address, BluetoothSocket socket, BandRfcomm.Route route, boolean directRejected,
-                BandDiagnostics.Trace trace)
+                WearableProfile profile, BandDiagnostics.Trace trace)
             throws IOException {
         this.address = address;
         this.socket = socket;
         this.route = route;
         this.directRejected = directRejected;
         this.trace = trace;
-        wire = new BandWire(socket.getInputStream(), socket.getOutputStream(), trace);
-        protocol = new BandProtocol(wire, trace);
+        BandWire.Mode preferredMode = profile != null && profile.prefersV1Spp()
+                ? BandWire.Mode.V1 : BandWire.Mode.V2;
+        boolean allowV1Fallback = profile == null || profile.allowsV1SppFallback();
+        wire = new BandWire(socket.getInputStream(), socket.getOutputStream(), preferredMode, trace);
+        protocol = new BandProtocol(wire, preferredMode, allowV1Fallback, trace);
     }
 
     boolean isOpen() {

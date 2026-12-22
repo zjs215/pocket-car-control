@@ -74,6 +74,7 @@ public final class InstallerActivity extends Activity {
     private ReleaseUpdateController releaseController;
     private BandInstallController bandController;
 
+    private String appVersion = "";
     private BundledPackages packages;
     private InstallPackages installPackages;
     private ScrollView scroll;
@@ -82,6 +83,9 @@ public final class InstallerActivity extends Activity {
     private RadioButton phoneTarget;
     private RadioButton wearTarget;
     private WearableProfile selectedWearable;
+    private WearableProfile catalogPreviousWearable;
+    private boolean showingCatalog;
+    private WearableCatalog.Views catalogViews;
     private InstallTarget pendingLocalPackage;
     private InstallPackages.LocalPackage bandPackage;
     private InstallPackages.LocalPackage watchPackage;
@@ -103,6 +107,7 @@ public final class InstallerActivity extends Activity {
     private EditText address;
     private EditText authKey;
     private EditText watchConnectPort;
+    private TextView transferNodesView;
     private TextView status;
     private ProgressBar progress;
     private Button cancel;
@@ -113,7 +118,6 @@ public final class InstallerActivity extends Activity {
     @Override
     public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
-        String appVersion = "";
         try {
             appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException ignored) {
@@ -123,6 +127,7 @@ public final class InstallerActivity extends Activity {
         if (savedState != null) {
             String localTarget = savedState.getString("localPackageTarget");
             if (localTarget != null) pendingLocalPackage = InstallTarget.valueOf(localTarget);
+            showingCatalog = savedState.getBoolean("showingCatalog", false);
         }
         try {
             packages = new BundledPackages(getAssets());
@@ -145,6 +150,7 @@ public final class InstallerActivity extends Activity {
             @Override public void onStatus(String message) { setStatus(message); }
             @Override public void onProgress(String stage, int percent) {
                 setStatus(stage);
+                updateTransferNodes(stage);
                 progress.setIndeterminate(percent < 0);
                 if (percent >= 0) progress.setProgress(percent);
             }
@@ -192,12 +198,17 @@ public final class InstallerActivity extends Activity {
                         });
                     }
                     @Override public void resumeBandInstallAfterLogImported() { bandController.prepareBand(false, true); }
+                    @Override public void onLogStateUpdated() {
+                        if (bandController != null) bandController.refreshButtons();
+                    }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
                 });
 
         watchController = new WatchInstallController(this, main, runner, new WatchInstallController.Host() {
             @Override public boolean isVisible() { return visible; }
-            @Override public boolean isWatchSelected() { return selectedWearable == WearableProfile.WATCH_5; }
+            @Override public boolean isWatchSelected() {
+                return !showingCatalog && selectedWearable == WearableProfile.WATCH_5;
+            }
             @Override public BundledPackages packages() { return packages; }
             @Override public InstallPackages installPackages() { return installPackages; }
             @Override public GitHubRelease.Updates updates() { return releaseController.updates(); }
@@ -234,6 +245,7 @@ public final class InstallerActivity extends Activity {
         bandController = new BandInstallController(this, main, bandDiagnostics, diagnosticsController, runner,
                 new BandInstallController.Host() {
                     @Override public boolean isVisible() { return visible; }
+                    @Override public String appVersion() { return appVersion; }
                     @Override public BundledPackages packages() { return packages; }
                     @Override public InstallPackages installPackages() { return installPackages; }
                     @Override public GitHubRelease.Updates updates() { return releaseController.updates(); }
@@ -261,8 +273,8 @@ public final class InstallerActivity extends Activity {
                     @Override public void requestLogImportDialog(boolean installAfter) {
                         diagnosticsController.showLogImportDialog(installAfter, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
                     }
-                    @Override public void chooseRpkDestination() {
-                        diagnosticsController.chooseRpkDestination(REQUEST_EXPORT_RPK);
+                    @Override public void exportRpkToDownloadsOrChoose() {
+                        diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK);
                     }
                     @Override public void openMiFitness() { launch(HEALTH_PACKAGES, getString(R.string.health_unavailable)); }
                     @Override public void showWearableInstallComplete(String message) {
@@ -361,16 +373,20 @@ public final class InstallerActivity extends Activity {
         progress.setMax(100);
         progress.setVisibility(View.GONE);
         add(feedback, progress, 0);
+        transferNodesView = text("", 12, COLOR_ACCENT);
+        transferNodesView.setVisibility(View.GONE);
+        add(feedback, transferNodesView, 4);
         status = text("", 15, COLOR_SECONDARY);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
-        add(feedback, status, 0);
+        add(feedback, status, 4);
         cancel = button(R.string.stop, false, () -> runner.stopCurrent(false));
         cancel.setVisibility(View.GONE);
         add(feedback, cancel, 4);
         shareDiagnosticsButton = button(R.string.band_share_diagnostics, true, () -> {});
         shareDiagnosticsButton.setVisibility(View.GONE);
         add(feedback, shareDiagnosticsButton, 8);
+
         bandRecovery = column();
         LinearLayout recoveryActions = new LinearLayout(this);
         Button retryBand = button(R.string.band_retry, false, () -> {});
@@ -378,6 +394,22 @@ public final class InstallerActivity extends Activity {
         addAction(recoveryActions, retryBand);
         addAction(recoveryActions, rescanBand);
         add(bandRecovery, recoveryActions, 0);
+
+        LinearLayout astroBoxPanel = column();
+        astroBoxPanel.setVisibility(View.GONE);
+        TextView astroGuide = text(getString(R.string.reject_astrobox_guide), 13, COLOR_SECONDARY);
+        astroGuide.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable astroBg = rounded(COLOR_SURFACE, 10);
+        astroBg.setStroke(dp(1), COLOR_BORDER);
+        astroGuide.setBackground(astroBg);
+        add(astroBoxPanel, astroGuide, 8);
+        Button copyTroubleshooting = button(R.string.reject_copy_summary, false, () -> {});
+        GradientDrawable copyOutline = rounded(COLOR_INSET, 12);
+        copyOutline.setStroke(dp(1), COLOR_BORDER);
+        copyTroubleshooting.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), copyOutline, null));
+        add(astroBoxPanel, copyTroubleshooting, 6);
+        add(bandRecovery, astroBoxPanel, 0);
+
         Button bandBluetoothSettings = button(R.string.band_open_bluetooth_settings, false,
                 bandController::openBluetoothSettings);
         bandBluetoothSettings.setVisibility(View.GONE);
@@ -389,7 +421,8 @@ public final class InstallerActivity extends Activity {
 
         PhoneViews phoneViews = createPhoneControls();
         createWearPicker();
-        BandViews bandViews = createBandControls(retryBand, rescanBand, bandBluetoothSettings);
+        BandViews bandViews = createBandControls(astroBoxPanel, copyTroubleshooting,
+                retryBand, rescanBand, bandBluetoothSettings);
         WatchViews watchViews = createWatchControls();
 
         releaseController.bindViews(updateSource, selfUpdatePanel, selfUpdateText,
@@ -420,6 +453,31 @@ public final class InstallerActivity extends Activity {
         content.requestFocus();
     }
 
+    private void updateTransferNodes(String stage) {
+        if (transferNodesView == null) return;
+        boolean bandActive = targets != null && wearTarget != null
+                && targets.getCheckedRadioButtonId() == wearTarget.getId()
+                && !showingCatalog
+                && selectedWearable != null
+                && selectedWearable.target.isRpk();
+        if (!bandActive || !runner.isBusy()) {
+            transferNodesView.setVisibility(View.GONE);
+            return;
+        }
+        BandWizard.TransferNode node = BandWizard.classifyProgressStage(stage);
+        if (node == BandWizard.TransferNode.IDLE) {
+            transferNodesView.setVisibility(View.GONE);
+            return;
+        }
+        transferNodesView.setText(BandWizard.formatTransferNodesText(
+                node,
+                getString(R.string.wizard_transfer_1),
+                getString(R.string.wizard_transfer_2),
+                getString(R.string.wizard_transfer_3),
+                getString(R.string.wizard_transfer_4)));
+        transferNodesView.setVisibility(View.VISIBLE);
+    }
+
     private record PhoneViews(TextView phoneVersion, TextView phoneUpdate,
                               Button installPhoneButton, Button openPhoneButton) {}
 
@@ -447,28 +505,49 @@ public final class InstallerActivity extends Activity {
     }
 
     private void createWearPicker() {
-        add(wearEmpty, heading(R.string.wearable_product), 0);
-        add(wearEmpty, text(getString(R.string.wearable_guide), 14, COLOR_SECONDARY), 6);
-        add(wearEmpty, button(R.string.band_claim_from_log, true,
-                () -> diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP)), 14);
-        LinearLayout btRow = new LinearLayout(this);
-        addAction(btRow, button(R.string.band_paired_devices, false,
-                () -> withBluetooth(false, () -> bandController.pickBand(false))));
-        addAction(btRow, button(R.string.band_nearby, false,
-                () -> withBluetooth(true, () -> bandController.searchBand(false))));
-        add(wearEmpty, btRow, 8);
-        Button watchEntry = button(R.string.wearable_watch_entry, false,
-                () -> changeWearable(WearableProfile.WATCH_5, null));
-        GradientDrawable watchOutline = rounded(COLOR_INSET, 12);
-        watchOutline.setStroke(dp(1), COLOR_BORDER);
-        watchEntry.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), watchOutline, null));
-        add(wearEmpty, watchEntry, 8);
         wearFeedback = column();
-        add(wearEmpty, wearFeedback, 0);
-        add(wearEmpty, button(R.string.wearable_manual, false, this::chooseWearableType), 4);
+        catalogViews = WearableCatalog.build(this, wearEmpty, wearFeedback, new WearableCatalog.Host() {
+            @Override public WearableProfile currentSelectedWearable() {
+                return showingCatalog ? catalogPreviousWearable : selectedWearable;
+            }
+            @Override public String currentBandAddressText() {
+                return address == null ? "" : value(address);
+            }
+            @Override public SharedPreferences deviceSettings() {
+                return InstallerActivity.this.deviceSettings();
+            }
+            @Override public void onResumeCurrentOrSaved(WearableProfile profile, String endpointDetail,
+                                                         boolean activeInSession) {
+                showingCatalog = false;
+                catalogPreviousWearable = null;
+                changeWearable(profile, profile.target.isRpk() && !endpointDetail.isEmpty() ? endpointDetail : null);
+            }
+            @Override public void onClaimFromLog() {
+                diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
+            }
+            @Override public void onPickPairedBluetooth() {
+                withBluetooth(false, () -> bandController.pickBand(false));
+            }
+            @Override public void onSearchNearbyBluetooth() {
+                withBluetooth(true, () -> bandController.searchBand(false));
+            }
+            @Override public void onSelectCatalogProfile(WearableProfile profile) {
+                showingCatalog = false;
+                catalogPreviousWearable = null;
+                changeWearable(profile, null);
+            }
+            @Override public int dp(int value) { return InstallerActivity.this.dp(value); }
+            @Override public int insetColor() { return COLOR_INSET; }
+            @Override public int borderColor() { return COLOR_BORDER; }
+            @Override public int textColor() { return COLOR_TEXT; }
+            @Override public int secondaryColor() { return COLOR_SECONDARY; }
+            @Override public int accentColor() { return COLOR_ACCENT; }
+            @Override public int backgroundColor() { return COLOR_BACKGROUND; }
+        });
     }
 
-    private BandViews createBandControls(Button retryBand, Button rescanBand, Button bandBluetoothSettings) {
+    private BandViews createBandControls(LinearLayout astroBoxPanel, Button copyTroubleshooting,
+                                         Button retryBand, Button rescanBand, Button bandBluetoothSettings) {
         TextView bandTitle = heading(R.string.manual_full);
         add(bandPanel, wearableHeading(bandTitle), 0);
         TextView bandProduct = text("", 14, COLOR_SECONDARY);
@@ -477,8 +556,52 @@ public final class InstallerActivity extends Activity {
         add(bandPanel, bandDevice, 6);
         TextView bandUpdate = text("", 14, COLOR_SECONDARY);
         add(bandPanel, bandUpdate, 4);
+
+        // 4-step wizard progress bar
+        TextView wizardBar = text("", 12, COLOR_ACCENT);
+        wizardBar.setPadding(dp(11), dp(8), dp(11), dp(8));
+        GradientDrawable wizardBg = rounded(COLOR_INSET, 10);
+        wizardBg.setStroke(dp(1), COLOR_BORDER);
+        wizardBar.setBackground(wizardBg);
+        add(bandPanel, wizardBar, 10);
+
+        // Step 2 inline helper when MAC is selected but AuthKey is not yet matched
+        LinearLayout wizardKeyBox = inset();
+        GradientDrawable keyBoxBg = rounded(COLOR_INSET, 12);
+        keyBoxBg.setStroke(dp(1), COLOR_BORDER);
+        wizardKeyBox.setBackground(keyBoxBg);
+        add(wizardKeyBox, text(getString(R.string.wizard_step2_need_key), 13, COLOR_SECONDARY), 0);
+        Button importKeyQuick = button(R.string.wizard_step2_action, false,
+                () -> diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP));
+        GradientDrawable importKeyOutline = rounded(COLOR_SURFACE, 10);
+        importKeyOutline.setStroke(dp(1), COLOR_ACCENT);
+        importKeyQuick.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), importKeyOutline, null));
+        importKeyQuick.setTextColor(COLOR_ACCENT);
+        add(wizardKeyBox, importKeyQuick, 8);
+        wizardKeyBox.setVisibility(View.GONE);
+        add(bandPanel, wizardKeyBox, 8);
+
         Button installBandButton = button(R.string.install_or_update, true, bandController::startBandInstall);
-        add(bandPanel, installBandButton, 14);
+        add(bandPanel, installBandButton, 12);
+
+        // Step 4 persistent verification card after RPK installation completes
+        LinearLayout wizardCompleteBox = inset();
+        GradientDrawable completeBg = rounded(COLOR_INSET, 12);
+        completeBg.setStroke(dp(1), COLOR_ACCENT);
+        wizardCompleteBox.setBackground(completeBg);
+        TextView completeTitle = text(getString(R.string.wizard_step4_title), 14, COLOR_ACCENT);
+        completeTitle.setTypeface(null, Typeface.BOLD);
+        add(wizardCompleteBox, completeTitle, 0);
+        add(wizardCompleteBox, text(getString(R.string.wizard_step4_body), 13, COLOR_SECONDARY), 4);
+        LinearLayout completeActions = new LinearLayout(this);
+        addAction(completeActions, button(R.string.open_health, false,
+                () -> launch(HEALTH_PACKAGES, getString(R.string.health_unavailable))));
+        addAction(completeActions, button(R.string.open_companion, false,
+                () -> launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。")));
+        add(wizardCompleteBox, completeActions, 8);
+        wizardCompleteBox.setVisibility(View.GONE);
+        add(bandPanel, wizardCompleteBox, 8);
+
         add(bandPanel, button(R.string.choose_local_rpk, false,
                 () -> chooseLocalPackage(selectedWearable.target)), 4);
         Button resetBandPackage = button(R.string.reset_local_package, false, () -> clearLocalPackage(true));
@@ -508,7 +631,7 @@ public final class InstallerActivity extends Activity {
         add(bandSettings, button(R.string.band_import_log, false,
                 () -> diagnosticsController.chooseLog(false, REQUEST_LOG_ZIP)), 2);
         add(bandSettings, button(R.string.band_export, false,
-                () -> diagnosticsController.chooseRpkDestination(REQUEST_EXPORT_RPK)), 2);
+                () -> diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK)), 2);
         add(bandSettings, button(R.string.band_export_diagnostics, false,
                 () -> diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS)), 2);
         add(bandSettings, button(R.string.band_nearby, false,
@@ -528,6 +651,7 @@ public final class InstallerActivity extends Activity {
         bandSettings.setVisibility(View.GONE);
 
         bandController.bindViews(bandTitle, bandProduct, bandDevice, bandOnboarding,
+                wizardBar, wizardKeyBox, wizardCompleteBox, astroBoxPanel, copyTroubleshooting,
                 connectBandButton, installBandButton, bandActions, bandSettings,
                 address, authKey, bandRecovery, retryBand, rescanBand, bandBluetoothSettings);
 
@@ -542,11 +666,19 @@ public final class InstallerActivity extends Activity {
                 if (!previousAddress.isEmpty() && !previousAddress.equals(nextAddress)) authKey.setText("");
                 if (bandController.hasOpenSession() && !bandController.activeSessionAddress().equals(nextAddress)) {
                     bandController.closeSession();
-                    setStatus("手环已切换，请连接当前选定的设备。");
+                    setStatus("设备已切换，请连接当前选定的设备。");
                 }
                 diagnosticsController.refreshLogStatus();
                 bandController.refreshButtons();
                 releaseController.refreshUpdates();
+                if (catalogViews != null) catalogViews.refreshResumeCard();
+            }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+        authKey.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                bandController.refreshButtons();
             }
             @Override public void afterTextChanged(Editable text) {}
         });
@@ -653,6 +785,7 @@ public final class InstallerActivity extends Activity {
                     watchController.refreshEndpointSummary();
                 }
                 releaseController.refreshUpdates();
+                if (catalogViews != null) catalogViews.refreshResumeCard();
             }
             @Override public void afterTextChanged(Editable text) {}
         };
@@ -663,14 +796,17 @@ public final class InstallerActivity extends Activity {
 
     private void showTarget() {
         boolean wearable = targets.getCheckedRadioButtonId() == wearTarget.getId();
-        boolean band = wearable && selectedWearable != null && selectedWearable.target.isRpk();
-        boolean watch = wearable && selectedWearable == WearableProfile.WATCH_5;
+        boolean band = wearable && !showingCatalog && selectedWearable != null && selectedWearable.target.isRpk();
+        boolean watch = wearable && !showingCatalog && selectedWearable == WearableProfile.WATCH_5;
         if (!band) bandController.closeSession();
         phonePanel.setVisibility(wearable ? View.GONE : View.VISIBLE);
         wearPanel.setVisibility(wearable ? View.VISIBLE : View.GONE);
         wearEmpty.setVisibility(band || watch ? View.GONE : View.VISIBLE);
         bandPanel.setVisibility(band ? View.VISIBLE : View.GONE);
         watchPanel.setVisibility(watch ? View.VISIBLE : View.GONE);
+        if (catalogViews != null && wearable && !band && !watch) {
+            catalogViews.refreshResumeCard();
+        }
         if (feedback.getParent() instanceof LinearLayout previous) previous.removeView(feedback);
         LinearLayout destination = band ? bandFeedback : watch ? watchFeedback : wearable ? wearFeedback : phoneFeedback;
         add(destination, feedback, 10);
@@ -688,46 +824,49 @@ public final class InstallerActivity extends Activity {
         }
     }
 
-    private void chooseWearableType() {
-        showWearableChoices(null, false);
+    private void openDeviceCatalogForSwitch() {
+        catalogPreviousWearable = selectedWearable;
+        showingCatalog = true;
+        showTarget();
+        scroll.post(() -> scroll.smoothScrollTo(0, 0));
     }
 
     private void showWearableChoices(String mac, boolean installAfter) {
-        WearableProfile[] profiles = WearableProfile.manualChoices();
-        String[] entries = new String[profiles.length];
-        for (int i = 0; i < profiles.length; i++) {
-            entries[i] = getString(profiles[i] == WearableProfile.WATCH_5 ? R.string.manual_watch : profiles[i].label);
+        if (mac == null) {
+            openDeviceCatalogForSwitch();
+            return;
+        }
+        List<WearableCatalog.ModelChoice> models = WearableCatalog.unrecognizedDeviceModelChoices();
+        String[] entries = new String[models.size()];
+        for (int i = 0; i < models.size(); i++) {
+            entries[i] = getString(models.get(i).titleRes());
         }
         var choices = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, entries) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
-                int help = switch (profiles[position].target) {
-                    case BAND_LITE -> R.string.choose_lite_help;
-                    case BAND -> R.string.choose_full_help;
-                    case WATCH -> R.string.choose_watch_help;
-                    default -> throw new IllegalStateException("Unexpected wearable type");
-                };
+                WearableCatalog.ModelChoice choice = models.get(position);
                 LinearLayout item = column();
-                item.setPadding(dp(24), dp(12), dp(24), dp(12));
-                InstallerActivity.this.add(item, text(entries[position], 17, COLOR_ACCENT), 0);
-                InstallerActivity.this.add(item, text(getString(help), 14, COLOR_SECONDARY), 4);
+                item.setPadding(dp(24), dp(10), dp(24), dp(10));
+                InstallerActivity.this.add(item, text(entries[position], 16, COLOR_ACCENT), 0);
+                InstallerActivity.this.add(item, text(getString(choice.subtitleRes()), 13, COLOR_SECONDARY), 3);
                 return item;
             }
         };
-        new AlertDialog.Builder(this).setTitle(mac == null ? R.string.wearable_choose : R.string.wearable_unknown)
+        new AlertDialog.Builder(this).setTitle(R.string.wearable_unknown)
                 .setAdapter(choices, (dialog, index) -> {
-                    WearableProfile profile = profiles[index];
-                    if (mac != null && profile.target.isRpk()) {
+                    WearableProfile profile = models.get(index).profile();
+                    showingCatalog = false;
+                    catalogPreviousWearable = null;
+                    if (profile.target.isRpk()) {
                         bandController.selectBand(profile, mac, installAfter);
                     } else {
-                        if (mac == null && selectedWearable != null && selectedWearable.target == profile.target) {
-                            profile = selectedWearable;
-                        }
                         changeWearable(profile, null);
                     }
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void changeWearable(WearableProfile profile, String mac) {
+        showingCatalog = false;
+        catalogPreviousWearable = null;
         boolean changed = selectedWearable != profile;
         if (changed) bandController.closeSession();
         selectedWearable = profile;
@@ -841,6 +980,7 @@ public final class InstallerActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         diagnosticsController.saveInstanceState(state);
         if (pendingLocalPackage != null) state.putString("localPackageTarget", pendingLocalPackage.name());
+        state.putBoolean("showingCatalog", showingCatalog);
         super.onSaveInstanceState(state);
     }
 
@@ -909,6 +1049,7 @@ public final class InstallerActivity extends Activity {
         releaseController.refreshPhoneVersion();
         releaseController.checkForUpdates();
         if (targets.getCheckedRadioButtonId() == wearTarget.getId()
+                && !showingCatalog
                 && selectedWearable == WearableProfile.WATCH_5) {
             watchController.startDiscovery();
         } else {
@@ -944,6 +1085,7 @@ public final class InstallerActivity extends Activity {
         releaseController.refreshPhoneVersion();
         progress.setIndeterminate(true);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        if (!busy && transferNodesView != null) transferNodesView.setVisibility(View.GONE);
         cancel.setEnabled(busy);
         cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (busy) {
@@ -1068,7 +1210,7 @@ public final class InstallerActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button change = button(R.string.wearable_change, false, this::chooseWearableType);
+        Button change = button(R.string.wearable_change, false, this::openDeviceCatalogForSwitch);
         change.setContentDescription(getString(R.string.wearable_choose));
         change.setPadding(dp(8), 0, dp(8), 0);
         change.setMinWidth(0);

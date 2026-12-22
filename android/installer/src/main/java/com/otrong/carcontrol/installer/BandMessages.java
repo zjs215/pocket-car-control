@@ -11,7 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Only the nonce, install and transfer messages used by the Band 10 Pro installer. */
+/** Nonce, install and mass-transfer Protobuf messages for Xiaomi SPP V1 and Vela SPP V2 wearables. */
 final class BandMessages {
     static final int APP = 20;
     static final int MASS = 22;
@@ -28,9 +28,9 @@ final class BandMessages {
     private static final int GET_DEVICE_INFO = 2;
     private static final int APP_PAYLOAD = 22;
     private static final int MASS_PAYLOAD = 24;
-    // Band 10 Pro uses this compatibility marker in PREPARE_APP. The real
-    // application version is taken from the signed, unmodified RPK.
+    // Vela V2 uses 114514 in PREPARE_APP; Xiaomi SPP V1 (Band 8 Pro / REDMI Watch 4) uses 3.
     private static final int INSTALL_VERSION_MARKER = 114514;
+    static final int V1_INSTALL_VERSION_MARKER = 3;
     private static final byte[] EMPTY = new byte[0];
 
     record Response(int type, int action, int status, int sliceLength) {}
@@ -103,8 +103,12 @@ final class BandMessages {
     }
 
     static byte[] prepareApp(String packageName, int size) {
-        byte[] request = join(bytes(1, utf8(packageName)), number(2, INSTALL_VERSION_MARKER),
-                number(3, size));
+        return prepareApp(packageName, size, false);
+    }
+
+    static byte[] prepareApp(String packageName, int size, boolean v1) {
+        int marker = v1 ? V1_INSTALL_VERSION_MARKER : INSTALL_VERSION_MARKER;
+        byte[] request = join(bytes(1, utf8(packageName)), number(2, marker), number(3, size));
         return join(number(1, APP), number(2, PREPARE_APP), bytes(APP_PAYLOAD, bytes(2, request)));
     }
 
@@ -136,22 +140,34 @@ final class BandMessages {
         int type = packet.number(1);
         int action = packet.number(2);
         if (type == APP && action == PREPARE_APP) {
-            Fields prepare = packet.message(APP_PAYLOAD).message(3);
-            return new Response(type, action, prepare.number(1), prepare.number(2));
+            Fields appMsg = packet.message(APP_PAYLOAD);
+            if (!appMsg.values().containsKey(3)) return new Response(type, action, -1, -1);
+            Fields prepare = appMsg.message(3);
+            return new Response(type, action, prepare.numberOrDefault(1, 0), prepare.number(2));
         }
         if (type == MASS && action == PREPARE_MASS) {
-            Fields prepare = packet.message(MASS_PAYLOAD).message(2);
-            return new Response(type, action, prepare.number(2), prepare.number(5));
+            Fields massMsg = packet.message(MASS_PAYLOAD);
+            if (!massMsg.values().containsKey(2)) return new Response(type, action, -1, -1);
+            Fields prepare = massMsg.message(2);
+            return new Response(type, action, prepare.numberOrDefault(2, 0), prepare.number(5));
         }
         if (type == APP && action == INSTALL_RESULT) {
-            Fields result = packet.message(APP_PAYLOAD).message(4);
-            return new Response(type, action, result.number(1), -1);
+            if (!packet.values().containsKey(APP_PAYLOAD)) {
+                return new Response(type, action, 0, -1);
+            }
+            Fields appMsg = packet.message(APP_PAYLOAD);
+            if (!appMsg.values().containsKey(4)) {
+                return new Response(type, action, 0, -1);
+            }
+            Fields result = appMsg.message(4);
+            return new Response(type, action, result.numberOrDefault(1, 0), -1);
         }
         return null;
     }
 
     private record Fields(Map<Integer, Integer> numbers, Map<Integer, List<byte[]>> values) {
         int number(int field) { return numbers.getOrDefault(field, -1); }
+        int numberOrDefault(int field, int fallback) { return numbers.getOrDefault(field, fallback); }
         List<byte[]> repeated(int field) { return values.getOrDefault(field, Collections.emptyList()); }
         byte[] bytes(int field) {
             List<byte[]> fieldValues = repeated(field);

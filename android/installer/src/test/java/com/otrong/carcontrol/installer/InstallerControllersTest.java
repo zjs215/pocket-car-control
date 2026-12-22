@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -27,6 +29,18 @@ public final class InstallerControllersTest {
         Instant sample = Instant.parse("2026-12-20T06:05:09Z");
         assertEquals("vela-diagnostics-20261220-060509.txt",
                 DiagnosticsExportController.formatDiagnosticsFilename(sample, ZoneOffset.UTC));
+    }
+
+    @Test
+    public void exportedRpkFilenameIncludesVersionAndSanitizesCustomLocalNames() {
+        assertEquals("wrist-car-control-v0.7.2.rpk",
+                DiagnosticsExportController.formatExportedRpkFilename(InstallTarget.BAND, "v0.7.2", null));
+        assertEquals("wrist-car-control-lite-v0.7.2.rpk",
+                DiagnosticsExportController.formatExportedRpkFilename(InstallTarget.BAND_LITE, "0.7.2", ""));
+        assertEquals("wrist-car-control.rpk",
+                DiagnosticsExportController.formatExportedRpkFilename(InstallTarget.BAND, "", null));
+        assertEquals("custom_build_test.rpk",
+                DiagnosticsExportController.formatExportedRpkFilename(InstallTarget.BAND_LITE, "0.7.2", "custom/build:test"));
     }
 
     @Test
@@ -84,6 +98,17 @@ public final class InstallerControllersTest {
     }
 
     @Test
+    public void logClaimRecognizesInternalModelCodeForBand8ProAndRedmiWatch4() throws Exception {
+        String log = "{\"mac\":\"" + MAC_A + "\",\"deviceName\":\"我的穿戴\",\"model\":\"lchz.watch.m67\",\"encryptKey\":\"" + KEY_A + "\"}";
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", log))) {
+            DiagnosticsExportController.ClaimDecision decision =
+                    DiagnosticsExportController.decideLogClaim(keys, "", null, false);
+            assertEquals(DiagnosticsExportController.ClaimAction.AUTO_CLAIM, decision.action());
+            assertEquals(WearableProfile.BAND_8_PRO, decision.primary().profile());
+        }
+    }
+
+    @Test
     public void logClaimPromptsPickerForMultipleDevicesOrMismatchedCurrentAddress() throws Exception {
         String log = "{\"mac\":\"" + MAC_A + "\",\"deviceName\":\"小米手环 8 Pro\",\"encryptKey\":\"" + KEY_A + "\"}\n"
                 + "{\"mac\":\"" + MAC_B + "\",\"deviceName\":\"小米手环 10 Pro\",\"encryptKey\":\"" + KEY_B + "\"}";
@@ -108,13 +133,17 @@ public final class InstallerControllersTest {
 
         WearableLog.DeviceRecord customNick = new WearableLog.DeviceRecord(
                 MAC_B, "我的运动手环", "REDMI Watch 5", WearableProfile.VELA_WATCH);
-        assertEquals("我的运动手环\nA2:10:20:30:40:02  ·  小米 Watch S3 · REDMI Watch 4/5 等 Vela 手表  ·  普通 RPK",
+        assertEquals("我的运动手环\nA2:10:20:30:40:02  ·  小米 Watch S3 · REDMI Watch 5 等 Vela 手表  ·  普通 RPK",
                 DiagnosticsExportController.formatLogDeviceOption(
-                        customNick, "未命名设备", "小米 Watch S3 · REDMI Watch 4/5 等 Vela 手表", "普通 RPK"));
+                        customNick, "未命名设备", "小米 Watch S3 · REDMI Watch 5 等 Vela 手表", "普通 RPK"));
     }
 
     @Test
-    public void bandOnboardingSelectsProfileSpecificGuidanceWithoutHardcoding10ProEverywhere() {
+    public void bandOnboardingSelectsV1AndV2GuidancePerDeviceModel() {
+        assertEquals(R.string.band_pair_onboarding_v1_spp,
+                BandInstallController.onboardingTextRes(WearableProfile.BAND_8_PRO));
+        assertEquals(R.string.band_pair_onboarding_v1_spp,
+                BandInstallController.onboardingTextRes(WearableProfile.REDMI_WATCH_4));
         assertEquals(R.string.band_pair_onboarding_10_pro,
                 BandInstallController.onboardingTextRes(WearableProfile.BAND_10_PRO));
         assertEquals(R.string.band_pair_onboarding_pro_band,
@@ -125,6 +154,60 @@ public final class InstallerControllersTest {
                 BandInstallController.onboardingTextRes(WearableProfile.WATCH_S4));
         assertEquals(R.string.band_pair_onboarding,
                 BandInstallController.onboardingTextRes(WearableProfile.MANUAL_FULL));
+    }
+
+    @Test
+    public void wearableCatalogExposesSppV1AndVelaV2ModelsCleanly() {
+        Set<WearableProfile> bandProfiles = WearableCatalog.bandModels().stream()
+                .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
+        assertTrue(bandProfiles.contains(WearableProfile.BAND_8_PRO));
+        assertTrue(bandProfiles.contains(WearableProfile.BAND_9_PRO));
+        assertTrue(bandProfiles.contains(WearableProfile.BAND_10_PRO));
+        assertTrue(bandProfiles.contains(WearableProfile.STRAIGHT_BAND));
+
+        Set<WearableProfile> watchProfiles = WearableCatalog.watchModels().stream()
+                .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
+        assertTrue(watchProfiles.contains(WearableProfile.REDMI_WATCH_4));
+        assertTrue(watchProfiles.contains(WearableProfile.WATCH_S4));
+        assertTrue(watchProfiles.contains(WearableProfile.VELA_WATCH));
+        assertTrue(watchProfiles.contains(WearableProfile.WATCH_5));
+        assertEquals(8, WearableCatalog.unrecognizedDeviceModelChoices().size());
+    }
+
+    @Test
+    public void bandWizardComputesStepProgressAndScrubsPiiFromTroubleshootingSummary() {
+        assertEquals(BandWizard.Step.SELECT_DEVICE, BandWizard.currentStep(false, false, false, false));
+        assertEquals(BandWizard.Step.IMPORT_KEY, BandWizard.currentStep(true, false, false, false));
+        assertEquals(BandWizard.Step.PAIR_AND_INSTALL, BandWizard.currentStep(true, false, true, false));
+        assertEquals(BandWizard.Step.PAIR_AND_INSTALL, BandWizard.currentStep(true, true, false, false));
+        assertEquals(BandWizard.Step.VERIFY_CONNECTION, BandWizard.currentStep(true, true, true, true));
+
+        assertEquals("✓ 选设备  →  ✓ 导密钥  →  【3. 蓝牙直装】  →  4. 核对完成",
+                BandWizard.formatWizardBarText(BandWizard.Step.PAIR_AND_INSTALL,
+                        "选设备", "导密钥", "蓝牙直装", "核对完成"));
+
+        assertEquals(BandWizard.TransferNode.RESET_BOND,
+                BandWizard.classifyProgressStage("正在直连已配对穿戴设备"));
+        assertEquals(BandWizard.TransferNode.AUTHENTICATE,
+                BandWizard.classifyProgressStage("正在连接穿戴设备并认证"));
+        assertEquals(BandWizard.TransferNode.PUSH_RPK,
+                BandWizard.classifyProgressStage("正在发送 RPK"));
+        assertEquals(BandWizard.TransferNode.AWAIT_RECEIPT,
+                BandWizard.classifyProgressStage("等待手环确认安装"));
+        assertEquals("✓建立连接 › ✓认证握手 › ● 发送安装包 › ○ 等待回执",
+                BandWizard.formatTransferNodesText(BandWizard.TransferNode.PUSH_RPK,
+                        "建立连接", "认证握手", "发送安装包", "等待回执"));
+
+        String rawError = "连接 A2:10:20:30:40:01 失败，密钥 00112233445566778899aabbccddeeff 校验不匹配";
+        String summary = BandWizard.formatTroubleshootingSummary(
+                "0.6.2", "小米手环 8 Pro", "Lite RPK", "v0.7.2",
+                "Xiaomi", "23127PN0CC", 35, rawError,
+                Instant.parse("2026-12-21T14:30:00Z"), ZoneOffset.UTC);
+        assertFalse(summary.contains(MAC_A));
+        assertFalse(summary.contains(KEY_A));
+        assertTrue(summary.contains("[已脱敏地址]"));
+        assertTrue(summary.contains("[已脱敏密钥]"));
+        assertEquals(4, summary.split("\n").length);
     }
 
     @Test

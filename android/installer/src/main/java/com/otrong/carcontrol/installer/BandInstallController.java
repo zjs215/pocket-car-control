@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -27,6 +29,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -34,8 +38,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Drives Vela smart-band Bluetooth discovery, log-claimed device binding, bond reset/pairing,
- * RFCOMM session authentication, idle keepalive probing, and RPK push installation.
+ * Drives Vela & Xiaomi SPP V1/V2 smart-band Bluetooth discovery, log-claimed device binding,
+ * direct-bonded SPP V1 fast connect with bond-reset fallback, 4-step wizard state, and RPK push installation.
  */
 final class BandInstallController {
     private static final long BAND_IDLE_MS = 90_000;
@@ -43,6 +47,7 @@ final class BandInstallController {
 
     interface Host {
         boolean isVisible();
+        String appVersion();
         BundledPackages packages();
         InstallPackages installPackages();
         GitHubRelease.Updates updates();
@@ -56,7 +61,7 @@ final class BandInstallController {
         void withBluetooth(boolean scan, Runnable action);
         void requestLogClaim(boolean installAfter);
         void requestLogImportDialog(boolean installAfter);
-        void chooseRpkDestination();
+        void exportRpkToDownloadsOrChoose();
         void openMiFitness();
         void showWearableInstallComplete(String message);
         void setStatus(String message);
@@ -91,6 +96,11 @@ final class BandInstallController {
     private TextView bandProductView;
     private TextView bandDeviceView;
     private TextView bandOnboardingView;
+    private TextView wizardBarView;
+    private LinearLayout wizardKeyBoxView;
+    private LinearLayout wizardCompleteBoxView;
+    private LinearLayout astroBoxPanelView;
+    private Button copyTroubleshootingButton;
     private Button connectBandButton;
     private Button installBandButton;
     private LinearLayout bandActionsView;
@@ -108,6 +118,9 @@ final class BandInstallController {
     private BluetoothDevice observedBand;
     private BandDiagnostics.Trace observedBandTrace = BandDiagnostics.Trace.OFF;
     private long observeBandUntil;
+    private String lastCompletedInstallMac = "";
+    private String lastRejectedMessage = "";
+    private String lastAttemptedPkgVersion = "";
 
     private final BroadcastReceiver bandLinkEvents = new BroadcastReceiver() {
         @Override
@@ -146,7 +159,8 @@ final class BandInstallController {
         if (profile == null) return R.string.band_pair_onboarding;
         return switch (profile) {
             case BAND_10_PRO -> R.string.band_pair_onboarding_10_pro;
-            case BAND_8_PRO, BAND_9_PRO -> R.string.band_pair_onboarding_pro_band;
+            case BAND_8_PRO, REDMI_WATCH_4 -> R.string.band_pair_onboarding_v1_spp;
+            case BAND_9_PRO -> R.string.band_pair_onboarding_pro_band;
             case STRAIGHT_BAND -> R.string.band_pair_onboarding_straight_band;
             case WATCH_S4, VELA_WATCH -> R.string.band_pair_onboarding_vela_watch;
             default -> R.string.band_pair_onboarding;
@@ -154,7 +168,10 @@ final class BandInstallController {
     }
 
     void bindViews(TextView bandTitleView, TextView bandProductView, TextView bandDeviceView,
-                   TextView bandOnboardingView, Button connectBandButton, Button installBandButton,
+                   TextView bandOnboardingView, TextView wizardBarView,
+                   LinearLayout wizardKeyBoxView, LinearLayout wizardCompleteBoxView,
+                   LinearLayout astroBoxPanelView, Button copyTroubleshootingButton,
+                   Button connectBandButton, Button installBandButton,
                    LinearLayout bandActionsView, LinearLayout bandSettingsView,
                    EditText addressInput, EditText authKeyInput,
                    LinearLayout bandRecoveryView, Button retryBandButton,
@@ -163,6 +180,11 @@ final class BandInstallController {
         this.bandProductView = bandProductView;
         this.bandDeviceView = bandDeviceView;
         this.bandOnboardingView = bandOnboardingView;
+        this.wizardBarView = wizardBarView;
+        this.wizardKeyBoxView = wizardKeyBoxView;
+        this.wizardCompleteBoxView = wizardCompleteBoxView;
+        this.astroBoxPanelView = astroBoxPanelView;
+        this.copyTroubleshootingButton = copyTroubleshootingButton;
         this.connectBandButton = connectBandButton;
         this.installBandButton = installBandButton;
         this.bandActionsView = bandActionsView;
@@ -173,6 +195,9 @@ final class BandInstallController {
         this.retryBandButton = retryBandButton;
         this.rescanBandButton = rescanBandButton;
         this.bandBluetoothSettingsButton = bandBluetoothSettingsButton;
+        if (this.copyTroubleshootingButton != null) {
+            this.copyTroubleshootingButton.setOnClickListener(v -> copyTroubleshootingSummary());
+        }
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -238,6 +263,11 @@ final class BandInstallController {
 
     void claimLogDevice(WearableLog.DeviceRecord record, boolean updateAddress, boolean installAfter) {
         if (record == null) return;
+        if (WearableProfile.isUnsupportedXiaomiRtos(record.displayName(), record.model())) {
+            String title = record.titleOrFallback("该设备");
+            host.setStatus(activity.getString(R.string.band_rtos_unsupported, title));
+            return;
+        }
         String mac = record.address();
         WearableProfile profile = record.profile();
         if (profile == WearableProfile.WATCH_5) {
@@ -274,6 +304,11 @@ final class BandInstallController {
     }
 
     void selectWearable(String name, String mac, boolean installAfter) {
+        if (WearableProfile.isUnsupportedXiaomiRtos(name, "")) {
+            host.setStatus(activity.getString(R.string.band_rtos_unsupported,
+                    name == null || name.isEmpty() ? mac : name));
+            return;
+        }
         WearableProfile model = WearableProfile.fromBluetoothName(name);
         if (model == WearableProfile.WATCH_5) {
             host.changeWearable(model, null);
@@ -294,6 +329,7 @@ final class BandInstallController {
     }
 
     void selectBand(WearableProfile profile, String mac, boolean installAfter) {
+        lastCompletedInstallMac = "";
         SharedPreferences.Editor editor = host.deviceSettings().edit()
                 .putString("bandProfile:" + mac, profile.name());
         if (!mac.isEmpty()) {
@@ -302,7 +338,7 @@ final class BandInstallController {
         editor.apply();
         host.changeWearable(profile, mac);
         if (installAfter) prepareBand(true);
-        else host.setStatus("已选定手环。点「安装或更新」开始。");
+        else host.setStatus("已选定设备。点「安装或更新」开始。");
     }
 
     @SuppressLint("MissingPermission")
@@ -378,6 +414,8 @@ final class BandInstallController {
 
     void startBandInstall() {
         if (runner.isBusy() || host.packages() == null) return;
+        lastCompletedInstallMac = "";
+        refreshButtons();
         if (bandSession != null && bandSession.isOpen()) {
             BandSession session = bandSession;
             InstallTarget target = host.selectedWearable().target;
@@ -390,7 +428,7 @@ final class BandInstallController {
                             installBand(selected, false);
                         } else if (host.isVisible()) {
                             closeSession();
-                            showRecoveryActions("准备安装包时设备已断开，请重新配对后继续。", true, false);
+                            showRecoveryActions("准备安装包时设备已断开，请重新连接后继续。", true, false);
                         }
                     }, ignored -> {}, failure -> host.setStatus(
                             InstallerOperationRunner.failureMessage(failure, "未能准备穿戴安装包，请重试。")));
@@ -458,10 +496,12 @@ final class BandInstallController {
             host.setStatus("请先连接手环。");
             return;
         }
+        lastAttemptedPkgVersion = selected.isLocal() ? "本地包" : "v" + selected.version();
         session.keepAliveEnabled = false;
         bandSession = null;
         main.removeCallbacks(checkBandConnection);
         InstallTarget target = host.selectedWearable().target;
+        String sessionAddress = session.address;
         runner.runOperation("正在初始化穿戴安装", 180, false, operation -> {
             operation.setBandTrace(session.trace);
             try (session) {
@@ -495,6 +535,8 @@ final class BandInstallController {
                 throw failure;
             }
         }, result -> {
+            lastCompletedInstallMac = sessionAddress;
+            refreshButtons();
             String label = (selected.isLocal() ? selected.label()
                     : activity.getString(host.packageLabelRes(target)) + " · " + selected.label()) + "\n";
             if (result == BandProtocol.Result.CONFIRMED) {
@@ -508,7 +550,7 @@ final class BandInstallController {
                 showInstallRejected(InstallerOperationRunner.failureMessage(failure, "手环拒绝安装。"));
             } else {
                 showRecoveryActions(InstallerOperationRunner.failureMessage(failure,
-                        "认证后安装中断，请重新配对后再试。"), true, false);
+                        "认证后安装中断，请重新连接后再试。"), true, false);
             }
         });
     }
@@ -517,7 +559,7 @@ final class BandInstallController {
     private void connectBand(boolean readLatest, boolean installAfter) {
         if (host.packages() == null || runner.isBusy() || bandSession != null) return;
         BandDiagnostics.Trace trace = bandDiagnostics.begin();
-        trace.event("connect.request", "one_tap", installAfter, "force_repair", true);
+        trace.event("connect.request", "one_tap", installAfter);
         String manual = authKeyText().trim();
         BluetoothAdapter adapter = bluetooth();
         if (adapter == null) {
@@ -541,6 +583,12 @@ final class BandInstallController {
             settings.apply();
             addressInput.setText("");
             host.setStatus(activity.getString(R.string.band_vehicle_excluded));
+            return;
+        }
+        if (WearableProfile.isUnsupportedXiaomiRtos(device.getName(), "")) {
+            trace.event("connect.rtos_unsupported");
+            host.setStatus(activity.getString(R.string.band_rtos_unsupported,
+                    device.getName() == null ? mac : device.getName()));
             return;
         }
         WearableProfile detected = WearableProfile.fromBluetoothName(device.getName());
@@ -584,18 +632,22 @@ final class BandInstallController {
         observedBand = device;
         observedBandTrace = trace;
         observeBandUntil = SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(4);
-        trace.event("connect.parameters", "profile", profile, "bond", bondState, "manual_key", !manual.isEmpty());
+        trace.event("connect.parameters", "profile", profile, "prefers_v1", profile.prefersV1Spp(),
+                "bond", bondState, "manual_key", !manual.isEmpty());
         runner.runOperation(activity.getString(R.string.band_connect), installAfter ? 210 : 150, false,
                 operation -> {
                     operation.setBandTrace(trace);
                     try {
                         InstallPackages.Selected selected = installAfter
                                 ? host.installPackages().resolve(target, release, local, operation::report) : null;
+                        if (selected != null) {
+                            lastAttemptedPkgVersion = selected.isLocal() ? "本地包" : "v" + selected.version();
+                        }
                         if ((Build.VERSION.SDK_INT < 31 || activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
                                 == PackageManager.PERMISSION_GRANTED) && adapter.isDiscovering()) {
                             adapter.cancelDiscovery();
                         }
-                        return new PreparedBand(openBand(device, mac, key, operation, trace), selected);
+                        return new PreparedBand(openBand(device, mac, key, profile, operation, trace), selected);
                     } catch (Exception failure) {
                         trace.failure("connect.operation_failed", failure);
                         throw failure;
@@ -615,7 +667,9 @@ final class BandInstallController {
     }
 
     private void showRecoveryActions(String message, boolean installAfter, boolean offerBluetoothSettings) {
+        lastRejectedMessage = message;
         host.setStatus(message);
+        if (astroBoxPanelView != null) astroBoxPanelView.setVisibility(View.GONE);
         retryBandButton.setText(R.string.band_retry);
         retryBandButton.setVisibility(View.VISIBLE);
         rescanBandButton.setVisibility(View.VISIBLE);
@@ -627,42 +681,112 @@ final class BandInstallController {
     }
 
     private void showInstallRejected(String message) {
+        lastRejectedMessage = message;
         host.setStatus(message);
-        retryBandButton.setText(R.string.band_export);
+        retryBandButton.setText(R.string.reject_save_downloads);
         retryBandButton.setVisibility(View.VISIBLE);
-        retryBandButton.setOnClickListener(view -> host.chooseRpkDestination());
+        retryBandButton.setOnClickListener(view -> host.exportRpkToDownloadsOrChoose());
         rescanBandButton.setVisibility(View.GONE);
         bandBluetoothSettingsButton.setVisibility(View.GONE);
+        if (astroBoxPanelView != null) astroBoxPanelView.setVisibility(View.VISIBLE);
         bandRecoveryView.setVisibility(View.VISIBLE);
         bandActionsView.setVisibility(View.GONE);
     }
 
+    private void copyTroubleshootingSummary() {
+        WearableProfile profile = host.selectedWearable();
+        String profileLabel = profile == null ? "" : activity.getString(profile.label);
+        String variant = profile == null ? "RPK" : activity.getString(host.packageLabelRes(profile.target));
+        String summary = BandWizard.formatTroubleshootingSummary(
+                host.appVersion(),
+                profileLabel,
+                variant,
+                lastAttemptedPkgVersion,
+                Build.MANUFACTURER,
+                Build.MODEL,
+                Build.VERSION.SDK_INT,
+                lastRejectedMessage,
+                Instant.now(),
+                ZoneId.systemDefault());
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("腕上车控安装求助摘要", summary));
+            host.setStatus(activity.getString(R.string.reject_summary_copied) + "\n\n" + summary);
+            if (astroBoxPanelView != null) astroBoxPanelView.setVisibility(View.VISIBLE);
+            bandRecoveryView.setVisibility(View.VISIBLE);
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    private BandSession openBand(BluetoothDevice device, String mac, byte[] key,
+    private BandSession openBand(BluetoothDevice device, String mac, byte[] key, WearableProfile profile,
                                  InstallerOperationRunner.Operation operation, BandDiagnostics.Trace trace)
             throws Exception {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        boolean prefersV1 = profile != null && profile.prefersV1Spp();
+
+        // First-generation SPP V1 devices (Band 8 Pro / REDMI Watch 4) accept standard SPP RFCOMM
+        // directly over their existing Classic Bluetooth bond once Mi Fitness releases the socket.
+        if (prefersV1 && device.getBondState() == BluetoothDevice.BOND_BONDED) {
+            trace.event("v1.direct_bonded_try");
+            operation.report("正在通过已配对蓝牙直连穿戴设备", -1);
+            BandSession directCandidate = tryConnectAndAuth(device, mac, key, profile, false, operation, trace, true);
+            if (directCandidate != null) {
+                trace.event("v1.direct_bonded_ok");
+                return directCandidate;
+            }
+            trace.event("v1.direct_bonded_fallback_reset");
+        }
+
         if (device.getBondState() != BluetoothDevice.BOND_NONE) resetBond(device, operation, trace);
         trace.event("pairing.begin", "bond", device.getBondState());
         awaitPairing(device, operation, trace);
         trace.event("pairing.end", "bond", device.getBondState());
+        return tryConnectAndAuth(device, mac, key, profile, !prefersV1, operation, trace, false);
+    }
+
+    private BandSession tryConnectAndAuth(BluetoothDevice device, String mac, byte[] key,
+                                          WearableProfile profile, boolean preferDirectChannel,
+                                          InstallerOperationRunner.Operation operation,
+                                          BandDiagnostics.Trace trace, boolean swallowLinkErrors)
+            throws Exception {
         BluetoothSocket socket = null;
         BandSession candidate = null;
         boolean authenticated = false;
         try {
             try {
-                operation.report("配对成功，正在连接穿戴设备", -1);
-                BandRfcomm.Connected connected = BandRfcomm.open(device, true, null, runner.deadlines(),
-                        operation::attach, trace);
+                if (!swallowLinkErrors) {
+                    operation.report("配对成功，正在连接穿戴设备", -1);
+                }
+                BandRfcomm.Connected connected = BandRfcomm.open(device, preferDirectChannel, null,
+                        runner.deadlines(), operation::attach, trace);
                 socket = connected.socket();
-                candidate = new BandSession(mac, socket, connected.route(), connected.directRejected(), trace);
+                candidate = new BandSession(mac, socket, connected.route(), connected.directRejected(),
+                        profile, trace);
             } catch (IOException failed) {
+                if (swallowLinkErrors) {
+                    trace.failure("v1.direct_bonded_socket_failed", failed);
+                    return null;
+                }
                 throw new BandConnectionFailure(failed);
             }
             operation.report("正在认证手环", -1);
             candidate.protocol.authenticate(key, Build.VERSION.SDK_INT, Build.MODEL);
             authenticated = true;
             return candidate;
+        } catch (InterruptedException interrupted) {
+            throw interrupted;
+        } catch (InstallFailure authFailure) {
+            if (swallowLinkErrors && (authFailure.getCause() instanceof IOException)) {
+                trace.failure("v1.direct_bonded_auth_io_failed", authFailure);
+                return null;
+            }
+            throw authFailure;
+        } catch (IOException ioFailure) {
+            if (swallowLinkErrors) {
+                trace.failure("v1.direct_bonded_io_failed", ioFailure);
+                return null;
+            }
+            throw ioFailure;
         } finally {
             if (!authenticated) {
                 if (candidate != null) candidate.close();
@@ -681,11 +805,12 @@ final class BandInstallController {
             session.trace.event("session.unavailable_after_auth", "foreground", host.isVisible(),
                     "open", session.isOpen(), "ms_since_auth", session.protocol.timeSinceAuth());
             session.close();
-            host.setStatus("连接已断开。请回到助手后重新配对并连接。");
+            host.setStatus("连接已断开。请回到助手后重新连接。");
             return;
         }
         bandSession = session;
-        session.keepAliveEnabled = profile == WearableProfile.BAND_10_PRO;
+        session.keepAliveEnabled = profile == WearableProfile.BAND_10_PRO
+                && session.protocol.activeMode() == BandWire.Mode.V2;
         bandIdleDeadline = SystemClock.elapsedRealtime() + BAND_IDLE_MS;
         host.deviceSettings().edit().putString("bandAddress:" + profile.name(), session.address)
                 .putString("bandProfile:" + session.address, profile.name()).apply();
@@ -731,8 +856,8 @@ final class BandInstallController {
                 "route", session.route, "direct_rejected", session.directRejected);
         closeSession();
         if (runner.isBusy()) return;
-        if (expired) host.setStatus("空闲连接已释放。下次安装时会重新配对。");
-        else showRecoveryActions("设备连接已断开，请重新配对并连接。", false, false);
+        if (expired) host.setStatus("空闲连接已释放。下次安装时会自动重新连接。");
+        else showRecoveryActions("设备连接已断开，请重新连接。", false, false);
     }
 
     void closeSession() {
@@ -765,6 +890,29 @@ final class BandInstallController {
         bandOnboardingView.setText(onboardingTextRes(profile));
         bandOnboardingView.setVisibility(bandSession == null ? View.VISIBLE : View.GONE);
         installBandButton.setText(mac.isEmpty() ? R.string.band_find_install : R.string.install_or_update);
+
+        boolean manualKeyReady = authKeyText().trim().matches("(?i)(?:0x)?[0-9a-f]{32}");
+        boolean hasAuthKey = !mac.isEmpty() && (manualKeyReady || diagnostics.hasUsableKeyFor(mac) || bandSession != null);
+        boolean installCompleted = !mac.isEmpty() && mac.equals(lastCompletedInstallMac);
+        BandWizard.Step step = BandWizard.currentStep(
+                !mac.isEmpty(),
+                hasAuthKey,
+                diagnostics.canAutoReadLatestLogFolder(),
+                installCompleted);
+        if (wizardBarView != null) {
+            wizardBarView.setText(BandWizard.formatWizardBarText(
+                    step,
+                    activity.getString(R.string.wizard_step_1),
+                    activity.getString(R.string.wizard_step_2),
+                    activity.getString(R.string.wizard_step_3),
+                    activity.getString(R.string.wizard_step_4)));
+        }
+        if (wizardKeyBoxView != null) {
+            wizardKeyBoxView.setVisibility(step == BandWizard.Step.IMPORT_KEY ? View.VISIBLE : View.GONE);
+        }
+        if (wizardCompleteBoxView != null) {
+            wizardCompleteBoxView.setVisibility(installCompleted ? View.VISIBLE : View.GONE);
+        }
     }
 
     private String addressText() {
