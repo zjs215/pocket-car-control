@@ -2,20 +2,26 @@ package com.otrong.carcontrol.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -42,6 +48,8 @@ import java.util.function.Supplier;
  */
 final class WearableSectionController {
     static final int PICK_CUSTOM_CAR_IMAGE_REQUEST = 4028;
+    private static final int[] AUTO_EXIT_PRESETS = {15, 30, 45, 60};
+
     private final Activity activity;
     private final GarageApp app;
     private final ThemeDialogs dialogs;
@@ -57,12 +65,16 @@ final class WearableSectionController {
     private WearInstallerLink.HandshakeSession handshakeSession;
     private boolean handshakeConfirmed;
     private Consumer<Uri> pendingCarImageCallback;
+    private boolean syncingServiceSwitch;
+    private int linkStatusBaseColor = PhoneUiKit.MUTED;
+    private ThemeStyles.Palette activePhonePalette;
+    private Runnable activeDialogRefresh;
 
     private LinearLayout panelRoot;
     private TextView linkStatus;
+    private Switch serviceSwitch;
     private TextView connectedDevices;
     private TextView handshakeBannerView;
-    private Button deviceModeButton;
     private Button wearInstallerButton;
     private Button connection;
     private Button notificationKeepAliveHint;
@@ -72,22 +84,30 @@ final class WearableSectionController {
     private TextView blueOsWatchStatus;
     private Button zeppWatchButton;
     private TextView zeppWatchStatus;
-    private View wearableThemeSection;
+
+    private LinearLayout bentoRow1;
     private FrameLayout themePreview;
     private GradientDrawable themePreviewBackground;
     private ImageView themeImage;
     private View themePreviewShade;
     private TextView themeTitle;
+    private TextView themeChevron;
     private TextView themeSummary;
     private TextView wearableThemeSyncStatus;
     private Button retryWearableTheme;
-    private Button dialStudioButton;
-    private Button triggerModeButton;
-    private Button bandDisplayButton;
-    private Button autoExitButton;
-    private LinearLayout hapticsRow;
-    private TextView hapticsSubtitle;
-    private Switch hapticsToggle;
+
+    private LinearLayout dialStudioTile;
+    private TextView dialStudioTitle;
+    private TextView dialStudioSummary;
+
+    private LinearLayout interactionTile;
+    private TextView interactionTileTitle;
+    private TextView interactionTileSummary;
+
+    private LinearLayout deviceTile;
+    private TextView deviceTileTitle;
+    private TextView deviceTileSummary;
+    private boolean deviceTileHighlighted;
 
     WearableSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui,
                               int bluetoothRequestCode, int blueOsBluetoothRequestCode,
@@ -115,12 +135,38 @@ final class WearableSectionController {
     LinearLayout buildWearablePanel() {
         LinearLayout bandPanel = ui.panel();
         panelRoot = bandPanel;
-        ui.add(bandPanel, ui.text("穿戴设备", 18, PhoneUiKit.INK, true), 0);
-        linkStatus = ui.text("", 14, PhoneUiKit.MUTED, false);
-        ui.add(bandPanel, linkStatus, 4);
-        connectedDevices = ui.text("", 14, PhoneUiKit.INK, false);
-        connectedDevices.setLineSpacing(ui.dp(3), 1f);
-        ui.add(bandPanel, connectedDevices, 4);
+
+        // 1. Compact Header + Master Communication Switch
+        LinearLayout headerRow = ui.row();
+        LinearLayout headerCopy = ui.column();
+        headerCopy.addView(ui.text("穿戴设备", 18, PhoneUiKit.INK, true));
+        linkStatus = ui.text("", 13, PhoneUiKit.MUTED, false);
+        ui.themeStyles().bind(linkStatus, (target, palette) ->
+                ((TextView) target).setTextColor(PhoneUiKit.foreground(linkStatusBaseColor, palette)));
+        ui.add(headerCopy, linkStatus, 3);
+        headerRow.addView(headerCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        serviceSwitch = ui.styledSwitch("启用穿戴通信");
+        serviceSwitch.setMinimumHeight(ui.dp(48));
+        serviceSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (syncingServiceSwitch || checked == app.hasService()) return;
+            if (checked) {
+                syncingServiceSwitch = true;
+                button.setChecked(false);
+                syncingServiceSwitch = false;
+                requestWearCommunication();
+            } else {
+                toggleService();
+            }
+        });
+        headerRow.addView(serviceSwitch, new LinearLayout.LayoutParams(-2, ui.dp(48)));
+        ui.add(bandPanel, headerRow, 0);
+
+        connectedDevices = ui.text("", 13, PhoneUiKit.INK, false);
+        connectedDevices.setLineSpacing(ui.dp(2), 1f);
+        ui.add(bandPanel, connectedDevices, 3);
+
+        // 2. Contextual Onboarding / Exception Banners (0dp height in healthy connected state)
         handshakeBannerView = ui.text("", 13, PhoneUiKit.INK, false);
         handshakeBannerView.setLineSpacing(ui.dp(3), 1f);
         handshakeBannerView.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
@@ -136,57 +182,188 @@ final class WearableSectionController {
         });
         handshakeBannerView.setVisibility(View.GONE);
         ui.add(bandPanel, handshakeBannerView, 8);
-        deviceModeButton = ui.button("穿戴设备类型", this::chooseDeviceMode);
-        ui.add(bandPanel, deviceModeButton, 12);
-        wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", () -> openOrDownloadInstaller.run());
-        ui.add(bandPanel, wearInstallerButton, 8);
+
         connection = ui.button("启动通信", this::toggleService);
-        ui.add(bandPanel, connection, 8);
-        notificationKeepAliveHint = ui.button(VendorKeepAlive.FOREGROUND_NOTIFICATION_HINT_LABEL,
-                () -> VendorKeepAlive.openAppNotificationSettings(activity, toast));
-        notificationKeepAliveHint.setVisibility(View.GONE);
-        ui.add(bandPanel, notificationKeepAliveHint, 8);
-        batteryKeepAliveHint = ui.button(BATTERY_RESTRICTION_HINT_LABEL, showBatteryGuide);
-        batteryKeepAliveHint.setVisibility(View.GONE);
-        ui.add(bandPanel, batteryKeepAliveHint, 8);
+        ui.add(bandPanel, connection, 10);
+
         authorize = ui.button("授权小米设备通信", () -> app.link.authorize());
+        authorize.setVisibility(View.GONE);
         ui.add(bandPanel, authorize, 8);
-        blueOsWatchButton = ui.button("蓝河手表直连（vivo / iQOO）", this::openBlueOsWatchMenu);
+
+        blueOsWatchButton = ui.button("选择要连接的蓝河手表", this::openBlueOsWatchMenu);
+        blueOsWatchButton.setVisibility(View.GONE);
         ui.add(bandPanel, blueOsWatchButton, 8);
         blueOsWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
         blueOsWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, blueOsWatchStatus, 4);
-        zeppWatchButton = ui.button("华米手表（Amazfit / Zepp）", this::openZeppWatchMenu);
+
+        zeppWatchButton = ui.button("配对华米手表（Amazfit / Zepp）", this::openZeppWatchMenu);
+        zeppWatchButton.setVisibility(View.GONE);
         ui.add(bandPanel, zeppWatchButton, 8);
         zeppWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
         zeppWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, zeppWatchStatus, 4);
-        wearableThemeSection = buildWearableThemePreview();
-        ui.add(bandPanel, wearableThemeSection, 8);
-        dialStudioButton = ui.button("自定义穿戴表盘", this::openWearDialStudio);
-        ui.add(bandPanel, dialStudioButton, 8);
-        triggerModeButton = ui.button("车控触发方式", this::chooseTriggerMode);
-        ui.add(bandPanel, triggerModeButton, 8);
-        bandDisplayButton = ui.button("手环布局", this::chooseBandDisplay);
-        ui.add(bandPanel, bandDisplayButton, 8);
-        autoExitButton = ui.button("息屏自动退出", this::chooseAutoExitSeconds);
-        ui.add(bandPanel, autoExitButton, 8);
-        hapticsRow = ui.row();
-        hapticsRow.setPadding(ui.dp(13), ui.dp(10), ui.dp(12), ui.dp(10));
-        ui.bindSurface(hapticsRow, PhoneUiKit.CONTROL, 12);
-        LinearLayout hapticsCopy = ui.column();
-        hapticsCopy.addView(ui.text("车控震动", 14, PhoneUiKit.INK, false));
-        hapticsSubtitle = ui.text(hapticsSubtitleLabel(WearDeviceMode.AUTO), 12, PhoneUiKit.MUTED, false);
-        ui.add(hapticsCopy, hapticsSubtitle, 2);
-        hapticsRow.addView(hapticsCopy, new LinearLayout.LayoutParams(0, -2, 1));
-        hapticsToggle = ui.styledSwitch("手环车控震动");
-        hapticsToggle.setOnCheckedChangeListener((button, checked) -> {
-            if (checked != app.wearableHaptics()) app.setWearableHaptics(checked);
-        });
-        hapticsRow.addView(hapticsToggle);
-        hapticsRow.setOnClickListener(view -> hapticsToggle.toggle());
-        ui.add(bandPanel, hapticsRow, 8);
+
+        wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", () -> openOrDownloadInstaller.run());
+        wearInstallerButton.setVisibility(View.GONE);
+        ui.add(bandPanel, wearInstallerButton, 8);
+
+        notificationKeepAliveHint = ui.button(VendorKeepAlive.FOREGROUND_NOTIFICATION_HINT_LABEL,
+                () -> VendorKeepAlive.openAppNotificationSettings(activity, toast));
+        notificationKeepAliveHint.setVisibility(View.GONE);
+        ui.add(bandPanel, notificationKeepAliveHint, 8);
+
+        batteryKeepAliveHint = ui.button(BATTERY_RESTRICTION_HINT_LABEL, showBatteryGuide);
+        batteryKeepAliveHint.setVisibility(View.GONE);
+        ui.add(bandPanel, batteryKeepAliveHint, 8);
+
+        // 3. Streamlined 2x2 Bento Grid (Theme + Dial Studio / Interaction + Device Management)
+        bentoRow1 = ui.row();
+        bentoRow1.setBaselineAligned(false);
+        View themeTile = buildWearableThemeTile();
+        bentoRow1.addView(themeTile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        dialStudioTile = buildBentoTile("表盘定制", "默认车图与按键", this::openWearDialStudio, true);
+        dialStudioTitle = (TextView) ((LinearLayout) dialStudioTile.getChildAt(0)).getChildAt(0);
+        dialStudioSummary = (TextView) dialStudioTile.getChildAt(1);
+        LinearLayout.LayoutParams rightTileLp1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rightTileLp1.setMarginStart(ui.dp(8));
+        bentoRow1.addView(dialStudioTile, rightTileLp1);
+        ui.add(bandPanel, bentoRow1, 12);
+
+        wearableThemeSyncStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
+        wearableThemeSyncStatus.setVisibility(View.GONE);
+        wearableThemeSyncStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.add(bandPanel, wearableThemeSyncStatus, 6);
+        retryWearableTheme = ui.button("重试主题同步", app::retryWearableTheme);
+        retryWearableTheme.setVisibility(View.GONE);
+        ui.add(bandPanel, retryWearableTheme, 6);
+
+        LinearLayout bentoRow2 = ui.row();
+        bentoRow2.setBaselineAligned(false);
+        interactionTile = buildBentoTile("操控与显示", "", this::onInteractionTileClicked, false);
+        interactionTileTitle = (TextView) ((LinearLayout) interactionTile.getChildAt(0)).getChildAt(0);
+        interactionTileSummary = (TextView) interactionTile.getChildAt(1);
+        bentoRow2.addView(interactionTile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        deviceTile = buildBentoTile("设备与连接", "", this::openDeviceManagementDialog, false);
+        deviceTileTitle = (TextView) ((LinearLayout) deviceTile.getChildAt(0)).getChildAt(0);
+        deviceTileSummary = (TextView) deviceTile.getChildAt(1);
+        ui.themeStyles().bind(deviceTileSummary, (target, palette) ->
+                ((TextView) target).setTextColor(PhoneUiKit.foreground(
+                        deviceTileHighlighted ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+        LinearLayout.LayoutParams rightTileLp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rightTileLp2.setMarginStart(ui.dp(8));
+        bentoRow2.addView(deviceTile, rightTileLp2);
+        ui.add(bandPanel, bentoRow2, 8);
+
         return bandPanel;
+    }
+
+    private View buildWearableThemeTile() {
+        themePreview = new FrameLayout(activity);
+        themePreviewBackground = ui.rounded(PhoneUiKit.CONTROL, 14);
+        themePreview.setBackground(themePreviewBackground);
+        themePreview.setClipToOutline(true);
+        themePreview.setMinimumHeight(ui.dp(68));
+        themePreview.setFocusable(true);
+
+        themeImage = new ImageView(activity);
+        themeImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        themeImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themePreview.addView(themeImage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        themePreviewShade = new View(activity);
+        themePreviewShade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themePreview.addView(themePreviewShade, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout copy = ui.column();
+        copy.setGravity(Gravity.CENTER_VERTICAL);
+        copy.setMinimumHeight(ui.dp(68));
+        copy.setPaddingRelative(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
+
+        LinearLayout topRow = ui.row();
+        themeTitle = ui.text("穿戴主题", 14, PhoneUiKit.INK, true);
+        themeTitle.setMaxLines(1);
+        themeTitle.setEllipsize(TextUtils.TruncateAt.END);
+        topRow.addView(themeTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        themeChevron = ui.text("›", 17, PhoneUiKit.MUTED, false);
+        themeChevron.setPaddingRelative(ui.dp(4), 0, 0, 0);
+        themeChevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        topRow.addView(themeChevron);
+        copy.addView(topRow);
+
+        themeSummary = ui.text("经典", 12, PhoneUiKit.MUTED, false);
+        themeSummary.setMaxLines(2);
+        themeSummary.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(copy, themeSummary, 3);
+
+        themePreview.addView(copy, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+        themePreview.setOnClickListener(view -> openWearableTheme());
+        return themePreview;
+    }
+
+    private LinearLayout buildBentoTile(String titleText, String initialSummary, Runnable onClick, boolean accentWhenActivated) {
+        LinearLayout tile = ui.column();
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setMinimumHeight(ui.dp(68));
+        tile.setPaddingRelative(ui.dp(12), ui.dp(10), ui.dp(10), ui.dp(10));
+        tile.setFocusable(true);
+        ui.themeStyles().bind(tile, (view, palette) -> applyBentoTileBackground(view, palette));
+
+        LinearLayout topRow = ui.row();
+        TextView title = ui.text(titleText, 14, PhoneUiKit.INK, true);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        if (accentWhenActivated) {
+            ui.themeStyles().bind(title, (target, palette) -> ((TextView) target).setTextColor(
+                    new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
+                            PhoneUiKit.foreground(0xff81939a, palette),
+                            PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
+                            PhoneUiKit.foreground(PhoneUiKit.INK, palette)})));
+        }
+        topRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView chevron = ui.text("›", 17, PhoneUiKit.MUTED, false);
+        chevron.setPaddingRelative(ui.dp(4), 0, 0, 0);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        topRow.addView(chevron);
+        tile.addView(topRow);
+
+        TextView summary = ui.text(initialSummary, 12, PhoneUiKit.MUTED, false);
+        summary.setMaxLines(2);
+        summary.setEllipsize(TextUtils.TruncateAt.END);
+        if (accentWhenActivated) {
+            ui.themeStyles().bind(summary, (target, palette) -> ((TextView) target).setTextColor(
+                    new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
+                            PhoneUiKit.foreground(PhoneUiKit.MUTED, palette),
+                            PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
+                            PhoneUiKit.foreground(PhoneUiKit.MUTED, palette)})));
+        }
+        ui.add(tile, summary, 3);
+        tile.setOnClickListener(view -> onClick.run());
+        return tile;
+    }
+
+    private void applyBentoTileBackground(View view, ThemeStyles.Palette palette) {
+        int ripple = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00ffffff) | 0x29000000;
+        int control = PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
+        GradientDrawable surface = ui.rounded(control, 14);
+        surface.setColor(new ColorStateList(PhoneUiKit.BUTTON_STATES,
+                new int[]{control, PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette), control}));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, null));
+    }
+
+    private void onInteractionTileClicked() {
+        if (WearableCardModel.hasExtendedInteractionControls(app.wearDeviceMode())) {
+            openInteractionSettingsDialog();
+        } else {
+            chooseTriggerMode();
+        }
     }
 
     private void styleHandshakeBanner(TextView view, ThemeStyles.Palette palette) {
@@ -231,103 +408,43 @@ final class WearableSectionController {
         return true;
     }
 
-    private View buildWearableThemePreview() {
-        themePreview = new FrameLayout(activity);
-        themePreviewBackground = ui.rounded(PhoneUiKit.CONTROL, 14);
-        themePreview.setBackground(themePreviewBackground);
-        themePreview.setClipToOutline(true);
-        themeImage = new ImageView(activity);
-        themeImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        themeImage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        themePreview.addView(themeImage, new FrameLayout.LayoutParams(-1, ui.dp(92)));
-        themePreviewShade = new View(activity);
-        themePreviewShade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        themePreview.addView(themePreviewShade, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout copy = ui.column();
-        copy.setGravity(Gravity.CENTER_VERTICAL);
-        copy.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        themeTitle = ui.text("穿戴主题", 16, PhoneUiKit.INK, true);
-        copy.addView(themeTitle);
-        themeSummary = ui.text("经典", 13, PhoneUiKit.MUTED, false);
-        themeSummary.setMaxLines(1);
-        themeSummary.setEllipsize(TextUtils.TruncateAt.END);
-        ui.add(copy, themeSummary, 3);
-        themePreview.addView(copy, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
-        themePreview.setMinimumHeight(ui.dp(92));
-        themePreview.setOnClickListener(view -> openWearableTheme());
-        LinearLayout section = ui.column();
-        ui.add(section, themePreview, 0);
-        wearableThemeSyncStatus = ui.text("", 13, PhoneUiKit.MUTED, false);
-        wearableThemeSyncStatus.setVisibility(View.GONE);
-        wearableThemeSyncStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        ui.add(section, wearableThemeSyncStatus, 6);
-        retryWearableTheme = ui.button("重试同步", app::retryWearableTheme);
-        retryWearableTheme.setVisibility(View.GONE);
-        ui.add(section, retryWearableTheme, 6);
-        return section;
-    }
-
     void refreshStatus() {
         if (armZeppPairOnServiceStart && app.hasService()) {
             armZeppPairOnServiceStart = false;
             app.link.armZeppQuickPairWindow();
         }
         WearDeviceMode mode = app.wearDeviceMode();
-        deviceModeButton.setText(WearDeviceMode.buttonLabel(mode));
-
+        boolean serviceRunning = app.hasService();
         String installedWear = app.installedWearVersion();
-        if (wearInstallerButton != null) {
-            boolean showInstallerEntry = WearInstallerLink.supportsInstallerHelper(mode);
-            wearInstallerButton.setVisibility(showInstallerEntry ? View.VISIBLE : View.GONE);
-            if (showInstallerEntry) {
-                boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-                String latestWear = latestWearVersionSupplier.get();
-                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
-                wearInstallerButton.setActivated(WearInstallerLink.hasWearUpdate(installedWear, latestWear));
-            }
-        }
-
-        var sync = app.wearableThemeSync();
-        if (!sync.text().contentEquals(wearableThemeSyncStatus.getText())) {
-            wearableThemeSyncStatus.setText(sync.text());
-        }
-        wearableThemeSection.setVisibility(mode.showsThemePreview() ? View.VISIBLE : View.GONE);
-        if (mode.showsThemePreview() && !sync.text().isEmpty()) {
-            wearableThemeSyncStatus.setVisibility(View.VISIBLE);
-        } else {
-            wearableThemeSyncStatus.setVisibility(View.GONE);
-        }
-        retryWearableTheme.setVisibility(mode.showsThemePreview() && sync.canRetry() ? View.VISIBLE : View.GONE);
-        if (dialStudioButton != null) {
-            WearDialConfig.Snapshot dialSnap = app.wearDialSnapshot();
-            dialStudioButton.setText(dialSnap.buttonSummaryLabel());
-            dialStudioButton.setActivated(!dialSnap.isDefault());
-        }
-        triggerModeButton.setText(triggerModeButtonLabel(app.wearableLongPress()));
-
-        boolean showVelaControls = mode.showsVelaBandControls();
-        bandDisplayButton.setText((mode.usesWatchLayoutTerminology() ? "穿戴布局 · " : "手环布局 · ")
-                + (app.bandDisplay().twoPage() ? "双屏" : "单屏"));
-        bandDisplayButton.setVisibility(showVelaControls ? View.VISIBLE : View.GONE);
-        int autoExit = app.wearableAutoExitSeconds();
-        autoExitButton.setText("息屏自动退出 · " + (autoExit <= 0 ? "关闭" : autoExit + " 秒"));
-        autoExitButton.setVisibility(mode.showsAutoExitControl() ? View.VISIBLE : View.GONE);
-        if (hapticsSubtitle != null) {
-            hapticsSubtitle.setText(hapticsSubtitleLabel(mode));
-        }
-        hapticsToggle.setChecked(app.wearableHaptics());
-        hapticsRow.setVisibility(showVelaControls ? View.VISIBLE : View.GONE);
-
-        String link = app.link.status();
-        String compact = WearDiagnostics.compactLinkStatus(link, app.hasService());
-        linkStatus.setText(compact);
+        String latestWear = latestWearVersionSupplier.get();
         List<String> devices = app.link.connectedDevices();
+        boolean hasConnectedDevice = !devices.isEmpty();
+
+        if (serviceSwitch != null) {
+            syncingServiceSwitch = true;
+            serviceSwitch.setChecked(serviceRunning);
+            syncingServiceSwitch = false;
+        }
+
+        String rawLink = app.link.status();
+        String compactStatus = WearDiagnostics.compactLinkStatus(rawLink, serviceRunning);
+        String headerStatus = WearableCardModel.headerStatusText(rawLink, serviceRunning, installedWear);
+        linkStatus.setText(headerStatus);
+        int nextColor = WearableCardModel.isConnectedLinkStatus(rawLink, serviceRunning)
+                ? PhoneUiKit.MINT
+                : (WearDiagnostics.isWarningStatus(compactStatus) ? 0xffffbd69 : PhoneUiKit.MUTED);
+        if (nextColor != linkStatusBaseColor) {
+            linkStatusBaseColor = nextColor;
+            ThemeStyles.Palette activePalette = currentPhonePalette();
+            linkStatus.setTextColor(PhoneUiKit.foreground(linkStatusBaseColor, activePalette));
+        }
+
         connectedDevices.setText(String.join("\n", devices));
-        connectedDevices.setVisibility(devices.isEmpty() ? View.GONE : View.VISIBLE);
+        connectedDevices.setVisibility(hasConnectedDevice ? View.VISIBLE : View.GONE);
 
         if (handshakeBannerView != null) {
             WearInstallerLink.HandshakeBanner banner = WearInstallerLink.evaluateHandshakeBanner(
-                    handshakeSession, app.hasService(), devices, installedWear);
+                    handshakeSession, serviceRunning, devices, installedWear);
             if (banner == null) {
                 handshakeBannerView.setVisibility(View.GONE);
             } else {
@@ -343,15 +460,37 @@ final class WearableSectionController {
             }
         }
 
-        connection.setText(app.hasService() ? "停止通信" : "启动通信");
-        connection.setActivated(!app.hasService());
-        boolean wearActive = app.hasService() || app.wearServiceEnabled();
+        boolean showPrimaryStart = WearableCardModel.shouldShowPrimaryStartCta(serviceRunning);
+        connection.setText("启动通信");
+        connection.setActivated(true);
+        connection.setVisibility(showPrimaryStart ? View.VISIBLE : View.GONE);
+
+        boolean showAuthorize = mode.runsVela() && (app.link.canAuthorize() || app.link.isAuthorizing());
+        authorize.setVisibility(showAuthorize ? View.VISIBLE : View.GONE);
+        authorize.setEnabled(app.link.canAuthorize());
+        authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+
+        updateBlueOsWatchUi(mode, serviceRunning, hasConnectedDevice);
+        updateZeppWatchUi(mode);
+
+        if (wearInstallerButton != null) {
+            boolean showInstallerCta = WearableCardModel.shouldShowTopLevelInstallerCta(
+                    mode, installedWear, latestWear, hasConnectedDevice);
+            wearInstallerButton.setVisibility(showInstallerCta ? View.VISIBLE : View.GONE);
+            if (showInstallerCta) {
+                boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
+                wearInstallerButton.setActivated(WearInstallerLink.hasWearUpdate(installedWear, latestWear));
+            }
+        }
+
+        boolean wearActive = serviceRunning || app.wearServiceEnabled();
         notificationKeepAliveHint.setVisibility(
                 VendorKeepAlive.isWearNotificationBlocked(activity, wearActive)
                         ? View.VISIBLE : View.GONE);
         boolean batteryExempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
         String keepAliveLabel = VendorKeepAlive.wearableKeepAliveHintLabel(
-                app.hasService(), batteryExempt,
+                serviceRunning, batteryExempt,
                 VendorKeepAlive.isColorOsFamily(), app.colorOsKeepAliveConfirmed());
         if (!keepAliveLabel.isEmpty()) {
             batteryKeepAliveHint.setText(keepAliveLabel);
@@ -359,12 +498,517 @@ final class WearableSectionController {
         } else {
             batteryKeepAliveHint.setVisibility(View.GONE);
         }
-        boolean showAuthorize = mode.runsVela() && (app.link.canAuthorize() || app.link.isAuthorizing());
-        authorize.setVisibility(showAuthorize ? View.VISIBLE : View.GONE);
-        authorize.setEnabled(app.link.canAuthorize());
-        authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
-        updateBlueOsWatchUi(mode);
-        updateZeppWatchUi(mode);
+
+        // Bento Row 1: Theme + Dial Studio
+        var sync = app.wearableThemeSync();
+        if (!sync.text().contentEquals(wearableThemeSyncStatus.getText())) {
+            wearableThemeSyncStatus.setText(sync.text());
+        }
+        if (themePreview != null) {
+            themePreview.setVisibility(mode.showsThemePreview() ? View.VISIBLE : View.GONE);
+        }
+        wearableThemeSyncStatus.setVisibility(
+                mode.showsThemePreview() && !sync.text().isEmpty() ? View.VISIBLE : View.GONE);
+        retryWearableTheme.setVisibility(
+                mode.showsThemePreview() && sync.canRetry() ? View.VISIBLE : View.GONE);
+
+        if (dialStudioTile != null) {
+            WearDialConfig.Snapshot dialSnap = app.wearDialSnapshot();
+            boolean customized = !dialSnap.isDefault();
+            String dialSummary = WearableCardModel.dialTileSummary(dialSnap);
+            dialStudioSummary.setText(dialSummary);
+            dialStudioTile.setActivated(customized);
+            dialStudioTitle.setActivated(customized);
+            dialStudioSummary.setActivated(customized);
+            dialStudioTile.setContentDescription("表盘定制，" + dialSummary);
+        }
+
+        // Bento Row 2: Interaction & Display + Device & Connection
+        if (interactionTile != null) {
+            String interTitle = WearableCardModel.interactionTileTitle(mode);
+            String interSummary = WearableCardModel.interactionTileSummary(
+                    mode,
+                    app.wearableLongPress(),
+                    app.bandDisplay().twoPage(),
+                    app.wearableAutoExitSeconds(),
+                    app.wearableHaptics());
+            interactionTileTitle.setText(interTitle);
+            interactionTileSummary.setText(interSummary);
+            interactionTile.setContentDescription(interTitle + "，" + interSummary);
+        }
+
+        if (deviceTile != null) {
+            boolean blueOsBound = app.link.hasBlueOsTarget();
+            boolean zeppBound = app.link.hasZeppTarget();
+            boolean zeppPending = app.link.hasPendingZeppPair();
+            String devSummary = WearableCardModel.deviceTileSummary(
+                    mode,
+                    installedWear,
+                    latestWear,
+                    blueOsBound,
+                    blueOsBound ? app.link.blueOsTargetSummary() : "",
+                    zeppBound,
+                    zeppBound ? app.link.zeppTargetSummary() : "");
+            boolean highlighted = WearableCardModel.isDeviceTileHighlighted(
+                    mode, installedWear, latestWear, blueOsBound, zeppBound, zeppPending);
+            deviceTileSummary.setText(devSummary);
+            deviceTile.setActivated(highlighted);
+            if (highlighted != deviceTileHighlighted) {
+                deviceTileHighlighted = highlighted;
+                deviceTileSummary.setTextColor(PhoneUiKit.foreground(
+                        highlighted ? PhoneUiKit.MINT : PhoneUiKit.MUTED, currentPhonePalette()));
+            }
+            deviceTile.setContentDescription("设备与连接，" + devSummary);
+        }
+
+        if (activeDialogRefresh != null) {
+            activeDialogRefresh.run();
+        }
+    }
+
+    private ThemeStyles.Palette currentPhonePalette() {
+        if (activePhonePalette != null) return activePhonePalette;
+        ThemeConfig config = app.phoneTheme();
+        if (config.isClassic() && config.online() == null) return null;
+        ThemeConfig.Variant system = ThemeStyles.systemVariant(activity);
+        return ThemeStyles.forVariant(config.activeVariant(ZonedDateTime.now(), system));
+    }
+
+    private void openInteractionSettingsDialog() {
+        Context dialogCtx = dialogs.context();
+        ScrollView scroll = new ScrollView(dialogCtx);
+        LinearLayout root = ui.column();
+        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(8));
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+
+        WearDeviceMode mode = app.wearDeviceMode();
+
+        // 1. Trigger Mode Card (Segmented 2-pill toggle)
+        LinearLayout triggerCard = buildDialogSectionCard();
+        triggerCard.addView(ui.text("车控触发方式", 14, PhoneUiKit.INK, true));
+        TextView triggerHint = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(triggerCard, triggerHint, 3);
+        LinearLayout triggerSegment = ui.row();
+        Button dialogModeBtn = buildSegmentPill("弹框确认");
+        Button longPressModeBtn = buildSegmentPill("长按触发");
+        triggerSegment.addView(dialogModeBtn, new LinearLayout.LayoutParams(0, ui.dp(38), 1f));
+        LinearLayout.LayoutParams lpRightSeg = new LinearLayout.LayoutParams(0, ui.dp(38), 1f);
+        lpRightSeg.setMarginStart(ui.dp(8));
+        triggerSegment.addView(longPressModeBtn, lpRightSeg);
+        ui.add(triggerCard, triggerSegment, 8);
+        ui.add(root, triggerCard, 0);
+
+        Runnable syncTriggerUi = () -> {
+            boolean longPress = app.wearableLongPress();
+            styleSegmentPill(dialogModeBtn, !longPress);
+            styleSegmentPill(longPressModeBtn, longPress);
+            triggerHint.setText(longPress
+                    ? "按住穿戴按钮蓄力直接执行，免穿戴端二次确认框"
+                    : "点击穿戴按钮后按需弹出二次确认框，防误触更稳妥");
+        };
+        dialogModeBtn.setOnClickListener(v -> {
+            app.setWearableTriggerMode(GarageApp.TRIGGER_DIALOG);
+            syncTriggerUi.run();
+        });
+        longPressModeBtn.setOnClickListener(v -> {
+            app.setWearableTriggerMode(GarageApp.TRIGGER_LONG_PRESS);
+            syncTriggerUi.run();
+        });
+        syncTriggerUi.run();
+
+        // 2. Band / Watch Page Layout & Haptics
+        final Runnable[] syncVelaUi = {() -> {}};
+        if (mode.showsVelaBandControls()) {
+            LinearLayout layoutCard = buildDialogSectionCard();
+            String layoutTitle = mode.usesWatchLayoutTerminology() ? "穿戴页面布局" : "手环页面布局";
+            layoutCard.addView(ui.text(layoutTitle, 14, PhoneUiKit.INK, true));
+            TextView layoutHint = ui.text("", 12, PhoneUiKit.MUTED, false);
+            ui.add(layoutCard, layoutHint, 3);
+            LinearLayout layoutSegment = ui.row();
+            Button singlePageBtn = buildSegmentPill("单屏滚动");
+            Button dualPageBtn = buildSegmentPill("双屏分页");
+            layoutSegment.addView(singlePageBtn, new LinearLayout.LayoutParams(0, ui.dp(38), 1f));
+            LinearLayout.LayoutParams dualSegLp = new LinearLayout.LayoutParams(0, ui.dp(38), 1f);
+            dualSegLp.setMarginStart(ui.dp(8));
+            layoutSegment.addView(dualPageBtn, dualSegLp);
+            ui.add(layoutCard, layoutSegment, 8);
+            ui.add(root, layoutCard, 8);
+
+            LinearLayout hapticsCard = buildDialogSectionCard();
+            LinearLayout hapticsRow = ui.row();
+            LinearLayout hapticsCopy = ui.column();
+            hapticsCopy.addView(ui.text("车控震动反馈", 14, PhoneUiKit.INK, true));
+            TextView hapticsDesc = ui.text(hapticsSubtitleLabel(mode), 12, PhoneUiKit.MUTED, false);
+            ui.add(hapticsCopy, hapticsDesc, 3);
+            hapticsRow.addView(hapticsCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+            Switch hapticsSwitch = ui.styledSwitch("手环车控震动");
+            hapticsSwitch.setChecked(app.wearableHaptics());
+            hapticsRow.addView(hapticsSwitch);
+            hapticsCard.addView(hapticsRow);
+            hapticsCard.setOnClickListener(v -> hapticsSwitch.toggle());
+            ui.add(root, hapticsCard, 8);
+
+            final boolean[] syncingHaptics = {false};
+            hapticsSwitch.setOnCheckedChangeListener((btn, checked) -> {
+                if (syncingHaptics[0]) return;
+                if (checked != app.wearableHaptics()) {
+                    app.setWearableHaptics(checked);
+                }
+            });
+
+            Runnable updateLayoutAndHaptics = () -> {
+                boolean twoPage = app.bandDisplay().twoPage();
+                styleSegmentPill(singlePageBtn, !twoPage);
+                styleSegmentPill(dualPageBtn, twoPage);
+                layoutHint.setText(twoPage
+                        ? "车况与车控独立分页展示，信息更清爽"
+                        : "车况与车控同屏上下滚动浏览");
+                syncingHaptics[0] = true;
+                hapticsSwitch.setChecked(app.wearableHaptics());
+                syncingHaptics[0] = false;
+            };
+            singlePageBtn.setOnClickListener(v -> {
+                app.selectBandDisplay(false);
+                updateLayoutAndHaptics.run();
+            });
+            dualPageBtn.setOnClickListener(v -> {
+                app.selectBandDisplay(true);
+                updateLayoutAndHaptics.run();
+            });
+            updateLayoutAndHaptics.run();
+            syncVelaUi[0] = updateLayoutAndHaptics;
+        }
+
+        // 3. Auto-Exit on Screen Off (Vela / Auto)
+        final Runnable[] flushPendingAutoExit = {() -> {}};
+        if (mode.showsAutoExitControl()) {
+            int current = app.wearableAutoExitSeconds();
+            final int[] selectedSeconds = {current > 0 ? current : GarageApp.DEFAULT_AUTO_EXIT_SECONDS};
+            final boolean[] enabledState = {current > 0};
+
+            LinearLayout autoExitCard = buildDialogSectionCard();
+            LinearLayout topRow = ui.row();
+            topRow.addView(ui.text("息屏自动退出", 14, PhoneUiKit.INK, true),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView valueBadge = ui.text("", 13, PhoneUiKit.MINT, true);
+            valueBadge.setPaddingRelative(0, 0, ui.dp(8), 0);
+            topRow.addView(valueBadge);
+            Switch enabledSwitch = ui.styledSwitch("启用息屏自动退出");
+            enabledSwitch.setChecked(enabledState[0]);
+            topRow.addView(enabledSwitch);
+            autoExitCard.addView(topRow);
+
+            TextView summary = ui.text("", 12, PhoneUiKit.MUTED, false);
+            ui.add(autoExitCard, summary, 4);
+
+            LinearLayout presetsRow = ui.row();
+            Button[] presetBtns = new Button[AUTO_EXIT_PRESETS.length];
+            for (int i = 0; i < AUTO_EXIT_PRESETS.length; i++) {
+                int sec = AUTO_EXIT_PRESETS[i];
+                Button pill = buildSegmentPill(sec + "秒");
+                LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+                if (i > 0) pillLp.setMarginStart(ui.dp(6));
+                presetsRow.addView(pill, pillLp);
+                presetBtns[i] = pill;
+            }
+            ui.add(autoExitCard, presetsRow, 8);
+
+            SeekBar seekBar = new SeekBar(activity);
+            seekBar.setContentDescription("息屏自动退出时长");
+            seekBar.setMax(GarageApp.MAX_AUTO_EXIT_SECONDS - GarageApp.MIN_AUTO_EXIT_SECONDS);
+            seekBar.setProgress(selectedSeconds[0] - GarageApp.MIN_AUTO_EXIT_SECONDS);
+            seekBar.setEnabled(enabledState[0]);
+            ui.add(autoExitCard, seekBar, 8);
+
+            LinearLayout bounds = ui.row();
+            bounds.addView(ui.text(GarageApp.MIN_AUTO_EXIT_SECONDS + " 秒", 11, PhoneUiKit.MUTED, false),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView maxLabel = ui.text(GarageApp.MAX_AUTO_EXIT_SECONDS + " 秒", 11, PhoneUiKit.MUTED, false);
+            maxLabel.setGravity(Gravity.END);
+            bounds.addView(maxLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+            ui.add(autoExitCard, bounds, 2);
+            ui.add(root, autoExitCard, 8);
+
+            Runnable refreshAutoExitPreview = () -> {
+                ThemeStyles.Palette palette = currentPhonePalette();
+                if (enabledState[0]) {
+                    valueBadge.setText(selectedSeconds[0] + " 秒");
+                    valueBadge.setTextColor(PhoneUiKit.foreground(PhoneUiKit.MINT, palette));
+                    summary.setText("Vela 息屏后 " + selectedSeconds[0] + " 秒自动返回表盘。完整版可在表端单独关闭。");
+                } else {
+                    valueBadge.setText("已关闭");
+                    valueBadge.setTextColor(PhoneUiKit.foreground(PhoneUiKit.MUTED, palette));
+                    summary.setText("Lite 已关闭自动退出。完整版可在表端单独关闭。");
+                }
+                for (int i = 0; i < AUTO_EXIT_PRESETS.length; i++) {
+                    styleSegmentPill(presetBtns[i], enabledState[0] && selectedSeconds[0] == AUTO_EXIT_PRESETS[i]);
+                }
+            };
+            Runnable commitAutoExit = () -> {
+                int target = enabledState[0] ? selectedSeconds[0] : 0;
+                if (target != app.wearableAutoExitSeconds()) {
+                    app.setWearableAutoExitSeconds(target);
+                }
+            };
+            flushPendingAutoExit[0] = commitAutoExit;
+            refreshAutoExitPreview.run();
+
+            final boolean[] syncingAutoSwitch = {false};
+            enabledSwitch.setOnCheckedChangeListener((btn, checked) -> {
+                if (syncingAutoSwitch[0]) return;
+                enabledState[0] = checked;
+                seekBar.setEnabled(checked);
+                refreshAutoExitPreview.run();
+                commitAutoExit.run();
+            });
+            for (int i = 0; i < AUTO_EXIT_PRESETS.length; i++) {
+                int sec = AUTO_EXIT_PRESETS[i];
+                presetBtns[i].setOnClickListener(v -> {
+                    selectedSeconds[0] = sec;
+                    if (!enabledState[0]) {
+                        enabledState[0] = true;
+                        syncingAutoSwitch[0] = true;
+                        enabledSwitch.setChecked(true);
+                        syncingAutoSwitch[0] = false;
+                        seekBar.setEnabled(true);
+                    }
+                    seekBar.setProgress(sec - GarageApp.MIN_AUTO_EXIT_SECONDS);
+                    refreshAutoExitPreview.run();
+                    commitAutoExit.run();
+                });
+            }
+            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    selectedSeconds[0] = GarageApp.MIN_AUTO_EXIT_SECONDS + progress;
+                    refreshAutoExitPreview.run();
+                }
+                @Override public void onStartTrackingTouch(SeekBar bar) {}
+                @Override public void onStopTrackingTouch(SeekBar bar) {
+                    commitAutoExit.run();
+                }
+            });
+        }
+
+        Runnable dialogSync = () -> {
+            syncTriggerUi.run();
+            syncVelaUi[0].run();
+        };
+        activeDialogRefresh = dialogSync;
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle("操控与显示")
+                .setView(scroll)
+                .setPositiveButton("完成", null)
+                .show();
+        dialog.setOnDismissListener(d -> {
+            if (activeDialogRefresh == dialogSync) activeDialogRefresh = null;
+            flushPendingAutoExit[0].run();
+            refreshStatus();
+        });
+    }
+
+    private void openDeviceManagementDialog() {
+        Context dialogCtx = dialogs.context();
+        ScrollView scroll = new ScrollView(dialogCtx);
+        LinearLayout root = ui.column();
+        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(8));
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        // 1. Live Connection & Service Card
+        LinearLayout connCard = buildDialogSectionCard();
+        connCard.addView(ui.text("穿戴通信状态", 14, PhoneUiKit.INK, true));
+        TextView connStatusText = ui.text("", 13, PhoneUiKit.MUTED, false);
+        ui.add(connCard, connStatusText, 4);
+        TextView connDevicesText = ui.text("", 13, PhoneUiKit.INK, false);
+        connDevicesText.setLineSpacing(ui.dp(2), 1f);
+        ui.add(connCard, connDevicesText, 3);
+        Button connToggleBtn = ui.button("", this::toggleService);
+        ui.add(connCard, connToggleBtn, 10);
+        Button modalAuthorizeBtn = ui.button("授权小米设备通信", () -> app.link.authorize());
+        ui.add(connCard, modalAuthorizeBtn, 8);
+        ui.add(root, connCard, 0);
+
+        // 2. Wearable Device Mode Card
+        LinearLayout modeCard = buildDialogSectionCard();
+        modeCard.addView(ui.text("穿戴设备类型", 14, PhoneUiKit.INK, true));
+        TextView modeSummaryText = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(modeCard, modeSummaryText, 4);
+        Button changeModeBtn = ui.button("", this::chooseDeviceMode);
+        ui.add(modeCard, changeModeBtn, 8);
+        ui.add(root, modeCard, 8);
+
+        // 3. Installer Helper Card (Vela / Android Watch / Auto)
+        LinearLayout installerCard = buildDialogSectionCard();
+        installerCard.addView(ui.text("腕上车控表端安装", 14, PhoneUiKit.INK, true));
+        TextView installerDesc = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(installerCard, installerDesc, 4);
+        Button openInstallerBtn = ui.button("", () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            openOrDownloadInstaller.run();
+        });
+        ui.add(installerCard, openInstallerBtn, 8);
+        ui.add(root, installerCard, 8);
+
+        // 4. Channel-Specific Pairing Card (BlueOS / Zepp OS)
+        LinearLayout channelCard = buildDialogSectionCard();
+        TextView channelTitle = ui.text("", 14, PhoneUiKit.INK, true);
+        channelCard.addView(channelTitle);
+        TextView channelDesc = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(channelCard, channelDesc, 4);
+        Button channelPrimaryBtn = ui.button("", () -> {
+            WearDeviceMode current = app.wearDeviceMode();
+            if (current.showsBlueOsControls()) {
+                openBlueOsWatchMenu();
+            } else if (current.showsZeppControls()) {
+                openZeppWatchMenu();
+            }
+        });
+        ui.add(channelCard, channelPrimaryBtn, 8);
+        ui.add(root, channelCard, 8);
+
+        // 5. Keep-Alive Health Card
+        LinearLayout keepAliveCard = buildDialogSectionCard();
+        keepAliveCard.addView(ui.text("后台连接保活", 14, PhoneUiKit.INK, true));
+        TextView keepAliveDesc = ui.text("", 12, PhoneUiKit.MUTED, false);
+        ui.add(keepAliveCard, keepAliveDesc, 4);
+        Button batteryGuideBtn = ui.button("查看后台保活与省电设置", () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showBatteryGuide.run();
+        });
+        ui.add(keepAliveCard, batteryGuideBtn, 8);
+        Button notifBtn = ui.button(VendorKeepAlive.FOREGROUND_NOTIFICATION_HINT_LABEL,
+                () -> VendorKeepAlive.openAppNotificationSettings(activity, toast));
+        ui.add(keepAliveCard, notifBtn, 8);
+        ui.add(root, keepAliveCard, 8);
+
+        Runnable syncModal = () -> {
+            WearDeviceMode mode = app.wearDeviceMode();
+            boolean running = app.hasService();
+            String installedWear = app.installedWearVersion();
+            String latestWear = latestWearVersionSupplier.get();
+            List<String> devices = app.link.connectedDevices();
+
+            connStatusText.setText(WearableCardModel.headerStatusText(app.link.status(), running, installedWear));
+            connDevicesText.setText(devices.isEmpty() ? "当前暂无活跃连接设备" : String.join("\n", devices));
+            connDevicesText.setVisibility(View.VISIBLE);
+            connToggleBtn.setText(running ? "停止穿戴通信" : "启动穿戴通信");
+            connToggleBtn.setActivated(!running);
+
+            boolean showAuth = mode.runsVela() && (app.link.canAuthorize() || app.link.isAuthorizing());
+            modalAuthorizeBtn.setVisibility(showAuth ? View.VISIBLE : View.GONE);
+            modalAuthorizeBtn.setEnabled(app.link.canAuthorize());
+            modalAuthorizeBtn.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+
+            modeSummaryText.setText(mode.choiceLabel);
+            changeModeBtn.setText("切换类型 · 当前为「" + mode.shortLabel + "」");
+
+            boolean showInstaller = WearInstallerLink.supportsInstallerHelper(mode);
+            installerCard.setVisibility(showInstaller ? View.VISIBLE : View.GONE);
+            if (showInstaller) {
+                boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
+                boolean hasUpdate = WearInstallerLink.hasWearUpdate(installedWear, latestWear);
+                installerDesc.setText(AppUpdater.isVersion(installedWear)
+                        ? "已记录当前表端版本：v" + installedWear.trim() + (hasUpdate ? "（检测到新版本 v" + latestWear.trim() + "）" : "，可随时重装或切换穿戴端")
+                        : "首次使用或更换手表 / 手环时，可通过车控安装助手一键刷入表端安装包");
+                openInstallerBtn.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
+                openInstallerBtn.setActivated(hasUpdate);
+            }
+
+            if (mode.showsBlueOsControls()) {
+                channelCard.setVisibility(View.VISIBLE);
+                channelTitle.setText("蓝河手表直连（vivo / iQOO）");
+                boolean bound = app.link.hasBlueOsTarget();
+                String status = app.link.blueOsStatus();
+                channelDesc.setText(bound
+                        ? "已绑定：" + app.link.blueOsTargetSummary() + (status.isEmpty() ? "" : "\n" + status)
+                        : "请先在系统蓝牙或 vivo 运动健康配对手表，再点击下方绑定");
+                channelPrimaryBtn.setText(bound ? "管理蓝河手表（重连 / 换绑 / 解绑）" : "选择要连接的蓝河手表");
+                channelPrimaryBtn.setActivated(!bound);
+            } else if (mode.showsZeppControls()) {
+                channelCard.setVisibility(View.VISIBLE);
+                channelTitle.setText("华米手表（Amazfit / Zepp）");
+                boolean pending = app.link.hasPendingZeppPair();
+                boolean paired = app.link.hasZeppTarget();
+                String status = app.link.zeppStatus();
+                if (pending) {
+                    channelDesc.setText("检测到「" + app.link.pendingZeppPairDeviceName() + "」正在请求绑定");
+                    channelPrimaryBtn.setText("确认绑定华米手表");
+                    channelPrimaryBtn.setActivated(true);
+                } else if (paired) {
+                    channelDesc.setText("已配对：" + app.link.zeppTargetSummary() + (status.isEmpty() ? "" : "\n" + status));
+                    channelPrimaryBtn.setText("管理华米手表（重绑 / 说明 / 解绑）");
+                    channelPrimaryBtn.setActivated(false);
+                } else {
+                    channelDesc.setText(app.link.isZeppQuickPairArmed()
+                            ? "90 秒免确认配对窗口已开启，请在手表打开「口袋车控」"
+                            : "保持手机端 Zepp App 运行，开启 90 秒配对后抬腕打开即自动绑定");
+                    channelPrimaryBtn.setText("配对华米手表 / 查看安装说明");
+                    channelPrimaryBtn.setActivated(true);
+                }
+            } else {
+                channelCard.setVisibility(View.GONE);
+            }
+
+            boolean batteryExempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
+            boolean notifBlocked = VendorKeepAlive.isWearNotificationBlocked(
+                    activity, running || app.wearServiceEnabled());
+            keepAliveDesc.setText(batteryExempt
+                    ? "后台省电策略已设为无限制，锁屏抬腕可稳定保持蓝牙通信。"
+                    : "当前省电策略可能限制锁屏后台蓝牙，建议将电池策略设为「无限制」。");
+            batteryGuideBtn.setActivated(!batteryExempt);
+            notifBtn.setVisibility(notifBlocked ? View.VISIBLE : View.GONE);
+        };
+        syncModal.run();
+        activeDialogRefresh = syncModal;
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle("设备与连接")
+                .setView(scroll)
+                .setPositiveButton("完成", null)
+                .show();
+        holder[0] = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (activeDialogRefresh == syncModal) activeDialogRefresh = null;
+        });
+    }
+
+    private LinearLayout buildDialogSectionCard() {
+        LinearLayout card = ui.column();
+        card.setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11));
+        ui.bindSurface(card, PhoneUiKit.CONTROL, 13);
+        return card;
+    }
+
+    private Button buildSegmentPill(String label) {
+        Button pill = new Button(activity);
+        pill.setText(label);
+        pill.setAllCaps(false);
+        pill.setTextSize(13);
+        pill.setMinHeight(0);
+        pill.setMinimumHeight(0);
+        pill.setMinWidth(0);
+        pill.setMinimumWidth(0);
+        pill.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        pill.setStateListAnimator(null);
+        pill.setElevation(0f);
+        return pill;
+    }
+
+    private void styleSegmentPill(Button pill, boolean selected) {
+        ThemeStyles.Palette palette = currentPhonePalette();
+        boolean day = palette == ThemeStyles.DAY;
+        int bg = selected
+                ? PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette)
+                : (day ? 0xffe4ecf2 : 0xff18232c);
+        GradientDrawable shape = ui.rounded(bg, 10);
+        if (selected) {
+            shape.setStroke(ui.dp(1), PhoneUiKit.foreground(PhoneUiKit.MINT, palette));
+        }
+        pill.setBackground(shape);
+        pill.setTextColor(PhoneUiKit.foreground(selected ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette));
+        pill.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
 
     private void chooseDeviceMode() {
@@ -392,46 +1036,49 @@ final class WearableSectionController {
                 .show();
     }
 
-    private void updateBlueOsWatchUi(WearDeviceMode mode) {
+    private void updateBlueOsWatchUi(WearDeviceMode mode, boolean serviceRunning, boolean hasConnectedDevice) {
         if (blueOsWatchButton == null || blueOsWatchStatus == null) return;
-        if (!mode.showsBlueOsControls()) {
+        boolean bound = app.link.hasBlueOsTarget();
+        boolean showTopCta = WearableCardModel.shouldShowTopLevelBlueOsCta(
+                mode, bound, serviceRunning, hasConnectedDevice);
+        if (!showTopCta) {
             blueOsWatchButton.setVisibility(View.GONE);
             blueOsWatchStatus.setVisibility(View.GONE);
             return;
         }
         blueOsWatchButton.setVisibility(View.VISIBLE);
-        boolean bound = app.link.hasBlueOsTarget();
         blueOsWatchButton.setText(bound
                 ? "蓝河手表 · " + app.link.blueOsTargetSummary()
                 : "选择要连接的蓝河手表");
+        blueOsWatchButton.setActivated(!bound);
         String statusText = app.link.blueOsStatus();
         blueOsWatchStatus.setText(statusText);
-        boolean distinctStatus = bound && !statusText.isEmpty() && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
+        boolean distinctStatus = bound && !statusText.isEmpty()
+                && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
         blueOsWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
     }
 
     private void updateZeppWatchUi(WearDeviceMode mode) {
         if (zeppWatchButton == null || zeppWatchStatus == null) return;
-        if (!mode.showsZeppControls()) {
+        boolean pending = app.link.hasPendingZeppPair();
+        boolean paired = app.link.hasZeppTarget();
+        boolean quickArmed = app.link.isZeppQuickPairArmed();
+        boolean showTopCta = WearableCardModel.shouldShowTopLevelZeppCta(mode, pending, quickArmed, paired);
+        if (!showTopCta) {
             zeppWatchButton.setVisibility(View.GONE);
             zeppWatchStatus.setVisibility(View.GONE);
             return;
         }
         zeppWatchButton.setVisibility(View.VISIBLE);
-        boolean pending = app.link.hasPendingZeppPair();
-        boolean paired = app.link.hasZeppTarget();
         if (pending) {
             zeppWatchButton.setText("确认绑定华米手表 · " + app.link.pendingZeppPairDeviceName());
             zeppWatchButton.setActivated(true);
-        } else if (paired) {
-            zeppWatchButton.setText("华米手表 · " + app.link.zeppTargetSummary());
-            zeppWatchButton.setActivated(false);
-        } else if (app.link.isZeppQuickPairArmed()) {
+        } else if (quickArmed) {
             zeppWatchButton.setText("华米手表 · 配对窗口已开启（90 秒）");
             zeppWatchButton.setActivated(true);
         } else {
             zeppWatchButton.setText("配对华米手表（Amazfit / Zepp）");
-            zeppWatchButton.setActivated(false);
+            zeppWatchButton.setActivated(true);
         }
         String statusText = app.link.zeppStatus();
         zeppWatchStatus.setText(statusText);
@@ -711,7 +1358,14 @@ final class WearableSectionController {
     }
 
     void openWearDialStudio() {
-        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, this::refreshStatus, this::launchCustomCarImagePicker);
+        openWearDialStudio(null);
+    }
+
+    void openWearDialStudio(Runnable afterSaved) {
+        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, () -> {
+            refreshStatus();
+            if (afterSaved != null) afterSaved.run();
+        }, this::launchCustomCarImagePicker);
     }
 
     private void launchCustomCarImagePicker(Consumer<Uri> callback) {
@@ -801,80 +1455,6 @@ final class WearableSectionController {
                 }).setNegativeButton("取消", null).show();
     }
 
-    private void chooseBandDisplay() {
-        int selected = app.bandDisplay().twoPage() ? 1 : 0;
-        String title = app.wearDeviceMode().usesWatchLayoutTerminology() ? "穿戴布局" : "手环布局";
-        dialogs.builder().setTitle(title)
-                .setSingleChoiceItems(new String[]{"单屏 · 车况与车控上下滚动", "双屏 · 车况与车控分开展示"}, selected,
-                        (dialog, which) -> {
-                            app.selectBandDisplay(which == 1);
-                            dialog.dismiss();
-                        }).setNegativeButton("取消", null).show();
-    }
-
-    private void chooseAutoExitSeconds() {
-        int current = app.wearableAutoExitSeconds();
-        final int[] selectedSeconds = {current > 0 ? current : GarageApp.DEFAULT_AUTO_EXIT_SECONDS};
-        LinearLayout content = ui.column();
-        content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(8));
-
-        LinearLayout toggleRow = ui.row();
-        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView toggleLabel = ui.text("启用息屏自动退出", 15, PhoneUiKit.INK, false);
-        toggleRow.addView(toggleLabel, new LinearLayout.LayoutParams(0, -2, 1));
-        Switch enabledSwitch = ui.styledSwitch("启用息屏自动退出");
-        enabledSwitch.setChecked(current > 0);
-        toggleRow.addView(enabledSwitch);
-        content.addView(toggleRow);
-
-        TextView summary = ui.text("", 14, PhoneUiKit.MUTED, false);
-        ui.add(content, summary, 12);
-
-        SeekBar seekBar = new SeekBar(activity);
-        seekBar.setContentDescription("息屏自动退出时长");
-        seekBar.setMax(GarageApp.MAX_AUTO_EXIT_SECONDS - GarageApp.MIN_AUTO_EXIT_SECONDS);
-        seekBar.setProgress(selectedSeconds[0] - GarageApp.MIN_AUTO_EXIT_SECONDS);
-        seekBar.setEnabled(enabledSwitch.isChecked());
-        ui.add(content, seekBar, 10);
-
-        LinearLayout bounds = ui.row();
-        TextView minLabel = ui.text(GarageApp.MIN_AUTO_EXIT_SECONDS + " 秒", 12, PhoneUiKit.MUTED, false);
-        TextView maxLabel = ui.text(GarageApp.MAX_AUTO_EXIT_SECONDS + " 秒", 12, PhoneUiKit.MUTED, false);
-        maxLabel.setGravity(Gravity.END);
-        bounds.addView(minLabel, new LinearLayout.LayoutParams(0, -2, 1));
-        bounds.addView(maxLabel, new LinearLayout.LayoutParams(0, -2, 1));
-        ui.add(content, bounds, 4);
-
-        Runnable refreshSummary = () -> {
-            if (enabledSwitch.isChecked()) {
-                summary.setText("Vela 息屏后 " + selectedSeconds[0] + " 秒返回表盘。完整版可在表端关闭。");
-            } else {
-                summary.setText("Lite 已关闭自动退出。完整版可在表端关闭。");
-            }
-        };
-        refreshSummary.run();
-
-        enabledSwitch.setOnCheckedChangeListener((buttonView, checked) -> {
-            seekBar.setEnabled(checked);
-            refreshSummary.run();
-        });
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                selectedSeconds[0] = GarageApp.MIN_AUTO_EXIT_SECONDS + progress;
-                refreshSummary.run();
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) {}
-            @Override public void onStopTrackingTouch(SeekBar bar) {}
-        });
-
-        dialogs.builder().setTitle("息屏自动退出")
-                .setView(content)
-                .setPositiveButton("确定", (dialog, which) -> app.setWearableAutoExitSeconds(
-                        enabledSwitch.isChecked() ? selectedSeconds[0] : 0))
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
     void renderThemes(ZonedDateTime now, FrameLayout homeRoot, ImageView homeBackdrop,
                       View homeFade, View navigationShade, TextView phoneThemeSetting, boolean solidPage) {
         ThemeConfig.Variant system = ThemeStyles.systemVariant(activity);
@@ -896,6 +1476,7 @@ final class WearableSectionController {
                 : ThemeArtwork.show(homeBackdrop,
                 ThemeFiles.asset(activity, config.online(), OnlineTheme.Asset.phone(active)), shade, 1);
         ThemeStyles.Palette palette = themed ? ThemeStyles.forVariant(active) : null;
+        activePhonePalette = palette;
         ui.themeStyles().apply(palette);
         homeRoot.setBackgroundColor(themed ? palette.background() : PhoneUiKit.BG);
         if (themed) {
@@ -930,10 +1511,15 @@ final class WearableSectionController {
                 : PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, previewPalette));
         themePreviewShade.setBackground(previewHasArtwork
                 ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xc40d1724, 0x880d1724, 0x1a0d1724})
+                new int[]{0xcc0d1724, 0x940d1724, 0x330d1724})
                 : null);
-        themeTitle.setTextColor(previewHasArtwork ? 0xfff3f8fc : PhoneUiKit.foreground(PhoneUiKit.INK, previewPalette));
-        themeSummary.setTextColor(previewHasArtwork ? 0xfff3f8fc : PhoneUiKit.foreground(PhoneUiKit.MUTED, previewPalette));
+        int titleColor = previewHasArtwork ? 0xfff3f8fc : PhoneUiKit.foreground(PhoneUiKit.INK, previewPalette);
+        int subColor = previewHasArtwork ? 0xe0f3f8fc : PhoneUiKit.foreground(PhoneUiKit.MUTED, previewPalette);
+        themeTitle.setTextColor(titleColor);
+        themeSummary.setTextColor(subColor);
+        if (themeChevron != null) {
+            themeChevron.setTextColor(subColor);
+        }
         String summary = config.wearableSummary(active);
         themeSummary.setText(summary);
         themePreview.setContentDescription("穿戴主题，" + summary);

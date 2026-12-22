@@ -1,0 +1,166 @@
+package com.otrong.carcontrol.phone;
+
+import org.junit.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public final class WearableCardModelTest {
+
+    @Test public void headerStatusAppendsWearVersionOnlyWhenConnected() {
+        assertEquals("通信未启动",
+                WearableCardModel.headerStatusText("已收到手环消息", false, "0.7.4"));
+        assertFalse(WearableCardModel.isConnectedLinkStatus("已收到手环消息", false));
+
+        assertEquals("应用已连接 · 表端 v0.7.4",
+                WearableCardModel.headerStatusText("已收到手环消息", true, "0.7.4"));
+        assertTrue(WearableCardModel.isConnectedLinkStatus("已收到手环消息", true));
+
+        assertEquals("应用已连接",
+                WearableCardModel.headerStatusText("已收到手表消息", true, ""));
+        assertEquals("手表已连接 · 表端 v0.7.4",
+                WearableCardModel.headerStatusText("手表已连接 · Watch S4", true, "0.7.4"));
+
+        assertEquals("设备已连接，等待打开腕上车控",
+                WearableCardModel.headerStatusText("手环已连接，等待打开腕上车控", true, "0.7.4"));
+        assertFalse(WearableCardModel.isConnectedLinkStatus("手环已连接，等待打开腕上车控", true));
+    }
+
+    @Test public void progressiveDisclosureHidesSteadyStateSetupButtonsAndSurfacesAlerts() {
+        // Primary Start CTA only shows when service is stopped.
+        assertTrue(WearableCardModel.shouldShowPrimaryStartCta(false));
+        assertFalse(WearableCardModel.shouldShowPrimaryStartCta(true));
+
+        // Installer CTA hides in normal installed/connected steady state, shows on first-time or update.
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.4", true));
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.XIAOMI_VELA, "0.7.4", "", false));
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.AUTO, "", "", true));
+        assertTrue(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.XIAOMI_VELA, "", "", false));
+        assertTrue(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.5", true));
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.BLUEOS, "", "0.7.5", false));
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.ZEPP_OS, "", "0.7.5", false));
+
+        // BlueOS top-level CTA shows when unbound or disconnected while running, hides once connected.
+        assertTrue(WearableCardModel.shouldShowTopLevelBlueOsCta(
+                WearDeviceMode.BLUEOS, false, false, false));
+        assertTrue(WearableCardModel.shouldShowTopLevelBlueOsCta(
+                WearDeviceMode.BLUEOS, true, true, false));
+        assertFalse(WearableCardModel.shouldShowTopLevelBlueOsCta(
+                WearDeviceMode.BLUEOS, true, true, true));
+        assertFalse(WearableCardModel.shouldShowTopLevelBlueOsCta(
+                WearDeviceMode.XIAOMI_VELA, false, true, false));
+
+        // Zepp top-level CTA shows when unbound, quick-pair armed, or pending pair; hides once paired & normal.
+        assertTrue(WearableCardModel.shouldShowTopLevelZeppCta(
+                WearDeviceMode.ZEPP_OS, false, false, false));
+        assertTrue(WearableCardModel.shouldShowTopLevelZeppCta(
+                WearDeviceMode.ZEPP_OS, true, false, true));
+        assertTrue(WearableCardModel.shouldShowTopLevelZeppCta(
+                WearDeviceMode.ZEPP_OS, false, true, true));
+        assertFalse(WearableCardModel.shouldShowTopLevelZeppCta(
+                WearDeviceMode.ZEPP_OS, false, false, true));
+    }
+
+    @Test public void dialTileSummaryStripsPrefixAndHandlesDefaultAndCustomProfiles() {
+        assertEquals("默认车图与按键", WearableCardModel.dialTileSummary(null));
+        assertEquals("默认车图与按键", WearableCardModel.dialTileSummary(WearDialConfig.Snapshot.DEFAULT));
+
+        WearDialConfig.Snapshot customizedKeys = new WearDialConfig.Snapshot(
+                WearDialConfig.TextScale.MEDIUM,
+                2L,
+                new WearDialConfig.BrandProfile(
+                        WearDialConfig.CarMode.AUTO,
+                        WearDialConfig.HeroMetric.AUTO,
+                        true,
+                        true,
+                        false,
+                        List.of("unlock", "climate"),
+                        Set.of(),
+                        Map.of("unlock", "开门")));
+        assertEquals("按键已定制", WearableCardModel.dialTileSummary(customizedKeys));
+
+        WearDialConfig.Snapshot customCarAndLarge = new WearDialConfig.Snapshot(
+                WearDialConfig.TextScale.LARGE,
+                3L,
+                new WearDialConfig.BrandProfile(
+                        WearDialConfig.CarMode.SEDAN,
+                        WearDialConfig.HeroMetric.AUTO,
+                        true,
+                        true,
+                        false,
+                        List.of(),
+                        Set.of(),
+                        Map.of()));
+        assertEquals("轿车剪影 · 大字 L", WearableCardModel.dialTileSummary(customCarAndLarge));
+    }
+
+    @Test public void interactionTileAdaptsTitleAndSummaryToEachWearDeviceMode() {
+        assertEquals("操控与显示", WearableCardModel.interactionTileTitle(WearDeviceMode.XIAOMI_VELA));
+        assertEquals("长按 · 双屏 · 30秒退 · 震动",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.XIAOMI_VELA, true, true, 30, true));
+        assertEquals("弹框 · 单屏 · 常驻 · 免震",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.AUTO, false, false, 0, false));
+
+        assertEquals("操控与显示", WearableCardModel.interactionTileTitle(WearDeviceMode.BLUEOS));
+        assertEquals("长按触发 · 双屏 · 震动",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.BLUEOS, true, true, 30, true));
+        assertEquals("弹框确认 · 单屏 · 免震",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.ZEPP_OS, false, false, 30, false));
+
+        assertEquals("车控触发", WearableCardModel.interactionTileTitle(WearDeviceMode.ANDROID_WATCH));
+        assertEquals("长按触发",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.ANDROID_WATCH, true, true, 30, true));
+        assertEquals("弹框确认",
+                WearableCardModel.interactionTileSummary(WearDeviceMode.ANDROID_WATCH, false, true, 30, true));
+    }
+
+    @Test public void deviceTileSummaryAndHighlightReflectVersionUpdatesAndBindings() {
+        assertEquals("小米手环 · v0.7.4",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.4", false, "", false, ""));
+        assertFalse(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.4", false, false, false));
+
+        assertEquals("可更新至 v0.7.5",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.5", false, "", false, ""));
+        assertTrue(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.XIAOMI_VELA, "0.7.4", "0.7.5", false, false, false));
+
+        assertEquals("安卓手表 APK",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.ANDROID_WATCH, "", "", false, "", false, ""));
+        assertEquals("自动模式 · v0.7.4",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.AUTO, "0.7.4", "", false, "", false, ""));
+
+        assertEquals("蓝河手表 · 待绑定",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.BLUEOS, "", "", false, "", false, ""));
+        assertTrue(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.BLUEOS, "", "", false, false, false));
+        assertEquals("蓝河 · vivo WATCH 6",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.BLUEOS, "", "", true, "vivo WATCH 6", false, ""));
+        assertFalse(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.BLUEOS, "", "", true, false, false));
+
+        assertEquals("华米 · Amazfit Balance",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.ZEPP_OS, "", "", false, "", true, "Amazfit Balance"));
+        assertTrue(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.ZEPP_OS, "", "", false, true, true));
+    }
+}
