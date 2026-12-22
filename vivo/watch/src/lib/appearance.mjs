@@ -172,6 +172,9 @@ export function resolveRoundCarImage(vehicleName, brand) {
   if (/MPV|^极氪\s*(009|MIX)|\b(009|MIX|MEGA|X9|D9)\b|翼真|高山|梦想家/.test(name)) {
     return ROUND_CAR_DIR + 'mpv.png'
   }
+  if (/轿跑|跑车|COUPE|\b(001|001FR|SU7\s*ULTRA|MG7|Z9\s*GT|U9|SSR)\b|哪吒GT/.test(name)) {
+    return ROUND_CAR_DIR + 'sport.png'
+  }
   if (/轿车|星耀|星瑞|帝豪|缤瑞|博瑞|\b(E8|L6|007|007GT|Z10|SU7|P7|S03|L07|ET5|ET7)\b/.test(name)) {
     return ROUND_CAR_DIR + 'sedan.png'
   }

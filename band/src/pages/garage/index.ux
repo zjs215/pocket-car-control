@@ -13,14 +13,14 @@
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + themeInk }}">{{ vehicleName }}</text>
+            <text class="{{ ui.model + dialScrollModelScale + themeInk }}">{{ vehicleName }}</text>
             <div class="vehicle-motion-tag" if="{{ motion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ ui.motion + themeMuted }}">{{ motion }}</text>
             </div>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
-            <text class="{{ ui.distance + ' range-total' + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
+            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale + themeInk }}"><span class="{{ ui.totalLabel + themeInk }}">总里程: </span>{{ total }}<span class="{{ ui.unit + themeMuted }}">{{ totalUnit }}</span></text>
             <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (canEditTheme ? '' : ' range-breakdown-icon-narrow') }}" src="{{ themeIconPath + 'energy-' + $item.id + '.png' }}"></image>
@@ -102,10 +102,10 @@
     </scroll>
     <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? '' : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}">
       <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
-        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale + (themeDay ? ' round-ink-day' : '') }}">{{ vehicleName }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
-          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale + (themeDay ? ' round-ink-day' : '') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
           <div class="round-motion-group" if="{{ motion }}">
             <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
             <text class="{{ 'round-motion' + (themeDay ? ' round-ink-day' : '') }}">{{ motion }}</text>
@@ -133,7 +133,7 @@
           <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
             <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
-              <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'watch-cell-label round-tile-label' + dialRoundTileScale + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
               <text class="{{ 'watch-cell-hint round-tile-hint' + themeMuted }}" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
               <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
                 <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
@@ -153,7 +153,7 @@
          focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}">
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{ 'square-model' + themeInk }}">{{ vehicleName }}</text>
+          <text class="{{ 'square-model' + dialSquareModelScale + themeInk }}">{{ vehicleName }}</text>
           <div class="square-utility square-refresh" @click="refresh">
             <image class="square-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
@@ -182,7 +182,7 @@
       </stack>
       <div class="square-summary" if="{{ hasRealCarImage }}">
         <div class="square-total">
-          <text class="{{ 'square-range' + (total.length > 3 ? ' square-range-compact' : '') + themeInk }}">{{ total }}</text>
+          <text class="{{ 'square-range' + (total.length > 3 ? ' square-range-compact' : '') + dialSquareRangeScale + themeInk }}">{{ total }}</text>
           <text class="{{ 'square-unit' + themeMuted }}" if="{{ total !== '—' }}">{{ totalUnit }}</text>
         </div>
         <div class="square-energy" if="{{ rangeBreakdown.length }}">
@@ -199,7 +199,7 @@
       </div>
       <div class="square-summary-no-car" if="{{ !hasRealCarImage }}">
         <div class="square-total-no-car">
-          <text class="{{ 'square-range square-range-no-car' + (total.length > 3 ? ' square-range-no-car-compact' : '') + themeInk }}">{{ total }}</text>
+          <text class="{{ 'square-range square-range-no-car' + (total.length > 3 ? ' square-range-no-car-compact' : '') + dialSquareRangeScale + themeInk }}">{{ total }}</text>
           <text class="{{ 'square-unit' + themeMuted }}" if="{{ total !== '—' }}">{{ totalUnit }}</text>
         </div>
         <div class="square-energy-no-car" if="{{ rangeBreakdown.length }}">
@@ -220,7 +220,7 @@
           <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (hasRealCarImage ? '' : (row.tiles.length === 3 && singleControlRows.length === 1 ? (flatSingleTall ? ' flat-trio-tall-no-car' : ' square-tile-trio-no-car') : (flatSingleTall ? ' flat-tile-tall-no-car' : ' square-tile-no-car'))) + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 && singleControlRows.length === 1 ? ' square-tile-copy-trio' : '') }}">
-              <text class="square-tile-label" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'square-tile-label' + dialSquareTileScale }}" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
               <text class="square-tile-hint" style="color: {{ themeDay ? '#415b6c' : '#a9bac8' }}" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
               <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
                 <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
@@ -235,24 +235,24 @@
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (themeArt ? '' : ' watch-mileage-page-classic') }}">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
-            <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}">{{ vehicleName }}</text>
+            <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}">{{ vehicleName }}</text>
             <div class="watch-connection" @click="refresh">
               <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
               <text class="watch-connection-text">{{ modeLabel }}</text>
             </div>
           </div>
           <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-            <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}">{{ vehicleName }}</text>
+            <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}">{{ vehicleName }}</text>
             <div class="watch-hero-num-row">
               <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || '\u00a0km' }}</text>
-              <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) }}">{{ total }}</text>
+              <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) + dialWatchHeroScale }}">{{ total }}</text>
               <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
             </div>
             <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
               <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                 <div class="watch-energy-reading">
                   <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                  <text class="watch-energy-value">{{ $item.value }}</text>
+                  <text class="{{ 'watch-energy-value' + dialWatchEnergyScale }}">{{ $item.value }}</text>
                 </div>
                 <div class="watch-energy-track">
                   <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
@@ -2265,4 +2265,65 @@ export default createGaragePage({ lite: false })
   .round-tile-no-car {
   height: 48px;
 }
+
+  .dial-tile-label-s { font-size: 19px; }
+  .dial-tile-label-l { font-size: 25px; }
+  .dial-tile-label-capsule-s { font-size: 26px; }
+  .dial-tile-label-capsule-l { font-size: 34px; }
+  .dial-scroll-model-s { font-size: 23px; }
+  .dial-scroll-model-l { font-size: 29px; }
+  .dial-scroll-model-capsule-s { font-size: 24px; }
+  .dial-scroll-model-capsule-l { font-size: 30px; }
+  .dial-range-total-s { font-size: 40px; }
+  .dial-range-total-l { font-size: 52px; }
+  .dial-watch-hero-s { font-size: 40px; }
+  .dial-watch-hero-l { font-size: 52px; }
+  .dial-watch-hero-tall-s { font-size: 47px; }
+  .dial-watch-hero-tall-l { font-size: 60px; }
+  .dial-watch-hero-nocar-s { font-size: 50px; }
+  .dial-watch-hero-nocar-l { font-size: 65px; }
+  .dial-watch-hero-tall-nocar-s { font-size: 58px; }
+  .dial-watch-hero-tall-nocar-l { font-size: 74px; }
+  .dial-watch-model-s { font-size: 18px; }
+  .dial-watch-model-l { font-size: 22px; }
+  .dial-watch-model-tall-s { font-size: 24px; }
+  .dial-watch-model-tall-l { font-size: 30px; }
+  .dial-watch-topleft-s { font-size: 28px; }
+  .dial-watch-topleft-l { font-size: 35px; }
+  .dial-watch-energy-s { font-size: 15px; }
+  .dial-watch-energy-l { font-size: 19px; }
+  .dial-cell-single-s { font-size: 18px; }
+  .dial-cell-single-l { font-size: 22px; }
+  .dial-cell-capsule-s { font-size: 23px; }
+  .dial-cell-capsule-l { font-size: 29px; }
+  .dial-cell-hero-s { font-size: 16px; line-height: 18px; }
+  .dial-cell-hero-l { font-size: 20px; line-height: 22px; }
+  .dial-cell-pair-s { font-size: 14px; line-height: 16px; }
+  .dial-cell-pair-l { font-size: 18px; line-height: 20px; }
+  .dial-cell-trio-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-trio-l { font-size: 15px; line-height: 17px; }
+  .dial-cell-grid-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-grid-l { font-size: 16px; line-height: 18px; }
+  .dial-round-name-s { font-size: 13px; }
+  .dial-round-name-l { font-size: 17px; }
+  .dial-round-name-nocar-s { font-size: 15px; }
+  .dial-round-name-nocar-l { font-size: 19px; }
+  .dial-round-total-s { font-size: 18px; }
+  .dial-round-total-l { font-size: 23px; }
+  .dial-round-total-nocar-s { font-size: 24px; }
+  .dial-round-total-nocar-l { font-size: 32px; }
+  .dial-round-tile-s { font-size: 12px; line-height: 13px; }
+  .dial-round-tile-l { font-size: 15px; line-height: 16px; }
+  .dial-sq-model-s { font-size: 24px; }
+  .dial-sq-model-l { font-size: 32px; }
+  .dial-sq-range-s { font-size: 37px; }
+  .dial-sq-range-l { font-size: 47px; }
+  .dial-sq-range-compact-s { font-size: 30px; }
+  .dial-sq-range-compact-l { font-size: 38px; }
+  .dial-sq-range-nocar-s { font-size: 46px; }
+  .dial-sq-range-nocar-l { font-size: 58px; }
+  .dial-sq-range-nocar-compact-s { font-size: 39px; }
+  .dial-sq-range-nocar-compact-l { font-size: 49px; }
+  .dial-sq-tile-s { font-size: 12px; }
+  .dial-sq-tile-l { font-size: 16px; }
 </style>

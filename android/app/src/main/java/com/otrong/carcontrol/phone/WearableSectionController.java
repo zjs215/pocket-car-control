@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -40,6 +41,7 @@ import java.util.function.Supplier;
  * launcher icon switcher, and day/night backdrop rendering.
  */
 final class WearableSectionController {
+    static final int PICK_CUSTOM_CAR_IMAGE_REQUEST = 4028;
     private final Activity activity;
     private final GarageApp app;
     private final ThemeDialogs dialogs;
@@ -54,6 +56,7 @@ final class WearableSectionController {
     private boolean armZeppPairOnServiceStart;
     private WearInstallerLink.HandshakeSession handshakeSession;
     private boolean handshakeConfirmed;
+    private Consumer<Uri> pendingCarImageCallback;
 
     private LinearLayout panelRoot;
     private TextView linkStatus;
@@ -708,7 +711,35 @@ final class WearableSectionController {
     }
 
     void openWearDialStudio() {
-        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, this::refreshStatus);
+        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, this::refreshStatus, this::launchCustomCarImagePicker);
+    }
+
+    private void launchCustomCarImagePicker(Consumer<Uri> callback) {
+        this.pendingCarImageCallback = callback;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*");
+            activity.startActivityForResult(intent, PICK_CUSTOM_CAR_IMAGE_REQUEST);
+        } catch (Exception fallback) {
+            try {
+                Intent getContent = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*");
+                activity.startActivityForResult(getContent, PICK_CUSTOM_CAR_IMAGE_REQUEST);
+            } catch (Exception unavailable) {
+                pendingCarImageCallback = null;
+                toast.accept("当前系统未找到可用的图片选择器");
+            }
+        }
+    }
+
+    boolean onActivityResult(int request, int resultCode, Intent data) {
+        if (request != PICK_CUSTOM_CAR_IMAGE_REQUEST) return false;
+        Consumer<Uri> callback = pendingCarImageCallback;
+        pendingCarImageCallback = null;
+        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && callback != null) {
+            callback.accept(data.getData());
+        }
+        return true;
     }
 
     private void openThemeEditor(boolean wearable) {

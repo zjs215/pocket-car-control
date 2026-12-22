@@ -259,7 +259,7 @@ function blocksControl(action, labels, states) {
 }
 
 function actionRows(ids, available, linked, controlPending, directions, profile = DEFAULT_LAYOUT,
-  labels = {}, day = false, states = {}, shortRect = false, syncedIcons = null, lockUnlocked = false) {
+  labels = {}, day = false, states = {}, shortRect = false, syncedIcons = null, lockUnlocked = false, textScale = 'M') {
   const columns = layoutConfig(profile).columns
   const rowSize = columns === 1 ? 1 : gridColumns(ids.length)
   const watchSize = columns === 1 ? 'single'
@@ -300,7 +300,9 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
       iconStyle: variantClass(isAvailable ? 'tile-icon' : 'tile-icon muted-icon', profile) + (rect ? ' tile-icon-rect' : ''),
       symbolStyle: variantClass(isAvailable ? 'tile-symbol symbol-ready' : 'tile-symbol', profile)
         + (rect ? ' tile-symbol-rect' : ''),
-      labelStyle: variantClass('tile-label', profile),
+      labelStyle: variantClass('tile-label', profile)
+        + (textScale === 'S' ? (capsule ? ' dial-tile-label-capsule-s' : ' dial-tile-label-s')
+          : (textScale === 'L' ? (capsule ? ' dial-tile-label-capsule-l' : ' dial-tile-label-l') : '')),
       copyStyle: variantClass('tile-copy', profile) + (rect ? ' tile-copy-rect' : ''),
       hintStyle: variantClass('tile-hint', profile),
       watchOrbStyle: isAvailable
@@ -319,7 +321,9 @@ function actionRows(ids, available, linked, controlPending, directions, profile 
       watchCellStateStyle: day
         ? (isAvailable ? (isActive ? ' watch-cell-active-day' : ' watch-cell-ready-day') : ' watch-cell-paused-day')
         : (isAvailable ? (isActive ? ' watch-cell-active' : ' watch-cell-ready') : ' watch-cell-paused'),
-      watchCellLabelStyle: watchTileClass('watch-cell-label') + (capsule ? ' watch-cell-label-capsule' : ''),
+      watchCellLabelStyle: watchTileClass('watch-cell-label') + (capsule ? ' watch-cell-label-capsule' : '')
+        + (textScale === 'S' ? (capsule ? ' dial-cell-capsule-s' : ' dial-cell-' + watchSize + '-s')
+          : (textScale === 'L' ? (capsule ? ' dial-cell-capsule-l' : ' dial-cell-' + watchSize + '-l') : '')),
       watchCellCopyStyle: watchTileClass('watch-control-copy') + (capsule ? ' watch-control-copy-capsule' : '')
     }
   }
@@ -366,6 +370,7 @@ export function createGaragePage(options = {}) {
     controlsPullProgress: 0,
     refreshing: false,
     vehicleName: DEFAULT_VEHICLE_NAME,
+    dialScale: 'M',
     brand: 'GALAXY',
     externalBrandName: '',
     refreshBeforePrepare: false,
@@ -537,6 +542,68 @@ export function createGaragePage(options = {}) {
     },
     controlsPullTransform() {
       return JSON.stringify({ translateY: this.controlsPullOffset + 'px' })
+    },
+    dialScaleTag() {
+      return this.dialScale === 'S' ? 's' : (this.dialScale === 'L' ? 'l' : '')
+    },
+    dialWatchHeroScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      const tall = this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
+      if (!this.hasRealCarImage) return tall ? (' dial-watch-hero-tall-nocar-' + s) : (' dial-watch-hero-nocar-' + s)
+      return tall ? (' dial-watch-hero-tall-' + s) : (' dial-watch-hero-' + s)
+    },
+    dialWatchModelScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      const tall = this.layoutProfile === 'rect' || this.layoutProfile === 'capsule'
+      return tall ? (' dial-watch-model-tall-' + s) : (' dial-watch-model-' + s)
+    },
+    dialWatchTopLeftScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-watch-topleft-' + s) : ''
+    },
+    dialWatchEnergyScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-watch-energy-' + s) : ''
+    },
+    dialScrollModelScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      return this.layoutProfile === 'capsule' ? (' dial-scroll-model-capsule-' + s) : (' dial-scroll-model-' + s)
+    },
+    dialScrollTotalScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-range-total-' + s) : ''
+    },
+    dialRoundNameScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      return this.hasRealCarImage ? (' dial-round-name-' + s) : (' dial-round-name-nocar-' + s)
+    },
+    dialRoundTotalScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      return this.hasRealCarImage ? (' dial-round-total-' + s) : (' dial-round-total-nocar-' + s)
+    },
+    dialRoundTileScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-round-tile-' + s) : ''
+    },
+    dialSquareModelScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-sq-model-' + s) : ''
+    },
+    dialSquareRangeScale() {
+      const s = this.dialScaleTag
+      if (!s) return ''
+      const compact = this.total.length > 3
+      if (!this.hasRealCarImage) return compact ? (' dial-sq-range-nocar-compact-' + s) : (' dial-sq-range-nocar-' + s)
+      return compact ? (' dial-sq-range-compact-' + s) : (' dial-sq-range-' + s)
+    },
+    dialSquareTileScale() {
+      const s = this.dialScaleTag
+      return s ? (' dial-sq-tile-' + s) : ''
     },
     refreshText() {
       if (this.phoneConfirmation) return '请在手机确认'
@@ -1049,7 +1116,10 @@ export function createGaragePage(options = {}) {
         this.failedCarImageHash = ''
         this.carImageSrc = ''
       }
-      if (snapshot.dial && typeof snapshot.dial === 'object') this.dial = snapshot.dial
+      if (snapshot.dial && typeof snapshot.dial === 'object') {
+        this.dial = snapshot.dial
+        this.dialScale = snapshot.dial.scale === 'S' || snapshot.dial.scale === 'L' ? snapshot.dial.scale : 'M'
+      }
       if (this.dial && this.dial.title === false) {
         this.vehicleName = ''
       } else if (typeof snapshot.vehicleName === 'string' && snapshot.vehicleName.trim()) {
@@ -2514,6 +2584,7 @@ export function createGaragePage(options = {}) {
     this.lynkControlLabels = {}
     this.controlStates = {}
     this.dial = null
+    this.dialScale = 'M'
     this.imageSync = null
     this.carImageHash = ''
     this.carImageSrc = ''
@@ -2557,7 +2628,10 @@ export function createGaragePage(options = {}) {
       if (reply.dial && typeof reply.dial === 'object') {
         const prevRev = this.dial && typeof this.dial.rev === 'number' ? this.dial.rev : -1
         this.receiveDial(reply.dial)
-        if (reply.dial.rev !== prevRev && this.linked && !this.busy && !this.confirmTitle) {
+        this.updateRows()
+        if (reply.dial.rev !== prevRev && this.linked && !this.confirmTitle
+            && (!this.busy || (this.pending && this.pending.type === 'car_image'))) {
+          if (this.pending && this.pending.type === 'car_image') this.clearRequest()
           this.syncStatus()
         }
       }
@@ -3025,6 +3099,7 @@ export function createGaragePage(options = {}) {
   receiveDial(dial) {
     if (!dial || typeof dial !== 'object') return
     this.dial = dial
+    this.dialScale = dial.scale === 'S' || dial.scale === 'L' ? dial.scale : 'M'
     if (dial.car === 'off') {
       this.imageSync = null
       const cachedEntry = this.carImageCache && this.carImageCache.entries && this.carImageCache.entries[this.brand]
@@ -3092,9 +3167,10 @@ export function createGaragePage(options = {}) {
 
   updateRows() {
     const day = this.themeDay
+    const scale = this.dialScale || 'M'
     const syncedIcons = this.controlIconThemeDay === day ? this.controlIconUris : null
     const key = [this.layoutProfile, this.shortRect, this.linked, this.mapped.join(), this.available.join(), this.controlPending, day,
-      this.lockUnlocked,
+      this.lockUnlocked, scale,
       this.mapped.map(action => this.controlDirections[action] || '').join(),
       this.mapped.map(action => this.lynkControlLabels[action] || '').join(),
       this.mapped.map(action => this.controlStates[action] || '').join(),
@@ -3103,7 +3179,7 @@ export function createGaragePage(options = {}) {
     this.rowsKey = key
     this.displayRows = actionRows(
       this.mapped, this.available, this.linked, this.controlPending, this.controlDirections,
-      this.layoutProfile, this.lynkControlLabels, day, this.controlStates, this.shortRect, syncedIcons, this.lockUnlocked)
+      this.layoutProfile, this.lynkControlLabels, day, this.controlStates, this.shortRect, syncedIcons, this.lockUnlocked, scale)
   },
 
   clearRequest() {

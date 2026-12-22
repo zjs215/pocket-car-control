@@ -11,7 +11,7 @@
     >
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{themeDay ? 'square-model ink-day' : 'square-model'}}" if="{{showTitle}}">{{vehicleName}}</text>
+          <text class="{{(themeDay ? 'square-model ink-day' : 'square-model') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
           <div class="square-refresh" onclick="onTapRefresh">
             <image class="square-sm-icon" src="{{themeIconDir + 'refresh.png'}}"></image>
             <text class="{{themeDay ? 'square-refresh-text muted-day' : 'square-refresh-text'}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
@@ -40,7 +40,7 @@
 
       <div class="square-summary">
         <div class="square-total">
-          <text class="{{(heroCompact ? 'square-range-compact' : 'square-range') + (themeDay ? ' ink-day' : '')}}">{{heroValue}}</text>
+          <text class="{{(heroCompact ? 'square-range-compact' : 'square-range') + (textScale === 'S' ? (heroCompact ? ' scale-sq-range-compact-s' : ' scale-sq-range-s') : (textScale === 'L' ? (heroCompact ? ' scale-sq-range-compact-l' : ' scale-sq-range-l') : '')) + (themeDay ? ' ink-day' : '')}}">{{heroValue}}</text>
           <text class="{{themeDay ? 'square-unit muted-day' : 'square-unit'}}" if="{{heroUnit}}">{{heroUnit}}</text>
         </div>
         <div class="square-energy" if="{{energyItems.length > 0}}">
@@ -50,7 +50,7 @@
           >
             <div class="square-energy-reading">
               <image class="square-sm-icon" src="{{themeIconDir + 'energy-' + item.id + '.png'}}"></image>
-              <text class="{{themeDay ? 'square-energy-val ink-day' : 'square-energy-val'}}">{{item.compactValue}}</text>
+              <text class="{{(themeDay ? 'square-energy-val ink-day' : 'square-energy-val') + (textScale === 'S' ? ' scale-sq-energy-s' : (textScale === 'L' ? ' scale-sq-energy-l' : ''))}}">{{item.compactValue}}</text>
             </div>
             <div class="{{themeDay ? 'square-track track-day' : 'square-track'}}" if="{{item.hasBar}}">
               <div
@@ -83,7 +83,7 @@
             ></image>
             <div class="{{row.isTrio && row.isSingleRow ? 'square-tile-copy-col' : 'square-tile-copy'}}">
               <text
-                class="{{(row.isTrio && !row.isSingleRow ? 'square-tile-label-sm' : 'square-tile-label') + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}"
+                class="{{(row.isTrio && !row.isSingleRow ? 'square-tile-label-sm' : 'square-tile-label') + (textScale === 'S' ? ' scale-sq-tile-s' : (textScale === 'L' ? ' scale-sq-tile-l' : '')) + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}"
               >{{tile.label}}</text>
               <text
                 class="{{themeDay ? 'square-tile-hint muted-day' : 'square-tile-hint'}}"
@@ -108,11 +108,11 @@
       class="{{themeDay ? 'round-shell shell-day' : (themeArt ? 'round-shell shell-night' : 'round-shell shell-classic')}}"
       if="{{!settingsOpen && !useTwoPage && isRound}}"
     >
-      <text class="{{themeDay ? 'round-name ink-day' : 'round-name'}}" if="{{showTitle}}">{{vehicleName}}</text>
+      <text class="{{(themeDay ? 'round-name ink-day' : 'round-name') + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
       <image class="round-car" if="{{showCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
 
       <div class="round-summary">
-        <text class="{{themeDay ? 'round-total ink-day' : 'round-total'}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
+        <text class="{{(themeDay ? 'round-total ink-day' : 'round-total') + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
         <div class="round-motion-group" if="{{motion}}">
           <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
           <text class="{{themeDay ? 'round-motion muted-day' : 'round-motion'}}">{{motion}}</text>
@@ -123,7 +123,7 @@
         <div class="round-energy-item" for="{{item in energyItems}}">
           <div class="round-energy-reading">
             <image class="round-sm-icon" src="{{themeIconDir + 'energy-' + item.id + '.png'}}"></image>
-            <text class="{{themeDay ? 'round-energy-val ink-day' : 'round-energy-val'}}">{{item.compactValue}}</text>
+            <text class="{{(themeDay ? 'round-energy-val ink-day' : 'round-energy-val') + (textScale === 'S' ? ' scale-rd-energy-s' : (textScale === 'L' ? ' scale-rd-energy-l' : ''))}}">{{item.compactValue}}</text>
           </div>
           <div class="{{themeDay ? 'round-track track-day' : 'round-track'}}" if="{{item.hasBar}}">
             <div
@@ -160,7 +160,7 @@
           >
             <image class="{{tile.ready ? 'round-tile-icon' : 'round-tile-icon icon-muted'}}" src="{{tile.icon}}"></image>
             <div class="round-tile-copy">
-              <text class="{{'round-tile-label' + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}">{{tile.label}}</text>
+              <text class="{{'round-tile-label' + (textScale === 'S' ? ' scale-rd-tile-s' : (textScale === 'L' ? ' scale-rd-tile-l' : '')) + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}">{{tile.label}}</text>
               <text class="{{themeDay ? 'round-tile-hint muted-day' : 'round-tile-hint'}}" if="{{tile.hint && holdingAction !== tile.id}}">{{tile.hint}}</text>
               <div class="hold-track-sm" if="{{holdingAction === tile.id}}">
                 <div class="hold-fill" style="width: {{holdProgress}}%;"></div>
@@ -195,7 +195,7 @@
       >
         <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
-            <text class="{{themeDay ? 'tp-model-left ink-day' : 'tp-model-left'}}" if="{{showTitle && !isRound}}">{{vehicleName}}</text>
+            <text class="{{(themeDay ? 'tp-model-left ink-day' : 'tp-model-left') + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}">{{vehicleName}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
               <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
               <text class="{{themeDay ? 'tp-conn-text ink-day' : 'tp-conn-text'}}">{{connectionText}}</text>
@@ -203,16 +203,16 @@
           </div>
 
           <div class="tp-hero-header">
-            <text class="{{themeDay ? 'tp-model-center ink-day' : 'tp-model-center'}}" if="{{showTitle && isRound}}">{{vehicleName}}</text>
+            <text class="{{(themeDay ? 'tp-model-center ink-day' : 'tp-model-center') + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}">{{vehicleName}}</text>
             <div class="tp-num-row">
-              <text class="{{themeDay ? 'tp-hero-num ink-day' : 'tp-hero-num'}}">{{heroValue}}</text>
+              <text class="{{(themeDay ? 'tp-hero-num ink-day' : 'tp-hero-num') + (textScale === 'S' ? ' scale-tp-hero-s' : (textScale === 'L' ? ' scale-tp-hero-l' : ''))}}">{{heroValue}}</text>
               <text class="{{themeDay ? 'tp-hero-unit muted-day' : 'tp-hero-unit'}}" if="{{heroUnit}}">{{heroUnit}}</text>
             </div>
             <div class="tp-energy-row" if="{{energyItems.length > 0}}">
               <div class="tp-energy-item" for="{{item in energyItems}}">
                 <div class="round-energy-reading">
                   <image class="square-sm-icon" src="{{themeIconDir + 'energy-' + item.id + '.png'}}"></image>
-                  <text class="{{themeDay ? 'square-energy-val ink-day' : 'square-energy-val'}}">{{item.compactValue}}</text>
+                  <text class="{{(themeDay ? 'square-energy-val ink-day' : 'square-energy-val') + (textScale === 'S' ? ' scale-sq-energy-s' : (textScale === 'L' ? ' scale-sq-energy-l' : ''))}}">{{item.compactValue}}</text>
                 </div>
                 <div class="{{themeDay ? 'tp-track track-day' : 'tp-track'}}" if="{{item.hasBar}}">
                   <div
@@ -254,7 +254,7 @@
                 ontouchcancel="onHoldEnd"
               >
                 <image class="{{tile.ready ? 'tp-cell-icon' : 'tp-cell-icon icon-muted'}}" src="{{tile.icon}}"></image>
-                <text class="{{'tp-cell-label' + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}">{{tile.label}}</text>
+                <text class="{{'tp-cell-label' + (textScale === 'S' ? ' scale-tp-cell-s' : (textScale === 'L' ? ' scale-tp-cell-l' : '')) + (themeDay ? (tile.ready ? ' ink-day' : ' muted-day') : (tile.ready ? '' : ' label-muted'))}}">{{tile.label}}</text>
                 <text class="{{themeDay ? 'square-tile-hint muted-day' : 'square-tile-hint'}}" if="{{tile.hint && holdingAction !== tile.id}}">{{tile.hint}}</text>
                 <div class="hold-track" if="{{holdingAction === tile.id}}">
                   <div class="hold-fill" style="width: {{holdProgress}}%;"></div>
@@ -493,6 +493,9 @@ export default {
         page.themeScenes = state.themeScenes
         page.carImage = state.carImage
         page.roundCarImage = state.roundCarImage
+        page.showCarImage = state.showCarImage
+        page.showTitle = state.showTitle
+        page.textScale = state.textScale
         page.vehicleName = state.vehicleName
         page.connectionText = state.connectionText
         page.connectionOnline = state.connectionOnline
@@ -2006,4 +2009,32 @@ export default {
   lines: 3;
   text-overflow: ellipsis;
 }
+
+/* Dial S / L Typography Modifiers (BlueOS-safe font-size only) */
+.scale-sq-model-s { font-size: 30px; }
+.scale-sq-model-l { font-size: 38px; }
+.scale-sq-range-s { font-size: 46px; }
+.scale-sq-range-l { font-size: 58px; }
+.scale-sq-range-compact-s { font-size: 37px; }
+.scale-sq-range-compact-l { font-size: 46px; }
+.scale-sq-energy-s { font-size: 18px; }
+.scale-sq-energy-l { font-size: 24px; }
+.scale-sq-tile-s { font-size: 19px; }
+.scale-sq-tile-l { font-size: 25px; }
+.scale-rd-name-s { font-size: 19px; }
+.scale-rd-name-l { font-size: 25px; }
+.scale-rd-total-s { font-size: 24px; }
+.scale-rd-total-l { font-size: 30px; }
+.scale-rd-energy-s { font-size: 16px; }
+.scale-rd-energy-l { font-size: 20px; }
+.scale-rd-tile-s { font-size: 17px; }
+.scale-rd-tile-l { font-size: 21px; }
+.scale-tp-left-s { font-size: 30px; }
+.scale-tp-left-l { font-size: 38px; }
+.scale-tp-center-s { font-size: 21px; }
+.scale-tp-center-l { font-size: 27px; }
+.scale-tp-hero-s { font-size: 62px; }
+.scale-tp-hero-l { font-size: 82px; }
+.scale-tp-cell-s { font-size: 19px; }
+.scale-tp-cell-l { font-size: 25px; }
 </style>

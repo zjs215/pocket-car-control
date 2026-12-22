@@ -1364,6 +1364,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
         if (probeSandbox != null && probeSandbox.onActivityResult(request, resultCode, data)) return;
+        if (wearableSection != null && wearableSection.onActivityResult(request, resultCode, data)) return;
         if (ledger.onActivityResult(request, resultCode, data)) return;
         if (request == IMPORT_BRAND_PACK_REQUEST) {
             if (brandCenter != null) brandCenter.handleLocalImportResult(resultCode, data);

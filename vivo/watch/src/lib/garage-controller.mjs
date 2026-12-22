@@ -412,9 +412,12 @@ export function createGarageController(options) {
     view.showCarImage = !(dialConfig && dialConfig.car === 'off')
     view.showTitle = !(dialConfig && dialConfig.title === false)
     view.textScale = dialConfig && (dialConfig.scale === 'S' || dialConfig.scale === 'L') ? dialConfig.scale : 'M'
-    if (dialConfig && (dialConfig.car === 'sedan' || dialConfig.car === 'suv' || dialConfig.car === 'mpv')) {
-      view.roundCarImage = '/common/round-car/' + dialConfig.car + '.png'
+    if (dialConfig && (dialConfig.car === 'sedan' || dialConfig.car === 'suv' || dialConfig.car === 'mpv' || dialConfig.car === 'sport')) {
+      const silhouette = '/common/round-car/' + dialConfig.car + '.png'
+      view.carImage = silhouette
+      view.roundCarImage = silhouette
     } else {
+      view.carImage = DEFAULT_CAR_IMAGE
       view.roundCarImage = resolveRoundCarImage(view.vehicleName, brand)
     }
     view.motionDotColor = resolveMotionDot(view.motion, isDay)

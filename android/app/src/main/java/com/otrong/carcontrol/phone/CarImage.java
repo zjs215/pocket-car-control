@@ -39,6 +39,8 @@ final class CarImage {
 
     record ExtractionResult(Packaged packaged, boolean rejectedBackdrop) {}
 
+    record CustomImportResult(byte[] pngBytes, Packaged packaged, int width, int height, boolean mattedBackdrop) {}
+
     record NormalizedPixels(int[] pixels, int width, int height, boolean rejectedBackdrop,
                             boolean mattedBackdrop, boolean opaqueVignette,
                             boolean bleedLeft, boolean bleedRight, boolean bleedTop, boolean bleedBottom) {
@@ -116,6 +118,144 @@ final class CarImage {
             }
         } finally {
             source.recycle();
+        }
+    }
+
+    /**
+     * Pure-Java normalization pipeline for user-selected album car photos:
+     * runs {@link #normalizeVehiclePixels} first (studio backdrop matting, transparent halo trim,
+     * bleed dissolve), and falls back to studio-keyout / soft vignette trimming if the user chose
+     * a minimalist flat-shaded car illustration that falls below widget structural-edge thresholds.
+     */
+    static NormalizedPixels normalizeCustomPixels(int[] sourcePixels, int w, int h) {
+        NormalizedPixels primary = normalizeVehiclePixels(sourcePixels, w, h);
+        if (primary != null && !primary.rejectedBackdrop() && primary.pixels() != null) {
+            return primary;
+        }
+        if (sourcePixels == null || w < MIN_VEHICLE_WIDTH || h < MIN_VEHICLE_HEIGHT || sourcePixels.length < w * h) {
+            return null;
+        }
+        final int total = w * h;
+        int[] px = Arrays.copyOf(sourcePixels, total);
+        int visibleCount = 0;
+        int opaqueCount = 0;
+        for (int i = 0; i < total; i++) {
+            int a = (px[i] >>> 24) & 0xFF;
+            if (a > TRIM_ALPHA_THRESHOLD) visibleCount++;
+            if (a >= 220) opaqueCount++;
+        }
+        if (visibleCount < MIN_VEHICLE_WIDTH * MIN_VEHICLE_HEIGHT) return null;
+
+        int x0 = Math.max(0, w / 5);
+        int x1 = Math.max(x0 + 1, w - w / 5);
+        int y0 = Math.max(0, h / 5);
+        int y1 = Math.max(y0 + 1, h - h / 5);
+        int opaqueEdges = 0;
+        if (horizontalSpanOpaque(px, w, x0, x1, Math.min(h - 1, 1))) opaqueEdges++;
+        if (horizontalSpanOpaque(px, w, x0, x1, Math.max(0, h - 2))) opaqueEdges++;
+        if (verticalSpanOpaque(px, w, Math.min(w - 1, 1), y0, y1)) opaqueEdges++;
+        if (verticalSpanOpaque(px, w, Math.max(0, w - 2), y0, y1)) opaqueEdges++;
+        boolean opaqueBackdrop = opaqueCount >= (long) total * 70L / 100L && opaqueEdges >= 2;
+
+        boolean matted = false;
+        boolean vignette = false;
+        if (opaqueBackdrop) {
+            matted = keyOutStudioBackdrop(px, w, h, visibleCount);
+            if (!matted) vignette = true;
+        }
+
+        int minX = w;
+        int minY = h;
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                if (((px[row + x] >>> 24) & 0xFF) > TRIM_ALPHA_THRESHOLD) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return null;
+        int left = Math.max(0, minX - 2);
+        int right = Math.min(w, maxX + 3);
+        int top = Math.max(0, minY - 2);
+        int bottom = Math.min(h, maxY + 3);
+        int cropW = right - left;
+        int cropH = bottom - top;
+        if (cropW < MIN_VEHICLE_WIDTH || cropH < MIN_VEHICLE_HEIGHT) return null;
+
+        int[] cropped = new int[cropW * cropH];
+        for (int y = 0; y < cropH; y++) {
+            System.arraycopy(px, (top + y) * w + left, cropped, y * cropW, cropW);
+        }
+        if (vignette) {
+            int fadeX = Math.max(8, Math.round(cropW * 0.12f));
+            int fadeY = Math.max(6, Math.round(cropH * 0.12f));
+            for (int y = 0; y < cropH; y++) {
+                float fy = 1f;
+                if (y < fadeY) fy = Math.min(fy, smoothstep((y + 0.5f) / fadeY));
+                if ((cropH - 1 - y) < fadeY) fy = Math.min(fy, smoothstep((cropH - 0.5f - y) / fadeY));
+                int row = y * cropW;
+                for (int x = 0; x < cropW; x++) {
+                    int p = cropped[row + x];
+                    int a = (p >>> 24) & 0xFF;
+                    if (a == 0) continue;
+                    float fx = 1f;
+                    if (x < fadeX) fx = Math.min(fx, smoothstep((x + 0.5f) / fadeX));
+                    if ((cropW - 1 - x) < fadeX) fx = Math.min(fx, smoothstep((cropW - 0.5f - x) / fadeX));
+                    int nextA = Math.round(a * fx * fy);
+                    cropped[row + x] = nextA <= 0 ? 0 : (nextA << 24) | (p & 0x00FFFFFF);
+                }
+            }
+        }
+        return new NormalizedPixels(cropped, cropW, cropH, false,
+                matted, vignette, false, false, false, false);
+    }
+
+    static CustomImportResult normalizeCustomBitmapToPng(Bitmap source) {
+        if (source == null || source.isRecycled()) return null;
+        int srcW = source.getWidth();
+        int srcH = source.getHeight();
+        if (srcW < MIN_VEHICLE_WIDTH || srcH < MIN_VEHICLE_HEIGHT) return null;
+        int[] rawPixels = new int[srcW * srcH];
+        source.getPixels(rawPixels, 0, srcW, 0, 0, srcW, srcH);
+        NormalizedPixels normalized = normalizeCustomPixels(rawPixels, srcW, srcH);
+        if (normalized == null || normalized.pixels() == null) return null;
+        Bitmap subject = Bitmap.createBitmap(normalized.width(), normalized.height(), Bitmap.Config.ARGB_8888);
+        subject.setPixels(normalized.pixels(), 0, normalized.width(), 0, 0, normalized.width(), normalized.height());
+        try {
+            byte[] bestPng = null;
+            Packaged bestPackaged = null;
+            int bestW = normalized.width();
+            int bestH = normalized.height();
+            for (int[] tier : TIERS) {
+                Bitmap scaled = scaleDown(subject, tier[0], tier[1]);
+                if (scaled == null) continue;
+                int w = scaled.getWidth();
+                int h = scaled.getHeight();
+                byte[] png;
+                try {
+                    png = toPng(scaled);
+                } finally {
+                    if (scaled != subject) scaled.recycle();
+                }
+                if (png == null) continue;
+                Packaged candidate = packagePng(png);
+                if (candidate == null) continue;
+                bestPng = png;
+                bestPackaged = candidate;
+                bestW = w;
+                bestH = h;
+                if (candidate.chunks().size() <= TARGET_CHUNKS) break;
+            }
+            if (bestPng == null || bestPackaged == null) return null;
+            return new CustomImportResult(bestPng, bestPackaged, bestW, bestH, normalized.mattedBackdrop());
+        } finally {
+            subject.recycle();
         }
     }
 

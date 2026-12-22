@@ -106,6 +106,7 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
   assertAsset(resolveRoundCarImage('极氪 009', 'ZEEKR'))
   assertAsset(resolveRoundCarImage('小米 SU7', 'XIAOMI_EXTERNAL'))
   assertAsset(resolveRoundCarImage('深蓝 S07', 'DEEPAL_EXTERNAL'))
+  assertAsset(resolveRoundCarImage('极氪 001', 'ZEEKR'))
   assertAsset(resolveRoundCarImage('我的座驾', ''))
 
   for (const [sceneId] of THEME_SCENES) {
@@ -132,6 +133,9 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
 test('Garage/index.ux binds dynamic versionText without hardcoding version numbers', () => {
   const uxText = fs.readFileSync(path.join(srcRoot, 'Garage/index.ux'), 'utf8')
   assert.equal(uxText.includes('{{versionText}}'), true, 'Garage/index.ux must render {{versionText}}')
+  assert.equal(uxText.includes('page.showCarImage = state.showCarImage'), true, 'Garage/index.ux must bind showCarImage')
+  assert.equal(uxText.includes('page.showTitle = state.showTitle'), true, 'Garage/index.ux must bind showTitle')
+  assert.equal(uxText.includes('page.textScale = state.textScale'), true, 'Garage/index.ux must bind textScale')
   assert.equal(/腕上车控\s+\d+\.\d+\.\d+/.test(uxText), false, 'Garage/index.ux must not hardcode version strings')
   const runtimeText = fs.readFileSync(path.join(srcRoot, 'lib/runtime.js'), 'utf8')
   assert.equal(runtimeText.includes("import manifest from '../manifest.json'"), true, 'runtime.js must import manifest.json')

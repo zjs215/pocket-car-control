@@ -4,11 +4,11 @@
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model }}">{{ vehicleName }}</text>
+            <text class="{{ ui.model + dialScrollModelScale }}">{{ vehicleName }}</text>
             <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
-            <text class="{{ ui.distance + ' range-total' }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
+            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
             <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
@@ -92,24 +92,24 @@
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
             <div class="{{ 'watch-connection-row' + (layoutProfile === 'rect' ? ' watch-connection-row-rect' : '') }}">
-              <text class="watch-model-top-left" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
+              <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-connection" @click="refresh">
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
             </div>
             <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-              <text class="{{ watchHomeUi.model }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
+              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' }}">{{ vehicleName }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
-                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car watch-hero-tall-no-car') }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car watch-hero-tall-no-car') + dialWatchHeroScale }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
               <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                    <text class="watch-energy-value">{{ $item.value }}</text>
+                    <text class="{{ 'watch-energy-value' + dialWatchEnergyScale }}">{{ $item.value }}</text>
                   </div>
                   <div class="watch-energy-track">
                     <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
@@ -560,4 +560,43 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   border-width: 0px;
   background-color: rgba(24, 98, 232, 0.58);
 }
+
+  .dial-tile-label-s { font-size: 19px; }
+  .dial-tile-label-l { font-size: 25px; }
+  .dial-tile-label-capsule-s { font-size: 26px; }
+  .dial-tile-label-capsule-l { font-size: 34px; }
+  .dial-scroll-model-s { font-size: 23px; }
+  .dial-scroll-model-l { font-size: 29px; }
+  .dial-scroll-model-capsule-s { font-size: 24px; }
+  .dial-scroll-model-capsule-l { font-size: 30px; }
+  .dial-range-total-s { font-size: 40px; }
+  .dial-range-total-l { font-size: 52px; }
+  .dial-watch-hero-s { font-size: 40px; }
+  .dial-watch-hero-l { font-size: 52px; }
+  .dial-watch-hero-tall-s { font-size: 47px; }
+  .dial-watch-hero-tall-l { font-size: 60px; }
+  .dial-watch-hero-nocar-s { font-size: 50px; }
+  .dial-watch-hero-nocar-l { font-size: 65px; }
+  .dial-watch-hero-tall-nocar-s { font-size: 58px; }
+  .dial-watch-hero-tall-nocar-l { font-size: 74px; }
+  .dial-watch-model-s { font-size: 18px; }
+  .dial-watch-model-l { font-size: 22px; }
+  .dial-watch-model-tall-s { font-size: 24px; }
+  .dial-watch-model-tall-l { font-size: 30px; }
+  .dial-watch-topleft-s { font-size: 28px; }
+  .dial-watch-topleft-l { font-size: 35px; }
+  .dial-watch-energy-s { font-size: 15px; }
+  .dial-watch-energy-l { font-size: 19px; }
+  .dial-cell-single-s { font-size: 18px; }
+  .dial-cell-single-l { font-size: 22px; }
+  .dial-cell-capsule-s { font-size: 23px; }
+  .dial-cell-capsule-l { font-size: 29px; }
+  .dial-cell-hero-s { font-size: 16px; line-height: 18px; }
+  .dial-cell-hero-l { font-size: 20px; line-height: 22px; }
+  .dial-cell-pair-s { font-size: 14px; line-height: 16px; }
+  .dial-cell-pair-l { font-size: 18px; line-height: 20px; }
+  .dial-cell-trio-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-trio-l { font-size: 15px; line-height: 17px; }
+  .dial-cell-grid-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-grid-l { font-size: 16px; line-height: 18px; }
 </style>

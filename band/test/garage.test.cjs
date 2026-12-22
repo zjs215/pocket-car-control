@@ -3386,3 +3386,40 @@ test('dial customization unlocks all-brand 4-char labels, 5 slots, % hero, car o
   assert.equal(link.sent.length, sentBefore + 1)
   assert.equal(link.sent.at(-1).data.type, 'status')
 })
+
+test('dial S/M/L typography scale updates reactive scale classes and config push pre-empts in-flight car_image sync', () => {
+  const link = start()
+  link.hello({ brand: 'GALAXY', features: ['confirm', 'car_image'] })
+  link.reply({
+    brand: 'GALAXY',
+    vehicleName: '银河 E5',
+    carImageHash: 'official_heavy_40',
+    carImageChunks: 40,
+    dial: { rev: 1, car: 'auto', scale: 'S', hero: 'auto', bars: true, title: true, meta: 'full' },
+    mapped: ['lock', 'climate', 'trunk', 'window_vent'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 530, electricPercent: 88, motion: '已驻车', updatedAt: 1766029000000 }
+  })
+
+  assert.equal(link.page.dialScale, 'S')
+  assert.ok(link.page.dialWatchHeroScale.includes('dial-watch-hero-nocar-s'))
+  assert.ok(link.page.displayRows[0].first.labelStyle.includes('dial-tile-label-s'))
+  assert.ok(link.page.displayRows[0].first.watchCellLabelStyle.includes('dial-cell-grid-s'))
+  assert.equal(link.sent.at(-1).data.type, 'car_image')
+
+  // While chunk 0 of official_heavy_40 is still pending/busy, phone pushes config rev=2 switching scale='L' & car='sport'
+  link.receive({
+    v: 1,
+    id: 'cfg_p2',
+    type: 'config',
+    trigger: 'dialog',
+    haptics: true,
+    dial: { rev: 2, car: 'sport', scale: 'L', hero: 'auto', bars: true, title: true, meta: 'full' }
+  })
+  assert.equal(link.page.dialScale, 'L')
+  assert.ok(link.page.dialWatchHeroScale.includes('dial-watch-hero-nocar-l'))
+  assert.ok(link.page.displayRows[0].first.labelStyle.includes('dial-tile-label-l'))
+  assert.ok(link.page.displayRows[0].first.watchCellLabelStyle.includes('dial-cell-grid-l'))
+  assert.equal(link.sent.at(-1).data.type, 'status', 'Config push must pre-empt in-flight car_image request immediately')
+})

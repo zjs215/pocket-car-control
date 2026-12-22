@@ -608,3 +608,37 @@ test('dial customization supports all-brand 4-char labels, 5 slots, car-image of
   assert.equal(view.slots[0].label, '电动尾门')
   assert.equal(view.slots[1].label, '极速降温')
 })
+
+test('dial sport silhouette and S/M/L scale update both square and round BlueOS carImage and textScale', () => {
+  const h = createHarness({ deviceType: 'watch-square' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.7.7',
+    brand: 'ZEEKR',
+    brandName: '极氪'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    vehicleName: '极氪 001',
+    dial: { rev: 3, car: 'sport', scale: 'S', hero: 'auto', bars: true, title: true, meta: 'full' },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 650, electricPercent: 85, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1700000600000 }
+  })
+  const view = h.getRender()
+  assert.equal(view.showCarImage, true)
+  assert.equal(view.textScale, 'S')
+  assert.equal(view.carImage, '/common/round-car/sport.png')
+  assert.equal(view.roundCarImage, '/common/round-car/sport.png')
+})

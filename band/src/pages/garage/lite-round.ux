@@ -2,10 +2,10 @@
   <stack class="page">
     <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}">
       <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
-        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') }}">{{ vehicleName }}</text>
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}">{{ vehicleName }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
-          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
+          <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
           <div class="round-motion-group" if="{{ motion }}">
             <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
             <text class="round-motion">{{ motion }}</text>
@@ -33,7 +33,7 @@
           <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
             <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
-              <text class="{{ 'watch-cell-label round-tile-label' + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
+              <text class="{{ 'watch-cell-label round-tile-label' + dialRoundTileScale + $item.labelToneStyle }}">{{ $item.displayLabel }}</text>
               <text class="watch-cell-hint round-tile-hint" if="{{ $item.displayHint && holdingAction !== $item.id }}">{{ $item.displayHint }}</text>
               <div class="tile-hold-track-compact" if="{{ holdingAction === $item.id }}">
                 <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
@@ -55,17 +55,17 @@
               </div>
             </div>
             <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-              <text class="{{ watchHomeUi.model }}">{{ vehicleName }}</text>
+              <text class="{{ watchHomeUi.model + dialWatchModelScale }}">{{ vehicleName }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
-                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') }}">{{ total }}</text>
+                <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') + dialWatchHeroScale }}">{{ total }}</text>
                 <text class="{{ watchHomeUi.heroUnit }}">{{ totalUnit }}</text>
               </div>
               <div class="{{ 'watch-energy-summary' + (hasRealCarImage ? '' : ' watch-energy-summary-no-car') }}" if="{{ rangeBreakdown.length }}">
                 <div class="watch-energy-item" for="{{ rangeBreakdown }}" tid="id">
                   <div class="watch-energy-reading">
                     <image class="watch-energy-icon" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
-                    <text class="watch-energy-value">{{ $item.value }}</text>
+                    <text class="{{ 'watch-energy-value' + dialWatchEnergyScale }}">{{ $item.value }}</text>
                   </div>
                   <div class="watch-energy-track">
                     <div class="{{ 'watch-energy-fill ' + $item.id + '-fill' }}" if="{{ $item.percent > 0 }}" style="width: {{ $item.percent }}%"></div>
@@ -749,4 +749,65 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .cancel-button-circle {
   margin-top: 0;
 }
+
+  .dial-tile-label-s { font-size: 19px; }
+  .dial-tile-label-l { font-size: 25px; }
+  .dial-tile-label-capsule-s { font-size: 26px; }
+  .dial-tile-label-capsule-l { font-size: 34px; }
+  .dial-scroll-model-s { font-size: 23px; }
+  .dial-scroll-model-l { font-size: 29px; }
+  .dial-scroll-model-capsule-s { font-size: 24px; }
+  .dial-scroll-model-capsule-l { font-size: 30px; }
+  .dial-range-total-s { font-size: 40px; }
+  .dial-range-total-l { font-size: 52px; }
+  .dial-watch-hero-s { font-size: 40px; }
+  .dial-watch-hero-l { font-size: 52px; }
+  .dial-watch-hero-tall-s { font-size: 47px; }
+  .dial-watch-hero-tall-l { font-size: 60px; }
+  .dial-watch-hero-nocar-s { font-size: 50px; }
+  .dial-watch-hero-nocar-l { font-size: 65px; }
+  .dial-watch-hero-tall-nocar-s { font-size: 58px; }
+  .dial-watch-hero-tall-nocar-l { font-size: 74px; }
+  .dial-watch-model-s { font-size: 18px; }
+  .dial-watch-model-l { font-size: 22px; }
+  .dial-watch-model-tall-s { font-size: 24px; }
+  .dial-watch-model-tall-l { font-size: 30px; }
+  .dial-watch-topleft-s { font-size: 28px; }
+  .dial-watch-topleft-l { font-size: 35px; }
+  .dial-watch-energy-s { font-size: 15px; }
+  .dial-watch-energy-l { font-size: 19px; }
+  .dial-cell-single-s { font-size: 18px; }
+  .dial-cell-single-l { font-size: 22px; }
+  .dial-cell-capsule-s { font-size: 23px; }
+  .dial-cell-capsule-l { font-size: 29px; }
+  .dial-cell-hero-s { font-size: 16px; line-height: 18px; }
+  .dial-cell-hero-l { font-size: 20px; line-height: 22px; }
+  .dial-cell-pair-s { font-size: 14px; line-height: 16px; }
+  .dial-cell-pair-l { font-size: 18px; line-height: 20px; }
+  .dial-cell-trio-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-trio-l { font-size: 15px; line-height: 17px; }
+  .dial-cell-grid-s { font-size: 12px; line-height: 14px; }
+  .dial-cell-grid-l { font-size: 16px; line-height: 18px; }
+  .dial-round-name-s { font-size: 13px; }
+  .dial-round-name-l { font-size: 17px; }
+  .dial-round-name-nocar-s { font-size: 15px; }
+  .dial-round-name-nocar-l { font-size: 19px; }
+  .dial-round-total-s { font-size: 18px; }
+  .dial-round-total-l { font-size: 23px; }
+  .dial-round-total-nocar-s { font-size: 24px; }
+  .dial-round-total-nocar-l { font-size: 32px; }
+  .dial-round-tile-s { font-size: 12px; line-height: 13px; }
+  .dial-round-tile-l { font-size: 15px; line-height: 16px; }
+  .dial-sq-model-s { font-size: 24px; }
+  .dial-sq-model-l { font-size: 32px; }
+  .dial-sq-range-s { font-size: 37px; }
+  .dial-sq-range-l { font-size: 47px; }
+  .dial-sq-range-compact-s { font-size: 30px; }
+  .dial-sq-range-compact-l { font-size: 38px; }
+  .dial-sq-range-nocar-s { font-size: 46px; }
+  .dial-sq-range-nocar-l { font-size: 58px; }
+  .dial-sq-range-nocar-compact-s { font-size: 39px; }
+  .dial-sq-range-nocar-compact-l { font-size: 49px; }
+  .dial-sq-tile-s { font-size: 12px; }
+  .dial-sq-tile-l { font-size: 16px; }
 </style>

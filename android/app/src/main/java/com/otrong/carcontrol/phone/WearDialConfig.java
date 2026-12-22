@@ -58,7 +58,8 @@ final class WearDialConfig {
         SEDAN("sedan", "轿车剪影"),
         SUV("suv", "SUV 剪影"),
         MPV("mpv", "MPV 剪影"),
-        SPORT("sport", "轿跑剪影");
+        SPORT("sport", "轿跑剪影"),
+        CUSTOM("custom", "自定义车图");
 
         final String id;
         final String label;
@@ -70,6 +71,18 @@ final class WearDialConfig {
 
         boolean disablesCarImage() {
             return this == OFF;
+        }
+
+        boolean isBuiltinSilhouette() {
+            return this == SEDAN || this == SUV || this == MPV || this == SPORT;
+        }
+
+        boolean isCustomOverride() {
+            return isBuiltinSilhouette() || this == CUSTOM;
+        }
+
+        String silhouetteAssetPath() {
+            return isBuiltinSilhouette() ? ("car_silhouettes/" + id + ".png") : null;
         }
 
         static CarMode fromId(String raw) {
@@ -340,10 +353,14 @@ final class WearDialConfig {
     }
 
     Snapshot save(String brandId, TextScale scale, BrandProfile profile) {
+        return save(brandId, scale, profile, false);
+    }
+
+    Snapshot save(String brandId, TextScale scale, BrandProfile profile, boolean forceRevisionBump) {
         TextScale nextScale = scale == null ? TextScale.MEDIUM : scale;
         BrandProfile nextProfile = profile == null ? BrandProfile.DEFAULT : profile;
         Snapshot current = load(brandId);
-        if (current.textScale() == nextScale && current.brandProfile().equals(nextProfile)) {
+        if (!forceRevisionBump && current.textScale() == nextScale && current.brandProfile().equals(nextProfile)) {
             return current;
         }
         long nextRev = current.revision() + 1L;
@@ -445,6 +462,14 @@ final class WearDialConfig {
         return profile != null && profile.hasSlotCustomization() ? MAX_HOME_SLOTS : DEFAULT_HOME_SLOTS;
     }
 
+    static JSONObject applyToWireReply(
+            BrandConfig brand,
+            Snapshot snapshot,
+            JSONObject response,
+            boolean cardDisablesCarImage) throws JSONException {
+        return applyToWireReply(brand, snapshot, response, cardDisablesCarImage, null);
+    }
+
     /**
      * Pure wire-state post-processor applied to outgoing wearable replies ({@code status}, {@code refresh},
      * {@code WearVehicleCache}, and {@code readOnly} paths).
@@ -453,7 +478,8 @@ final class WearDialConfig {
             BrandConfig brand,
             Snapshot snapshot,
             JSONObject response,
-            boolean cardDisablesCarImage) throws JSONException {
+            boolean cardDisablesCarImage,
+            CarImage.Packaged overrideCarImage) throws JSONException {
         if (response == null) return null;
         Snapshot active = snapshot == null ? Snapshot.DEFAULT : snapshot;
         BrandProfile profile = active.brandProfile();
@@ -474,6 +500,10 @@ final class WearDialConfig {
             response.remove("carImageHash");
             response.remove("carImageChunks");
             response.put("noCarImage", true);
+        } else if (overrideCarImage != null) {
+            response.remove("noCarImage");
+            response.put("carImageHash", overrideCarImage.hash())
+                    .put("carImageChunks", overrideCarImage.chunks().size());
         } else if (cardDisablesCarImage && !response.has("carImageHash")) {
             response.put("noCarImage", true);
         }
