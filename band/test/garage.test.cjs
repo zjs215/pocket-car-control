@@ -3354,3 +3354,35 @@ test('car image transfer waits for slow cold-start cache read and resumes unfini
   assert.equal(resumeFiles.get('internal://files/car_chery_64.png').toString('utf8'), 'abcdefghijkl')
   assert.equal(JSON.parse(resumeStorage.get('car-image-cache')).partial, undefined)
 })
+
+test('dial customization unlocks all-brand 4-char labels, 5 slots, % hero, car off, and instant config sync', () => {
+  const link = start()
+  link.hello({ brand: 'LIXIANG', brandName: '理想汽车' })
+  link.reply({
+    brand: 'LIXIANG',
+    brandName: '理想汽车',
+    brandControls: true,
+    vehicleName: '理想 L6',
+    noCarImage: true,
+    dial: { rev: 1, car: 'off', scale: 'L', hero: 'elec_pct', evKm: 182, bars: true, title: false, meta: 'min', slots: 5 },
+    mapped: ['trunk', 'climate', 'lock', 'li_frunk', 'find'],
+    available: ['trunk', 'climate', 'lock', 'li_frunk', 'find'],
+    controlDirections: { climate: 'open', lock: 'unlock', li_frunk: 'open' },
+    controlLabels: { trunk: '电尾门', climate: '极速降温' },
+    vehicle: { totalKm: 1120, electricPercent: 86, fuelKm: 938, fuelPercent: 78, motion: '已驻车', updatedAt: 1766028000000 }
+  })
+  assert.equal(link.page.mapped.length, 5)
+  assert.equal(link.page.vehicleName, '')
+  assert.equal(link.page.total, '86')
+  assert.equal(link.page.totalUnit, '%')
+  assert.equal(link.page.electric, '182')
+  assert.equal(link.page.motion, '')
+  assert.equal(link.page.displayRows[0].first.displayLabel, '电尾门')
+  assert.equal(link.page.displayRows[0].second.displayLabel, '极速降温')
+
+  // Live config push with incremented dial.rev immediately triggers a status refresh
+  const sentBefore = link.sent.length
+  link.receive({ v: 1, id: 'cfg_99', type: 'config', trigger: 'long_press', haptics: true, dial: { rev: 2, car: 'off', bars: false } })
+  assert.equal(link.sent.length, sentBefore + 1)
+  assert.equal(link.sent.at(-1).data.type, 'status')
+})

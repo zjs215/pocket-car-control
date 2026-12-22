@@ -385,4 +385,50 @@ public final class WatchProtocolTest {
         assertFalse(WatchProtocol.isConfigPush(new JSONObject().put("v", 1).put("type", "reply")));
         assertFalse(WatchProtocol.isConfigPush(null));
     }
+
+    @Test public void dialTokensAndAllBrandCustomControlLabelsHonorFourCharCapAndLynkSafety() throws Exception {
+        JSONObject labels = new JSONObject()
+                .put("climate", "极速降温")
+                .put("trunk", "电尾门")
+                .put("lock", "功能1")
+                .put("lynk_unlock", "主驾车锁")
+                .put("lynk_window", "透气");
+        JSONObject states = new JSONObject().put("lynk_window", "unknown");
+
+        assertEquals("极速降温", WatchProtocol.displayControlLabel(labels, states, "climate", "open"));
+        assertEquals("电尾门", WatchProtocol.displayControlLabel(labels, states, "trunk", null));
+        assertEquals("解锁", WatchProtocol.displayControlLabel(labels, states, "lock", "unlock"));
+        assertEquals("主驾车锁", WatchProtocol.displayControlLabel(labels, states, "lynk_unlock", null));
+        assertEquals("待验证", WatchProtocol.displayControlLabel(labels, states, "lynk_window", null));
+
+        JSONObject dial5 = new JSONObject()
+                .put("rev", 3)
+                .put("scale", "L")
+                .put("hero", "elec_pct")
+                .put("evKm", 410)
+                .put("bars", true)
+                .put("title", false)
+                .put("meta", "min")
+                .put("slots", 5);
+        assertEquals(5, WatchProtocol.homeActions("LIXIANG", dial5));
+        assertEquals(4, WatchProtocol.homeActions("LIXIANG", null));
+        assertEquals(1.14f, WatchProtocol.textScaleFactor(dial5), 0.001f);
+        assertEquals(0.90f, WatchProtocol.textScaleFactor(new JSONObject().put("scale", "S")), 0.001f);
+        assertFalse(WatchProtocol.dialShowsTitle(dial5));
+        assertTrue(WatchProtocol.dialMinimalMeta(dial5));
+
+        JSONObject phev = new JSONObject()
+                .put("totalKm", 920)
+                .put("electricPercent", 86)
+                .put("fuelKm", 770)
+                .put("fuelPercent", 65);
+        assertEquals("86%", WatchProtocol.heroDisplay(phev, dial5));
+        WatchProtocol.EnergyBreakdown breakdown = WatchProtocol.energyBreakdown(phev, dial5);
+        assertEquals("410 km", breakdown.electric());
+        assertEquals("770 km", breakdown.fuel());
+
+        JSONObject noBarsDial = new JSONObject().put("bars", false);
+        assertFalse(WatchProtocol.energyBreakdown(phev, noBarsDial).showsBreakdown());
+        assertEquals("920 km", WatchProtocol.singleScreenRangeSummary(phev, noBarsDial));
+    }
 }

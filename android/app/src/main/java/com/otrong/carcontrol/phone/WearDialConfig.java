@@ -1,0 +1,711 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Persists and compiles user-customizable wearable dial preferences:
+ * <ul>
+ *   <li>Global wearable typography scale ({@link TextScale}: {@code S / M / L}) and monotonic revision;</li>
+ *   <li>Per-brand ({@code brand.id}) visual &amp; metric settings ({@link CarMode}, {@link HeroMetric},
+ *       energy breakdown bars, vehicle title visibility, minimal status footer);</li>
+ *   <li>Per-brand control slot ordering, visibility ({@code 1..5} slots), and custom short labels
+ *       ({@code 1..4} Unicode code points).</li>
+ * </ul>
+ *
+ * <p>Architecture Redline: {@link #applyToWireReply} operates strictly on the outgoing wire JSON
+ * copy in {@code GarageApp.wireState()} and NEVER mutates {@code GalaxyWidgets.carImage()} or raw
+ * widget readings used by Bluetooth key signature checks.
+ */
+final class WearDialConfig {
+    static final String FEATURE = "dial_v1";
+    static final int MAX_CUSTOM_LABEL_CODE_POINTS = 4;
+    static final int MAX_HOME_SLOTS = 5;
+    static final int DEFAULT_HOME_SLOTS = 4;
+
+    static final String PREF_SCALE_KEY = "wear.dial.scale.v1";
+    static final String PREF_REV_KEY = "wear.dial.rev.v1";
+    static final String PREF_BRAND_PREFIX = "wear.dial.brand.v1.";
+
+    private static final Pattern LYNK_PLACEHOLDER_LABEL = Pattern.compile("^功能[1-4]$");
+    private static final Pattern ALERT_MOTION_PATTERN = Pattern.compile(
+            "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告");
+    private static final List<CarAction> DEFAULT_BUILTIN_CANDIDATES = List.of(
+            CarAction.LOCK, CarAction.CLIMATE, CarAction.WINDOW_VENT, CarAction.TRUNK);
+    private static final List<CarAction> LYNK_CANDIDATES = List.of(
+            CarAction.LYNK_UNLOCK, CarAction.LYNK_WINDOW, CarAction.LYNK_KJCK, CarAction.LYNK_CCQK);
+    private static final List<CarAction> OWNER_BUTTON_CANDIDATES = List.of(
+            CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK,
+            CarAction.FIND, CarAction.WINDOW_TOGGLE, CarAction.SENTRY);
+
+    enum CarMode {
+        AUTO("auto", "显示车图（官方卡片）"),
+        OFF("off", "关闭车图（大字仪表）"),
+        SEDAN("sedan", "轿车剪影"),
+        SUV("suv", "SUV 剪影"),
+        MPV("mpv", "MPV 剪影"),
+        SPORT("sport", "轿跑剪影");
+
+        final String id;
+        final String label;
+
+        CarMode(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        boolean disablesCarImage() {
+            return this == OFF;
+        }
+
+        static CarMode fromId(String raw) {
+            if (raw == null) return AUTO;
+            String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            for (CarMode item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return AUTO;
+        }
+    }
+
+    enum TextScale {
+        SMALL("S", "紧凑 S", 0.90f),
+        MEDIUM("M", "标准 M", 1.00f),
+        LARGE("L", "大字 L", 1.14f);
+
+        final String id;
+        final String label;
+        final float factor;
+
+        TextScale(String id, String label, float factor) {
+            this.id = id;
+            this.label = label;
+            this.factor = factor;
+        }
+
+        static TextScale fromId(String raw) {
+            if (raw == null) return MEDIUM;
+            String normalized = raw.trim().toUpperCase(java.util.Locale.ROOT);
+            for (TextScale item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return MEDIUM;
+        }
+    }
+
+    enum HeroMetric {
+        AUTO("auto", "自动（跟随车型默认）", "自动"),
+        TOTAL_KM("total_km", "综合续航 (km)", "综合续航"),
+        ELEC_KM("elec_km", "纯电续航 (km)", "纯电续航"),
+        ELEC_PCT("elec_pct", "电量百分比 (%)", "电量%"),
+        FUEL_KM("fuel_km", "燃油续航 (km)", "燃油续航");
+
+        final String id;
+        final String label;
+        final String shortLabel;
+
+        HeroMetric(String id, String label, String shortLabel) {
+            this.id = id;
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+
+        static HeroMetric fromId(String raw) {
+            if (raw == null) return AUTO;
+            String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            for (HeroMetric item : values()) {
+                if (item.id.equals(normalized)) return item;
+            }
+            return AUTO;
+        }
+    }
+
+    enum Preset {
+        CLASSIC("classic", "经典图文", "显示车图 · 标准字号 · 完整能源条"),
+        BIG_NUMERAL("big_numeral", "大字无车图", "关闭车图省蓝牙 · 大字 L · 极简底栏"),
+        COMPACT_KEYS("compact_keys", "紧凑极简", "关闭车图 · 隐藏能源副条与车名");
+
+        final String id;
+        final String title;
+        final String subtitle;
+
+        Preset(String id, String title, String subtitle) {
+            this.id = id;
+            this.title = title;
+            this.subtitle = subtitle;
+        }
+    }
+
+    record BrandProfile(
+            CarMode carMode,
+            HeroMetric heroMetric,
+            boolean showEnergyBars,
+            boolean showTitle,
+            boolean minimalMeta,
+            List<String> slotOrder,
+            Set<String> hiddenActions,
+            Map<String, String> customLabels) {
+
+        static final BrandProfile DEFAULT = new BrandProfile(
+                CarMode.AUTO,
+                HeroMetric.AUTO,
+                true,
+                true,
+                false,
+                List.of(),
+                Set.of(),
+                Map.of());
+
+        BrandProfile {
+            carMode = carMode == null ? CarMode.AUTO : carMode;
+            heroMetric = heroMetric == null ? HeroMetric.AUTO : heroMetric;
+            slotOrder = sanitizeActionList(slotOrder);
+            hiddenActions = sanitizeActionSet(hiddenActions);
+            customLabels = sanitizeCustomLabels(customLabels);
+        }
+
+        boolean isDefault() {
+            return carMode == CarMode.AUTO
+                    && heroMetric == HeroMetric.AUTO
+                    && showEnergyBars
+                    && showTitle
+                    && !minimalMeta
+                    && slotOrder.isEmpty()
+                    && hiddenActions.isEmpty()
+                    && customLabels.isEmpty();
+        }
+
+        boolean hasSlotCustomization() {
+            return !slotOrder.isEmpty() || !hiddenActions.isEmpty() || !customLabels.isEmpty();
+        }
+
+        JSONObject toJson() throws JSONException {
+            JSONObject out = new JSONObject()
+                    .put("car", carMode.id)
+                    .put("hero", heroMetric.id)
+                    .put("bars", showEnergyBars)
+                    .put("title", showTitle)
+                    .put("meta", minimalMeta ? "min" : "full");
+            if (!slotOrder.isEmpty()) out.put("order", new JSONArray(slotOrder));
+            if (!hiddenActions.isEmpty()) out.put("hidden", new JSONArray(hiddenActions));
+            if (!customLabels.isEmpty()) {
+                JSONObject labelsJson = new JSONObject();
+                for (Map.Entry<String, String> entry : customLabels.entrySet()) {
+                    labelsJson.put(entry.getKey(), entry.getValue());
+                }
+                out.put("labels", labelsJson);
+            }
+            return out;
+        }
+
+        static BrandProfile fromJson(String raw) {
+            if (raw == null || raw.trim().isEmpty()) return DEFAULT;
+            try {
+                return fromJson(new JSONObject(raw));
+            } catch (JSONException invalid) {
+                return DEFAULT;
+            }
+        }
+
+        static BrandProfile fromJson(JSONObject obj) {
+            if (obj == null) return DEFAULT;
+            CarMode car = CarMode.fromId(obj.optString("car", CarMode.AUTO.id));
+            HeroMetric hero = HeroMetric.fromId(obj.optString("hero", HeroMetric.AUTO.id));
+            boolean bars = obj.optBoolean("bars", true);
+            boolean title = obj.optBoolean("title", true);
+            boolean minimal = "min".equalsIgnoreCase(obj.optString("meta", "full"))
+                    || obj.optBoolean("minimalMeta", false);
+            List<String> order = readJsonActionList(obj.optJSONArray("order"));
+            Set<String> hidden = new LinkedHashSet<>(readJsonActionList(obj.optJSONArray("hidden")));
+            Map<String, String> labels = new LinkedHashMap<>();
+            JSONObject labelsObj = obj.optJSONObject("labels");
+            if (labelsObj != null) {
+                Iterator<String> keys = labelsObj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    if (CarAction.fromId(key) == null) continue;
+                    String cleaned = normalizeCustomLabel(labelsObj.optString(key, ""));
+                    if (!cleaned.isEmpty()) labels.put(key, cleaned);
+                }
+            }
+            return new BrandProfile(car, hero, bars, title, minimal, order, hidden, labels);
+        }
+    }
+
+    record Snapshot(TextScale textScale, long revision, BrandProfile brandProfile) {
+        static final Snapshot DEFAULT = new Snapshot(TextScale.MEDIUM, 0L, BrandProfile.DEFAULT);
+
+        Snapshot {
+            textScale = textScale == null ? TextScale.MEDIUM : textScale;
+            revision = Math.max(0L, revision);
+            brandProfile = brandProfile == null ? BrandProfile.DEFAULT : brandProfile;
+        }
+
+        boolean isDefault() {
+            return textScale == TextScale.MEDIUM && brandProfile.isDefault();
+        }
+
+        Snapshot applyPreset(Preset preset) {
+            if (preset == null) return this;
+            return switch (preset) {
+                case CLASSIC -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.AUTO, HeroMetric.AUTO, true, true, false,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels()));
+                case BIG_NUMERAL -> new Snapshot(
+                        TextScale.LARGE,
+                        revision + 1,
+                        new BrandProfile(CarMode.OFF, HeroMetric.AUTO, true, true, true,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels()));
+                case COMPACT_KEYS -> new Snapshot(
+                        TextScale.MEDIUM,
+                        revision + 1,
+                        new BrandProfile(CarMode.OFF, HeroMetric.AUTO, false, false, true,
+                                brandProfile.slotOrder(), brandProfile.hiddenActions(), brandProfile.customLabels()));
+            };
+        }
+
+        String buttonSummaryLabel() {
+            if (isDefault()) return "自定义穿戴表盘 · 默认";
+            List<String> tags = new ArrayList<>(3);
+            if (brandProfile.carMode().disablesCarImage()) tags.add("无车图");
+            else if (brandProfile.carMode() != CarMode.AUTO) tags.add(brandProfile.carMode().label);
+            if (textScale != TextScale.MEDIUM) tags.add(textScale.label);
+            if (brandProfile.heroMetric() != HeroMetric.AUTO) tags.add(brandProfile.heroMetric().shortLabel);
+            if (!brandProfile.showEnergyBars()) tags.add("无副条");
+            if (!brandProfile.showTitle()) tags.add("隐藏车名");
+            if (brandProfile.hasSlotCustomization() && tags.size() < 3) tags.add("按键已定制");
+            if (tags.isEmpty()) tags.add("已定制");
+            int limit = Math.min(3, tags.size());
+            return "自定义穿戴表盘 · " + String.join(" · ", tags.subList(0, limit));
+        }
+
+        JSONObject toDialJson(JSONObject rawVehicle, int maxSlots) throws JSONException {
+            JSONObject dial = new JSONObject()
+                    .put("rev", revision)
+                    .put("car", brandProfile.carMode().id)
+                    .put("scale", textScale.id)
+                    .put("hero", brandProfile.heroMetric().id)
+                    .put("bars", brandProfile.showEnergyBars())
+                    .put("title", brandProfile.showTitle())
+                    .put("meta", brandProfile.minimalMeta() ? "min" : "full");
+            if (maxSlots > DEFAULT_HOME_SLOTS) {
+                dial.put("slots", Math.min(MAX_HOME_SLOTS, maxSlots));
+            }
+            if (rawVehicle != null && brandProfile.heroMetric() == HeroMetric.ELEC_PCT && brandProfile.showEnergyBars()) {
+                Integer evKm = readNonNegativeInt(rawVehicle, "electricKm");
+                if (evKm != null) dial.put("evKm", evKm);
+            }
+            return dial;
+        }
+    }
+
+    private final SharedPreferences prefs;
+
+    WearDialConfig(SharedPreferences prefs) {
+        this.prefs = Objects.requireNonNull(prefs, "prefs");
+    }
+
+    static String brandPrefKey(String brandId) {
+        String safe = (brandId == null || brandId.trim().isEmpty()) ? "GALAXY" : brandId.trim();
+        return PREF_BRAND_PREFIX + safe;
+    }
+
+    static boolean hasSavedBrandConfig(SharedPreferences prefs, String brandId) {
+        if (prefs == null || brandId == null || brandId.isEmpty()) return false;
+        String raw = prefs.getString(brandPrefKey(brandId), "");
+        return raw != null && !raw.isEmpty() && !BrandProfile.fromJson(raw).isDefault();
+    }
+
+    Snapshot load(String brandId) {
+        TextScale scale = TextScale.fromId(prefs.getString(PREF_SCALE_KEY, TextScale.MEDIUM.id));
+        long rev = Math.max(0L, prefs.getLong(PREF_REV_KEY, 0L));
+        BrandProfile profile = BrandProfile.fromJson(prefs.getString(brandPrefKey(brandId), ""));
+        return new Snapshot(scale, rev, profile);
+    }
+
+    Snapshot save(String brandId, TextScale scale, BrandProfile profile) {
+        TextScale nextScale = scale == null ? TextScale.MEDIUM : scale;
+        BrandProfile nextProfile = profile == null ? BrandProfile.DEFAULT : profile;
+        Snapshot current = load(brandId);
+        if (current.textScale() == nextScale && current.brandProfile().equals(nextProfile)) {
+            return current;
+        }
+        long nextRev = current.revision() + 1L;
+        SharedPreferences.Editor editor = prefs.edit()
+                .putString(PREF_SCALE_KEY, nextScale.id)
+                .putLong(PREF_REV_KEY, nextRev);
+        String key = brandPrefKey(brandId);
+        if (nextProfile.isDefault()) {
+            editor.remove(key);
+        } else {
+            try {
+                editor.putString(key, nextProfile.toJson().toString());
+            } catch (JSONException unexpected) {
+                throw new IllegalStateException("Unable to serialize WearDialConfig", unexpected);
+            }
+        }
+        editor.apply();
+        return new Snapshot(nextScale, nextRev, nextProfile);
+    }
+
+    Snapshot resetBrandAndGlobal(String brandId) {
+        return save(brandId, TextScale.MEDIUM, BrandProfile.DEFAULT);
+    }
+
+    static String normalizeCustomLabel(String raw) {
+        if (raw == null) return "";
+        StringBuilder cleaned = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (!Character.isISOControl(cp)) {
+                cleaned.appendCodePoint(cp);
+            }
+        }
+        String trimmed = cleaned.toString().trim();
+        if (trimmed.isEmpty() || "待验证".equals(trimmed) || LYNK_PLACEHOLDER_LABEL.matcher(trimmed).matches()) {
+            return "";
+        }
+        int count = trimmed.codePointCount(0, trimmed.length());
+        if (count > MAX_CUSTOM_LABEL_CODE_POINTS) {
+            trimmed = trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_CUSTOM_LABEL_CODE_POINTS)).trim();
+        }
+        if (trimmed.isEmpty() || "待验证".equals(trimmed) || LYNK_PLACEHOLDER_LABEL.matcher(trimmed).matches()) {
+            return "";
+        }
+        return trimmed;
+    }
+
+    /**
+     * Resolves the ordered list of candidate {@link CarAction}s for {@code brand} in the Phone Studio editor,
+     * honoring any previously saved {@code slotOrder} while appending newly discovered widget slots.
+     */
+    static List<CarAction> candidateActions(
+            BrandConfig brand,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            JSONArray cachedMapped,
+            BrandProfile profile) {
+        LinkedHashSet<CarAction> discovered = new LinkedHashSet<>();
+        if (liveControls != null) {
+            for (CarAction action : liveControls.keySet()) {
+                if (action != null) discovered.add(action);
+            }
+        }
+        if (cachedMapped != null) {
+            for (int i = 0; i < cachedMapped.length(); i++) {
+                CarAction action = CarAction.fromId(cachedMapped.optString(i, ""));
+                if (action != null) discovered.add(action);
+            }
+        }
+        if (brand != null && !brand.readOnly()) {
+            if (brand == BrandConfig.LYNKCO) {
+                discovered.addAll(LYNK_CANDIDATES);
+            } else if (brand.ownerButtons != null) {
+                for (CarAction candidate : OWNER_BUTTON_CANDIDATES) {
+                    if (brand.ownerButtons.hasAction(candidate)) discovered.add(candidate);
+                }
+            } else if (brand.controls != null) {
+                discovered.addAll(brand.controls.actionLabels().keySet());
+            } else if (!brand.external() && discovered.isEmpty()) {
+                discovered.addAll(DEFAULT_BUILTIN_CANDIDATES);
+            }
+        }
+        if (discovered.isEmpty()) return List.of();
+        LinkedHashSet<CarAction> ordered = new LinkedHashSet<>();
+        if (profile != null) {
+            for (String id : profile.slotOrder()) {
+                CarAction action = CarAction.fromId(id);
+                if (action != null && discovered.contains(action)) {
+                    ordered.add(action);
+                }
+            }
+        }
+        ordered.addAll(discovered);
+        return List.copyOf(ordered);
+    }
+
+    static int maxAllowedSlots(String brandId, BrandProfile profile) {
+        if ("JIYUE".equals(brandId)) return MAX_HOME_SLOTS;
+        return profile != null && profile.hasSlotCustomization() ? MAX_HOME_SLOTS : DEFAULT_HOME_SLOTS;
+    }
+
+    /**
+     * Pure wire-state post-processor applied to outgoing wearable replies ({@code status}, {@code refresh},
+     * {@code WearVehicleCache}, and {@code readOnly} paths).
+     */
+    static JSONObject applyToWireReply(
+            BrandConfig brand,
+            Snapshot snapshot,
+            JSONObject response,
+            boolean cardDisablesCarImage) throws JSONException {
+        if (response == null) return null;
+        Snapshot active = snapshot == null ? Snapshot.DEFAULT : snapshot;
+        BrandProfile profile = active.brandProfile();
+        String brandId = brand != null ? brand.id : response.optString("brand", "GALAXY");
+        boolean isLynk = (brand != null && brand == BrandConfig.LYNKCO) || "LYNKCO".equals(brandId);
+
+        JSONObject rawVehicle = response.optJSONObject("vehicle");
+        List<String> finalMapped = reorderAndFilterMapped(
+                response.optJSONArray("mapped"), brandId, profile);
+        int slotBudget = Math.max(maxAllowedSlots(brandId, profile), finalMapped.size());
+        response.put("dial", active.toDialJson(rawVehicle, slotBudget));
+
+        if (rawVehicle != null) {
+            response.put("vehicle", compileVehicleJson(rawVehicle, profile));
+        }
+
+        if (profile.carMode().disablesCarImage()) {
+            response.remove("carImageHash");
+            response.remove("carImageChunks");
+            response.put("noCarImage", true);
+        } else if (cardDisablesCarImage && !response.has("carImageHash")) {
+            response.put("noCarImage", true);
+        }
+
+        if (response.has("mapped")) {
+            response.put("mapped", new JSONArray(finalMapped));
+            Set<String> allowedSet = new LinkedHashSet<>(finalMapped);
+
+            JSONArray rawAvailable = response.optJSONArray("available");
+            if (rawAvailable != null) {
+                Map<String, Boolean> availLookup = new LinkedHashMap<>();
+                for (int i = 0; i < rawAvailable.length(); i++) {
+                    String id = rawAvailable.optString(i, "");
+                    if (allowedSet.contains(id)) availLookup.put(id, Boolean.TRUE);
+                }
+                JSONArray nextAvailable = new JSONArray();
+                for (String id : finalMapped) {
+                    if (availLookup.containsKey(id)) nextAvailable.put(id);
+                }
+                response.put("available", nextAvailable);
+            }
+
+            JSONObject rawIcons = response.optJSONObject("actionIcons");
+            if (rawIcons != null) {
+                JSONObject filteredIcons = new JSONObject();
+                for (String id : finalMapped) {
+                    Object entry = rawIcons.opt(id);
+                    if (entry != null) filteredIcons.put(id, entry);
+                }
+                if (filteredIcons.length() > 0) response.put("actionIcons", filteredIcons);
+                else response.remove("actionIcons");
+            }
+        }
+
+        JSONObject existingLabels = response.optJSONObject("controlLabels");
+        JSONObject controlStates = response.optJSONObject("controlStates");
+        JSONObject mergedLabels = existingLabels != null
+                ? new JSONObject(existingLabels.toString())
+                : new JSONObject();
+        for (Map.Entry<String, String> custom : profile.customLabels().entrySet()) {
+            String actionId = custom.getKey();
+            String label = normalizeCustomLabel(custom.getValue());
+            if (label.isEmpty()) continue;
+            if (actionId.startsWith("lynk_")) {
+                if (!isVerifiedLynkSlot(existingLabels, controlStates, actionId)) continue;
+            }
+            mergedLabels.put(actionId, label);
+        }
+        if (isLynk || mergedLabels.length() > 0) {
+            response.put("controlLabels", mergedLabels);
+        }
+        return response;
+    }
+
+    static List<String> reorderAndFilterMapped(JSONArray rawMapped, String brandId, BrandProfile profile) {
+        if (rawMapped == null || rawMapped.length() == 0) return List.of();
+        LinkedHashSet<String> present = new LinkedHashSet<>();
+        for (int i = 0; i < rawMapped.length(); i++) {
+            String id = rawMapped.optString(i, "");
+            if (CarAction.fromId(id) != null) present.add(id);
+        }
+        if (present.isEmpty()) return List.of();
+
+        BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        for (String id : active.slotOrder()) {
+            if (present.contains(id)) ordered.add(id);
+        }
+        ordered.addAll(present);
+
+        List<String> visible = new ArrayList<>(ordered.size());
+        for (String id : ordered) {
+            if (!active.hiddenActions().contains(id)) {
+                visible.add(id);
+            }
+        }
+        // Safety guard: never collapse a non-empty widget mapping to 0 slots if everything was unchecked.
+        if (visible.isEmpty()) {
+            visible.add(ordered.iterator().next());
+        }
+        int limit = maxAllowedSlots(brandId, active);
+        return visible.size() > limit ? List.copyOf(visible.subList(0, limit)) : List.copyOf(visible);
+    }
+
+    static JSONObject compileVehicleJson(JSONObject rawVehicle, BrandProfile profile) throws JSONException {
+        if (rawVehicle == null) return null;
+        BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
+        JSONObject out = new JSONObject(rawVehicle.toString());
+
+        Integer totalKm = readNonNegativeInt(rawVehicle, "totalKm");
+        Integer electricKm = readNonNegativeInt(rawVehicle, "electricKm");
+        Integer fuelKm = readNonNegativeInt(rawVehicle, "fuelKm");
+        Integer electricPct = readValidPercent(rawVehicle, "electricPercent");
+        Integer fuelPct = readValidPercent(rawVehicle, "fuelPercent");
+        boolean hasFuel = fuelKm != null || fuelPct != null;
+
+        switch (active.heroMetric()) {
+            case AUTO -> {
+                // Keep natural powertrain priority.
+            }
+            case TOTAL_KM -> {
+                if (totalKm == null) {
+                    if (electricKm != null && fuelKm != null) out.put("totalKm", electricKm + fuelKm);
+                    else if (electricKm != null) out.put("totalKm", electricKm);
+                    else if (fuelKm != null) out.put("totalKm", fuelKm);
+                }
+            }
+            case ELEC_KM -> {
+                if (electricKm != null) {
+                    out.put("totalKm", electricKm);
+                }
+            }
+            case FUEL_KM -> {
+                if (fuelKm != null) {
+                    out.put("totalKm", fuelKm);
+                }
+            }
+            case ELEC_PCT -> {
+                if (electricPct != null) {
+                    if (!active.showEnergyBars() || !hasFuel) {
+                        // Zero-watch-upgrade path: pure EV (or hidden bars) renders electricPercent% as Hero immediately!
+                        out.remove("totalKm");
+                        out.remove("electricKm");
+                    }
+                    // When hasFuel && showEnergyBars, keep totalKm/fuelKm intact for legacy watches
+                    // while updated watches read dial.hero == "elec_pct" directly.
+                }
+            }
+        }
+
+        if (!active.showEnergyBars()) {
+            boolean wantsPercentHero = active.heroMetric() == HeroMetric.ELEC_PCT && electricPct != null;
+            if (wantsPercentHero) {
+                out.remove("totalKm");
+                out.remove("electricKm");
+                out.remove("fuelKm");
+                out.remove("fuelPercent");
+                out.put("electricPercent", electricPct);
+            } else {
+                Integer heroKm = readNonNegativeInt(out, "totalKm");
+                if (heroKm == null) {
+                    heroKm = electricKm != null ? electricKm : fuelKm;
+                }
+                if (heroKm != null) {
+                    out.put("totalKm", heroKm);
+                    out.remove("electricKm");
+                    out.remove("fuelKm");
+                    out.remove("electricPercent");
+                    out.remove("fuelPercent");
+                } else if (electricPct != null) {
+                    out.remove("totalKm");
+                    out.remove("electricKm");
+                    out.remove("fuelKm");
+                    out.remove("fuelPercent");
+                    out.put("electricPercent", electricPct);
+                }
+            }
+        }
+
+        if (active.minimalMeta()) {
+            String motion = out.optString("motion", "").trim();
+            if (!motion.isEmpty() && !isAlertMotion(motion)) {
+                out.put("motion", "");
+            }
+        }
+        return out;
+    }
+
+    static boolean isAlertMotion(String motion) {
+        return motion != null && ALERT_MOTION_PATTERN.matcher(motion.trim()).find();
+    }
+
+    private static boolean isVerifiedLynkSlot(JSONObject labels, JSONObject states, String actionId) {
+        if (labels == null) return false;
+        if (states != null && "unknown".equals(states.optString(actionId))) return false;
+        String current = labels.optString(actionId, "").trim();
+        return !current.isEmpty()
+                && !"待验证".equals(current)
+                && !LYNK_PLACEHOLDER_LABEL.matcher(current).matches();
+    }
+
+    private static Integer readNonNegativeInt(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
+        int val = obj.optInt(key, -1);
+        return val >= 0 ? val : null;
+    }
+
+    private static Integer readValidPercent(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
+        int val = obj.optInt(key, -1);
+        return (val >= 0 && val <= 100) ? val : null;
+    }
+
+    private static List<String> readJsonActionList(JSONArray array) {
+        if (array == null || array.length() == 0) return List.of();
+        List<String> list = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) {
+            String id = array.optString(i, "");
+            if (CarAction.fromId(id) != null && !list.contains(id)) {
+                list.add(id);
+            }
+        }
+        return list;
+    }
+
+    private static List<String> sanitizeActionList(List<String> input) {
+        if (input == null || input.isEmpty()) return List.of();
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (String id : input) {
+            if (id != null && CarAction.fromId(id) != null) set.add(id);
+        }
+        return List.copyOf(set);
+    }
+
+    private static Set<String> sanitizeActionSet(Set<String> input) {
+        if (input == null || input.isEmpty()) return Set.of();
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (String id : input) {
+            if (id != null && CarAction.fromId(id) != null) set.add(id);
+        }
+        return Collections.unmodifiableSet(set);
+    }
+
+    private static Map<String, String> sanitizeCustomLabels(Map<String, String> input) {
+        if (input == null || input.isEmpty()) return Map.of();
+        Map<String, String> cleaned = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : input.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || CarAction.fromId(key) == null) continue;
+            String label = normalizeCustomLabel(entry.getValue());
+            if (!label.isEmpty()) cleaned.put(key, label);
+        }
+        return Collections.unmodifiableMap(cleaned);
+    }
+}

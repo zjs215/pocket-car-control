@@ -37,7 +37,11 @@ const ACTIONS = [
   ['lynk_unlock', '功能1'], ['lynk_window', '功能2'],
   ['lynk_kjck', '功能3'], ['lynk_ccqk', '功能4']
 ]
-const homeActions = brand => brand === 'JIYUE' ? 5 : 4
+function homeActions(brand, dial) {
+  if (brand === 'JIYUE') return 5
+  return dial && typeof dial === 'object' && dial.slots >= 5 ? 5 : 4
+}
+const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告/
 const gridColumns = count => count === 3 || count === 5 ? 3 : 2
 const STATUS_INTERVAL_MS = 12000
 const CONNECT_WAIT_INTERVAL_MS = 400
@@ -163,7 +167,10 @@ function energyReading(km, percent) {
   return { value: '—', unit: '\u00a0km' }
 }
 
-function totalReading(data, electricPercent, fuelPercent) {
+function totalReading(data, electricPercent, fuelPercent, dial) {
+  if (dial && dial.hero === 'elec_pct' && electricPercent !== null) {
+    return { value: String(electricPercent), unit: '%' }
+  }
   const totalKm = rangeText(data.totalKm)
   if (totalKm !== '—') return { value: totalKm, unit: '\u00a0km' }
   const electricKm = rangeText(data.electricKm)
@@ -213,11 +220,13 @@ function controlLabel(action, direction) {
 
 function readLynkControlLabels(brand, labels, mapped, states) {
   const result = {}
-  if (brand !== 'LYNKCO' || !labels) return result
+  if (!labels || typeof labels !== 'object') return result
   for (const action of mapped) {
-    if (action.indexOf('lynk_') !== 0 || states[action] === 'unknown' || typeof labels[action] !== 'string') continue
+    if (typeof labels[action] !== 'string') continue
+    const isLynkSlot = action.indexOf('lynk_') === 0
+    if (isLynkSlot && (brand !== 'LYNKCO' || (states && states[action] === 'unknown'))) continue
     const label = labels[action].trim()
-    if (label && Array.from(label).length <= 3 && !/^功能[1-4]$/.test(label) && label !== '待验证') result[action] = label
+    if (label && Array.from(label).length <= 4 && !/^功能[1-4]$/.test(label) && label !== '待验证') result[action] = label
   }
   return result
 }
@@ -551,6 +560,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.dial = null
     this.rowsKey = ''
     this.confirmAction = ''
     this.confirmToken = ''
@@ -1039,18 +1049,21 @@ export function createGaragePage(options = {}) {
         this.failedCarImageHash = ''
         this.carImageSrc = ''
       }
-      if (typeof snapshot.vehicleName === 'string' && snapshot.vehicleName.trim()) {
+      if (snapshot.dial && typeof snapshot.dial === 'object') this.dial = snapshot.dial
+      if (this.dial && this.dial.title === false) {
+        this.vehicleName = ''
+      } else if (typeof snapshot.vehicleName === 'string' && snapshot.vehicleName.trim()) {
         this.vehicleName = normalizeVehicleName(snapshot.vehicleName)
       }
       this.lockUnlocked = isVehicleUnlocked(snapshot.lockState, snapshot.motion)
       this.showVehicle(snapshot)
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
-      this.mapped = knownActions(snapshot.mapped).slice(0, homeActions(this.brand))
+      this.mapped = knownActions(snapshot.mapped).slice(0, homeActions(this.brand, this.dial))
       if (this.brand === 'LYNKCO' && snapshot.controlStates) {
         this.controlStates = readControlStates(snapshot.controlStates, this.mapped)
-        this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
       }
+      this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
       this.updateRows()
       this.snapshotChecked = true
       this.resolveCarImageCache()
@@ -2013,6 +2026,7 @@ export function createGaragePage(options = {}) {
       this.receiveHaptics(reply.haptics)
       this.receiveTriggerMode(reply.trigger)
       this.receiveAutoExit(reply.autoExitSeconds)
+      this.receiveDial(reply.dial)
     }
     this.handshakeComplete = true
     this.syncStatus()
@@ -2499,6 +2513,7 @@ export function createGaragePage(options = {}) {
     this.tapActions = []
     this.lynkControlLabels = {}
     this.controlStates = {}
+    this.dial = null
     this.imageSync = null
     this.carImageHash = ''
     this.carImageSrc = ''
@@ -2539,6 +2554,13 @@ export function createGaragePage(options = {}) {
     if (reply && reply.v === PROTOCOL && reply.type === 'config') {
       this.receiveTriggerMode(reply.trigger)
       this.receiveHaptics(reply.haptics)
+      if (reply.dial && typeof reply.dial === 'object') {
+        const prevRev = this.dial && typeof this.dial.rev === 'number' ? this.dial.rev : -1
+        this.receiveDial(reply.dial)
+        if (reply.dial.rev !== prevRev && this.linked && !this.busy && !this.confirmTitle) {
+          this.syncStatus()
+        }
+      }
       return
     }
     if (!request || !reply || reply.id !== request.id) return
@@ -2666,6 +2688,7 @@ export function createGaragePage(options = {}) {
     this.receiveTriggerMode(reply.trigger)
     this.receiveAutoExit(reply.autoExitSeconds)
     this.receiveBandDisplay(reply.bandDisplay, request.bandDisplay)
+    this.receiveDial(reply.dial)
     const firstReply = !this.linked || this.mode !== reply.mode
     this.clearRequest()
     this.linked = true
@@ -2686,7 +2709,7 @@ export function createGaragePage(options = {}) {
       return (this.brand === 'LYNKCO') === id.startsWith('lynk_')
     })
     const available = forBrand(reply.available)
-    const mapped = (Array.isArray(reply.mapped) ? forBrand(reply.mapped) : available).slice(0, homeActions(this.brand))
+    const mapped = (Array.isArray(reply.mapped) ? forBrand(reply.mapped) : available).slice(0, homeActions(this.brand, this.dial))
     const partialUpdate = this.controlPending && !firstReply && mapped.length < this.mapped.length
       && mapped.every(action => this.mapped.indexOf(action) >= 0)
     if (!partialUpdate) this.mapped = mapped
@@ -2715,7 +2738,9 @@ export function createGaragePage(options = {}) {
     this.emptyLabel = externalBrand && reply.brandControls !== true ? '当前品牌仅支持读取车况' : '请在手机配置' + this.brandName() + '卡片'
     this.syncActionIconMetadata(reply.actionIcons)
     this.updateRows()
-    if (typeof reply.vehicleName === 'string') {
+    if (this.dial && this.dial.title === false) {
+      this.vehicleName = ''
+    } else if (typeof reply.vehicleName === 'string') {
       this.vehicleName = normalizeVehicleName(reply.vehicleName)
     }
     const previousHomePhase = this.homePhase
@@ -2728,6 +2753,7 @@ export function createGaragePage(options = {}) {
       const snapshot = vehicle.updatedAt > 0
         ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, brandName: this.externalBrandName, mapped: this.mapped,
           vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
+        this.dial ? { dial: this.dial } : {},
         this.brand === 'LYNKCO' ? { controlStates: this.controlStates } : {}))
         : ''
       if (snapshot !== this.storedSnapshot) {
@@ -2996,11 +3022,36 @@ export function createGaragePage(options = {}) {
     return false
   },
 
+  receiveDial(dial) {
+    if (!dial || typeof dial !== 'object') return
+    this.dial = dial
+    if (dial.car === 'off') {
+      this.imageSync = null
+      const cachedEntry = this.carImageCache && this.carImageCache.entries && this.carImageCache.entries[this.brand]
+      const hasBrandPartial = this.carImageCache && this.carImageCache.partial && this.carImageCache.partial.brand === this.brand
+      if (this.carImageSrc || this.carImageHash || cachedEntry || hasBrandPartial) {
+        const staleUri = this.carImageUri || (cachedEntry && cachedEntry.uri) || ''
+        this.carImageHash = ''
+        this.carImageUri = ''
+        this.carImageSrc = ''
+        this.carImageFromCache = false
+        this.cachedCarImage = null
+        clearCachedCarImage(this.carImageCache, this.brand, staleUri)
+      }
+    }
+    if (dial.title === false && this.vehicleName) {
+      this.vehicleName = ''
+    }
+  },
+
   showVehicle(data) {
     this.electricPercent = validPercent(data.electricPercent)
     this.fuelPercent = validPercent(data.fuelPercent)
-    const total = totalReading(data, this.electricPercent, this.fuelPercent)
-    const electric = energyReading(data.electricKm, this.electricPercent)
+    const total = totalReading(data, this.electricPercent, this.fuelPercent, this.dial)
+    const evKmSource = (typeof data.electricKm === 'number' && data.electricKm >= 0)
+      ? data.electricKm
+      : (this.dial && typeof this.dial.evKm === 'number' && this.dial.evKm >= 0 ? this.dial.evKm : data.electricKm)
+    const electric = energyReading(evKmSource, this.electricPercent)
     const fuel = energyReading(data.fuelKm, this.fuelPercent)
     this.total = total.value
     this.totalUnit = total.unit
@@ -3009,8 +3060,13 @@ export function createGaragePage(options = {}) {
     this.fuel = fuel.value
     this.fuelUnit = fuel.unit
     const motion = typeof data.motion === 'string' ? data.motion.trim() : ''
-    this.motion = !BUILTIN_REQUIRED_STATUS.includes(this.brand) && ['', '状态未知', '未知', '--', '—'].includes(motion)
-      ? '' : motion || '状态未知'
+    const minMeta = !!(this.dial && this.dial.meta === 'min')
+    if (minMeta && !ALERT_MOTION_RE.test(motion)) {
+      this.motion = ''
+    } else {
+      this.motion = !BUILTIN_REQUIRED_STATUS.includes(this.brand) && ['', '状态未知', '未知', '--', '—'].includes(motion)
+        ? '' : motion || '状态未知'
+    }
     this.updated = data.updatedLabel || '等待车况'
     this.vehicleReady = data.updatedAt > 0 || total.value !== '—' || electric.value !== '—'
       || fuel.value !== '—' || (!!motion && !['状态未知', '未知', '--', '—', '等待车况'].includes(motion))
@@ -3018,6 +3074,11 @@ export function createGaragePage(options = {}) {
   },
 
   updateRangeBreakdown() {
+    if (this.dial && this.dial.bars === false) {
+      this.rangeBreakdown = []
+      this.showTotalRange = false
+      return
+    }
     const readings = []
     if (this.electric !== '—') {
       readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricPercent })

@@ -215,3 +215,30 @@ test('direction and vehicle display helpers handle stateless tapActions and dual
   assert.equal(hybrid.energyItems.length, 2)
   assert.equal(hybrid.motion, '正在充电')
 })
+
+test('formatVehicleDisplay honors dial hero elec_pct, evKm preservation, hidden bars, and minimal meta', () => {
+  const dial = { rev: 2, scale: 'L', hero: 'elec_pct', evKm: 430, bars: true, title: false, meta: 'min' }
+  const ev = formatVehicleDisplay({
+    electricPercent: 84,
+    motion: '已驻车',
+    updatedLabel: '刚刚',
+    updatedAt: 1700000900000
+  }, 'ZEEKR', dial)
+  assert.equal(ev.heroValue, '84')
+  assert.equal(ev.heroUnit, '%')
+  assert.equal(ev.energyItems.length, 1)
+  assert.ok(ev.energyItems[0].text.includes('430 km'))
+  assert.equal(ev.motion, '')
+
+  const hiddenBars = formatVehicleDisplay({
+    totalKm: 620,
+    electricKm: 180,
+    electricPercent: 84,
+    fuelKm: 440,
+    motion: '车门未锁',
+    updatedAt: 1700000900000
+  }, 'GALAXY', { bars: false, meta: 'min' })
+  assert.equal(hiddenBars.heroValue, '620')
+  assert.equal(hiddenBars.energyItems.length, 0)
+  assert.equal(hiddenBars.motion, '车门未锁')
+})

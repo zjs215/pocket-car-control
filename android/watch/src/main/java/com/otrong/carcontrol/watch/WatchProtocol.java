@@ -66,6 +66,11 @@ final class WatchProtocol {
     static int homeActions(String brand) {
         return "JIYUE".equals(brand) ? 5 : 4;
     }
+
+    static int homeActions(String brand, JSONObject dial) {
+        if ("JIYUE".equals(brand)) return 5;
+        return dial != null && dial.optInt("slots", 0) >= 5 ? 5 : 4;
+    }
     static final String MIN_PHONE_APP = "0.1.14";
     private static final Pattern VERSION_PATTERN = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
 
@@ -383,9 +388,55 @@ final class WatchProtocol {
     static String lynkControlLabel(JSONObject labels, JSONObject states, String action) {
         if (!"unknown".equals(controlState(states, action)) && labels != null && labels.opt(action) instanceof String value) {
             String label = value.trim();
-            if (!label.isEmpty() && label.codePointCount(0, label.length()) <= 3 && !label.matches("功能[1-4]")) return label;
+            if (!label.isEmpty() && label.codePointCount(0, label.length()) <= 4
+                    && !LYNK_UNVERIFIED.equals(label) && !label.matches("功能[1-4]")) return label;
         }
         return LYNK_UNVERIFIED;
+    }
+
+    static String customControlLabel(JSONObject labels, String action) {
+        if (labels != null && action != null && labels.opt(action) instanceof String value) {
+            String label = value.trim();
+            if (!label.isEmpty() && label.codePointCount(0, label.length()) <= 4
+                    && !LYNK_UNVERIFIED.equals(label) && !label.matches("功能[1-4]")) return label;
+        }
+        return "";
+    }
+
+    static String displayControlLabel(JSONObject labels, JSONObject states, String action, String direction) {
+        if (action != null && action.startsWith("lynk_")) {
+            return lynkControlLabel(labels, states, action);
+        }
+        String custom = customControlLabel(labels, action);
+        return !custom.isEmpty() ? custom : controlLabel(action, direction);
+    }
+
+    static float textScaleFactor(JSONObject dial) {
+        if (dial == null) return 1.0f;
+        return switch (dial.optString("scale", "M").trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "S" -> 0.90f;
+            case "L" -> 1.14f;
+            default -> 1.0f;
+        };
+    }
+
+    static boolean dialShowsTitle(JSONObject dial) {
+        return dial == null || dial.optBoolean("title", true);
+    }
+
+    static boolean dialShowsBars(JSONObject dial) {
+        return dial == null || dial.optBoolean("bars", true);
+    }
+
+    static boolean dialMinimalMeta(JSONObject dial) {
+        return dial != null && "min".equalsIgnoreCase(dial.optString("meta", "full"));
+    }
+
+    private static final Pattern ALERT_MOTION = Pattern.compile(
+            "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告");
+
+    static boolean isAlertMotion(String motion) {
+        return motion != null && ALERT_MOTION.matcher(motion.trim()).find();
     }
 
     static boolean blocksControl(JSONObject labels, JSONObject states, String action) {
@@ -493,8 +544,19 @@ final class WatchProtocol {
     }
 
     static EnergyBreakdown energyBreakdown(JSONObject vehicle) {
-        return new EnergyBreakdown(energyDisplay(vehicle, "electricKm", "electricPercent"),
-                energyDisplay(vehicle, "fuelKm", "fuelPercent"));
+        return energyBreakdown(vehicle, null);
+    }
+
+    static EnergyBreakdown energyBreakdown(JSONObject vehicle, JSONObject dial) {
+        if (!dialShowsBars(dial)) {
+            return new EnergyBreakdown(MISSING_ENERGY, MISSING_ENERGY);
+        }
+        String ev = energyDisplay(vehicle, "electricKm", "electricPercent");
+        if (dial != null && "—".equals(rangeText(vehicle, "electricKm")) && dial.has("evKm")) {
+            int evKm = dial.optInt("evKm", -1);
+            if (evKm >= 0) ev = evKm + " km";
+        }
+        return new EnergyBreakdown(ev, energyDisplay(vehicle, "fuelKm", "fuelPercent"));
     }
 
     private static String energyDisplay(JSONObject vehicle, String kmKey, String percentKey) {
@@ -514,6 +576,14 @@ final class WatchProtocol {
     }
 
     static String heroDisplay(JSONObject vehicle) {
+        return heroDisplay(vehicle, null);
+    }
+
+    static String heroDisplay(JSONObject vehicle, JSONObject dial) {
+        if (dial != null && "elec_pct".equals(dial.optString("hero"))) {
+            int pct = validPercent(vehicle, "electricPercent");
+            if (pct >= 0) return pct + "%";
+        }
         String total = rangeText(vehicle, "totalKm");
         if (!"—".equals(total)) return total + " km";
         String electricKm = rangeText(vehicle, "electricKm");
@@ -535,8 +605,15 @@ final class WatchProtocol {
     }
 
     static String singleScreenRangeSummary(JSONObject vehicle) {
+        return singleScreenRangeSummary(vehicle, null);
+    }
+
+    static String singleScreenRangeSummary(JSONObject vehicle, JSONObject dial) {
         if (vehicle == null) return "";
-        String hero = heroDisplay(vehicle);
+        String hero = heroDisplay(vehicle, dial);
+        if (!dialShowsBars(dial)) {
+            return "— km".equals(hero) ? "" : hero;
+        }
         String electricKm = rangeText(vehicle, "electricKm");
         int electricPct = validPercent(vehicle, "electricPercent");
         String fuelKm = rangeText(vehicle, "fuelKm");

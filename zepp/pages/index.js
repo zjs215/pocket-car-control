@@ -204,20 +204,23 @@ Page({
     let cursorY = topPad
 
     // Top Header: Vehicle Name + Connection Pill + Settings Gear
+    const fontScale = v.textScale === 'S' ? 0.90 : (v.textScale === 'L' ? 1.14 : 1.0)
     const gearSize = px(48)
     const headerW = contentW - gearSize - px(10)
-    this.track(createWidget(widget.TEXT, {
-      x: sidePad,
-      y: cursorY,
-      w: headerW,
-      h: px(32),
-      text: v.vehicleName,
-      text_size: px(24),
-      color: p.ink,
-      align_h: align.LEFT,
-      align_v: align.CENTER_V,
-      text_style: text_style.ELLIPSIS
-    }))
+    if (v.showTitle !== false) {
+      this.track(createWidget(widget.TEXT, {
+        x: sidePad,
+        y: cursorY,
+        w: headerW,
+        h: px(32),
+        text: v.vehicleName,
+        text_size: px(Math.round(24 * fontScale)),
+        color: p.ink,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+    }
 
     const dotColor = v.connectionOnline ? p.success : (v.bridgeState === 'pair_pending' ? p.warning : p.muted)
     this.track(createWidget(widget.FILL_RECT, {
@@ -386,6 +389,7 @@ Page({
     }))
 
     // Hero range value + unit
+    const fontScale = v.textScale === 'S' ? 0.90 : (v.textScale === 'L' ? 1.14 : 1.0)
     const heroDisplay = v.heroUnit ? (v.heroValue + ' ' + v.heroUnit) : v.heroValue
     const heroText = this.track(createWidget(widget.TEXT, {
       x: sidePad + px(18),
@@ -393,7 +397,7 @@ Page({
       w: contentW - px(36),
       h: px(54),
       text: heroDisplay,
-      text_size: px(42),
+      text_size: px(Math.round(42 * fontScale)),
       color: p.ink,
       align_h: align.LEFT,
       align_v: align.CENTER_V,
@@ -542,13 +546,14 @@ Page({
           src: slot.icon
         }))
 
+        const tileScale = v.textScale === 'S' ? 0.90 : (v.textScale === 'L' ? 1.12 : 1.0)
         const labelWidget = this.track(createWidget(widget.TEXT, {
           x: tileX + px(14),
           y: y + px(48),
           w: tileW - px(24),
           h: px(24),
           text: slot.label,
-          text_size: cols >= 3 ? px(19) : px(21),
+          text_size: px(Math.round((cols >= 3 ? 19 : 21) * tileScale)),
           color: slot.ready || slot.loading ? p.ink : p.muted,
           align_h: align.LEFT,
           align_v: align.CENTER_V,

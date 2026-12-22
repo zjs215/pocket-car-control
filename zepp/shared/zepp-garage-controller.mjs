@@ -77,9 +77,11 @@ const SWITCH_LABELS = {
 }
 const BUILTIN_REQUIRED_STATUS = ['GALAXY', 'GEELY']
 const UNLOCKED_MOTION = /车锁未关|未上锁|未锁车|未闭锁|车门未锁/
+const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告/
 
-function maxHomeActions(brand) {
-  return brand === 'JIYUE' ? 5 : 4
+function maxHomeActions(brand, dial) {
+  if (brand === 'JIYUE') return 5
+  return dial && typeof dial === 'object' && dial.slots >= 5 ? 5 : 4
 }
 
 function isKnownAction(id) {
@@ -161,27 +163,34 @@ function validPercent(value) {
   return typeof value === 'number' && isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null
 }
 
-export function formatVehicleDisplay(rawVehicle, brand) {
+export function formatVehicleDisplay(rawVehicle, brand, dial) {
   const data = rawVehicle && typeof rawVehicle === 'object' ? rawVehicle : {}
   const totalKm = validKm(data.totalKm)
-  const electricKm = validKm(data.electricKm)
+  const rawElectricKm = validKm(data.electricKm)
+  const electricKm = rawElectricKm !== null
+    ? rawElectricKm
+    : (dial && typeof dial === 'object' ? validKm(dial.evKm) : null)
   const fuelKm = validKm(data.fuelKm)
   const electricPercent = validPercent(data.electricPercent)
   const fuelPercent = validPercent(data.fuelPercent)
+  const showBars = !(dial && dial.bars === false)
 
   let heroValue = '—'
   let heroUnit = 'km'
-  if (totalKm !== null) {
+  if (dial && dial.hero === 'elec_pct' && electricPercent !== null) {
+    heroValue = String(electricPercent)
+    heroUnit = '%'
+  } else if (totalKm !== null) {
     heroValue = String(totalKm)
-  } else if (electricKm !== null && fuelKm === null) {
-    heroValue = String(electricKm)
+  } else if (rawElectricKm !== null && fuelKm === null) {
+    heroValue = String(rawElectricKm)
   } else if (electricPercent !== null && fuelPercent === null && fuelKm === null) {
     heroValue = String(electricPercent)
     heroUnit = '%'
   }
 
   const energyItems = []
-  if (electricKm !== null || electricPercent !== null) {
+  if (showBars && (electricKm !== null || electricPercent !== null)) {
     const label = electricKm !== null
       ? ('电 ' + electricKm + ' km' + (electricPercent !== null ? ' · ' + electricPercent + '%' : ''))
       : ('电量 ' + electricPercent + '%')
@@ -192,7 +201,7 @@ export function formatVehicleDisplay(rawVehicle, brand) {
       hasBar: electricPercent !== null
     })
   }
-  if (fuelKm !== null || fuelPercent !== null) {
+  if (showBars && (fuelKm !== null || fuelPercent !== null)) {
     const label = fuelKm !== null
       ? ('油 ' + fuelKm + ' km' + (fuelPercent !== null ? ' · ' + fuelPercent + '%' : ''))
       : ('油量 ' + fuelPercent + '%')
@@ -206,9 +215,12 @@ export function formatVehicleDisplay(rawVehicle, brand) {
 
   const rawMotion = typeof data.motion === 'string' ? data.motion.trim() : ''
   const ignoredMotions = ['', '状态未知', '未知', '--', '—']
-  const motion = BUILTIN_REQUIRED_STATUS.indexOf(brand) === -1 && ignoredMotions.indexOf(rawMotion) !== -1
+  const minMeta = !!(dial && dial.meta === 'min')
+  const motion = (minMeta && !ALERT_MOTION_RE.test(rawMotion))
     ? ''
-    : (rawMotion || '状态未知')
+    : (BUILTIN_REQUIRED_STATUS.indexOf(brand) === -1 && ignoredMotions.indexOf(rawMotion) !== -1
+        ? ''
+        : (rawMotion || '状态未知'))
 
   const updatedLabel = typeof data.updatedLabel === 'string' && data.updatedLabel.trim()
     ? data.updatedLabel.trim()
@@ -267,6 +279,7 @@ export function createZeppGarageController(options) {
   let twoPage = false
   let bandDisplayRevision = 0
   let bandDisplayDirty = false
+  let dialConfig = null
 
   let features = ['confirm', 'cancel', 'refresh']
   let brand = ''
@@ -311,6 +324,8 @@ export function createZeppGarageController(options) {
     activeThemeMode: 'schedule',
     activeThemeVariant: 'night',
     themeScenes: THEME_SCENES.map(function (item) { return { id: item[0], name: item[1] } }),
+    showTitle: true,
+    textScale: 'M',
     vehicleName: '我的座驾',
     connectionText: '连接中',
     connectionOnline: false,
@@ -463,12 +478,14 @@ export function createZeppGarageController(options) {
       if (typeof parsed.vehicleName === 'string' && parsed.vehicleName.trim()) {
         view.vehicleName = parsed.vehicleName.trim().slice(0, 24)
       }
+      if (parsed.dial && typeof parsed.dial === 'object') dialConfig = parsed.dial
+      if (parsed.controlLabels && typeof parsed.controlLabels === 'object') lynkLabels = parsed.controlLabels
       if (Array.isArray(parsed.mapped)) {
         mappedActions = parsed.mapped.filter(function (id, idx) {
           return typeof id === 'string' && parsed.mapped.indexOf(id) === idx && isKnownAction(id)
-        }).slice(0, maxHomeActions(brand))
+        }).slice(0, maxHomeActions(brand, dialConfig))
       }
-      const formatted = formatVehicleDisplay(parsed.vehicle, brand)
+      const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig)
       if (formatted.hasReading) {
         view.heroValue = formatted.heroValue
         view.heroUnit = formatted.heroUnit
@@ -487,6 +504,8 @@ export function createZeppGarageController(options) {
         brand: brand,
         vehicleName: view.vehicleName,
         mapped: mappedActions,
+        controlLabels: lynkLabels,
+        dial: dialConfig,
         vehicle: vehicleObj
       }))
     } catch (_e) {}
@@ -570,7 +589,7 @@ export function createZeppGarageController(options) {
     refreshAppearanceState()
     const online = bridgeState === 'paired' && handshakeDone
     const rows = []
-    const limit = maxHomeActions(brand)
+    const limit = maxHomeActions(brand, dialConfig)
     const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1
     const unlockedByMotion = typeof view.motion === 'string' && UNLOCKED_MOTION.test(view.motion)
     const vehicleUnlocked = lockState === 'unlocked' || unlockedByMotion
@@ -862,6 +881,11 @@ export function createZeppGarageController(options) {
         }
       }
     }
+    if (msg.dial && typeof msg.dial === 'object') {
+      dialConfig = msg.dial
+      view.showTitle = dialConfig.title !== false
+      view.textScale = (dialConfig.scale === 'S' || dialConfig.scale === 'L') ? dialConfig.scale : 'M'
+    }
     if (changed) savePrefs()
   }
 
@@ -874,7 +898,7 @@ export function createZeppGarageController(options) {
       view.vehicleName = msg.vehicleName.trim().slice(0, 24)
     }
     if (msg.vehicle && typeof msg.vehicle === 'object') {
-      const formatted = formatVehicleDisplay(msg.vehicle, brand)
+      const formatted = formatVehicleDisplay(msg.vehicle, brand, dialConfig)
       view.heroValue = formatted.heroValue
       view.heroUnit = formatted.heroUnit
       view.energyItems = formatted.energyItems
@@ -885,7 +909,7 @@ export function createZeppGarageController(options) {
     }
 
     const hasStateSnapshot = Array.isArray(msg.mapped) || Array.isArray(msg.available) || !!msg.vehicle
-    const limit = maxHomeActions(brand)
+    const limit = maxHomeActions(brand, dialConfig)
     if (Array.isArray(msg.tapActions)) {
       tapActions = msg.tapActions.filter(function (id) { return typeof id === 'string' && isKnownAction(id) })
     } else if (hasStateSnapshot) {
@@ -916,13 +940,15 @@ export function createZeppGarageController(options) {
     if (typeof msg.controlPending === 'boolean') controlPending = msg.controlPending
 
     lynkLabels = {}
-    if (brand === 'LYNKCO' && msg.controlLabels && typeof msg.controlLabels === 'object') {
+    if (msg.controlLabels && typeof msg.controlLabels === 'object') {
       for (let i = 0; i < mappedActions.length; i++) {
         const key = mappedActions[i]
+        const isLynkSlot = key.indexOf('lynk_') === 0
+        if (isLynkSlot && (brand !== 'LYNKCO' || controlStates[key] === 'unknown')) continue
         const rawLabel = msg.controlLabels[key]
         if (typeof rawLabel === 'string') {
           const trimmed = rawLabel.trim()
-          if (trimmed && trimmed.length <= 4 && !/^功能[1-4]$/.test(trimmed) && trimmed !== '待验证') {
+          if (trimmed && Array.from(trimmed).length <= 4 && !/^功能[1-4]$/.test(trimmed) && trimmed !== '待验证') {
             lynkLabels[key] = trimmed
           }
         }
@@ -955,9 +981,13 @@ export function createZeppGarageController(options) {
     if (!msg || typeof msg !== 'object' || msg.v !== PROTOCOL_VERSION) return
 
     if (msg.type === 'config') {
+      const prevRev = dialConfig && typeof dialConfig.rev === 'number' ? dialConfig.rev : -1
       applyRemoteSettings(msg)
       rebuildSlots()
       emit()
+      if (msg.dial && typeof msg.dial === 'object' && msg.dial.rev !== prevRev && bridgeState === 'paired' && handshakeDone && !pendingReq && !view.confirmVisible) {
+        requestStatus()
+      }
       return
     }
 

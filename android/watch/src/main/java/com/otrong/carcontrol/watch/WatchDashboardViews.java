@@ -146,6 +146,9 @@ final class WatchDashboardViews {
     private boolean twoPageMode;
     private final boolean initialHaptics;
     private String currentMotionLabel = "状态未知";
+    private float textScale = 1.0f;
+    private boolean showTitle = true;
+    private boolean lastHasCarBitmap;
 
     private FrameLayout watchRoot;
     private Drawable classicRootBackground;
@@ -308,8 +311,33 @@ final class WatchDashboardViews {
                 && y >= loc[1] && y <= loc[1] + view.getHeight();
     }
 
+    void applyDial(JSONObject dial) {
+        float nextScale = WatchProtocol.textScaleFactor(dial);
+        boolean nextTitle = WatchProtocol.dialShowsTitle(dial);
+        boolean scaleChanged = Math.abs(nextScale - textScale) > 0.001f;
+        textScale = nextScale;
+        showTitle = nextTitle;
+        if (vehicleNameView != null) {
+            vehicleNameView.setVisibility(showTitle ? View.VISIBLE : View.GONE);
+            if (scaleChanged) applyTextSize(vehicleNameView, lastHasCarBitmap ? 20 : 22, lastHasCarBitmap ? 14 : 16);
+        }
+        if (singleVehicleNameView != null) {
+            singleVehicleNameView.setVisibility(showTitle && !lastHasCarBitmap ? View.VISIBLE : View.GONE);
+            if (scaleChanged) applyTextSize(singleVehicleNameView, 17, 15);
+        }
+        if (scaleChanged) {
+            if (totalHeroView != null) applyTextSize(totalHeroView, lastHasCarBitmap ? 46 : 58, lastHasCarBitmap ? 40 : 50);
+            if (totalHeroUnitView != null) applyTextSize(totalHeroUnitView, 17, 17);
+            if (totalHeroGhostView != null) applyTextSize(totalHeroGhostView, 17, 17);
+            if (electricText != null) applyTextSize(electricText, 17, narrowScreen ? 12 : 15);
+            if (fuelText != null) applyTextSize(fuelText, 17, narrowScreen ? 12 : 15);
+            if (singleRangeView != null) applyTextSize(singleRangeView, lastHasCarBitmap ? 13 : 16, lastHasCarBitmap ? 12 : 14);
+        }
+    }
+
     void showCarBitmap(Bitmap bitmap) {
         boolean hasCar = bitmap != null;
+        lastHasCarBitmap = hasCar;
         if (carImageView != null) {
             carImageView.setImageBitmap(bitmap);
             carImageView.setVisibility(hasCar ? View.VISIBLE : View.GONE);
@@ -336,8 +364,11 @@ final class WatchDashboardViews {
             singleCarView.setImageBitmap(bitmap);
             singleCarView.setVisibility(hasCar ? View.VISIBLE : View.GONE);
         }
+        if (vehicleNameView != null) {
+            vehicleNameView.setVisibility(showTitle ? View.VISIBLE : View.GONE);
+        }
         if (singleVehicleNameView != null) {
-            singleVehicleNameView.setVisibility(hasCar ? View.GONE : View.VISIBLE);
+            singleVehicleNameView.setVisibility(!showTitle || hasCar ? View.GONE : View.VISIBLE);
         }
         if (singleRangeView != null) {
             applyTextSize(singleRangeView, hasCar ? 13 : 16, hasCar ? 12 : 14);
@@ -391,8 +422,13 @@ final class WatchDashboardViews {
     }
 
     VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand) {
+        return applyVehicle(vehicle, cached, optionalStatusBrand, null);
+    }
+
+    VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand, JSONObject dial) {
+        applyDial(dial);
         boolean ready = WatchProtocol.hasVehicleData(vehicle);
-        String hero = WatchProtocol.heroDisplay(vehicle);
+        String hero = WatchProtocol.heroDisplay(vehicle, dial);
         if (roundScreen) {
             String unit = WatchProtocol.heroUnit(hero);
             totalHeroView.setText(WatchProtocol.heroNumber(hero));
@@ -410,7 +446,7 @@ final class WatchDashboardViews {
             totalHeroGhostView.setVisibility(View.GONE);
             totalHeroUnitView.setVisibility(View.GONE);
         }
-        WatchProtocol.EnergyBreakdown energy = WatchProtocol.energyBreakdown(vehicle);
+        WatchProtocol.EnergyBreakdown energy = WatchProtocol.energyBreakdown(vehicle, dial);
         boolean breakdownVisible = energy.showsBreakdown();
         electricSummary.setVisibility(breakdownVisible && energy.showElectric() ? View.VISIBLE : View.GONE);
         fuelSummary.setVisibility(breakdownVisible && energy.showFuel() ? View.VISIBLE : View.GONE);
@@ -422,13 +458,14 @@ final class WatchDashboardViews {
         updateBar(electricFill, WatchProtocol.validPercent(vehicle, "electricPercent"));
         updateBar(fuelFill, WatchProtocol.validPercent(vehicle, "fuelPercent"));
         String motion = vehicle == null ? "" : vehicle.optString("motion").trim();
-        String nextMotion = (optionalStatusBrand && blankMotion(motion))
+        boolean hideBenignMotion = WatchProtocol.dialMinimalMeta(dial) && !WatchProtocol.isAlertMotion(motion);
+        String nextMotion = hideBenignMotion || (optionalStatusBrand && blankMotion(motion))
                 ? ""
                 : (motion.isEmpty() ? "状态未知" : motion);
         currentMotionLabel = nextMotion;
         String updated = vehicle == null ? "" : vehicle.optString("updatedLabel");
         String nextUpdated = updated.isEmpty() ? "等待车况" : (cached ? "上次 " : "") + updated;
-        String singleRange = WatchProtocol.singleScreenRangeSummary(vehicle);
+        String singleRange = WatchProtocol.singleScreenRangeSummary(vehicle, dial);
         return new VehicleDisplayResult(ready, nextMotion, nextUpdated, singleRange);
     }
 
@@ -606,8 +643,8 @@ final class WatchDashboardViews {
         boolean dedicatedUnlock = state.mapped().contains("unlock");
         boolean isActive = WatchProtocol.isActionActive(action, direction, isAvailable, dedicatedUnlock, state.lockUnlocked());
         boolean lynk = action.startsWith("lynk_");
-        String label = lynk ? WatchProtocol.lynkControlLabel(state.lynkControlLabels(), state.controlStates(), action)
-                : WatchProtocol.controlLabel(action, direction);
+        String label = WatchProtocol.displayControlLabel(
+                state.lynkControlLabels(), state.controlStates(), action, direction);
         boolean unverified = lynk && WatchProtocol.LYNK_UNVERIFIED.equals(label);
         String slotHint = lynk && state.phoneConfirmation() ? "" : WatchProtocol.controlHint(state.controlStates(), action);
         String hint = !state.linked() ? "待连接" : !slotHint.isEmpty() ? slotHint
@@ -1432,9 +1469,9 @@ final class WatchDashboardViews {
 
     private void applyTextSize(TextView view, int round336, int rectSp) {
         if (roundScreen && uiScale != null) {
-            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336));
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336) * textScale);
         } else {
-            view.setTextSize(rectSp);
+            view.setTextSize(rectSp * textScale);
         }
     }
 

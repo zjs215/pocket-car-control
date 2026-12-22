@@ -115,6 +115,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private Set<String> tapActions = Set.of();
     private JSONObject lynkControlLabels;
     private JSONObject controlStates;
+    private JSONObject dialConfig;
     private JSONObject blockedControls = new JSONObject();
     private List<String> features;
     private PendingRequest pending;
@@ -440,6 +441,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             JSONObject reply = new JSONObject(new String(data, StandardCharsets.UTF_8));
             if (WatchProtocol.isConfigPush(reply)) {
                 receiveTriggerMode(reply);
+                JSONObject nextDial = reply.optJSONObject("dial");
+                if (nextDial != null) {
+                    long prevRev = dialConfig == null ? -1L : dialConfig.optLong("rev", -1L);
+                    receiveDial(nextDial);
+                    if (nextDial.optLong("rev", -1L) != prevRev && linked && !isBusy() && confirmTitle.isEmpty()) {
+                        syncStatus();
+                    }
+                }
                 return;
             }
             if (pending == null || !pending.id().equals(reply.optString("id"))) return;
@@ -653,6 +662,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             }
             themeController.receiveTheme(reply, () -> themeClock.refresh());
             receiveTriggerMode(reply);
+            receiveDial(reply.optJSONObject("dial"));
         }
         handshakeComplete = true;
         syncStatus();
@@ -770,6 +780,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         WearThemeSync.Report previousThemeReport = themeController.themeSyncReport();
         themeController.receiveTheme(reply, () -> themeClock.refresh());
         receiveTriggerMode(reply);
+        receiveDial(reply.optJSONObject("dial"));
         boolean firstReply = !linked || !mode.equals(replyMode);
         boolean wasLongPress = pendingLongPress;
         clearPending();
@@ -794,13 +805,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         refreshBeforePrepare = WatchProtocol.refreshBeforePrepare(reply);
         replyAvailable.removeIf(this::unsupportedBrandAction);
         replyMapped.removeIf(this::unsupportedBrandAction);
-        if (replyMapped.size() > WatchProtocol.homeActions(brand)) {
-            replyMapped = new ArrayList<>(replyMapped.subList(0, WatchProtocol.homeActions(brand)));
+        int maxSlots = WatchProtocol.homeActions(brand, dialConfig);
+        if (replyMapped.size() > maxSlots) {
+            replyMapped = new ArrayList<>(replyMapped.subList(0, maxSlots));
         }
         boolean partialUpdate = controlPending && !firstReply && replyMapped.size() < mapped.size()
                 && mapped.containsAll(replyMapped);
         if (!partialUpdate) mapped = replyMapped;
-        lynkControlLabels = "LYNKCO".equals(brand) ? reply.optJSONObject("controlLabels") : null;
+        lynkControlLabels = reply.optJSONObject("controlLabels");
         controlStates = reply.optJSONObject("controlStates");
 
         switchStateCheck = reply.optBoolean("switchStateCheck", true);
@@ -848,8 +860,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 JSONObject snapshot = new JSONObject(vehicle.toString());
                 snapshot.put("brand", brand).put("brandName", externalBrandName);
                 snapshot.put("mapped", new JSONArray(mapped));
-                if ("LYNKCO".equals(brand)) {
+                if (lynkControlLabels != null && lynkControlLabels.length() > 0) {
                     snapshot.put("controlLabels", lynkControlLabels);
+                }
+                if (dialConfig != null) {
+                    snapshot.put("dial", dialConfig);
+                }
+                if ("LYNKCO".equals(brand)) {
                     snapshot.put("controlStates", controlStates == null ? new JSONObject() : controlStates);
                 }
                 snapshot.put("vehicleName", vehicleName);
@@ -1090,9 +1107,22 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         else scheduleReconnect();
     }
 
+    private void receiveDial(JSONObject nextDial) {
+        if (nextDial == null) return;
+        dialConfig = nextDial;
+        if ("off".equals(nextDial.optString("car"))) {
+            assetCache.clearCachedCarImageForBrand(brand);
+            if (views != null) views.showCarBitmap(null);
+        }
+        if (views != null) {
+            views.applyDial(dialConfig);
+            renderGrid();
+        }
+    }
+
     private void applyVehicle(JSONObject vehicle, boolean cached) {
         boolean optionalStatusBrand = !"GALAXY".equals(brand) && !"GEELY".equals(brand);
-        WatchDashboardViews.VehicleDisplayResult result = views.applyVehicle(vehicle, cached, optionalStatusBrand);
+        WatchDashboardViews.VehicleDisplayResult result = views.applyVehicle(vehicle, cached, optionalStatusBrand, dialConfig);
         vehicleReady = result.vehicleReady();
         motionLabel = result.motionLabel();
         updatedLabel = result.updatedLabel();
@@ -1181,6 +1211,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         tapActions = Set.of();
         lynkControlLabels = null;
         controlStates = null;
+        dialConfig = null;
         assetCache.resetForBrandSwitch();
         views.showCarBitmap(assetCache.loadCachedCarImage(brand));
         storedSnapshot = "";
@@ -1197,9 +1228,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if (snapshot.optLong("updatedAt") <= 0) return;
             brand = normalizeBrand(snapshot.optString("brand"));
             externalBrandName = displayBrandName(snapshot.optString("brandName"));
+            dialConfig = snapshot.optJSONObject("dial");
             if ("LYNKCO".equals(brand)) {
                 controlStates = snapshot.optJSONObject("controlStates");
                 lynkControlLabels = controlStates == null ? null : snapshot.optJSONObject("controlLabels");
+            } else {
+                lynkControlLabels = snapshot.optJSONObject("controlLabels");
             }
             storedSnapshot = raw;
             String savedName = snapshot.optString("vehicleName").trim();
@@ -1209,8 +1243,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             applyVehicle(snapshot, true);
             modeLabel = "离线缓存";
             mapped = WatchProtocol.knownActions(snapshot.optJSONArray("mapped"));
-            if (mapped.size() > WatchProtocol.homeActions(brand)) {
-                mapped = new ArrayList<>(mapped.subList(0, WatchProtocol.homeActions(brand)));
+            int limit = WatchProtocol.homeActions(brand, dialConfig);
+            if (mapped.size() > limit) {
+                mapped = new ArrayList<>(mapped.subList(0, limit));
             }
         } catch (JSONException ignored) {
         }

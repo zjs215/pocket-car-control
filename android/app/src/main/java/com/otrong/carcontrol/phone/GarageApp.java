@@ -80,6 +80,7 @@ public final class GarageApp extends Application {
     LynkKeyAutomation lynkKey;
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
+    private WearDialConfig wearDialConfig;
     GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
@@ -116,6 +117,7 @@ public final class GarageApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("garage", MODE_PRIVATE);
+        wearDialConfig = new WearDialConfig(prefs);
         washMode = new GalaxyWashMode(prefs);
         lynkKey = new LynkKeyAutomation(this, prefs);
         genericKey = new GenericKeyAutomation(this, prefs);
@@ -688,10 +690,59 @@ public final class GarageApp extends Application {
         changed();
     }
 
+    WearDialConfig.Snapshot wearDialSnapshot() {
+        return wearDialConfig == null ? WearDialConfig.Snapshot.DEFAULT : wearDialConfig.load(brand.id);
+    }
+
+    void saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
+        if (wearDialConfig == null) return;
+        WearDialConfig.Snapshot before = wearDialConfig.load(brand.id);
+        WearDialConfig.Snapshot after = wearDialConfig.save(brand.id, scale, profile);
+        if (after.revision() != before.revision()) {
+            String summary = after.isDefault()
+                    ? "默认"
+                    : after.buttonSummaryLabel().replace("自定义穿戴表盘 · ", "");
+            appendEvent("穿戴表盘设置已更新", brand.name + " · " + summary, false);
+            pushWearableConfig();
+            changed();
+        }
+    }
+
+    WearDialConfig.Snapshot resetWearDialConfig() {
+        if (wearDialConfig == null) return WearDialConfig.Snapshot.DEFAULT;
+        WearDialConfig.Snapshot before = wearDialConfig.load(brand.id);
+        WearDialConfig.Snapshot after = wearDialConfig.resetBrandAndGlobal(brand.id);
+        if (after.revision() != before.revision()) {
+            appendEvent("穿戴表盘设置已恢复默认", brand.name, false);
+            pushWearableConfig();
+            changed();
+        }
+        return after;
+    }
+
+    List<CarAction> wearDialCandidateActions() {
+        Map<CarAction, BrandAdapter.Control> live = widgets == null ? Map.of() : widgets.resolve();
+        JSONObject saved = (!brand.external() && widgets != null) ? widgets.cachedWearReading(false) : null;
+        JSONArray cachedMapped = saved == null ? null : saved.optJSONArray("mapped");
+        return WearDialConfig.candidateActions(brand, live, cachedMapped, wearDialSnapshot().brandProfile());
+    }
+
+    Map<CarAction, BrandAdapter.Control> resolveLiveControlsSnapshot() {
+        return widgets == null ? Map.of() : widgets.resolve();
+    }
+
+    VehicleStatus currentVehicleReading() {
+        return widgets == null ? VehicleStatus.EMPTY : widgets.read();
+    }
+
     private void pushWearableConfig() {
         if (!serviceRunning || link == null) return;
         try {
-            link.broadcastConfig(BandMessage.configPush(wearableTriggerMode, wearableHaptics));
+            WearDialConfig.Snapshot dial = wearDialSnapshot();
+            JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
+            int slotBudget = WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile());
+            link.broadcastConfig(BandMessage.configPush(
+                    wearableTriggerMode, wearableHaptics, dial.toDialJson(rawVehicle, slotBudget)));
         } catch (JSONException ignored) {
         }
     }
@@ -1221,11 +1272,13 @@ public final class GarageApp extends Application {
                         changed();
                     }
                     sendReply(session, request.id(), () -> {
+                        WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.id).put("brandName", brand.name)
                             .put("haptics", wearableHaptics)
                             .put("trigger", wearableTriggerMode)
-                            .put("theme", wearableThemeReply());
+                            .put("theme", wearableThemeReply())
+                            .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
                     }
@@ -1305,6 +1358,10 @@ public final class GarageApp extends Application {
     }
 
     private void sendCarImageChunk(WearTransport.Session session, BandMessage request) {
+        if (wearDialSnapshot().brandProfile().carMode().disablesCarImage()) {
+            sendPackagedChunk(session, request, null, false);
+            return;
+        }
         CarImage.Packaged image = widgets.carImage(request.imageHash());
         if (request.imageIndex() == 0 && image != null) {
             long now = System.currentTimeMillis();
@@ -1375,17 +1432,26 @@ public final class GarageApp extends Application {
         if (!switchStateCheck) response.put("switchStateCheck", false);
         if (brand.external()) response.put("brandControls", !brand.readOnly())
                 .put("refreshBeforePrepare", brand.controls != null && actions.confirmations.strictRefreshEnabled());
-        if (brand.readOnly()) return response.put("mapped", new JSONArray())
-                .put("controlNotice", "当前品牌仅支持读取车况");
+        WearDialConfig.Snapshot dialSnapshot = wearDialSnapshot();
+        boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
+        if (brand.readOnly()) {
+            response.put("mapped", new JSONArray())
+                    .put("controlNotice", "当前品牌仅支持读取车况");
+            return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar);
+        }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
         if (!brand.external() && pause == ActionRouter.ControlPause.NONE && ("ready".equals(status) || "cached".equals(status))) {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
-            if (saved != null) return WearVehicleCache.apply(response, saved);
+            if (saved != null) {
+                return WearDialConfig.applyToWireReply(
+                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar);
+            }
             if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
-                return response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
+                response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
                         .put("mapped", new JSONArray()).put("vehicleCached", true)
                         .put("controlNotice", "请在手机刷新官方卡片");
+                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar);
             }
         }
         String notice = actions.liveControlNotice(pause, true);
@@ -1429,23 +1495,28 @@ public final class GarageApp extends Application {
             }
             response.put("actionIcons", actionIcons);
         }
-        CarImage.Packaged carImage = widgets.carImage();
-        if (carImage != null) {
-            loggedMissingCarImage = false;
-            response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
+        if (dialSnapshot.brandProfile().carMode().disablesCarImage()) {
+            response.put("noCarImage", true);
         } else {
-            if (widgets.currentCardDisablesCarImage()) {
-                response.put("noCarImage", true);
-            }
-            if (!loggedMissingCarImage && widgets.read().updatedAt() > 0) {
-                loggedMissingCarImage = true;
-                appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
+            CarImage.Packaged carImage = widgets.carImage();
+            if (carImage != null) {
+                loggedMissingCarImage = false;
+                response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
+            } else {
+                if (cardDisablesCar) {
+                    response.put("noCarImage", true);
+                }
+                if (!loggedMissingCarImage && widgets.read().updatedAt() > 0) {
+                    loggedMissingCarImage = true;
+                    appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
+                }
             }
         }
-        return response.put("controlDirections", directions)
+        response.put("controlDirections", directions)
                 .put("vehicleCached", widgets.showsLastReading())
                 .put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
                 .put("controlPending", pause != ActionRouter.ControlPause.NONE);
+        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar);
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {

@@ -57,10 +57,15 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     }
 
     static String configPush(String trigger, boolean haptics) throws JSONException {
-        return envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
+        return configPush(trigger, haptics, null);
+    }
+
+    static String configPush(String trigger, boolean haptics, JSONObject dial) throws JSONException {
+        JSONObject payload = envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
                 .put("trigger", normalizeTrigger(trigger))
-                .put("haptics", haptics)
-                .toString();
+                .put("haptics", haptics);
+        if (dial != null) payload.put("dial", dial);
+        return payload.toString();
     }
     private static final Pattern THEME_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{6,48}");
@@ -179,6 +184,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 if (fits(text)) return text;
             }
             if (reply.remove("bandDisplay") != null) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
+            if (reply.remove("dial") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
             }

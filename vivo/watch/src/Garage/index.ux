@@ -11,7 +11,7 @@
     >
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{themeDay ? 'square-model ink-day' : 'square-model'}}">{{vehicleName}}</text>
+          <text class="{{themeDay ? 'square-model ink-day' : 'square-model'}}" if="{{showTitle}}">{{vehicleName}}</text>
           <div class="square-refresh" onclick="onTapRefresh">
             <image class="square-sm-icon" src="{{themeIconDir + 'refresh.png'}}"></image>
             <text class="{{themeDay ? 'square-refresh-text muted-day' : 'square-refresh-text'}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
@@ -34,7 +34,7 @@
         </div>
       </div>
 
-      <div class="square-hero" onclick="onTapRefresh">
+      <div class="square-hero" if="{{showCarImage}}" onclick="onTapRefresh">
         <image class="square-car" src="{{carImage}}"></image>
       </div>
 
@@ -108,8 +108,8 @@
       class="{{themeDay ? 'round-shell shell-day' : (themeArt ? 'round-shell shell-night' : 'round-shell shell-classic')}}"
       if="{{!settingsOpen && !useTwoPage && isRound}}"
     >
-      <text class="{{themeDay ? 'round-name ink-day' : 'round-name'}}">{{vehicleName}}</text>
-      <image class="round-car" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
+      <text class="{{themeDay ? 'round-name ink-day' : 'round-name'}}" if="{{showTitle}}">{{vehicleName}}</text>
+      <image class="round-car" if="{{showCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
 
       <div class="round-summary">
         <text class="{{themeDay ? 'round-total ink-day' : 'round-total'}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
@@ -195,7 +195,7 @@
       >
         <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
-            <text class="{{themeDay ? 'tp-model-left ink-day' : 'tp-model-left'}}" if="{{!isRound}}">{{vehicleName}}</text>
+            <text class="{{themeDay ? 'tp-model-left ink-day' : 'tp-model-left'}}" if="{{showTitle && !isRound}}">{{vehicleName}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
               <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
               <text class="{{themeDay ? 'tp-conn-text ink-day' : 'tp-conn-text'}}">{{connectionText}}</text>
@@ -203,7 +203,7 @@
           </div>
 
           <div class="tp-hero-header">
-            <text class="{{themeDay ? 'tp-model-center ink-day' : 'tp-model-center'}}" if="{{isRound}}">{{vehicleName}}</text>
+            <text class="{{themeDay ? 'tp-model-center ink-day' : 'tp-model-center'}}" if="{{showTitle && isRound}}">{{vehicleName}}</text>
             <div class="tp-num-row">
               <text class="{{themeDay ? 'tp-hero-num ink-day' : 'tp-hero-num'}}">{{heroValue}}</text>
               <text class="{{themeDay ? 'tp-hero-unit muted-day' : 'tp-hero-unit'}}" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -224,7 +224,7 @@
             </div>
           </div>
 
-          <image class="{{isRound ? 'tp-car tp-car-round' : 'tp-car'}}" src="{{carImage}}" onclick="onTapRefresh"></image>
+          <image class="{{isRound ? 'tp-car tp-car-round' : 'tp-car'}}" if="{{showCarImage}}" src="{{carImage}}" onclick="onTapRefresh"></image>
 
           <div class="tp-footer">
             <div class="round-motion-group" if="{{motion}}">
@@ -429,6 +429,9 @@ export default {
     themeScenes: [],
     carImage: '/common/images/default-car.png',
     roundCarImage: '/common/round-car/neutral.png',
+    showCarImage: true,
+    showTitle: true,
+    textScale: 'M',
     vehicleName: '我的座驾',
     connectionText: '等待连接',
     connectionOnline: false,

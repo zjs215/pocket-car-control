@@ -78,6 +78,7 @@ final class WearableSectionController {
     private TextView themeSummary;
     private TextView wearableThemeSyncStatus;
     private Button retryWearableTheme;
+    private Button dialStudioButton;
     private Button triggerModeButton;
     private Button bandDisplayButton;
     private Button autoExitButton;
@@ -159,6 +160,8 @@ final class WearableSectionController {
         ui.add(bandPanel, zeppWatchStatus, 4);
         wearableThemeSection = buildWearableThemePreview();
         ui.add(bandPanel, wearableThemeSection, 8);
+        dialStudioButton = ui.button("自定义穿戴表盘", this::openWearDialStudio);
+        ui.add(bandPanel, dialStudioButton, 8);
         triggerModeButton = ui.button("车控触发方式", this::chooseTriggerMode);
         ui.add(bandPanel, triggerModeButton, 8);
         bandDisplayButton = ui.button("手环布局", this::chooseBandDisplay);
@@ -292,6 +295,11 @@ final class WearableSectionController {
             wearableThemeSyncStatus.setVisibility(View.GONE);
         }
         retryWearableTheme.setVisibility(mode.showsThemePreview() && sync.canRetry() ? View.VISIBLE : View.GONE);
+        if (dialStudioButton != null) {
+            WearDialConfig.Snapshot dialSnap = app.wearDialSnapshot();
+            dialStudioButton.setText(dialSnap.buttonSummaryLabel());
+            dialStudioButton.setActivated(!dialSnap.isDefault());
+        }
         triggerModeButton.setText(triggerModeButtonLabel(app.wearableLongPress()));
 
         boolean showVelaControls = mode.showsVelaBandControls();
@@ -697,6 +705,10 @@ final class WearableSectionController {
 
     void openWearableTheme() {
         openThemeEditor(true);
+    }
+
+    void openWearDialStudio() {
+        WearDialStudioDialog.show(activity, app, dialogs, ui, toast, this::refreshStatus);
     }
 
     private void openThemeEditor(boolean wearable) {

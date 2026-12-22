@@ -567,3 +567,44 @@ test('screen-off disconnect over shared vivo Health BLE link self-heals and re-h
   assert.equal(phoneReadMessage().type, 'status')
   controller.onDestroy()
 })
+
+test('dial customization supports all-brand 4-char labels, 5 slots, car-image off, and % hero on BlueOS', () => {
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.7.6',
+    brand: 'ZEEKR',
+    brandName: '极氪'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    vehicleName: '极氪 7X',
+    dial: { rev: 1, car: 'off', scale: 'L', hero: 'elec_pct', evKm: 560, bars: false, title: false, meta: 'min', slots: 5 },
+    mapped: ['trunk', 'climate', 'lock', 'find', 'sentry'],
+    available: ['trunk', 'climate', 'lock', 'find', 'sentry'],
+    controlDirections: { climate: 'open', lock: 'unlock', sentry: 'open' },
+    controlLabels: { trunk: '电动尾门', climate: '极速降温' },
+    vehicle: { electricPercent: 91, motion: '已驻车', updatedLabel: '刚刚', updatedAt: 1700000500000 }
+  })
+  const view = h.getRender()
+  assert.equal(view.showCarImage, false)
+  assert.equal(view.showTitle, false)
+  assert.equal(view.textScale, 'L')
+  assert.equal(view.heroValue, '91')
+  assert.equal(view.heroUnit, '%')
+  assert.equal(view.energyItems.length, 0)
+  assert.equal(view.motion, '')
+  assert.equal(view.slots.length, 5)
+  assert.equal(view.slots[0].label, '电动尾门')
+  assert.equal(view.slots[1].label, '极速降温')
+})
