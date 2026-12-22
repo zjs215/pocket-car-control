@@ -1,0 +1,144 @@
+{
+  "schema": 2,
+  "id": "JETOUR",
+  "name": "捷途汽车",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "3.2.97",
+  "packageName": "com.jetour.traveller",
+  "provider": "com.jetour.traveller.androidwidget.MyWidgetProviderM",
+  "officialVersion": 26121701,
+  "certificate": "70b10e925619c61534ca4ca8e71e6008b7e8208885b72a1cb920c8c9635fdac6",
+  "layout": "my_widget_layout_m",
+  "icon": {
+    "path": "jetour/v1/icon.webp",
+    "sha256": "55b3ab7965488889278e89beca8d6b5ede736ec33c30eb347782e9722a7f1b50"
+  },
+  "changeNotes": "新增捷途汽车 3.2.97 4x2/4x4 桌面车控小组件（MyWidgetProviderM）试装适配：支持燃油与山海混动/纯电总续航、油电双续航与百分比、告警、车型图与更新时间同步，支持车锁、空调、发动机、车窗、天窗、寻车六项后台车控、语音、快捷磁贴与通用蓝牙钥匙。",
+  "fields": {
+    "vehicleName": "car_name",
+    "vehicleImage": "iv_car",
+    "login": "ll_unlogin",
+    "noCar": "ll_nocar",
+    "total": "car_number",
+    "totalUnit": "car_unit",
+    "electric": "car_electric_km",
+    "battery": [
+      "car_electric",
+      "car_electric_compact"
+    ],
+    "electricBars": [
+      "progress_electric",
+      "progress_electric_compact"
+    ],
+    "fuel": "car_number1",
+    "fuelPercent": [
+      "car_oil",
+      "car_oil_compact"
+    ],
+    "fuelBars": [
+      "progress_oil",
+      "progress_oil_compact"
+    ],
+    "motion": "car_warning",
+    "time": "car_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_hascar",
+    "alternateLayout": [
+      "my_widget_layout_l"
+    ],
+    "refresh": [
+      "ll_update",
+      "iv_refresh",
+      "car_time"
+    ],
+    "iconPrefix": "jetour_",
+    "timePrecision": "minute",
+    "loading": [
+      "car_time"
+    ],
+    "slots": [
+      {
+        "container": "car_action1",
+        "icon": "car_action1",
+        "progress": "car_pb1"
+      },
+      {
+        "container": "car_action2",
+        "icon": "car_action2",
+        "progress": "car_pb2"
+      },
+      {
+        "container": "car_action3",
+        "icon": "car_action3",
+        "progress": "car_pb3"
+      },
+      {
+        "container": "car_action4",
+        "icon": "car_action4",
+        "progress": "car_pb4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_off"
+        ],
+        "lock": [
+          "lock_on"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_off"
+        ],
+        "close": [
+          "air_on"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "发动机",
+        "open": [
+          "engine_off"
+        ],
+        "close": [
+          "engine_on"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_off"
+        ],
+        "close": [
+          "window_on"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "sunroof_off"
+        ],
+        "close": [
+          "sunroof_on"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find_car"
+        ]
+      }
+    ]
+  }
+}

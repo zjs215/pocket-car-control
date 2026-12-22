@@ -297,6 +297,8 @@ final class BrandConfig {
     static final String AION_NAMESPACE = "AION_EXTERNAL";
     static final String TRUMPCHI_NAMESPACE = "TRUMPCHI_EXTERNAL";
     static final String SVW_NAMESPACE = "SVW_EXTERNAL";
+    static final String WULING_NAMESPACE = "WULING_EXTERNAL";
+    static final String JETOUR_NAMESPACE = "JETOUR_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

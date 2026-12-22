@@ -1,0 +1,278 @@
+{
+  "schema": 2,
+  "id": "WULING",
+  "name": "五菱汽车",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "V8.2.26",
+  "packageName": "com.cloudy.linglingbang",
+  "provider": "com.cloudy.linglingbang.app.widget.provider.CarWidgetControl4x2",
+  "officialVersion": 1956,
+  "certificate": "1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f",
+  "layout": "layout_car_widget_control_4x2",
+  "icon": {
+    "path": "wuling/v1/icon.webp",
+    "sha256": "7711aa13cbbb01a3da9b19deeb77727529d6560211474e3a145274bffdc6786f"
+  },
+  "changeNotes": "新增五菱汽车 V8.2.26 4x2/4x5 车控小组件试装适配（需跳官方 App 执行，开启允许跳转后解锁态配合语音或磁贴可用）：支持纯电、混动与燃油电量/油量、续航与更新时间同步，支持车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉与双闪鸣笛九项车控。",
+  "fields": {
+    "vehicleName": "tv_car_name",
+    "vehicleImage": "iv_image",
+    "login": "ly_control_no_data",
+    "total": "tv_hybrid_mileage",
+    "electric": "tv_mileage",
+    "battery": "tv_battery",
+    "electricBars": [
+      "bar_battery"
+    ],
+    "fuelBars": [
+      "bar_battery_fuel"
+    ],
+    "motion": "tv_control_no_data",
+    "time": "tv_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_root",
+    "alternateLayout": [
+      "layout_car_widget_control_4x5",
+      "layout_car_widget_control_phev_4x5",
+      "layout_car_widget_control_fuel_4x5"
+    ],
+    "settings": "im_set_up",
+    "refresh": [
+      "layout_refresh",
+      "im_refresh",
+      "tv_time"
+    ],
+    "iconPrefix": "ic_travel_car_control_",
+    "timePrecision": "minute",
+    "loading": [
+      "progress_bar_refresh",
+      "tv_time"
+    ],
+    "slots": [
+      {
+        "container": "ly_control_item_0",
+        "icon": "iv_control_icon_0",
+        "label": "tv_control_name_0"
+      },
+      {
+        "container": "ly_control_item_1",
+        "icon": "iv_control_icon_1",
+        "label": "tv_control_name_1"
+      },
+      {
+        "container": "ly_control_item_2",
+        "icon": "iv_control_icon_2",
+        "label": "tv_control_name_2"
+      },
+      {
+        "container": "ly_control_item_3",
+        "icon": "iv_control_icon_3",
+        "label": "tv_control_name_3"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_normal"
+        ],
+        "lock": [
+          "lock_doing"
+        ],
+        "unlockLabels": [
+          "已上锁",
+          "已闭锁",
+          "已锁车",
+          "车锁已关",
+          "开车锁",
+          "解锁",
+          "开锁",
+          "车辆解锁"
+        ],
+        "lockLabels": [
+          "已解锁",
+          "未上锁",
+          "未闭锁",
+          "车锁已开",
+          "关车锁",
+          "上锁",
+          "闭锁",
+          "锁车",
+          "车辆闭锁"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_normal"
+        ],
+        "close": [
+          "air_doing"
+        ],
+        "openLabels": [
+          "空调已关",
+          "空调未开",
+          "开空调",
+          "开启空调",
+          "打开空调"
+        ],
+        "closeLabels": [
+          "空调已开",
+          "空调开启",
+          "关空调",
+          "关闭空调"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "daildoor_normal"
+        ],
+        "close": [
+          "daildoor_doing"
+        ],
+        "openLabels": [
+          "开后备箱",
+          "打开后备箱",
+          "开启后备箱",
+          "尾箱",
+          "开尾箱",
+          "开尾门",
+          "后备箱已关",
+          "尾门已关"
+        ],
+        "closeLabels": [
+          "关后备箱",
+          "关闭后备箱",
+          "关尾箱",
+          "关尾门",
+          "后备箱已开",
+          "尾门已开"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_normal"
+        ],
+        "close": [
+          "window_doing"
+        ],
+        "openLabels": [
+          "车窗已关",
+          "开车窗",
+          "开窗",
+          "打开车窗",
+          "开启车窗",
+          "通风",
+          "透气",
+          "车窗通风"
+        ],
+        "closeLabels": [
+          "车窗已开",
+          "车窗未关",
+          "关车窗",
+          "关窗",
+          "关闭车窗"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "skylight_normal"
+        ],
+        "close": [
+          "skylight_doing"
+        ],
+        "openLabels": [
+          "天窗已关",
+          "开天窗",
+          "打开天窗",
+          "开启天窗"
+        ],
+        "closeLabels": [
+          "天窗已开",
+          "天窗未关",
+          "关天窗",
+          "关闭天窗"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "tap": [
+          "remote_fire"
+        ],
+        "openLabels": [
+          "远程启动",
+          "启动发动机",
+          "启动引擎",
+          "发动机已关"
+        ],
+        "closeLabels": [
+          "远程熄火",
+          "熄火",
+          "关闭发动机",
+          "发动机已开"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "热车",
+        "open": [
+          "heat_normal"
+        ],
+        "close": [
+          "heat_doing"
+        ],
+        "openLabels": [
+          "热车",
+          "开启热车",
+          "温暖模式"
+        ],
+        "closeLabels": [
+          "关热车",
+          "关闭热车",
+          "温暖模式已开启"
+        ]
+      },
+      {
+        "id": "cool",
+        "label": "清凉模式",
+        "openLabels": [
+          "清凉模式",
+          "极速降温",
+          "快速降温"
+        ],
+        "closeLabels": [
+          "关闭清凉模式",
+          "清凉模式已开启"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "双闪鸣笛",
+        "tap": [
+          "find_normal"
+        ],
+        "tapLabels": [
+          "双闪鸣笛",
+          "寻车",
+          "闪灯鸣笛",
+          "鸣笛寻车",
+          "闪灯",
+          "鸣笛"
+        ]
+      }
+    ],
+    "foregroundLaunch": true
+  }
+}

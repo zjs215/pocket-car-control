@@ -43,7 +43,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     private static final Pattern DAYS_AGO = Pattern.compile(
             "([0-9]{1,3})\\s*(?:天前|天之前|days?(?:\\s+ago)?)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TIME_PREFIX = Pattern.compile(
-            "^(?:更新于[:：]?|更新时间[:：]?|更新[:：]|今天|updated\\s+(?:on|at)\\s*) *", Pattern.CASE_INSENSITIVE);
+            "^(?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|今天|updated\\s+(?:on|at)\\s*) *", Pattern.CASE_INSENSITIVE);
     private static final Pattern DATED_SECONDS = Pattern.compile("(.* [0-9]{1,2}:[0-5][0-9]):([0-5][0-9])");
     private static final Pattern UNAVAILABLE = Pattern.compile(
             "未登录|登录已?失效|未选择车辆|无可用车辆|暂无车辆|无车辆|未绑定|离线|升级中|OTA|不可用|当前车辆不支持|车端已关闭数据分享|开启你的蔚来之旅|开启乐道之旅|开启您的爱车之旅|开启您的随车管家|绑定爱车并激活车控|暂时不支持此功能|维修中|开启您的爱车生活|车型适配中|开始探索红旗之旅");
@@ -480,6 +480,12 @@ record BrandPack(String id, String name, int version, String packageName, String
         Integer fuelPercent = fuelDistance.percent();
         if (fuelPercent == null && !fuelPercentFields.isEmpty()) {
             fuelPercent = firstPercent(text, fuelPercentFields, "");
+        }
+        if ("WULING".equals(id) && electricPercent != null && fuelPercent == null
+                && (text.apply("tv_battery_label").contains("油")
+                || (visible.test("bar_battery_fuel") && !visible.test("bar_battery")))) {
+            fuelPercent = electricPercent;
+            electricPercent = null;
         }
         if (fuelPercent == null && !fuelBars.isEmpty()) {
             Integer bar = progressPercent.apply(fuelBars);

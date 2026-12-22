@@ -45,7 +45,7 @@ public final class GenericBluetoothKeyTest {
         // Stateful single-button external brandpacks (ownerButtons, li_auto, icon_buttons)
         for (String packFile : List.of(
                 "avatr-v1.brandpack", "deepal-v4.brandpack", "firefly-v1.brandpack",
-                "hongqi-v1.brandpack", "jiyue-v2.brandpack", "jiyue-v3.brandpack", "lixiang-v3.brandpack",
+                "hongqi-v1.brandpack", "jetour-v1.brandpack", "jiyue-v2.brandpack", "jiyue-v3.brandpack", "lixiang-v3.brandpack",
                 "mg-v1.brandpack", "nio-v1.brandpack", "onvo-v1.brandpack",
                 "qiyuan-v1.brandpack", "roewe-v1.brandpack", "voyah-v1.brandpack",
                 "xiaomi-v1.brandpack", "xpeng-v1.brandpack", "zhiji-v1.brandpack")) {
@@ -63,7 +63,7 @@ public final class GenericBluetoothKeyTest {
         }
 
         // Foreground-launch external brandpacks cannot execute screen-off background proximity control
-        for (String packFile : List.of("chery-v2.brandpack", "leapmotor-v2.brandpack")) {
+        for (String packFile : List.of("chery-v2.brandpack", "leapmotor-v2.brandpack", "wuling-v1.brandpack")) {
             BrandConfig cfg = loadPackConfig(dir, packFile);
             assertEquals(packFile, GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(cfg));
             assertFalse(packFile, GenericKeyEligibility.supportsBrand(cfg));

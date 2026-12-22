@@ -213,6 +213,23 @@ final class MiHomeVoice implements VoiceAdapter {
                     FIND -> true;
             default -> false;
         };
+        if (BrandConfig.WULING_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    TRUNK, TRUNK_OPEN, TRUNK_CLOSE,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE,
+                    SUNROOF, ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    HEAT, COOL, FIND -> true;
+            default -> false;
+        };
+        if (BrandConfig.JETOUR_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE,
+                    SUNROOF, FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
