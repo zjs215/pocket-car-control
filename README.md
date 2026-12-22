@@ -83,7 +83,7 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 | **广汽埃安** | `v1` | `com.gacne.www`（4×2 `MiddleAppWidget`，兼容 4×4 `normal_app_widget`） | 纯电续航、电量百分比与进度条、更新时间刷新胶囊及 4×4 车型图；`GridView` 集合槽位支持车锁、空调、车窗、透气模式、后备箱、天窗、远程启动、一键备车、杀毒净化、寻车 10 项后台车控 | `AION_EXTERNAL` |
 | **广汽传祺** | `v1` | `com.cloudy.component`（4×2 `SecondWidget`，兼容 4×4 `widget_first`） | 续航里程、更新时间、实车图片（`iv_car_img`）及 4×4 停车位置回读；四槽支持独立解锁、独立上锁、空调（制冷/制热/关空调）、发动机、后备箱、车窗、寻车（鸣笛/闪灯） 7 项后台车控与通用蓝牙钥匙 | `TRUMPCHI_EXTERNAL` |
 | **上汽大众** | `v1` | `com.svw.sc.mos`（4×2 `AppWidgetProvider2x4`，兼容 `mos_layout_widget2x4_new`） | 覆盖 F 系/纯电/插混/燃油/非 MOS 五类车况面板、实车图片与更新时间同步；三套按钮布局自动识别车锁、空调、发动机、寻车 4 项后台车控与通用蓝牙钥匙（安全排除遥控泊车与跳页入口） | `SVW_EXTERNAL` |
-| **极越汽车** | `v2` | `com.jiduauto.app`（4×2 `VehicleWidgetTwoAndFour`） | 纯电续航、可见电量进度与更新时间；车锁、尾门、鸣笛寻车、充电口盖、车窗透气（穿戴端 0.6.8 支持五项） | `JIYUE_EXTERNAL` |
+| **极越汽车** | `v3` | `com.jiduauto.app`（4×2 `VehicleWidgetTwoAndFour`） | 纯电续航、可见电量进度、车型图（`iv_car`）与更新时间；车锁、尾门、鸣笛寻车、充电口盖、车窗透气（穿戴端 0.6.8 支持五项） | `JIYUE_EXTERNAL` |
 
 > [!NOTE]
 > 静态分析、单元测试与构建校验通过不代表全部车型、年款及官方固件在真机环境均已实测验证；在线适配包统一标注为「试用」，实际车况回读与控车表现以登录官方账号后的真机卡片及实车安全环境测试为准。

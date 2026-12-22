@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "JIYUE",
   "name": "极越汽车",
-  "version": 2,
-  "minPhoneVersionCode": 187,
+  "version": 3,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "3.4.0",
   "packageName": "com.jiduauto.app",
   "provider": "com.jiduauto.feature.vehicleuse.homewidget.VehicleWidgetTwoAndFour",
@@ -11,12 +11,13 @@
   "certificate": "ebd8a5b98cb3aa043483e50c4711926eec392aae19c553e2b2eeed009fbbec0d",
   "layout": "view_vehicle_widget_two_and_four",
   "icon": {
-    "path": "jiyue/v2/icon.webp",
-    "sha256": "438683e3b201747cdb804d1fcca98337ee5d22ca3101a9546b9a7967132ee670"
+    "path": "jiyue/v3/icon.webp",
+    "sha256": "c2de70d1f7f5973b4d67a23a4a91fdf2be98266e3efdb143e3a87b14dcf308cf"
   },
-  "changeNotes": "极越 07 中号卡片按实际图标识别车锁、尾门、鸣笛寻车、充电口盖和车窗透气。腕上显示全部五项需穿戴端 0.6.8 或更高版本。执行前请核对车辆、周围环境和操作方向。",
+  "changeNotes": "v3 升级极越官方矢量品牌图标、绑定车型图（iv_car）并切换统一长期公钥签名（需手机端 0.7.3+），支持从 v2 平滑升级；极越 07 4x2 卡片按图标识别车锁、尾门、鸣笛寻车、充电口盖和车窗透气。执行前请核对车辆及周边环境。",
   "fields": {
     "login": "rl_login",
+    "vehicleImage": "iv_car",
     "electric": "tv_mileage",
     "electricBars": [
       "mileage_progress_green",

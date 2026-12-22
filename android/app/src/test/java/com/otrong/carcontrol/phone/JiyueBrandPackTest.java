@@ -23,20 +23,42 @@ public final class JiyueBrandPackTest {
         Path dir = brandPacks();
         byte[] json = Files.readAllBytes(dir.resolve("jiyue.json"));
         var pack = BrandPack.parse(new JSONObject(new String(json, StandardCharsets.UTF_8)));
+        assertEquals(3, pack.version());
+        assertEquals(203, pack.minPhoneVersionCode());
+        assertEquals("jiyue/v3/icon.webp", pack.icon().path());
+        assertEquals(List.of("iv_car"), pack.vehicleImages());
         assertEquals(pack.icon().sha256(), BrandIcons.sha256(Files.readAllBytes(dir.resolve("assets").resolve(pack.icon().path()))));
         return pack;
     }
 
-    @Test public void validatesBrandCenterAssetsAndSignedPackWhenPresent() throws Exception {
+    @Test public void validatesBrandCenterAssetsSignedPackAndSmoothUpgradeFromV2() throws Exception {
         Path dir = brandPacks();
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/jiyue/v2/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/jiyue/v3/preview.webp"));
         assertEquals("image/webp", BrandIcons.header(preview).mimeType());
-        Path signed = dir.resolve("jiyue-v2.brandpack");
-        if (Files.exists(signed)) {
-            var pack = BrandPackStore.verified(Files.readAllBytes(signed));
-            byte[] json = Files.readAllBytes(dir.resolve("jiyue.json"));
-            assertEquals(BrandPack.parse(new JSONObject(new String(json, StandardCharsets.UTF_8)), pack.payloadSha256()), pack);
-        }
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/jiyue/v3/icon.webp"));
+        BrandIcons.ImageInfo iconInfo = BrandIcons.header(icon);
+        assertEquals("image/webp", iconInfo.mimeType());
+        assertEquals(256, iconInfo.width());
+        assertEquals(256, iconInfo.height());
+
+        Path signedV3 = dir.resolve("jiyue-v3.brandpack");
+        assertTrue(Files.isRegularFile(signedV3));
+        byte[] signedV3Bytes = Files.readAllBytes(signedV3);
+        assertEquals("50d365f3cdc03364", new JSONObject(new String(signedV3Bytes, StandardCharsets.UTF_8)).getString("kid"));
+        var packV3 = BrandPackStore.verified(signedV3Bytes);
+        byte[] json = Files.readAllBytes(dir.resolve("jiyue.json"));
+        assertEquals(BrandPack.parse(new JSONObject(new String(json, StandardCharsets.UTF_8)), packV3.payloadSha256()), packV3);
+        assertEquals(List.of("iv_car"), WidgetTree.knownBrandVehicleImageIds("JIYUE", packV3));
+
+        // Legacy v2 pack remains readable and cleanly classifies as UPDATE rather than CONFLICT.
+        Path signedV2 = dir.resolve("jiyue-v2.brandpack");
+        assertTrue(Files.isRegularFile(signedV2));
+        var packV2 = BrandPackStore.verified(Files.readAllBytes(signedV2));
+        assertEquals(2, packV2.version());
+        assertEquals(BrandResourceCenter.ImportOperation.UPDATE_CURRENT_BRAND,
+                BrandResourceCenter.classifyOperation(packV3, false, packV2, true, "JIYUE").operation());
+        assertEquals(BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND,
+                BrandResourceCenter.classifyOperation(packV3, false, packV2, true, "ZEEKR").operation());
     }
 
     private static VehicleStatus read(String km, String stamp, Set<String> visible) throws Exception {
