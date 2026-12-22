@@ -12,6 +12,7 @@ import {
   computeIconDigest16,
   decodeToPixels48,
   encodePngArgb,
+  hasLocalizedPremultipliedStrokeSeparation,
   hasLocalizedStrokeSeparation,
   hasUsableAlphaSilhouette,
   premultipliedL1Average,
@@ -187,7 +188,10 @@ export function auditIconSamples(samples) {
         continue;
       }
 
-      const localizedStrokeOk = sameActionOppositeDir && hasLocalizedStrokeSeparation(a.pixels48, b.pixels48);
+      const bothMapped = Boolean(a.actionId && b.actionId);
+      const localizedStrokeOk =
+        (sameActionOppositeDir && hasLocalizedStrokeSeparation(a.pixels48, b.pixels48)) ||
+        (bothMapped && hasLocalizedPremultipliedStrokeSeparation(a.pixels48, b.pixels48));
 
       // At least one icon is mapped to an action, and the two icons do NOT represent the exact same Match target.
       if (l1 <= NEAR_MATCH_MAX_AVG) {

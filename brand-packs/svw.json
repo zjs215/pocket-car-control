@@ -1,0 +1,190 @@
+{
+  "schema": 2,
+  "id": "SVW",
+  "name": "上汽大众",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "5.3.0",
+  "packageName": "com.svw.sc.mos",
+  "provider": "com.svw.sc.mos.main.appwidget.AppWidgetProvider2x4",
+  "officialVersion": 325,
+  "certificate": "21dcf0c4c803242c512d8dea201c96a1d74e46751fbc888efa651838cb8825c0",
+  "layout": "mos_layout_widget2x4",
+  "icon": {
+    "path": "svw/v1/icon.webp",
+    "sha256": "e5175fdd8d47f73483e0910635c5bff8838bfe6fe00a5b1eb667e9cd5c9dee89"
+  },
+  "changeNotes": "新增上汽大众 5.3.0 4x2 桌面车控小组件（AppWidgetProvider2x4）试装适配：支持纯电、插混与燃油五类车况面板、实车图片与更新时间同步，支持车锁、空调、发动机、寻车四项后台车控，接入语音、快捷磁贴与通用蓝牙钥匙。",
+  "fields": {
+    "vehicleImage": [
+      "img_widget_f_car_img",
+      "img_widget_car_img",
+      "img_non_mos"
+    ],
+    "login": "tv_widget_not_login",
+    "total": "tv_mos_f_fv_km",
+    "totalUnit": "tv_mos_f_fv_km_unit",
+    "electric": [
+      "tv_mos_ev_km",
+      "tv_phev_ev_mos_km",
+      "tv_widget_mos_f_ev"
+    ],
+    "battery": [
+      "tv_widget__mos_ev_",
+      "tv_non_mos_km"
+    ],
+    "electricBars": [
+      "pb_widget_mos_ev_green",
+      "pb_widget_mos_ev_red",
+      "pb_widget_mos_ev_black",
+      "pb_widget_mos_phev_green",
+      "pb_widget_mos_phev_red",
+      "pb_widget_mos_phev_black",
+      "pb_widget_mos_f_ev_green",
+      "pb_widget_mos_f_ev_red",
+      "pb_widget_non_mos_phev_green",
+      "pb_widget_non_mos_phev_red",
+      "pb_widget_non_mos_phev_black"
+    ],
+    "fuel": [
+      "tv_mos_fv_km",
+      "tv_phev_mos_km",
+      "tv_widget_mos_f_fv"
+    ],
+    "fuelBars": [
+      "pb_widget_mos_fv_black",
+      "pb_widget_mos_fv_red",
+      "pb_widget_mos_phev_fuel_black",
+      "pb_widget_mos_phev_fuel_red",
+      "pb_widget_mos_f_fv_blue",
+      "pb_widget_mos_f_fv_red"
+    ],
+    "motion": "tv_widget_mos_f_charging",
+    "time": "tv_widget_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "widget_layout",
+    "alternateLayout": [
+      "mos_layout_widget2x4_new"
+    ],
+    "refresh": [
+      "widget_refresh",
+      "tv_widget_time"
+    ],
+    "iconPrefix": "mos_widget_",
+    "timePrecision": "minute",
+    "loading": [
+      "tv_widget_data_loading_progress",
+      "tv_widget_information_verification_in"
+    ],
+    "slots": [
+      {
+        "container": "fl_lock",
+        "icon": "iv_lock"
+      },
+      {
+        "container": "fl_air",
+        "icon": "iv_air"
+      },
+      {
+        "container": "fl_star",
+        "icon": "iv_star"
+      },
+      {
+        "container": "fl_horn",
+        "icon": "iv_horn"
+      },
+      {
+        "container": "img_widget_f_car_lock",
+        "icon": "img_widget_f_car_lock"
+      },
+      {
+        "container": "img_widget_f_car_air",
+        "icon": "img_widget_f_car_air"
+      },
+      {
+        "container": "img_widget_f_car_flash",
+        "icon": "img_widget_f_car_flash"
+      },
+      {
+        "container": "layout_widget_bottom_Left",
+        "icon": "layout_widget_bottom_Left_img",
+        "label": "layout_widget_bottom_Left_name"
+      },
+      {
+        "container": "layout_widget_bottom_right",
+        "icon": "layout_widget_bottom_right_img",
+        "label": "layout_widget_bottom_right_name"
+      },
+      {
+        "container": "layout_widget_bottom_right_close_air",
+        "icon": "layout_widget_bottom_right_close_air"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "mos_widget_car_lock_close",
+          "img_widget_f_lock"
+        ],
+        "lock": [
+          "mos_widget_car_lock_open",
+          "img_widget_f_unlock"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "mos_widget_car_air_close",
+          "img_widget_f_dir_close",
+          "mos_widget_phev_car_close_dir"
+        ],
+        "close": [
+          "mos_widget_car_air_open",
+          "img_widget_f_dir_open",
+          "mos_widget_phev_car_open_air"
+        ],
+        "openLabels": [
+          "开启空调",
+          "开空调",
+          "打开空调",
+          "开启远程空调"
+        ],
+        "closeLabels": [
+          "关闭空调",
+          "关空调",
+          "关闭远程空调"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "发动机",
+        "open": [
+          "mos_widget_car_star_close"
+        ],
+        "close": [
+          "mos_widget_car_star"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "mos_widget_car_horn_close",
+          "img_widget_f_flash",
+          "mos_widget_phev_car_light"
+        ],
+        "tapLabels": [
+          "闪灯鸣笛",
+          "鸣笛闪灯",
+          "一键寻车",
+          "音效寻车"
+        ]
+      }
+    ]
+  }
+}

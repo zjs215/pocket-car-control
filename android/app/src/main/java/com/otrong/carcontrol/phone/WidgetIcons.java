@@ -313,9 +313,23 @@ final class WidgetIcons {
             boolean thinStrokeSeparated = bestAverage <= 2.5 && secondGap >= 2.5 && secondCost * 2L >= bestCost * 5L;
             if (secondGap >= 5.0 || thinStrokeSeparated) return bestMatch;
             boolean wellSeparatedFromThird = thirdCost == Long.MAX_VALUE || thirdCost / unit - bestAverage >= 5.0;
-            if (bestAverage <= 3.5 && wellSeparatedFromThird
-                    && localizedStrokeSeparated(sample, bestRefs.get(bestMatch), bestRefs.get(secondMatch))) {
-                return bestMatch;
+            if (bestAverage <= 3.5) {
+                int[] bestRef = bestRefs.get(bestMatch);
+                boolean allCloseRunnersSeparated = true;
+                for (Map.Entry<Match, Long> entry : costs.entrySet()) {
+                    if (entry.getKey().equals(bestMatch)) continue;
+                    if (entry.getValue() / unit - bestAverage >= 5.0) continue;
+                    int[] runnerRef = bestRefs.get(entry.getKey());
+                    boolean separated = localizedPremultipliedStrokeSeparated(sample, bestRef, runnerRef)
+                            || (wellSeparatedFromThird
+                            && entry.getKey().equals(secondMatch)
+                            && localizedStrokeSeparated(sample, bestRef, runnerRef));
+                    if (!separated) {
+                        allCloseRunnersSeparated = false;
+                        break;
+                    }
+                }
+                if (allCloseRunnersSeparated) return bestMatch;
             }
             return null;
         }
@@ -410,6 +424,41 @@ final class WidgetIcons {
             return bestMatch.direction() == expected ? bestMatch : secondMatch;
         }
         return null;
+    }
+
+    private static int premultipliedMaxChannelDelta(int a, int b) {
+        int aa = (a >>> 24) & 0xff, ba = (b >>> 24) & 0xff;
+        int ar = (((a >>> 16) & 0xff) * aa + 127) / 255;
+        int ag = (((a >>> 8) & 0xff) * aa + 127) / 255;
+        int ab = ((a & 0xff) * aa + 127) / 255;
+        int br = (((b >>> 16) & 0xff) * ba + 127) / 255;
+        int bg = (((b >>> 8) & 0xff) * ba + 127) / 255;
+        int bb = ((b & 0xff) * ba + 127) / 255;
+        return Math.max(Math.max(Math.abs(aa - ba), Math.abs(ar - br)),
+                Math.max(Math.abs(ag - bg), Math.abs(ab - bb)));
+    }
+
+    // Disambiguates opaque-card or tinted icon pairs whose common card background dilutes overall L1 average
+    // while their center glyph strokes differ sharply in premultiplied ARGB channels.
+    private static boolean localizedPremultipliedStrokeSeparated(int[] sample, int[] bestRef, int[] otherRef) {
+        if (sample == null || bestRef == null || otherRef == null
+                || bestRef.length != sample.length || otherRef.length != sample.length) {
+            return false;
+        }
+        int diffPixels = 0;
+        long diffBestCost = 0;
+        long diffOtherCost = 0;
+        for (int i = 0; i < sample.length; i++) {
+            if (premultipliedMaxChannelDelta(bestRef[i], otherRef[i]) < 64) continue;
+            diffPixels++;
+            diffBestCost += premultipliedMaxChannelDelta(sample[i], bestRef[i]);
+            diffOtherCost += premultipliedMaxChannelDelta(sample[i], otherRef[i]);
+        }
+        int minDiffPixels = Math.max(6, sample.length / 384);
+        return diffPixels >= minDiffPixels
+                && diffBestCost <= diffPixels * 32L
+                && diffOtherCost - diffBestCost >= diffPixels * 60L
+                && diffOtherCost >= diffBestCost * 3L;
     }
 
     // Disambiguates icon pairs that share a common body and differ only in a localized stroke feature

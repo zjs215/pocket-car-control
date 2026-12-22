@@ -250,6 +250,16 @@ final class WidgetTree {
         return slot == null ? null : new ResolvedSlot(model, slot, itemHost, av);
     }
 
+    private View resolveSlotIcon(View slot, BrandConfig.Slot model) {
+        if (slot == null || model == null || model.icon().isEmpty()) return null;
+        View direct = named(slot, model.icon());
+        if (direct instanceof ImageView) return direct;
+        if (direct == slot && slot instanceof ViewGroup) {
+            return unique(slot, view -> view instanceof ImageView);
+        }
+        return direct;
+    }
+
     private View resolveSlotClickTarget(ResolvedSlot resolved, View icon, View root, boolean requireBounds) {
         if (resolved == null) return null;
         View slot = resolved.slotRoot();
@@ -366,7 +376,7 @@ final class WidgetTree {
         BrandConfig.Slot model = config.slot(slotName);
         ResolvedSlot resolved = resolveSlot(root, model);
         if (resolved == null || slotLoading(resolved.slotRoot(), model)) return false;
-        View icon = named(resolved.slotRoot(), model.icon());
+        View icon = resolveSlotIcon(resolved.slotRoot(), model);
         if (resolveSlotClickTarget(resolved, icon, root, true) != null) return false;
         return icon != null;
     }
@@ -412,7 +422,7 @@ final class WidgetTree {
             if (resolved == null) continue;
             View slot = resolved.slotRoot();
             if (slot.getWidth() <= 0 || slot.getHeight() <= 0 || slot.isLayoutRequested()) return true;
-            View icon = named(slot, model.icon());
+            View icon = resolveSlotIcon(slot, model);
             if (icon != null && (icon.getWidth() <= 0 || icon.getHeight() <= 0 || icon.isLayoutRequested())) {
                 return true;
             }
@@ -573,7 +583,7 @@ final class WidgetTree {
             View slot = resolved.slotRoot();
             if (slotLoading(slot, model)) continue;
             View activeIcon = model.activeIcon().isEmpty() ? null : named(slot, model.activeIcon());
-            View inactiveIcon = named(slot, model.icon());
+            View inactiveIcon = resolveSlotIcon(slot, model);
             if (activeIcon != null && inactiveIcon != null) continue;
             boolean activeSlotView = activeIcon != null;
             View icon = activeSlotView ? activeIcon : inactiveIcon;

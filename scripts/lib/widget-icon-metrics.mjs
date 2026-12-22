@@ -315,6 +315,30 @@ export function hasLocalizedStrokeSeparation(refA48, refB48) {
   return diffPixels >= minDiffPixels && diffSeparationSum >= diffPixels * 144;
 }
 
+export function hasLocalizedPremultipliedStrokeSeparation(refA48, refB48) {
+  if (!refA48 || !refB48 || refA48.length !== 2304 || refB48.length !== 2304) return false;
+  let diffPixels = 0;
+  let diffSeparationSum = 0;
+  for (let i = 0; i < 2304; i++) {
+    const a = refA48[i];
+    const b = refB48[i];
+    const aa = (a >>> 24) & 0xff;
+    const ba = (b >>> 24) & 0xff;
+    const ar = Math.floor((((a >>> 16) & 0xff) * aa + 127) / 255);
+    const ag = Math.floor((((a >>> 8) & 0xff) * aa + 127) / 255);
+    const ab = Math.floor(((a & 0xff) * aa + 127) / 255);
+    const br = Math.floor((((b >>> 16) & 0xff) * ba + 127) / 255);
+    const bg = Math.floor((((b >>> 8) & 0xff) * ba + 127) / 255);
+    const bb = Math.floor(((b & 0xff) * ba + 127) / 255);
+    const delta = Math.max(Math.abs(aa - ba), Math.abs(ar - br), Math.abs(ag - bg), Math.abs(ab - bb));
+    if (delta < 64) continue;
+    diffPixels++;
+    diffSeparationSum += delta;
+  }
+  const minDiffPixels = Math.max(6, Math.floor(2304 / 384));
+  return diffPixels >= minDiffPixels && diffSeparationSum >= diffPixels * 92;
+}
+
 export function hasUsableAlphaSilhouette(pixels48) {
   let alphaSum = 0;
   for (let i = 0; i < 2304; i++) {
