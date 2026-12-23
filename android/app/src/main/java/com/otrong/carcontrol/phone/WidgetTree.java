@@ -276,10 +276,53 @@ final class WidgetTree {
         return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
     }
 
+    record LynkRefreshNode(String id, boolean visibleAndEnabled, boolean clickable) {}
+
+    static boolean isLynkRefreshBoundaryId(String id) {
+        return "rl_car".equals(id) || "rl_widget_cal_state".equals(id) || "root".equals(id);
+    }
+
+    static boolean isAllowedLynkRefreshDelegateId(String id) {
+        return id == null || id.isEmpty() || "ly_widget_time".equals(id);
+    }
+
+    static int selectLynkRefreshTargetIndex(List<LynkRefreshNode> chainFromIconToRoot) {
+        if (chainFromIconToRoot == null || chainFromIconToRoot.isEmpty()) return -1;
+        LynkRefreshNode icon = chainFromIconToRoot.get(0);
+        if (!icon.visibleAndEnabled()) return -1;
+        for (int i = 0; i < chainFromIconToRoot.size(); i++) {
+            LynkRefreshNode node = chainFromIconToRoot.get(i);
+            if (!node.visibleAndEnabled()) return -1;
+            if (i > 0) {
+                if (isLynkRefreshBoundaryId(node.id()) || !isAllowedLynkRefreshDelegateId(node.id())) {
+                    return -1;
+                }
+            }
+            if (node.clickable()) return i;
+        }
+        return -1;
+    }
+
     View lynkRefreshTarget(ViewGroup root) {
-        if (loading(root) || confirmationVisible(root)) return null;
-        // The authorized RemoteViews click belongs to this icon even before layout gives it bounds.
-        return unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
+        if (root == null || loading(root) || confirmationVisible(root)) return null;
+        // Older Lynk & Co builds attach the PendingIntent directly to ic_widget_sx;
+        // 4.3.3+ delegates the refresh PendingIntent to its parent ly_widget_time container.
+        View direct = unique(root, view -> config.refresh.equals(resource(view)) && clickable(view, root, false));
+        if (direct != null) return direct;
+        View icon = unique(root, view -> config.refresh.equals(resource(view))
+                && view.isEnabled() && view.getVisibility() == View.VISIBLE);
+        if (icon == null) return null;
+        List<View> views = new ArrayList<>(4);
+        List<LynkRefreshNode> nodes = new ArrayList<>(4);
+        for (View current = icon; current != null && current != root; ) {
+            boolean visEnabled = current.isEnabled() && current.getVisibility() == View.VISIBLE;
+            views.add(current);
+            nodes.add(new LynkRefreshNode(resource(current), visEnabled, clickable(current, root, false)));
+            if (!visEnabled || (current != icon && isLynkRefreshBoundaryId(resource(current)))) break;
+            current = current.getParent() instanceof View parent ? parent : null;
+        }
+        int chosen = selectLynkRefreshTargetIndex(nodes);
+        return chosen >= 0 ? views.get(chosen) : null;
     }
 
     private record ResolvedSlot(BrandConfig.Slot model, View slotRoot, View itemHost,
