@@ -298,3 +298,9 @@
 - 对应官方 APK：`北京越野` `1.3.0`（`versionCode=10300`，`cn.com.beijingauto.offroad`，开发者：北京汽车销售有限公司），签名证书 SHA-256：`086849659ac67fc8e75fe34d2f948bae4fb298dc110a90566c51927d3ea9b696`。
 - 目标组件：`com.baic.bjcarcontrol.widget.BJCarWidgetProvider`（4×2 布局 `bj_car_widget`）。
 - 试装适配（未真机验证）：支持车辆名称（`tv_title`）、续航里程（`tv_autonomie`，自动规避右侧 `tv_km_total` 总里程表读数）、秒级精度更新时间兼刷新触发（`tv_update_time`）回读，并在占位/不支持车型层（`layout_placeholder`）可见时自动拦截；底部四固定槽位（`btn_unlock` / `btn_lock` / `btn_ac` / `btn_find_car` 对应 `ic_unlock` / `ic_lock` / `ic_ac` / `ic_find_car`，前缀 `icon_widget_`）支持独立开锁、独立落锁、空调开关（`ac` 默认开启 / `ac_h` 高亮关闭）与寻车四项车控，接入米家语音（`BAIC_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴与 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙。APK 使用 360 加固，Receiver 声明 `widgeturl-*` 广播 Action，默认未标记 `foregroundLaunch`，待真车验证。
+
+## 华为乾崑 v1（`qiankun-v1.brandpack`）
+
+- 对应官方 App：`华为乾崑` `2.0.5.300`（`versionCode=2005302`，`com.yinwang.qiankunapp`，开发者：深圳引望智能技术有限公司），签名证书 SHA-256：`6e53555a113996b072220e9efec40ee67e5b55784e5a7b1e1bf9da1e9c26b3b7`。
+- 目标组件：`com.yinwang.qiankun.appwidget.provider.VehicleWidgetProvider4x4`（4×4 布局 `appwidget_vehicle_4x4`）。
+- 试装适配（未真机验证，需跳官方 App 前台执行）：基于真机脱敏快照（`QW8N`，`redirectedToOfficialApp: true`）构建，按规则自动标记 `"foregroundLaunch": true`（蓝牙靠近钥匙保持禁用）；支持车辆名称（`appwidget_vehicle_4x4_vehicle_name`）、综合续航（`appwidget_vehicle_4x4_total_mileage_value` + `appwidget_vehicle_4x4_total_mileage_unit`）、油电百分比与多色进度条（`appwidget_vehicle_4x4_electric_range` / `appwidget_vehicle_4x4_fuel_range` + 对应进度条）、行车状态（`appwidget_vehicle_4x4_vehicle_move_status`）、实车图（`appwidget_vehicle_4x4_vehicle_image_url`）及分钟级更新时间兼刷新触发（`appwidget_btn_refresh_view` / `appwidget_last_update_time`），无车层（`appwidget_vehicle_4x4_no_vehicle`）可见时自动拦截。底部四槽（`btn_lock` / `btn_ac` / `btn_secondary` / `btn_flash_honk`）支持文本标签与 `digest16` 像素指纹双重识别车锁、空调、车窗/透气/尾门与闪灯鸣笛寻车，接入米家语音（`QIANKUN_EXTERNAL`）、OPPO 小布确认页与快捷磁贴。

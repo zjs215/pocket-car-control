@@ -1,0 +1,194 @@
+{
+  "schema": 2,
+  "id": "QIANKUN",
+  "name": "华为乾崑",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "2.0.5.300",
+  "packageName": "com.yinwang.qiankunapp",
+  "provider": "com.yinwang.qiankun.appwidget.provider.VehicleWidgetProvider4x4",
+  "officialVersion": 2005302,
+  "certificate": "6e53555a113996b072220e9efec40ee67e5b55784e5a7b1e1bf9da1e9c26b3b7",
+  "layout": "appwidget_vehicle_4x4",
+  "icon": {
+    "path": "qiankun/v1/icon.webp",
+    "sha256": "209d4b32e70ee65cacd7601308d31e6e92c6cab8d1b21e9abc14fe550afdb4d5"
+  },
+  "changeNotes": "新增华为乾崑 2.0.5.300 4x4 车辆控制小组件试装适配（未真机验证，需跳官方 App 前台执行）：支持车名、综合续航、油电百分比与进度条、行车状态、实车图及更新时间同步，支持车锁、空调、车窗/尾门与闪灯鸣笛寻车。",
+  "fields": {
+    "vehicleName": "appwidget_vehicle_4x4_vehicle_name",
+    "vehicleImage": "appwidget_vehicle_4x4_vehicle_image_url",
+    "login": "appwidget_vehicle_4x4_no_vehicle",
+    "total": "appwidget_vehicle_4x4_total_mileage_value",
+    "totalUnit": "appwidget_vehicle_4x4_total_mileage_unit",
+    "electric": "appwidget_vehicle_4x4_electric_range",
+    "battery": "appwidget_vehicle_4x4_electric_range",
+    "electricBars": [
+      "appwidget_vehicle_4x4_electric_progress_green",
+      "appwidget_vehicle_4x4_electric_progress_orange",
+      "appwidget_vehicle_4x4_electric_progress_red"
+    ],
+    "fuel": "appwidget_vehicle_4x4_fuel_range",
+    "fuelPercent": "appwidget_vehicle_4x4_fuel_range",
+    "fuelBars": [
+      "appwidget_vehicle_4x4_fuel_progress"
+    ],
+    "motion": "appwidget_vehicle_4x4_vehicle_move_status",
+    "time": "appwidget_last_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "foregroundLaunch": true,
+    "vehicleContainer": "appwidget_vehicle_4x4_content",
+    "refresh": [
+      "appwidget_btn_refresh_view",
+      "appwidget_btn_refresh_icon",
+      "appwidget_last_update_time"
+    ],
+    "iconPrefix": "appwidget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "appwidget_vehicle_4x4_btn_lock",
+        "icon": "appwidget_vehicle_4x4_btn_lock_icon",
+        "label": "appwidget_vehicle_4x4_btn_lock_text"
+      },
+      {
+        "container": "appwidget_vehicle_4x4_btn_ac",
+        "icon": "appwidget_vehicle_4x4_btn_ac_icon",
+        "label": "appwidget_vehicle_4x4_btn_ac_text"
+      },
+      {
+        "container": "appwidget_vehicle_4x4_btn_secondary",
+        "icon": "appwidget_vehicle_4x4_btn_secondary_icon",
+        "label": "appwidget_vehicle_4x4_btn_secondary_text"
+      },
+      {
+        "container": "appwidget_vehicle_4x4_btn_flash_honk",
+        "icon": "appwidget_vehicle_4x4_btn_flash_honk_icon",
+        "label": "appwidget_vehicle_4x4_btn_flash_honk_text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "ic_lock",
+          "ic_locked",
+          "vehicle_4x4_lock"
+        ],
+        "lock": [
+          "ic_unlock",
+          "ic_unlocked",
+          "vehicle_4x4_unlock"
+        ],
+        "unlockLabels": [
+          "车锁",
+          "解锁",
+          "开锁"
+        ],
+        "lockLabels": [
+          "上锁",
+          "闭锁",
+          "锁车",
+          "落锁"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "openLabels": [
+          "开空调",
+          "开启空调",
+          "空调开"
+        ],
+        "closeLabels": [
+          "关空调",
+          "关闭空调",
+          "空调关"
+        ],
+        "tap": [
+          "ic_ac",
+          "vehicle_4x4_ac"
+        ],
+        "tapLabels": [
+          "空调",
+          "开关空调"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "openLabels": [
+          "开窗",
+          "打开车窗",
+          "车窗开"
+        ],
+        "closeLabels": [
+          "关窗",
+          "关闭车窗",
+          "车窗关"
+        ],
+        "tap": [
+          "ic_window",
+          "vehicle_4x4_window"
+        ],
+        "tapLabels": [
+          "车窗",
+          "开关车窗"
+        ]
+      },
+      {
+        "id": "window_vent",
+        "label": "透气",
+        "direction": "open",
+        "tap": [
+          "ic_window_ventilation",
+          "vehicle_4x4_vent"
+        ],
+        "tapLabels": [
+          "通风",
+          "车窗通风"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "openLabels": [
+          "开后备箱",
+          "打开后备箱",
+          "开启尾门"
+        ],
+        "closeLabels": [
+          "关后备箱",
+          "关闭后备箱",
+          "关闭尾门"
+        ],
+        "tap": [
+          "ic_trunk",
+          "vehicle_4x4_trunk"
+        ],
+        "tapLabels": [
+          "后备箱",
+          "尾门",
+          "行李箱"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "ic_flash_honk",
+          "vehicle_4x4_flash_honk"
+        ],
+        "tapLabels": [
+          "寻车",
+          "闪灯鸣笛",
+          "闪灯",
+          "鸣笛"
+        ]
+      }
+    ]
+  }
+}

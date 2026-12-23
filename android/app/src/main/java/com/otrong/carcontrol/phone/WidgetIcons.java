@@ -73,6 +73,15 @@ final class WidgetIcons {
             new Match(CarAction.CLIMATE_TOGGLE, ""),
             "0000000000001e6072c0c200823882fc828f828dc2cf627c3e18040000000000:0016d49195d51100",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
+            "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "000000000ef01fd8330c230c23fc33f81ff83fcc30c430cc1be80e7000000000:0000000000000000",
+            new Match(CarAction.CLIMATE, ""),
+            "0000000007fc0c06185a30b260027ffe40024002400240027ffe3ffc00000000:0000000000000000",
+            new Match(CarAction.WINDOW_OPEN, ""),
+            "000000000008003c01e41f043c04240424043c041f8406e4023c020800000000:0000000000000000",
+            new Match(CarAction.FIND, ""));
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
@@ -141,17 +150,24 @@ final class WidgetIcons {
             if ("CHANGAN".equals(config.id)) {
                 return matchChanganDigest16(drawable);
             }
+            if ("QIANKUN".equals(config.id)) {
+                return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
+            }
             return null;
         }
         return null;
     }
 
     private static Match matchChanganDigest16(Drawable drawable) {
+        return matchRenderedDigest16(drawable, CHANGAN_TRAD_4X2_DIGEST16);
+    }
+
+    private static Match matchRenderedDigest16(Drawable drawable, Map<String, Match> table) {
         Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
         try {
             int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
             bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
-            return matchDigest16(SnapshotRedactor.computeIconDigest16(pixels), CHANGAN_TRAD_4X2_DIGEST16);
+            return matchDigest16(SnapshotRedactor.computeIconDigest16(pixels), table);
         } finally {
             bitmap.recycle();
         }
@@ -159,6 +175,10 @@ final class WidgetIcons {
 
     static Match matchChanganTrad4x2Digest16(String digest16) {
         return matchDigest16(digest16, CHANGAN_TRAD_4X2_DIGEST16);
+    }
+
+    static Match matchQiankun4x4Digest16(String digest16) {
+        return matchDigest16(digest16, QIANKUN_4X4_DIGEST16);
     }
 
     static Match matchDigest16(String digest16, Map<String, Match> table) {
