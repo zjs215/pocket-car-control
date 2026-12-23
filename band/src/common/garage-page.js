@@ -175,7 +175,11 @@ function totalReading(data, electricPercent, fuelPercent, dial) {
   if (totalKm !== '—') return { value: totalKm, unit: '\u00a0km' }
   const electricKm = rangeText(data.electricKm)
   const fuelKm = rangeText(data.fuelKm)
+  if (electricKm !== '—' && fuelKm !== '—') {
+    return { value: String(Number(electricKm) + Number(fuelKm)), unit: '\u00a0km' }
+  }
   if (electricKm !== '—' && fuelKm === '—') return { value: electricKm, unit: '\u00a0km' }
+  if (electricKm === '—' && fuelKm !== '—') return { value: fuelKm, unit: '\u00a0km' }
   if (electricPercent !== null && fuelPercent === null && fuelKm === '—') {
     return { value: String(electricPercent), unit: '%' }
   }

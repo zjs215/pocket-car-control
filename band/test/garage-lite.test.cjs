@@ -1073,3 +1073,30 @@ test('Lite resumes interrupted car image chunks across 30s screen-off auto-exit 
   assert.equal(third.sent.some(item => item.data.type === 'car_image'), false)
   assert.equal(third.page.carImageSrc, 'internal://files/car_zeekr_87.png')
 })
+
+test('garage templates label cruising range as 总续航 instead of 总里程', () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  for (const file of ['index.ux', 'lite.ux']) {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'garage', file), 'utf8')
+    assert.ok(template.includes('总续航:'), `${file} must label totalKm as 总续航`)
+    assert.ok(!template.includes('总里程:'), `${file} must not mislabel totalKm as 总里程`)
+  }
+})
+
+test('GWM PHEV falls back to electricKm + fuelKm when totalKm is omitted due to odometer label', () => {
+  const link = startLite()
+  link.hello({ brand: 'GWM', brandName: '长城汽车' })
+  link.reply({
+    brand: 'GWM',
+    brandName: '长城汽车',
+    brandControls: true,
+    mapped: ['unlock', 'lock', 'climate'],
+    available: ['unlock', 'lock', 'climate'],
+    vehicle: { electricKm: 120, fuelKm: 650, electricPercent: 80, updatedAt: 1766484846000, updatedLabel: '12-23 18:14' }
+  })
+  assert.equal(link.page.total, '770')
+  assert.equal(link.page.totalUnit, '\u00a0km')
+  assert.equal(link.page.electric, '120')
+  assert.equal(link.page.fuel, '650')
+})
