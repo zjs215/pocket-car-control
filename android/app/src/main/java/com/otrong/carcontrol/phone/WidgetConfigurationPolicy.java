@@ -47,6 +47,18 @@ final class WidgetConfigurationPolicy {
         return "";
     }
 
+    static String unavailableControlHint(boolean hasSystemConfigure, String appName) {
+        return hasSystemConfigure
+                ? "官方小组件提示当前车辆暂不支持远程控制（如名下有其他已适配车辆，可点击下方「配置小组件」切换）"
+                : "官方小组件提示当前车辆暂不支持远程控制，请在" + appName + " App 核对车型适配状态";
+    }
+
+    static String cockpitAutoRevealToast(boolean showsUnavailable, String appName) {
+        return showsUnavailable
+                ? "当前车辆在" + appName + "官方小组件中暂不支持远程控制，已切换展示官方卡片原貌"
+                : "请先在下方官方小组件完成登录、选车或确认操作，就绪后自动切回原生座舱";
+    }
+
     static String setupHint(boolean needsConfiguration, String appName) {
         return setupHint(needsConfiguration, false, appName);
     }

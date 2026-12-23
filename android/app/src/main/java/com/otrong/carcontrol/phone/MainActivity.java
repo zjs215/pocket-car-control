@@ -1374,8 +1374,10 @@ public final class MainActivity extends Activity {
                 && app.actions.confirmations.pendingMiHome() == null
                 && app.actions.phoneConfirmationCard() == null;
         controlStatus.setVisibility(compactControl ? View.GONE : View.VISIBLE);
+        boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         controlStatus.setText(armed ? armedHint
                 : strictRefreshStale ? staleControlHint
+                : showsUnavailable ? WidgetConfigurationPolicy.unavailableControlHint(hasSystemConfigure, app.brand.appName)
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = WidgetConfigurationPolicy.showsConfigureButton(
@@ -1995,7 +1997,8 @@ public final class MainActivity extends Activity {
                     app.widgets.showsSetup(card),
                     app.widgets.showsUnavailable(card),
                     app.actions.phoneConfirmationCard() != null)) {
-                toast("请先在下方官方小组件完成登录、选车或确认操作，就绪后自动切回原生座舱");
+                toast(WidgetConfigurationPolicy.cockpitAutoRevealToast(
+                        app.widgets.showsUnavailable(card), app.brand.appName));
             }
         }
         updateScreen();

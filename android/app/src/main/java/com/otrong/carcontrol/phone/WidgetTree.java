@@ -992,6 +992,13 @@ final class WidgetTree {
                 && (named(root, "fl_visitor") != null || named(root, config.mileage) == null);
     }
 
+    boolean showsModelUnavailable(View root) {
+        if (root == null || !config.external() || config.pack == null) return false;
+        String loginName = config.pack.login();
+        if (!loginName.isEmpty() && named(root, loginName) != null) return false;
+        return BrandPack.isModelUnavailableStatus(packIdentityText(root, config.motion));
+    }
+
 
     boolean disablesVehicleImage() {
         return disablesVehicleImageForBrand(config.id, config.pack);
