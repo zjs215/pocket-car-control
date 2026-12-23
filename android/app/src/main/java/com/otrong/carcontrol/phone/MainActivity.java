@@ -1558,13 +1558,17 @@ public final class MainActivity extends Activity {
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
         Switch finalForegroundLaunch = foregroundLaunch;
+        android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
         Button seamlessAll = button("一键设为无感直控（免二次确认 / 免强制刷新）", () -> {
             for (ConfirmationDraft draft : drafts) {
                 draft.wearable().setChecked(false);
                 if (draft.voice() != null) draft.voice().setChecked(false);
             }
             if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
-            toast("已全部切为无感直控，点「保存」生效");
+            saveConfirmationSettings(
+                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            toast("已设为无感直控并立即生效");
         });
         add(fields, seamlessAll, 8);
         if (app.brand.ownerButtons != null) {
@@ -1579,7 +1583,7 @@ public final class MainActivity extends Activity {
         }
         if (hasVoice) add(fields, text("米家语音默认直控；如需二次确认可开启对应动作的米家确认（在手机通知或车控授权中确认，30 秒内有效）。",
                 13, MUTED, false), 4);
-        dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
+        dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
                         drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
     }
