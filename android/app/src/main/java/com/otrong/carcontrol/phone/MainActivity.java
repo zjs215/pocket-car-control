@@ -1246,6 +1246,10 @@ public final class MainActivity extends Activity {
                 app.widgets.needsConfiguration(card),
                 app.brand.name,
                 app.brand.appName);
+        if (statusOverride.isEmpty() && card != null) {
+            statusOverride = WidgetConfigurationPolicy.unsupportedLegacyCardStatus(
+                    app.brand.id, app.widgets.layoutName(card));
+        }
         if (!statusOverride.isEmpty()) {
             mappingStatus.setText(statusOverride);
         }
@@ -1366,7 +1370,13 @@ public final class MainActivity extends Activity {
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
         boolean showsSetup = card != null && app.widgets.showsSetup(card);
-        String setupHint = WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
+        String legacyCardHint = card != null
+                ? WidgetConfigurationPolicy.unsupportedLegacyCardHint(
+                        app.brand.id, app.widgets.layoutName(card), app.brand.appName)
+                : "";
+        String setupHint = !legacyCardHint.isEmpty()
+                ? legacyCardHint
+                : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
         String armedHint = !app.brand.externalControl() ? "车控已授权 · 可用米家语音或穿戴端控车"
                 : "车控已授权 · 按授权确认设置执行（默认均需确认）";
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
