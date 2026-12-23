@@ -299,6 +299,12 @@
 - 目标组件：`com.baic.bjcarcontrol.widget.BJCarWidgetProvider`（4×2 布局 `bj_car_widget`）。
 - 试装适配（未真机验证）：支持车辆名称（`tv_title`）、续航里程（`tv_autonomie`，自动规避右侧 `tv_km_total` 总里程表读数）、秒级精度更新时间兼刷新触发（`tv_update_time`）回读，并在占位/不支持车型层（`layout_placeholder`）可见时自动拦截；底部四固定槽位（`btn_unlock` / `btn_lock` / `btn_ac` / `btn_find_car` 对应 `ic_unlock` / `ic_lock` / `ic_ac` / `ic_find_car`，前缀 `icon_widget_`）支持独立开锁、独立落锁、空调开关（`ac` 默认开启 / `ac_h` 高亮关闭）与寻车四项车控，接入米家语音（`BAIC_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴与 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙。APK 使用 360 加固，Receiver 声明 `widgeturl-*` 广播 Action，默认未标记 `foregroundLaunch`，待真车验证。
 
+## 东风风行 v1（`forthing-v1.brandpack`）
+
+- 对应官方 App：`东风风行` `3.3.6`（`versionCode=40112`，`com.dflq.aifx`，开发者：东风柳州汽车有限公司），签名证书 SHA-256：`b5ecc5581d046581bf1a70a6e069db55408fb1a8ace3cd2e50309da1bf0c0d02`。
+- 目标组件：`com.dflzm.dflzm.car.widget.CarWidget4x2`（4×2 布局 `widget_car_4x2`）。
+- 试装适配（未真机验证）：基于星海 S7 真机脱敏快照（`NUYZ`，`redirectedToOfficialApp: false`，不跳官方 App 前台）构建；支持车系名称（`tv_car_main_series_name`）、续航里程（`tv_car_main_mileage_info` + `tv_car_main_mileage_unit`）、纯电/增程油电百分比与进度条（`tv_electric_rang` + `progress_electric`，以及可见时的 `tv_fuel_rang` + `progress_fuel`；纯电车型 `layout_fuel` 隐藏时自动隔离零值油量）、实车图（`img_car`）及分钟精度更新时间兼刷新触发（`layout_refresh` / `img_refresh` / `tv_update_time`，加载态 `progress_refresh`），未登录提示（`tv_no_data`）可见时自动拦截。底部四固定槽位（`lay_lock`/`img_lock`、`lay_trunk`/`img_trunk`、`lay_air`/`img_air`、`img_find`）结合候选资源名与实测 `digest16` 像素指纹识别车锁、后备箱、空调与寻车四项后台车控，接入米家语音（`FORTHING_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴（当前仅采集到停泊闭锁态 `ic_2` 图标指纹，解锁态第二帧指纹待实车补采后开启双向锁态与通用蓝牙钥匙）。
+
 ## 华为乾崑 v1（`qiankun-v1.brandpack`）
 
 - 对应官方 App：`华为乾崑` `2.0.5.300`（`versionCode=2005302`，`com.yinwang.qiankunapp`，开发者：深圳引望智能技术有限公司），签名证书 SHA-256：`6e53555a113996b072220e9efec40ee67e5b55784e5a7b1e1bf9da1e9c26b3b7`。

@@ -1,0 +1,140 @@
+{
+  "schema": 2,
+  "id": "FORTHING",
+  "name": "东风风行",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "3.3.6",
+  "packageName": "com.dflq.aifx",
+  "provider": "com.dflzm.dflzm.car.widget.CarWidget4x2",
+  "officialVersion": 40112,
+  "certificate": "b5ecc5581d046581bf1a70a6e069db55408fb1a8ace3cd2e50309da1bf0c0d02",
+  "layout": "widget_car_4x2",
+  "icon": {
+    "path": "forthing/v1/icon.webp",
+    "sha256": "d402c0833bede656ee8efd512d5e9844170cca72ffe9ffa15a13eee00f1b588f"
+  },
+  "changeNotes": "新增东风风行 3.3.6 4x2 桌面车控小组件（CarWidget4x2）试装适配（未真机验证）：支持车系名、续航里程、纯电/增程油电百分比与进度条、实车图及更新时间同步，支持车锁、后备箱、空调与寻车四项后台车控、语音与快捷磁贴。",
+  "fields": {
+    "vehicleName": "tv_car_main_series_name",
+    "vehicleImage": "img_car",
+    "login": "tv_no_data",
+    "total": "tv_car_main_mileage_info",
+    "totalUnit": "tv_car_main_mileage_unit",
+    "electric": "tv_electric_rang",
+    "battery": "tv_electric_rang",
+    "electricBars": [
+      "progress_electric"
+    ],
+    "fuel": "tv_fuel_rang",
+    "fuelPercent": "tv_fuel_rang",
+    "fuelBars": [
+      "progress_fuel"
+    ],
+    "motion": "layout_refresh",
+    "time": "tv_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "layout_data",
+    "refresh": [
+      "layout_refresh",
+      "img_refresh",
+      "tv_update_time"
+    ],
+    "iconPrefix": "ic_widget_",
+    "timePrecision": "minute",
+    "loading": [
+      "progress_refresh"
+    ],
+    "slots": [
+      {
+        "container": "lay_lock",
+        "icon": "img_lock"
+      },
+      {
+        "container": "lay_trunk",
+        "icon": "img_trunk"
+      },
+      {
+        "container": "lay_air",
+        "icon": "img_air"
+      },
+      {
+        "container": "img_find",
+        "icon": "img_find"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock",
+          "lock_off",
+          "lock_close",
+          "lock_normal",
+          "img_lock_off",
+          "img_lock_close",
+          "ic_lock",
+          "ic_lock_off",
+          "ic_lock_close",
+          "icon_lock",
+          "icon_lock_off",
+          "icon_lock_close"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "tap": [
+          "trunk",
+          "trunk_off",
+          "trunk_on",
+          "trunk_close",
+          "trunk_open",
+          "img_trunk_off",
+          "img_trunk_on",
+          "ic_trunk",
+          "ic_trunk_off",
+          "ic_trunk_on",
+          "icon_trunk"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "tap": [
+          "air",
+          "air_off",
+          "air_on",
+          "ac",
+          "ac_off",
+          "ac_on",
+          "img_air_off",
+          "img_air_on",
+          "ic_air",
+          "ic_ac",
+          "icon_air",
+          "icon_ac"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find",
+          "find_car",
+          "find_off",
+          "find_on",
+          "img_find_off",
+          "img_find_on",
+          "ic_find",
+          "ic_find_car",
+          "icon_find",
+          "icon_find_car"
+        ]
+      }
+    ]
+  }
+}

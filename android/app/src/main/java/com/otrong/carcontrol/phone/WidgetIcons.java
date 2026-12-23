@@ -73,6 +73,15 @@ final class WidgetIcons {
             new Match(CarAction.CLIMATE_TOGGLE, ""),
             "0000000000001e6072c0c200823882fc828f828dc2cf627c3e18040000000000:0016d49195d51100",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> FORTHING_4X2_DIGEST16 = Map.of(
+            "018007e00e700c300c300c303ffc7ffe7ffe7ffe7ffe7ffe7ffe7ffe7ffe3ffc:0e32333313131303",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "000000003f807fe00078001c0006018603c607e63ffe7ffc03c0018000000000:000e030c0c0f0c00",
+            new Match(CarAction.TRUNK, ""),
+            "008001e001f001f03ff07ff07ff0fffe7fff0ffe0ffe0ffc0f800f8007800100:06063737131b1808",
+            new Match(CarAction.CLIMATE, ""),
+            "0000038007980f8c7fa6ffb6ff9aff9bff9bff9affb67fa60f8c079803900000:0a191a1a1a1a190a",
+            new Match(CarAction.FIND, ""));
     private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
             "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -150,6 +159,9 @@ final class WidgetIcons {
             if ("CHANGAN".equals(config.id)) {
                 return matchChanganDigest16(drawable);
             }
+            if ("FORTHING".equals(config.id)) {
+                return matchRenderedDigest16(drawable, FORTHING_4X2_DIGEST16);
+            }
             if ("QIANKUN".equals(config.id)) {
                 return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
             }
@@ -175,6 +187,10 @@ final class WidgetIcons {
 
     static Match matchChanganTrad4x2Digest16(String digest16) {
         return matchDigest16(digest16, CHANGAN_TRAD_4X2_DIGEST16);
+    }
+
+    static Match matchForthing4x2Digest16(String digest16) {
+        return matchDigest16(digest16, FORTHING_4X2_DIGEST16);
     }
 
     static Match matchQiankun4x4Digest16(String digest16) {
