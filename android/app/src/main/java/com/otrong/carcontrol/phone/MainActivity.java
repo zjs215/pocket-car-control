@@ -145,6 +145,8 @@ public final class MainActivity extends Activity {
     private TextView lynkIconStatus;
     private boolean resumed;
     private Button addWidget;
+    private Button switchSiblingBrand;
+    private BrandConfig pendingSiblingSwitchTarget;
     private Button configureWidget;
     private Button rebindWidget;
     private Button liveControl;
@@ -817,6 +819,14 @@ public final class MainActivity extends Activity {
         addWidget = button(addWidgetLabel, this::bindWidget);
         addWidget.setActivated(true);
         add(setupPanel, addWidget, 12);
+        switchSiblingBrand = button("切换关联品牌", () -> {
+            if (pendingSiblingSwitchTarget != null) {
+                confirmBrandChange(pendingSiblingSwitchTarget);
+            }
+        });
+        switchSiblingBrand.setActivated(true);
+        switchSiblingBrand.setVisibility(View.GONE);
+        add(setupPanel, switchSiblingBrand, 8);
         demoCockpit = new DemoCockpitController(
                 this,
                 app,
@@ -1178,13 +1188,34 @@ public final class MainActivity extends Activity {
             pendingConfirmationBanner.setVisibility(View.GONE);
             if (officialUpgradeBanner != null) officialUpgradeBanner.setVisibility(View.GONE);
             boolean hasProvider = app.widgets != null && app.widgets.probe();
-            String missingProviderHint = "请先安装并登录" + app.brand.appName + " App。";
-            if (!hasProvider && app.brand.external() && app.brand.pack != null) {
-                BrandPack.OfficialState state = app.brand.pack.officialState(getPackageManager());
-                if (state.status() == BrandPack.OfficialStatus.UNRECOGNIZED) {
-                    missingProviderHint = "检测到签名不符的应用，请安装官方正版" + app.brand.appName + " App。";
-                } else if (state.trusted()) {
-                    missingProviderHint = "未在当前" + app.brand.appName + " App 中发现对应桌面小组件。";
+            String missingProviderHint = "";
+            BrandConfig siblingSwitchTarget = null;
+            String siblingSwitchLabel = "";
+            if (!hasProvider && !app.needsBrandSelection()) {
+                BrandPack.OfficialStatus extStatus = null;
+                if (app.brand.external() && app.brand.pack != null) {
+                    extStatus = app.brand.pack.officialState(getPackageManager()).status();
+                }
+                boolean currentPkgVisible = GalaxyWidgets.isOfficialPackageVisible(
+                        getPackageManager(), app.brand.packageName);
+                BrandConfig sibling = WidgetConfigurationPolicy.siblingGeelyFamilyBrand(app.brand);
+                boolean siblingVisible = sibling != null
+                        && (GalaxyWidgets.isOfficialPackageVisible(getPackageManager(), sibling.packageName)
+                                || GalaxyWidgets.hasInstalledWidgetProvider(this, sibling));
+                WidgetConfigurationPolicy.MissingProviderGuidance guidance =
+                        WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                                app.brand, extStatus, currentPkgVisible, siblingVisible);
+                missingProviderHint = guidance.statusHint();
+                siblingSwitchTarget = guidance.switchTarget();
+                siblingSwitchLabel = guidance.switchButtonLabel();
+            }
+            pendingSiblingSwitchTarget = siblingSwitchTarget;
+            if (switchSiblingBrand != null) {
+                if (!hasProvider && siblingSwitchTarget != null) {
+                    switchSiblingBrand.setText(siblingSwitchLabel);
+                    switchSiblingBrand.setVisibility(View.VISIBLE);
+                } else {
+                    switchSiblingBrand.setVisibility(View.GONE);
                 }
             }
             setupStatus.setText(app.needsBrandSelection() ? "请先选择车辆品牌"

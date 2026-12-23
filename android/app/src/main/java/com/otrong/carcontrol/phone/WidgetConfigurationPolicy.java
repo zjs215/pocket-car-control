@@ -90,6 +90,90 @@ final class WidgetConfigurationPolicy {
                 || (nowElapsedMs - lastNudgeElapsedMs) >= SETUP_RESUME_BROADCAST_COOLDOWN_MS;
     }
 
+    record MissingProviderGuidance(String statusHint, BrandConfig switchTarget, String switchButtonLabel) {}
+
+    static <T> T selectMatchingProvider(
+            Iterable<T> packageProviders,
+            java.util.function.Supplier<Iterable<T>> profileProvidersFallback,
+            java.util.function.Predicate<T> matchesTarget) {
+        if (matchesTarget == null) return null;
+        if (packageProviders != null) {
+            for (T item : packageProviders) {
+                if (item != null && matchesTarget.test(item)) return item;
+            }
+        }
+        if (profileProvidersFallback != null) {
+            try {
+                Iterable<T> fallback = profileProvidersFallback.get();
+                if (fallback != null) {
+                    for (T item : fallback) {
+                        if (item != null && matchesTarget.test(item)) return item;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Degrade gracefully when a custom ROM restricts profile-wide provider enumeration.
+            }
+        }
+        return null;
+    }
+
+    static BrandConfig siblingGeelyFamilyBrand(BrandConfig current) {
+        if (current == BrandConfig.GALAXY) return BrandConfig.GEELY;
+        if (current == BrandConfig.GEELY) return BrandConfig.GALAXY;
+        return null;
+    }
+
+    static MissingProviderGuidance resolveMissingProviderGuidance(
+            BrandConfig brand,
+            BrandPack.OfficialStatus externalOfficialStatus,
+            boolean currentPackageVisible,
+            boolean siblingAppOrWidgetVisible) {
+        String appName = (brand == null || brand.appName == null || brand.appName.isEmpty())
+                ? "官方" : brand.appName;
+        if (brand != null && brand.external()
+                && externalOfficialStatus == BrandPack.OfficialStatus.UNRECOGNIZED) {
+            return new MissingProviderGuidance(
+                    "检测到签名不符的应用，请安装官方正版" + appName + " App。", null, "");
+        }
+        BrandConfig sibling = siblingGeelyFamilyBrand(brand);
+        if (sibling != null && siblingAppOrWidgetVisible) {
+            String switchLabel = "切换至「" + sibling.name + "」品牌";
+            if (!currentPackageVisible) {
+                return new MissingProviderGuidance(
+                        "未检测到" + appName + " App，但发现本机已安装「" + sibling.appName + "」App。若您的车辆使用"
+                                + sibling.appName + " App 控车，可一键切换品牌；否则请安装并登录" + appName + " App。",
+                        sibling,
+                        switchLabel);
+            }
+            return new MissingProviderGuidance(
+                    "已安装" + appName + " App 但系统未返回其小组件（请确认已在主空间打开过一次、未置于应用分身/隐私空间或被冻结）；若您的车辆实际使用「"
+                            + sibling.appName + "」App 控车，也可直接切换品牌。",
+                    sibling,
+                    switchLabel);
+        }
+        boolean trustedExternal = brand != null && brand.external()
+                && (externalOfficialStatus == BrandPack.OfficialStatus.MATCHED
+                        || externalOfficialStatus == BrandPack.OfficialStatus.VERSION_MISMATCH);
+        if (trustedExternal) {
+            return new MissingProviderGuidance(
+                    "未在当前" + appName + " App 中发现对应桌面小组件（请确认已在主空间打开过一次该官方 App，且未置于应用分身/隐私空间或冻结状态）。",
+                    null,
+                    "");
+        }
+        if (currentPackageVisible) {
+            return new MissingProviderGuidance(
+                    "已检测到" + appName + " App，但系统未返回其桌面小组件：请先在主空间打开并登录一次"
+                            + appName + " App，确认未置于应用分身/隐私空间或冻结状态。",
+                    null,
+                    "");
+        }
+        return new MissingProviderGuidance(
+                "请先在主空间安装并登录" + appName
+                        + " App（若已安装仍置灰，请检查是否放在应用分身/隐私空间，或在系统权限管理中允许口袋车控「读取应用列表」）。",
+                null,
+                "");
+    }
+
     static List<String> providerCustomRefreshActions(String packageName) {
         if (packageName == null || packageName.isEmpty()) return List.of();
         return switch (packageName) {
