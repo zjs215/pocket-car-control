@@ -183,4 +183,100 @@ public final class WidgetConfigurationPolicyTest {
         assertFalse(session.isActive(expiredAt));
         assertEquals(AppWidgetManager.INVALID_APPWIDGET_ID, session.onHostResumed(expiredAt));
     }
+
+    @Test public void detectsGalaxyGeelyCrossInstalledSiblingAppAndOffersOneTapBrandSwitch() {
+        assertSame(BrandConfig.GEELY, WidgetConfigurationPolicy.siblingGeelyFamilyBrand(BrandConfig.GALAXY));
+        assertSame(BrandConfig.GALAXY, WidgetConfigurationPolicy.siblingGeelyFamilyBrand(BrandConfig.GEELY));
+        assertNull(WidgetConfigurationPolicy.siblingGeelyFamilyBrand(BrandConfig.LYNKCO));
+        assertNull(WidgetConfigurationPolicy.siblingGeelyFamilyBrand(BrandConfig.ZEEKR));
+
+        // 1. User selected 银河 (GALAXY) while only 吉利汽车 (com.geely.consumer) is installed
+        var galaxyToGeely = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, false, true);
+        assertSame(BrandConfig.GEELY, galaxyToGeely.switchTarget());
+        assertEquals("切换至「吉利汽车」品牌", galaxyToGeely.switchButtonLabel());
+        assertTrue(galaxyToGeely.statusHint().contains("未检测到吉利银河 App"));
+        assertTrue(galaxyToGeely.statusHint().contains("已安装「吉利汽车」App"));
+
+        // 2. User selected 吉利汽车 (GEELY) while only 吉利银河 (com.geelygalaxy.customer) is installed
+        var geelyToGalaxy = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GEELY, null, false, true);
+        assertSame(BrandConfig.GALAXY, geelyToGalaxy.switchTarget());
+        assertEquals("切换至「银河」品牌", geelyToGalaxy.switchButtonLabel());
+        assertTrue(geelyToGalaxy.statusHint().contains("未检测到吉利汽车 App"));
+        assertTrue(geelyToGalaxy.statusHint().contains("已安装「吉利银河」App"));
+
+        // 3. Both 吉利银河 and 吉利汽车 are installed, yet 吉利银河 widget provider is missing from AppWidgetManager
+        var bothInstalled = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, true, true);
+        assertSame(BrandConfig.GEELY, bothInstalled.switchTarget());
+        assertEquals("切换至「吉利汽车」品牌", bothInstalled.switchButtonLabel());
+        assertTrue(bothInstalled.statusHint().contains("已安装吉利银河 App 但系统未返回其小组件"));
+
+        // 4. Only 吉利银河 is installed, yet widget provider is missing (e.g. never opened / cloned / frozen)
+        var onlyCurrentInstalled = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, true, false);
+        assertNull(onlyCurrentInstalled.switchTarget());
+        assertEquals("", onlyCurrentInstalled.switchButtonLabel());
+        assertTrue(onlyCurrentInstalled.statusHint().contains("已检测到吉利银河 App，但系统未返回其桌面小组件"));
+
+        // 5. Neither package is visible (uninstalled, privacy/dual-app space, or OEM app-list permission denied)
+        var neitherVisible = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, false, false);
+        assertNull(neitherVisible.switchTarget());
+        assertTrue(neitherVisible.statusHint().contains("读取应用列表"));
+        assertTrue(neitherVisible.statusHint().contains("应用分身/隐私空间"));
+
+        // 6. External brand with UNRECOGNIZED signature preserves strict signature warning
+        BrandPack fakeExternalPack = new BrandPack(
+                "TESTEXT", "测试品牌", 1, "com.example.car", "com.example.car.Widget",
+                100L, "0".repeat(64), "widget_main", "tv_car", List.of(),
+                "tv_login", "", List.of(), "", "", "",
+                "tv_km", List.of("tv_km"), "", List.of(), List.of(),
+                "", List.of(), "", List.of(),
+                "", List.of(), "", List.of(),
+                "", "tv_time", List.of("tv_time"), false,
+                null, null, null, 200, "1.0.0", null, null, "", "a".repeat(64));
+        BrandConfig extBrand = new BrandConfig(fakeExternalPack);
+        var unrecognized = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                extBrand, BrandPack.OfficialStatus.UNRECOGNIZED, true, false);
+        assertNull(unrecognized.switchTarget());
+        assertEquals("检测到签名不符的应用，请安装官方正版测试品牌 App。", unrecognized.statusHint());
+
+        var trustedMissingWidget = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                extBrand, BrandPack.OfficialStatus.MATCHED, true, false);
+        assertNull(trustedMissingWidget.switchTarget());
+        assertTrue(trustedMissingWidget.statusHint().contains("未在当前测试品牌 App 中发现对应桌面小组件"));
+    }
+
+    @Test public void fallsBackToProfileProvidersOnlyWhenPackageFilteredQueryMisses() {
+        int[] fallbackCalls = {0};
+        // Fast path: matched directly in per-package provider list without invoking profile-wide fallback
+        String fast = WidgetConfigurationPolicy.selectMatchingProvider(
+                List.of("other.Provider", "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle"),
+                () -> {
+                    fallbackCalls[0]++;
+                    return List.of("com.geely.galaxy.car.weight.appwidget.WgProviderMiddle");
+                },
+                "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle"::equals);
+        assertEquals("com.geely.galaxy.car.weight.appwidget.WgProviderMiddle", fast);
+        assertEquals(0, fallbackCalls[0]);
+
+        // Fallback path: per-package query returned empty on restrictive ROM -> recovers from profile list
+        String recovered = WidgetConfigurationPolicy.selectMatchingProvider(
+                List.of(),
+                () -> {
+                    fallbackCalls[0]++;
+                    return List.of("com.other.Widget", "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle");
+                },
+                "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle"::equals);
+        assertEquals("com.geely.galaxy.car.weight.appwidget.WgProviderMiddle", recovered);
+        assertEquals(1, fallbackCalls[0]);
+
+        // Degrades safely to null if profile enumeration throws SecurityException / RuntimeException
+        assertNull(WidgetConfigurationPolicy.selectMatchingProvider(
+                List.of(),
+                () -> { throw new SecurityException("restricted"); },
+                "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle"::equals));
+    }
 }
