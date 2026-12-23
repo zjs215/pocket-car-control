@@ -289,7 +289,7 @@ final class KeySetupAdvisor {
             case "nissan" -> List.of("nissan");
             case "roewe", "mg", "zhiji" -> List.of("roewe", "mg_", "zhiji", "im_");
             case "hongqi" -> List.of("hongqi", "faw");
-            case "yipai", "voyah" -> List.of("yipai", "epi", "voyah", "dongfeng");
+            case "yipai", "voyah", "forthing" -> List.of("yipai", "epi", "voyah", "dongfeng", "forthing", "xinghai", "dflq", "dflzm", "fengxing");
             case "arcfox" -> List.of("arcfox", "bjev");
             case "jiyue" -> List.of("jiyue", "robocar");
             case "vw", "svw", "fawvw" -> List.of("vw", "volkswagen", "id.");

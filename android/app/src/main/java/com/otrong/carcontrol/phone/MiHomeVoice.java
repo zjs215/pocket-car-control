@@ -317,6 +317,11 @@ final class MiHomeVoice implements VoiceAdapter {
                     FIND -> true;
             default -> false;
         };
+        if (BrandConfig.FORTHING_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, TRUNK, FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
