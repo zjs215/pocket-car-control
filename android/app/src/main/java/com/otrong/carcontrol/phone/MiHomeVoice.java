@@ -311,6 +311,12 @@ final class MiHomeVoice implements VoiceAdapter {
                     FIND -> true;
             default -> false;
         };
+        if (BrandConfig.BAIC_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
@@ -351,7 +357,8 @@ final class MiHomeVoice implements VoiceAdapter {
                 || BrandConfig.BYD_NAMESPACE.equals(namespace)
                 || BrandConfig.VOLVO_NAMESPACE.equals(namespace)
                 || BrandConfig.TRUMPCHI_NAMESPACE.equals(namespace)
-                || BrandConfig.BUICK_NAMESPACE.equals(namespace);
+                || BrandConfig.BUICK_NAMESPACE.equals(namespace)
+                || BrandConfig.BAIC_NAMESPACE.equals(namespace);
     }
 
     static boolean usesDedicatedUnlockButton(BrandConfig brand) {

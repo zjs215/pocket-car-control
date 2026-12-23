@@ -293,6 +293,7 @@ final class KeySetupAdvisor {
             case "arcfox" -> List.of("arcfox", "bjev");
             case "jiyue" -> List.of("jiyue", "robocar");
             case "vw", "svw", "fawvw" -> List.of("vw", "volkswagen", "id.");
+            case "baic" -> List.of("baic", "beijing", "bj30", "bj40", "bj60", "bj80");
             default -> List.of();
         };
     }

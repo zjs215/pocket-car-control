@@ -292,3 +292,9 @@
 - 对应官方 APK：`一汽大众` `4.29.1`（`versionCode=20261210`，`com.timanetworks.android.faw.vw.aftermarket.release`），证书 SHA-256：`34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf`。
 - 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局。
 - 试装适配：APK 使用爱加密加固；由于 MDK 与 MOS CEA 复用 `ll_widget_*` 槽位 ID 但对应功能不同，规则同时配置图标名与中文标签（`开锁`/`上锁`/`空调`/`尾箱`/`后备箱`/`通风`），待真机实测确认。
+
+## 北京越野 v1（`baic-v1.brandpack`）
+
+- 对应官方 APK：`北京越野` `1.3.0`（`versionCode=10300`，`cn.com.beijingauto.offroad`，开发者：北京汽车销售有限公司），签名证书 SHA-256：`086849659ac67fc8e75fe34d2f948bae4fb298dc110a90566c51927d3ea9b696`。
+- 目标组件：`com.baic.bjcarcontrol.widget.BJCarWidgetProvider`（4×2 布局 `bj_car_widget`）。
+- 试装适配（未真机验证）：支持车辆名称（`tv_title`）、续航里程（`tv_autonomie`，自动规避右侧 `tv_km_total` 总里程表读数）、秒级精度更新时间兼刷新触发（`tv_update_time`）回读，并在占位/不支持车型层（`layout_placeholder`）可见时自动拦截；底部四固定槽位（`btn_unlock` / `btn_lock` / `btn_ac` / `btn_find_car` 对应 `ic_unlock` / `ic_lock` / `ic_ac` / `ic_find_car`，前缀 `icon_widget_`）支持独立开锁、独立落锁、空调开关（`ac` 默认开启 / `ac_h` 高亮关闭）与寻车四项车控，接入米家语音（`BAIC_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴与 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙。APK 使用 360 加固，Receiver 声明 `widgeturl-*` 广播 Action，默认未标记 `foregroundLaunch`，待真车验证。

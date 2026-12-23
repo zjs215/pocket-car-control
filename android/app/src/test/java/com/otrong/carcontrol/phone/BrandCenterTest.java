@@ -35,8 +35,8 @@ public final class BrandCenterTest {
         List<String> slugs = List.of("lixiang", "deepal", "changan", "gwm", "nio", "onvo", "leapmotor", "voyah", "byd",
                 "chery", "avatr", "xpeng", "mg", "xiaomi", "qiyuan", "volvo", "roewe", "firefly", "zhiji", "hongqi",
                 "icar", "yipai", "arcfox", "aion", "trumpchi", "svw", "jiyue", "wuling", "jetour",
-                "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw");
-        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+                "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic");
+        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -792,5 +792,53 @@ public final class BrandCenterTest {
         int sigIdx = new String(tamperedSig, StandardCharsets.UTF_8).indexOf(baseEnvelope.getString("signature").substring(4, 12));
         tamperedSig[sigIdx] = (byte) (tamperedSig[sigIdx] == 'A' ? 'B' : 'A');
         assertThrows(IOException.class, () -> BrandPackStore.verifyEnvelope(tamperedSig));
+    }
+
+    @Test public void baicPackSupportsSeparateLockButtonsSecondPrecisionAndVoice() throws Exception {
+        byte[] signed = Files.readAllBytes(brandPacks().resolve("baic-v1.brandpack"));
+        BrandPack pack = BrandPackStore.verified(signed);
+        assertEquals("BAIC", pack.id());
+        assertEquals("北京越野", pack.name());
+        assertEquals("cn.com.beijingauto.offroad", pack.packageName());
+        assertEquals("com.baic.bjcarcontrol.widget.BJCarWidgetProvider", pack.provider());
+        assertEquals(10300L, pack.officialVersion());
+        assertFalse(pack.controls().foregroundLaunch());
+        assertFalse(pack.controls().minutePrecision());
+
+        BrandConfig brand = new BrandConfig(pack);
+        assertEquals(BrandConfig.BAIC_NAMESPACE, brand.namespace);
+        assertEquals(GenericKeyEligibility.LockMode.SEPARATE_BUTTONS, GenericKeyEligibility.lockMode(brand));
+        assertTrue(MiHomeVoice.usesDedicatedUnlockButton(brand));
+        assertEquals(CarAction.UNLOCK, MiHomeVoice.action(brand, MiHomeVoice.Command.UNLOCK));
+        assertNull(MiHomeVoice.requiredDirection(brand, MiHomeVoice.Command.UNLOCK));
+        assertEquals(CarAction.LOCK, MiHomeVoice.action(brand, MiHomeVoice.Command.LOCK));
+        assertEquals(ControlDirection.LOCK, MiHomeVoice.requiredDirection(brand, MiHomeVoice.Command.LOCK));
+        assertFalse(MiHomeVoice.enabled(BrandConfig.BAIC_NAMESPACE, MiHomeVoice.Command.LOCK_TOGGLE));
+        assertTrue(MiHomeVoice.enabled(BrandConfig.BAIC_NAMESPACE, MiHomeVoice.Command.CLIMATE_OPEN));
+        assertTrue(MiHomeVoice.enabled(BrandConfig.BAIC_NAMESPACE, MiHomeVoice.Command.CLIMATE_CLOSE));
+        assertTrue(MiHomeVoice.enabled(BrandConfig.BAIC_NAMESPACE, MiHomeVoice.Command.FIND));
+
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        long now = java.time.ZonedDateTime.of(2026, 12, 23, 21, 30, 0, 0, zone).toInstant().toEpochMilli();
+        java.util.Map<String, String> texts = java.util.Map.of(
+                "tv_title", "我的爱车",
+                "tv_autonomie", "300",
+                "tv_km_total", "总里程：10000km",
+                "tv_update_time", "更新于2026-12-23 21:25:18");
+        VehicleStatus status = pack.read(
+                k -> texts.getOrDefault(k, ""),
+                v -> "layout_content".equals(v),
+                bars -> null,
+                now, zone, true);
+        assertEquals(Integer.valueOf(300), status.totalKm());
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 23, 21, 25, 18, 0, zone).toInstant().toEpochMilli(),
+                status.updatedAt());
+
+        VehicleStatus blockedByPlaceholder = pack.read(
+                k -> texts.getOrDefault(k, ""),
+                v -> "layout_placeholder".equals(v) || "layout_content".equals(v),
+                bars -> null,
+                now, zone, true);
+        assertEquals(VehicleStatus.EMPTY, blockedByPlaceholder);
     }
 }

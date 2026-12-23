@@ -1,0 +1,87 @@
+{
+  "schema": 2,
+  "id": "BAIC",
+  "name": "北京越野",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "1.3.0",
+  "packageName": "cn.com.beijingauto.offroad",
+  "provider": "com.baic.bjcarcontrol.widget.BJCarWidgetProvider",
+  "officialVersion": 10300,
+  "certificate": "086849659ac67fc8e75fe34d2f948bae4fb298dc110a90566c51927d3ea9b696",
+  "layout": "bj_car_widget",
+  "icon": {
+    "path": "baic/v1/icon.webp",
+    "sha256": "dd8d497c6b71b3b3ac855628826f2ae4f0f2996f718b6758cdb3794959168670"
+  },
+  "changeNotes": "新增北京越野 1.3.0 4x2 桌面车控小组件（BJCarWidgetProvider）试装适配：支持续航里程、车辆名称与秒级更新时间同步，支持独立开锁、独立落锁、空调开关与寻车四项车控、语音、快捷磁贴与通用蓝牙钥匙。",
+  "fields": {
+    "vehicleName": "tv_title",
+    "login": "layout_placeholder",
+    "total": "tv_autonomie",
+    "motion": "iv_widget_background",
+    "time": "tv_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "layout_content",
+    "refresh": "tv_update_time",
+    "iconPrefix": "icon_widget_",
+    "timePrecision": "second",
+    "slots": [
+      {
+        "container": "btn_unlock",
+        "icon": "ic_unlock"
+      },
+      {
+        "container": "btn_lock",
+        "icon": "ic_lock"
+      },
+      {
+        "container": "btn_ac",
+        "icon": "ic_ac"
+      },
+      {
+        "container": "btn_find_car",
+        "icon": "ic_find_car"
+      }
+    ],
+    "actions": [
+      {
+        "id": "unlock",
+        "label": "开锁",
+        "tap": [
+          "unlock",
+          "unlock_h"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "落锁",
+        "direction": "lock",
+        "tap": [
+          "lock",
+          "lock_h"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "ac"
+        ],
+        "close": [
+          "ac_h"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "light",
+          "light_h"
+        ]
+      }
+    ]
+  }
+}
