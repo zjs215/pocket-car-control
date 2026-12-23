@@ -318,8 +318,11 @@ final class GenericKeyAutomation {
             return app.hasDeferredControlAuthorization() && savedId >= 0 && app.widgets.hasPersistedCard(savedId)
                     ? CardState.LOADING : CardState.UNAUTHORIZED;
         }
-        if (!app.isArmed()) return CardState.UNAUTHORIZED;
         int savedId = prefs.getInt(KEY_WIDGET_ID, -1);
+        if (!app.isArmed()) {
+            return (card.id == savedId && app.hasTransientSetupAuthorizationHold())
+                    ? CardState.LOADING : CardState.UNAUTHORIZED;
+        }
         if (card.id != savedId) return CardState.NEEDS_REVIEW;
         String liveSig = app.widgets.genericKeyCardSignature();
         if (liveSig.isEmpty()) return CardState.LOADING;
@@ -490,6 +493,9 @@ final class GenericKeyAutomation {
         }
         CardState card = cardState();
         if (card != CardState.READY) {
+            if (card == CardState.UNAUTHORIZED && app.widgets != null && app.widgets.primary() != null) {
+                return "车控授权已关闭，请先在首页开启「允许车控」";
+            }
             return card.hint;
         }
         if (GalaxyKeyScan.missingPermissions(app).length != 0) {

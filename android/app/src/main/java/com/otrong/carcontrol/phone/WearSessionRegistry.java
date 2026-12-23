@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import org.json.JSONObject;
+
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -7,7 +9,8 @@ import java.util.Set;
 
 /**
  * Owns per-session wear transport state (theme day/night, Vela versioned hello,
- * Vela / BlueOS Lite classification) so {@link GarageApp} does not store raw transport maps.
+ * Vela / BlueOS Lite classification, and BlueOS BLE delivered theme deduplication)
+ * so {@link GarageApp} does not store raw transport maps.
  */
 final class WearSessionRegistry {
     enum LiteTransition {
@@ -21,6 +24,7 @@ final class WearSessionRegistry {
     private final Map<WearTransport.Session, Boolean> nodeThemeDay = new LinkedHashMap<>();
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> liteSessions = new HashSet<>();
+    private final Map<WearTransport.Session, String> blueOsDeliveredThemes = new LinkedHashMap<>();
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
         if (session == null) return;
@@ -34,6 +38,7 @@ final class WearSessionRegistry {
             return;
         }
         if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
+            blueOsDeliveredThemes.remove(session);
             if (lite) {
                 liteSessions.add(session);
             } else {
@@ -68,6 +73,25 @@ final class WearSessionRegistry {
         return session == null ? null : nodeThemeDay.get(session);
     }
 
+    void recordBlueOsTheme(WearTransport.Session session, JSONObject sanitizedTheme) {
+        if (session == null || session.transport() != ModuleRegistry.Wear.BLUEOS_BLE) return;
+        if (sanitizedTheme == null) {
+            blueOsDeliveredThemes.remove(session);
+        } else {
+            blueOsDeliveredThemes.put(session, sanitizedTheme.toString());
+        }
+    }
+
+    JSONObject filterUnchangedBlueOsStateTheme(WearTransport.Session session, JSONObject sanitizedTheme) {
+        if (session == null || sanitizedTheme == null) return null;
+        String encoded = sanitizedTheme.toString();
+        if (encoded.equals(blueOsDeliveredThemes.get(session))) {
+            return null;
+        }
+        blueOsDeliveredThemes.put(session, encoded);
+        return sanitizedTheme;
+    }
+
     boolean isLiteSession(WearTransport.Session session) {
         return session != null && liteSessions.contains(session);
     }
@@ -81,18 +105,21 @@ final class WearSessionRegistry {
         nodeThemeDay.remove(session);
         velaVersionedHelloSessions.remove(session);
         liteSessions.remove(session);
+        blueOsDeliveredThemes.remove(session);
     }
 
     void clear() {
         nodeThemeDay.clear();
         velaVersionedHelloSessions.clear();
         liteSessions.clear();
+        blueOsDeliveredThemes.clear();
     }
 
     int trackedSessionCount() {
         Set<WearTransport.Session> all = new HashSet<>(nodeThemeDay.keySet());
         all.addAll(velaVersionedHelloSessions);
         all.addAll(liteSessions);
+        all.addAll(blueOsDeliveredThemes.keySet());
         return all.size();
     }
 }

@@ -276,4 +276,51 @@ public final class BlueOsReconnectPolicyTest {
         assertEquals(BlueOsWatchLink.FOREGROUND_ATT_TIMEOUT_MS, BlueOsWatchLink.attOperationTimeoutMs(false));
         assertEquals(BlueOsWatchLink.STANDBY_ATT_TIMEOUT_MS, BlueOsWatchLink.attOperationTimeoutMs(true));
     }
+
+    @Test public void scanBudgetCooldownAndUnopenedBackoffPreventAndroid30sScanThrottleAndLogChurn() {
+        // 1. Rolling 30.5s scan budget caps startScan() at 4 calls per window (below Android AppScanStats' 5/30s limit)
+        List<Long> threeScans = List.of(5_500L, 10_500L, 18_500L);
+        assertTrue(BlueOsWatchLink.canStartBleScan(23_500L, threeScans));
+        assertEquals(0L, BlueOsWatchLink.computeScanBudgetWaitMs(23_500L, threeScans));
+
+        List<Long> fourScans = List.of(5_500L, 10_500L, 18_500L, 23_500L);
+        assertFalse(BlueOsWatchLink.canStartBleScan(28_500L, fourScans));
+        assertEquals(7_500L, BlueOsWatchLink.computeScanBudgetWaitMs(28_500L, fourScans));
+        assertTrue(BlueOsWatchLink.canStartBleScan(36_000L, fourScans));
+
+        // 2. Active RPA scan cooldown (25s) prevents consecutive retry cycles from restarting unfiltered LOW_LATENCY scan,
+        //    and preserves passive wakeScan uninterrupted during cooldown direct-connect probes
+        assertTrue(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, false, 5_500L, 0L, true));
+        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, false, 18_500L, 10_500L, true));
+        assertFalse(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, false, 40_000L, 10_500L, false));
+        assertTrue(BlueOsWatchLink.shouldEscalateToActiveRpaScan(false, true, false, 36_000L, 10_500L, true));
+
+        assertTrue(BlueOsWatchLink.shouldKeepPassiveWakeScanDuringDirectConnect(false, true, false));
+        assertFalse(BlueOsWatchLink.shouldKeepPassiveWakeScanDuringDirectConnect(false, true, true));
+        assertFalse(BlueOsWatchLink.shouldKeepPassiveWakeScanDuringDirectConnect(true, true, false));
+        assertFalse(BlueOsWatchLink.shouldKeepPassiveWakeScanDuringDirectConnect(false, false, false));
+
+        // 3. Interactive wake resets retries on real screen-off -> screen-on wake or missing wakeScan,
+        //    but ignores repeated Activity.onResume callbacks while screen is already interactive & wakeScan is running
+        assertTrue(BlueOsWatchLink.shouldResetRetryOnInteractiveWake(false, true, false, true));
+        assertTrue(BlueOsWatchLink.shouldResetRetryOnInteractiveWake(true, true, false, false));
+        assertFalse(BlueOsWatchLink.shouldResetRetryOnInteractiveWake(true, true, false, true));
+        assertFalse(BlueOsWatchLink.shouldResetRetryOnInteractiveWake(false, false, false, true));
+        assertFalse(BlueOsWatchLink.shouldResetRetryOnInteractiveWake(false, true, true, false));
+
+        // 4. Sustained unopened watch app backs off to 20s -> 30s at >= 4 misses while keeping initial/recent/BLE-live fast
+        assertEquals(2_500L, BlueOsWatchLink.computeReconnectDelayMs(1, false, true, true, false, false));
+        assertEquals(5_000L, BlueOsWatchLink.computeReconnectDelayMs(2, false, true, true, false, false));
+        assertEquals(10_000L, BlueOsWatchLink.computeReconnectDelayMs(3, false, true, true, false, false));
+        assertEquals(20_000L, BlueOsWatchLink.computeReconnectDelayMs(4, false, true, true, false, false));
+        assertEquals(30_000L, BlueOsWatchLink.computeReconnectDelayMs(5, false, true, true, false, false));
+        assertEquals(30_000L, BlueOsWatchLink.computeReconnectDelayMs(12, false, false, true, false, false));
+        assertEquals(3_500L, BlueOsWatchLink.computeReconnectDelayMs(6, false, false, true, true, false));
+        assertEquals(10_000L, BlueOsWatchLink.computeReconnectDelayMs(6, false, false, true, false, true));
+
+        // 5. Status prompt stays calm on background retries (>= 1 failure) to stop 16s UiEvent ring-buffer churn
+        assertEquals("正在复用系统蓝牙连接蓝河手表…", BlueOsWatchLink.directConnectPrompt(true, 0));
+        assertEquals("正在连接蓝河手表（请保持手表腕上车控在前台）", BlueOsWatchLink.directConnectPrompt(false, 0));
+        assertEquals("等待蓝河手表打开腕上车控（打开表端后自动连接）", BlueOsWatchLink.directConnectPrompt(false, 1));
+    }
 }

@@ -1,9 +1,11 @@
 package com.otrong.carcontrol.phone;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -100,5 +102,30 @@ public class WearSessionRegistryTest {
         registry.recordHello(blueLite, "0.7.6", false);
         assertFalse(registry.isLiteSession(blueLite));
         assertEquals(0, registry.trackedSessionCount());
+    }
+
+    @Test
+    public void deduplicatesUnchangedBlueOsStateThemePerSessionUntilThemeChangesOrReconnects() throws Exception {
+        WearSessionRegistry registry = new WearSessionRegistry();
+        WearTransport.Session blueSession = new WearTransport.Session(ModuleRegistry.Wear.BLUEOS_BLE, "blueos:FC:5F", 31L);
+        JSONObject skyDay = new JSONObject()
+                .put("themeId", "sky")
+                .put("mode", "fixed")
+                .put("variant", "day")
+                .put("dayStartMinute", 360)
+                .put("nightStartMinute", 1080);
+
+        // Delivered during hello-reply -> omitted on routine status replies while unchanged
+        registry.recordBlueOsTheme(blueSession, skyDay);
+        assertNull(registry.filterUnchangedBlueOsStateTheme(blueSession, new JSONObject(skyDay.toString())));
+
+        // Variant or theme change is delivered once and then deduplicated again
+        JSONObject skyNight = new JSONObject(skyDay.toString()).put("variant", "night");
+        assertNotNull(registry.filterUnchangedBlueOsStateTheme(blueSession, skyNight));
+        assertNull(registry.filterUnchangedBlueOsStateTheme(blueSession, new JSONObject(skyNight.toString())));
+
+        // Fresh hello or disconnect clears session cache so reconnecting watch always receives initial theme
+        registry.onDisconnected(blueSession);
+        assertNotNull(registry.filterUnchangedBlueOsStateTheme(blueSession, skyNight));
     }
 }

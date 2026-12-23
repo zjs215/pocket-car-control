@@ -6,6 +6,14 @@ import android.appwidget.AppWidgetManager;
  * Pure-Java policy rules decoupling vehicle control authorization and voice dispatch from wearable links.
  */
 final class ControlPolicy {
+    static final long SETUP_DISARM_GRACE_MS = 15_000L;
+
+    enum DisarmDecision {
+        KEEP_ARMED,
+        HOLD_GRACE,
+        DISARM_NOW
+    }
+
     private ControlPolicy() {}
 
     /**
@@ -45,6 +53,30 @@ final class ControlPolicy {
 
     static boolean canArm(boolean hasCard, boolean hasReadyControl) {
         return hasCard && hasReadyControl;
+    }
+
+    /**
+     * Evaluates whether a widget state change should permanently revoke saved control authorization
+     * immediately, hold revocation for a bounded grace window during transient official-app cold
+     * start / refresh skeleton frames (while {@code isArmed()} already blocks dispatch), or keep
+     * authorization intact.
+     */
+    static DisarmDecision evaluateAutoDisarm(boolean hasSavedArmedCard,
+                                             boolean isCurrentlyArmed,
+                                             boolean hasDeferredAuthorization,
+                                             boolean sameBoundAuthorizedCardInSetupOrUnavailable,
+                                             long graceDeadlineElapsedMs,
+                                             long nowElapsedMs) {
+        if (!hasSavedArmedCard || isCurrentlyArmed || hasDeferredAuthorization) {
+            return DisarmDecision.KEEP_ARMED;
+        }
+        if (!sameBoundAuthorizedCardInSetupOrUnavailable) {
+            return DisarmDecision.DISARM_NOW;
+        }
+        if (graceDeadlineElapsedMs <= 0L || nowElapsedMs < graceDeadlineElapsedMs) {
+            return DisarmDecision.HOLD_GRACE;
+        }
+        return DisarmDecision.DISARM_NOW;
     }
 
     static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,

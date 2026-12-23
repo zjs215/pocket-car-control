@@ -854,3 +854,64 @@ test('dial.settings toggle updates showSettings, closes open settings when hidde
   assert.equal(h.getRender().showSettings, false)
   assert.equal(h.getRender().settingsOpen, false)
 })
+
+test('wear-session-core skips redundant savePrefs when incoming remote theme matches current phoneTheme', async () => {
+  const { createWearGarageSession } = await import('../src/lib/wear-session-core.mjs')
+  const { CLASSIC_THEME, readThemeConfig, groupSlotRows, resolveActionIcon } = await import('../src/lib/appearance.mjs')
+  let savePrefsCalls = 0
+  const outbound = []
+  const session = createWearGarageSession({
+    view: { slotRows: [], confirmVisible: false, settingsOpen: false, themeEditorOpen: false, themeDay: true },
+    classicTheme: CLASSIC_THEME,
+    readThemeConfig,
+    groupSlotRows,
+    resolveActionIcon,
+    isTransportOnline: () => true,
+    sendWirePayload: (payload) => outbound.push(typeof payload === 'string' ? JSON.parse(payload) : payload),
+    onSavePrefs: () => { savePrefsCalls++ },
+    schedule: () => 1,
+    cancelSchedule: () => {},
+    now: () => 10000
+  })
+  session.enterForeground()
+  session.requestHello()
+
+  const skyDay = { themeId: 'sky', mode: 'fixed', variant: 'day', dayStartMinute: 360, nightStartMinute: 1080 }
+  session.onPhoneMessage({
+    v: 1,
+    id: outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.8.7',
+    brand: 'QIYUAN',
+    brandName: '长安启源',
+    haptics: true,
+    trigger: 'dialog',
+    theme: skyDay,
+    bandDisplay: { twoPage: false, revision: 0 },
+    features: ['confirm', 'cancel', 'refresh', 'theme_config_v1', 'band_display']
+  })
+  assert.equal(savePrefsCalls, 1, 'initial sky theme persists prefs once')
+
+  // Repeated config/status reply with identical theme must NOT trigger onSavePrefs()
+  session.onPhoneMessage({
+    v: 1,
+    id: 'cfg_repeat_theme',
+    type: 'config',
+    haptics: true,
+    trigger: 'dialog',
+    theme: Object.assign({}, skyDay)
+  })
+  assert.equal(savePrefsCalls, 1, 'unchanged phoneTheme must not trigger savePrefs()')
+
+  // Changing theme variant persists once
+  session.onPhoneMessage({
+    v: 1,
+    id: 'cfg_night_theme',
+    type: 'config',
+    haptics: true,
+    trigger: 'dialog',
+    theme: Object.assign({}, skyDay, { variant: 'night' })
+  })
+  assert.equal(savePrefsCalls, 2, 'changed phoneTheme persists once')
+})

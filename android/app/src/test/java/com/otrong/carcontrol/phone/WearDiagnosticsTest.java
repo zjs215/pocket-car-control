@@ -383,4 +383,57 @@ public final class WearDiagnosticsTest {
                 1_700_000_002_000L, "已转交官方", "米家语音切换车锁", false);
         assertFalse(XiaomiLink.isObsoletePersistedWarning(voiceEvent, WearDeviceMode.AUTO, false));
     }
+
+    @Test public void diagnosticSummaryIsolatesNonVelaModesAndNeverDuplicatesModePrefix() {
+        String blueOsSummary = WearLink.formatDiagnosticSummary(
+                WearDeviceMode.BLUEOS,
+                "未解析到穿戴服务 (小米运动健康: 未安装)",
+                "",
+                true,
+                "vivo WATCH 6 E67 (3E:67)",
+                "等待蓝河手表打开腕上车控（打开表端后自动连接）",
+                false,
+                "未配对",
+                "");
+        assertEquals(
+                "模式=blueos | 蓝河手表: vivo WATCH 6 E67 (3E:67) (等待蓝河手表打开腕上车控（打开表端后自动连接）)",
+                blueOsSummary);
+        assertFalse(blueOsSummary.contains("小米运动健康"));
+
+        String zeppSummary = WearLink.formatDiagnosticSummary(
+                WearDeviceMode.ZEPP_OS,
+                "未解析到穿戴服务 (小米运动健康: 未安装)",
+                "",
+                false,
+                "未绑定",
+                "",
+                true,
+                "Amazfit Balance",
+                "已连接");
+        assertEquals("模式=zepp | 华米手表: Amazfit Balance (已连接)", zeppSummary);
+
+        String androidWatchSummary = WearLink.formatDiagnosticSummary(
+                WearDeviceMode.ANDROID_WATCH,
+                "未检查",
+                "等待手表连接（蓝牙直连）",
+                false,
+                "未绑定",
+                "",
+                false,
+                "未配对",
+                "");
+        assertEquals("模式=android_watch | 安卓手表: 等待手表连接（蓝牙直连）", androidWatchSummary);
+
+        String autoSummary = WearLink.formatDiagnosticSummary(
+                WearDeviceMode.AUTO,
+                "服务包 com.mi.health · 小米运动健康 3.35.0",
+                "",
+                false,
+                "未绑定",
+                "",
+                false,
+                "未配对",
+                "");
+        assertEquals("模式=auto | 服务包 com.mi.health · 小米运动健康 3.35.0", autoSummary);
+    }
 }

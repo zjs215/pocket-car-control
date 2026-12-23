@@ -654,7 +654,12 @@ export function createWearGarageSession(options) {
     }
     if (!isLite && msg.theme && typeof msg.theme === 'object') {
       const parsedTheme = readThemeConfig(msg.theme)
-      if (parsedTheme) {
+      if (parsedTheme && (!phoneTheme
+          || phoneTheme.themeId !== parsedTheme.themeId
+          || phoneTheme.mode !== parsedTheme.mode
+          || phoneTheme.variant !== parsedTheme.variant
+          || phoneTheme.dayStartMinute !== parsedTheme.dayStartMinute
+          || phoneTheme.nightStartMinute !== parsedTheme.nightStartMinute)) {
         phoneTheme = parsedTheme
         changed = true
       }

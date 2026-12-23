@@ -8,7 +8,7 @@
             <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
-            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">总里程: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
+            <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">总续航: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
             <div class="range-breakdown range-breakdown-summary" if="{{ rangeBreakdown.length }}">
               <div class="range-breakdown-reading" for="{{ rangeBreakdown }}" tid="id">
                 <image class="{{ 'range-breakdown-icon' + (layoutProfile === 'capsule' ? ' range-breakdown-icon-narrow' : '') }}" src="{{ '/common/images/energy-' + $item.id + '.png' }}"></image>
