@@ -23,11 +23,11 @@ import java.util.stream.Collectors;
 /** Local automatic lock and unlock plans for places and phone-local times. */
 final class GalaxyUnlockProfiles {
     static final int DEFAULT_DBM = -75;
-    static final int MIN_DBM = -90;
-    static final int MAX_DBM = -55;
+    static final int MIN_DBM = -95;
+    static final int MAX_DBM = -50;
     static final int DEFAULT_LOCK_DBM = -85;
-    static final int MIN_LOCK_DBM = -100;
-    static final int MAX_LOCK_DBM = -80;
+    static final int MIN_LOCK_DBM = -105;
+    static final int MAX_LOCK_DBM = -60;
     static final int MIN_DISTANCE_GAP_DBM = 5;
     static final int EVERY_DAY = 0x7f;
     static final double MAX_ACCURACY_METRES = 2_500;
@@ -104,7 +104,7 @@ final class GalaxyUnlockProfiles {
 
         Actions {
             unlockDbm = clamp(unlockDbm);
-            lockDbm = Math.max(MIN_LOCK_DBM, Math.min(MAX_LOCK_DBM, lockDbm));
+            lockDbm = clampLock(lockDbm);
         }
 
         boolean enabled(ControlDirection direction) {
@@ -117,6 +117,10 @@ final class GalaxyUnlockProfiles {
     }
 
     static int maxLockDbm(int unlockDbm) { return Math.min(MAX_LOCK_DBM, unlockDbm - MIN_DISTANCE_GAP_DBM); }
+
+    static int minUnlockDbm(int lockDbm) { return Math.max(MIN_DBM, Math.min(MAX_DBM, lockDbm + MIN_DISTANCE_GAP_DBM)); }
+
+    static int clampLock(int dbm) { return Math.max(MIN_LOCK_DBM, Math.min(MAX_LOCK_DBM, dbm)); }
 
     record Profile(String id, String name, Point point, Actions actions, List<Period> periods, String nearbyAddress,
                    boolean enabled) {

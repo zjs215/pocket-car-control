@@ -727,14 +727,45 @@ final class BluetoothKeyPanelController {
             case LYNK -> app.lynkKey.nearQuickNoticeEnabled();
             case GENERIC -> app.genericKey.nearQuickNoticeEnabled();
         };
+        GalaxyUnlockProfiles targetProfiles = switch (backend) {
+            case GALAXY -> proximity == null ? null : proximity.unlockProfiles();
+            case LYNK -> app.lynkKey.unlockProfiles();
+            case GENERIC -> app.genericKey.unlockProfiles();
+        };
+        GenericKeyProfile existingBefore = adapter.existingProfile();
+        boolean hasExistingBefore = existingBefore != null && existingBefore.isValid();
+        KeySetupAdvisor.DistancePreset initialDistPreset = KeySetupAdvisor.DistancePreset.STANDARD;
+        if (hasExistingBefore && targetProfiles != null) {
+            var defs = targetProfiles.defaults();
+            initialDistPreset = KeySetupAdvisor.DistancePreset.matching(
+                    curUnlock, defs.unlockDbm(), curLock, defs.lockDbm());
+        }
         new KeySetupWizardDialog(activity, app, dialogs, adapter, curUnlock, curLock, curNotice,
                 new KeySetupWizardDialog.CompletionHandler() {
                     @Override
                     public String completeWizard(GenericKeyProfile profile, KeySetupAdvisor.ActionPreset preset) {
+                        return completeWizard(profile, preset, null);
+                    }
+
+                    @Override
+                    public String completeWizard(GenericKeyProfile profile,
+                                                 KeySetupAdvisor.ActionPreset preset,
+                                                 KeySetupAdvisor.DistancePreset distancePreset) {
                         GenericKeyProfile existing = adapter.existingProfile();
                         boolean keepExisting = existing != null && existing.isValid();
                         String err = adapter.saveAndBind(profile, keepExisting);
                         if (err != null) return err;
+                        if (distancePreset != null && targetProfiles != null) {
+                            var prevDefs = targetProfiles.defaults();
+                            targetProfiles.setDefaults(new GalaxyUnlockProfiles.Actions(
+                                    preset != null ? preset.unlock : prevDefs.unlock(),
+                                    distancePreset.unlockDbm,
+                                    preset != null ? preset.lock : prevDefs.lock(),
+                                    distancePreset.lockDbm,
+                                    prevDefs.pocketUnlock(),
+                                    prevDefs.preferNotification(),
+                                    prevDefs.pauseWhenPlugged()));
+                        }
                         applyActionPreset(backend, proximity, preset);
                         renderIfReady();
                         startKeyMonitoring(backend, proximity);
@@ -746,7 +777,7 @@ final class BluetoothKeyPanelController {
                         new GenericKeyBindDialog(activity, app, dialogs,
                                 BluetoothKeyPanelController.this::renderIfReady, adapter).show();
                     }
-                }).show();
+                }).withInitialDistancePreset(initialDistPreset).show();
     }
 
     private void applyActionPreset(Backend backend, GalaxyProximity proximity, KeySetupAdvisor.ActionPreset preset) {
