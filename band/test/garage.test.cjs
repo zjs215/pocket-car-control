@@ -2808,6 +2808,49 @@ test('Jiyue five controls fit the short rectangular two-page screen with setting
   assert.ok(28 + 32 + cells.length * (8 + height) + 44 <= 396)
 })
 
+test('REDMI Watch 6 (432x514) and Watch 4 (390x450) four-control shortRect shells avoid CSS cascade override and vertical clipping', () => {
+  const fixture = hapticsFixture(new Map([['rect-two-page', 'on']]))
+  fixture.native['@app-module/system.device'] = {
+    getInfo({ success }) { success({ screenWidth: 432, screenHeight: 514, screenShape: 'rect' }) }
+  }
+  const link = start(fixture)
+  const mapped = ['lock', 'climate', 'trunk', 'sentry']
+  link.hello({ brand: 'ZEEKR' })
+  link.reply({ brand: 'ZEEKR', brandControls: true, mapped, available: mapped, vehicle: { electricKm: 452, motion: '已驻车' } })
+  assert.equal(link.page.useTwoPageShell, true)
+  assert.equal(link.page.shortRect, true)
+  assert.match(link.page.watchControlsUi.controlsPage, /watch-controls-page-short/)
+  const nodes = walk([link.render()])
+  const cells = nodes.filter(n => n.classes.includes('watch-cell-rect-short'))
+  assert.equal(cells.length, 4)
+
+  for (const uxRel of ['../src/pages/garage/index.ux', '../src/pages/garage/lite.ux']) {
+    const ux = readFileSync(path.join(__dirname, uxRel), 'utf8')
+    const rectPos = ux.indexOf('.watch-cell-rect {')
+    const shortPos = ux.indexOf('.watch-cell-rect-short {')
+    const fivePos = ux.indexOf('.watch-cell-five {')
+    assert.ok(rectPos > 0 && shortPos > rectPos && fivePos > shortPos,
+      `${uxRel} must keep .watch-cell-rect < .watch-cell-rect-short < .watch-cell-five cascade order`)
+  }
+
+  const indexUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
+  const shortCellH = Number(indexUx.match(/[.]watch-cell-rect-short\s*\{\s*height:\s*(\d+)px/)[1])
+  const shortSettingsBlock = indexUx.match(/[.]watch-settings-pill-short\s*\{([^}]+)\}/)[1]
+  const shortSettingsH = Number(shortSettingsBlock.match(/height:\s*(\d+)px/)[1])
+  const shortSettingsMt = Number(shortSettingsBlock.match(/margin-top:\s*(\d+)px/)[1])
+  // Must fit both REDMI Watch 6 (399.8 design px) and REDMI Watch 4 (387.7 design px)
+  const controlsTotal = 12 + 32 + 4 * (8 + shortCellH) + shortSettingsMt + shortSettingsH + 16
+  assert.ok(controlsTotal <= 387, `shortRect 4-control height ${controlsTotal} exceeds 387px budget`)
+
+  const compiledStyles = new Map(link.page.style.map(e => [e && e[0] && e[0][0] && e[0][0][1], e[1]]))
+  const rectIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-rect')
+  const shortIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-rect-short')
+  const fiveIdx = link.page.style.findIndex(e => e && e[0] && e[0][0] && e[0][0][1] === 'watch-cell-five')
+  assert.ok(rectIdx >= 0 && shortIdx > rectIdx && fiveIdx > shortIdx,
+    'compiled style table must keep watch-cell-rect < watch-cell-rect-short < watch-cell-five')
+  assert.equal(compiledStyles.get('watch-cell-rect-short').height, '56px')
+})
+
 test('Full RPK capsule layout recognizes narrow strip screens and stacks vertical cards and confirmation buttons', () => {
   for (const info of [
     { screenWidth: 192, screenHeight: 490, screenShape: 'rect' },

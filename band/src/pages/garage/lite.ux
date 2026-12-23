@@ -470,8 +470,8 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 }
 
   .watch-car-short {
-  height: 138px;
-  margin-top: 10px;
+  height: 120px;
+  margin-top: 8px;
 }
 
   .watch-hero-header-no-car {
@@ -493,6 +493,11 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 
   .watch-controls-page-tall {
   padding: 14px 18px 14px;
+  justify-content: flex-start;
+}
+
+  .watch-controls-page-short {
+  padding: 12px 20px 16px;
   justify-content: flex-start;
 }
 
@@ -523,6 +528,10 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
   .watch-cell-rect {
   width: 296px;
   height: 76px;
+}
+
+  .watch-cell-rect-short {
+  height: 56px;
 }
 
   .watch-cell-five {

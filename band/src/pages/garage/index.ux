@@ -1297,8 +1297,8 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-car-short {
-  height: 138px;
-  margin-top: 12px;
+  height: 120px;
+  margin-top: 8px;
 }
 
   .watch-car-circle {
@@ -1329,6 +1329,11 @@ export default createGaragePage({ lite: false })
   padding: 14px 18px 14px;
 }
 
+  .watch-controls-page-short {
+  padding: 12px 20px 16px;
+  justify-content: flex-start;
+}
+
   .watch-top-pill-tall {
   height: 32px;
   padding: 0 14px;
@@ -1355,6 +1360,10 @@ export default createGaragePage({ lite: false })
   .watch-cell-rect {
   width: 296px;
   height: 76px;
+}
+
+  .watch-cell-rect-short {
+  height: 56px;
 }
 
   .watch-cell-five {
@@ -1386,8 +1395,9 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-settings-pill-short {
-  height: 44px;
-  border-radius: 22px;
+  height: 40px;
+  margin-top: 10px;
+  border-radius: 20px;
 }
 
   .watch-settings-icon-tall {
