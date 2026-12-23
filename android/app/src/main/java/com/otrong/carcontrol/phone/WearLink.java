@@ -103,16 +103,50 @@ final class WearLink {
     String diagnosticSummary() {
         WearDeviceMode mode = deviceMode();
         XiaomiLink xiaomi = vela();
-        String base = "模式=" + mode.id + " | " + (xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary());
-        if (mode.showsBlueOsControls() || hasBlueOsTarget()) {
-            String blueStatus = blueOsStatus();
-            base = base + " | 蓝河手表: " + blueOsTargetSummary() + (blueStatus.isEmpty() ? "" : " (" + blueStatus + ")");
+        BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
+        return formatDiagnosticSummary(
+                mode,
+                xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary(),
+                watch == null ? "" : watch.status(),
+                hasBlueOsTarget(),
+                blueOsTargetSummary(),
+                blueOsStatus(),
+                hasZeppTarget(),
+                zeppTargetSummary(),
+                zeppStatus());
+    }
+
+    static String formatDiagnosticSummary(WearDeviceMode mode,
+                                          String velaEnvironment,
+                                          String sppStatus,
+                                          boolean hasBlueOsTarget,
+                                          String blueOsTargetSummary,
+                                          String blueOsStatus,
+                                          boolean hasZeppTarget,
+                                          String zeppTargetSummary,
+                                          String zeppStatus) {
+        WearDeviceMode resolved = mode == null ? WearDeviceMode.AUTO : mode;
+        StringBuilder base = new StringBuilder("模式=").append(resolved.id);
+        if (resolved.runsVela()) {
+            String vela = (velaEnvironment == null || velaEnvironment.isEmpty()) ? "未检查" : velaEnvironment;
+            base.append(" | ").append(vela);
+        } else if (resolved == WearDeviceMode.ANDROID_WATCH) {
+            String spp = (sppStatus == null || sppStatus.isEmpty()) ? "经典蓝牙 SPP" : "安卓手表: " + sppStatus;
+            base.append(" | ").append(spp);
         }
-        if (mode.showsZeppControls() || hasZeppTarget()) {
-            String zStatus = zeppStatus();
-            base = base + " | 华米手表: " + zeppTargetSummary() + (zStatus.isEmpty() ? "" : " (" + zStatus + ")");
+        if (resolved.showsBlueOsControls() || hasBlueOsTarget) {
+            String target = (blueOsTargetSummary == null || blueOsTargetSummary.isEmpty()) ? "未绑定" : blueOsTargetSummary;
+            String state = blueOsStatus == null ? "" : blueOsStatus;
+            base.append(" | 蓝河手表: ").append(target);
+            if (!state.isEmpty()) base.append(" (").append(state).append(")");
         }
-        return base;
+        if (resolved.showsZeppControls() || hasZeppTarget) {
+            String target = (zeppTargetSummary == null || zeppTargetSummary.isEmpty()) ? "未配对" : zeppTargetSummary;
+            String state = zeppStatus == null ? "" : zeppStatus;
+            base.append(" | 华米手表: ").append(target);
+            if (!state.isEmpty()) base.append(" (").append(state).append(")");
+        }
+        return base.toString();
     }
 
     boolean hasBlueOsTarget() {
@@ -390,7 +424,9 @@ final class WearLink {
 
     private void close(ModuleRegistry.Wear entry) {
         if (!active.containsKey(entry)) return;
-        if (entry == ModuleRegistry.Wear.VELA) lastVelaEnvironment = diagnosticSummary();
+        if (entry == ModuleRegistry.Wear.VELA && active.get(entry) instanceof XiaomiLink xiaomi) {
+            lastVelaEnvironment = xiaomi.environmentSummary();
+        }
         generations.remove(entry);
         WearTransport transport = active.remove(entry);
         for (Device device : List.copyOf(sessions.keySet())) {
