@@ -603,9 +603,34 @@ final class LiAuto {
         return action == CarAction.LI_REMOTE || action == CarAction.LOCK || action == CarAction.TRUNK || action == CarAction.WINDOW_OPEN;
     }
 
+    private static final java.util.regex.Pattern GUEST_OR_UNBOUND_STATUS = java.util.regex.Pattern.compile(
+            ".*(未登录|登录已?失效|未选择车辆|无可用车辆|过期|暂无车辆|无车辆|未绑定|当前车辆不支持|车端已关闭数据分享|开启你的蔚来之旅|开启乐道之旅|开启您的爱车之旅|开启您的随车管家|绑定爱车并激活车控|开启您的爱车生活|开始探索红旗之旅).*");
+
+    static boolean isExplicitUnboundName(String name) {
+        if (name == null) return false;
+        String trimmed = name.trim();
+        return trimmed.equals("无车辆")
+                || trimmed.equals("选择我的车辆")
+                || trimmed.equals("未登录")
+                || trimmed.equals("请登录")
+                || trimmed.equals("点击登录");
+    }
+
+    static boolean isBlankOrPlaceholderName(String name) {
+        if (name == null) return true;
+        String trimmed = name.trim();
+        return trimmed.isEmpty() || trimmed.equals("--") || trimmed.equals("—");
+    }
+
     static boolean available(boolean login, boolean car, String name, String status) {
-        return !login && car && !name.isEmpty() && !name.equals("--") && !name.equals("无车辆") && !name.equals("选择我的车辆")
-                && !status.matches(".*(未登录|登录已?失效|未选择车辆|无可用车辆|过期|暂无车辆|无车辆|未绑定|离线|升级中|OTA|不可用|当前车辆不支持|车端已关闭数据分享|开启你的蔚来之旅|开启乐道之旅|开启您的爱车之旅|开始探索红旗之旅|维修中|行驶中).*");
+        return available(login, car, name, status, false);
+    }
+
+    static boolean available(boolean login, boolean car, String name, String status, boolean hasOwnerEvidence) {
+        if (login || !car || isExplicitUnboundName(name)) return false;
+        if (isBlankOrPlaceholderName(name) && !hasOwnerEvidence) return false;
+        String cleanStatus = status == null ? "" : status;
+        return !GUEST_OR_UNBOUND_STATUS.matcher(cleanStatus).matches();
     }
 
     static WidgetIcons.Match match(CarAction action, String label, WidgetIcons.Match icon, String status) {

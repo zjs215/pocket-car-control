@@ -931,6 +931,48 @@ final class WidgetTree {
         return named(root, config.confirm) != null;
     }
 
+    private boolean anyControlSlotLoading(View root) {
+        if (root == null) return false;
+        for (BrandConfig.Slot model : config.slotModels) {
+            ResolvedSlot resolved = resolveSlot(root, model);
+            if (resolved != null && slotLoading(resolved.slotRoot(), model)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasDigitOrRelativeTimeEvidence(String raw) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.matches("[-—\s:/%.kmKM]+")) return false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isDigit(trimmed.charAt(i))) return true;
+        }
+        return trimmed.contains("刚刚") || trimmed.toLowerCase(Locale.ROOT).contains("just now");
+    }
+
+    private boolean hasControlsOwnerTelemetryEvidence(View root) {
+        if (root == null || config.pack == null) return false;
+        for (String timeField : config.pack.times()) {
+            String t = packIdentityText(root, timeField);
+            if (!isTimeLoadingText(t) && !isTransientTimeTipText(t) && hasDigitOrRelativeTimeEvidence(t)) {
+                return true;
+            }
+        }
+        if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, config.pack.total()))) return true;
+        for (String field : config.pack.electrics()) {
+            if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
+        }
+        for (String field : config.pack.batteries()) {
+            if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
+        }
+        for (String field : config.pack.fuels()) {
+            if (hasDigitOrRelativeTimeEvidence(packIdentityText(root, field))) return true;
+        }
+        return false;
+    }
+
     boolean showsGuest(View root) {
         if (config.ownerButtons != null)
             return named(root, config.pack.login()) != null || named(root, config.pack.owner().panel()) == null;
@@ -938,10 +980,13 @@ final class WidgetTree {
             boolean loginVisible = named(root, config.pack.login()) != null
                     || config.pack.noCars().stream().anyMatch(name -> named(root, name) != null)
                     || ("widget_trad_car_4x2".equals(config.pack.layout()) && named(root, "layout_no_car") != null);
-            if (!loginVisible && loading(root) && named(root, config.mileage) == null) return false;
+            if (!loginVisible && (loading(root) || anyControlSlotLoading(root))) return false;
+            boolean carVisible = named(root, config.mileage) != null;
             String vehicle = config.mileageValue.isEmpty() ? "owner" : packIdentityText(root, config.mileageValue);
-            return !LiAuto.available(loginVisible, named(root, config.mileage) != null,
-                    vehicle, packIdentityText(root, config.motion));
+            boolean ownerEvidence = !loginVisible && carVisible && LiAuto.isBlankOrPlaceholderName(vehicle)
+                    && hasControlsOwnerTelemetryEvidence(root);
+            return !LiAuto.available(loginVisible, carVisible,
+                    vehicle, packIdentityText(root, config.motion), ownerEvidence);
         }
         return config == BrandConfig.ZEEKR
                 && (named(root, "fl_visitor") != null || named(root, config.mileage) == null);

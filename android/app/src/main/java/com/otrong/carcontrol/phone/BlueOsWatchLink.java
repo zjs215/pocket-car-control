@@ -89,8 +89,8 @@ final class BlueOsWatchLink implements WearTransport {
     static final long ACTIVE_GATT_REFRESH_COOLDOWN_MS = 12_000L;
     static final long BACKGROUND_GATT_REFRESH_COOLDOWN_MS = 120_000L;
     static final long PASSIVE_BOUND_WAKE_COOLDOWN_MS = 6_000L;
-    static final long FAST_POLL_MS = 220L;
-    static final long IDLE_POLL_MS = 900L;
+    static final long FAST_POLL_MS = 260L;
+    static final long IDLE_POLL_MS = 1_200L;
     static final long STANDBY_POLL_MS = 3_200L;
     static final long WATCH_STANDBY_POLL_MS = 4_800L;
     static final long STANDBY_IDLE_THRESHOLD_MS = 30_000L;
@@ -98,7 +98,7 @@ final class BlueOsWatchLink implements WearTransport {
     static final long STANDBY_ATT_TIMEOUT_MS = 14_000L;
     static final int MAX_TRANSIENT_ATT_RETRIES = 3;
     static final long ATT_BUSY_RETRY_BASE_MS = 450L;
-    static final long CHUNK_WRITE_PACING_MS = 18L;
+    static final long CHUNK_WRITE_PACING_MS = 24L;
 
     private static final String TAG = "BlueOsWatchLink";
     private static final long FAST_WINDOW_MS = 8_000L;
@@ -208,6 +208,7 @@ final class BlueOsWatchLink implements WearTransport {
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
     private String status = "";
+    private int consecutiveServiceMissing;
 
     BlueOsWatchLink(Context context, Handler main, Receiver receiver,
                     Consumer<String> onDisconnect, Runnable onChange, DiagnosticSink diagnostics) {
@@ -935,31 +936,46 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @SuppressLint("MissingPermission")
-    private boolean isTargetWatchOsConnected() {
-        if (!hasTarget() || !hasConnectPermission()) return false;
+    private String findConnectedWatchBleAddress() {
+        if (!hasTarget() || !hasConnectPermission()) return "";
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
-        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        if (adapter == null) return false;
-        List<String> addresses = new ArrayList<>(2);
+        if (manager == null) return "";
         String bound = targetAddress();
-        if (!bound.isEmpty()) addresses.add(bound);
         String cachedBle = effectiveCachedBleAddress();
-        if (!cachedBle.isEmpty() && !cachedBle.equalsIgnoreCase(bound)) {
-            addresses.add(cachedBle);
+        if (!cachedBle.isEmpty() && isAddressBleGattConnected(cachedBle)) {
+            return cachedBle;
         }
-        for (String addr : addresses) {
-            if (isAddressBleGattConnected(addr)) return true;
+        if (!bound.isEmpty() && isAddressBleGattConnected(bound)) {
+            return bound;
+        }
+        List<BluetoothDevice> devices = new ArrayList<>();
+        try {
+            devices.addAll(manager.getConnectedDevices(BluetoothProfile.GATT));
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            devices.addAll(manager.getConnectedDevices(BluetoothProfile.GATT_SERVER));
+        } catch (RuntimeException ignored) {
+        }
+        if (devices.isEmpty()) return "";
+        List<BlueOsCoexistencePolicy.ConnectedBlePeer> peers = new ArrayList<>(devices.size());
+        for (BluetoothDevice device : devices) {
+            if (device == null || device.getAddress() == null) continue;
+            String peerName = "";
+            boolean lowEnergy = true;
             try {
-                BluetoothDevice device = adapter.getRemoteDevice(addr);
-                if (device == null) continue;
-                Method isConnected = BluetoothDevice.class.getMethod("isConnected");
-                if (Boolean.TRUE.equals(isConnected.invoke(device))) {
-                    return true;
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                if (device.getName() != null) peerName = device.getName().trim();
+                lowEnergy = device.getType() != BluetoothDevice.DEVICE_TYPE_CLASSIC;
+            } catch (RuntimeException ignored) {
             }
+            peers.add(new BlueOsCoexistencePolicy.ConnectedBlePeer(device.getAddress(), peerName, lowEnergy));
         }
-        return false;
+        return BlueOsCoexistencePolicy.resolveConnectedBlePeerAddress(bound, cachedBle, targetName(), peers);
+    }
+
+    @SuppressLint("MissingPermission")
+    private boolean isTargetWatchOsConnected() {
+        return !findConnectedWatchBleAddress().isEmpty();
     }
 
     private void scheduleAutoRetry(boolean watchBye) {
@@ -1001,10 +1017,22 @@ final class BlueOsWatchLink implements WearTransport {
             logEvent("bluetooth_off", true);
             return;
         }
+        if (consecutiveConnectFailures == 0) {
+            consecutiveServiceMissing = 0;
+        }
         String bound = targetAddress();
+        String liveBlePeer = findConnectedWatchBleAddress();
+        if (!liveBlePeer.isEmpty() && !liveBlePeer.equalsIgnoreCase(bound)
+                && !liveBlePeer.equalsIgnoreCase(lastConnectedBleAddress)) {
+            lastConnectedBleAddress = liveBlePeer;
+            prefs.edit().putString(PREF_BLE_ADDRESS, liveBlePeer).apply();
+        }
         String cachedBle = effectiveCachedBleAddress();
-        boolean boundBleConnected = isAddressBleGattConnected(bound);
-        boolean cachedBleConnected = !cachedBle.isEmpty() && isAddressBleGattConnected(cachedBle);
+        boolean boundBleConnected = (!liveBlePeer.isEmpty() && liveBlePeer.equalsIgnoreCase(bound))
+                || isAddressBleGattConnected(bound);
+        boolean cachedBleConnected = !cachedBle.isEmpty()
+                && ((!liveBlePeer.isEmpty() && liveBlePeer.equalsIgnoreCase(cachedBle))
+                        || isAddressBleGattConnected(cachedBle));
         String dialAddress = selectPreferredDirectAddress(
                 bound, cachedBle, boundBleConnected, cachedBleConnected, consecutiveConnectFailures);
         boolean dialBleConnected = dialAddress.equalsIgnoreCase(bound)
@@ -1058,6 +1086,7 @@ final class BlueOsWatchLink implements WearTransport {
         // Watching a fresh wakeup advertisement proves the watch BLE stack just became active;
         // allow one fresh GATT cache refresh if Android's bonded cache still misses SERVICE_UUID.
         lastGattCacheRefreshMs = 0L;
+        consecutiveServiceMissing = 0;
         logEvent("scan_device_connect", false);
         connectBluetoothDevice(scannedDevice, true, isAddressBleGattConnected(addr),
                 "已发现蓝河手表广播，正在建立连接…");
@@ -1169,15 +1198,30 @@ final class BlueOsWatchLink implements WearTransport {
     private void handleServiceMissingFinal(int sessionGen) {
         if (!active || generation != sessionGen) return;
         consecutiveConnectFailures++;
+        consecutiveServiceMissing++;
         long now = SystemClock.elapsedRealtime();
+        boolean sharedBleLive = currentAttemptTargetBleConnected || !findConnectedWatchBleAddress().isEmpty();
         requireServiceSignalForPassiveWake = true;
         passiveBoundWakeBlockedUntilMs = now + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
         wakeCooldownUntilMs = now + SERVICE_MISSING_COOLDOWN_MS;
         teardownGatt("service_missing", true);
         setStatus("未发现蓝河车控服务：请先在手表打开「腕上车控」（打开后自动连接）");
-        logEvent("service_missing", true);
+        if (consecutiveServiceMissing == 1) {
+            logEvent("service_missing", true);
+        }
         startWakeScanIfPermitted();
-        scheduleAutoRetry(false);
+        if (sharedBleLive) {
+            main.removeCallbacks(autoRetryTask);
+            if (active && hasTarget() && !connected && gatt == null) {
+                long delayMs = BlueOsCoexistencePolicy.computeCoexistServiceMissingDelayMs(
+                        consecutiveServiceMissing,
+                        screenInteractive,
+                        isWithinRecentSessionWindow(now, lastSessionConnectedMs));
+                main.postDelayed(autoRetryTask, delayMs);
+            }
+        } else {
+            scheduleAutoRetry(false);
+        }
     }
 
     private BluetoothGattCallback createCallback(int sessionGen) {
@@ -1244,8 +1288,10 @@ final class BlueOsWatchLink implements WearTransport {
                         // refresh once the cooldown expires without spamming vivo Health.
                         long now = SystemClock.elapsedRealtime();
                         boolean recentSession = isWithinRecentSessionWindow(now, lastSessionConnectedMs);
-                        boolean refreshBlocked = gattCacheRefreshed
-                                || isGattRefreshOnCooldown(now, lastGattCacheRefreshMs, recentSession, screenInteractive);
+                        boolean refreshBlocked = !BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(
+                                gattCacheRefreshed,
+                                consecutiveServiceMissing,
+                                isGattRefreshOnCooldown(now, lastGattCacheRefreshMs, recentSession, screenInteractive));
                         if (decideMissingServiceAction(refreshBlocked, client)
                                 == MissingServiceAction.REFRESH_AND_REDISCOVER) {
                             gattCacheRefreshed = true;
@@ -1281,6 +1327,7 @@ final class BlueOsWatchLink implements WearTransport {
                         }
                     } catch (RuntimeException ignored) {
                     }
+                    consecutiveServiceMissing = 0;
                     rxAssembler.reset();
                     markTraffic();
                     setStatus("蓝河手表已连接");
@@ -1404,7 +1451,9 @@ final class BlueOsWatchLink implements WearTransport {
                 watchInStandby = false;
                 markTraffic();
                 byte[] cursorFrame = BlueOsBleFrames.buildPhoneCursorFrame(step.msgId(), step.nextCursor());
-                enqueueAtt(new AttOp(OpKind.WRITE, cursorFrame, this::enqueueImmediateRead, reason -> {}));
+                enqueueAtt(new AttOp(OpKind.WRITE, cursorFrame,
+                        () -> main.postDelayed(this::enqueueImmediateRead, BlueOsCoexistencePolicy.CURSOR_READ_PACING_MS),
+                        reason -> {}));
             }
             case COMPLETE -> {
                 watchInStandby = false;

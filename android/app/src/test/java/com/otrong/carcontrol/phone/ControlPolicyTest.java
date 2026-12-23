@@ -64,4 +64,27 @@ public final class ControlPolicyTest {
         assertTrue(KeyMonitorRestartReceiver.shouldEnable(false, true, false));
         assertTrue(KeyMonitorRestartReceiver.shouldEnable(false, false, true));
     }
+
+    @Test public void holdsAutoDisarmDuringTransientWidgetColdStartFlickerAndDisarmsOnSustainedLogoutOrUnbind() {
+        long t0 = 10_000L;
+        long deadline = t0 + ControlPolicy.SETUP_DISARM_GRACE_MS;
+
+        // 1. Bound authorized card enters transient setup/cold-start frame -> HOLD_GRACE up to 15s
+        assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
+                ControlPolicy.evaluateAutoDisarm(true, false, false, true, 0L, t0));
+        assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
+                ControlPolicy.evaluateAutoDisarm(true, false, false, true, deadline, t0 + 3_000L));
+
+        // 2. Recovery RemoteViews frame within grace window restores KEEP_ARMED
+        assertEquals(ControlPolicy.DisarmDecision.KEEP_ARMED,
+                ControlPolicy.evaluateAutoDisarm(true, true, false, false, deadline, t0 + 2_000L));
+
+        // 3. Sustained logout beyond 15s grace window triggers DISARM_NOW
+        assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
+                ControlPolicy.evaluateAutoDisarm(true, false, false, true, deadline, deadline));
+
+        // 4. Unbound card, mismatched cardId, or changed brandpack authorization disarms immediately (0ms)
+        assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
+                ControlPolicy.evaluateAutoDisarm(true, false, false, false, 0L, t0));
+    }
 }

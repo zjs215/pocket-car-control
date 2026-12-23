@@ -444,8 +444,11 @@ final class LynkKeyAutomation {
             return app.hasDeferredControlAuthorization() && savedId >= 0 && app.widgets.hasPersistedCard(savedId)
                     ? CardState.LOADING : CardState.UNAUTHORIZED;
         }
-        if (!app.isArmed()) return CardState.UNAUTHORIZED;
         int savedId = prefs.getInt(WIDGET_ID, -1);
+        if (!app.isArmed()) {
+            return (card.id == savedId && app.hasTransientSetupAuthorizationHold())
+                    ? CardState.LOADING : CardState.UNAUTHORIZED;
+        }
         if (card.id != savedId) return CardState.NEEDS_REVIEW;
         String liveSig = app.widgets.keyCardSignature(app.widgets.providerIdentity());
         if (liveSig.isEmpty()) return CardState.LOADING;

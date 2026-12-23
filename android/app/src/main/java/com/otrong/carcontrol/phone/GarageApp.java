@@ -104,6 +104,8 @@ public final class GarageApp extends Application {
     private String wearableTriggerMode = TRIGGER_DIALOG;
     private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private long setupDisarmDeadlineElapsedMs;
+    private final Runnable setupDisarmTimeoutTask = this::onSetupDisarmGraceExpired;
     record UiEvent(long time, String title, String detail, boolean warning) {}
     private final UiEventLog uiEvents = new UiEventLog(
             flush -> main.postDelayed(flush, 5_000), this::saveUiEvents);
@@ -205,7 +207,7 @@ public final class GarageApp extends Application {
         host.setImmediateParsePolicy(() -> ControlPolicy.shouldParseWidgetImmediately(
                 screenVisible,
                 host.isConfiguring(),
-                hasDeferredControlAuthorization(),
+                hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold(),
                 link != null && link.hasConfirmedSessions(),
                 QuickTiles.hasListeningTiles(),
                 actions != null && actions.hasPendingWidgetObservation()));
@@ -879,7 +881,9 @@ public final class GarageApp extends Application {
             link.broadcastConfigBySession(session -> {
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
-                    return link.sessions().isLiteSession(session) ? blueOsLitePayload : blueOsPayload;
+                    boolean lite = link.sessions().isLiteSession(session);
+                    link.sessions().recordBlueOsTheme(session, lite ? null : blueOsTheme);
+                    return lite ? blueOsLitePayload : blueOsPayload;
                 }
                 if (transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) return zeppPayload;
                 if (transport == ModuleRegistry.Wear.VELA) return velaPayload;
@@ -1409,7 +1413,7 @@ public final class GarageApp extends Application {
     void updateWidgetListening() {
         syncRestartReceiver();
         if (widgets == null) return;
-        boolean armed = isArmed() || hasDeferredControlAuthorization();
+        boolean armed = isArmed() || hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold();
         boolean keyMonitoringRunning = wantsAnyKeyMonitoring();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
@@ -1442,7 +1446,13 @@ public final class GarageApp extends Application {
                 .remove(ARMED_PACK_VERSION).remove(ARMED_PACK_SHA256).apply();
     }
 
+    private void clearSetupDisarmGrace() {
+        main.removeCallbacks(setupDisarmTimeoutTask);
+        setupDisarmDeadlineElapsedMs = 0L;
+    }
+
     private void clearControlAuthorization() {
+        clearSetupDisarmGrace();
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
         clearSavedAuthorization();
     }
@@ -1452,6 +1462,33 @@ public final class GarageApp extends Application {
                 && widgets != null && widgets.primary() == null
                 && matchesControlAuthorization(armedCardId)
                 && widgets.hasPersistedCard(armedCardId);
+    }
+
+    private boolean isBoundAuthorizedCardInTransientSetup() {
+        if (brand.readOnly() || armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID || widgets == null) {
+            return false;
+        }
+        GalaxyWidgets.Card card = widgets.primary();
+        return card != null
+                && card.id == armedCardId
+                && matchesControlAuthorization(card.id)
+                && brand.recognizedIconsOnly()
+                && (widgets.showsSetup(card) || widgets.showsUnavailable(card));
+    }
+
+    boolean hasTransientSetupAuthorizationHold() {
+        return setupDisarmDeadlineElapsedMs > 0L
+                && SystemClock.elapsedRealtime() < setupDisarmDeadlineElapsedMs
+                && isBoundAuthorizedCardInTransientSetup();
+    }
+
+    private void onSetupDisarmGraceExpired() {
+        setupDisarmDeadlineElapsedMs = 0L;
+        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                && !isArmed()
+                && !hasDeferredControlAuthorization()) {
+            disarm();
+        }
     }
 
     void tryResumeKeyMonitoring() {
@@ -1505,6 +1542,7 @@ public final class GarageApp extends Application {
         boolean hasReady = card != null && widgets.resolve().values().stream()
                 .anyMatch(BrandAdapter.Control::ready);
         if (ControlPolicy.canArm(card != null, hasReady)) {
+            clearSetupDisarmGrace();
             ControlPolicy.AuthorizationRecord record = ControlPolicy.AuthorizationRecord.forBrand(
                     brand.id, card.id, brand.external(), brand.pack);
             armedCardId = card.id;
@@ -1592,8 +1630,25 @@ public final class GarageApp extends Application {
                 && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && widgets.hasPersistedCard(armedCardId)) {
             widgets.restore();
         }
-        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()
-                && !hasDeferredControlAuthorization()) {
+        long nowElapsed = SystemClock.elapsedRealtime();
+        ControlPolicy.DisarmDecision disarmDecision = ControlPolicy.evaluateAutoDisarm(
+                armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID,
+                isArmed(),
+                hasDeferredControlAuthorization(),
+                isBoundAuthorizedCardInTransientSetup(),
+                setupDisarmDeadlineElapsedMs,
+                nowElapsed);
+        if (disarmDecision == ControlPolicy.DisarmDecision.KEEP_ARMED) {
+            clearSetupDisarmGrace();
+        } else if (disarmDecision == ControlPolicy.DisarmDecision.HOLD_GRACE) {
+            if (setupDisarmDeadlineElapsedMs <= 0L) {
+                setupDisarmDeadlineElapsedMs = nowElapsed + ControlPolicy.SETUP_DISARM_GRACE_MS;
+                main.removeCallbacks(setupDisarmTimeoutTask);
+                main.postDelayed(setupDisarmTimeoutTask, ControlPolicy.SETUP_DISARM_GRACE_MS);
+            }
+            updateWidgetListening();
+        } else {
+            clearSetupDisarmGrace();
             disarm();
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
@@ -1692,9 +1747,11 @@ public final class GarageApp extends Application {
                     }
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                         boolean blueOsLite = link.sessions().isLiteSession(session);
+                        JSONObject blueOsTheme = blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply());
+                        link.sessions().recordBlueOsTheme(session, blueOsTheme);
                         return applyBlueOsHelloFields(
                                 hello,
-                                blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply()),
+                                blueOsTheme,
                                 bandDisplay.json(),
                                 blueOsLite);
                     }
@@ -1838,15 +1895,18 @@ public final class GarageApp extends Application {
                     && isBlueOsCompactConfirmReply(base)) {
                 return base;
             }
-            JSONObject response = wireState(base, themeDay);
+            boolean includeRasterAssets = session.transport() != ModuleRegistry.Wear.BLUEOS_BLE
+                    && session.transport() != ModuleRegistry.Wear.ZEPP_LOOPBACK;
+            JSONObject response = wireState(base, themeDay, includeRasterAssets);
             if (session.transport() == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
             } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                 boolean blueOsLite = link.sessions().isLiteSession(session);
-                applyBlueOsStateFields(
-                        response,
-                        blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply()),
-                        bandDisplay.json());
+                JSONObject stateTheme = blueOsLite
+                        ? null
+                        : link.sessions().filterUnchangedBlueOsStateTheme(
+                                session, sanitizeBlueOsTheme(wearableThemeReply()));
+                applyBlueOsStateFields(response, stateTheme, bandDisplay.json());
             } else if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                 applyBlueOsStateFields(response, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json());
             }
@@ -1865,6 +1925,10 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay) throws JSONException {
+        return wireState(response, themeDay, true);
+    }
+
+    JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets) throws JSONException {
         JSONArray available = new JSONArray();
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
@@ -1935,35 +1999,37 @@ public final class GarageApp extends Application {
         if (tapActions.length() > 0) response.put("tapActions", tapActions);
         if (!notice.isEmpty()) response.put("controlNotice", notice);
         if (blocked.length() > 0) response.put("blocked", blocked);
-        Map<String, CarImage.Packaged> icons = widgets.controlIcons(controls, themeDay);
-        if (!icons.isEmpty()) {
-            JSONObject actionIcons = new JSONObject();
-            for (Map.Entry<String, CarImage.Packaged> icon : icons.entrySet()) {
-                CarImage.Packaged packaged = icon.getValue();
-                actionIcons.put(icon.getKey(), new JSONArray().put(packaged.hash()).put(packaged.chunks().size()));
-            }
-            response.put("actionIcons", actionIcons);
-        }
-        if (dialSnapshot.brandProfile().carMode().disablesCarImage()) {
-            response.put("noCarImage", true);
-        } else if (overrideCarImage != null) {
-            loggedMissingCarImage = false;
-            response.put("carImageHash", overrideCarImage.hash())
-                    .put("carImageChunks", overrideCarImage.chunks().size());
-        } else {
-            CarImage.Packaged carImage = widgets.carImage();
-            if (carImage != null) {
-                loggedMissingCarImage = false;
-                response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
-            } else {
-                if (cardDisablesCar) {
-                    response.put("noCarImage", true);
+        if (includeRasterAssets) {
+            Map<String, CarImage.Packaged> icons = widgets.controlIcons(controls, themeDay);
+            if (!icons.isEmpty()) {
+                JSONObject actionIcons = new JSONObject();
+                for (Map.Entry<String, CarImage.Packaged> icon : icons.entrySet()) {
+                    CarImage.Packaged packaged = icon.getValue();
+                    actionIcons.put(icon.getKey(), new JSONArray().put(packaged.hash()).put(packaged.chunks().size()));
                 }
-                if (!loggedMissingCarImage && widgets.read().updatedAt() > 0
-                        && widgets.retainedDisplayCarImage() == null
-                        && !widgets.isPrimaryCarImageRefreshing()) {
-                    loggedMissingCarImage = true;
-                    appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
+                response.put("actionIcons", actionIcons);
+            }
+            if (dialSnapshot.brandProfile().carMode().disablesCarImage()) {
+                response.put("noCarImage", true);
+            } else if (overrideCarImage != null) {
+                loggedMissingCarImage = false;
+                response.put("carImageHash", overrideCarImage.hash())
+                        .put("carImageChunks", overrideCarImage.chunks().size());
+            } else {
+                CarImage.Packaged carImage = widgets.carImage();
+                if (carImage != null) {
+                    loggedMissingCarImage = false;
+                    response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
+                } else {
+                    if (cardDisablesCar) {
+                        response.put("noCarImage", true);
+                    }
+                    if (!loggedMissingCarImage && widgets.read().updatedAt() > 0
+                            && widgets.retainedDisplayCarImage() == null
+                            && !widgets.isPrimaryCarImageRefreshing()) {
+                        loggedMissingCarImage = true;
+                        appendEvent("未提取到官方车辆图", "穿戴端将自动切换为无车图数字仪表布局", true);
+                    }
                 }
             }
         }
