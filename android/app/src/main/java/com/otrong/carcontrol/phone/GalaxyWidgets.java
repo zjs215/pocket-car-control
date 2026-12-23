@@ -706,13 +706,19 @@ class GalaxyWidgets implements BrandAdapter {
         onChange.accept(AppWidgetManager.INVALID_APPWIDGET_ID);
     }
 
+    private boolean showsModelUnavailable(Card card) {
+        return hasNormalLayout(card) && tree.showsModelUnavailable(card.view);
+    }
+
     boolean showsSetup(Card card) {
-        return cards.get(card.id) == card && (card.view.layout.equals(config.setupLayout)
-                || hasNormalLayout(card) && tree.showsGuest(card.view));
+        return cards.get(card.id) == card && !showsModelUnavailable(card)
+                && (card.view.layout.equals(config.setupLayout)
+                        || hasNormalLayout(card) && tree.showsGuest(card.view));
     }
 
     boolean showsUnavailable(Card card) {
-        return cards.get(card.id) == card && card.view.layout.equals(config.unavailableLayout);
+        return cards.get(card.id) == card
+                && (card.view.layout.equals(config.unavailableLayout) || showsModelUnavailable(card));
     }
 
     String layoutName(Card card) {

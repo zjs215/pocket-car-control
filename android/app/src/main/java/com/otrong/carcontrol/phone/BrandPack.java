@@ -582,6 +582,9 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         if (owner != null && !visible.test(owner.panel())) return "owner_panel_hidden";
         if (owner != null && visible.test(owner.loading())) return "widget_loading";
+        if (!visible.test(login) && isModelUnavailableStatus(status)) {
+            return "model_unavailable";
+        }
         if (visible.test(login) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible)) {
             return "login_or_nocar_overlay";
@@ -691,6 +694,13 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     private static boolean hasNegativeNumberToken(String raw) {
         return raw != null && raw.trim().matches("[-−]\\s*\\d+.*");
+    }
+
+    static boolean isModelUnavailableStatus(String rawStatus) {
+        if (rawStatus == null) return false;
+        String trimmed = rawStatus.trim();
+        return !trimmed.isEmpty() && trimmed.matches(
+                ".*(车型适配中|当前车辆不支持|暂时不支持此功能|暂不支持远程|不支持远程车控|不支持车控).*");
     }
 
     private static WidgetReadings.Distance units(String text, String unit) {
