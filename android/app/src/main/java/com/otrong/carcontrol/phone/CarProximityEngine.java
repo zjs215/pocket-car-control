@@ -95,7 +95,7 @@ final class CarProximityEngine {
     CarProximityEngine(GalaxyProximityPolicy.Tuning tuning) {
         this.tuning = tuning == null ? GalaxyProximityPolicy.Tuning.DEFAULT : tuning;
         this.lockPolicy = new GalaxyProximityPolicy(this.tuning);
-        this.unlockPolicy = new GalaxyProximityPolicy(this.tuning);
+        this.unlockPolicy = new GalaxyProximityPolicy(this.tuning.withFarDbm(unlockFarDbm()));
     }
 
     void syncSettings(long nextRevision, long nowElapsedMs) {
@@ -115,7 +115,7 @@ final class CarProximityEngine {
         unlockSelectionRevision = nextRevision;
         clearConnectionApproaches();
         unlockEndReason = "";
-        unlockPolicy = new GalaxyProximityPolicy(tuning);
+        unlockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(unlockFarDbm()));
         upcoming = null;
         addressChangeFar = null;
         clearPocketApproach();
@@ -129,7 +129,7 @@ final class CarProximityEngine {
         lateConnection.interruptConnection();
         reconnectVisit.interruptSamples();
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
-        unlockPolicy = new GalaxyProximityPolicy(tuning);
+        unlockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(unlockFarDbm()));
         lastSampleAtMs = -1;
         departureFarRun = false;
         resetPocketSamples();
@@ -434,12 +434,18 @@ final class CarProximityEngine {
 
     int farDbm() { return lockProfile == null ? tuning.farDbm() : lockProfile.dbm(); }
 
+    int unlockFarDbm() { return Math.max(tuning.farDbm(), farDbm()); }
+
     GalaxyUnlockProfiles.Choice lockProfile() { return lockProfile; }
 
     void selectLockProfile(GalaxyUnlockProfiles.Choice choice) {
         if (Objects.equals(lockProfile, choice)) return;
+        int prevUnlockFarDbm = unlockFarDbm();
         lockProfile = choice;
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
+        if (unlockFarDbm() != prevUnlockFarDbm) {
+            unlockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(unlockFarDbm()));
+        }
         departureFarRun = false;
         clearPocketApproach();
         cancelPocketDeparture();
@@ -605,7 +611,7 @@ final class CarProximityEngine {
                 unlockPolicy.stopWaitingForLock();
             }
         }
-        if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
+        if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(unlockFarDbm()));
         if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) {
             if (fallbackResolved && addressChangeFar.profile().equals(upcoming)) {
                 addressChangeFar = new FarEvidence(addressChangeFar.atMs(), next,
@@ -672,7 +678,7 @@ final class CarProximityEngine {
             boolean trackApproach = allowApproachFallback && !reconnectVisit.confirming() && !unlockPathChosenThisApproach()
                     && unlockPolicy.canTrackApproach();
             if (upcoming == null || tuning.resolveFallbackProfile() && upcoming.fallback()
-                    || rssi <= tuning.farDbm() || trackApproach) {
+                    || rssi <= unlockFarDbm() || trackApproach) {
                 selectUnlockProfile(profileChooser);
             }
             if (upcoming != null) {

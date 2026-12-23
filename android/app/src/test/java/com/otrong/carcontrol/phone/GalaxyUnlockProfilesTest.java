@@ -143,14 +143,53 @@ public final class GalaxyUnlockProfilesTest {
     }
 
     @Test public void farthestUnlockSurvivesSavingAndKeepsTheLockGap() throws Exception {
-        var actions = new GalaxyUnlockProfiles.Actions(true, -90, true, -95);
+        var actions = new GalaxyUnlockProfiles.Actions(true, -95, true, -100);
         var place = new GalaxyUnlockProfiles.Profile("home", "家里", AREA, actions, List.of(), "", true);
         assertTrue(actions.distancesValid());
-        assertFalse(new GalaxyUnlockProfiles.Actions(true, -90, true, -94).distancesValid());
-        assertEquals(-90, GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(place)).actions().unlockDbm());
-        assertEquals(-90, GalaxyUnlockProfiles.fallback(-91).dbm());
+        assertFalse(new GalaxyUnlockProfiles.Actions(true, -95, true, -99).distancesValid());
+        assertEquals(-95, GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(place)).actions().unlockDbm());
+        assertEquals(-95, GalaxyUnlockProfiles.fallback(-96).dbm());
         var lock = new GalaxyUnlockProfiles.Choice("上锁", -85, List.of());
-        assertEquals(-95, GalaxyUnlockProfiles.limitLockDistance(lock, place.choice(ControlDirection.UNLOCK), null).dbm());
+        assertEquals(-100, GalaxyUnlockProfiles.limitLockDistance(lock, place.choice(ControlDirection.UNLOCK), null).dbm());
+    }
+
+    @Test public void widenedRangesSupportEarlyLockAtMinus70ToMinus75AndGenerousHeadroomAtBothEnds() throws Exception {
+        assertEquals(-75, GalaxyUnlockProfiles.DEFAULT_DBM);
+        assertEquals(-85, GalaxyUnlockProfiles.DEFAULT_LOCK_DBM);
+        assertEquals(-95, GalaxyUnlockProfiles.MIN_DBM);
+        assertEquals(-50, GalaxyUnlockProfiles.MAX_DBM);
+        assertEquals(-105, GalaxyUnlockProfiles.MIN_LOCK_DBM);
+        assertEquals(-60, GalaxyUnlockProfiles.MAX_LOCK_DBM);
+
+        // Early lock at -73 / -70 dBm with generous close-end headroom up to -60 dBm (lock) and -50 dBm (unlock)
+        var early73 = new GalaxyUnlockProfiles.Actions(true, -63, true, -73);
+        assertTrue(early73.distancesValid());
+        var early70 = new GalaxyUnlockProfiles.Actions(true, -60, true, -70);
+        assertTrue(early70.distancesValid());
+        var closestHeadroom = new GalaxyUnlockProfiles.Actions(true, -50, true, -60);
+        assertTrue(closestHeadroom.distancesValid());
+        var farthestHeadroom = new GalaxyUnlockProfiles.Actions(true, -95, true, -105);
+        assertTrue(farthestHeadroom.distancesValid());
+
+        // Clamping checks at all four extremes
+        var clampedHigh = new GalaxyUnlockProfiles.Actions(true, -35, true, -45);
+        assertEquals(-50, clampedHigh.unlockDbm());
+        assertEquals(-60, clampedHigh.lockDbm());
+        assertTrue(clampedHigh.distancesValid());
+
+        var clampedLow = new GalaxyUnlockProfiles.Actions(true, -110, true, -120);
+        assertEquals(-95, clampedLow.unlockDbm());
+        assertEquals(-105, clampedLow.lockDbm());
+        assertTrue(clampedLow.distancesValid());
+
+        // Encode/decode round-trip preserves early -72 dBm lock threshold
+        var earlyProfile = new GalaxyUnlockProfiles.Profile(
+                "office", "公司地面车位", AREA,
+                new GalaxyUnlockProfiles.Actions(true, -64, true, -72),
+                List.of(), "", true);
+        var decoded = GalaxyUnlockProfiles.decode(GalaxyUnlockProfiles.encode(earlyProfile));
+        assertEquals(-64, decoded.actions().unlockDbm());
+        assertEquals(-72, decoded.actions().lockDbm());
     }
 
     @Test public void uncheckedPlaceSurvivesSaveWithoutMatchingOrCreatingAnOverlap() throws Exception {

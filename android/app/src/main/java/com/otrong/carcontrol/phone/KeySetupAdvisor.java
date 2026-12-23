@@ -12,25 +12,42 @@ import java.util.function.IntPredicate;
 /**
  * Pure UX decision helpers for Bluetooth Key 2.0:
  * (1) Smart brand BLE candidate scoring, paired HID/BLE key admission, & pinned visibility,
- * (2) 3-preset human-readable distance tiers & live 3-second RSSI median stand-here calibration
- *     with automatic walk-away lock hysteresis pushing, and
+ * (2) 3-preset ("近 / 中 / 远") human-readable distance tiers, anti-mislock safety hints,
+ *     & live RSSI median stand-here calibration with automatic walk-away lock hysteresis pushing, and
  * (3) Quick car-wash pause countdown & onboarding step labels.
  */
 final class KeySetupAdvisor {
     static final int RECOMMENDED_HYSTERESIS_DBM = 10;
+    static final int EARLY_LOCK_WARNING_DBM = -78;
+    static final int AGGRESSIVE_EARLY_LOCK_DBM = -70;
+    static final int FAR_LOCK_NOTICE_DBM = -96;
     private static final int MAX_PINNED_OVERFLOW_CANDIDATES = 8;
 
     enum DistancePreset {
-        CLOSE("贴身 (1–2米)", "适合过道旁或紧凑车位，防路过误开", -68, -80),
-        STANDARD("标准 (2–4米 · 推荐)", "走到门把前一步解锁，离开约 6 米上锁", -75, -85),
-        FAR("较远 (4–6米)", "适合卡片唤醒偏慢车型或常放深背包", -82, -92);
+        CLOSE(
+                "近 · 早锁",
+                "近 · 贴身早锁",
+                "走近车门 1–2 步解锁，离开几步提前上锁（适合过道紧凑车位，或走开 10 米信号仍偏强不锁车的车型）",
+                -64, -74),
+        STANDARD(
+                "中 · 标准",
+                "中 · 标准推荐",
+                "走到门把前约 2–3 步解锁，关门走开约 5–8 米自然上锁（适合大多数车型）",
+                -75, -85),
+        FAR(
+                "远 · 宽松",
+                "远 · 远距宽松",
+                "距车约 5–8 米提前迎宾解锁，走远约 10–15 米才上锁（适合唤醒偏慢车型、放深背包或常绕车拿物）",
+                -85, -95);
 
+        final String shortLabel;
         final String title;
         final String subtitle;
         final int unlockDbm;
         final int lockDbm;
 
-        DistancePreset(String title, String subtitle, int unlockDbm, int lockDbm) {
+        DistancePreset(String shortLabel, String title, String subtitle, int unlockDbm, int lockDbm) {
+            this.shortLabel = shortLabel;
             this.title = title;
             this.subtitle = subtitle;
             this.unlockDbm = unlockDbm;
@@ -38,9 +55,15 @@ final class KeySetupAdvisor {
         }
 
         static DistancePreset matching(int unlockDbm, int lockDbm) {
+            return matching(true, unlockDbm, true, lockDbm);
+        }
+
+        static DistancePreset matching(boolean unlockEnabled, int unlockDbm, boolean lockEnabled, int lockDbm) {
+            if (!unlockEnabled && !lockEnabled) return null;
             for (DistancePreset preset : values()) {
-                if (Math.abs(preset.unlockDbm - unlockDbm) <= 1
-                        && Math.abs(preset.lockDbm - lockDbm) <= 1) {
+                boolean uOk = !unlockEnabled || Math.abs(preset.unlockDbm - unlockDbm) <= 1;
+                boolean lOk = !lockEnabled || Math.abs(preset.lockDbm - lockDbm) <= 1;
+                if (uOk && lOk) {
                     return preset;
                 }
             }
@@ -51,7 +74,7 @@ final class KeySetupAdvisor {
     enum ActionPreset {
         UNLOCK_AND_LOCK(
                 "靠近自动解锁 + 离开自动上锁（推荐）",
-                "走到车门边自动解锁，下车走远约 6 米自动上锁",
+                "走到车门边自动解锁，下车走远自动上锁（下方可选近 / 中 / 远触发距离）",
                 true, true, false),
         LOCK_AND_NOTICE(
                 "仅离开自动上锁 + 近距离车锁通知（稳妥）",
@@ -102,26 +125,94 @@ final class KeySetupAdvisor {
     private KeySetupAdvisor() {}
 
     static String describeSignalDistance(int dbm) {
-        if (dbm >= -63) return "紧贴车旁 (<1 米)";
+        if (dbm >= -56) return "紧贴车门 (<0.5 米)";
+        if (dbm >= -63) return "紧贴车旁 (约 0.5–1 米)";
         if (dbm >= -70) return "贴身距离 (约 1–2 米)";
         if (dbm >= -78) return "标准距离 (约 2–4 米)";
         if (dbm >= -86) return "较远距离 (约 4–6 米)";
-        if (dbm >= -93) return "远离距离 (约 6–9 米)";
-        return "极远距离 (>9 米)";
+        if (dbm >= -93) return "远离距离 (约 6–10 米)";
+        if (dbm >= -100) return "远距边缘 (约 10–15 米)";
+        return "极远弱信号 (>15 米)";
     }
 
     static String shortMeterHint(int dbm) {
-        if (dbm >= -63) return "约 <1 米";
+        if (dbm >= -56) return "约 <0.5 米";
+        if (dbm >= -63) return "约 0.5–1 米";
         if (dbm >= -70) return "约 1–2 米";
         if (dbm >= -78) return "约 2–4 米";
         if (dbm >= -86) return "约 4–6 米";
-        if (dbm >= -93) return "约 6–9 米";
-        return "约 >9 米";
+        if (dbm >= -93) return "约 6–10 米";
+        if (dbm >= -100) return "约 10–15 米";
+        return "约 >15 米";
     }
 
     static String formatThresholdLabel(int dbm) {
         String minusDbm = String.valueOf(dbm).replace('-', '−') + " dBm";
         return shortMeterHint(dbm) + " (" + minusDbm + ")";
+    }
+
+    static String formatWifiThresholdLabel(int dbm) {
+        String minusDbm = String.valueOf(dbm).replace('-', '−') + " dBm";
+        if (dbm >= -68) return "强信号 (" + minusDbm + ")";
+        if (dbm >= -76) return "常规室内信号 (" + minusDbm + ")";
+        return "弱信号边缘 (" + minusDbm + ")";
+    }
+
+    static String describeUnlockThresholdFeel(int dbm) {
+        if (dbm >= -60) {
+            return "体感：手伸到车门把旁才开锁，极少路过误开；若手机常揣深裤兜建议开启下方口袋补偿。";
+        }
+        if (dbm >= -70) {
+            return "体感：走近车身 1–2 步开锁，适合过道旁或紧凑车位，防路过误解锁。";
+        }
+        if (dbm >= -79) {
+            return "体感：走到车门前约 2–3 步自然迎宾开锁（多数车型推荐）。";
+        }
+        if (dbm >= -87) {
+            return "体感：距车数米提前迎宾开锁，适合官方卡片唤醒偏慢或手机常放背包深处。";
+        }
+        return "体感：超远距提前开锁（空旷约 8–12 米+），车位紧邻住处或电梯口时留意偶发提前开锁。";
+    }
+
+    static String describeLockThresholdFeel(int dbm) {
+        if (dbm >= -69) {
+            return "体感：刚离开车身一两步即刻落锁（仅建议蓝牙信号极强的车型微调使用）。";
+        }
+        if (dbm >= -77) {
+            return "体感：走开几步尽早落锁；专为车机蓝牙偏强（走开 8–10 米仍有 −75 ~ −80 dBm 不锁车）的车型设计。";
+        }
+        if (dbm >= -88) {
+            return "体感：关门走开约 5–8 米自然落锁，兼顾绕车拿后备箱不断锁（多数车型推荐）。";
+        }
+        if (dbm >= -96) {
+            return "体感：走远约 8–12 米从容落锁，绕车装卸物品或在车旁停留更宽松。";
+        }
+        return "体感：走得很远（空旷约 12–18 米+ 或转角遮挡）才落锁；蓝牙偏强车型在此区间可能走远仍不锁车。";
+    }
+
+    /**
+     * Returns an anti-mislock safety warning when walk-away lock threshold is tuned to an early-lock
+     * tier ({@code >= -78 dBm}, covering the "近 · 早锁" preset and {@code -75 ~ -60 dBm}), or {@code ""}
+     * when in normal/far ranges.
+     */
+    static String lockSafetyWarning(int lockDbm) {
+        if (lockDbm >= AGGRESSIVE_EARLY_LOCK_DBM) {
+            return "防误锁提示：当前上锁触发很近，坐车内熄火、手机揣裤兜或绕到车尾拿物时，人体与车体遮挡易引起误锁。"
+                    + "强烈建议在「钥匙规则与关联车机」中关联车载蓝牙防车内误锁，下车务必随身带走手机。";
+        }
+        if (lockDbm >= EARLY_LOCK_WARNING_DBM) {
+            return "防误锁提示：提前锁车档适合走开 10 米信号仍偏强的车型；因触发较早，手机放后兜或站车尾开后备箱时"
+                    + "信号衰减可能提前落锁，建议关联「车载蓝牙」并避免把手机单独留在车内。";
+        }
+        return "";
+    }
+
+    static String lockFarRangeNotice(int lockDbm) {
+        if (lockDbm <= FAR_LOCK_NOTICE_DBM) {
+            return "距离提示：当前上锁设得较远（空旷处可能需走开 12–18 米以上才锁车）；若遇到走开 10 米仍不锁车，"
+                    + "请点上方「近 · 早锁」或向右调至 −75 ~ −70 dBm。";
+        }
+        return "";
     }
 
     static int medianValidRssi(List<Integer> samples) {
@@ -144,12 +235,10 @@ final class KeySetupAdvisor {
     static CalibrationResult calibrateUnlockFromSamples(List<Integer> samples, int currentLockDbm) {
         int median = medianValidRssi(samples);
         if (median == Integer.MIN_VALUE) return null;
-        int nextUnlock = Math.max(GalaxyUnlockProfiles.MIN_DBM,
-                Math.min(GalaxyUnlockProfiles.MAX_DBM, median));
+        int nextUnlock = GalaxyUnlockProfiles.clamp(median);
         int safeLockCeiling = Math.min(GalaxyUnlockProfiles.maxLockDbm(nextUnlock),
                 Math.max(GalaxyUnlockProfiles.MIN_LOCK_DBM, nextUnlock - RECOMMENDED_HYSTERESIS_DBM));
-        int clampedCurrentLock = Math.max(GalaxyUnlockProfiles.MIN_LOCK_DBM,
-                Math.min(GalaxyUnlockProfiles.MAX_LOCK_DBM, currentLockDbm));
+        int clampedCurrentLock = GalaxyUnlockProfiles.clampLock(currentLockDbm);
         boolean adjustedLock = clampedCurrentLock > safeLockCeiling;
         int nextLock = adjustedLock ? safeLockCeiling : clampedCurrentLock;
         String msg = "已按当前站位标定解锁距离：" + formatThresholdLabel(nextUnlock)
@@ -160,10 +249,8 @@ final class KeySetupAdvisor {
     static CalibrationResult calibrateLockFromSamples(List<Integer> samples, int currentUnlockDbm) {
         int median = medianValidRssi(samples);
         if (median == Integer.MIN_VALUE) return null;
-        int nextLock = Math.max(GalaxyUnlockProfiles.MIN_LOCK_DBM,
-                Math.min(GalaxyUnlockProfiles.MAX_LOCK_DBM, median));
-        int clampedCurrentUnlock = Math.max(GalaxyUnlockProfiles.MIN_DBM,
-                Math.min(GalaxyUnlockProfiles.MAX_DBM, currentUnlockDbm));
+        int nextLock = GalaxyUnlockProfiles.clampLock(median);
+        int clampedCurrentUnlock = GalaxyUnlockProfiles.clamp(currentUnlockDbm);
         int minRequiredUnlock = Math.min(GalaxyUnlockProfiles.MAX_DBM,
                 nextLock + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM);
         int recommendedUnlock = Math.min(GalaxyUnlockProfiles.MAX_DBM,

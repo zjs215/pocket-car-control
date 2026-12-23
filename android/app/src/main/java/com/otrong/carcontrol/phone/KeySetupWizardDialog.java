@@ -58,6 +58,12 @@ final class KeySetupWizardDialog {
          */
         String completeWizard(GenericKeyProfile profile, KeySetupAdvisor.ActionPreset preset);
 
+        default String completeWizard(GenericKeyProfile profile,
+                                      KeySetupAdvisor.ActionPreset preset,
+                                      KeySetupAdvisor.DistancePreset distancePreset) {
+            return completeWizard(profile, preset);
+        }
+
         /** Opens the advanced manual rule dialog ({@link GenericKeyBindDialog}). */
         void openAdvancedManualDialog();
     }
@@ -128,6 +134,7 @@ final class KeySetupWizardDialog {
     private String selectedCarAudioAddress = "";
     private String selectedCarAudioName = "";
     private KeySetupAdvisor.ActionPreset selectedPreset = KeySetupAdvisor.ActionPreset.UNLOCK_AND_LOCK;
+    private KeySetupAdvisor.DistancePreset selectedDistancePreset = KeySetupAdvisor.DistancePreset.STANDARD;
 
     private AlertDialog dialog;
     private LinearLayout stepHeaderRow;
@@ -165,6 +172,12 @@ final class KeySetupWizardDialog {
         }
         this.selectedPreset = KeySetupAdvisor.ActionPreset.fromCurrent(
                 currentUnlock, currentLock, currentNotice, !hasExisting);
+        this.selectedDistancePreset = !hasExisting ? KeySetupAdvisor.DistancePreset.STANDARD : null;
+    }
+
+    KeySetupWizardDialog withInitialDistancePreset(KeySetupAdvisor.DistancePreset initialDistancePreset) {
+        this.selectedDistancePreset = initialDistancePreset;
+        return this;
     }
 
     AlertDialog show() {
@@ -478,6 +491,45 @@ final class KeySetupWizardDialog {
             add(stepBodyContainer, presetCard, 8);
         }
 
+        if (selectedPreset.unlock || selectedPreset.lock) {
+            add(stepBodyContainer, heading("触发距离快捷预设（近 / 中 / 远）"), 12);
+            LinearLayout distCard = surface(false);
+            LinearLayout distRow = row();
+            KeySetupAdvisor.DistancePreset[] tiers = KeySetupAdvisor.DistancePreset.values();
+            for (int i = 0; i < tiers.length; i++) {
+                KeySetupAdvisor.DistancePreset tier = tiers[i];
+                boolean activeTier = selectedDistancePreset == tier;
+                Button tierBtn = button(tier.shortLabel, () -> {
+                    selectedDistancePreset = tier;
+                    goToStep(3);
+                });
+                int fill = activeTier ? dialogs.palette().primary() : dialogs.palette().surface();
+                int stroke = activeTier ? dialogs.palette().accent() : dialogs.palette().border();
+                tierBtn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                        fill, stroke, dp(13), Math.max(1f, dp(activeTier ? 2 : 1))));
+                tierBtn.setTextColor(activeTier ? dialogs.palette().accent() : dialogs.palette().ink());
+                tierBtn.setTypeface(Typeface.DEFAULT, activeTier ? Typeface.BOLD : Typeface.NORMAL);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (i > 0) lp.setMarginStart(dp(6));
+                distRow.addView(tierBtn, lp);
+            }
+            add(distCard, distRow, 0);
+            if (selectedDistancePreset != null) {
+                add(distCard, summary("已选「" + selectedDistancePreset.title + "」：" + selectedDistancePreset.subtitle), 6);
+                if (selectedPreset.lock) {
+                    String warn = KeySetupAdvisor.lockSafetyWarning(selectedDistancePreset.lockDbm);
+                    if (!warn.isEmpty()) {
+                        TextView warnView = summary(warn);
+                        warnView.setTextColor(dialogs.isDay() ? 0xff8a4b08 : 0xffffd591);
+                        add(distCard, warnView, 6);
+                    }
+                }
+            } else {
+                add(distCard, summary("当前保持您已保存的自定义距离微调；点选上方「近 / 中 / 远」可一键覆盖（后续也可在「自动车锁方案」中精细调节）。"), 6);
+            }
+            add(stepBodyContainer, distCard, 6);
+        }
+
         if (!VendorKeepAlive.isIgnoringBatteryOptimizations(activity)) {
             LinearLayout keepAliveBox = surface(false);
             add(keepAliveBox, heading("建议顺手放行后台省电限制"), 0);
@@ -506,7 +558,7 @@ final class KeySetupWizardDialog {
             goToStep(1);
             return;
         }
-        String error = completionHandler.completeWizard(finalProfile, selectedPreset);
+        String error = completionHandler.completeWizard(finalProfile, selectedPreset, selectedDistancePreset);
         if (error != null) {
             Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
             return;
