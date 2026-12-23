@@ -39,6 +39,7 @@ final class GalaxyConnectedRssi {
     private long lastReadAt = -1;
     private int consecutiveReadFailures;
     private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+    private boolean probeMode;
     private String status = "尚未尝试连接态采样";
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
@@ -92,6 +93,13 @@ final class GalaxyConnectedRssi {
                 Math.min(5_000L, intervalMs));
     }
 
+    /**
+     * Proactive probing opens a bounded read-only LE link (HCI RSSI only; zero GATT service
+     * discovery or characteristic reads) to a paired idle key when no external link exists.
+     */
+    void setProbeMode(boolean enabled) { probeMode = enabled; }
+    boolean probeMode() { return probeMode; }
+
     boolean connected() { return connected; }
     boolean measuring() { return gatt != null; }
     String status() { return status; }
@@ -129,11 +137,12 @@ final class GalaxyConnectedRssi {
         if (adapter == null) return;
         if (readySince < 0) readySince = now;
         if (gatt == null) {
-            if (now < nextAttemptAt || now - readySince < READY_SETTLE_MS) return;
+            long settleMs = probeMode ? 0L : READY_SETTLE_MS;
+            if (now < nextAttemptAt || now - readySince < settleMs) return;
             nextAttemptAt = now + RETRY_MS;
             try {
                 BluetoothDevice enrolled = adapter.getRemoteDevice(address);
-                checkingOriginalBond = !stillSameConnectedVehicle.getAsBoolean();
+                checkingOriginalBond = !probeMode && !stillSameConnectedVehicle.getAsBoolean();
                 if (checkingOriginalBond && (!bondProbe.claim(now) || enrolled.getBondState() != BluetoothDevice.BOND_BONDED)) {
                     checkingOriginalBond = false;
                     status = "待确认绑定地址在线";
