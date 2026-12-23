@@ -715,6 +715,10 @@ class GalaxyWidgets implements BrandAdapter {
         return cards.get(card.id) == card && card.view.layout.equals(config.unavailableLayout);
     }
 
+    String layoutName(Card card) {
+        return card == null || card.view == null || card.view.layout == null ? "" : card.view.layout;
+    }
+
     List<WidgetTree.Button> buttons(Card card) {
         if (!hasNormalLayout(card)) return Collections.emptyList();
         String version = providerVersion();
@@ -942,6 +946,9 @@ class GalaxyWidgets implements BrandAdapter {
                     .status().name().toLowerCase(Locale.ROOT);
         }
         if (!hasNormalLayout(card)) {
+            String legacyReason = WidgetConfigurationPolicy.unsupportedLegacyCardReason(
+                    config.id, card.view.layout);
+            if (!legacyReason.isEmpty()) return legacyReason;
             return card.view.layout == null || card.view.layout.isEmpty()
                     ? "layout_pending" : "layout_mismatch:" + card.view.layout;
         }
