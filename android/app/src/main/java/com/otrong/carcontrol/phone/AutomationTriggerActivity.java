@@ -55,10 +55,16 @@ public final class AutomationTriggerActivity extends Activity {
 
         GarageApp app = (GarageApp) getApplication();
         SharedPreferences prefs = app.getSharedPreferences("garage", MODE_PRIVATE);
+        SharedPreferences homePrefs = app.getSharedPreferences("home_display", MODE_PRIVATE);
+        boolean glass = MiuixUiPrimitives.isPhoneGlassEnabled(homePrefs);
+        dialogs.setMiuixBottomSheetEnabled(true);
+        dialogs.setMiuixGlassBlurEnabled(glass);
         com.otrong.carcontrol.appearance.ThemeConfig cfg = app.phoneTheme();
-        themeStyles.apply((cfg.isClassic() && cfg.online() == null) ? null
-                : ThemeStyles.forVariant(cfg.activeVariant(
-                        java.time.ZonedDateTime.now(), ThemeStyles.systemVariant(this))));
+        com.otrong.carcontrol.appearance.ThemeConfig.Variant activeVar = cfg.activeVariant(
+                java.time.ZonedDateTime.now(), ThemeStyles.systemVariant(this));
+        themeStyles.apply((cfg.isClassic() && cfg.online() == null && !glass)
+                ? (activeVar == com.otrong.carcontrol.appearance.ThemeConfig.Variant.DAY ? ThemeStyles.DAY : null)
+                : ThemeStyles.forVariant(activeVar));
 
         ExternalAutomationManager.TriggerRequest req = ExternalAutomationManager.parseIntent(intent);
         String sourceTag = (req != null && req.fromNfc()) ? "NFC 碰一碰" : "外部自动化";

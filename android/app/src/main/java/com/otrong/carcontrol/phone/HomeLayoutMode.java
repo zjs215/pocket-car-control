@@ -6,13 +6,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Pure-Java layout mode and 3-tab routing policy supporting lossless runtime switching between
- * Scheme B 3-tab navigation ({@code 座舱 · 无感 · 穿戴}) and classic single-page vertical scroll
- * ({@code 经典直屏}).
+ * Pure-Java layout mode and 3-tab routing policy supporting lossless runtime switching and
+ * 1:1 horizontal finger-tracking swipe paging between Scheme B 3-tab navigation
+ * ({@code 座舱 · 无感 · 穿戴}) and classic single-page vertical scroll ({@code 经典直屏}).
  */
 final class HomeLayoutMode {
     static final String PREF_LAYOUT_MODE = "home.layoutMode.v1";
     static final String PREF_ACTIVE_TAB = "home.activeTab.v1";
+    static final int TAB_COUNT = 3;
+    static final float SWIPE_COMMIT_THRESHOLD = 0.26f;
+    static final float MAX_EDGE_OVERSCROLL = 0.20f;
+    static final float EDGE_DAMPING_FACTOR = 0.18f;
 
     enum Mode {
         THREE_TAB("three_tab", "底部三栏", "座舱 · 无感 · 穿戴"),
@@ -90,6 +94,82 @@ final class HomeLayoutMode {
         prefs.edit().putString(PREF_ACTIVE_TAB, tab.key).apply();
     }
 
+    static int tabIndex(Tab tab) {
+        return tab == null ? 0 : tab.ordinal();
+    }
+
+    static Tab tabAt(int index) {
+        Tab[] values = Tab.values();
+        int clamped = Math.max(0, Math.min(values.length - 1, index));
+        return values[clamped];
+    }
+
+    /**
+     * Pure JVM-testable continuous deck position clamp in {@code [0f, 2f]} with damped rubber-band
+     * resistance past the left edge of Cockpit ({@code < 0f}) and right edge of Wearable ({@code > 2f}).
+     */
+    static float clampDeckPosition(float rawPosition) {
+        float maxIndex = TAB_COUNT - 1f;
+        if (rawPosition < 0f) {
+            return Math.max(-MAX_EDGE_OVERSCROLL, rawPosition * EDGE_DAMPING_FACTOR);
+        }
+        if (rawPosition > maxIndex) {
+            return maxIndex + Math.min(MAX_EDGE_OVERSCROLL, (rawPosition - maxIndex) * EDGE_DAMPING_FACTOR);
+        }
+        return rawPosition;
+    }
+
+    /**
+     * Pure JVM-testable horizontal swipe target resolver combining velocity fling and drag distance.
+     */
+    static int resolveSettleTabIndex(
+            int startTabIndex,
+            float currentPosition,
+            float velocityXPxPerSec,
+            float minFlingVelocityPxPerSec) {
+        int maxIdx = TAB_COUNT - 1;
+        int start = Math.max(0, Math.min(maxIdx, startTabIndex));
+        float minFling = Math.max(180f, minFlingVelocityPxPerSec);
+
+        if (Math.abs(velocityXPxPerSec) >= minFling) {
+            if (velocityXPxPerSec < 0f && currentPosition >= start - 0.05f) {
+                return Math.min(maxIdx, Math.max(start + 1, (int) Math.ceil(currentPosition - 0.08f)));
+            }
+            if (velocityXPxPerSec > 0f && currentPosition <= start + 0.05f) {
+                return Math.max(0, Math.min(start - 1, (int) Math.floor(currentPosition + 0.08f)));
+            }
+        }
+
+        float delta = currentPosition - start;
+        if (Math.abs(delta) >= 1.0f) {
+            return Math.max(0, Math.min(maxIdx, Math.round(currentPosition)));
+        }
+        if (delta >= SWIPE_COMMIT_THRESHOLD) {
+            return Math.min(maxIdx, start + 1);
+        }
+        if (delta <= -SWIPE_COMMIT_THRESHOLD) {
+            return Math.max(0, start - 1);
+        }
+        return start;
+    }
+
+    /**
+     * Pure JVM-testable smooth interpolation of vertical scroll Y across the 3 tabs during a horizontal swipe,
+     * preventing abrupt top-bar jumps while swiping between scrolled and unscrolled tabs.
+     */
+    static int interpolateHeaderScrollY(
+            int cockpitScrollY,
+            int seamlessScrollY,
+            int wearableScrollY,
+            float deckPosition) {
+        float pos = Math.max(0f, Math.min(2f, deckPosition));
+        if (pos <= 1f) {
+            return Math.round(cockpitScrollY + (seamlessScrollY - cockpitScrollY) * pos);
+        }
+        float t = pos - 1f;
+        return Math.round(seamlessScrollY + (wearableScrollY - seamlessScrollY) * t);
+    }
+
     static boolean showsBottomNavBar(Mode mode) {
         return mode == Mode.THREE_TAB;
     }
@@ -145,6 +225,14 @@ final class HomeLayoutMode {
             case WEARABLE -> feature == HomeFeature.WEARABLE
                     || feature == HomeFeature.LOGS;
         };
+    }
+
+    static boolean showsFeaturePanelInDedicatedTab(
+            Tab dedicatedTab,
+            HomeFeature feature,
+            boolean brandReadOnly) {
+        if (dedicatedTab == null || feature == null) return false;
+        return showsFeaturePanel(Mode.THREE_TAB, dedicatedTab, feature, true, brandReadOnly);
     }
 
     static List<HomeFeature> orderedFeaturesFor(Mode mode, Tab activeTab, List<HomeFeature> classicOrder) {

@@ -72,4 +72,8 @@ public final class ThemeStyles {
         palette = next;
         bindings.forEach((view, update) -> update.accept(view, next));
     }
+
+    public void reapply() {
+        bindings.forEach((view, update) -> update.accept(view, palette));
+    }
 }
