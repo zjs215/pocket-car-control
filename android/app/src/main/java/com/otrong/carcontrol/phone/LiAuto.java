@@ -565,13 +565,13 @@ final class LiAuto {
             }
             String lower = t.toLowerCase(java.util.Locale.ROOT)
                     .replaceAll("_(close|open|off|on)_light$", "_$1")
-                    .replaceAll("_(night|white|dark|black|day|normal|selected|sel|off|on|close|open|un|widget|x|n|s|c|36)+$", "");
+                    .replaceAll("_(night|white|dark|black|day|normal|selected|select|sel|off|on|close|open|un|widget|x|n|s|c|36)+$", "");
             boolean hasFlash = lower.matches(".*(^|_)(flash|light)($|_).*") || lower.contains("hornlight");
             boolean hasHorn = lower.matches(".*(^|_)(bb|horn|honk|whistle|noice|voice|sound)($|_).*") || lower.contains("hornlight");
             if (hasFlash && hasHorn) return "闪灯鸣笛";
             if (hasFlash) return "闪灯";
             if (hasHorn) return "鸣笛";
-            if (lower.matches(".*(^|_)(position|location)($|_).*")) return "车辆位置";
+            if (lower.matches(".*(^|_)(position|location|navigation|navication)($|_).*")) return "车辆位置";
             return "";
         }
     }
