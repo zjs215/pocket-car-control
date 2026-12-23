@@ -29,6 +29,7 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -76,6 +77,28 @@ final class PhoneCockpitCard extends LinearLayout {
         MUTED
     }
 
+    /**
+     * Multi-vehicle capsule & fleet aggregation summary item for mixed 4-wheel + 2-wheel garages.
+     *
+     * <p>Single-vehicle zero-disturbance rule: capsule strip & fleet summary are rendered ONLY when
+     * {@code fleetCapsules.size() >= 2}.
+     */
+    record FleetCapsuleModel(
+            String vehicleId,
+            String brandId,
+            String displayName,
+            VehicleType vehicleType,
+            boolean active,
+            boolean primaryDefault,
+            String metricSummary,
+            String lockSummary,
+            String updatedSummary) {
+
+        String categoryBadgeText() {
+            return vehicleType == VehicleType.TWO_WHEEL ? "两轮" : "汽车";
+        }
+    }
+
     record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {}
 
     record TileModel(
@@ -104,7 +127,37 @@ final class PhoneCockpitCard extends LinearLayout {
             boolean refreshEnabled,
             boolean readOnly,
             boolean armed,
-            List<TileModel> tiles) {}
+            List<TileModel> tiles,
+            VehicleType vehicleType,
+            List<FleetCapsuleModel> fleetCapsules,
+            String antiCrossoverBanner) {
+
+        Model(
+                boolean showTitle,
+                String title,
+                String motionText,
+                StatusTone statusTone,
+                String heroNumber,
+                String heroUnit,
+                String heroCaption,
+                boolean showCarStage,
+                WearDialConfig.CarMode carMode,
+                float textScaleFactor,
+                List<EnergyBarModel> energyBars,
+                String updatedText,
+                boolean refreshEnabled,
+                boolean readOnly,
+                boolean armed,
+                List<TileModel> tiles) {
+            this(showTitle, title, motionText, statusTone, heroNumber, heroUnit, heroCaption,
+                    showCarStage, carMode, textScaleFactor, energyBars, updatedText,
+                    refreshEnabled, readOnly, armed, tiles, VehicleType.CAR, List.of(), "");
+        }
+
+        boolean showsFleetCapsuleBar() {
+            return fleetCapsules != null && fleetCapsules.size() >= 2;
+        }
+    }
 
     static boolean isNativeCockpitPreferred(SharedPreferences homeDisplay) {
         return homeDisplay == null || homeDisplay.getBoolean(PREF_ENABLED_KEY, true);
@@ -181,6 +234,23 @@ final class PhoneCockpitCard extends LinearLayout {
             boolean armed,
             boolean controlBusy,
             boolean switchStateCheck) {
+        return compileModel(
+                brand, vehicleName, officialVehicleName, reading, dialSnapshot,
+                liveControls, armed, controlBusy, switchStateCheck, List.of(), null);
+    }
+
+    static Model compileModel(
+            BrandConfig brand,
+            String vehicleName,
+            String officialVehicleName,
+            VehicleStatus reading,
+            WearDialConfig.Snapshot dialSnapshot,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            boolean armed,
+            boolean controlBusy,
+            boolean switchStateCheck,
+            List<FleetCapsuleModel> fleetCapsules,
+            VehicleIdentityAnchor.Evaluation antiCrossover) {
         BrandConfig activeBrand = brand == null ? BrandConfig.GALAXY : brand;
         VehicleStatus status = reading == null ? VehicleStatus.EMPTY : reading;
         WearDialConfig.Snapshot dial = dialSnapshot == null ? WearDialConfig.Snapshot.DEFAULT : dialSnapshot;
@@ -210,28 +280,40 @@ final class PhoneCockpitCard extends LinearLayout {
             }
         }
 
-        HeroResolved hero = resolveHero(status, profile, hasAnyMetric);
+        VehicleType vType = activeBrand.vehicleType();
+        boolean hasValidMetricsForType = vType.isTwoWheel()
+                ? (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null)
+                : hasAnyMetric;
+
+        HeroResolved hero = resolveHero(status, profile, hasValidMetricsForType, vType);
         List<EnergyBarModel> bars = profile.showEnergyBars()
-                ? compileEnergyBars(status, profile.heroMetric())
+                ? compileEnergyBars(status, profile.heroMetric(), vType)
                 : List.of();
 
         String updatedLabel = status.updatedLabel() == null ? "" : status.updatedLabel().trim();
         String updatedText;
         if (status.updatedAt() <= 0L || updatedLabel.isEmpty()) {
-            updatedText = hasAnyMetric ? "已缓存车况" : "点右侧刷新读取";
+            updatedText = hasValidMetricsForType ? "已缓存车况" : "点右侧刷新读取";
         } else {
             updatedText = formatUpdatedText(updatedLabel, profile.minimalMeta());
         }
 
+        boolean antiCrossoverBlocked = antiCrossover != null && !antiCrossover.allowRemoteControl();
+        String antiCrossoverPrompt = antiCrossoverBlocked ? antiCrossover.userPrompt() : "";
+
         List<TileModel> tiles = activeBrand.readOnly()
                 ? List.of()
-                : compileTiles(activeBrand, profile, controls, switchStateCheck);
+                : compileTiles(activeBrand, profile, controls, switchStateCheck, antiCrossoverPrompt);
+
+        List<FleetCapsuleModel> safeCapsules = (fleetCapsules == null || fleetCapsules.size() < 2)
+                ? List.of()
+                : List.copyOf(fleetCapsules);
 
         return new Model(
                 profile.showTitle(),
                 resolvedTitle,
                 motionText,
-                tone,
+                antiCrossoverBlocked ? StatusTone.ALERT : tone,
                 hero.number(),
                 hero.unit(),
                 hero.caption(),
@@ -243,7 +325,10 @@ final class PhoneCockpitCard extends LinearLayout {
                 !controlBusy,
                 activeBrand.readOnly(),
                 armed,
-                tiles);
+                tiles,
+                vType,
+                safeCapsules,
+                antiCrossoverPrompt);
     }
 
     private record HeroResolved(String number, String unit, String caption) {}
@@ -251,18 +336,28 @@ final class PhoneCockpitCard extends LinearLayout {
     private static HeroResolved resolveHero(
             VehicleStatus status,
             WearDialConfig.BrandProfile profile,
-            boolean hasAnyMetric) {
+            boolean hasAnyMetric,
+            VehicleType vehicleType) {
+        boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
         if (!hasAnyMetric) {
-            return new HeroResolved("--", "km", "暂无车况数据");
+            return twoWheel
+                    ? new HeroResolved("—", "", status.updatedAt() > 0L ? "电量 / 续航" : "暂无车况数据")
+                    : new HeroResolved("--", "km", "暂无车况数据");
         }
         WearDialConfig.HeroMetric preferred = profile.heroMetric();
+        if (twoWheel && preferred == WearDialConfig.HeroMetric.AUTO && status.electricPercent() != null) {
+            String caption = status.electricKm() != null
+                    ? ("当前电量 · 预估续航 " + status.electricKm() + " km")
+                    : "当前电量";
+            return new HeroResolved(String.valueOf(status.electricPercent()), "%", caption);
+        }
         if (preferred == WearDialConfig.HeroMetric.ELEC_PCT && status.electricPercent() != null) {
             return new HeroResolved(String.valueOf(status.electricPercent()), "%", "当前电量");
         }
         if (preferred == WearDialConfig.HeroMetric.ELEC_KM && status.electricKm() != null) {
-            return new HeroResolved(String.valueOf(status.electricKm()), "km", "纯电续航");
+            return new HeroResolved(String.valueOf(status.electricKm()), "km", twoWheel ? "剩余续航" : "纯电续航");
         }
-        if (preferred == WearDialConfig.HeroMetric.FUEL_KM && status.fuelKm() != null) {
+        if (!twoWheel && preferred == WearDialConfig.HeroMetric.FUEL_KM && status.fuelKm() != null) {
             return new HeroResolved(String.valueOf(status.fuelKm()), "km", "燃油续航");
         }
 
@@ -277,7 +372,7 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         boolean hasElectric = status.electricKm() != null || status.electricPercent() != null;
-        boolean hasFuel = status.fuelKm() != null || status.fuelPercent() != null;
+        boolean hasFuel = !twoWheel && (status.fuelKm() != null || status.fuelPercent() != null);
 
         if (compiledTotal != null && compiledTotal >= 0) {
             String caption;
@@ -309,25 +404,34 @@ final class PhoneCockpitCard extends LinearLayout {
 
     private static List<EnergyBarModel> compileEnergyBars(
             VehicleStatus status,
-            WearDialConfig.HeroMetric heroMetric) {
+            WearDialConfig.HeroMetric heroMetric,
+            VehicleType vehicleType) {
+        boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
         List<EnergyBarModel> bars = new ArrayList<>(2);
-        if (status.electricKm() != null || status.electricPercent() != null) {
+        boolean shouldShowElectricBar = twoWheel
+                ? status.electricPercent() != null
+                : (status.electricKm() != null || status.electricPercent() != null);
+        if (shouldShowElectricBar) {
             String value;
             if (status.electricKm() != null && status.electricPercent() != null) {
-                value = heroMetric == WearDialConfig.HeroMetric.ELEC_PCT
-                        ? (status.electricKm() + " km")
+                value = (heroMetric == WearDialConfig.HeroMetric.ELEC_PCT || (twoWheel && heroMetric == WearDialConfig.HeroMetric.AUTO))
+                        ? ("续航 " + status.electricKm() + " km · 电量 " + status.electricPercent() + "%")
                         : (status.electricKm() + " km · " + status.electricPercent() + "%");
+                if (!twoWheel && heroMetric == WearDialConfig.HeroMetric.ELEC_PCT) {
+                    value = status.electricKm() + " km";
+                }
             } else if (status.electricKm() != null) {
-                value = status.electricKm() + " km";
+                value = twoWheel ? (status.electricKm() + " km · 电量 —") : (status.electricKm() + " km");
             } else {
-                value = status.electricPercent() + "%";
+                value = twoWheel ? (status.electricPercent() + "% · 续航 —") : (status.electricPercent() + "%");
             }
+            // Two-wheel safety redline: when battery SOC is absent, track fill stays 0 (NEVER estimate/fake 50%).
             int pct = status.electricPercent() != null
                     ? clampPercent(status.electricPercent())
-                    : estimateRangePercent(status.electricKm(), status.totalKm());
-            bars.add(new EnergyBarModel("纯电", value, pct, false));
+                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), status.totalKm()));
+            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false));
         }
-        if (status.fuelKm() != null || status.fuelPercent() != null) {
+        if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
             String value;
             if (status.fuelKm() != null && status.fuelPercent() != null) {
                 value = status.fuelKm() + " km · " + status.fuelPercent() + "%";
@@ -348,26 +452,41 @@ final class PhoneCockpitCard extends LinearLayout {
             BrandConfig brand,
             WearDialConfig.BrandProfile profile,
             Map<CarAction, BrandAdapter.Control> controls,
-            boolean switchStateCheck) {
+            boolean switchStateCheck,
+            String antiCrossoverBlockedPrompt) {
+        VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
         LinkedHashSet<String> sourceIds = new LinkedHashSet<>();
         for (CarAction action : controls.keySet()) {
-            if (action != null) sourceIds.add(action.id);
+            if (action != null && vType.allowsAction(action)) sourceIds.add(action.id);
         }
         if (sourceIds.isEmpty()) {
             for (CarAction fallback : WearDialConfig.candidateActions(brand, controls, null, profile)) {
-                sourceIds.add(fallback.id);
+                if (vType.allowsAction(fallback)) sourceIds.add(fallback.id);
             }
         }
         if (sourceIds.isEmpty()) return List.of();
 
         boolean hasDedicatedUnlockControl = controls.containsKey(CarAction.UNLOCK);
-        List<String> visibleIds = orderAndFilterCockpitActions(sourceIds, profile);
+        List<String> visibleIds = orderAndFilterCockpitActions(sourceIds, profile, vType);
         List<TileModel> result = new ArrayList<>(visibleIds.size());
         for (String id : visibleIds) {
             CarAction slotAction = CarAction.fromId(id);
-            if (slotAction == null) continue;
+            if (slotAction == null || !vType.allowsAction(slotAction)) continue;
             BrandAdapter.Control ctrl = controls.get(slotAction);
-            result.add(compileSingleTile(brand, profile, slotAction, ctrl, switchStateCheck, hasDedicatedUnlockControl));
+            TileModel compiled = compileSingleTile(
+                    brand, profile, slotAction, ctrl, switchStateCheck, hasDedicatedUnlockControl);
+            if (antiCrossoverBlockedPrompt != null && !antiCrossoverBlockedPrompt.isEmpty()) {
+                compiled = new TileModel(
+                        compiled.slotAction(),
+                        compiled.iconAction(),
+                        compiled.label(),
+                        "防串车保护",
+                        false,
+                        false,
+                        compiled.unlockedIcon(),
+                        antiCrossoverBlockedPrompt);
+            }
+            result.add(compiled);
         }
         return List.copyOf(result);
     }
@@ -404,10 +523,19 @@ final class PhoneCockpitCard extends LinearLayout {
     static List<String> orderAndFilterCockpitActions(
             java.util.Collection<String> sourceIds,
             WearDialConfig.BrandProfile profile) {
+        return orderAndFilterCockpitActions(sourceIds, profile, VehicleType.CAR);
+    }
+
+    static List<String> orderAndFilterCockpitActions(
+            java.util.Collection<String> sourceIds,
+            WearDialConfig.BrandProfile profile,
+            VehicleType vehicleType) {
         if (sourceIds == null || sourceIds.isEmpty()) return List.of();
+        VehicleType vType = vehicleType == null ? VehicleType.CAR : vehicleType;
         LinkedHashSet<String> present = new LinkedHashSet<>();
         for (String id : sourceIds) {
-            if (id != null && CarAction.fromId(id) != null) present.add(id);
+            CarAction act = id == null ? null : CarAction.fromId(id);
+            if (act != null && vType.allowsAction(act)) present.add(id);
         }
         if (present.isEmpty()) return List.of();
 
@@ -451,9 +579,12 @@ final class PhoneCockpitCard extends LinearLayout {
             customLabel = "";
         }
 
-        String label = !customLabel.isEmpty()
+        String rawLabel = !customLabel.isEmpty()
                 ? customLabel
                 : resolveDefaultTileLabel(brand, slotAction, ctrl, dir, verifiedLynk);
+        String label = brand != null
+                ? brand.vehicleType().sanitizeActionLabel(slotAction, rawLabel)
+                : rawLabel;
 
         boolean isLockTile = iconAction == CarAction.LOCK
                 || (ctrl != null && ctrl.target() != null && ctrl.target().isLynkLock());
@@ -579,6 +710,72 @@ final class PhoneCockpitCard extends LinearLayout {
         if (m.contains("行驶") || m.contains("驾驶") || m.contains("移动")) return StatusTone.DRIVING;
         if (WearDialConfig.isAlertMotion(m)) return StatusTone.ALERT;
         return StatusTone.NORMAL;
+    }
+
+    static List<FleetCapsuleModel> compileFleetCapsules(
+            List<VehicleProfile> vehicles,
+            String activeVehicleId,
+            VehicleStatus liveActiveReading,
+            java.util.function.Function<String, VehicleStatus> cachedReadingLookup) {
+        if (vehicles == null || vehicles.size() < 2) return List.of();
+        List<FleetCapsuleModel> out = new ArrayList<>(vehicles.size());
+        for (VehicleProfile v : vehicles) {
+            if (v == null) continue;
+            boolean isActive = v.vehicleId().equals(activeVehicleId);
+            VehicleStatus st = isActive && liveActiveReading != null && liveActiveReading.updatedAt() > 0L
+                    ? liveActiveReading
+                    : (cachedReadingLookup != null ? cachedReadingLookup.apply(v.vehicleId()) : VehicleStatus.EMPTY);
+            if (st == null) st = VehicleStatus.EMPTY;
+            String metric = summarizeFleetMetric(st, v.vehicleType());
+            String lock = summarizeFleetLock(st.motion());
+            String updated = st.updatedLabel() == null || st.updatedLabel().trim().isEmpty()
+                    ? "待同步"
+                    : formatUpdatedText(st.updatedLabel(), true);
+            out.add(new FleetCapsuleModel(
+                    v.vehicleId(),
+                    v.brandId(),
+                    v.displayName(),
+                    v.vehicleType(),
+                    isActive,
+                    v.primaryDefault(),
+                    metric,
+                    lock,
+                    updated));
+        }
+        return out.size() >= 2 ? List.copyOf(out) : List.of();
+    }
+
+    private static String summarizeFleetMetric(VehicleStatus st, VehicleType type) {
+        if (st == null) return "—";
+        boolean twoWheel = type == VehicleType.TWO_WHEEL;
+        if (st.electricPercent() != null && st.electricKm() != null) {
+            return st.electricPercent() + "% · " + st.electricKm() + " km";
+        }
+        if (st.electricPercent() != null) {
+            return st.electricPercent() + "%";
+        }
+        if (st.electricKm() != null) {
+            return st.electricKm() + " km";
+        }
+        if (st.totalKm() != null) {
+            return st.totalKm() + " km";
+        }
+        if (!twoWheel && st.fuelKm() != null) {
+            return st.fuelKm() + " km";
+        }
+        if (!twoWheel && st.fuelPercent() != null) {
+            return "油 " + st.fuelPercent() + "%";
+        }
+        return "—";
+    }
+
+    private static String summarizeFleetLock(String rawMotion) {
+        if (rawMotion == null || rawMotion.trim().isEmpty()) return "状态未知";
+        String m = rawMotion.trim();
+        if (m.contains("未锁") || m.contains("已解锁")) return "未锁";
+        if (m.contains("已锁") || m.contains("上锁") || m.contains("锁定") || m.contains("设防")) return "已上锁";
+        if (m.contains("充电")) return "充电中";
+        return m.length() > 8 ? m.substring(0, 8) : m;
     }
 
     private static int clampPercent(int pct) {
@@ -1147,6 +1344,17 @@ final class PhoneCockpitCard extends LinearLayout {
     private final Runnable onOpenStudioClicked;
     private final Runnable onRequestArmClicked;
     private final Consumer<TileModel> onTileClicked;
+    private Consumer<FleetCapsuleModel> onFleetCapsuleClicked = capsule -> {};
+    private Consumer<FleetCapsuleModel> onFleetCapsuleLongPressed = capsule -> {};
+    private Runnable onAntiCrossoverBannerClicked = () -> {};
+
+    private final LinearLayout fleetHeaderSection;
+    private final HorizontalScrollView fleetCapsuleScroll;
+    private final LinearLayout fleetCapsuleRow;
+    private final TextView fleetOverviewToggleView;
+    private final LinearLayout fleetOverviewListContainer;
+    private final TextView antiCrossoverBannerView;
+    private boolean fleetOverviewExpanded;
 
     private final View statusDotView;
     private final GradientDrawable statusDotDrawable;
@@ -1196,6 +1404,56 @@ final class PhoneCockpitCard extends LinearLayout {
 
         setOrientation(VERTICAL);
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16));
+
+        // 0. Multi-Vehicle Garage Capsule Bar & Collapsible Fleet Overview (>= 2 vehicles only)
+        fleetHeaderSection = ui.column();
+        fleetHeaderSection.setVisibility(View.GONE);
+        LinearLayout capsuleBarWrap = ui.row();
+        fleetCapsuleScroll = new HorizontalScrollView(context);
+        fleetCapsuleScroll.setHorizontalScrollBarEnabled(false);
+        fleetCapsuleScroll.setClipToPadding(false);
+        fleetCapsuleRow = ui.row();
+        fleetCapsuleScroll.addView(fleetCapsuleRow, new HorizontalScrollView.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        capsuleBarWrap.addView(fleetCapsuleScroll, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        fleetOverviewToggleView = new TextView(context);
+        fleetOverviewToggleView.setText("车库总览");
+        fleetOverviewToggleView.setTextSize(11.5f);
+        fleetOverviewToggleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        fleetOverviewToggleView.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        fleetOverviewToggleView.setOnClickListener(v -> {
+            fleetOverviewExpanded = !fleetOverviewExpanded;
+            if (lastRenderedModel != null) {
+                renderFleetSection(lastRenderedModel.fleetCapsules(), lastRenderedModel.textScaleFactor());
+            }
+        });
+        LayoutParams toggleLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        toggleLp.setMarginStart(ui.dp(6));
+        capsuleBarWrap.addView(fleetOverviewToggleView, toggleLp);
+        fleetHeaderSection.addView(capsuleBarWrap, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        fleetOverviewListContainer = ui.column();
+        fleetOverviewListContainer.setVisibility(View.GONE);
+        LayoutParams overviewLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        overviewLp.topMargin = ui.dp(7);
+        fleetHeaderSection.addView(fleetOverviewListContainer, overviewLp);
+
+        LayoutParams fleetSecLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        fleetSecLp.bottomMargin = ui.dp(10);
+        addView(fleetHeaderSection, fleetSecLp);
+
+        antiCrossoverBannerView = new TextView(context);
+        antiCrossoverBannerView.setTextSize(12f);
+        antiCrossoverBannerView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        antiCrossoverBannerView.setGravity(Gravity.CENTER_VERTICAL);
+        antiCrossoverBannerView.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
+        antiCrossoverBannerView.setVisibility(View.GONE);
+        antiCrossoverBannerView.setOnClickListener(v -> onAntiCrossoverBannerClicked.run());
+        ui.themeStyles().bind(antiCrossoverBannerView, (view, palette) -> styleArmStrip((TextView) view, palette));
+        LayoutParams antiLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        antiLp.bottomMargin = ui.dp(9);
+        addView(antiCrossoverBannerView, antiLp);
 
         // 1. Top Header Bar: Status Dot + Vehicle Title + Motion Pill + Updated Time + Refresh Pill
         LinearLayout topBar = ui.row();
@@ -1326,6 +1584,7 @@ final class PhoneCockpitCard extends LinearLayout {
             applyCardSurface(view, palette);
             carStageView.invalidate();
             if (lastRenderedModel != null) {
+                renderFleetSection(lastRenderedModel.fleetCapsules(), lastRenderedModel.textScaleFactor());
                 renderEnergyBars(lastRenderedModel.energyBars(), lastRenderedModel.textScaleFactor());
                 Map<String, Bitmap> officialIcons = resolveControlIconBitmaps(
                         lastRenderedApp,
@@ -1352,6 +1611,13 @@ final class PhoneCockpitCard extends LinearLayout {
         this.lastRenderedControls = liveControls == null ? Map.of() : liveControls;
         float scale = model.textScaleFactor();
         currentTone = model.statusTone();
+
+        renderFleetSection(model.fleetCapsules(), scale);
+        boolean hasAntiCrossover = model.antiCrossoverBanner() != null && !model.antiCrossoverBanner().isEmpty();
+        antiCrossoverBannerView.setVisibility(hasAntiCrossover ? View.VISIBLE : View.GONE);
+        if (hasAntiCrossover) {
+            antiCrossoverBannerView.setText("防串车护栏 · " + model.antiCrossoverBanner());
+        }
 
         titleView.setVisibility(model.showTitle() ? View.VISIBLE : View.GONE);
         titleView.setText(model.title());
@@ -1428,16 +1694,18 @@ final class PhoneCockpitCard extends LinearLayout {
     private Bitmap resolveCarBitmap(GarageApp app, WearDialConfig.CarMode carMode, boolean controlBusy) {
         if (app == null || carMode == null || carMode.disablesCarImage()) return null;
         String brandId = app.brand == null ? "GALAXY" : app.brand.id;
+        String vehicleId = app.activeVehicleId();
         CustomCarImageStore store = app.customCarImages();
 
-        if (carMode == WearDialConfig.CarMode.CUSTOM && store != null && store.hasCustomImage(brandId)) {
-            File f = store.fileForBrand(brandId);
-            String customKey = "custom:" + brandId + ":" + f.lastModified() + ":" + f.length();
+        if (carMode == WearDialConfig.CarMode.CUSTOM && store != null
+                && store.hasCustomImageForVehicle(vehicleId, brandId)) {
+            File f = store.fileForVehicle(vehicleId, brandId);
+            String customKey = "custom:" + vehicleId + ":" + brandId + ":" + f.lastModified() + ":" + f.length();
             if (customKey.equals(cachedCarBitmapKey)
                     && cachedCarBitmap != null && !cachedCarBitmap.isRecycled()) {
                 return cachedCarBitmap;
             }
-            byte[] customBytes = store.readCustomPngBytes(brandId);
+            byte[] customBytes = store.readCustomPngBytesForVehicle(vehicleId, brandId);
             Bitmap decodedCustom = (customBytes != null && customBytes.length > 0)
                     ? BitmapFactory.decodeByteArray(customBytes, 0, customBytes.length)
                     : null;
@@ -1592,6 +1860,183 @@ final class PhoneCockpitCard extends LinearLayout {
             return png.length > 0 ? BitmapFactory.decodeByteArray(png, 0, png.length) : null;
         } catch (IllegalArgumentException invalid) {
             return null;
+        }
+    }
+
+    void bindFleetCallbacks(
+            Consumer<FleetCapsuleModel> onCapsuleTap,
+            Consumer<FleetCapsuleModel> onCapsuleLongPress,
+            Runnable onAntiCrossoverTap) {
+        this.onFleetCapsuleClicked = onCapsuleTap == null ? c -> {} : onCapsuleTap;
+        this.onFleetCapsuleLongPressed = onCapsuleLongPress == null ? c -> {} : onCapsuleLongPress;
+        this.onAntiCrossoverBannerClicked = onAntiCrossoverTap == null ? () -> {} : onAntiCrossoverTap;
+    }
+
+    private void renderFleetSection(List<FleetCapsuleModel> capsules, float scale) {
+        fleetCapsuleRow.removeAllViews();
+        fleetOverviewListContainer.removeAllViews();
+        if (capsules == null || capsules.size() < 2) {
+            fleetHeaderSection.setVisibility(View.GONE);
+            fleetOverviewListContainer.setVisibility(View.GONE);
+            return;
+        }
+        fleetHeaderSection.setVisibility(View.VISIBLE);
+        ThemeStyles.Palette palette = activePalette;
+        boolean day = palette == ThemeStyles.DAY;
+        int mintFg = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
+        int inkFg = PhoneUiKit.foreground(PhoneUiKit.INK, palette);
+        int mutedFg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+
+        fleetOverviewToggleView.setText(fleetOverviewExpanded ? "收起总览" : ("车库 (" + capsules.size() + ")"));
+        fleetOverviewToggleView.setTextColor(mintFg);
+        fleetOverviewToggleView.setBackground(ui.rounded(
+                PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette), 12));
+
+        for (int i = 0; i < capsules.size(); i++) {
+            FleetCapsuleModel cap = capsules.get(i);
+            LinearLayout pill = new LinearLayout(getContext());
+            pill.setOrientation(HORIZONTAL);
+            pill.setGravity(Gravity.CENTER_VERTICAL);
+            pill.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+            int fill = cap.active()
+                    ? PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette)
+                    : PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
+            int stroke = cap.active()
+                    ? ((mintFg & 0x00ffffff) | 0x99000000)
+                    : (day ? 0x1c10283c : 0x26ffffff);
+            pill.setBackground(ui.squircle(fill, stroke, 14));
+            pill.setFocusable(true);
+
+            int iconColor = cap.active() ? mintFg : inkFg;
+            CategoryGlyphView glyph = new CategoryGlyphView(getContext(), cap.vehicleType(), iconColor);
+            LayoutParams glyphLp = new LayoutParams(ui.dp(16), ui.dp(16));
+            glyphLp.setMarginEnd(ui.dp(5));
+            pill.addView(glyph, glyphLp);
+
+            TextView label = new TextView(getContext());
+            String star = cap.primaryDefault() ? " ★" : "";
+            label.setText(cap.displayName() + star);
+            label.setSingleLine(true);
+            label.setTextSize(12f * Math.min(1.08f, scale));
+            label.setTypeface(Typeface.DEFAULT, cap.active() ? Typeface.BOLD : Typeface.NORMAL);
+            label.setTextColor(iconColor);
+            pill.addView(label, new LayoutParams(-2, -2));
+
+            pill.setContentDescription(cap.categoryBadgeText() + "：" + cap.displayName()
+                    + "，" + cap.metricSummary() + "，" + cap.lockSummary());
+            pill.setOnClickListener(v -> onFleetCapsuleClicked.accept(cap));
+            pill.setOnLongClickListener(v -> {
+                onFleetCapsuleLongPressed.accept(cap);
+                return true;
+            });
+
+            LayoutParams pillLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            if (i > 0) pillLp.setMarginStart(ui.dp(6));
+            fleetCapsuleRow.addView(pill, pillLp);
+        }
+
+        if (!fleetOverviewExpanded) {
+            fleetOverviewListContainer.setVisibility(View.GONE);
+            return;
+        }
+        fleetOverviewListContainer.setVisibility(View.VISIBLE);
+        for (int i = 0; i < capsules.size(); i++) {
+            FleetCapsuleModel cap = capsules.get(i);
+            LinearLayout row = new LinearLayout(getContext());
+            row.setOrientation(HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
+            int rowBg = cap.active()
+                    ? PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette)
+                    : (day ? 0x100e2538 : 0x22000000);
+            row.setBackground(ui.rounded(rowBg, 11));
+
+            int iconColor = cap.active() ? mintFg : inkFg;
+            CategoryGlyphView glyph = new CategoryGlyphView(getContext(), cap.vehicleType(), iconColor);
+            LayoutParams gLp = new LayoutParams(ui.dp(16), ui.dp(16));
+            gLp.setMarginEnd(ui.dp(7));
+            row.addView(glyph, gLp);
+
+            TextView nameView = new TextView(getContext());
+            nameView.setText(cap.displayName() + " · " + cap.categoryBadgeText());
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            nameView.setTextSize(12f);
+            nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            nameView.setTextColor(iconColor);
+            row.addView(nameView, new LayoutParams(0, -2, 1f));
+
+            TextView summaryView = new TextView(getContext());
+            summaryView.setText(cap.metricSummary() + " · " + cap.lockSummary() + " · " + cap.updatedSummary());
+            summaryView.setSingleLine(true);
+            summaryView.setTextSize(11f);
+            summaryView.setTextColor(mutedFg);
+            row.addView(summaryView, new LayoutParams(-2, -2));
+
+            row.setOnClickListener(v -> onFleetCapsuleClicked.accept(cap));
+            row.setOnLongClickListener(v -> {
+                onFleetCapsuleLongPressed.accept(cap);
+                return true;
+            });
+            LayoutParams rLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            if (i > 0) rLp.topMargin = ui.dp(5);
+            fleetOverviewListContainer.addView(row, rLp);
+        }
+    }
+
+    /**
+     * Crisp vector glyph distinguishing four-wheel cars ({@link VehicleType#CAR}) from
+     * two-wheel electric scooters/motorcycles ({@link VehicleType#TWO_WHEEL}).
+     */
+    static final class CategoryGlyphView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final VehicleType type;
+        private final int color;
+
+        CategoryGlyphView(Context context, VehicleType type, int color) {
+            super(context);
+            this.type = type == null ? VehicleType.CAR : type;
+            this.color = color;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float stroke = Math.max(1.5f, Math.min(w, h) * 0.11f);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(color);
+            if (type == VehicleType.TWO_WHEEL) {
+                // Scooter silhouette: two wheels + deck + handlebar stem
+                float r = Math.min(w, h) * 0.19f;
+                float cy = h * 0.74f;
+                float lx = w * 0.24f;
+                float rx = w * 0.76f;
+                canvas.drawCircle(lx, cy, r, paint);
+                canvas.drawCircle(rx, cy, r, paint);
+                // Deck & seat frame
+                canvas.drawLine(lx + r * 0.6f, cy, w * 0.56f, cy, paint);
+                canvas.drawLine(lx + r * 0.3f, h * 0.46f, w * 0.48f, h * 0.46f, paint);
+                canvas.drawLine(w * 0.35f, h * 0.46f, w * 0.44f, cy, paint);
+                // Handlebar column
+                canvas.drawLine(rx, cy, w * 0.66f, h * 0.24f, paint);
+                canvas.drawLine(w * 0.56f, h * 0.24f, w * 0.74f, h * 0.24f, paint);
+            } else {
+                // Four-wheel sedan/SUV silhouette: body + cabin + two side wheels
+                float r = Math.min(w, h) * 0.16f;
+                float cy = h * 0.74f;
+                canvas.drawCircle(w * 0.27f, cy, r, paint);
+                canvas.drawCircle(w * 0.73f, cy, r, paint);
+                canvas.drawLine(w * 0.10f, h * 0.64f, w * 0.90f, h * 0.64f, paint);
+                canvas.drawLine(w * 0.14f, h * 0.64f, w * 0.26f, h * 0.34f, paint);
+                canvas.drawLine(w * 0.26f, h * 0.34f, w * 0.68f, h * 0.34f, paint);
+                canvas.drawLine(w * 0.68f, h * 0.34f, w * 0.84f, h * 0.64f, paint);
+            }
         }
     }
 

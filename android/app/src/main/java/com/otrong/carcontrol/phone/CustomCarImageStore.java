@@ -17,7 +17,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Manages per-brand user-imported custom album car images ({@code filesDir/custom_car_images/<brandId>.png}).
+ * Manages per-vehicle (and legacy per-brand) user-imported custom album car images
+ * ({@code filesDir/custom_car_images/<vehicleId_or_brandId>.png}).
  *
  * <p>Architecture Redline: serves {@link CarImage.Packaged} strictly to {@code GarageApp.wireState()}
  * and {@code GarageApp.sendCarImageChunk()}, leaving {@code GalaxyWidgets.carImage()} completely untouched.
@@ -45,8 +46,55 @@ final class CustomCarImageStore {
         return cleaned.isEmpty() ? "GALAXY" : cleaned;
     }
 
+    static String safeVehicleKey(String vehicleId, String fallbackBrandId) {
+        if (vehicleId != null && !vehicleId.trim().isEmpty()) {
+            String cleaned = vehicleId.trim().replaceAll("[^A-Za-z0-9_-]", "_");
+            if (!cleaned.isEmpty()) return cleaned;
+        }
+        return safeBrandId(fallbackBrandId);
+    }
+
     File fileForBrand(String brandId) {
         return new File(storeDir, safeBrandId(brandId) + ".png");
+    }
+
+    File fileForVehicle(String vehicleId, String fallbackBrandId) {
+        String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
+        File vehFile = new File(storeDir, vehKey + ".png");
+        if (vehFile.isFile()) return vehFile;
+        File brandFile = fileForBrand(fallbackBrandId);
+        return brandFile.isFile() ? brandFile : vehFile;
+    }
+
+    synchronized void copyBrandImageToVehicleIfAbsent(String brandId, String vehicleId) {
+        if (vehicleId == null || vehicleId.isBlank()) return;
+        String vehKey = safeVehicleKey(vehicleId, brandId);
+        if (hasCustomImage(vehKey)) return;
+        byte[] legacyBytes = readCustomPngBytes(brandId);
+        if (legacyBytes != null && legacyBytes.length > 0) {
+            try {
+                saveCustomPngBytes(vehKey, legacyBytes);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    synchronized boolean hasCustomImageForVehicle(String vehicleId, String fallbackBrandId) {
+        String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
+        if (hasCustomImage(vehKey)) return true;
+        return fallbackBrandId != null && !fallbackBrandId.isBlank() && hasCustomImage(fallbackBrandId);
+    }
+
+    synchronized byte[] readCustomPngBytesForVehicle(String vehicleId, String fallbackBrandId) {
+        String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
+        byte[] vehBytes = readCustomPngBytes(vehKey);
+        if (vehBytes != null) return vehBytes;
+        return (fallbackBrandId != null && !fallbackBrandId.isBlank()) ? readCustomPngBytes(fallbackBrandId) : null;
+    }
+
+    synchronized boolean clearVehicleImage(String vehicleId) {
+        if (vehicleId == null || vehicleId.isBlank()) return false;
+        return clearCustomImage(vehicleId);
     }
 
     synchronized boolean hasCustomImage(String brandId) {
@@ -143,13 +191,27 @@ final class CustomCarImageStore {
         return customPackagedCache.get(key);
     }
 
+    synchronized CarImage.Packaged packagedForVehicleMode(
+            String vehicleId, String fallbackBrandId, WearDialConfig.CarMode mode) {
+        if (mode != WearDialConfig.CarMode.CUSTOM) return null;
+        String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
+        CarImage.Packaged byVeh = packagedForMode(vehKey, mode);
+        if (byVeh != null) return byVeh;
+        return fallbackBrandId != null ? packagedForMode(fallbackBrandId, mode) : null;
+    }
+
     synchronized CarImage.Packaged packagedByHash(String brandId, WearDialConfig.CarMode activeMode, String hash) {
+        return packagedByHashForVehicle("", brandId, activeMode, hash);
+    }
+
+    synchronized CarImage.Packaged packagedByHashForVehicle(
+            String vehicleId, String fallbackBrandId, WearDialConfig.CarMode activeMode, String hash) {
         if (hash == null || hash.isEmpty()) return null;
         CarImage.Packaged fromCache = hashLookupCache.get(hash);
         if (fromCache != null) return fromCache;
-        CarImage.Packaged active = packagedForMode(brandId, activeMode);
+        CarImage.Packaged active = packagedForVehicleMode(vehicleId, fallbackBrandId, activeMode);
         if (active != null && hash.equals(active.hash())) return active;
-        CarImage.Packaged custom = packagedForMode(brandId, WearDialConfig.CarMode.CUSTOM);
+        CarImage.Packaged custom = packagedForVehicleMode(vehicleId, fallbackBrandId, WearDialConfig.CarMode.CUSTOM);
         if (custom != null && hash.equals(custom.hash())) return custom;
         return null;
     }

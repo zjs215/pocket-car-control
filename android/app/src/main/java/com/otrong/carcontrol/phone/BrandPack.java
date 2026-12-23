@@ -24,7 +24,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                  String motion, String time, List<String> times, boolean hostObservedTime,
                  OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
-                 String changeNotes, String payloadSha256) {
+                 String changeNotes, String payloadSha256, VehicleType vehicleType) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -53,6 +53,31 @@ record BrandPack(String id, String name, int version, String packageName, String
             "未登录|登录已?失效|未选择车辆|无可用车辆|暂无车辆|无车辆|未绑定|离线|升级中|OTA|不可用|当前车辆不支持|车端已关闭数据分享|开启你的蔚来之旅|开启乐道之旅|开启您的爱车之旅|开启您的随车管家|绑定爱车并激活车控|暂时不支持此功能|维修中|开启您的爱车生活|车型适配中|开始探索红旗之旅");
 
     private record NormalizedStamp(String stamp, int seconds) {}
+
+    BrandPack {
+        vehicleType = vehicleType == null ? VehicleType.CAR : vehicleType;
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR);
+    }
+
+    boolean isTwoWheel() {
+        return vehicleType == VehicleType.TWO_WHEEL;
+    }
 
     record OwnerLayout(String panel, String loading,
                        String electricUnit, List<String> electricUnits,
@@ -115,6 +140,19 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (reservedId(id))
             throw new JSONException("品牌标识已占用");
         String packageName = field(value, "packageName", "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
+        VehicleType vehicleType = VehicleType.CAR;
+        boolean hasVehicleType = value.has("vehicle_type") && !value.isNull("vehicle_type");
+        if (hasVehicleType) {
+            Object rawType = value.get("vehicle_type");
+            if (!(rawType instanceof String rawTypeStr) || rawTypeStr.trim().isEmpty()) {
+                throw new JSONException("无效的车辆品类字段 vehicle_type");
+            }
+            VehicleType parsedType = VehicleType.parseStrictOrDefault(rawTypeStr);
+            if (parsedType == null) {
+                throw new JSONException("无效的车辆品类字段 vehicle_type");
+            }
+            vehicleType = parsedType;
+        }
         JSONObject fields = value.getJSONObject("fields");
         JSONObject panel = value.optJSONObject("ownerLayout");
         OwnerLayout owner = null;
@@ -131,17 +169,25 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (owner != null && value.has("controls")) throw new JSONException("车控配置需要车辆名称字段");
         if (value.has("ownerButtons") && (owner == null || version < 2))
             throw new JSONException("车控按钮需要支持的车主卡片配置");
+        if (schema == 2 && value.has("minPhoneVersionCode")
+                && value.getInt("minPhoneVersionCode") > BuildConfig.VERSION_CODE) {
+            throw new JSONException("请先升级口袋车控");
+        }
         LiAuto.Profile controls = value.has("controls")
-                ? LiAuto.Profile.parse(value.getJSONObject("controls"), version) : null;
+                ? LiAuto.Profile.parse(value.getJSONObject("controls"), version, vehicleType) : null;
         OwnerButtons ownerButtons = value.has("ownerButtons")
                 ? OwnerButtons.parse(value.getJSONObject("ownerButtons")) : null;
+        if (vehicleType == VehicleType.TWO_WHEEL) {
+            validateTwoWheelActionRestrictions(controls, ownerButtons);
+        }
         int minPhoneVersionCode = 0;
         String officialVersionName = "";
         BrandIcon icon = null;
         BrandIcon darkIcon = null;
         String changeNotes = "";
         boolean extended = value.has("minPhoneVersionCode") || value.has("officialVersionName")
-                || value.has("icon") || value.has("darkIcon") || value.has("changeNotes");
+                || value.has("icon") || value.has("darkIcon") || value.has("changeNotes")
+                || hasVehicleType;
         if (schema == 1) {
             if (extended) throw new JSONException("扩展字段需要适配包 schema 2");
         } else {
@@ -189,6 +235,10 @@ record BrandPack(String id, String name, int version, String packageName, String
         String deputyFuel = optionalField(fields, "deputyFuel");
         List<String> electricBars = fields.has("electricBars") ? resources(fields, "electricBars") : List.of();
         List<String> fuelBars = fields.has("fuelBars") ? resources(fields, "fuelBars") : List.of();
+        if (vehicleType == VehicleType.TWO_WHEEL && (!fuels.isEmpty() || !fuelPercentFields.isEmpty()
+                || !deputyFuel.isEmpty() || !fuelBars.isEmpty())) {
+            throw new JSONException("两轮电动车适配包不支持燃油字段");
+        }
         if (electric.isEmpty() && battery.isEmpty() && fuel.isEmpty() && fuelPercentField.isEmpty() && total.isEmpty()
                 && electricBars.isEmpty() && fuelBars.isEmpty()) {
             throw new JSONException("缺少续航或能耗字段");
@@ -211,7 +261,27 @@ record BrandPack(String id, String name, int version, String packageName, String
                 fuel, fuels, fuelPercentField, fuelPercentFields,
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
                 resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
+                vehicleType);
+    }
+
+    private static void validateTwoWheelActionRestrictions(
+            LiAuto.Profile controls,
+            OwnerButtons ownerButtons) throws JSONException {
+        if (ownerButtons != null) {
+            throw new JSONException("两轮电动车适配包不支持四轮车主预设槽位");
+        }
+        if (controls == null) return;
+        for (CarAction declared : controls.actionLabels().keySet()) {
+            if (!VehicleType.TWO_WHEEL.allowsAction(declared)) {
+                throw new JSONException("两轮电动车适配包严禁声明四轮专属车控动作：" + declared.id);
+            }
+        }
+        for (CarAction declared : controls.labels().values()) {
+            if (!VehicleType.TWO_WHEEL.allowsAction(declared)) {
+                throw new JSONException("两轮电动车适配包严禁声明四轮专属车控动作：" + declared.id);
+            }
+        }
     }
 
     static List<String> resources(JSONObject value, String key) throws JSONException {
@@ -477,7 +547,14 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean totalPlaceholder = !total.isEmpty() && text.apply(total).contains("--");
         if (electricPercent == null && !electricBars.isEmpty()) {
             Integer bar = progressPercent.apply(electricBars);
-            if (bar != null && (bar > 0 || (!percent.contains("--") && !distance.contains("--") && !totalPlaceholder))) {
+            // Two-wheel safety redline: never adopt a default ProgressBar layout value (e.g. fake 50%)
+            // when all text battery/range fields are empty or dashed placeholders.
+            boolean twoWheelHasRealTextEvidence = !isTwoWheel()
+                    || (!percent.trim().isEmpty() && !isPlaceholderTelemetryText(percent))
+                    || (!distance.trim().isEmpty() && !isPlaceholderTelemetryText(distance))
+                    || !charging.trim().isEmpty();
+            if (bar != null && twoWheelHasRealTextEvidence
+                    && (bar > 0 || (!percent.contains("--") && !distance.contains("--") && !totalPlaceholder))) {
                 electricPercent = bar;
             }
         }
@@ -553,6 +630,10 @@ record BrandPack(String id, String name, int version, String packageName, String
                 && hasNegativeNumberToken(rawFuel)) {
             totalDistance = electricDistance;
         }
+        if (isTwoWheel()) {
+            fuelDistance = units("", "");
+            fuelPercent = null;
+        }
         var reading = WidgetReadings.parse(totalDistance,
                 new WidgetReadings.Energy(electricDistance, electricPercent),
                 new WidgetReadings.Energy(fuelDistance, fuelPercent), detail, stamp, now, zone);
@@ -568,6 +649,12 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private static boolean isPlaceholderTelemetryText(String raw) {
+        if (raw == null) return true;
+        String trimmed = raw.replace('\u00a0', ' ').trim();
+        return trimmed.isEmpty() || trimmed.contains("--") || trimmed.equals("—") || trimmed.equals("-");
     }
 
     String diagnoseEmpty(Function<String, String> text, Predicate<String> visible,

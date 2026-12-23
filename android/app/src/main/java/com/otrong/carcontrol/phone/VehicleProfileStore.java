@@ -1,0 +1,1307 @@
+package com.otrong.carcontrol.phone;
+
+import android.appwidget.AppWidgetManager;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Unified multi-vehicle archive store keyed by {@code vehicleId}, providing:
+ * <ul>
+ *   <li>Idempotent, non-destructive first-launch migration from legacy {@code brandProfile.v1.<brandId>}
+ *       and active single-brand preferences (retaining all {@code brandProfile.v1.<brandId>} keys for
+ *       instant rollback safety per Section 5.2 / 5.3 of the integration plan);</li>
+ *   <li>Per-vehicle isolation of {@code appWidgetId}, widget slot bindings, Bluetooth key profiles,
+ *       unlock plans, confirmation preferences, custom car images, wearable dial settings, and
+ *       authorization records ({@code armedCardSignature}, {@code armedPackVersion}, {@code armedPackSha256});</li>
+ *   <li>Non-disarming vehicle switch: switching away preserves the outgoing vehicle's {@code Armed}
+ *       authorization in its {@code vehicleProfile.v2.<vehicleId>} archive and automatically restores
+ *       {@code Armed} upon switching back whenever its widget ID and signed brand-pack SHA-256 match;</li>
+ *   <li>Session confirmation tracking for {@link VehicleIdentityAnchor.Tier#GLOBAL_FOLLOWER_IDENTICAL}
+ *       (same-brand twin global-follower cards).</li>
+ * </ul>
+ */
+final class VehicleProfileStore {
+    static final String PROFILE_PREFIX = "vehicleProfile.v2.";
+    static final String ORDER_KEY = "vehicleProfile.v2.order";
+    static final String ACTIVE_VEHICLE_KEY = "vehicleProfile.v2.activeId";
+    static final String MIGRATED_V1_KEY = "vehicleProfile.v2.migratedFromV1";
+    static final String DIAL_VEHICLE_PREFIX = "wear.dial.vehicle.v2.";
+    static final String CACHE_VEHICLE_PREFIX = "wear.lastVehicle.v2.";
+
+    private static final String BRAND_KEY = "brand";
+    private static final String ARMED_CARD_ID = "armedCardId";
+    private static final String ARMED_BRAND = "armedBrand";
+    private static final String ARMED_PACK_VERSION = "armedPackVersion";
+    private static final String ARMED_PACK_SHA256 = "armedPackSha256";
+    private static final String ARMED_CARD_SIGNATURE = "armedCardSignature";
+    private static final String VEHICLE_NAME_KEY = "vehicleName";
+    private static final String QUICK_TILES_ENABLED = "quickTilesEnabled";
+    private static final String PAUSE_WHILE_CHARGING = "bluetoothKey.pauseWhileCharging";
+    private static final String SMART_NETWORK = "bluetoothKey.smartNetwork";
+    private static final String NETWORK_SUPPRESSION_ENABLED = "bluetoothKey.networkSuppressionEnabled";
+    private static final String NETWORK_SUPPRESSION_SSIDS = "bluetoothKey.networkSuppressionSsids";
+    private static final String NETWORK_SUPPRESSION_MIN_DBM = "bluetoothKey.networkSuppressionMinDbm";
+    private static final String QUICK_RELOCK = "bluetoothKey.quickRelock";
+
+    private enum KeyType { STRING, BOOLEAN, INT }
+    private record PrefKey(String name, KeyType type) {}
+
+    private static final List<PrefKey> SHARED_VEHICLE_KEYS = List.of(
+            new PrefKey(VEHICLE_NAME_KEY, KeyType.STRING),
+            new PrefKey(QUICK_TILES_ENABLED, KeyType.BOOLEAN),
+            new PrefKey(PAUSE_WHILE_CHARGING, KeyType.BOOLEAN),
+            new PrefKey(SMART_NETWORK, KeyType.BOOLEAN),
+            new PrefKey(NETWORK_SUPPRESSION_ENABLED, KeyType.BOOLEAN),
+            new PrefKey(NETWORK_SUPPRESSION_SSIDS, KeyType.STRING),
+            new PrefKey(NETWORK_SUPPRESSION_MIN_DBM, KeyType.INT),
+            new PrefKey(QUICK_RELOCK, KeyType.BOOLEAN));
+
+    private static final List<PrefKey> GALAXY_KEY_PREFS = List.of(
+            new PrefKey("galaxyProximity.card", KeyType.INT),
+            new PrefKey("galaxyProximity.signature", KeyType.STRING),
+            new PrefKey("galaxyProximity.device", KeyType.STRING),
+            new PrefKey("galaxyProximity.deviceName", KeyType.STRING),
+            new PrefKey("galaxyProximity.confirmedAddresses", KeyType.STRING),
+            new PrefKey("galaxyProximity.reviewedReturnPeers", KeyType.STRING),
+            new PrefKey(GalaxyProximity.CAR_AUDIO_ADDRESS, KeyType.STRING),
+            new PrefKey(GalaxyProximity.CAR_AUDIO_NAME, KeyType.STRING),
+            new PrefKey("galaxyProximity.unlock", KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.lock", KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.preferNotification", KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.sharedWakeOfficial", KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.wakeOfficial", KeyType.BOOLEAN),
+            new PrefKey(GalaxyProximity.WAKE_OFFICIAL_USER_SET, KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.pocketUnlock", KeyType.INT),
+            new PrefKey("galaxyProximity.noticeDismissed", KeyType.BOOLEAN),
+            new PrefKey("galaxyProximity.nearQuickNotice", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.placeProfiles", KeyType.STRING),
+            new PrefKey("galaxyUnlock.defaultDbm", KeyType.INT),
+            new PrefKey("galaxyUnlock.defaultEnabled", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPocketUnlock", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultLockDbm", KeyType.INT),
+            new PrefKey("galaxyUnlock.defaultLockEnabled", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPauseWhenPlugged", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPreferNotification", KeyType.BOOLEAN),
+            new PrefKey("galaxyWash.minutes", KeyType.INT));
+
+    private static final List<PrefKey> LYNK_KEY_PREFS = List.of(
+            new PrefKey("lynkKeyAddress", KeyType.STRING),
+            new PrefKey("lynkReviewedPeerName", KeyType.STRING),
+            new PrefKey(LynkKeyAutomation.MATCH_MODE, KeyType.STRING),
+            new PrefKey("lynkOwnerReviewedAddressesV2", KeyType.STRING),
+            new PrefKey("lynkKeyConfirmedAddresses", KeyType.STRING),
+            new PrefKey(LynkKeyAutomation.CAR_AUDIO_ADDRESS, KeyType.STRING),
+            new PrefKey(LynkKeyAutomation.CAR_AUDIO_NAME, KeyType.STRING),
+            new PrefKey("lynkKeyWidgetId", KeyType.INT),
+            new PrefKey("lynkKeyWidgetSignature", KeyType.STRING),
+            new PrefKey("lynkKeyAutoUnlock", KeyType.BOOLEAN),
+            new PrefKey("lynkKeyAutoLock", KeyType.BOOLEAN),
+            new PrefKey(LynkKeyAutomation.NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
+            new PrefKey(LynkKeyAutomation.NOTICE_DISMISSED, KeyType.BOOLEAN),
+            new PrefKey("lynkKeySharedAllowWake", KeyType.BOOLEAN),
+            new PrefKey("lynkReviewedKeyAllowWake", KeyType.BOOLEAN),
+            new PrefKey("lynkKeyPocketUnlock", KeyType.INT));
+
+    private static final List<PrefKey> PLAN_PREFS = List.of(
+            new PrefKey("galaxyUnlock.placeProfiles", KeyType.STRING),
+            new PrefKey("galaxyUnlock.defaultDbm", KeyType.INT),
+            new PrefKey("galaxyUnlock.defaultEnabled", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPocketUnlock", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultLockDbm", KeyType.INT),
+            new PrefKey("galaxyUnlock.defaultLockEnabled", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPauseWhenPlugged", KeyType.BOOLEAN),
+            new PrefKey("galaxyUnlock.defaultPreferNotification", KeyType.BOOLEAN));
+
+    private static final List<PrefKey> GENERIC_KEY_PREFS = List.of(
+            new PrefKey(GenericKeyAutomation.KEY_ADDRESS, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_NAME, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_MATCH_MODE, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_SERVICE_UUID, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_MANUFACTURER_ID, KeyType.INT),
+            new PrefKey(GenericKeyAutomation.KEY_CONFIRMED_ADDRESSES, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_CAR_AUDIO_ADDRESS, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_CAR_AUDIO_NAME, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_WIDGET_ID, KeyType.INT),
+            new PrefKey(GenericKeyAutomation.KEY_WIDGET_SIGNATURE, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_UNLOCK, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_LOCK, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_NOTICE_DISMISSED, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT));
+
+    record MigrationResult(boolean ranMigration, int migratedCount, String activeVehicleId) {}
+
+    record SwitchVehicleResult(
+            VehicleProfile previousVehicle,
+            VehicleProfile targetVehicle,
+            boolean restoredArmed,
+            boolean requiresTwinSwitchConfirm) {}
+
+    private final SharedPreferences prefs;
+    private final SharedPreferences lynkPlanPrefs;
+    private final SharedPreferences genericPlanPrefs;
+    private final Set<String> sessionConfirmedTwinVehicles = new LinkedHashSet<>();
+
+    VehicleProfileStore(SharedPreferences prefs) {
+        this(prefs, null, null);
+    }
+
+    VehicleProfileStore(
+            SharedPreferences prefs,
+            SharedPreferences lynkPlanPrefs,
+            SharedPreferences genericPlanPrefs) {
+        this.prefs = Objects.requireNonNull(prefs, "prefs");
+        this.lynkPlanPrefs = lynkPlanPrefs;
+        this.genericPlanPrefs = genericPlanPrefs;
+    }
+
+    static String profileKey(String vehicleId) {
+        return PROFILE_PREFIX + VehicleProfile.sanitizeVehicleId(vehicleId);
+    }
+
+    static String dialVehicleKey(String vehicleId) {
+        return DIAL_VEHICLE_PREFIX + VehicleProfile.sanitizeVehicleId(vehicleId);
+    }
+
+    static String cacheVehicleKey(String vehicleId) {
+        return CACHE_VEHICLE_PREFIX + VehicleProfile.sanitizeVehicleId(vehicleId);
+    }
+
+    static boolean isMetadataKey(String key) {
+        return ORDER_KEY.equals(key)
+                || ACTIVE_VEHICLE_KEY.equals(key)
+                || MIGRATED_V1_KEY.equals(key);
+    }
+
+    static boolean isVehicleRecordKey(String key) {
+        return key != null && key.startsWith(PROFILE_PREFIX) && !isMetadataKey(key);
+    }
+
+    /**
+     * Performs idempotent migration from {@code brandProfile.v1.<brandId>} snapshots and current
+     * live single-brand preferences into {@code vehicleProfile.v2.<vehicleId>} records.
+     *
+     * <p>Rollback guarantee: never deletes {@code brandProfile.v1.<brandId>} keys; if a corrupted
+     * legacy snapshot is encountered, skips or preserves safely without throwing.
+     */
+    MigrationResult migrateFromV1IfNeeded(List<BrandConfig> availableBrands, CustomCarImageStore imageStore, long nowMs) {
+        List<BrandConfig> catalog = (availableBrands == null || availableBrands.isEmpty())
+                ? BrandConfig.options()
+                : availableBrands;
+        Map<String, BrandConfig> brandById = new LinkedHashMap<>();
+        for (BrandConfig b : BrandConfig.options()) {
+            brandById.put(b.id, b);
+        }
+        for (BrandConfig b : catalog) {
+            if (b != null) brandById.put(b.id, b);
+        }
+
+        if (prefs.getBoolean(MIGRATED_V1_KEY, false)) {
+            List<VehicleProfile> existing = listVehicles();
+            String activeId = activeVehicleId();
+            if (activeId.isEmpty() && !existing.isEmpty()) {
+                activeId = existing.get(0).vehicleId();
+                prefs.edit().putString(ACTIVE_VEHICLE_KEY, activeId).apply();
+            }
+            return new MigrationResult(false, 0, activeId);
+        }
+
+        String liveBrandId = prefs.getString(BRAND_KEY, "").trim();
+        Map<String, ?> all = safeGetAll(prefs);
+        LinkedHashSet<String> candidateBrandIds = new LinkedHashSet<>();
+        if (!liveBrandId.isEmpty() && brandById.containsKey(liveBrandId)) {
+            candidateBrandIds.add(liveBrandId);
+        }
+        for (String key : all.keySet()) {
+            if (key != null && key.startsWith(BrandProfileStore.SNAPSHOT_PREFIX)) {
+                String brandId = key.substring(BrandProfileStore.SNAPSHOT_PREFIX.length()).trim();
+                if (!brandId.isEmpty()) {
+                    candidateBrandIds.add(brandId);
+                }
+            }
+        }
+        for (BrandConfig b : brandById.values()) {
+            if (b.id.equals(liveBrandId)) continue;
+            if (BrandProfileStore.hasSavedProfile(prefs, lynkPlanPrefs, genericPlanPrefs, b)) {
+                candidateBrandIds.add(b.id);
+            }
+        }
+
+        SharedPreferences.Editor editor = prefs.edit();
+        List<String> order = new ArrayList<>();
+        String resolvedActiveVehicleId = "";
+        int migratedCount = 0;
+
+        for (String brandId : candidateBrandIds) {
+            BrandConfig brandCfg = brandById.get(brandId);
+            boolean isLiveActive = brandId.equals(liveBrandId);
+            JSONObject v1Snapshot = readLegacyV1Snapshot(brandId);
+            if (!isLiveActive && v1Snapshot == null && brandCfg != null
+                    && !BrandProfileStore.hasSavedProfile(prefs, lynkPlanPrefs, genericPlanPrefs, brandCfg)) {
+                continue;
+            }
+            if (!isLiveActive && v1Snapshot != null && brandCfg != null
+                    && !BrandProfileStore.hasSavedProfile(prefs, lynkPlanPrefs, genericPlanPrefs, brandCfg)) {
+                continue;
+            }
+
+            String vehicleId = VehicleProfile.deterministicMigratedId(brandId);
+            VehicleType vehicleType = brandCfg != null ? brandCfg.vehicleType() : VehicleType.CAR;
+
+            JSONObject payload = buildMigratedPayload(
+                    vehicleId, brandId, brandCfg, vehicleType, isLiveActive, v1Snapshot, nowMs);
+            if (payload == null) continue;
+
+            editor.putString(profileKey(vehicleId), payload.toString());
+            migrateDialAndCacheForVehicle(editor, vehicleId, brandId, payload.optJSONObject("meta"));
+            if (imageStore != null) {
+                imageStore.copyBrandImageToVehicleIfAbsent(brandId, vehicleId);
+            }
+            order.add(vehicleId);
+            if (isLiveActive || resolvedActiveVehicleId.isEmpty()) {
+                resolvedActiveVehicleId = vehicleId;
+            }
+            migratedCount++;
+        }
+
+        editor.putString(ORDER_KEY, new JSONArray(order).toString());
+        if (!resolvedActiveVehicleId.isEmpty()) {
+            editor.putString(ACTIVE_VEHICLE_KEY, resolvedActiveVehicleId);
+            sessionConfirmedTwinVehicles.add(resolvedActiveVehicleId);
+        }
+        editor.putBoolean(MIGRATED_V1_KEY, true);
+        editor.apply();
+        return new MigrationResult(true, migratedCount, resolvedActiveVehicleId);
+    }
+
+    String activeVehicleId() {
+        return prefs.getString(ACTIVE_VEHICLE_KEY, "").trim();
+    }
+
+    VehicleProfile activeVehicle() {
+        String id = activeVehicleId();
+        if (!id.isEmpty()) {
+            VehicleProfile found = getVehicle(id);
+            if (found != null) return found;
+        }
+        List<VehicleProfile> all = listVehicles();
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    VehicleProfile getVehicle(String vehicleId) {
+        if (vehicleId == null || vehicleId.isBlank()) return null;
+        JSONObject envelope = readEnvelope(vehicleId);
+        if (envelope == null) return null;
+        JSONObject meta = envelope.optJSONObject("meta");
+        if (meta == null) return null;
+        try {
+            return VehicleProfile.fromJson(meta);
+        } catch (JSONException invalid) {
+            return null;
+        }
+    }
+
+    List<VehicleProfile> listVehicles() {
+        List<String> orderedIds = readOrderList();
+        Map<String, VehicleProfile> discovered = new LinkedHashMap<>();
+        for (String id : orderedIds) {
+            VehicleProfile p = getVehicle(id);
+            if (p != null) discovered.put(p.vehicleId(), p);
+        }
+        Map<String, ?> all = safeGetAll(prefs);
+        List<String> extraKeys = new ArrayList<>();
+        for (String key : all.keySet()) {
+            if (isVehicleRecordKey(key)) {
+                extraKeys.add(key.substring(PROFILE_PREFIX.length()));
+            }
+        }
+        Collections.sort(extraKeys);
+        for (String id : extraKeys) {
+            if (!discovered.containsKey(id)) {
+                VehicleProfile p = getVehicle(id);
+                if (p != null) discovered.put(p.vehicleId(), p);
+            }
+        }
+        return List.copyOf(discovered.values());
+    }
+
+    List<VehicleProfile> listVehiclesForBrand(String brandId) {
+        if (brandId == null || brandId.isBlank()) return List.of();
+        String norm = VehicleProfile.sanitizeBrandId(brandId);
+        List<VehicleProfile> out = new ArrayList<>();
+        for (VehicleProfile p : listVehicles()) {
+            if (norm.equals(p.brandId())) out.add(p);
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * Registers a newly added vehicle (either a new brand or a second vehicle of an existing brand)
+     * with an isolated {@code vehicleId}.
+     */
+    VehicleProfile createVehicle(
+            BrandConfig brand,
+            String requestedName,
+            int appWidgetId,
+            boolean makePrimaryDefault,
+            long nowMs) {
+        Objects.requireNonNull(brand, "brand");
+        String vehicleId = VehicleProfile.newRandomVehicleId();
+        List<VehicleProfile> existing = listVehicles();
+        boolean isFirst = existing.isEmpty();
+        String resolvedName = (requestedName == null || requestedName.isBlank())
+                ? defaultDisplayNameForNewVehicle(brand, existing)
+                : GarageApp.normalizeVehicleName(requestedName);
+        VehicleProfile profile = new VehicleProfile(
+                vehicleId,
+                brand.id,
+                brand.vehicleType(),
+                resolvedName,
+                appWidgetId,
+                false,
+                "",
+                ControlPolicy.AuthorizationRecord.NO_PACK_VERSION,
+                "",
+                VehicleIdentityAnchor.EMPTY,
+                isFirst || makePrimaryDefault,
+                nowMs,
+                nowMs);
+        saveProfileMetaOnly(profile, makePrimaryDefault || isFirst, nowMs);
+        appendToOrder(vehicleId);
+        return profile;
+    }
+
+    /**
+     * Ensures an active {@link VehicleProfile} exists for {@code brand} when selecting or binding
+     * a brand in single-car or newly added multi-car workflows.
+     */
+    VehicleProfile ensureVehicleForBrand(BrandConfig brand, boolean createAdditionalSameBrand, long nowMs) {
+        if (brand == null) return null;
+        if (!createAdditionalSameBrand) {
+            VehicleProfile current = activeVehicle();
+            if (current != null && brand.id.equals(current.brandId())) {
+                if (current.vehicleType() != brand.vehicleType()) {
+                    VehicleProfile synced = current.withVehicleType(brand.vehicleType(), nowMs);
+                    saveProfileMetaOnly(synced, false, nowMs);
+                    return synced;
+                }
+                return current;
+            }
+            List<VehicleProfile> sameBrand = listVehiclesForBrand(brand.id);
+            if (!sameBrand.isEmpty()) {
+                return sameBrand.get(0);
+            }
+        }
+        return createVehicle(brand, "", AppWidgetManager.INVALID_APPWIDGET_ID, listVehicles().isEmpty(), nowMs);
+    }
+
+    void updateActiveAuthorization(
+            BrandConfig brand,
+            int widgetId,
+            boolean armed,
+            String cardSignature,
+            VehicleIdentityAnchor anchor,
+            long nowMs) {
+        if (brand == null) return;
+        VehicleProfile active = ensureVehicleForBrand(brand, false, nowMs);
+        int packVer = (armed && brand.external() && brand.pack != null)
+                ? brand.pack.version()
+                : ControlPolicy.AuthorizationRecord.NO_PACK_VERSION;
+        String packSha = (armed && brand.external() && brand.pack != null)
+                ? brand.pack.payloadSha256()
+                : "";
+        String sig = armed ? (cardSignature == null ? "" : cardSignature) : "";
+        VehicleIdentityAnchor nextAnchor = (anchor != null && !anchor.isEmpty())
+                ? anchor
+                : active.identityAnchor();
+        VehicleProfile updated = active.withWidgetAndAuthorization(
+                widgetId, armed, sig, packVer, packSha, nextAnchor, nowMs);
+        saveLiveSnapshotForVehicle(updated, brand, nowMs);
+        prefs.edit().putString(ACTIVE_VEHICLE_KEY, updated.vehicleId()).apply();
+        if (armed) {
+            sessionConfirmedTwinVehicles.add(updated.vehicleId());
+        }
+    }
+
+    VehicleProfile renameVehicle(String vehicleId, String newDisplayName, long nowMs) {
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return null;
+        String normalized = GarageApp.normalizeVehicleName(newDisplayName);
+        VehicleProfile updated = target.withDisplayName(normalized, nowMs);
+        JSONObject envelope = readEnvelope(vehicleId);
+        if (envelope == null) envelope = new JSONObject();
+        try {
+            envelope.put("schema", 2);
+            envelope.put("meta", updated.toJson());
+            JSONObject shared = envelope.optJSONObject("shared");
+            if (shared == null) {
+                shared = new JSONObject();
+                envelope.put("shared", shared);
+            }
+            shared.put(VEHICLE_NAME_KEY, normalized);
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(profileKey(updated.vehicleId()), envelope.toString());
+            if (updated.vehicleId().equals(activeVehicleId())) {
+                editor.putString(VEHICLE_NAME_KEY, normalized);
+            }
+            editor.apply();
+        } catch (JSONException unexpected) {
+            throw new IllegalStateException("Unable to rename vehicle profile", unexpected);
+        }
+        return updated;
+    }
+
+    void setPrimaryDefaultVehicle(String vehicleId, long nowMs) {
+        List<VehicleProfile> all = listVehicles();
+        for (VehicleProfile p : all) {
+            boolean shouldBePrimary = p.vehicleId().equals(vehicleId);
+            if (p.primaryDefault() != shouldBePrimary) {
+                saveProfileMetaOnly(p.withPrimaryDefault(shouldBePrimary, nowMs), false, nowMs);
+            }
+        }
+    }
+
+    void reorderVehicles(List<String> orderedIds) {
+        if (orderedIds == null || orderedIds.isEmpty()) return;
+        LinkedHashSet<String> valid = new LinkedHashSet<>();
+        for (String id : orderedIds) {
+            if (getVehicle(id) != null) valid.add(id);
+        }
+        for (VehicleProfile p : listVehicles()) {
+            valid.add(p.vehicleId());
+        }
+        prefs.edit().putString(ORDER_KEY, new JSONArray(valid).toString()).apply();
+    }
+
+    boolean removeVehicle(String vehicleId, CustomCarImageStore imageStore) {
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return false;
+        List<String> order = new ArrayList<>(readOrderList());
+        order.remove(target.vehicleId());
+        SharedPreferences.Editor editor = prefs.edit()
+                .remove(profileKey(target.vehicleId()))
+                .remove(dialVehicleKey(target.vehicleId()))
+                .remove(cacheVehicleKey(target.vehicleId()))
+                .putString(ORDER_KEY, new JSONArray(order).toString());
+        sessionConfirmedTwinVehicles.remove(target.vehicleId());
+        if (target.vehicleId().equals(activeVehicleId())) {
+            String nextActive = order.isEmpty() ? "" : order.get(0);
+            if (nextActive.isEmpty()) editor.remove(ACTIVE_VEHICLE_KEY);
+            else editor.putString(ACTIVE_VEHICLE_KEY, nextActive);
+        }
+        editor.apply();
+        if (imageStore != null) {
+            imageStore.clearVehicleImage(target.vehicleId());
+        }
+        return true;
+    }
+
+    /**
+     * Switches the active cockpit vehicle from the current active vehicle to {@code targetVehicleId}
+     * WITHOUT disarming the outgoing vehicle, and automatically restores {@code Armed} on the target
+     * vehicle when its saved {@code appWidgetId} and signed {@code .brandpack} digest remain valid.
+     */
+    SwitchVehicleResult switchVehicle(
+            String targetVehicleId,
+            ModuleSettings modules,
+            BrandConfig fromBrand,
+            BrandConfig toBrand,
+            boolean targetOfficialAppMatched,
+            String targetLiveCardSignature,
+            long nowMs) {
+        Objects.requireNonNull(toBrand, "toBrand");
+        VehicleProfile outgoing = activeVehicle();
+        if (outgoing != null && fromBrand != null && !outgoing.vehicleId().equals(targetVehicleId)) {
+            saveLiveSnapshotForVehicle(outgoing, fromBrand, nowMs);
+        }
+
+        VehicleProfile target = getVehicle(targetVehicleId);
+        if (target == null) {
+            target = ensureVehicleForBrand(toBrand, false, nowMs);
+        } else if (target.vehicleType() != toBrand.vehicleType()) {
+            target = target.withVehicleType(toBrand.vehicleType(), nowMs);
+            saveProfileMetaOnly(target, false, nowMs);
+        }
+
+        if (modules != null) {
+            modules.selectBrand(toBrand, true);
+        }
+
+        boolean sameBrandTwin = hasIdenticalFollowerSibling(target);
+        if (sameBrandTwin && (outgoing == null || !outgoing.vehicleId().equals(target.vehicleId()))) {
+            sessionConfirmedTwinVehicles.remove(target.vehicleId());
+        } else {
+            sessionConfirmedTwinVehicles.add(target.vehicleId());
+        }
+
+        int candidateWidgetId = target.appWidgetId();
+        boolean canRestoreArmed = target.canRestoreArmedState(
+                toBrand,
+                candidateWidgetId,
+                targetLiveCardSignature,
+                targetOfficialAppMatched);
+
+        restoreLivePrefsFromVehicle(target, toBrand, canRestoreArmed);
+        prefs.edit().putString(ACTIVE_VEHICLE_KEY, target.vehicleId()).apply();
+
+        return new SwitchVehicleResult(
+                outgoing,
+                target,
+                canRestoreArmed,
+                sameBrandTwin && !sessionConfirmedTwinVehicles.contains(target.vehicleId()));
+    }
+
+    boolean isTwinSwitchConfirmed(String vehicleId) {
+        return vehicleId != null && sessionConfirmedTwinVehicles.contains(vehicleId);
+    }
+
+    void confirmTwinSwitchForSession(String vehicleId) {
+        if (vehicleId != null && !vehicleId.isBlank()) {
+            sessionConfirmedTwinVehicles.add(vehicleId.trim());
+        }
+    }
+
+    boolean hasIdenticalFollowerSibling(VehicleProfile target) {
+        if (target == null) return false;
+        List<VehicleProfile> siblings = listVehiclesForBrand(target.brandId());
+        if (siblings.size() < 2) return false;
+        for (VehicleProfile sibling : siblings) {
+            if (sibling.vehicleId().equals(target.vehicleId())) continue;
+            if (target.identityAnchor().sharesIdenticalFollowerIdentityWith(sibling.identityAnchor())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover(
+            VehicleProfile vehicle,
+            BrandConfig brand,
+            String liveOfficialVehicleText,
+            String livePixelFingerprint,
+            Set<String> liveCompatibleFingerprints,
+            boolean hasSystemConfigure) {
+        if (vehicle == null) {
+            return new VehicleIdentityAnchor.Evaluation(
+                    VehicleIdentityAnchor.Tier.GLOBAL_FOLLOWER_DISTINCT,
+                    VehicleIdentityAnchor.VerdictKind.ALLOW,
+                    true,
+                    true,
+                    "");
+        }
+        List<VehicleProfile> sameBrand = listVehiclesForBrand(vehicle.brandId());
+        boolean hasIdenticalSibling = false;
+        for (VehicleProfile sibling : sameBrand) {
+            if (!sibling.vehicleId().equals(vehicle.vehicleId())
+                    && vehicle.identityAnchor().sharesIdenticalFollowerIdentityWith(sibling.identityAnchor())) {
+                hasIdenticalSibling = true;
+                break;
+            }
+        }
+        String appName = brand == null ? "官方 App" : brand.appName;
+        return vehicle.identityAnchor().evaluate(
+                sameBrand.size(),
+                hasIdenticalSibling,
+                liveOfficialVehicleText,
+                livePixelFingerprint,
+                liveCompatibleFingerprints,
+                hasSystemConfigure,
+                isTwinSwitchConfirmed(vehicle.vehicleId()),
+                appName);
+    }
+
+    /**
+     * Captures the current live preferences into {@code vehicleProfile.v2.<vehicleId>} WITHOUT
+     * clearing live authorization keys (used during vehicle switch, backup export, and arm/disarm).
+     */
+    void saveLiveSnapshotForVehicle(VehicleProfile currentMeta, BrandConfig brand, long nowMs) {
+        if (currentMeta == null || brand == null) return;
+        try {
+            int liveArmedCardId = prefs.getInt(ARMED_CARD_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            String liveArmedBrand = prefs.getString(ARMED_BRAND, "");
+            boolean liveIsArmedForThisBrand = liveArmedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                    && brand.id.equals(liveArmedBrand)
+                    && (!currentMeta.hasBoundWidget() || currentMeta.appWidgetId() == liveArmedCardId);
+
+            int resolvedWidgetId = currentMeta.hasBoundWidget()
+                    ? currentMeta.appWidgetId()
+                    : extractFirstCardId(prefs.getString(brand.cardsKey, "[]"));
+            boolean resolvedArmed = liveIsArmedForThisBrand || currentMeta.armed();
+            // If the live prefs belong to this exact active vehicle and were explicitly disarmed, respect disarmed.
+            if (currentMeta.vehicleId().equals(activeVehicleId())) {
+                resolvedArmed = liveIsArmedForThisBrand;
+            }
+
+            int resolvedPackVer = resolvedArmed
+                    ? (liveIsArmedForThisBrand
+                            ? prefs.getInt(ARMED_PACK_VERSION, currentMeta.armedPackVersion())
+                            : currentMeta.armedPackVersion())
+                    : ControlPolicy.AuthorizationRecord.NO_PACK_VERSION;
+            String resolvedPackSha = resolvedArmed
+                    ? (liveIsArmedForThisBrand
+                            ? prefs.getString(ARMED_PACK_SHA256, currentMeta.armedPackSha256())
+                            : currentMeta.armedPackSha256())
+                    : "";
+            String resolvedSig = resolvedArmed
+                    ? prefs.getString(ARMED_CARD_SIGNATURE, currentMeta.armedCardSignature())
+                    : "";
+            String liveName = GarageApp.normalizeVehicleName(
+                    prefs.getString(VEHICLE_NAME_KEY, currentMeta.displayName()));
+
+            VehicleProfile syncedMeta = new VehicleProfile(
+                    currentMeta.vehicleId(),
+                    brand.id,
+                    brand.vehicleType(),
+                    liveName,
+                    resolvedWidgetId,
+                    resolvedArmed,
+                    resolvedSig,
+                    resolvedPackVer,
+                    resolvedPackSha,
+                    currentMeta.identityAnchor(),
+                    currentMeta.primaryDefault(),
+                    currentMeta.createdAtMs() > 0L ? currentMeta.createdAtMs() : nowMs,
+                    nowMs);
+
+            JSONObject existing = readEnvelope(syncedMeta.vehicleId());
+            JSONObject root = existing != null ? existing : new JSONObject();
+            root.put("schema", 2);
+            root.put("meta", syncedMeta.toJson());
+            root.put("shared", captureKeys(prefs, SHARED_VEHICLE_KEYS));
+            root.put("confirmations", captureConfirmations(prefs, brand.id));
+            String singleCardArray = filterCardsJsonForWidget(
+                    prefs.getString(brand.cardsKey, "[]"), syncedMeta.appWidgetId());
+            root.put("cards", singleCardArray);
+            String oppoKey = "voice.oppo." + brand.id;
+            if (prefs.contains(oppoKey)) {
+                root.put("oppoVoice", prefs.getBoolean(oppoKey, false));
+            }
+            if (brand == BrandConfig.GALAXY) {
+                root.put("brandKeys", captureKeys(prefs, GALAXY_KEY_PREFS));
+            } else if (brand == BrandConfig.LYNKCO) {
+                root.put("brandKeys", captureKeys(prefs, LYNK_KEY_PREFS));
+                if (lynkPlanPrefs != null) {
+                    root.put("lynkPlanKeys", captureKeys(lynkPlanPrefs, PLAN_PREFS));
+                }
+            } else {
+                root.put("brandKeys", captureKeys(prefs, GENERIC_KEY_PREFS));
+                if (genericPlanPrefs != null) {
+                    root.put("genericPlanKeys", captureKeys(genericPlanPrefs, PLAN_PREFS));
+                }
+            }
+
+            // Mirror dial config into per-vehicle dial key.
+            String brandDial = prefs.getString(WearDialConfig.brandPrefKey(brand.id), "");
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(profileKey(syncedMeta.vehicleId()), root.toString());
+            if (!brandDial.isEmpty()) {
+                editor.putString(dialVehicleKey(syncedMeta.vehicleId()), brandDial);
+            } else {
+                editor.remove(dialVehicleKey(syncedMeta.vehicleId()));
+            }
+            if (syncedMeta.hasBoundWidget()) {
+                String legacyCache = prefs.getString(
+                        "wear.lastVehicle.v1." + brand.id + "." + syncedMeta.appWidgetId(), "");
+                if (!legacyCache.isEmpty()) {
+                    editor.putString(cacheVehicleKey(syncedMeta.vehicleId()), legacyCache);
+                }
+            }
+            editor.apply();
+        } catch (JSONException unexpected) {
+            throw new IllegalStateException("Unable to save vehicle profile snapshot", unexpected);
+        }
+    }
+
+    /**
+     * Saves display telemetry into the per-vehicle cache ({@code wear.lastVehicle.v2.<vehicleId>}),
+     * gated by {@link VehicleIdentityAnchor.Evaluation#allowCacheWrite()} so Tier-2 / unconfirmed Tier-3
+     * cross-vehicle frames never overwrite this vehicle's authentic cached range or lock state.
+     */
+    void saveVehicleTelemetryCache(
+            String vehicleId,
+            VehicleStatus reading,
+            Map<CarAction, BrandAdapter.Control> controls,
+            boolean allowCacheWrite) {
+        if (!allowCacheWrite || vehicleId == null || vehicleId.isBlank() || reading == null || reading.updatedAt() <= 0L) {
+            return;
+        }
+        try {
+            String key = cacheVehicleKey(vehicleId);
+            String previous = prefs.getString(key, "");
+            JSONObject old = previous.isEmpty() ? null : new JSONObject(previous);
+            if (old != null && old.has("vehicle")
+                    && old.getJSONObject("vehicle").optLong("updatedAt") > reading.updatedAt()) {
+                return;
+            }
+            JSONArray mapped = new JSONArray();
+            JSONObject labels = new JSONObject();
+            if (controls != null) {
+                for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
+                    String action = entry.getKey().id;
+                    mapped.put(action);
+                    String label = entry.getValue().slotLabel();
+                    if (label != null && !label.isEmpty()) labels.put(action, label);
+                }
+            }
+            JSONObject saved = new JSONObject()
+                    .put("vehicleId", VehicleProfile.sanitizeVehicleId(vehicleId))
+                    .put("vehicle", reading.json())
+                    .put("mapped", mapped)
+                    .put("controlLabels", labels);
+            prefs.edit().putString(key, saved.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    VehicleStatus readCachedVehicleStatus(String vehicleId) {
+        if (vehicleId == null || vehicleId.isBlank()) return VehicleStatus.EMPTY;
+        String raw = prefs.getString(cacheVehicleKey(vehicleId), "");
+        if (raw == null || raw.isEmpty()) {
+            VehicleProfile profile = getVehicle(vehicleId);
+            if (profile != null && profile.hasBoundWidget()) {
+                raw = prefs.getString(
+                        "wear.lastVehicle.v1." + profile.brandId() + "." + profile.appWidgetId(), "");
+            }
+        }
+        if (raw == null || raw.isEmpty()) return VehicleStatus.EMPTY;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            JSONObject v = obj.optJSONObject("vehicle");
+            if (v == null) return VehicleStatus.EMPTY;
+            return new VehicleStatus(
+                    readNullableInt(v, "totalKm"),
+                    readNullableInt(v, "electricKm"),
+                    readNullableInt(v, "fuelKm"),
+                    readNullableInt(v, "electricPercent"),
+                    readNullableInt(v, "fuelPercent"),
+                    v.optString("motion", ""),
+                    v.optLong("updatedAt", 0L),
+                    v.optString("updatedLabel", ""));
+        } catch (JSONException invalid) {
+            return VehicleStatus.EMPTY;
+        }
+    }
+
+    static String sanitizeVehicleSnapshotForBackup(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) return "";
+        try {
+            JSONObject envelope = new JSONObject(rawJson);
+            envelope.remove("cards");
+            JSONObject meta = envelope.optJSONObject("meta");
+            if (meta != null) {
+                meta.put("appWidgetId", AppWidgetManager.INVALID_APPWIDGET_ID);
+                meta.put("armed", false);
+                meta.put("armedCardSignature", "");
+                meta.put("armedPackVersion", ControlPolicy.AuthorizationRecord.NO_PACK_VERSION);
+                meta.put("armedPackSha256", "");
+            }
+            JSONObject brandKeys = envelope.optJSONObject("brandKeys");
+            if (brandKeys != null) {
+                brandKeys.remove("galaxyProximity.card");
+                brandKeys.remove("lynkKeyWidgetId");
+                brandKeys.remove(GenericKeyAutomation.KEY_WIDGET_ID);
+            }
+            return envelope.toString();
+        } catch (JSONException corrupt) {
+            return "";
+        }
+    }
+
+    // --- Internal Helpers ---
+
+    private void restoreLivePrefsFromVehicle(
+            VehicleProfile target,
+            BrandConfig toBrand,
+            boolean restoreArmedState) {
+        SharedPreferences.Editor editor = prefs.edit();
+        JSONObject envelope = readEnvelope(target.vehicleId());
+
+        if (envelope == null) {
+            for (PrefKey key : SHARED_VEHICLE_KEYS) editor.remove(key.name());
+            editor.putString(VEHICLE_NAME_KEY, target.displayName());
+            if (toBrand != BrandConfig.GALAXY && toBrand != BrandConfig.LYNKCO) {
+                for (PrefKey key : GENERIC_KEY_PREFS) editor.remove(key.name());
+                if (genericPlanPrefs != null) {
+                    SharedPreferences.Editor planEd = genericPlanPrefs.edit();
+                    for (PrefKey key : PLAN_PREFS) planEd.remove(key.name());
+                    planEd.apply();
+                }
+            }
+        } else {
+            restoreKeys(editor, envelope.optJSONObject("shared"), SHARED_VEHICLE_KEYS, true);
+            editor.putString(VEHICLE_NAME_KEY, target.displayName());
+            String savedVehicleCards = envelope.optString("cards", "[]");
+            String mergedCards = mergeTargetCardFirst(
+                    prefs.getString(toBrand.cardsKey, "[]"),
+                    savedVehicleCards,
+                    target.appWidgetId());
+            editor.putString(toBrand.cardsKey, mergedCards);
+            if (envelope.has("oppoVoice")) {
+                editor.putBoolean("voice.oppo." + toBrand.id, envelope.optBoolean("oppoVoice", false));
+            }
+            restoreConfirmations(editor, envelope.optJSONObject("confirmations"), toBrand.id);
+            if (toBrand == BrandConfig.GALAXY) {
+                restoreKeys(editor, envelope.optJSONObject("brandKeys"), GALAXY_KEY_PREFS, true);
+            } else if (toBrand == BrandConfig.LYNKCO) {
+                restoreKeys(editor, envelope.optJSONObject("brandKeys"), LYNK_KEY_PREFS, true);
+                if (lynkPlanPrefs != null) {
+                    SharedPreferences.Editor planEd = lynkPlanPrefs.edit();
+                    restoreKeys(planEd, envelope.optJSONObject("lynkPlanKeys"), PLAN_PREFS, true);
+                    planEd.apply();
+                }
+            } else {
+                restoreKeys(editor, envelope.optJSONObject("brandKeys"), GENERIC_KEY_PREFS, true);
+                if (genericPlanPrefs != null) {
+                    SharedPreferences.Editor planEd = genericPlanPrefs.edit();
+                    restoreKeys(planEd, envelope.optJSONObject("genericPlanKeys"), PLAN_PREFS, true);
+                    planEd.apply();
+                }
+            }
+        }
+
+        // Sync per-vehicle wearable dial setting into active brand dial key.
+        String vehicleDial = prefs.getString(dialVehicleKey(target.vehicleId()), "");
+        if (!vehicleDial.isEmpty()) {
+            editor.putString(WearDialConfig.brandPrefKey(toBrand.id), vehicleDial);
+        } else {
+            editor.remove(WearDialConfig.brandPrefKey(toBrand.id));
+        }
+
+        // Pause live BLE background services across switch; user/proximity service resumes cleanly if armed.
+        editor.remove("lynkKeyMonitoringEnabled")
+                .remove(GenericKeyAutomation.KEY_MONITORING)
+                .remove("galaxyWash.until");
+        if (prefs.contains("galaxyProximity.monitoring")) {
+            editor.putBoolean("galaxyProximity.monitoring", false);
+        }
+
+        if (restoreArmedState) {
+            editor.putInt(ARMED_CARD_ID, target.appWidgetId())
+                    .putString(ARMED_BRAND, toBrand.id)
+                    .putString(ARMED_CARD_SIGNATURE, target.armedCardSignature());
+            if (toBrand.external()) {
+                editor.putInt(ARMED_PACK_VERSION, target.armedPackVersion())
+                        .putString(ARMED_PACK_SHA256, target.armedPackSha256());
+            } else {
+                editor.remove(ARMED_PACK_VERSION).remove(ARMED_PACK_SHA256);
+            }
+        } else {
+            editor.remove(ARMED_CARD_ID)
+                    .remove(ARMED_BRAND)
+                    .remove(ARMED_CARD_SIGNATURE)
+                    .remove(ARMED_PACK_VERSION)
+                    .remove(ARMED_PACK_SHA256)
+                    .putBoolean("miHomeVoiceEnabled", false);
+        }
+        editor.apply();
+    }
+
+    private JSONObject buildMigratedPayload(
+            String vehicleId,
+            String brandId,
+            BrandConfig brandCfg,
+            VehicleType vehicleType,
+            boolean isLiveActive,
+            JSONObject v1Snapshot,
+            long nowMs) {
+        try {
+            JSONObject shared;
+            JSONObject confirmations;
+            JSONObject brandKeys;
+            JSONObject lynkPlanKeys = null;
+            JSONObject genericPlanKeys = null;
+            String cardsJson;
+            boolean hasOppoVoice = false;
+            boolean oppoVoice = false;
+
+            if (isLiveActive && brandCfg != null) {
+                shared = captureKeys(prefs, SHARED_VEHICLE_KEYS);
+                confirmations = captureConfirmations(prefs, brandId);
+                cardsJson = prefs.getString(brandCfg.cardsKey, "[]");
+                String oppoKey = "voice.oppo." + brandId;
+                if (prefs.contains(oppoKey)) {
+                    hasOppoVoice = true;
+                    oppoVoice = prefs.getBoolean(oppoKey, false);
+                }
+                if (brandCfg == BrandConfig.GALAXY) {
+                    brandKeys = captureKeys(prefs, GALAXY_KEY_PREFS);
+                } else if (brandCfg == BrandConfig.LYNKCO) {
+                    brandKeys = captureKeys(prefs, LYNK_KEY_PREFS);
+                    if (lynkPlanPrefs != null) lynkPlanKeys = captureKeys(lynkPlanPrefs, PLAN_PREFS);
+                } else {
+                    brandKeys = captureKeys(prefs, GENERIC_KEY_PREFS);
+                    if (genericPlanPrefs != null) genericPlanKeys = captureKeys(genericPlanPrefs, PLAN_PREFS);
+                }
+            } else if (v1Snapshot != null) {
+                shared = v1Snapshot.optJSONObject("shared") != null
+                        ? new JSONObject(v1Snapshot.optJSONObject("shared").toString())
+                        : new JSONObject();
+                confirmations = v1Snapshot.optJSONObject("confirmations") != null
+                        ? new JSONObject(v1Snapshot.optJSONObject("confirmations").toString())
+                        : captureConfirmations(prefs, brandId);
+                cardsJson = v1Snapshot.has("cards")
+                        ? v1Snapshot.optString("cards", "[]")
+                        : (brandCfg != null ? prefs.getString(brandCfg.cardsKey, "[]") : "[]");
+                if (v1Snapshot.has("oppoVoice")) {
+                    hasOppoVoice = true;
+                    oppoVoice = v1Snapshot.optBoolean("oppoVoice", false);
+                }
+                brandKeys = v1Snapshot.optJSONObject("brandKeys") != null
+                        ? new JSONObject(v1Snapshot.optJSONObject("brandKeys").toString())
+                        : new JSONObject();
+                if (v1Snapshot.optJSONObject("lynkPlanKeys") != null) {
+                    lynkPlanKeys = new JSONObject(v1Snapshot.optJSONObject("lynkPlanKeys").toString());
+                }
+                if (v1Snapshot.optJSONObject("genericPlanKeys") != null) {
+                    genericPlanKeys = new JSONObject(v1Snapshot.optJSONObject("genericPlanKeys").toString());
+                }
+            } else if (brandCfg != null) {
+                shared = new JSONObject();
+                confirmations = captureConfirmations(prefs, brandId);
+                cardsJson = prefs.getString(brandCfg.cardsKey, "[]");
+                String oppoKey = "voice.oppo." + brandId;
+                if (prefs.contains(oppoKey)) {
+                    hasOppoVoice = true;
+                    oppoVoice = prefs.getBoolean(oppoKey, false);
+                }
+                brandKeys = new JSONObject();
+            } else {
+                return null;
+            }
+
+            int widgetId = extractFirstCardId(cardsJson);
+            String displayName = GarageApp.normalizeVehicleName(
+                    shared.optString(VEHICLE_NAME_KEY,
+                            brandCfg != null ? brandCfg.name : GarageApp.DEFAULT_VEHICLE_NAME));
+
+            boolean armed = false;
+            int armedPackVer = ControlPolicy.AuthorizationRecord.NO_PACK_VERSION;
+            String armedPackSha = "";
+            String armedSig = extractSavedKeySignature(brandId, brandKeys);
+
+            if (isLiveActive) {
+                int liveArmedId = prefs.getInt(ARMED_CARD_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+                String liveArmedBrand = prefs.getString(ARMED_BRAND, "");
+                if (liveArmedId != AppWidgetManager.INVALID_APPWIDGET_ID && brandId.equals(liveArmedBrand)) {
+                    armed = true;
+                    if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        widgetId = liveArmedId;
+                    }
+                    armedPackVer = prefs.getInt(ARMED_PACK_VERSION, ControlPolicy.AuthorizationRecord.NO_PACK_VERSION);
+                    armedPackSha = prefs.getString(ARMED_PACK_SHA256, "");
+                    String liveCardSig = prefs.getString(ARMED_CARD_SIGNATURE, "").trim();
+                    if (!liveCardSig.isEmpty()) {
+                        armedSig = liveCardSig;
+                    }
+                }
+            }
+
+            VehicleIdentityAnchor anchor = VehicleIdentityAnchor.capture("", armedSig, false);
+            VehicleProfile profile = new VehicleProfile(
+                    vehicleId,
+                    brandId,
+                    vehicleType,
+                    displayName,
+                    widgetId,
+                    armed,
+                    armedSig,
+                    armedPackVer,
+                    armedPackSha,
+                    anchor,
+                    isLiveActive,
+                    nowMs,
+                    nowMs);
+
+            JSONObject envelope = new JSONObject()
+                    .put("schema", 2)
+                    .put("meta", profile.toJson())
+                    .put("shared", shared)
+                    .put("confirmations", confirmations)
+                    .put("cards", cardsJson)
+                    .put("brandKeys", brandKeys);
+            if (hasOppoVoice) envelope.put("oppoVoice", oppoVoice);
+            if (lynkPlanKeys != null) envelope.put("lynkPlanKeys", lynkPlanKeys);
+            if (genericPlanKeys != null) envelope.put("genericPlanKeys", genericPlanKeys);
+            return envelope;
+        } catch (JSONException corrupt) {
+            return null;
+        }
+    }
+
+    private void migrateDialAndCacheForVehicle(
+            SharedPreferences.Editor editor,
+            String vehicleId,
+            String brandId,
+            JSONObject metaJson) {
+        String legacyDial = prefs.getString(WearDialConfig.brandPrefKey(brandId), "");
+        if (!legacyDial.isEmpty()) {
+            editor.putString(dialVehicleKey(vehicleId), legacyDial);
+        }
+        int widgetId = metaJson == null
+                ? AppWidgetManager.INVALID_APPWIDGET_ID
+                : metaJson.optInt("appWidgetId", AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            String legacyCache = prefs.getString("wear.lastVehicle.v1." + brandId + "." + widgetId, "");
+            if (!legacyCache.isEmpty()) {
+                editor.putString(cacheVehicleKey(vehicleId), legacyCache);
+            }
+        }
+    }
+
+    private void saveProfileMetaOnly(VehicleProfile profile, boolean exclusivePrimary, long nowMs) {
+        try {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (exclusivePrimary) {
+                for (VehicleProfile existing : listVehicles()) {
+                    if (!existing.vehicleId().equals(profile.vehicleId()) && existing.primaryDefault()) {
+                        JSONObject otherEnv = readEnvelope(existing.vehicleId());
+                        if (otherEnv != null) {
+                            otherEnv.put("meta", existing.withPrimaryDefault(false, nowMs).toJson());
+                            editor.putString(profileKey(existing.vehicleId()), otherEnv.toString());
+                        }
+                    }
+                }
+            }
+            JSONObject envelope = readEnvelope(profile.vehicleId());
+            if (envelope == null) {
+                envelope = new JSONObject()
+                        .put("schema", 2)
+                        .put("shared", new JSONObject().put(VEHICLE_NAME_KEY, profile.displayName()))
+                        .put("confirmations", new JSONObject())
+                        .put("cards", "[]")
+                        .put("brandKeys", new JSONObject());
+            }
+            envelope.put("meta", profile.toJson());
+            editor.putString(profileKey(profile.vehicleId()), envelope.toString());
+            editor.apply();
+        } catch (JSONException unexpected) {
+            throw new IllegalStateException("Unable to persist vehicle metadata", unexpected);
+        }
+    }
+
+    private void appendToOrder(String vehicleId) {
+        List<String> current = new ArrayList<>(readOrderList());
+        if (!current.contains(vehicleId)) {
+            current.add(vehicleId);
+            prefs.edit().putString(ORDER_KEY, new JSONArray(current).toString()).apply();
+        }
+    }
+
+    private List<String> readOrderList() {
+        String raw = prefs.getString(ORDER_KEY, "[]");
+        if (raw == null || raw.isBlank()) return List.of();
+        try {
+            JSONArray arr = new JSONArray(raw);
+            List<String> out = new ArrayList<>(arr.length());
+            for (int i = 0; i < arr.length(); i++) {
+                String id = arr.optString(i, "").trim();
+                if (!id.isEmpty() && !out.contains(id)) out.add(id);
+            }
+            return List.copyOf(out);
+        } catch (JSONException invalid) {
+            return List.of();
+        }
+    }
+
+    private JSONObject readEnvelope(String vehicleId) {
+        String raw = prefs.getString(profileKey(vehicleId), "");
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return new JSONObject(raw);
+        } catch (JSONException invalid) {
+            return null;
+        }
+    }
+
+    private JSONObject readLegacyV1Snapshot(String brandId) {
+        String raw = prefs.getString(BrandProfileStore.snapshotKey(brandId), "");
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return new JSONObject(raw);
+        } catch (JSONException corrupt) {
+            return null;
+        }
+    }
+
+    private static String defaultDisplayNameForNewVehicle(BrandConfig brand, List<VehicleProfile> existing) {
+        int sameBrandCount = 0;
+        for (VehicleProfile p : existing) {
+            if (brand.id.equals(p.brandId())) sameBrandCount++;
+        }
+        if (sameBrandCount == 0) {
+            return GarageApp.normalizeVehicleName(brand.name);
+        }
+        return GarageApp.normalizeVehicleName(brand.name + " " + (sameBrandCount + 1));
+    }
+
+    private static String extractSavedKeySignature(String brandId, JSONObject brandKeys) {
+        if (brandKeys == null) return "";
+        if ("GALAXY".equals(brandId)) {
+            return brandKeys.optString("galaxyProximity.signature", "");
+        }
+        if ("LYNKCO".equals(brandId)) {
+            return brandKeys.optString("lynkKeyWidgetSignature", "");
+        }
+        return brandKeys.optString(GenericKeyAutomation.KEY_WIDGET_SIGNATURE, "");
+    }
+
+    private static int extractFirstCardId(String cardsJson) {
+        if (cardsJson == null || cardsJson.isBlank()) return AppWidgetManager.INVALID_APPWIDGET_ID;
+        try {
+            JSONArray arr = new JSONArray(cardsJson);
+            if (arr.length() == 0) return AppWidgetManager.INVALID_APPWIDGET_ID;
+            return arr.getJSONObject(0).optInt("id", AppWidgetManager.INVALID_APPWIDGET_ID);
+        } catch (JSONException invalid) {
+            return AppWidgetManager.INVALID_APPWIDGET_ID;
+        }
+    }
+
+    private static String filterCardsJsonForWidget(String cardsJson, int targetWidgetId) {
+        if (cardsJson == null || cardsJson.isBlank()) return "[]";
+        if (targetWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return "[]";
+        try {
+            JSONArray arr = new JSONArray(cardsJson);
+            JSONArray filtered = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item != null && item.optInt("id", AppWidgetManager.INVALID_APPWIDGET_ID) == targetWidgetId) {
+                    filtered.put(item);
+                }
+            }
+            return filtered.toString();
+        } catch (JSONException invalid) {
+            return "[]";
+        }
+    }
+
+    /**
+     * Places {@code targetWidgetId} first in {@code brand.cardsKey} while keeping all other
+     * bound cards of the same brand in the array so {@code AppWidgetHost} retains multi-card
+     * bindings for instant switching!
+     */
+    static String mergeTargetCardFirst(String existingBrandCardsJson, String vehicleCardsJson, int targetWidgetId) {
+        Map<Integer, JSONObject> byId = new LinkedHashMap<>();
+        if (targetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            collectCardsInto(byId, vehicleCardsJson, targetWidgetId);
+        }
+        collectCardsInto(byId, existingBrandCardsJson, AppWidgetManager.INVALID_APPWIDGET_ID);
+        collectCardsInto(byId, vehicleCardsJson, AppWidgetManager.INVALID_APPWIDGET_ID);
+
+        JSONArray out = new JSONArray();
+        if (targetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && byId.containsKey(targetWidgetId)) {
+            out.put(byId.get(targetWidgetId));
+        }
+        for (Map.Entry<Integer, JSONObject> entry : byId.entrySet()) {
+            if (entry.getKey() != targetWidgetId) {
+                out.put(entry.getValue());
+            }
+        }
+        return out.toString();
+    }
+
+    private static void collectCardsInto(Map<Integer, JSONObject> out, String rawJson, int onlyId) {
+        if (rawJson == null || rawJson.isBlank()) return;
+        try {
+            JSONArray arr = new JSONArray(rawJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                int id = obj.optInt("id", AppWidgetManager.INVALID_APPWIDGET_ID);
+                if (id == AppWidgetManager.INVALID_APPWIDGET_ID) continue;
+                if (onlyId != AppWidgetManager.INVALID_APPWIDGET_ID && id != onlyId) continue;
+                out.putIfAbsent(id, obj);
+            }
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private static Integer readNullableInt(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
+        return obj.optInt(key);
+    }
+
+    private static JSONObject captureKeys(SharedPreferences prefs, List<PrefKey> keys) throws JSONException {
+        JSONObject captured = new JSONObject();
+        for (PrefKey key : keys) {
+            if (!prefs.contains(key.name())) continue;
+            switch (key.type()) {
+                case STRING -> captured.put(key.name(), prefs.getString(key.name(), ""));
+                case BOOLEAN -> captured.put(key.name(), prefs.getBoolean(key.name(), false));
+                case INT -> captured.put(key.name(), prefs.getInt(key.name(), 0));
+            }
+        }
+        return captured;
+    }
+
+    private static void restoreKeys(
+            SharedPreferences.Editor editor,
+            JSONObject source,
+            List<PrefKey> keys,
+            boolean removeMissing) {
+        for (PrefKey key : keys) {
+            if (source == null || !source.has(key.name())) {
+                if (removeMissing) editor.remove(key.name());
+                continue;
+            }
+            switch (key.type()) {
+                case STRING -> editor.putString(key.name(), source.optString(key.name(), ""));
+                case BOOLEAN -> editor.putBoolean(key.name(), source.optBoolean(key.name(), false));
+                case INT -> editor.putInt(key.name(), source.optInt(key.name(), 0));
+            }
+        }
+    }
+
+    private static JSONObject captureConfirmations(SharedPreferences prefs, String brandId) {
+        JSONObject confirmations = new JSONObject();
+        String prefix = "confirm." + brandId + ".";
+        Map<String, ?> all = safeGetAll(prefs);
+        for (Map.Entry<String, ?> entry : all.entrySet()) {
+            String key = entry.getKey();
+            if (key != null && key.startsWith(prefix) && entry.getValue() instanceof Boolean boolValue) {
+                try {
+                    confirmations.put(key, boolValue);
+                } catch (JSONException ignored) {
+                }
+            }
+        }
+        return confirmations;
+    }
+
+    private static void restoreConfirmations(
+            SharedPreferences.Editor editor,
+            JSONObject confirmations,
+            String brandId) {
+        if (confirmations == null) return;
+        String prefix = "confirm." + brandId + ".";
+        Iterator<String> names = confirmations.keys();
+        while (names.hasNext()) {
+            String key = names.next();
+            if (key != null && key.startsWith(prefix)) {
+                editor.putBoolean(key, confirmations.optBoolean(key, false));
+            }
+        }
+    }
+
+    private static Map<String, ?> safeGetAll(SharedPreferences prefs) {
+        try {
+            Map<String, ?> all = prefs.getAll();
+            return all == null ? Map.of() : all;
+        } catch (UnsupportedOperationException unsupported) {
+            return Map.of();
+        }
+    }
+}

@@ -21,6 +21,15 @@ final class BrandConfig {
     final LiAuto.Profile controls;
     final OwnerButtons ownerButtons;
     boolean external() { return pack != null; }
+
+    VehicleType vehicleType() {
+        return pack == null ? VehicleType.CAR : pack.vehicleType();
+    }
+
+    boolean isTwoWheel() {
+        return vehicleType() == VehicleType.TWO_WHEEL;
+    }
+
     LiAuto.DoubleTapConfirm doubleTapConfirm() {
         if (controls == null || !controls.isIconButtons()) return null;
         if (controls.doubleTapConfirm() != null) return controls.doubleTapConfirm();

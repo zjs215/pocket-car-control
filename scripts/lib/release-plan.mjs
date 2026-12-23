@@ -503,17 +503,48 @@ export function verifyActiveBrandCatalog({
 }) {
   const errors = [];
   if (!Array.isArray(activeBrandIds) || activeBrandIds.length === 0) {
-    return { ok: false, errors: ['activeBrands 列表为空或格式非法。'], count: 0 };
+    return { ok: false, errors: ['activeBrands 列表为空或格式非法。'], count: 0, entries: [] };
   }
   const seen = new Set();
   const duplicates = [];
-  for (const id of activeBrandIds) {
+  const normalizedEntries = [];
+  const normalizedIds = [];
+  for (const rawItem of activeBrandIds) {
+    let id;
+    let vehicleType = 'car';
+    let minPhoneVersionCode = null;
+    if (typeof rawItem === 'string') {
+      id = rawItem;
+    } else if (rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)) {
+      id = rawItem.id;
+      if (rawItem.vehicle_type !== undefined && rawItem.vehicle_type !== null && rawItem.vehicle_type !== '') {
+        if (rawItem.vehicle_type !== 'car' && rawItem.vehicle_type !== 'two_wheel') {
+          errors.push(`非法 vehicle_type（${String(id)}）：${String(rawItem.vehicle_type)}`);
+        } else {
+          vehicleType = rawItem.vehicle_type;
+        }
+      }
+      if (rawItem.minPhoneVersionCode !== undefined && rawItem.minPhoneVersionCode !== null) {
+        const code = Number(rawItem.minPhoneVersionCode);
+        if (!Number.isInteger(code) || code <= 0) {
+          errors.push(`非法 minPhoneVersionCode（${String(id)}）：${String(rawItem.minPhoneVersionCode)}`);
+        } else {
+          minPhoneVersionCode = code;
+        }
+      }
+    } else {
+      errors.push(`非法品牌条目：${String(rawItem)}`);
+      continue;
+    }
+
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/.test(id)) {
       errors.push(`非法品牌 ID：${String(id)}`);
       continue;
     }
     if (seen.has(id)) duplicates.push(id);
     seen.add(id);
+    normalizedIds.push(id);
+    normalizedEntries.push({ id, vehicleType, minPhoneVersionCode });
   }
   if (duplicates.length > 0) {
     errors.push(`activeBrands 存在重复品牌 ID：${duplicates.join(', ')}`);
@@ -524,7 +555,7 @@ export function verifyActiveBrandCatalog({
 
   if (catalogBrandIds !== null) {
     const catalogSet = new Set(catalogBrandIds);
-    const missing = activeBrandIds.filter((id) => !catalogSet.has(id));
+    const missing = normalizedIds.filter((id) => !catalogSet.has(id));
     const extra = catalogBrandIds.filter((id) => !seen.has(id));
     if (missing.length > 0) {
       errors.push(`catalog 缺失活跃品牌：${missing.join(', ')}`);
@@ -538,6 +569,7 @@ export function verifyActiveBrandCatalog({
     ok: errors.length === 0,
     errors,
     count: activeBrandIds.length,
+    entries: normalizedEntries,
   };
 }
 

@@ -18,16 +18,60 @@ if ([int]$manifest.schema -ne 1) {
     throw "Unsupported active-brands.json schema: $($manifest.schema)"
 }
 
-$requiredSlugs = @($manifest.brands | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() })
-$optionalSlugs = @()
+function Expand-ManifestEntries($RawList) {
+    $items = @()
+    if ($null -eq $RawList) { return $items }
+    foreach ($raw in @($RawList)) {
+        if ($null -eq $raw) { continue }
+        if ($raw -is [string]) {
+            $slug = ([string]$raw).Trim()
+            if ($slug) {
+                $items += [pscustomobject]@{
+                    Slug                = $slug
+                    DeclaredVehicleType = ''
+                    DeclaredMinPhone    = 0
+                }
+            }
+        } else {
+            $slug = if ($raw.PSObject.Properties.Name -contains 'id') { ([string]$raw.id).Trim() } else { '' }
+            if (!$slug) {
+                throw 'Object entry in active-brands.json is missing required string property "id".'
+            }
+            $declaredType = ''
+            if ($raw.PSObject.Properties.Name -contains 'vehicle_type' -and $null -ne $raw.vehicle_type) {
+                $declaredType = ([string]$raw.vehicle_type).Trim().ToLowerInvariant()
+                if ($declaredType -notin @('car', 'two_wheel')) {
+                    throw "Invalid vehicle_type '$declaredType' for brand '$slug' in active-brands.json."
+                }
+            }
+            $declaredMin = 0
+            if ($raw.PSObject.Properties.Name -contains 'minPhoneVersionCode' -and $null -ne $raw.minPhoneVersionCode) {
+                $declaredMin = [int]$raw.minPhoneVersionCode
+                if ($declaredMin -le 0) {
+                    throw "Invalid minPhoneVersionCode ($declaredMin) for brand '$slug' in active-brands.json."
+                }
+            }
+            $items += [pscustomobject]@{
+                Slug                = $slug
+                DeclaredVehicleType = $declaredType
+                DeclaredMinPhone    = $declaredMin
+            }
+        }
+    }
+    return $items
+}
+
+$requiredItems = @(Expand-ManifestEntries $manifest.brands)
+$optionalItems = @()
 if ($manifest.PSObject.Properties.Name -contains 'optionalBrands' -and $null -ne $manifest.optionalBrands) {
-    $optionalSlugs = @($manifest.optionalBrands | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() })
+    $optionalItems = @(Expand-ManifestEntries $manifest.optionalBrands)
 }
 
 $seen = @{}
 $entries = @()
 
-function Resolve-BrandEntry([string]$Slug, [bool]$Optional) {
+function Resolve-BrandEntry($ManifestItem, [bool]$Optional) {
+    $Slug = [string]$ManifestItem.Slug
     if ($Slug -notmatch '^[a-z0-9][a-z0-9-]{0,23}$') {
         throw "Invalid brand slug in active-brands.json: $Slug"
     }
@@ -45,6 +89,23 @@ function Resolve-BrandEntry([string]$Slug, [bool]$Optional) {
     if ($version -le 0) {
         throw "Invalid version ($version) in $rulesPath"
     }
+    $rulesVehicleType = 'car'
+    if ($rules.PSObject.Properties.Name -contains 'vehicle_type' -and $null -ne $rules.vehicle_type) {
+        $rulesVehicleType = ([string]$rules.vehicle_type).Trim().ToLowerInvariant()
+        if ($rulesVehicleType -notin @('car', 'two_wheel')) {
+            throw "Invalid vehicle_type '$rulesVehicleType' in $rulesPath"
+        }
+    }
+    if ($ManifestItem.DeclaredVehicleType -and ($ManifestItem.DeclaredVehicleType -ne $rulesVehicleType)) {
+        throw "vehicle_type mismatch for '$Slug': active-brands.json declares '$($ManifestItem.DeclaredVehicleType)' vs rules '$rulesVehicleType'."
+    }
+    $effectiveMinPhone = if ($rules.PSObject.Properties.Name -contains 'minPhoneVersionCode' -and $null -ne $rules.minPhoneVersionCode) {
+        [int]$rules.minPhoneVersionCode
+    } else { 0 }
+    if ($ManifestItem.DeclaredMinPhone -gt 0 -and $effectiveMinPhone -gt 0 -and ($ManifestItem.DeclaredMinPhone -ne $effectiveMinPhone)) {
+        throw "minPhoneVersionCode mismatch for '$Slug': active-brands.json declares $($ManifestItem.DeclaredMinPhone) vs rules $effectiveMinPhone."
+    }
+
     $packName = "$Slug-v$version.brandpack"
     $packPath = Join-Path $brandDir $packName
     $isSigned = Test-Path -LiteralPath $packPath -PathType Leaf
@@ -57,24 +118,26 @@ function Resolve-BrandEntry([string]$Slug, [bool]$Optional) {
     }
 
     return [pscustomobject]@{
-        Slug       = $Slug
-        BrandId    = [string]$rules.id
-        Version    = $version
-        Optional   = $Optional
-        RulesPath  = $rulesPath
-        PackName   = $packName
-        PackPath   = $packPath
-        IsSigned   = $isSigned
+        Slug                = $Slug
+        BrandId             = [string]$rules.id
+        Version             = $version
+        VehicleType         = $rulesVehicleType
+        MinPhoneVersionCode = $effectiveMinPhone
+        Optional            = $Optional
+        RulesPath           = $rulesPath
+        PackName            = $packName
+        PackPath            = $packPath
+        IsSigned            = $isSigned
     }
 }
 
-foreach ($slug in $requiredSlugs) {
-    $item = Resolve-BrandEntry -Slug $slug -Optional $false
-    if ($null -ne $item) { $entries += $item }
+foreach ($item in $requiredItems) {
+    $resolved = Resolve-BrandEntry -ManifestItem $item -Optional $false
+    if ($null -ne $resolved) { $entries += $resolved }
 }
-foreach ($slug in $optionalSlugs) {
-    $item = Resolve-BrandEntry -Slug $slug -Optional $true
-    if ($null -ne $item) { $entries += $item }
+foreach ($item in $optionalItems) {
+    $resolved = Resolve-BrandEntry -ManifestItem $item -Optional $true
+    if ($null -ne $resolved) { $entries += $resolved }
 }
 
 return $entries

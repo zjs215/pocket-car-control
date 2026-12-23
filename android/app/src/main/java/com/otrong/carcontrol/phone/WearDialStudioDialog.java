@@ -344,9 +344,11 @@ final class WearDialStudioDialog {
         boolean customImageMutated = false;
         CustomCarImageStore store = app.customCarImages();
         if (store != null) {
+            String activeVehicleId = app.activeVehicleId();
+            String saveKey = CustomCarImageStore.safeVehicleKey(activeVehicleId, app.brand.id);
             if (draftCustomPng != null) {
                 try {
-                    store.saveCustomPngBytes(app.brand.id, draftCustomPng);
+                    store.saveCustomPngBytes(saveKey, draftCustomPng);
                     customImageMutated = true;
                 } catch (IOException error) {
                     toast.accept("保存自定义车图失败，已回退官方卡片模式");
@@ -355,7 +357,11 @@ final class WearDialStudioDialog {
                     }
                 }
             } else if (draftClearCustomImage) {
-                if (store.clearCustomImage(app.brand.id)) {
+                if (!activeVehicleId.isEmpty() && store.clearVehicleImage(activeVehicleId)) {
+                    customImageMutated = true;
+                }
+                if (app.boundVehiclesForBrand(app.brand.id).size() <= 1
+                        && store.clearCustomImage(app.brand.id)) {
                     customImageMutated = true;
                 }
                 if (draftCarMode == WearDialConfig.CarMode.CUSTOM) {
@@ -388,7 +394,7 @@ final class WearDialStudioDialog {
 
     private boolean hasSavedCustomImage() {
         CustomCarImageStore store = app.customCarImages();
-        return store != null && store.hasCustomImage(app.brand.id);
+        return store != null && store.hasCustomImageForVehicle(app.activeVehicleId(), app.brand.id);
     }
 
     private boolean hasActiveCustomImage() {
@@ -492,7 +498,7 @@ final class WearDialStudioDialog {
                 return draftCustomBitmap;
             }
             if (!draftClearCustomImage && store != null) {
-                byte[] savedBytes = store.readCustomPngBytes(app.brand.id);
+                byte[] savedBytes = store.readCustomPngBytesForVehicle(app.activeVehicleId(), app.brand.id);
                 if (savedBytes != null && savedBytes.length > 0) {
                     draftCustomBitmap = BitmapFactory.decodeByteArray(savedBytes, 0, savedBytes.length);
                     return draftCustomBitmap;

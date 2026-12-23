@@ -81,6 +81,7 @@ public final class GarageApp extends Application {
     LynkKeyAutomation lynkKey;
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
+    private VehicleProfileStore vehicleProfiles;
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
     private CrashRecoveryStore crashRecovery;
@@ -133,6 +134,8 @@ public final class GarageApp extends Application {
         modules = new ModuleSettings(prefs);
         brandPacks = new BrandPackStore(this);
         loadExternalBrands();
+        vehicleProfiles = new VehicleProfileStore(prefs, lynkPlanPreferences(), genericPlanPreferences());
+        vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, System.currentTimeMillis());
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
         miHomeCustomCommands = new MiHomeCustomCommands(prefs);
         smartAlerts = new SmartVehicleAlerts(this, prefs, main);
@@ -211,6 +214,25 @@ public final class GarageApp extends Application {
                 link != null && link.hasConfirmedSessions(),
                 QuickTiles.hasListeningTiles(),
                 actions != null && actions.hasPendingWidgetObservation()));
+        VehicleProfile activeVeh = activeVehicleProfile();
+        if (activeVeh != null && brand.id.equals(activeVeh.brandId()) && activeVeh.hasBoundWidget()) {
+            host.setPreferredPrimaryCardId(activeVeh.appWidgetId());
+        }
+        host.setAntiCrossoverCacheWriteGate((card, reading) -> {
+            VehicleProfile currentVeh = activeVehicleProfile();
+            if (currentVeh == null || !brand.id.equals(currentVeh.brandId())) return true;
+            VehicleIdentityAnchor.Evaluation eval = evaluateActiveAntiCrossover();
+            if (eval.allowCacheWrite() && vehicleProfiles != null) {
+                Map<CarAction, BrandAdapter.Control> ctrls;
+                try {
+                    ctrls = host.resolve();
+                } catch (RuntimeException ignored) {
+                    ctrls = Map.of();
+                }
+                vehicleProfiles.saveVehicleTelemetryCache(currentVeh.vehicleId(), reading, ctrls, true);
+            }
+            return eval.allowCacheWrite();
+        });
         host.setStatusPushListener(push -> {
             if (generation != widgetGeneration) return;
             String reported = OFFICIAL_STATUS_TIME.format(Instant.ofEpochMilli(push.officialAt()).atZone(ZoneId.systemDefault()));
@@ -440,17 +462,171 @@ public final class GarageApp extends Application {
 
     BrandAdapter activeBrand() { return widgets; }
 
+    VehicleProfileStore vehicleProfiles() {
+        return vehicleProfiles;
+    }
+
+    String activeVehicleId() {
+        VehicleProfile active = activeVehicleProfile();
+        return active == null ? "" : active.vehicleId();
+    }
+
+    VehicleProfile activeVehicleProfile() {
+        return vehicleProfiles == null ? null : vehicleProfiles.activeVehicle();
+    }
+
+    List<VehicleProfile> boundVehicles() {
+        return vehicleProfiles == null ? List.of() : vehicleProfiles.listVehicles();
+    }
+
+    List<VehicleProfile> boundVehiclesForBrand(String brandId) {
+        return vehicleProfiles == null ? List.of() : vehicleProfiles.listVehiclesForBrand(brandId);
+    }
+
+    void renameVehicleById(String targetVehicleId, String rawName) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return;
+        if (targetVehicleId.equals(activeVehicleId())) {
+            setVehicleName(rawName);
+            return;
+        }
+        VehicleProfile updated = vehicleProfiles.renameVehicle(targetVehicleId, rawName, System.currentTimeMillis());
+        if (updated != null) {
+            appendEvent("车辆名称已更新", updated.displayName(), false);
+            changed();
+        }
+    }
+
+    void setPrimaryDefaultVehicle(String targetVehicleId) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return;
+        vehicleProfiles.setPrimaryDefaultVehicle(targetVehicleId, System.currentTimeMillis());
+        VehicleProfile target = vehicleProfiles.getVehicle(targetVehicleId);
+        if (target != null) {
+            appendEvent("默认主车已更新", target.displayName(), false);
+        }
+        changed();
+    }
+
+    boolean moveVehicleEarlier(String targetVehicleId) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return false;
+        List<VehicleProfile> list = vehicleProfiles.listVehicles();
+        List<String> ids = new ArrayList<>(list.size());
+        int idx = -1;
+        for (int i = 0; i < list.size(); i++) {
+            String id = list.get(i).vehicleId();
+            ids.add(id);
+            if (id.equals(targetVehicleId)) idx = i;
+        }
+        if (idx <= 0) return false;
+        java.util.Collections.swap(ids, idx - 1, idx);
+        vehicleProfiles.reorderVehicles(ids);
+        changed();
+        return true;
+    }
+
+    boolean removeVehicleFromGarage(String targetVehicleId) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return false;
+        List<VehicleProfile> all = vehicleProfiles.listVehicles();
+        if (all.size() <= 1) return false;
+        VehicleProfile target = vehicleProfiles.getVehicle(targetVehicleId);
+        if (target == null) return false;
+
+        boolean wasActive = target.vehicleId().equals(activeVehicleId());
+        String nextActiveId = "";
+        if (wasActive) {
+            for (VehicleProfile p : all) {
+                if (!p.vehicleId().equals(target.vehicleId())) {
+                    nextActiveId = p.vehicleId();
+                    break;
+                }
+            }
+            if (target.hasBoundWidget() && widgets != null && brand.id.equals(target.brandId())) {
+                disarm();
+                widgets.remove(target.appWidgetId());
+            }
+        }
+        boolean removed = vehicleProfiles.removeVehicle(target.vehicleId(), customCarImages);
+        if (!removed) return false;
+        appendEvent("已从车库移除座驾", target.displayName(), false);
+        if (wasActive && !nextActiveId.isEmpty()) {
+            switchToVehicle(nextActiveId);
+        } else {
+            changed();
+        }
+        return true;
+    }
+
+    BrandConfig findBrandConfigById(String brandId) {
+        if (brandId == null || brandId.isBlank()) return BrandConfig.GALAXY;
+        for (BrandConfig option : brandOptions()) {
+            if (option.id.equals(brandId)) return option;
+        }
+        return BrandConfig.fromId(brandId);
+    }
+
+    VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover() {
+        if (vehicleProfiles == null || widgets == null) {
+            return new VehicleIdentityAnchor.Evaluation(
+                    VehicleIdentityAnchor.Tier.GLOBAL_FOLLOWER_DISTINCT,
+                    VehicleIdentityAnchor.VerdictKind.ALLOW,
+                    true,
+                    true,
+                    "");
+        }
+        GalaxyWidgets.Card card = widgets.primary();
+        boolean hasSysConfig = card != null && widgets.hasSystemConfigure(card);
+        String liveName = card == null ? "" : widgets.officialCardVehicleName();
+        String livePx = card == null ? "" : widgets.currentCanonicalCarKeyHash();
+        Set<String> compatPx = card == null ? Set.of() : widgets.currentCompatibleCarKeyHashes();
+        return vehicleProfiles.evaluateActiveAntiCrossover(
+                activeVehicleProfile(), brand, liveName, livePx, compatPx, hasSysConfig);
+    }
+
+    void confirmTwinSwitchForActiveVehicle() {
+        if (vehicleProfiles != null) {
+            String activeId = activeVehicleId();
+            if (!activeId.isEmpty()) {
+                vehicleProfiles.confirmTwinSwitchForSession(activeId);
+                changed();
+            }
+        }
+    }
+
+    List<PhoneCockpitCard.FleetCapsuleModel> compileFleetCapsules() {
+        if (vehicleProfiles == null) return List.of();
+        List<VehicleProfile> list = vehicleProfiles.listVehicles();
+        if (list.size() < 2) return List.of();
+        VehicleStatus live = widgets == null ? VehicleStatus.EMPTY : widgets.read();
+        return PhoneCockpitCard.compileFleetCapsules(
+                list,
+                activeVehicleId(),
+                live,
+                vehicleProfiles::readCachedVehicleStatus);
+    }
+
     void selectBrand(BrandConfig selected) {
+        if (selected == null) return;
+        long nowMs = System.currentTimeMillis();
         if (widgets == null) {
             brand = selected;
             modules.selectBrand(selected, false);
-            clearControlAuthorization();
-            BrandProfileStore.restoreSnapshot(prefs, lynkPlanPreferences(), genericPlanPreferences(), selected);
+            VehicleProfile targetVeh = vehicleProfiles == null
+                    ? null
+                    : vehicleProfiles.ensureVehicleForBrand(selected, false, nowMs);
+            if (targetVeh != null) {
+                boolean officialOk = !selected.external()
+                        || (selected.pack != null && selected.pack.matchesInstalled(getPackageManager()));
+                vehicleProfiles.switchVehicle(
+                        targetVeh.vehicleId(), modules, null, selected, officialOk, "", nowMs);
+            } else {
+                clearControlAuthorization();
+                BrandProfileStore.restoreSnapshot(prefs, lynkPlanPreferences(), genericPlanPreferences(), selected);
+            }
             reloadBrandScopedPreferences();
             lynkKey.reload();
             genericKey.reload();
             widgets = createWidgets();
             widgets.restore();
+            restoreControlAuthorization();
             OppoVoiceShortcut.sync(this, oppoEnabled());
             updateWidgetListening();
             syncNotificationListener();
@@ -459,8 +635,23 @@ public final class GarageApp extends Application {
             return;
         }
         if (brand == selected) return;
+        VehicleProfile targetVeh = vehicleProfiles == null
+                ? null
+                : vehicleProfiles.ensureVehicleForBrand(selected, false, nowMs);
+        if (targetVeh != null) {
+            switchToVehicle(targetVeh.vehicleId());
+            return;
+        }
+    }
 
+    void switchToVehicle(String targetVehicleId) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return;
+        VehicleProfile target = vehicleProfiles.getVehicle(targetVehicleId);
+        if (target == null) return;
+        BrandConfig selected = findBrandConfigById(target.brandId());
+        long nowMs = System.currentTimeMillis();
         BrandConfig previous = brand;
+
         actions.revoke();
         lynkKey.reload();
         genericKey.reload();
@@ -469,28 +660,49 @@ public final class GarageApp extends Application {
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(previous);
         oppoTestResult = "";
-        clearControlAuthorization();
-        BrandProfileStore.SwitchResult switchOutcome = BrandProfileStore.switchBrand(
-                prefs, lynkPlanPreferences(), genericPlanPreferences(), modules, previous, selected);
-        widgets.cancelRefresh("品牌已切换，请重新读取车况");
-        widgets.setListening(false);
+
+        boolean officialMatched = !selected.external()
+                || (selected.pack != null && selected.pack.matchesInstalled(getPackageManager()));
+        VehicleProfileStore.SwitchVehicleResult switched = vehicleProfiles.switchVehicle(
+                target.vehicleId(), modules, previous, selected, officialMatched, "", nowMs);
+
+        if (widgets != null) {
+            widgets.cancelRefresh("座驾已切换，正在同步车况");
+            widgets.setListening(false);
+        }
         brand = selected;
         reloadBrandScopedPreferences();
         lynkKey.reload();
         genericKey.reload();
         widgets = createWidgets();
         widgets.restore();
+        restoreControlAuthorization();
         actions.onBrandChanged();
         if (smartAlerts != null) smartAlerts.onBrandChanged();
         loggedMissingCarImage = false;
         lastLoggedCarImageKey = "";
-        lastResult = BrandProfileStore.switchResultBanner(previous, brand, switchOutcome);
-        appendEvent("品牌已切换至" + brand.name, lastResult, false);
+        lastResult = switched.restoredArmed()
+                ? ("已切换至「" + switched.targetVehicle().displayName() + "」，车控授权已自动恢复")
+                : ("已切换至「" + switched.targetVehicle().displayName() + "」");
+        appendEvent("座驾已切换至" + switched.targetVehicle().displayName(), lastResult, false);
         OppoVoiceShortcut.sync(this, oppoEnabled());
         syncNotificationListener();
         updateWidgetListening();
         pushWearableConfig();
         changed();
+    }
+
+    VehicleProfile addNewVehicleForBrand(BrandConfig targetBrand, String customName) {
+        if (vehicleProfiles == null || targetBrand == null) return null;
+        long nowMs = System.currentTimeMillis();
+        VehicleProfile created = vehicleProfiles.createVehicle(
+                targetBrand, customName, AppWidgetManager.INVALID_APPWIDGET_ID, false, nowMs);
+        switchToVehicle(created.vehicleId());
+        if (widgets != null) {
+            widgets.setAllowAdditionalCardBind(true);
+            widgets.setPreferredPrimaryCardId(AppWidgetManager.INVALID_APPWIDGET_ID);
+        }
+        return created;
     }
 
     boolean isArmed() {
@@ -779,7 +991,9 @@ public final class GarageApp extends Application {
     }
 
     WearDialConfig.Snapshot wearDialSnapshot() {
-        return wearDialConfig == null ? WearDialConfig.Snapshot.DEFAULT : wearDialConfig.load(brand.id);
+        return wearDialConfig == null
+                ? WearDialConfig.Snapshot.DEFAULT
+                : wearDialConfig.loadForVehicle(activeVehicleId(), brand.id);
     }
 
     CustomCarImageStore customCarImages() {
@@ -810,7 +1024,8 @@ public final class GarageApp extends Application {
 
     private CarImage.Packaged resolveDialOverrideCarImage(WearDialConfig.Snapshot dialSnapshot) {
         if (customCarImages == null || dialSnapshot == null) return null;
-        return customCarImages.packagedForMode(brand.id, dialSnapshot.brandProfile().carMode());
+        return customCarImages.packagedForVehicleMode(
+                activeVehicleId(), brand.id, dialSnapshot.brandProfile().carMode());
     }
 
     void saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
@@ -819,8 +1034,9 @@ public final class GarageApp extends Application {
 
     void saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile, boolean forceRevisionBump) {
         if (wearDialConfig == null) return;
-        WearDialConfig.Snapshot before = wearDialConfig.load(brand.id);
-        WearDialConfig.Snapshot after = wearDialConfig.save(brand.id, scale, profile, forceRevisionBump);
+        String activeVehId = activeVehicleId();
+        WearDialConfig.Snapshot before = wearDialConfig.loadForVehicle(activeVehId, brand.id);
+        WearDialConfig.Snapshot after = wearDialConfig.saveForVehicle(activeVehId, brand.id, scale, profile, forceRevisionBump);
         if (after.revision() != before.revision()) {
             String summary = after.isDefault()
                     ? "默认"
@@ -833,8 +1049,9 @@ public final class GarageApp extends Application {
 
     WearDialConfig.Snapshot resetWearDialConfig() {
         if (wearDialConfig == null) return WearDialConfig.Snapshot.DEFAULT;
-        WearDialConfig.Snapshot before = wearDialConfig.load(brand.id);
-        WearDialConfig.Snapshot after = wearDialConfig.resetBrandAndGlobal(brand.id);
+        String activeVehId = activeVehicleId();
+        WearDialConfig.Snapshot before = wearDialConfig.loadForVehicle(activeVehId, brand.id);
+        WearDialConfig.Snapshot after = wearDialConfig.resetVehicleAndGlobal(activeVehId, brand.id);
         if (after.revision() != before.revision()) {
             appendEvent("穿戴表盘设置已恢复默认", brand.name, false);
             pushWearableConfig();
@@ -921,6 +1138,9 @@ public final class GarageApp extends Application {
         if (next.equals(vehicleName)) return;
         vehicleName = next;
         prefs.edit().putString(VEHICLE_NAME_KEY, next).apply();
+        if (vehicleProfiles != null && !activeVehicleId().isEmpty()) {
+            vehicleProfiles.renameVehicle(activeVehicleId(), next, System.currentTimeMillis());
+        }
         appendEvent("车辆名称已更新", next, false);
         changed();
     }
@@ -992,6 +1212,9 @@ public final class GarageApp extends Application {
     }
 
     byte[] exportConfigBackupBytes(SharedPreferences homeDisplayPrefs) throws java.io.IOException {
+        if (vehicleProfiles != null && !needsBrandSelection() && activeVehicleProfile() != null) {
+            vehicleProfiles.saveLiveSnapshotForVehicle(activeVehicleProfile(), brand, System.currentTimeMillis());
+        }
         var packItems = new ArrayList<AppConfigBackup.BrandPackItem>();
         if (brandPacks != null) {
             for (BrandPack pack : brandPacks.installed()) {
@@ -1082,6 +1305,9 @@ public final class GarageApp extends Application {
 
         // 5. Reload all in-memory fields cleanly.
         loadExternalBrands();
+        if (vehicleProfiles != null) {
+            vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, System.currentTimeMillis());
+        }
         brand = modules.brand();
         reloadBrandScopedPreferences();
         ThemeConfig savedWearTheme = ThemeConfig.parse(prefs.getString(WEARABLE_THEME_KEY, ""));
@@ -1553,7 +1779,22 @@ public final class GarageApp extends Application {
             } else {
                 edit.remove(ARMED_PACK_VERSION).remove(ARMED_PACK_SHA256);
             }
+            String liveModelText = widgets.officialCardVehicleName();
+            String livePx = widgets.currentCanonicalCarKeyHash();
+            boolean hasSysCfg = widgets.hasSystemConfigure(card);
+            String liveSig = widgets.providerIdentity() != null && !livePx.isEmpty()
+                    ? (widgets.providerIdentity() + ":" + livePx)
+                    : livePx;
+            if (!liveSig.isEmpty()) {
+                edit.putString("armedCardSignature", liveSig);
+            }
             edit.apply();
+            if (vehicleProfiles != null) {
+                VehicleIdentityAnchor capturedAnchor = VehicleIdentityAnchor.capture(
+                        liveModelText, livePx, hasSysCfg);
+                vehicleProfiles.updateActiveAuthorization(
+                        brand, card.id, true, liveSig, capturedAnchor, System.currentTimeMillis());
+            }
             appendEvent("车控授权已开启", "当前" + brand.name + "中号卡片", false);
             updateWidgetListening();
             changed();
@@ -1573,7 +1814,14 @@ public final class GarageApp extends Application {
             suspendCarKey();
             return;
         }
+        int currentWidgetId = widgets != null && widgets.primary() != null
+                ? widgets.primary().id
+                : AppWidgetManager.INVALID_APPWIDGET_ID;
         clearControlAuthorization();
+        if (vehicleProfiles != null && !updatingCurrentBrandPack) {
+            vehicleProfiles.updateActiveAuthorization(
+                    brand, currentWidgetId, false, "", null, System.currentTimeMillis());
+        }
         suspendCarKey();
         appendEvent("车控授权已关闭", "车控、语音直控与蓝牙钥匙监测已暂停", false);
         updateWidgetListening();
@@ -1629,6 +1877,15 @@ public final class GarageApp extends Application {
         if (widgets != null && widgets.primary() == null
                 && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && widgets.hasPersistedCard(armedCardId)) {
             widgets.restore();
+        }
+        if (vehicleProfiles != null && widgets != null && widgets.primary() != null) {
+            VehicleProfile curVeh = activeVehicleProfile();
+            GalaxyWidgets.Card prim = widgets.primary();
+            if (curVeh != null && brand.id.equals(curVeh.brandId()) && curVeh.appWidgetId() != prim.id) {
+                vehicleProfiles.updateActiveAuthorization(
+                        brand, prim.id, isArmed(), prefs.getString("armedCardSignature", ""),
+                        null, System.currentTimeMillis());
+            }
         }
         long nowElapsed = SystemClock.elapsedRealtime();
         ControlPolicy.DisarmDecision disarmDecision = ControlPolicy.evaluateAutoDisarm(
@@ -1852,7 +2109,7 @@ public final class GarageApp extends Application {
             return;
         }
         CarImage.Packaged override = customCarImages == null
-                ? null : customCarImages.packagedByHash(brand.id, carMode, request.imageHash());
+                ? null : customCarImages.packagedByHashForVehicle(activeVehicleId(), brand.id, carMode, request.imageHash());
         CarImage.Packaged image = override != null ? override : widgets.carImage(request.imageHash());
         if (request.imageIndex() == 0 && image != null) {
             long now = System.currentTimeMillis();

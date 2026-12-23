@@ -7,7 +7,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -23,7 +22,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
@@ -34,7 +32,8 @@ final class BrandCatalog {
     static final int MAX_BRANDS = 128;
     private static final Set<String> ROOT_KEYS = Set.of("schema", "generatedAt", "brands");
     private static final Set<String> ENTRY_KEYS = Set.of("id", "name", "version", "minPhoneVersionCode",
-            "officialVersionName", "officialVersion", "package", "icon", "features", "status", "androidPackage");
+            "officialVersionName", "officialVersion", "package", "icon", "features", "status", "androidPackage",
+            "vehicle_type", "trial", "foregroundLaunch");
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,23}");
     private static final Pattern NAME = Pattern.compile("[^\\p{C}]{1,24}");
     private static final Pattern VERSION_NAME = Pattern.compile("[0-9A-Za-z][0-9A-Za-z._-]{0,23}");
@@ -44,7 +43,26 @@ final class BrandCatalog {
 
     record Entry(String id, String name, int version, int minPhoneVersionCode, String officialVersionName,
                  long officialVersion, String packagePath, String iconPath, List<String> features,
-                 String status, String androidPackage) {
+                 String status, String androidPackage, VehicleType vehicleType,
+                 boolean trial, boolean foregroundLaunch) {
+
+        Entry(String id, String name, int version, int minPhoneVersionCode, String officialVersionName,
+              long officialVersion, String packagePath, String iconPath, List<String> features,
+              String status, String androidPackage) {
+            this(id, name, version, minPhoneVersionCode, officialVersionName, officialVersion,
+                    packagePath, iconPath, features, status, androidPackage,
+                    VehicleType.CAR, "试用".equals(status),
+                    features != null && features.contains(ForegroundLaunchPolicy.FEATURE_TAG));
+        }
+
+        Entry {
+            vehicleType = vehicleType == null ? VehicleType.CAR : vehicleType;
+        }
+
+        boolean isTwoWheel() {
+            return vehicleType == VehicleType.TWO_WHEEL;
+        }
+
         URL packageUrl(URL catalogUrl) throws IOException { return resolve(catalogUrl, packagePath); }
     }
 
@@ -120,8 +138,37 @@ final class BrandCatalog {
             String status = text(item, "status", STATUS);
             String androidPackage = item.has("androidPackage") && !item.isNull("androidPackage")
                     ? text(item, "androidPackage", PACKAGE) : null;
+            VehicleType vehicleType = VehicleType.CAR;
+            if (item.has("vehicle_type") && !item.isNull("vehicle_type")) {
+                Object rawType = item.get("vehicle_type");
+                if (!(rawType instanceof String rawTypeStr) || rawTypeStr.trim().isEmpty()) {
+                    throw new IOException("目录字段无效：vehicle_type");
+                }
+                VehicleType parsedType = VehicleType.parseStrictOrDefault(rawTypeStr);
+                if (parsedType == null) {
+                    throw new IOException("目录字段无效：vehicle_type");
+                }
+                vehicleType = parsedType;
+            }
+            boolean trial;
+            if (item.has("trial") && !item.isNull("trial")) {
+                Object rawTrial = item.get("trial");
+                if (!(rawTrial instanceof Boolean b)) throw new IOException("目录字段无效：trial");
+                trial = b;
+            } else {
+                trial = "试用".equals(status);
+            }
+            boolean foregroundLaunch;
+            if (item.has("foregroundLaunch") && !item.isNull("foregroundLaunch")) {
+                Object rawFg = item.get("foregroundLaunch");
+                if (!(rawFg instanceof Boolean b)) throw new IOException("目录字段无效：foregroundLaunch");
+                foregroundLaunch = b;
+            } else {
+                foregroundLaunch = features.contains(ForegroundLaunchPolicy.FEATURE_TAG);
+            }
             entries.add(new Entry(id, name, version, minPhone, officialName, officialVersion,
-                    packagePath, iconPath, List.copyOf(features), status, androidPackage));
+                    packagePath, iconPath, List.copyOf(features), status, androidPackage,
+                    vehicleType, trial, foregroundLaunch));
         }
         return List.copyOf(entries);
     }

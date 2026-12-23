@@ -64,9 +64,13 @@ final class QuickTiles {
         if (raw == null || raw.isEmpty()) return Map.of();
         Map<CarAction, ResolvedTile> resolved = new LinkedHashMap<>();
         if (brand != BrandConfig.LYNKCO) {
+            VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
             for (Map.Entry<CarAction, BrandAdapter.Control> entry : raw.entrySet()) {
-                resolved.put(entry.getKey(), new ResolvedTile(entry.getKey(), entry.getValue()));
+                if (vType.allowsAction(entry.getKey())) {
+                    resolved.put(entry.getKey(), new ResolvedTile(entry.getKey(), entry.getValue()));
+                }
             }
+
             if (!resolved.containsKey(CarAction.LOCK) && raw.containsKey(CarAction.UNLOCK)) {
                 resolved.put(CarAction.LOCK, new ResolvedTile(CarAction.UNLOCK, raw.get(CarAction.UNLOCK)));
             }
@@ -153,6 +157,9 @@ final class QuickTiles {
         if (brand == BrandConfig.LYNKCO && action == CarAction.WINDOW_OPEN && control != null
                 && control.target() != null && "车窗".equals(control.target().lynkCategory())) {
             return "车窗";
+        }
+        if (brand != null && brand.isTwoWheel()) {
+            return VehicleType.TWO_WHEEL.sanitizeActionLabel(action, action.label);
         }
         return action.label;
     }

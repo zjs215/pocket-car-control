@@ -333,6 +333,28 @@ test('verifyActiveBrandCatalog validates real repository active-brands.json and 
   assert.equal(verifyActiveBrandCatalog({ activeBrandIds: ['byd', 'nio'], maxBrands: 1 }).ok, false);
   assert.equal(verifyActiveBrandCatalog({ activeBrandIds: ['byd', 'nio'], catalogBrandIds: ['byd'] }).ok, false);
   assert.equal(verifyActiveBrandCatalog({ activeBrandIds: ['byd'], catalogBrandIds: ['byd', 'extra'] }).ok, false);
+
+  const mixedCheck = verifyActiveBrandCatalog({
+    activeBrandIds: [
+      'byd',
+      { id: 'ninebot', vehicle_type: 'two_wheel', minPhoneVersionCode: 218 },
+      { id: 'yadea', vehicle_type: 'two_wheel', minPhoneVersionCode: 218 },
+      { id: 'nio' },
+    ],
+    catalogBrandIds: ['byd', 'ninebot', 'yadea', 'nio'],
+  });
+  assert.equal(mixedCheck.ok, true);
+  assert.equal(mixedCheck.entries[0].vehicleType, 'car');
+  assert.equal(mixedCheck.entries[1].vehicleType, 'two_wheel');
+  assert.equal(mixedCheck.entries[1].minPhoneVersionCode, 218);
+  assert.equal(mixedCheck.entries[3].vehicleType, 'car');
+
+  assert.equal(verifyActiveBrandCatalog({
+    activeBrandIds: [{ id: 'ninebot', vehicle_type: 'bicycle' }],
+  }).ok, false);
+  assert.equal(verifyActiveBrandCatalog({
+    activeBrandIds: [{ id: 'ninebot', vehicle_type: 'two_wheel', minPhoneVersionCode: 0 }],
+  }).ok, false);
 });
 
 test('readRepoReleaseState and CLI plan dry-run work on real repo without side effects', () => {

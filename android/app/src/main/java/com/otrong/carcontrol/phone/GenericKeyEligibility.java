@@ -6,7 +6,7 @@ package com.otrong.carcontrol.phone;
  */
 final class GenericKeyEligibility {
     enum LockMode {
-        /** Ineligible: Galaxy/Lynk dedicated modules, read-only brands, foreground-launch brands, or missing lock/unlock. */
+        /** Ineligible: Galaxy/Lynk dedicated modules, read-only brands, foreground-launch brands, two-wheelers without verified BLE frames, or missing lock/unlock. */
         NONE,
         /** Single stateful CarAction.LOCK slot distinguishing LOCKED (-> UNLOCK) and UNLOCKED (-> LOCK). */
         STATEFUL_SINGLE,
@@ -18,6 +18,11 @@ final class GenericKeyEligibility {
 
     static LockMode lockMode(BrandConfig brand) {
         if (brand == null || brand == BrandConfig.GALAXY || brand == BrandConfig.LYNKCO || brand.readOnly()) {
+            return LockMode.NONE;
+        }
+        // Compliance Redline 5.1.3: Before official BLE frames & real-vehicle verification, two-wheel
+        // electric vehicle brands strictly keep Generic Bluetooth Key disabled (widget control only).
+        if (brand.isTwoWheel()) {
             return LockMode.NONE;
         }
         if (brand.controls != null && brand.controls.foregroundLaunch()) {

@@ -212,10 +212,42 @@ class GalaxyWidgets implements BrandAdapter {
     private final Runnable refreshTimeout = this::finishTimedOutRefresh;
     private final WidgetConfigurationPolicy.ConfigureSession configureSession =
             new WidgetConfigurationPolicy.ConfigureSession();
+    private int preferredPrimaryCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private boolean allowAdditionalCardBind;
+    private java.util.function.BiPredicate<Card, VehicleStatus> antiCrossoverCacheWriteGate;
     private boolean listening;
     private boolean hostPausedSinceResume;
     private long lastSetupProviderNudgeElapsed = -1L;
     private Refresh refresh;
+
+    void setPreferredPrimaryCardId(int cardId) {
+        this.preferredPrimaryCardId = cardId;
+    }
+
+    int preferredPrimaryCardId() {
+        return preferredPrimaryCardId;
+    }
+
+    void setAllowAdditionalCardBind(boolean allow) {
+        this.allowAdditionalCardBind = allow;
+    }
+
+    void setAntiCrossoverCacheWriteGate(java.util.function.BiPredicate<Card, VehicleStatus> gate) {
+        this.antiCrossoverCacheWriteGate = gate;
+    }
+
+    String currentCanonicalCarKeyHash() {
+        CarImage.Packaged pkg = carImage();
+        Card card = primary();
+        if (card == null || pkg == null) return "";
+        return card.canonicalCarKeyHash.isEmpty() ? pkg.hash() : card.canonicalCarKeyHash;
+    }
+
+    Set<String> currentCompatibleCarKeyHashes() {
+        carImage();
+        Card card = primary();
+        return card == null ? Set.of() : card.compatibleCarKeyHashes;
+    }
 
     GalaxyWidgets(Context context, SharedPreferences prefs, Handler main, IntConsumer onChange, BrandConfig config) {
         this.config = config;
@@ -451,7 +483,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     int allocate(Activity activity) {
         AppWidgetProviderInfo info = provider();
-        if (info == null || primary() != null) return AppWidgetManager.INVALID_APPWIDGET_ID;
+        if (info == null || (!allowAdditionalCardBind && primary() != null)) return AppWidgetManager.INVALID_APPWIDGET_ID;
         int id = host.allocateAppWidgetId();
         Bundle options = widgetOptions();
         if (manager.bindAppWidgetIdIfAllowed(id, info.provider, options)) {
@@ -478,10 +510,12 @@ class GalaxyWidgets implements BrandAdapter {
             return false;
         }
         if (cards.containsKey(id)) return false;
-        if (primary() != null) {
+        if (!allowAdditionalCardBind && primary() != null) {
             host.deleteAppWidgetId(id);
             return false;
         }
+        allowAdditionalCardBind = false;
+        preferredPrimaryCardId = id;
         wearCache.clear(id);
         addCard(id, info, new ArrayList<>());
         // On first bind the system may have dropped the previously empty host.
@@ -952,7 +986,12 @@ class GalaxyWidgets implements BrandAdapter {
 
     Card primary() {
         if (cards.isEmpty()) return null;
-        Card card = cards.values().iterator().next();
+        Card card = preferredPrimaryCardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                ? cards.get(preferredPrimaryCardId)
+                : null;
+        if (card == null) {
+            card = cards.values().iterator().next();
+        }
         flushDirtyReading(card);
         return card;
     }
@@ -1125,7 +1164,11 @@ class GalaxyWidgets implements BrandAdapter {
             } catch (RuntimeException unavailable) {
                 current = Map.of();
             }
-            wearCache.save(card.id, update, current);
+            boolean allowCache = antiCrossoverCacheWriteGate == null
+                    || antiCrossoverCacheWriteGate.test(card, update);
+            if (allowCache) {
+                wearCache.save(card.id, update, current);
+            }
         }
         if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO || genericKeyCard) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
@@ -1298,7 +1341,7 @@ class GalaxyWidgets implements BrandAdapter {
             } else {
                 action = resolveSlotAction(config, baseAction, rawDirection, variantLabel, live);
             }
-            if (action == null) continue;
+            if (action == null || !config.vehicleType().allowsAction(action)) continue;
             boolean promotedCompanion = action != baseAction;
 
             String title = config.controls == null ? baseAction.label
@@ -1325,13 +1368,19 @@ class GalaxyWidgets implements BrandAdapter {
                     if (direction == ControlDirection.UNLOCK) title = "解锁车门";
                     if (direction == ControlDirection.LOCK) title = "上锁车门";
                 }
-            } else if ((config.externalControl() || config == BrandConfig.ZEEKR) && baseAction == CarAction.TRUNK) {
-                String trunkName = config.ownerButtons != null || config == BrandConfig.ZEEKR ? "后备箱" : "尾门";
+            } else if ((config.externalControl() || config == BrandConfig.ZEEKR)
+                    && baseAction == CarAction.TRUNK) {
+                String trunkName = config.isTwoWheel()
+                        ? "座桶"
+                        : (config.ownerButtons != null || config == BrandConfig.ZEEKR ? "后备箱" : "尾门");
                 if (direction == null) {
                     if (!statelessTap) blockedReason = "请核对" + trunkName + "状态";
-                    else if (title.isEmpty()) title = trunkName;
+                    else if (title.isEmpty()) title = config.isTwoWheel() ? "开座桶" : trunkName;
                 } else {
                     title = (direction == ControlDirection.OPEN ? "开启" : "关闭") + trunkName;
+                }
+                if (config.isTwoWheel()) {
+                    title = VehicleType.TWO_WHEEL.sanitizeActionLabel(baseAction, title);
                 }
                 if (action == CarAction.TRUNK) {
                     direction = null; // Existing wear protocol carries primary trunk intent through confirmation title.
@@ -1529,9 +1578,13 @@ class GalaxyWidgets implements BrandAdapter {
         return switch (baseAction) {
             case LOCK -> direction == ControlDirection.UNLOCK ? "解锁" : "上锁";
             case CLIMATE -> direction == ControlDirection.OPEN ? "开空调" : "关空调";
-            case TRUNK -> direction == ControlDirection.OPEN ? "开后备箱" : "关后备箱";
+            case TRUNK -> config != null && config.isTwoWheel()
+                    ? (direction == ControlDirection.OPEN ? "开座桶" : "关座桶")
+                    : (direction == ControlDirection.OPEN ? "开后备箱" : "关后备箱");
             case WINDOW_OPEN -> direction == ControlDirection.OPEN ? "开窗" : "关窗";
-            case ENGINE -> direction == ControlDirection.OPEN
+            case ENGINE -> config != null && config.isTwoWheel()
+                    ? (direction == ControlDirection.OPEN ? "启动电驱" : "关闭电驱")
+                    : direction == ControlDirection.OPEN
                     ? "启动"
                     : (config != null && BrandConfig.BYD_NAMESPACE.equals(config.namespace) ? "一键熄火" : "熄火");
             default -> "";

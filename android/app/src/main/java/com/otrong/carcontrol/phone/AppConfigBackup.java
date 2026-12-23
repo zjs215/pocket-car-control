@@ -49,6 +49,7 @@ final class AppConfigBackup {
             "armedBrand",
             "armedPackVersion",
             "armedPackSha256",
+            "armedCardSignature",
             "miHomeVoiceEnabled",
             "galaxyProximity.monitoring",
             "lynkKeyMonitoringEnabled",
@@ -72,6 +73,7 @@ final class AppConfigBackup {
 
     private static final List<String> EXCLUDED_GARAGE_PREFIXES = List.of(
             "externalCards.",
+            "brandPack.cards.",
             "zeppWear.",
             "exitDiag."
     );
@@ -91,17 +93,23 @@ final class AppConfigBackup {
             List<CustomImageItem> customImages) {
 
         int configuredBrandProfileCount() {
-            int count = 0;
+            int v2Count = 0;
+            int v1Count = 0;
             String activeBrand = garagePrefs.get("brand") instanceof String s ? s.trim() : "";
             for (String key : garagePrefs.keySet()) {
-                if (key.startsWith(BrandProfileStore.SNAPSHOT_PREFIX)) {
-                    count++;
+                if (VehicleProfileStore.isVehicleRecordKey(key)) {
+                    v2Count++;
+                } else if (key.startsWith(BrandProfileStore.SNAPSHOT_PREFIX)) {
+                    v1Count++;
                 }
             }
-            if (!activeBrand.isEmpty() && !garagePrefs.containsKey(BrandProfileStore.snapshotKey(activeBrand))) {
-                count++;
+            if (v2Count > 0) {
+                return v2Count;
             }
-            return Math.max(count, activeBrand.isEmpty() ? 0 : 1);
+            if (!activeBrand.isEmpty() && !garagePrefs.containsKey(BrandProfileStore.snapshotKey(activeBrand))) {
+                v1Count++;
+            }
+            return Math.max(v1Count, activeBrand.isEmpty() ? 0 : 1);
         }
     }
 
@@ -313,6 +321,7 @@ final class AppConfigBackup {
         // Enforce mandatory disarmed post-restore state.
         editor.remove("armedCardId")
                 .remove("armedBrand")
+                .remove("armedCardSignature")
                 .remove("armedPackVersion")
                 .remove("armedPackSha256")
                 .remove("lynkKeyMonitoringEnabled")
@@ -359,6 +368,11 @@ final class AppConfigBackup {
                 if (cleaned.isEmpty()) continue;
                 value = cleaned;
             }
+            if (filterGarageRules && VehicleProfileStore.isVehicleRecordKey(key) && value instanceof String s) {
+                String cleaned = VehicleProfileStore.sanitizeVehicleSnapshotForBackup(s);
+                if (cleaned.isEmpty()) continue;
+                value = cleaned;
+            }
             JSONObject typed = encodeTypedValue(value);
             if (typed != null) out.put(key, typed);
         }
@@ -399,6 +413,11 @@ final class AppConfigBackup {
             if (val == null) continue;
             if (filterGarageRules && key.startsWith(BrandProfileStore.SNAPSHOT_PREFIX) && val instanceof String s) {
                 String cleaned = sanitizeBrandProfileSnapshotJson(s);
+                if (cleaned.isEmpty()) continue;
+                val = cleaned;
+            }
+            if (filterGarageRules && VehicleProfileStore.isVehicleRecordKey(key) && val instanceof String s) {
+                String cleaned = VehicleProfileStore.sanitizeVehicleSnapshotForBackup(s);
                 if (cleaned.isEmpty()) continue;
                 val = cleaned;
             }
