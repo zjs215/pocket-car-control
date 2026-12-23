@@ -2657,12 +2657,60 @@ class GalaxyWidgets implements BrandAdapter {
         return hasNormalLayout(card) ? card.view.revision : -1;
     }
 
+    static AppWidgetProviderInfo selectMatchingProvider(
+            ComponentName target,
+            Iterable<AppWidgetProviderInfo> packageProviders,
+            java.util.function.Supplier<Iterable<AppWidgetProviderInfo>> profileProvidersFallback) {
+        if (target == null) return null;
+        return WidgetConfigurationPolicy.selectMatchingProvider(
+                packageProviders,
+                profileProvidersFallback,
+                info -> target.equals(info.provider));
+    }
+
+    static boolean isOfficialPackageVisible(PackageManager pm, String targetPackage) {
+        if (pm == null || targetPackage == null || targetPackage.isEmpty()) return false;
+        try {
+            return pm.getPackageInfo(targetPackage, 0) != null;
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static boolean hasInstalledWidgetProvider(Context context, BrandConfig targetBrand) {
+        if (context == null || targetBrand == null) return false;
+        if (targetBrand.external()
+                && (targetBrand.pack == null || !targetBrand.pack.matchesInstalled(context.getPackageManager()))) {
+            return false;
+        }
+        AppWidgetManager appWidgetManager = AppWidgetManager.getInstance(context);
+        if (appWidgetManager == null) return false;
+        ComponentName target = new ComponentName(targetBrand.packageName, targetBrand.provider);
+        List<AppWidgetProviderInfo> byPackage;
+        try {
+            byPackage = appWidgetManager.getInstalledProvidersForPackage(
+                    targetBrand.packageName, Process.myUserHandle());
+        } catch (RuntimeException ignored) {
+            byPackage = List.of();
+        }
+        return selectMatchingProvider(
+                target,
+                byPackage,
+                () -> appWidgetManager.getInstalledProvidersForProfile(Process.myUserHandle())) != null;
+    }
+
     private AppWidgetProviderInfo provider() {
         if (config.external() && !config.pack.matchesInstalled(context.getPackageManager())) return null;
-        for (AppWidgetProviderInfo info : manager.getInstalledProvidersForPackage(packageName, Process.myUserHandle())) {
-            if (providerName.equals(info.provider)) return info;
+        List<AppWidgetProviderInfo> byPackage;
+        try {
+            byPackage = manager.getInstalledProvidersForPackage(packageName, Process.myUserHandle());
+        } catch (RuntimeException ignored) {
+            byPackage = List.of();
         }
-        return null;
+        return selectMatchingProvider(
+                providerName,
+                byPackage,
+                () -> manager.getInstalledProvidersForProfile(Process.myUserHandle()));
     }
 
     private String providerVersion() {
