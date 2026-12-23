@@ -1,0 +1,158 @@
+{
+  "schema": 2,
+  "id": "BESTUNE",
+  "name": "奔腾",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "5.4.2",
+  "packageName": "com.qm.dms.mobile.jtclub",
+  "provider": "com.qm.dms.mobile.jtclub.dlife2.cardwidget.VehState4x2WidgetProvider",
+  "officialVersion": 542,
+  "certificate": "e5ddfa261990dda4ec094fe88d9470f7c48d9c307a1f0699d754ce444a6a6474",
+  "layout": "d_life_2_widget_vehstate_4_2",
+  "icon": {
+    "path": "bestune/v1/icon.webp",
+    "sha256": "3845dafa0ebb7f06587e2fd5b5c9ffd1234d71a5fd0cfffc4fb2a581e19b2d7d"
+  },
+  "changeNotes": "新增一汽奔腾（奔腾 YOMI）5.4.2 4x2/4x4 车控小组件试装适配（未真机验证，不跳前台）：支持车名、续航、电量/油量、实车图与时间同步，支持车锁、空调、制冷/升温、发动机、尾门、通风、天窗与寻车及蓝牙钥匙。",
+  "fields": {
+    "vehicleName": "tv_series_name",
+    "vehicleImage": [
+      "iv_car_e131",
+      "iv_car"
+    ],
+    "login": "iv_login",
+    "total": "tv_over_mileage",
+    "totalUnit": "tv_over_mileage_unit",
+    "battery": "tv_over_energy",
+    "fuelPercent": "tv_over_oil",
+    "motion": "tv_engine_status",
+    "time": "tv_report_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "rl_veh_state",
+    "alternateLayout": [
+      "d_life_2_widget_vehstate_4_4"
+    ],
+    "settings": "iv_widget_setting",
+    "refresh": [
+      "ll_report_time",
+      "tv_report_time"
+    ],
+    "iconPrefix": "d_life_2_",
+    "timePrecision": "minute",
+    "loading": [
+      "flipper"
+    ],
+    "slots": [
+      {
+        "container": "ll_control_0",
+        "icon": "ll_control_0"
+      },
+      {
+        "container": "ll_control_1",
+        "icon": "ll_control_1"
+      },
+      {
+        "container": "ll_control_2",
+        "icon": "ll_control_2"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "ic_car_lock"
+        ],
+        "lock": [
+          "ic_car_unlock"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "ic_air_conditioning",
+          "ic_air_power_normal"
+        ],
+        "close": [
+          "ic_air_conditioning_open",
+          "ic_air_power_selected"
+        ]
+      },
+      {
+        "id": "cool",
+        "label": "急速制冷",
+        "open": [
+          "ic_rapid_cooling"
+        ],
+        "close": [
+          "ic_rapid_cooling_open"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "急速升温",
+        "open": [
+          "ic_rapid_hot"
+        ],
+        "close": [
+          "ic_rapid_hot_open"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "发动机",
+        "open": [
+          "ic_engine_turned_off"
+        ],
+        "close": [
+          "ic_engine_starting"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "ic_trunk_close"
+        ],
+        "close": [
+          "ic_trunk_open"
+        ]
+      },
+      {
+        "id": "window_vent",
+        "label": "车窗通风",
+        "open": [
+          "ic_window_close"
+        ],
+        "close": [
+          "ic_window_open"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "ic_scuttle_close"
+        ],
+        "close": [
+          "ic_scuttle_open"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "ic_flash_whistle",
+          "ic_flash_whistle_select",
+          "ic_flash",
+          "ic_flash_select",
+          "ic_navication_to_car"
+        ]
+      }
+    ]
+  }
+}

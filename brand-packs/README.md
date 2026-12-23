@@ -298,3 +298,9 @@
 - 对应官方 APK：`北京越野` `1.3.0`（`versionCode=10300`，`cn.com.beijingauto.offroad`，开发者：北京汽车销售有限公司），签名证书 SHA-256：`086849659ac67fc8e75fe34d2f948bae4fb298dc110a90566c51927d3ea9b696`。
 - 目标组件：`com.baic.bjcarcontrol.widget.BJCarWidgetProvider`（4×2 布局 `bj_car_widget`）。
 - 试装适配（未真机验证）：支持车辆名称（`tv_title`）、续航里程（`tv_autonomie`，自动规避右侧 `tv_km_total` 总里程表读数）、秒级精度更新时间兼刷新触发（`tv_update_time`）回读，并在占位/不支持车型层（`layout_placeholder`）可见时自动拦截；底部四固定槽位（`btn_unlock` / `btn_lock` / `btn_ac` / `btn_find_car` 对应 `ic_unlock` / `ic_lock` / `ic_ac` / `ic_find_car`，前缀 `icon_widget_`）支持独立开锁、独立落锁、空调开关（`ac` 默认开启 / `ac_h` 高亮关闭）与寻车四项车控，接入米家语音（`BAIC_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴与 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙。APK 使用 360 加固，Receiver 声明 `widgeturl-*` 广播 Action，默认未标记 `foregroundLaunch`，待真车验证。
+
+## 一汽奔腾 v1（`bestune-v1.brandpack`）
+
+- 对应官方 App：`奔腾 YOMI` `5.4.2`（`versionCode=542`，`com.qm.dms.mobile.jtclub`，开发者：一汽奔腾轿车有限公司 / 一汽奔腾轿车有限公司销售分公司），签名证书 SHA-256：`e5ddfa261990dda4ec094fe88d9470f7c48d9c307a1f0699d754ce444a6a6474`。
+- 目标组件：`com.qm.dms.mobile.jtclub.dlife2.cardwidget.VehState4x2WidgetProvider`（4×2 布局 `d_life_2_widget_vehstate_4_2`，兼容 4×4 `d_life_2_widget_vehstate_4_4`）。
+- 试装适配（未真机验证）：结合真机脱敏快照（`JLYD`，`redirectedToOfficialApp: false`，后台 `VehStateWidgetProviderService` 执行不跳前台）与官方 APK 资源构建；支持车系名称（`tv_series_name`，自动拦截 XML 默认 `- - -` 窄空格占位）、综合续航里程（`tv_over_mileage` + `tv_over_mileage_unit`）、电量/油量百分比（`tv_over_energy` / `tv_over_oil`，规避隐藏层零值进度条污染）、发动机状态（`tv_engine_status`）、实车图（`iv_car_e131` / `iv_car`）及分钟级更新时间（`tv_report_time`，加载态 `flipper`），未登录层（`iv_login`）可见时自动拦截。底部三自定义槽位（`ll_control_0` / `ll_control_1` / `ll_control_2`，前缀 `d_life_2_`）支持车锁（`ic_car_lock` 闭锁 / `ic_car_unlock` 开锁）、空调、急速制冷、急速升温、发动机启停、后备箱、车窗通风、天窗与寻车（闪灯鸣笛/闪灯/车辆位置），接入米家语音（`BESTUNE_EXTERNAL`）、OPPO 小布确认页、快捷磁贴与 `STATEFUL_SINGLE` 通用蓝牙靠近钥匙。
