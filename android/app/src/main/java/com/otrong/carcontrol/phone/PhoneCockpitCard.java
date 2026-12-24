@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -1522,12 +1523,13 @@ final class PhoneCockpitCard extends LinearLayout {
         capsuleBarWrap.addView(fleetOverviewToggleView, toggleLp);
 
         fleetManageButtonView = new TextView(context);
-        fleetManageButtonView.setText("＋ 车库");
+        fleetManageButtonView.setText("车库");
+        MiuixUiPrimitives.attachSpringPress(fleetManageButtonView);
         fleetManageButtonView.setTextSize(11.5f);
         fleetManageButtonView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         fleetManageButtonView.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
         fleetManageButtonView.setFocusable(true);
-        fleetManageButtonView.setContentDescription("打开多车车库与档案管理");
+        fleetManageButtonView.setContentDescription("打开我的车库");
         fleetManageButtonView.setOnClickListener(v -> this.onOpenGarageManagerClicked.run());
         LayoutParams manageLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         manageLp.setMarginStart(ui.dp(5));
@@ -2107,6 +2109,7 @@ final class PhoneCockpitCard extends LinearLayout {
      */
     static final class CategoryGlyphView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
         private final VehicleType type;
         private final int color;
 
@@ -2114,7 +2117,6 @@ final class PhoneCockpitCard extends LinearLayout {
             super(context);
             this.type = type == null ? VehicleType.CAR : type;
             this.color = color;
-            paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
         }
@@ -2125,34 +2127,43 @@ final class PhoneCockpitCard extends LinearLayout {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
-            float stroke = Math.max(1.5f, Math.min(w, h) * 0.11f);
+            float stroke = Math.max(1.4f, Math.min(w, h) * 0.095f);
             paint.setStrokeWidth(stroke);
             paint.setColor(color);
+            path.reset();
             if (type == VehicleType.TWO_WHEEL) {
-                // Scooter silhouette: two wheels + deck + handlebar stem
-                float r = Math.min(w, h) * 0.19f;
-                float cy = h * 0.74f;
-                float lx = w * 0.24f;
-                float rx = w * 0.76f;
+                // Sleek electric scooter profile: front apron curve, flat floorboard, stepped seat & wheels
+                paint.setStyle(Paint.Style.STROKE);
+                float r = Math.min(w, h) * 0.17f;
+                float cy = h * 0.75f;
+                float lx = w * 0.23f;
+                float rx = w * 0.77f;
                 canvas.drawCircle(lx, cy, r, paint);
                 canvas.drawCircle(rx, cy, r, paint);
-                // Deck & seat frame
-                canvas.drawLine(lx + r * 0.6f, cy, w * 0.56f, cy, paint);
-                canvas.drawLine(lx + r * 0.3f, h * 0.46f, w * 0.48f, h * 0.46f, paint);
-                canvas.drawLine(w * 0.35f, h * 0.46f, w * 0.44f, cy, paint);
-                // Handlebar column
-                canvas.drawLine(rx, cy, w * 0.66f, h * 0.24f, paint);
-                canvas.drawLine(w * 0.56f, h * 0.24f, w * 0.74f, h * 0.24f, paint);
+                path.moveTo(w * 0.16f, h * 0.45f);
+                path.lineTo(w * 0.44f, h * 0.45f);
+                path.quadTo(w * 0.47f, h * 0.69f, w * 0.56f, h * 0.69f);
+                path.lineTo(w * 0.66f, h * 0.69f);
+                path.quadTo(w * 0.73f, h * 0.46f, w * 0.68f, h * 0.24f);
+                canvas.drawPath(path, paint);
+                canvas.drawLine(w * 0.58f, h * 0.24f, w * 0.75f, h * 0.24f, paint);
             } else {
-                // Four-wheel sedan/SUV silhouette: body + cabin + two side wheels
-                float r = Math.min(w, h) * 0.16f;
-                float cy = h * 0.74f;
-                canvas.drawCircle(w * 0.27f, cy, r, paint);
-                canvas.drawCircle(w * 0.73f, cy, r, paint);
-                canvas.drawLine(w * 0.10f, h * 0.64f, w * 0.90f, h * 0.64f, paint);
-                canvas.drawLine(w * 0.14f, h * 0.64f, w * 0.26f, h * 0.34f, paint);
-                canvas.drawLine(w * 0.26f, h * 0.34f, w * 0.68f, h * 0.34f, paint);
-                canvas.drawLine(w * 0.68f, h * 0.34f, w * 0.84f, h * 0.64f, paint);
+                // Sleek fastback sedan/coupe side profile with open wheel-arch gaps (no eyeglass look)
+                paint.setStyle(Paint.Style.STROKE);
+                float r = Math.min(w, h) * 0.145f;
+                float cy = h * 0.72f;
+                float lx = w * 0.26f;
+                float rx = w * 0.74f;
+                canvas.drawCircle(lx, cy, r, paint);
+                canvas.drawCircle(rx, cy, r, paint);
+                path.moveTo(lx - r * 1.15f, h * 0.68f);
+                path.lineTo(w * 0.08f, h * 0.68f);
+                path.quadTo(w * 0.08f, h * 0.51f, w * 0.22f, h * 0.49f);
+                path.cubicTo(w * 0.31f, h * 0.30f, w * 0.58f, h * 0.29f, w * 0.72f, h * 0.48f);
+                path.quadTo(w * 0.91f, h * 0.50f, w * 0.92f, h * 0.68f);
+                path.lineTo(rx + r * 1.15f, h * 0.68f);
+                canvas.drawPath(path, paint);
+                canvas.drawLine(lx + r * 1.15f, h * 0.68f, rx - r * 1.15f, h * 0.68f, paint);
             }
         }
     }

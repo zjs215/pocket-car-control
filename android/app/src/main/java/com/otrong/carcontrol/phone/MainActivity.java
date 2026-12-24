@@ -331,6 +331,9 @@ public final class MainActivity extends Activity {
                     MainActivity.this.confirmRebindWidget();
                 }
             }
+            @Override public Drawable brandIcon(BrandConfig brand) {
+                return MainActivity.this.brandIcon(brand);
+            }
             @Override public void onGarageStateMutated(boolean brandChanged) {
                 if (brandChanged) {
                     settingsOpen = false;
@@ -848,7 +851,7 @@ public final class MainActivity extends Activity {
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         vehicleNameText.setFocusable(true);
-        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开多车车库管理");
+        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开我的车库");
         vehicleNameText.setOnClickListener(v -> {
             if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
         });
@@ -1632,7 +1635,7 @@ public final class MainActivity extends Activity {
         String resolvedHeaderTitle = PhoneCockpitCard.resolveCockpitTitle(
                 app.brand, app.vehicleName(), officialVehicleName);
         vehicleNameText.setText(resolvedHeaderTitle);
-        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开多车车库管理");
+        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开我的车库");
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -2650,7 +2653,7 @@ public final class MainActivity extends Activity {
             pendingAddNewVehicleFromGarage = true;
             chooseBrand();
         });
-        labels.add("打开多车车库总管理");
+        labels.add("打开我的车库");
         handlers.add(() -> {
             if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
         });
