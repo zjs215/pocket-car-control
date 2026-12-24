@@ -98,6 +98,13 @@ final class WidgetIcons {
             new Match(CarAction.TRUNK, ""),
             "00000000000007801fce305c6440465e465e6440305c1fce0780000000000000:000c75d5d5650c00",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> YADEA_VEHICLE_DIGEST16 = Map.of(
+            "000003c007e006600c300c301ff83ffc300c300c300c300c300c3ffc1ff80000:0c16123361616103",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "0000007800fc008c018601843ff07ff8601860186018601860187ff83ff00000:03050d4b43434306",
+            new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
+            "000000000006001e003e3fe6ff86c006fe06ffc6c6f67e3e780e000400000000:0001029c9c926100",
+            new Match(CarAction.FIND, ""));
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
@@ -175,6 +182,9 @@ final class WidgetIcons {
             if ("NINEBOT".equals(config.id)) {
                 return matchRenderedDigest16(drawable, NINEBOT_MIDDLE_DIGEST16);
             }
+            if ("YADEA".equals(config.id)) {
+                return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
+            }
             return null;
         }
         return null;
@@ -209,6 +219,10 @@ final class WidgetIcons {
 
     static Match matchNinebotMiddleDigest16(String digest16) {
         return matchDigest16(digest16, NINEBOT_MIDDLE_DIGEST16);
+    }
+
+    static Match matchYadeaVehicleDigest16(String digest16) {
+        return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
     }
 
     static Match matchDigest16(String digest16, Map<String, Match> table) {

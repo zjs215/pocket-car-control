@@ -1,0 +1,100 @@
+{
+  "schema": 2,
+  "id": "YADEA",
+  "name": "雅迪智行",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 223,
+  "officialVersionName": "8.8.10",
+  "packageName": "com.yadea.smartmoto",
+  "provider": "com.yadea.smartmoto.main.appwidget.VehicleAppWidgetProvider",
+  "officialVersion": 88100,
+  "certificate": "206e7adc86319fd50e540ee6bb312aa575d49737fcd3983badeded76a78958ed",
+  "layout": "widget_vehicle_new",
+  "icon": {
+    "path": "yadea/v1/icon.webp",
+    "sha256": "417ffe11d82801c14926e14dee914e31b0ddb36b6133d2a10a2d8374fdb3c87a"
+  },
+  "changeNotes": "新增雅迪智行 8.8.x 桌面车控小组件（两轮电动车官方 App，兼容 8.8.10+ / 8.8.15）试装适配（未真机验证，不跳前台）：支持电量百分比与进度条、锁态、车辆图及分钟级刷新同步，支持电源启停、车锁解闭与寻车后台车控。",
+  "fields": {
+    "vehicleImage": "widget_vehicle_image",
+    "login": "widget_vehicle_empty",
+    "noCar": [
+      "widget_vehicle_offline",
+      "widget_vehicle_expired",
+      "widget_vehicle_expired_header"
+    ],
+    "battery": "widget_vehicle_battery",
+    "electricBars": [
+      "widget_vehicle_progress",
+      "widget_vehicle_progress_orange",
+      "widget_vehicle_progress_red"
+    ],
+    "charge": "widget_vehicle_mode_text",
+    "motion": "widget_vehicle_power",
+    "time": "widget_vehicle_updated"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "widget_vehicle_content",
+    "alternateLayout": "widget_vehicle_action",
+    "refresh": [
+      "widget_vehicle_refresh",
+      "widget_vehicle_refresh_layout",
+      "widget_vehicle_updated",
+      "widget_vehicle_offline_refresh"
+    ],
+    "iconPrefix": "widget_ic_",
+    "timePrecision": "minute",
+    "loading": [
+      "widget_vehicle_refresh_loading",
+      "widget_vehicle_offline_refresh_loading"
+    ],
+    "slots": [
+      {
+        "container": "widget_vehicle_power_action",
+        "icon": "widget_vehicle_power_action",
+        "progress": "widget_vehicle_power_loading"
+      },
+      {
+        "container": "widget_vehicle_lock_action",
+        "icon": "widget_vehicle_lock_action",
+        "progress": "widget_vehicle_lock_loading"
+      },
+      {
+        "container": "widget_vehicle_find_action",
+        "icon": "widget_vehicle_find_action",
+        "progress": "widget_vehicle_find_loading"
+      }
+    ],
+    "actions": [
+      {
+        "id": "power_on",
+        "label": "电源",
+        "open": [
+          "lock"
+        ],
+        "close": [
+          "unlock"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "close"
+        ],
+        "lock": [
+          "open"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find"
+        ]
+      }
+    ]
+  }
+}
