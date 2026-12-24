@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import android.app.ActivityOptions;
+
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -13,12 +15,57 @@ public final class LockscreenRelayPhase1Test {
         assertEquals(12_000L, ForegroundLaunchPolicy.RELAY_TIMEOUT_MS);
     }
 
-    @Test public void suppressesRedundantLauncherIntentWhenWidgetAlreadyLaunchedActivity() {
-        assertTrue(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(true, true, false, false));
-        assertFalse(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(true, true, false, true));
+    @Test public void suppressesRedundantLauncherIntentOnlyWhenPendingIntentIsTrulyActivity() {
+        // Broadcast/service PendingIntents (e.g. Changan UNI CarWidget4x2, Chery, Leapmotor)
+        // also go through RemoteViews -> Context.startIntentSender, so isActivityPendingIntent
+        // MUST return false and keep the 180ms MAIN/LAUNCHER foreground supplement active.
+        assertFalse(ForegroundLaunchPolicy.isActivityPendingIntent(null));
+        assertFalse(ForegroundLaunchPolicy.isActivityPendingIntent(false));
+        assertFalse(ForegroundLaunchPolicy.isActivityIntentSender(null));
+        assertTrue(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
+                true, true, false, ForegroundLaunchPolicy.isActivityPendingIntent(false)));
+
+        // Direct Activity PendingIntents (e.g. Mercedes/BMW/Qiankun deep links) report true
+        // and suppress the redundant 180ms MAIN/LAUNCHER launch so deep-link extras survive.
+        assertTrue(ForegroundLaunchPolicy.isActivityPendingIntent(true));
+        assertFalse(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
+                true, true, false, ForegroundLaunchPolicy.isActivityPendingIntent(true)));
+
         assertFalse(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(true, false, false, false));
         assertFalse(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(true, true, true, false));
         assertFalse(ForegroundLaunchPolicy.shouldSupplementLauncherIntent(false, true, false, false));
+    }
+
+    @Test @SuppressWarnings("deprecation")
+    public void selectsValidBackgroundActivityStartModeAcrossSdkTiers() {
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED,
+                ForegroundLaunchPolicy.backgroundActivityStartModeForSdk(33));
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                ForegroundLaunchPolicy.backgroundActivityStartModeForSdk(34));
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                ForegroundLaunchPolicy.backgroundActivityStartModeForSdk(35));
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS,
+                ForegroundLaunchPolicy.backgroundActivityStartModeForSdk(36));
+        assertEquals(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS,
+                ForegroundLaunchPolicy.backgroundActivityStartModeForSdk(37));
+    }
+
+    @Test public void postsUnlockFallbackNoticeWhenBackgroundStartLacksRelayAndOverlayPrivilege() {
+        // Live foreground LockscreenRelayActivity handoff has native foreground BAL privilege.
+        assertFalse(ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                true, false, false, false));
+        // Visible Pocket Car Control window or granted SYSTEM_ALERT_WINDOW also succeeds directly.
+        assertFalse(ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                false, true, false, false));
+        assertFalse(ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                false, false, true, false));
+        // Manual ACTION_USER_PRESENT unlock without relay window or overlay permission is silently
+        // aborted by Android 10-17 BAL, so fallback notification MUST be posted.
+        assertTrue(ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                false, false, false, false));
+        // Any explicit startActivity exception always posts fallback notification.
+        assertTrue(ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                true, true, true, true));
     }
 
     @Test public void lockedQueueConsumesAtomicallyOnceAcrossRelayAndUserPresent() {

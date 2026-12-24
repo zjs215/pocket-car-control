@@ -423,7 +423,9 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
             if (allowForegroundLaunchClick) {
-                sawActivityIntentSender = true;
+                if (ForegroundLaunchPolicy.isActivityIntentSender(intent)) {
+                    sawActivityIntentSender = true;
+                }
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
                     super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, bal);
@@ -437,7 +439,9 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags,
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
-            if (allowForegroundLaunchClick) sawActivityIntentSender = true;
+            if (allowForegroundLaunchClick && ForegroundLaunchPolicy.isActivityIntentSender(intent)) {
+                sawActivityIntentSender = true;
+            }
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
                     allowForegroundLaunchClick
                             ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)

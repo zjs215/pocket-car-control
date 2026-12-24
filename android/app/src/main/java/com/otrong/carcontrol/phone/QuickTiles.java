@@ -353,7 +353,7 @@ final class QuickTiles {
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(packageName));
             if (launchIntent == null) return;
-            Bundle balOptions = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
+            Bundle creatorBalOptions = ForegroundLaunchPolicy.pendingIntentCreatorBackgroundActivityLaunchOptions();
             try {
                 if (Build.VERSION.SDK_INT >= 34) {
                     PendingIntent pendingLaunch = PendingIntent.getActivity(
@@ -361,14 +361,14 @@ final class QuickTiles {
                             900 + action.ordinal(),
                             launchIntent,
                             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
-                            balOptions);
+                            creatorBalOptions);
                     startActivityAndCollapse(pendingLaunch);
                 } else {
                     startActivityAndCollapse(launchIntent);
                 }
             } catch (RuntimeException fallback) {
                 try {
-                    app.startActivity(launchIntent, balOptions);
+                    app.startActivity(launchIntent, ForegroundLaunchPolicy.backgroundActivityLaunchOptions());
                 } catch (RuntimeException ignored) {
                 }
             }

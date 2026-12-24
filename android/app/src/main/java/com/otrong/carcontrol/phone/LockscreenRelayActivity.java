@@ -27,6 +27,7 @@ public final class LockscreenRelayActivity extends Activity {
                 app.actions.onLockscreenRelayTimeout();
             }
             finish();
+            overridePendingTransition(0, 0);
         }
     };
 
@@ -66,10 +67,24 @@ public final class LockscreenRelayActivity extends Activity {
         if (settled || isFinishing() || isDestroyed()) return;
         settled = true;
         handler.removeCallbacks(timeoutTask);
-        if (app.actions != null) {
-            app.actions.onLockscreenRelayUnlocked();
+        boolean deferFinish = false;
+        try {
+            if (app.actions != null) {
+                deferFinish = app.actions.onLockscreenRelayUnlocked(this);
+            }
+        } finally {
+            if (deferFinish) {
+                handler.postDelayed(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        finish();
+                        overridePendingTransition(0, 0);
+                    }
+                }, ForegroundLaunchPolicy.POST_CLICK_LAUNCH_DELAY_MS + 1_000L);
+            } else {
+                finish();
+                overridePendingTransition(0, 0);
+            }
         }
-        finish();
     }
 
     private void completeCancelled(GarageApp app, String reason) {
@@ -80,11 +95,12 @@ public final class LockscreenRelayActivity extends Activity {
             app.actions.onLockscreenRelayCancelled(reason);
         }
         finish();
+        overridePendingTransition(0, 0);
     }
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacks(timeoutTask);
+        handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 }
