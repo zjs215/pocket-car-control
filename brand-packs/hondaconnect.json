@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "HONDACONNECT",
   "name": "智导互联",
-  "version": 1,
-  "minPhoneVersionCode": 203,
+  "version": 2,
+  "minPhoneVersionCode": 228,
   "officialVersionName": "1.53.0.11001",
   "packageName": "com.honda.vspAppAndroid",
   "provider": "com.nsr.module_widget.MiddleAppWidget",
@@ -11,10 +11,10 @@
   "certificate": "464e86b91b5bdd7203e8a064e152c3ccbe359191fb46396b0a04c3e54f76819a",
   "layout": "middle_app_widget",
   "icon": {
-    "path": "hondaconnect/v1/icon.webp",
+    "path": "hondaconnect/v2/icon.webp",
     "sha256": "51c40ee3a8518992ac2b6809dc4460964281ea101293cd3528abec56975eebf7"
   },
-  "changeNotes": "新增本田智导互联（Honda CONNECT）1.53.0.11001 中型车控小组件试装适配（未真机验证，不跳前台）：支持车名、续航里程、油电百分比与进度条、锁态、实车图及更新时间回读，支持 GridView 四槽空调开/关与闪灯/鸣笛寻车后台车控。",
+  "changeNotes": "更新本田智导互联（Honda CONNECT）1.53.0.11001 适配包 v2（不跳前台）：修正最低手机端构建号为 228（0.9.8+），支持车况回读及 GridView 四槽空调与闪灯/鸣笛寻车后台车控。",
   "fields": {
     "vehicleName": "tv_widget_car_name",
     "vehicleImage": "iv_widget_bound_car",
