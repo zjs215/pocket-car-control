@@ -18,9 +18,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -30,8 +32,9 @@ import javax.net.ssl.HttpsURLConnection;
  *
  * <p>Performs stateless SHA-256 Proof-of-Work solving, Gzip + Base64 log compression, category-aware
  * widget snapshot planning ({@code ACTIVE_BRAND} live snapshot for control anomalies and
- * {@code PROBE_SANDBOX} unlisted brand flow for new car adaptation), local cooldown/24h rate limiting,
- * transient retry, and lossless clipboard/file fallback formatting.
+ * {@code PROBE_SANDBOX} unlisted brand flow for new car adaptation), batch status & developer-reply
+ * synchronization ({@code POST /v1/status}), local cooldown/24h rate limiting, transient retry, and
+ * lossless clipboard/file fallback formatting.
  */
 final class FeedbackUploader {
     static final String DEFAULT_BASE_URL = "https://feedback.otrong.com";
@@ -43,6 +46,7 @@ final class FeedbackUploader {
     static final long LOCAL_COOLDOWN_MS = 60_000L;
     static final long ROLLING_WINDOW_MS = 24L * 60L * 60L * 1000L;
     static final int LOCAL_DAILY_MAX = 5;
+    static final int MAX_STATUS_QUERY_BATCH = 20;
 
     static final int MIN_SUMMARY_CODE_POINTS = 4;
     static final int MAX_SUMMARY_CODE_POINTS = 1000;
@@ -54,7 +58,7 @@ final class FeedbackUploader {
     static final int DEFAULT_MAX_POW_ITERATIONS = 4_000_000;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 15_000;
-    private static final int MAX_RESPONSE_BYTES = 32 * 1024;
+    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
 
     private static final String AUTO_UNLISTED_PREFIX = "申请适配未收录品牌小组件：";
     private static final String LEGACY_PREFILL_PREFIX = "请求适配/核对组件：";
@@ -75,6 +79,15 @@ final class FeedbackUploader {
         Category(String wireKey, String label) {
             this.wireKey = wireKey;
             this.label = label;
+        }
+
+        static Category fromWireKey(String wireKey) {
+            if (wireKey == null || wireKey.isBlank()) return OTHER;
+            String normalized = wireKey.trim().toLowerCase(Locale.ROOT);
+            for (Category cat : values()) {
+                if (cat.wireKey.equals(normalized)) return cat;
+            }
+            return OTHER;
         }
     }
 
@@ -147,15 +160,68 @@ final class FeedbackUploader {
         }
     }
 
-    record SubmitResult(boolean success, String feedbackId, String code, String message) {
+    record SubmitResult(boolean success, String feedbackId, String userToken, String code, String message) {
         static SubmitResult ok(String feedbackId, String message) {
-            return new SubmitResult(true, feedbackId == null ? "" : feedbackId, "OK",
+            return ok(feedbackId, "", message);
+        }
+
+        static SubmitResult ok(String feedbackId, String userToken, String message) {
+            return new SubmitResult(
+                    true,
+                    feedbackId == null ? "" : feedbackId,
+                    userToken == null ? "" : userToken,
+                    "OK",
                     message == null ? "" : message);
         }
 
         static SubmitResult failed(String code, String message) {
-            return new SubmitResult(false, "", code == null ? "ERROR" : code,
+            return new SubmitResult(false, "", "", code == null ? "ERROR" : code,
                     message == null ? "网络请求未完成" : message);
+        }
+    }
+
+    record RemoteTicketStatus(
+            String feedbackId,
+            long createdAtSec,
+            String categoryKey,
+            String categoryLabel,
+            String brandId,
+            String brandName,
+            String summary,
+            String status,
+            String replyContent,
+            long repliedAtSec,
+            long updatedAtSec
+    ) {
+        RemoteTicketStatus {
+            feedbackId = FeedbackHistoryStore.normalizeTicketId(feedbackId);
+            createdAtSec = Math.max(0L, createdAtSec);
+            categoryKey = categoryKey == null ? "" : categoryKey.trim();
+            categoryLabel = categoryLabel == null ? "" : categoryLabel.trim();
+            brandId = brandId == null ? "" : brandId.trim();
+            brandName = brandName == null ? "" : brandName.trim();
+            summary = summary == null ? "" : summary.trim();
+            status = status == null || status.isBlank() ? FeedbackHistoryStore.STATUS_PENDING : status.trim();
+            replyContent = replyContent == null ? "" : replyContent.trim();
+            repliedAtSec = Math.max(0L, repliedAtSec);
+            updatedAtSec = Math.max(0L, updatedAtSec);
+        }
+    }
+
+    record StatusQueryResult(
+            boolean success,
+            List<RemoteTicketStatus> items,
+            String code,
+            String message
+    ) {
+        static StatusQueryResult ok(List<RemoteTicketStatus> items) {
+            return new StatusQueryResult(true, items == null ? List.of() : List.copyOf(items), "OK", "");
+        }
+
+        static StatusQueryResult failed(String code, String message) {
+            return new StatusQueryResult(false, List.of(),
+                    code == null ? "ERROR" : code,
+                    message == null ? "进度同步失败" : message);
         }
     }
 
@@ -187,16 +253,6 @@ final class FeedbackUploader {
         }
     }
 
-    /**
-     * Resolves which widget snapshot (and default checkbox / unlisted-brand guide state) applies to
-     * the currently selected feedback category:
-     * <ul>
-     *   <li>{@link Category#CONTROL}: attaches and pre-checks the currently bound active-brand widget snapshot.</li>
-     *   <li>{@link Category#BRAND_ADAPT}: enters the unlisted-brand probe sandbox flow, attaching and
-     *       pre-checking the probe snapshot once sampled.</li>
-     *   <li>Other categories: offers an optional unchecked snapshot checkbox if one is available.</li>
-     * </ul>
-     */
     static CategorySnapshotPlan resolveCategorySnapshot(Category category,
                                                         String explicitSnapshotJson,
                                                         boolean explicitPrecheck,
@@ -552,6 +608,22 @@ final class FeedbackUploader {
         return json;
     }
 
+    static JSONObject buildStatusQueryBody(List<FeedbackHistoryStore.Entry> entries) throws JSONException {
+        JSONArray arr = new JSONArray();
+        if (entries != null) {
+            Set<String> seen = new LinkedHashSet<>();
+            for (FeedbackHistoryStore.Entry e : entries) {
+                if (e == null || !e.canQueryRemote()) continue;
+                if (!seen.add(e.feedbackId())) continue;
+                arr.put(new JSONObject()
+                        .put("feedbackId", e.feedbackId())
+                        .put("userToken", e.userToken()));
+                if (seen.size() >= MAX_STATUS_QUERY_BATCH) break;
+            }
+        }
+        return new JSONObject().put("tickets", arr);
+    }
+
     static ChallengeTicket parseChallengeResponse(int httpCode, String responseJson) throws IOException {
         if (httpCode != 200) {
             throw new IOException("获取校验令牌失败 (HTTP " + httpCode + ")");
@@ -578,14 +650,55 @@ final class FeedbackUploader {
             boolean ok = obj.optBoolean("ok", false);
             if (httpCode == 200 && ok) {
                 String id = obj.optString("feedbackId", "").trim();
+                String userToken = FeedbackHistoryStore.normalizeUserToken(
+                        obj.optString("userToken", ""));
                 String msg = obj.optString("message", "反馈已提交");
-                return SubmitResult.ok(id, msg);
+                return SubmitResult.ok(id, userToken, msg);
             }
             String code = obj.optString("code", "HTTP_" + httpCode);
             String msg = obj.optString("message", "在线通道暂不可用 (HTTP " + httpCode + ")");
             return SubmitResult.failed(code, msg);
         } catch (JSONException nonJson) {
             return SubmitResult.failed("HTTP_" + httpCode, "在线反馈通道连接受限 (HTTP " + httpCode + ")");
+        }
+    }
+
+    static StatusQueryResult parseStatusResponse(int httpCode, String responseJson) {
+        try {
+            JSONObject obj = new JSONObject(responseJson == null ? "" : responseJson);
+            boolean ok = obj.optBoolean("ok", false);
+            if (httpCode == 200 && ok) {
+                JSONArray arr = obj.optJSONArray("items");
+                List<RemoteTicketStatus> items = new ArrayList<>();
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        RemoteTicketStatus parsed = new RemoteTicketStatus(
+                                item.optString("feedbackId", ""),
+                                item.optLong("createdAt", 0L),
+                                item.optString("category", ""),
+                                item.optString("categoryLabel", ""),
+                                item.optString("brandId", ""),
+                                item.optString("brandName", ""),
+                                item.optString("summary", ""),
+                                item.optString("status", FeedbackHistoryStore.STATUS_PENDING),
+                                item.optString("replyContent", ""),
+                                item.isNull("repliedAt") ? 0L : item.optLong("repliedAt", 0L),
+                                item.isNull("updatedAt") ? 0L : item.optLong("updatedAt", 0L)
+                        );
+                        if (!parsed.feedbackId().isEmpty()) {
+                            items.add(parsed);
+                        }
+                    }
+                }
+                return StatusQueryResult.ok(items);
+            }
+            String code = obj.optString("code", "HTTP_" + httpCode);
+            String msg = obj.optString("message", "进度同步暂不可用 (HTTP " + httpCode + ")");
+            return StatusQueryResult.failed(code, msg);
+        } catch (JSONException nonJson) {
+            return StatusQueryResult.failed("HTTP_" + httpCode, "进度同步通道受限 (HTTP " + httpCode + ")");
         }
     }
 
@@ -624,6 +737,52 @@ final class FeedbackUploader {
         return lastFailure;
     }
 
+    static StatusQueryResult fetchStatuses(List<FeedbackHistoryStore.Entry> entries) {
+        return fetchStatusesFromGateway(DEFAULT_BASE_URL, entries);
+    }
+
+    static StatusQueryResult fetchStatusesFromGateway(String baseUrl,
+                                                      List<FeedbackHistoryStore.Entry> entries) {
+        if (!FeedbackHistoryStore.hasRemoteQueryableEntries(entries)) {
+            return StatusQueryResult.ok(List.of());
+        }
+        String normalizedBase = (baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl.trim())
+                .replaceAll("/+$", "");
+        StatusQueryResult lastFailure = StatusQueryResult.failed("NETWORK_ERROR", "网络连接超时");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(1200L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return lastFailure;
+                }
+            }
+            try {
+                JSONObject body = buildStatusQueryBody(entries);
+                StatusQueryResult result = postStatusQuery(normalizedBase + "/v1/status", body.toString());
+                if (result.success() || !isRetryableCode(result.code())) {
+                    return result;
+                }
+                lastFailure = result;
+            } catch (IOException | JSONException transientErr) {
+                lastFailure = StatusQueryResult.failed("NETWORK_ERROR",
+                        transientErr.getMessage() == null ? "网络连接异常" : transientErr.getMessage());
+            }
+        }
+        return lastFailure;
+    }
+
+    static StatusQueryResult fetchSingleTicketByRecovery(FeedbackHistoryStore.RecoveryTicket ticket) {
+        if (ticket == null || !ticket.isValid()) {
+            return StatusQueryResult.failed("INVALID_TOKEN", "请输入包含反馈单号与 32 位查询码的完整找回码");
+        }
+        FeedbackHistoryStore.Entry probe = new FeedbackHistoryStore.Entry(
+                ticket.feedbackId(), ticket.userToken(), 0L, "other", "", "", "",
+                FeedbackHistoryStore.STATUS_PENDING, "", 0L, 0L, false);
+        return fetchStatuses(List.of(probe));
+    }
+
     private static boolean isRetryableCode(String code) {
         if (code == null) return true;
         return code.startsWith("HTTP_5") || "INTERNAL_ERROR".equals(code) || "NETWORK_ERROR".equals(code);
@@ -653,6 +812,24 @@ final class FeedbackUploader {
             int status = conn.getResponseCode();
             String body = readResponseText(conn, status);
             return parseSubmitResponse(status, body);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static StatusQueryResult postStatusQuery(String endpoint, String jsonPayload) throws IOException {
+        byte[] utf8 = jsonPayload.getBytes(StandardCharsets.UTF_8);
+        HttpsURLConnection conn = openConnection(endpoint, "POST");
+        try {
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(utf8.length);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(utf8);
+            }
+            int status = conn.getResponseCode();
+            String body = readResponseText(conn, status);
+            return parseStatusResponse(status, body);
         } finally {
             conn.disconnect();
         }

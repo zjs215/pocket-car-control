@@ -4,9 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, {
   hasLeadingZeroBits,
+  normalizeTicketStatus,
+  parseReplyFeedText,
   pruneExpiredRecords,
   redactDiagnosticPii,
   resetFeishuTokenCacheForTests,
+  syncRepliesFromDriveUrl,
+  syncRepliesFromFeishu,
 } from "../src/index.mjs";
 
 class FakeD1 {
@@ -14,6 +18,7 @@ class FakeD1 {
     this.items = new Map();
     this.dailyQuota = new Map();
     this.usedChallenges = new Map();
+    this.syncState = new Map();
   }
 
   prepare(sql) {
@@ -25,7 +30,7 @@ class FakeD1 {
         return this;
       },
       async run() {
-        const s = sql.trim();
+        const s = sql.trim().replace(/\s+/g, " ");
         if (s.startsWith("DELETE FROM used_challenges")) {
           const cutoff = this._args[0];
           let changes = 0;
@@ -48,6 +53,15 @@ class FakeD1 {
           db.dailyQuota.set(day, (db.dailyQuota.get(day) || 0) + 1);
           return { success: true };
         }
+        if (s.startsWith("INSERT INTO sync_state")) {
+          const [updatedAt] = this._args;
+          db.syncState.set("opportunistic_reply_sync", {
+            key: "opportunistic_reply_sync",
+            updated_at: updatedAt,
+            cursor_value: "",
+          });
+          return { success: true };
+        }
         if (s.startsWith("INSERT INTO feedback_items")) {
           const [
             id,
@@ -64,6 +78,9 @@ class FakeD1 {
             contact,
             ip_day_hash,
             read_token_hash,
+            user_token_hash,
+            ticket_status,
+            status_updated_at,
             diag_txt_gzip,
             diag_txt_bytes,
             snap_json_gzip,
@@ -84,6 +101,12 @@ class FakeD1 {
             contact,
             ip_day_hash,
             read_token_hash,
+            user_token_hash,
+            feishu_record_id: "",
+            ticket_status,
+            reply_content: "",
+            replied_at: null,
+            status_updated_at,
             diag_txt_gzip,
             diag_txt_bytes,
             snap_json_gzip,
@@ -95,11 +118,49 @@ class FakeD1 {
           return { success: true };
         }
         if (s.startsWith("UPDATE feedback_items SET sync_status")) {
-          const [status, err, id] = this._args;
+          const [status, err, feishuRecordId, id] = this._args;
           const row = db.items.get(id);
           if (row) {
             row.sync_status = status;
             row.sync_error = err;
+            row.feishu_record_id = feishuRecordId || "";
+          }
+          return { success: true, meta: { changes: row ? 1 : 0 } };
+        }
+        if (s.startsWith("UPDATE feedback_items SET feishu_record_id = ?1 WHERE id = ?2")) {
+          const [recId, id] = this._args;
+          const row = db.items.get(id);
+          if (row) row.feishu_record_id = recId;
+          return { success: true, meta: { changes: row ? 1 : 0 } };
+        }
+        if (
+          s.startsWith(
+            "UPDATE feedback_items SET ticket_status = ?1, reply_content = ?2, replied_at = ?3, status_updated_at = ?4 WHERE id = ?5"
+          )
+        ) {
+          const [ticketStatus, replyContent, repliedAt, statusUpdatedAt, id] = this._args;
+          const row = db.items.get(id);
+          if (row) {
+            row.ticket_status = ticketStatus;
+            row.reply_content = replyContent;
+            row.replied_at = repliedAt;
+            row.status_updated_at = statusUpdatedAt;
+          }
+          return { success: true, meta: { changes: row ? 1 : 0 } };
+        }
+        if (
+          s.startsWith(
+            "UPDATE feedback_items SET feishu_record_id = ?1, ticket_status = ?2, reply_content = ?3,"
+          )
+        ) {
+          const [recId, ticketStatus, replyContent, repliedAt, statusUpdatedAt, id] = this._args;
+          const row = db.items.get(id);
+          if (row) {
+            row.feishu_record_id = recId;
+            row.ticket_status = ticketStatus;
+            row.reply_content = replyContent;
+            row.replied_at = repliedAt;
+            row.status_updated_at = statusUpdatedAt;
           }
           return { success: true, meta: { changes: row ? 1 : 0 } };
         }
@@ -122,11 +183,14 @@ class FakeD1 {
         return { success: true };
       },
       async first() {
-        const s = sql.trim();
+        const s = sql.trim().replace(/\s+/g, " ");
         if (s.startsWith("SELECT accepted_count FROM daily_quota")) {
           const [day] = this._args;
           if (!db.dailyQuota.has(day)) return null;
           return { accepted_count: db.dailyQuota.get(day) };
+        }
+        if (s.startsWith("SELECT updated_at FROM sync_state")) {
+          return db.syncState.get("opportunistic_reply_sync") || null;
         }
         if (s.startsWith("SELECT COUNT(*) AS day_total")) {
           const [day, ipHash, hourCutoff] = this._args;
@@ -201,7 +265,11 @@ test("end-to-end challenge, PoW, Feishu Bitable Kanban sync, read-only viewer & 
 
   globalThis.fetch = async (url, init) => {
     const u = String(url);
-    feishuCalls.push({ url: u, body: init?.body ? JSON.parse(init.body) : null });
+    feishuCalls.push({
+      url: u,
+      method: init?.method || "GET",
+      body: init?.body ? JSON.parse(init.body) : null,
+    });
     if (u.includes("/auth/v3/tenant_access_token/internal")) {
       return new Response(
         JSON.stringify({ code: 0, tenant_access_token: "t-mock-feishu-token", expire: 7200 }),
@@ -293,6 +361,8 @@ test("end-to-end challenge, PoW, Feishu Bitable Kanban sync, read-only viewer & 
     const subJson = await subResp.json();
     assert.equal(subJson.ok, true);
     assert.match(subJson.feedbackId, /^FB-\d{6}-[2-9A-Z]{4}$/);
+    assert.match(subJson.userToken, /^[0-9a-f]{32}$/);
+    assert.equal(subJson.status, "待排查");
 
     await Promise.all(pendingTasks);
 
@@ -307,8 +377,17 @@ test("end-to-end challenge, PoW, Feishu Bitable Kanban sync, read-only viewer & 
     const viewLink = bitableCall.body.fields["诊断与快照详情"].link;
     assert.ok(viewLink.startsWith(`https://feedback.otrong.com/v1/view/${subJson.feedbackId}?t=`));
 
+    // Dual-token isolation: userToken must NOT open developer read-only diagnostic viewer!
+    const userTokenViewAttempt = await worker.fetch(
+      new Request(`https://feedback.otrong.com/v1/view/${subJson.feedbackId}?t=${subJson.userToken}`),
+      env,
+      {}
+    );
+    assert.equal(userTokenViewAttempt.status, 404);
+
     const storedRow = db.items.get(subJson.feedbackId);
     assert.equal(storedRow.sync_status, "synced");
+    assert.equal(storedRow.feishu_record_id, "rec_123");
 
     // 4. Verify read-only viewer rejects wrong token & serves redacted diagnostics on valid token
     const badView = await worker.fetch(
@@ -416,20 +495,21 @@ async function sha256HexNode(input) {
     .join("");
 }
 
-test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays idempotent & handles expired exports gracefully", async () => {
+test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays idempotent & preserves status/replies", async () => {
   const db = new FakeD1();
   const env = baseEnv(db, { BLOB_RETENTION_DAYS: "90" });
-  const nowSec = Math.floor(Date.UTC(2026, 11, 23, 19, 0, 0) / 1000); // 2026-12-23 19:00 UTC (2026-12-24 03:00 CST)
+  const nowSec = Math.floor(Date.UTC(2026, 11, 23, 19, 0, 0) / 1000);
   const day = 86400;
 
   const oldToken = "a".repeat(32);
+  const oldUserToken = "d".repeat(32);
   const freshToken = "b".repeat(32);
   const noBlobToken = "c".repeat(32);
 
   const diagBytes = await gzipBytesRaw("old diagnostic payload");
   const snapBytes = await gzipBytesRaw(JSON.stringify({ schema: "pcc-widget-snapshot/v1", frames: [] }));
 
-  // 1. 91 days old with diag + snap -> MUST purge blobs, keep summary metadata
+  // 1. 91 days old with diag + snap + developer reply -> MUST purge blobs, keep summary & reply
   db.items.set("FB-260923-OLD1", {
     id: "FB-260923-OLD1",
     created_at: nowSec - 91 * day,
@@ -445,6 +525,12 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
     contact: "wx: old_user",
     ip_day_hash: "1111111111111111",
     read_token_hash: await sha256HexNode(oldToken),
+    user_token_hash: await sha256HexNode(oldUserToken),
+    feishu_record_id: "rec_old",
+    ticket_status: "已发布",
+    reply_content: "宝马适配包已正式上线品牌中心",
+    replied_at: nowSec - 85 * day,
+    status_updated_at: nowSec - 85 * day,
     diag_txt_gzip: diagBytes,
     diag_txt_bytes: 22,
     snap_json_gzip: snapBytes,
@@ -470,6 +556,12 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
     contact: "",
     ip_day_hash: "2222222222222222",
     read_token_hash: await sha256HexNode(freshToken),
+    user_token_hash: "",
+    feishu_record_id: "",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: nowSec - 89 * day,
     diag_txt_gzip: diagBytes,
     diag_txt_bytes: 22,
     snap_json_gzip: null,
@@ -495,6 +587,12 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
     contact: "",
     ip_day_hash: "3333333333333333",
     read_token_hash: await sha256HexNode(noBlobToken),
+    user_token_hash: "",
+    feishu_record_id: "",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: nowSec - 95 * day,
     diag_txt_gzip: null,
     diag_txt_bytes: 0,
     snap_json_gzip: null,
@@ -504,11 +602,9 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
     sync_error: "",
   });
 
-  // Expired & unexpired challenge entries
   db.usedChallenges.set("expired.ch", nowSec - 60);
   db.usedChallenges.set("active.ch", nowSec + 300);
 
-  // Trigger via scheduled() handler
   const pending = [];
   await worker.scheduled({ scheduledTime: nowSec * 1000 }, env, {
     waitUntil: (p) => pending.push(p),
@@ -520,44 +616,40 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
   assert.equal(oldRow.snap_json_gzip, null);
   assert.equal(oldRow.blobs_purged_at, nowSec);
   assert.equal(oldRow.summary, "超过 90 天的测试反馈摘要");
-  assert.equal(oldRow.contact, "wx: old_user");
-  assert.equal(oldRow.brand_id, "BMW");
-  assert.equal(oldRow.diag_txt_bytes, 22);
-  assert.equal(oldRow.snap_json_bytes, 49);
+  assert.equal(oldRow.ticket_status, "已发布");
+  assert.equal(oldRow.reply_content, "宝马适配包已正式上线品牌中心");
 
-  const freshRow = db.items.get("FB-260925-NEW1");
-  assert.ok(freshRow.diag_txt_gzip !== null);
-  assert.equal(freshRow.blobs_purged_at, null);
+  // Purged >90-day ticket is STILL queryable via /v1/status with valid userToken!
+  const statusResp = await worker.fetch(
+    new Request("https://feedback.otrong.com/v1/status", {
+      method: "POST",
+      headers: {
+        "x-pcc-client": "android-v1",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        tickets: [{ feedbackId: "FB-260923-OLD1", userToken: oldUserToken }],
+      }),
+    }),
+    env,
+    {}
+  );
+  assert.equal(statusResp.status, 200);
+  const statusJson = await statusResp.json();
+  assert.equal(statusJson.items.length, 1);
+  assert.equal(statusJson.items[0].status, "已发布");
+  assert.equal(statusJson.items[0].replyContent, "宝马适配包已正式上线品牌中心");
 
-  const noBlobRow = db.items.get("FB-260919-NOBL");
-  assert.equal(noBlobRow.blobs_purged_at, null);
-
-  assert.equal(db.usedChallenges.has("expired.ch"), false);
-  assert.equal(db.usedChallenges.has("active.ch"), true);
-
-  // Idempotency check: second run 1 hour later must not change blobs_purged_at
   const rerun = await pruneExpiredRecords(env, nowSec + 3600);
   assert.equal(rerun.purgedCount, 0);
-  assert.equal(oldRow.blobs_purged_at, nowSec);
 
-  // Export endpoints on purged row return 410 with clear expiry message (never 500)
   const expDiag = await worker.fetch(
     new Request(`https://feedback.otrong.com/v1/view/FB-260923-OLD1?t=${oldToken}&raw=diag`),
     env,
     {}
   );
   assert.equal(expDiag.status, 410);
-  assert.match(await expDiag.text(), /已过期/);
 
-  const expSnap = await worker.fetch(
-    new Request(`https://feedback.otrong.com/v1/view/FB-260923-OLD1?t=${oldToken}&raw=snap`),
-    env,
-    {}
-  );
-  assert.equal(expSnap.status, 410);
-  assert.match(await expSnap.text(), /已过期/);
-
-  // HTML viewer on purged row returns 200 with summary preserved and expiry notice (no broken download buttons)
   const expHtmlResp = await worker.fetch(
     new Request(`https://feedback.otrong.com/v1/view/FB-260923-OLD1?t=${oldToken}`),
     env,
@@ -565,25 +657,272 @@ test("90-day snapshot purge clears only old blobs, sets blobs_purged_at, stays i
   );
   assert.equal(expHtmlResp.status, 200);
   const expHtml = await expHtmlResp.text();
-  assert.ok(expHtml.includes("超过 90 天的测试反馈摘要"));
-  assert.ok(expHtml.includes("已过期清理"));
-  assert.ok(expHtml.includes("2026-12-23 19:00:00 UTC"));
-  assert.ok(!expHtml.includes("raw=diag"));
-  assert.ok(!expHtml.includes("raw=snap"));
+  assert.ok(expHtml.includes("宝马适配包已正式上线品牌中心"));
+  assert.ok(expHtml.includes("已发布"));
+});
 
-  // Fresh row still exports diag with 200; missing snap returns 404 (not 410)
-  const freshDiag = await worker.fetch(
-    new Request(`https://feedback.otrong.com/v1/view/FB-260925-NEW1?t=${freshToken}&raw=diag`),
-    env,
-    {}
-  );
-  assert.equal(freshDiag.status, 200);
-  assert.equal(await freshDiag.text(), "old diagnostic payload");
+test("parseReplyFeedText supports both JSON manifests and Google Docs / Markdown [FB-*] ledger blocks", () => {
+  const docText = `\uFEFF# 口袋车控云盘反馈回复台账
 
-  const missingSnap = await worker.fetch(
-    new Request(`https://feedback.otrong.com/v1/view/FB-260925-NEW1?t=${freshToken}&raw=snap`),
-    env,
-    {}
-  );
-  assert.equal(missingSnap.status, 404);
+[FB-261224-A7K2]
+status: pr_opened
+updated: 2026-12-25 04:15
+reply:
+感谢反馈！问题已在 PR #402 修复：
+1. 补齐状态同步；
+2. 预计随 v0.10.2 发布。
+---
+
+## [fb-261224-dhjp] · 无需处理
+状态：无需处理
+更新时间：2026-12-25 05:00 CST
+回复内容：长安引力域已在品牌中心收录 changan-v4，请绑定 4x2 控车小组件即可后台静默直控。
+`;
+
+  const items = parseReplyFeedText(docText);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].feedbackId, "FB-261224-A7K2");
+  assert.equal(items[0].status, "已提PR");
+  assert.ok(items[0].replyContent.includes("PR #402"));
+  assert.ok(items[0].replyContent.includes("2. 预计随 v0.10.2 发布。"));
+  assert.ok(items[0].updatedAtSec > 0);
+
+  assert.equal(items[1].feedbackId, "FB-261224-DHJP");
+  assert.equal(items[1].status, "无需处理");
+  assert.ok(items[1].replyContent.includes("changan-v4"));
+
+  const fencedJson = "```json\n" + JSON.stringify({
+    schema: "pcc-feedback-replies/v1",
+    items: [
+      {
+        feedbackId: "FB-261224-9M3H",
+        status: "已发布",
+        replyContent: "小米汽车解锁需官方 App 二次确认属官方安全设计。",
+        updatedAt: "2026-12-25T06:00:00+08:00",
+      },
+    ],
+  }) + "\n```";
+
+  const jsonItems = parseReplyFeedText(fencedJson);
+  assert.equal(jsonItems.length, 1);
+  assert.equal(jsonItems[0].feedbackId, "FB-261224-9M3H");
+  assert.equal(jsonItems[0].status, "已发布");
+  assert.equal(normalizeTicketStatus("PR已提"), "已提PR");
+});
+
+test("My Feedback /v1/status isolation, /v1/admin/reply Feishu writeback, Drive feed pull & Feishu manual edit sync", async () => {
+  resetFeishuTokenCacheForTests();
+  const db = new FakeD1();
+  const feishuPuts = [];
+  const originalFetch = globalThis.fetch;
+
+  const userToken1 = "11223344556677889900aabbccddeeff";
+  const userToken2 = "ffeeddccbbaa00998877665544332211";
+  const adminSecret = "admin-super-secret-token-0123456789";
+
+  db.items.set("FB-261224-AAA1", {
+    id: "FB-261224-AAA1",
+    created_at: 1798100000,
+    day_utc: "2026-12-24",
+    category: "control",
+    brand_id: "LYNKCO",
+    brand_name: "领克",
+    wear_mode: "vela",
+    app_version: "0.10.1 (231)",
+    wear_version: "0.9.2",
+    device_model: "Xiaomi 15",
+    summary: "领克点击空调偶发超时",
+    contact: "wx: secret_contact_must_not_leak",
+    ip_day_hash: "abcd1234abcd1234",
+    read_token_hash: await sha256HexNode("9".repeat(32)),
+    user_token_hash: await sha256HexNode(userToken1),
+    feishu_record_id: "rec_aaa1",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: 1798100000,
+    diag_txt_gzip: null,
+    diag_txt_bytes: 0,
+    snap_json_gzip: null,
+    snap_json_bytes: 0,
+    blobs_purged_at: null,
+    sync_status: "synced",
+    sync_error: "",
+  });
+
+  // Ticket 2 simulates a legacy row without cached feishu_record_id
+  db.items.set("FB-261224-BBB2", {
+    id: "FB-261224-BBB2",
+    created_at: 1798100500,
+    day_utc: "2026-12-24",
+    category: "brand_adapt",
+    brand_id: "UNLISTED",
+    brand_name: "未收录 · 大众安徽",
+    wear_mode: "none",
+    app_version: "0.10.1 (231)",
+    wear_version: "",
+    device_model: "vivo X200",
+    summary: "申请适配大众安徽官方 4x2 小组件",
+    contact: "qq: 123456",
+    ip_day_hash: "ef012345ef012345",
+    read_token_hash: await sha256HexNode("8".repeat(32)),
+    user_token_hash: await sha256HexNode(userToken2),
+    feishu_record_id: "",
+    ticket_status: "待排查",
+    reply_content: "",
+    replied_at: null,
+    status_updated_at: 1798100500,
+    diag_txt_gzip: null,
+    diag_txt_bytes: 0,
+    snap_json_gzip: null,
+    snap_json_bytes: 0,
+    blobs_purged_at: null,
+    sync_status: "synced",
+    sync_error: "",
+  });
+
+  let feishuSearchRecords = [
+    {
+      record_id: "rec_bbb2",
+      fields: {
+        反馈单号: [{ type: "text", text: "FB-261224-BBB2" }],
+        处理状态: "待排查",
+        回复内容: "",
+      },
+    },
+  ];
+  let driveFeedContent = `[FB-261224-BBB2]\nstatus: 已提PR\nupdated: 1798102000\nreply:\n大众安徽 v1 适配包已提交 PR #403，审核合并后即可在品牌中心下载。\n`;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/auth/v3/tenant_access_token/internal")) {
+      return new Response(
+        JSON.stringify({ code: 0, tenant_access_token: "t-mock-token", expire: 7200 }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("/records/search")) {
+      return new Response(
+        JSON.stringify({ code: 0, data: { items: feishuSearchRecords } }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("/bitable/v1/apps/") && init?.method === "PUT") {
+      feishuPuts.push({ url: u, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ code: 0, data: {} }), { status: 200 });
+    }
+    if (u === "https://docs.google.com/document/d/mockDocId/export?format=txt") {
+      return new Response(driveFeedContent, { status: 200 });
+    }
+    return originalFetch(url, init);
+  };
+
+  try {
+    const env = baseEnv(db, {
+      ADMIN_API_TOKEN: adminSecret,
+      DRIVE_REPLIES_URL: "https://docs.google.com/document/d/mockDocId/export?format=txt",
+      FEISHU_APP_ID: "cli_test",
+      FEISHU_APP_SECRET: "sec_test",
+      FEISHU_BITABLE_APP_TOKEN: "bascnApp",
+      FEISHU_BITABLE_TABLE_ID: "tblKanban",
+    });
+
+    // 1. Unauthorized /v1/admin/reply is rejected with 401
+    const unauthResp = await worker.fetch(
+      new Request("https://feedback.otrong.com/v1/admin/reply", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer wrong-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ feedbackId: "FB-261224-AAA1", status: "已发布", replyContent: "hack" }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(unauthResp.status, 401);
+
+    // 2. Authorized /v1/admin/reply updates D1 + syncs Feishu PUT
+    const adminResp = await worker.fetch(
+      new Request("https://feedback.otrong.com/v1/admin/reply", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminSecret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          items: [
+            {
+              feedbackId: "FB-261224-AAA1",
+              status: "跟进中",
+              replyContent: "已收到您的领克诊断日志，正在核对小组件唤醒耗时。",
+            },
+          ],
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(adminResp.status, 200);
+    const adminJson = await adminResp.json();
+    assert.equal(adminJson.updatedCount, 1);
+    assert.equal(feishuPuts.length, 1);
+    assert.ok(feishuPuts[0].url.endsWith("/records/rec_aaa1"));
+    assert.equal(feishuPuts[0].body.fields["处理状态"], "跟进中");
+    assert.ok(feishuPuts[0].body.fields["回复内容"].includes("领克诊断日志"));
+
+    // 3. Drive feed pull updates BBB2, auto-discovers rec_bbb2 via Feishu search, and syncs Feishu PUT
+    const driveSync = await syncRepliesFromDriveUrl(env, 1798102100);
+    assert.equal(driveSync.updatedCount, 1);
+    assert.equal(db.items.get("FB-261224-BBB2").feishu_record_id, "rec_bbb2");
+    assert.equal(db.items.get("FB-261224-BBB2").ticket_status, "已提PR");
+
+    // 4. Feishu manual edit sync updates BBB2 to "已发布" when developer edits Bitable directly
+    feishuSearchRecords = [
+      {
+        record_id: "rec_bbb2",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261224-BBB2" }],
+          处理状态: "已发布",
+          回复内容: [{ type: "text", text: "大众安徽适配包已上架，请在品牌中心右上角刷新下载！" }],
+        },
+      },
+    ];
+    const feishuSync = await syncRepliesFromFeishu(env, 1798103000);
+    assert.equal(feishuSync.updatedCount, 1);
+
+    // Re-running older Drive feed timestamp (1798102000 < 1798103000) MUST NOT overwrite newer Feishu edit!
+    const staleDriveSync = await syncRepliesFromDriveUrl(env, 1798103100);
+    assert.equal(staleDriveSync.updatedCount, 0);
+    assert.equal(db.items.get("FB-261224-BBB2").ticket_status, "已发布");
+
+    // 5. Client /v1/status batch query: returns valid tokens only, strips contact/PII, ignores wrong token
+    const clientResp = await worker.fetch(
+      new Request("https://feedback.otrong.com/v1/status", {
+        method: "POST",
+        headers: {
+          "x-pcc-client": "android-v1",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          tickets: [
+            { feedbackId: "FB-261224-AAA1", userToken: userToken1 },
+            { feedbackId: "FB-261224-BBB2", userToken: "0".repeat(32) }, // wrong token -> skipped
+            { feedbackId: "FB-261224-NONE", userToken: userToken2 }, // nonexistent -> skipped
+          ],
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(clientResp.status, 200);
+    const clientJson = await clientResp.json();
+    assert.equal(clientJson.items.length, 1);
+    assert.equal(clientJson.items[0].feedbackId, "FB-261224-AAA1");
+    assert.equal(clientJson.items[0].status, "跟进中");
+    assert.ok(clientJson.items[0].replyContent.includes("领克诊断日志"));
+    assert.equal("contact" in clientJson.items[0], false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

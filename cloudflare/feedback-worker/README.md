@@ -1,13 +1,13 @@
-# 口袋车控 · 意见反馈与脱敏日志防刷网关（Cloudflare Worker + D1 + 飞书多维表格看板）
+# 口袋车控 · 意见反馈、我的反馈进度与脱敏日志防刷网关（Cloudflare Worker + D1 + 飞书看板 + 云盘回复同步）
 
-本目录包含 `feedback.otrong.com` 独立防刷反馈网关的完整服务端源码、D1 表结构、飞书多维表格 12 列看板一键建表脚本及 Node 自动化测试。
+本目录包含 `feedback.otrong.com` 独立防刷反馈网关的完整服务端源码、D1 表结构、飞书多维表格 13 列看板一键建表与增量补列脚本、云盘回复批量推送脚本及 Node 自动化测试。
 
-## 1. 飞书多维表格看板准备（3 分钟）
+## 1. 飞书多维表格看板准备与存量表升级
 
 1. 打开[飞书开放平台](https://open.feishu.cn/app)创建**企业自建应用**（个人免费租户即可），记录 `App ID`（`FEISHU_APP_ID`）与 `App Secret`（`FEISHU_APP_SECRET`）。
 2. 在应用的「权限管理」中开通多维表格权限：`bitable:app`（查看、评论、编辑和管理多维表格），并在「版本管理与发布」创建一个应用版本立即生效。
 3. 在飞书云文档新建一个空白多维表格，点击右上角「`...` → 更多 → 添加文档应用」，搜索刚才创建的自建应用并授予**可编辑**权限；从浏览器地址栏复制 `app_token`（形如 `https://xxx.feishu.cn/base/<FEISHU_BITABLE_APP_TOKEN>?table=...`）。
-4. 在本地运行一键初始化脚本，自动生成 12 列标准字段与**处理进度看板**视图：
+4. **新建表格**：在本地运行一键初始化脚本，自动生成 13 列标准字段（含 `处理状态` 与 `回复内容`）及**处理进度看板**视图：
    ```bash
    FEISHU_APP_ID=cli_xxx \
    FEISHU_APP_SECRET=xxx \
@@ -15,28 +15,41 @@
    node cloudflare/feedback-worker/scripts/init-feishu-bitable.mjs
    ```
    终端会输出生成的 `FEISHU_BITABLE_TABLE_ID=tblxxx`。
-5. （可选）在你的飞书排查群添加一个**自定义机器人**，复制其 Webhook 地址（`FEISHU_BOT_WEBHOOK_URL`）和可选签名密钥（`FEISHU_BOT_SIGN_SECRET`），每收到新反馈即秒级推送带「一键查看脱敏日志 & 下载组件快照」按钮的交互卡片。
+5. **存量 12 列表格无损补齐「回复内容」列**（幂等执行）：
+   ```bash
+   FEISHU_APP_ID=cli_xxx \
+   FEISHU_APP_SECRET=xxx \
+   FEISHU_BITABLE_APP_TOKEN=bascnxxx \
+   FEISHU_BITABLE_TABLE_ID=tblxxx \
+   node cloudflare/feedback-worker/scripts/add-feishu-reply-column.mjs
+   ```
+6. （可选）在飞书排查群添加**自定义机器人**，复制其 Webhook 地址（`FEISHU_BOT_WEBHOOK_URL`）和可选签名密钥（`FEISHU_BOT_SIGN_SECRET`）。
 
-## 2. Cloudflare D1 与 Worker 部署（复用现有 `otrong.com` 账号）
+## 2. Cloudflare D1 与 Worker 部署 / 存量升级
 
 ```bash
 cd cloudflare/feedback-worker
 
-# 1. 创建免费 5 GB D1 数据库（将输出的 database_id 填入 wrangler.toml）
+# A. 全新部署：初始化完整表结构
 npx wrangler d1 create pcc-feedback-db
 npx wrangler d1 execute pcc-feedback-db --remote --file=./schema.sql
 
-# 2. 注入服务端密钥（APK 内零密钥）
+# B. 存量升级（已上线过旧版网关时，务必在 deploy 前按序执行增量迁移）：
+npx wrangler d1 execute pcc-feedback-db --remote --file=./migrations/0002_add_my_feedback_status_and_reply.sql
+
+# 注入服务端密钥（APK 内零密钥）
 npx wrangler secret put POW_HMAC_SECRET
 npx wrangler secret put IP_HASH_SALT
 npx wrangler secret put FEISHU_APP_ID
 npx wrangler secret put FEISHU_APP_SECRET
 npx wrangler secret put FEISHU_BITABLE_APP_TOKEN
 npx wrangler secret put FEISHU_BITABLE_TABLE_ID
-# 可选飞书群机器人卡片通知：
-npx wrangler secret put FEISHU_BOT_WEBHOOK_URL
+# 管理端 / 狗子推送云盘回复所需的 Bearer Token（建议 32 位以上随机串）：
+npx wrangler secret put ADMIN_API_TOKEN
+# 可选：若需 Worker 直接定时拉取云盘只读回复链接（如 Google Docs export?format=txt 或 JSON 直链）：
+# npx wrangler secret put DRIVE_REPLIES_URL
 
-# 3. 部署至 feedback.otrong.com
+# 部署至 feedback.otrong.com
 npx wrangler deploy
 ```
 
@@ -46,10 +59,12 @@ npx wrangler deploy
    ```text
    (http.host eq "feedback.otrong.com") and not (
      (http.request.method eq "GET" and starts_with(http.request.uri.path, "/v1/view/")) or
+     (http.request.method eq "POST" and http.request.uri.path eq "/v1/admin/reply" and any(http.request.headers["authorization"][*] ne "")) or
      (
        (ip.src.country eq "CN") and (
          (http.request.method eq "GET" and http.request.uri.path eq "/v1/challenge" and any(http.request.headers["x-pcc-client"][*] eq "android-v1")) or
-         (http.request.method eq "POST" and http.request.uri.path eq "/v1/submit" and any(http.request.headers["x-pcc-client"][*] eq "android-v1"))
+         (http.request.method eq "POST" and http.request.uri.path eq "/v1/submit" and any(http.request.headers["x-pcc-client"][*] eq "android-v1")) or
+         (http.request.method eq "POST" and http.request.uri.path eq "/v1/status" and any(http.request.headers["x-pcc-client"][*] eq "android-v1"))
        )
      )
    )
@@ -59,23 +74,30 @@ npx wrangler deploy
    - 条件：`http.request.uri.path contains "/v1/"`
    - 统计维度：`IP`，周期 `10 秒` 阈值 `3 次`，处置动作 `Block (429)` 持续 `10 秒`。
 
-## 4. 快照与诊断包 90 天自动清理 & 存量库迁移
+## 4. 「我的反馈」双凭证隔离与三条回复通路
 
-- **定时任务**：`wrangler.toml` 配置 `crons = ["0 19 * * *"]`（每日 UTC `19:00`，即北京时间 `03:00`）。
-- **清理策略**：仅将 `created_at` 超过 `BLOB_RETENTION_DAYS`（默认 `90` 天）记录的 `diag_txt_gzip` / `snap_json_gzip` 置为 `NULL`，并写入 `blobs_purged_at`（秒级 Unix 时间戳），**保留全部工单摘要与元数据**；同时顺带清理过期的 `used_challenges`。任务幂等，不会覆盖已有 `blobs_purged_at` 或误标从未附带附件的记录。
-- **过期导出提示**：
-  - `GET /v1/view/<id>?t=<token>&raw=diag` 或 `raw=snap` 遇到已清理附件时返回 **HTTP `410`**（`已过期` 明文提示，不报 `500`）；从未附带附件的条目仍返回 `404`。
-  - `GET /v1/view/<id>?t=<token>` 详情页仍返回 `200`，展示保留的工单摘要、`blobs_purged_at` 归档状态与过期说明（不渲染失效下载链接）。
-- **存量数据库部署顺序（务必先迁移再部署）**：
-  ```bash
-  cd cloudflare/feedback-worker
-  # 1. 仅针对已部署的旧库执行一次（新库执行 schema.sql 已内置该列）
-  npx wrangler d1 execute pcc-feedback-db --remote --file=./migrations/0001_add_blobs_purged_at.sql
-  # 2. 再部署新版 Worker 代码
-  npx wrangler deploy
+- **双 Token 物理隔离**：`POST /v1/submit` 返回 `feedbackId` 与 128-bit `userToken`（D1 仅存 `user_token_hash`，与开发者只读日志 `readToken` 完全隔离）。手机 App 调用 `POST /v1/status` 批量携带 `{ feedbackId, userToken }`，仅返回工单摘要、`status`、`replyContent` 与 `repliedAt`，绝不回传联系方式、脱敏日志或暴露未知单号是否存在。
+- **通路一（云盘共享回复文件 + 批量推送 / 直拉）**：支持标准 JSON（`schema: "pcc-feedback-replies/v1"`）与抗格式干扰的云盘文档块格式：
+  ```text
+  [FB-261224-A7K2]
+  status: 已提PR
+  updated: 2026-12-25 04:10
+  reply:
+  感谢反馈！问题已定位修复，预计随下一版本更新生效。
+  ---
   ```
+  星星将批次回复归档至 Google 云盘 `agent-hub/shared/` 后，可由狗子运行一键推送脚本（同时写回 D1 与飞书看板），或配置 `DRIVE_REPLIES_URL` 由 Worker 自动拉取：
+  ```bash
+  ADMIN_API_TOKEN=xxx node cloudflare/feedback-worker/scripts/push-replies.mjs ./replies.md
+  ```
+- **通路二（`POST /v1/admin/reply` 实时 API）**：狗子对命中去重台账的已知工单或发版上线批次，可直接 POST `{ items: [{ feedbackId, status, replyContent }] }` 秒级更新 D1 与飞书看板。
+- **通路三（飞书多维表格人工编辑回流）**：开发者在飞书表格中直接修改 `处理状态` 或填写 `回复内容`，Worker Cron（每 15 分钟）及 `/v1/status` 按需后台同步（3 分钟节流）会自动将变更同步回 D1。
 
-## 5. 本地运行自动化测试
+## 5. 快照与诊断包 90 天自动清理
+
+- `pruneExpiredRecords` 仅将超过 `BLOB_RETENTION_DAYS`（默认 `90` 天）记录的 `diag_txt_gzip` / `snap_json_gzip` 置为 `NULL` 并标记 `blobs_purged_at`，**永久保留工单摘要、`user_token_hash`、处理状态与开发者回复**，确保车主在手机 App「我的反馈」中可长期查阅历史回复。
+
+## 6. 本地运行自动化测试
 
 ```bash
 node --test cloudflare/feedback-worker/test/worker.test.mjs

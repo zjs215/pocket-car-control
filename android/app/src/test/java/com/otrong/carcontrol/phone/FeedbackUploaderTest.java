@@ -265,6 +265,46 @@ public class FeedbackUploaderTest {
         assertNull(FeedbackUploader.inspectSnapshot("{\"schema\":\"invalid\"}"));
     }
 
+    @Test
+    public void parseSubmitAndStatusResponsesSupportUserTokenAndBatchStatusQueries() throws Exception {
+        String token1 = "11223344556677889900aabbccddeeff";
+        FeedbackUploader.SubmitResult okWithToken = FeedbackUploader.parseSubmitResponse(
+                200,
+                "{\"ok\":true,\"feedbackId\":\"FB-261224-K9M2\",\"userToken\":\""
+                        + token1 + "\",\"message\":\"提交成功\"}");
+        assertTrue(okWithToken.success());
+        assertEquals("FB-261224-K9M2", okWithToken.feedbackId());
+        assertEquals(token1, okWithToken.userToken());
+
+        FeedbackHistoryStore.Entry queryable = new FeedbackHistoryStore.Entry(
+                "FB-261224-K9M2", token1, 1_798_100_000_000L, "control",
+                "LYNKCO", "领克", "测试摘要", "待排查", "", 0L, 0L, false);
+        FeedbackHistoryStore.Entry legacyNoToken = new FeedbackHistoryStore.Entry(
+                "FB-261223-OLD0", "", 1_798_000_000_000L, "other",
+                "UNSELECTED", "", "旧版无查询码", "待排查", "", 0L, 0L, false);
+
+        JSONObject reqBody = FeedbackUploader.buildStatusQueryBody(
+                List.of(queryable, legacyNoToken, queryable));
+        assertEquals(1, reqBody.getJSONArray("tickets").length());
+        assertEquals("FB-261224-K9M2",
+                reqBody.getJSONArray("tickets").getJSONObject(0).getString("feedbackId"));
+        assertEquals(token1,
+                reqBody.getJSONArray("tickets").getJSONObject(0).getString("userToken"));
+
+        FeedbackUploader.StatusQueryResult statusRes = FeedbackUploader.parseStatusResponse(
+                200,
+                "{\"ok\":true,\"serverTime\":1798105000,\"items\":[{\"feedbackId\":\"FB-261224-K9M2\","
+                        + "\"createdAt\":1798100000,\"category\":\"control\",\"categoryLabel\":\"控车异常\","
+                        + "\"brandId\":\"LYNKCO\",\"brandName\":\"领克\",\"summary\":\"测试摘要\","
+                        + "\"status\":\"已发布\",\"replyContent\":\"已在 v0.10.2 修复\",\"repliedAt\":1798104000,"
+                        + "\"updatedAt\":1798104000}]}");
+        assertTrue(statusRes.success());
+        assertEquals(1, statusRes.items().size());
+        assertEquals("已发布", statusRes.items().get(0).status());
+        assertEquals("已在 v0.10.2 修复", statusRes.items().get(0).replyContent());
+        assertEquals(1_798_104_000L, statusRes.items().get(0).repliedAtSec());
+    }
+
     private static String sampleSnapshotJson(String source,
                                              String brandId,
                                              String appLabel,

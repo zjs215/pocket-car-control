@@ -106,6 +106,8 @@ final class SettingsPageController {
     private TextView lockGuideStatus;
     private TextView reclaimDiagStatus;
     private TextView updateVersionStatus;
+    private TextView myFeedbackSetting;
+    private volatile boolean syncingFeedbackSummary;
 
     SettingsPageController(Activity activity, GarageApp app, SharedPreferences homeDisplay,
                            ThemeDialogs dialogs, PhoneUiKit ui, WidgetProbeSandbox probeSandbox, Host host) {
@@ -361,6 +363,8 @@ final class SettingsPageController {
                 () -> SocialFollowHub.show(activity, dialogs));
         ui.addSettingsRow(about, "意见反馈与日志上报", "提交控车异常、功能建议或新车适配申请",
                 this::showFeedbackDialog);
+        myFeedbackSetting = ui.addSettingsRow(about, "我的反馈", currentMyFeedbackSubtitle(),
+                this::showMyFeedbackDialog);
         ui.addSettingsRow(about, LegalDocuments.HUB_ROW_TITLE, LegalDocuments.HUB_ROW_SUBTITLE,
                 () -> LegalDocuments.showHub(activity, dialogs));
         return page;
@@ -586,6 +590,8 @@ final class SettingsPageController {
         if (updateVersionStatus != null) {
             updateVersionStatus.setText(currentVersionSubtitle());
         }
+        refreshMyFeedbackSummary();
+        maybePollFeedbackRepliesInBackground();
     }
 
     private void updateLockGuideStatus() {
@@ -741,11 +747,53 @@ final class SettingsPageController {
         }
     }
 
+    private String currentMyFeedbackSubtitle() {
+        return FeedbackHistoryStore.settingsRowSubtitle(FeedbackHistoryStore.load(activity));
+    }
+
+    private void refreshMyFeedbackSummary() {
+        if (myFeedbackSetting != null) {
+            myFeedbackSetting.setText(currentMyFeedbackSubtitle());
+        }
+    }
+
+    private void maybePollFeedbackRepliesInBackground() {
+        long nowMs = System.currentTimeMillis();
+        if (syncingFeedbackSummary || !FeedbackHistoryStore.shouldAutoRefresh(activity, nowMs)) {
+            return;
+        }
+        List<FeedbackHistoryStore.Entry> entries = FeedbackHistoryStore.load(activity);
+        if (!FeedbackHistoryStore.hasRemoteQueryableEntries(entries)) {
+            return;
+        }
+        syncingFeedbackSummary = true;
+        Thread worker = new Thread(() -> {
+            FeedbackUploader.StatusQueryResult res = FeedbackUploader.fetchStatuses(entries);
+            activity.runOnUiThread(() -> {
+                syncingFeedbackSummary = false;
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (res.success()) {
+                    FeedbackHistoryStore.applyRemoteStatuses(
+                            activity, res.items(), System.currentTimeMillis());
+                    refreshMyFeedbackSummary();
+                }
+            });
+        }, "pcc-settings-feedback-poll");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
     private void showFeedbackDialog() {
         if (probeSandbox != null) {
             probeSandbox.openFeedback(FeedbackUploader.Category.CONTROL, "");
         } else {
             FeedbackDialog.show(activity, app, dialogs, "", FeedbackUploader.Category.CONTROL, "", false);
         }
+    }
+
+    private void showMyFeedbackDialog() {
+        FeedbackDialog.Host feedbackHost = probeSandbox == null ? null : probeSandbox.feedbackHost();
+        MyFeedbackDialog.show(activity, app, dialogs, feedbackHost,
+                this::refreshMyFeedbackSummary);
     }
 }

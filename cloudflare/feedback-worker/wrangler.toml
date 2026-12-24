@@ -8,8 +8,9 @@ routes = [
 ]
 
 [triggers]
-# Daily maintenance (03:00 Asia/Shanghai = 19:00 UTC): prunes Gzip BLOBs older than 90 days while keeping summaries
-crons = ["0 19 * * *"]
+# Every 15 minutes: syncs developer replies/statuses from Cloud Drive feed (if configured) & Feishu Bitable,
+# and prunes Gzip BLOBs older than 90 days while keeping ticket summaries, statuses, and replies intact.
+crons = ["*/15 * * * *"]
 
 [vars]
 PUBLIC_BASE_URL = "https://feedback.otrong.com"
@@ -34,5 +35,7 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 # - FEISHU_BITABLE_APP_TOKEN (Bitable app_token from URL /base/<app_token>?table=<table_id>)
 # - FEISHU_BITABLE_TABLE_ID  (Bitable table_id tblxxx)
 # Optional Worker Secrets:
+# - ADMIN_API_TOKEN          (24+ random chars for `POST /v1/admin/reply` batch reply push from Meta Muse / scripts)
+# - DRIVE_REPLIES_URL        (Optional HTTPS feed URL, e.g. Google Docs `?format=txt` or JSON URL for direct pull)
 # - FEISHU_BOT_WEBHOOK_URL   (Feishu group custom bot webhook URL for instant card push)
 # - FEISHU_BOT_SIGN_SECRET   (Optional signing secret if bot security setting uses signature check)
