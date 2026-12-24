@@ -332,10 +332,9 @@ final class VendorKeepAlive {
 
     static String hideFromRecentsSummary(boolean colorOsFamily) {
         if (colorOsFamily) {
-            return "开启后，回到桌面再查看最近任务时会隐藏口袋车控卡片。"
-                    + "ColorOS（OPPO / 一加 / 真我）开启隐藏后将无法在多任务锁定卡片，更容易被系统后台冻结或清理，建议保持关闭。";
+            return "返回桌面后隐藏最近任务卡片。ColorOS 开启后无法在多任务锁定卡片，易被后台清理，建议关闭";
         }
-        return "开启后，回到桌面再查看最近任务时会隐藏口袋车控卡片。仍可通过桌面图标打开应用。";
+        return "返回桌面后在最近任务中隐藏本应用卡片";
     }
 
     static void applyRecentTaskVisibility(Activity activity, boolean hide) {

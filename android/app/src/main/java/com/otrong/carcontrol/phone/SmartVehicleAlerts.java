@@ -364,7 +364,7 @@ final class SmartVehicleAlerts {
     String settingsSubtitle() {
         if (app.needsBrandSelection()) return "请先选择车辆品牌";
         Config cfg = currentConfig();
-        if (!cfg.anyEnabled()) return "已关闭（零后台耗电，按需开启）";
+        if (!cfg.anyEnabled()) return "已关闭";
         List<String> parts = new ArrayList<>();
         if (cfg.unlockedEnabled()) parts.add("离车 " + cfg.delayMinutes() + " 分钟未锁");
         if (cfg.lowBatteryEnabled()) parts.add("≤" + cfg.lowBatteryThreshold() + "% 未插枪");
