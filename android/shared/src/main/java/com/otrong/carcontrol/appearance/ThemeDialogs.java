@@ -175,10 +175,9 @@ public final class ThemeDialogs {
                 int sheetFill = resolveSheetSurfaceColor(
                         baseSurface, dayPalette, miuixGlassBlurEnabled, crossBlur);
                 GradientDrawable sheetBg = rounded(sheetFill, 28);
-                int strokeColor = miuixGlassBlurEnabled
-                        ? (dayPalette ? 0x2211141C : 0x33FFFFFF)
-                        : (dayPalette ? 0x1411141C : 0x20FFFFFF);
-                sheetBg.setStroke(Math.max(1, dp(1)), strokeColor);
+                if (miuixGlassBlurEnabled) {
+                    sheetBg.setStroke(1, dayPalette ? 0x68FFFFFF : 0x1AFFFFFF);
+                }
                 window.setBackgroundDrawable(sheetBg);
                 window.setDimAmount(crossBlur ? 0.36f : 0.48f);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);

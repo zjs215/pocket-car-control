@@ -191,14 +191,14 @@ final class PhoneUiKit {
     private void applyHeaderCircleBackground(View view, ThemeStyles.Palette palette, boolean overPhotoScrim) {
         int fill = overPhotoScrim
                 ? 0x2AFFFFFF
-                : surfaceColor(PANEL, palette);
-        int stroke = overPhotoScrim ? 0x30FFFFFF : panelStrokeColor(palette);
+                : surfaceColor(CONTROL, palette);
+        int stroke = (overPhotoScrim && glassEffectEnabled) ? 0x26FFFFFF : 0;
         int ripple = overPhotoScrim ? 0x33FFFFFF : rippleColor(palette);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(fill);
         if (stroke != 0) {
-            circle.setStroke(Math.max(1, dp(1)), stroke);
+            circle.setStroke(1, stroke);
         }
         GradientDrawable mask = new GradientDrawable();
         mask.setShape(GradientDrawable.OVAL);
@@ -249,12 +249,8 @@ final class PhoneUiKit {
         }
         int control = surfaceColor(CONTROL, palette);
         int active = surfaceColor(PRIMARY_CONTROL, palette);
-        int stroke = glassEffectEnabled && palette != null
-                ? (palette == ThemeStyles.DAY ? 0x16111827 : 0x22FFFFFF)
-                : 0;
-        float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.8f);
         ColorStateList fillList = new ColorStateList(BUTTON_STATES, new int[]{control, active, control});
-        Drawable surface = new MiuixUiPrimitives.SquircleDrawable(fillList, stroke, dp(15), strokePx);
+        Drawable surface = new MiuixUiPrimitives.SquircleDrawable(fillList, 0, dp(15), 0f);
         Drawable mask = squircle(Color.WHITE, 0, 15);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
     }
@@ -300,7 +296,9 @@ final class PhoneUiKit {
     }
 
     Drawable squircle(int fillColor, int strokeColor, int radiusDp) {
-        float strokePx = strokeColor == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density);
+        float strokePx = ((strokeColor >>> 24) & 0xFF) == 0
+                ? 0f
+                : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
         return new MiuixUiPrimitives.SquircleDrawable(fillColor, strokeColor, dp(radiusDp), strokePx);
     }
 
