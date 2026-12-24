@@ -282,6 +282,11 @@ final class CarProximityEngine {
         recordTransition("ENGINE", "LOCAL_LOCK", "inferredLocked=true, visit_latched");
     }
 
+    void onLocalLockFailed() {
+        inferredLocked = false;
+        recordTransition("ENGINE", "LOCAL_LOCK_FAILED", "inferredLocked=false, official_failure_rollback");
+    }
+
     void onUnlockCompleted() {
         confirmedAbsentSinceMs = 0L;
         absentStartedAtMs = -1L;

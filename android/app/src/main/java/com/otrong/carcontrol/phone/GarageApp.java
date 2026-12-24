@@ -2203,6 +2203,22 @@ public final class GarageApp extends Application {
         changed();
     }
 
+    static String formatFailureResultText(String title, String detail) {
+        String safeTitle = title == null ? "" : title;
+        String safeDetail = detail == null ? "" : detail;
+        return safeDetail.isEmpty() ? safeTitle : (safeTitle + " · " + safeDetail);
+    }
+
+    static UiEvent buildFailureUiEvent(long timeMs, String title, String detail) {
+        return new UiEvent(timeMs, title == null ? "" : title, detail == null ? "" : detail, true);
+    }
+
+    void setFailureResult(String title, String detail) {
+        lastResult = formatFailureResultText(title, detail);
+        appendEvent(buildFailureUiEvent(System.currentTimeMillis(), title, detail));
+        changed();
+    }
+
     private void onBandMessage(WearTransport.Session session, byte[] data) {
         if (widgets == null || !link.isCurrent(session)) return;
         try {

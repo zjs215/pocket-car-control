@@ -78,9 +78,14 @@ final class GenericKeyAutomation {
     private Run run;
     private long nextId;
     private String status = "";
+    interface OfficialFailureObserver {
+        void onOfficialControlFailure(Run activeRun, ControlDirection direction, String failureToken);
+    }
+
     private GalaxyProximity.Signal signal;
     private GalaxyProximity.ScanState scanState = GalaxyProximity.ScanState.STOPPED;
     private Runnable monitorObserver;
+    private OfficialFailureObserver officialFailureObserver;
     private List<CarProximityEngine.TransitionEntry> connectedTransitions = List.of();
     private List<CarProximityEngine.TransitionEntry> broadcastTransitions = List.of();
 
@@ -152,6 +157,16 @@ final class GenericKeyAutomation {
 
     void setMonitorObserver(Runnable observer) {
         monitorObserver = observer;
+    }
+
+    void setOfficialFailureObserver(OfficialFailureObserver observer) {
+        officialFailureObserver = observer;
+    }
+
+    void notifyOfficialControlFailure(Run targetRun, ControlDirection direction, String failureToken) {
+        if (targetRun != null && current(targetRun) && officialFailureObserver != null) {
+            officialFailureObserver.onOfficialControlFailure(targetRun, direction, failureToken);
+        }
     }
 
     void recheckMonitoring() {

@@ -84,34 +84,88 @@ final class ActionRouter {
     static String officialControlFailureHint(String appName,
                                              boolean officialBatteryRestricted,
                                              boolean screenLockedOrOff) {
+        return officialControlFailureHint(appName, officialBatteryRestricted, screenLockedOrOff, false);
+    }
+
+    static String officialControlFailureHint(String appName,
+                                             boolean officialBatteryRestricted,
+                                             boolean screenLockedOrOff,
+                                             boolean lockAttempt) {
         String safeName = (appName == null || appName.trim().isEmpty()) ? "官方 App" : appName.trim();
+        String lockPreconditionSuffix = lockAttempt
+                ? "；若为闭锁失败，请核对车门/尾门是否关严、钥匙是否在车内及车辆是否已完全下电"
+                : "";
         if (officialBatteryRestricted) {
-            return "请将「" + safeName + "」省电策略设为无限制，并开启自启动与后台运行";
+            return "请将「" + safeName + "」省电策略设为无限制，并开启自启动与后台运行" + lockPreconditionSuffix;
         }
         if (screenLockedOrOff) {
-            return "锁屏后台控车被系统拦截或断网，请确认「" + safeName + "」允许自启动、后台运行与锁屏联网（连续失败后请亮屏打开一次恢复）";
+            return "锁屏后台控车被系统拦截或断网，请确认「" + safeName + "」允许自启动、后台运行与锁屏联网（连续失败后请亮屏打开一次恢复）"
+                    + lockPreconditionSuffix;
+        }
+        if (lockAttempt) {
+            return "请核对车门/尾门是否关严、车钥匙是否在车内或车辆是否已完全下电，并打开「" + safeName + "」核对网络与车辆连接状态";
         }
         return "请打开「" + safeName + "」核对网络与车辆连接状态";
     }
 
+    static ControlDirection resolveLockOrUnlockDirection(CarAction action,
+                                                         ControlDirection phoneLockDirection,
+                                                         ControlDirection targetDirection,
+                                                         GenericKeyEligibility.LockMode lockMode) {
+        if (phoneLockDirection == ControlDirection.LOCK || phoneLockDirection == ControlDirection.UNLOCK) {
+            return phoneLockDirection;
+        }
+        if (targetDirection == ControlDirection.LOCK || targetDirection == ControlDirection.UNLOCK) {
+            return targetDirection;
+        }
+        if (action == CarAction.UNLOCK || action == CarAction.LYNK_UNLOCK) {
+            return ControlDirection.UNLOCK;
+        }
+        if (action == CarAction.LOCK && lockMode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+            return ControlDirection.LOCK;
+        }
+        return null;
+    }
+
+    static boolean isLockAttempt(CarAction action,
+                                 ControlDirection phoneLockDirection,
+                                 ControlDirection targetDirection,
+                                 GenericKeyEligibility.LockMode lockMode) {
+        return resolveLockOrUnlockDirection(action, phoneLockDirection, targetDirection, lockMode)
+                == ControlDirection.LOCK;
+    }
+
+    static String proximityDispatchedNote(boolean separateButtons) {
+        return separateButtons ? "已点按官方小组件，等待官方状态回执" : "已点按官方小组件，等待锁态回读";
+    }
+
     private record Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
                             LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
-                            ControlDirection phoneLockDirection, LegacyEntry entry,
+                            ControlDirection phoneLockDirection, ControlDirection targetDirection, LegacyEntry entry,
                             boolean foregroundLaunch, boolean foregroundWakeAttempt,
                             String initialDetail) {
         Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
                  LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
                  ControlDirection phoneLockDirection, LegacyEntry entry,
+                 boolean foregroundLaunch, boolean foregroundWakeAttempt,
+                 String initialDetail) {
+            this(cardId, widgetRevision, dispatchedWall, action, slot, targetKey, lynkAttempt, voice,
+                    phoneLockDirection, null, entry, foregroundLaunch, foregroundWakeAttempt, initialDetail);
+        }
+
+        Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
+                 LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
+                 ControlDirection phoneLockDirection, LegacyEntry entry,
                  boolean foregroundLaunch, boolean foregroundWakeAttempt) {
             this(cardId, widgetRevision, dispatchedWall, action, slot, targetKey, lynkAttempt, voice,
-                    phoneLockDirection, entry, foregroundLaunch, foregroundWakeAttempt, "");
+                    phoneLockDirection, null, entry, foregroundLaunch, foregroundWakeAttempt, "");
         }
 
         Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
                  LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
                  ControlDirection phoneLockDirection, LegacyEntry entry) {
             this(cardId, widgetRevision, dispatchedWall, action, slot, targetKey, lynkAttempt, voice,
-                    phoneLockDirection, entry, false, false, "");
+                    phoneLockDirection, null, entry, false, false, "");
         }
     }
     private final class PendingControl {
@@ -384,6 +438,10 @@ final class ActionRouter {
         for (PendingControl pending : inFlight.snapshot()) main.removeCallbacks(pending.timeout);
         inFlight.clear();
         ledger.clearReceipts();
+        nextGenericKeyActionAt = 0L;
+        lastGenericAutoDispatch = null;
+        lastGenericSeparateDirection = null;
+        lastGenericSeparateManualSeq = 0L;
         handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
         updateConfirmationNotice();
     }
@@ -1430,6 +1488,7 @@ final class ActionRouter {
     private long nextGenericKeyActionAt;
     private Dispatch lastGenericAutoDispatch;
     private ControlDirection lastGenericSeparateDirection;
+    private long lastGenericSeparateManualSeq;
 
     DispatchResult executeGenericAutoLock(GenericKeyAutomation.Run run,
                                           ControlDirection direction,
@@ -1467,10 +1526,18 @@ final class ActionRouter {
                 return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁按钮不可用" : check.reason());
             }
             Dispatch last = lastGenericAutoDispatch;
-            if (last != null && check.target().cardId() == last.cardId()
+            boolean sameManualEpoch = ledger.matchesManualSequence(lastGenericSeparateManualSeq);
+            if (last != null && sameManualEpoch && check.target().cardId() == last.cardId()
                     && lastGenericSeparateDirection == direction
                     && nowWall - last.dispatchedWall() < 15_000L) {
                 return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "刚刚已发送上锁" : "刚刚已发送解锁");
+            }
+            if (last != null && sameManualEpoch && check.target().cardId() == last.cardId()
+                    && lastGenericSeparateDirection == ControlDirection.LOCK
+                    && direction == ControlDirection.UNLOCK
+                    && nowWall >= last.dispatchedWall()
+                    && nowWall - last.dispatchedWall() < SeparateButtonLockGuard.POST_LOCK_REVERSE_UNLOCK_HOLD_MS) {
+                return new DispatchResult("waiting", "刚完成离开上锁，等待离车信号稳定");
             }
             if (!stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
                 return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
@@ -1481,6 +1548,7 @@ final class ActionRouter {
             if ("dispatched".equals(result.state())) {
                 nextGenericKeyActionAt = SystemClock.elapsedRealtime() + 2_500L;
                 lastGenericSeparateDirection = direction;
+                lastGenericSeparateManualSeq = ledger.nonProximityDispatchSeq();
             }
             return result;
         }
@@ -1833,7 +1901,7 @@ if (app.brand.externalControl())
         }
         Dispatch dispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(), action,
                 target.slot(), target.key(), attempt, voice,
-                phoneLock, authorized.entry(), foregroundLaunch, foregroundWakeAttempt,
+                phoneLock, target.direction(), authorized.entry(), foregroundLaunch, foregroundWakeAttempt,
                 app.widgets.read().motion());
         if (ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 foregroundLaunch, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
@@ -1891,9 +1959,8 @@ if (app.brand.externalControl())
                 && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
                 && (action == CarAction.LOCK || action == CarAction.UNLOCK
                         || action == CarAction.LYNK_UNLOCK || target.isLynkLock())) {
-            ControlDirection resolved = phoneLock != null ? phoneLock
-                    : (target.direction() != null ? target.direction()
-                            : (action == CarAction.LYNK_UNLOCK || action == CarAction.UNLOCK ? ControlDirection.UNLOCK : null));
+            ControlDirection resolved = resolveLockOrUnlockDirection(
+                    action, phoneLock, target.direction(), app.genericKey.lockMode());
             if (resolved == ControlDirection.LOCK || resolved == ControlDirection.UNLOCK) {
                 ledger.recordManualLockDirection(resolved);
             }
@@ -1919,7 +1986,9 @@ if (app.brand.externalControl())
                 : perActionOfficialConfirm
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : switch (authorized.entry()) {
-                    case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "已点按官方小组件，等待锁态回读";
+                    case PROXIMITY, LYNK_PROXIMITY -> proximityDispatchedNote(false);
+                    case GENERIC_PROXIMITY -> proximityDispatchedNote(
+                            app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS);
                     default -> DISPATCHED;
                 };
         return new DispatchResult("dispatched", note);
@@ -2413,16 +2482,34 @@ if (app.brand.externalControl())
             if (voice == null) app.setResult(note);
             else app.reportMiHomeControl(voice.title(), ControlStage.CONFIRM, note);
         } else if (!pending.observedOfficialFailure.isEmpty()) {
+            GenericKeyEligibility.LockMode lockMode = app.genericKey.lockMode();
+            ControlDirection failedDir = resolveLockOrUnlockDirection(
+                    finished.action(), finished.phoneLockDirection(), finished.targetDirection(), lockMode);
+            if (finished.entry() == LegacyEntry.GENERIC_PROXIMITY && genericObservationCurrent(pending)) {
+                lastGenericSeparateDirection = null;
+                nextGenericKeyActionAt = Math.max(nextGenericKeyActionAt, SystemClock.elapsedRealtime() + 5_000L);
+                app.genericKey.notifyOfficialControlFailure(
+                        pending.genericRun, failedDir, pending.observedOfficialFailure);
+            } else if (finished.entry() != LegacyEntry.GENERIC_PROXIMITY
+                    && failedDir != null
+                    && ledger.nonProximityDispatchSeq() == pending.manualSequence + 1
+                    && app.genericKey.run() != null) {
+                app.genericKey.notifyOfficialControlFailure(
+                        app.genericKey.run(), failedDir, pending.observedOfficialFailure);
+            }
             String appName = externalCarApp();
             boolean restricted = VendorKeepAlive.isInstalledPackageBatteryRestricted(app, app.brand.packageName);
             boolean screenLockedOrOff = app.widgets != null
                     && (!app.widgets.isScreenInteractive() || app.widgets.isKeyguardLocked());
-            String hint = officialControlFailureHint(appName, restricted, screenLockedOrOff);
+            boolean lockAttempt = failedDir == ControlDirection.LOCK;
+            String hint = officialControlFailureHint(appName, restricted, screenLockedOrOff, lockAttempt);
             String title = app.brand.name + "小组件返回「" + pending.observedOfficialFailure + "」";
-            app.appendEvent(title, hint, true);
             String note = title + " · " + hint;
-            if (voice == null) app.setResult(note);
-            else app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
+            if (voice == null) app.setFailureResult(title, hint);
+            else {
+                app.appendEvent(title, hint, true);
+                app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
+            }
         } else if (voice != null && (pending.exclusive || widgetUpdated)
                 && app.widgets.hasValidReading(finished.cardId())
                 && app.widgets.read().updatedAt() > voice.previousReadingAt()) {
