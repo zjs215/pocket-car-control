@@ -24,6 +24,7 @@ import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
 import android.view.animation.OvershootInterpolator;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
@@ -181,11 +182,104 @@ final class MiuixUiPrimitives {
 
     static int blendArgb(int from, int to, float fraction) {
         float t = Math.max(0f, Math.min(1f, fraction));
-        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
-        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return Color.argb(a, r, g, b);
+        int fa = (from >>> 24) & 0xFF;
+        int fr = (from >>> 16) & 0xFF;
+        int fg = (from >>> 8) & 0xFF;
+        int fb = from & 0xFF;
+        int ta = (to >>> 24) & 0xFF;
+        int tr = (to >>> 16) & 0xFF;
+        int tg = (to >>> 8) & 0xFF;
+        int tb = to & 0xFF;
+        int a = Math.round(fa + (ta - fa) * t);
+        int r = Math.round(fr + (tr - fr) * t);
+        int g = Math.round(fg + (tg - fg) * t);
+        int b = Math.round(fb + (tb - fb) * t);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * Resolves a backdrop/overlay view dimension without allowing {@link View.MeasureSpec#AT_MOST}
+     * (from a {@code WRAP_CONTENT} parent) to greedily expand to full-screen {@code specSize}.
+     */
+    static int resolveBackdropDimension(int specMode, int specSize, int minSize) {
+        int safeMin = Math.max(0, minSize);
+        int safeSize = Math.max(0, specSize);
+        if (specMode == View.MeasureSpec.EXACTLY) {
+            return safeSize;
+        }
+        if (specMode == View.MeasureSpec.AT_MOST) {
+            return Math.min(safeMin, safeSize);
+        }
+        return safeMin;
+    }
+
+    /**
+     * Top header foreground color (ink or muted) that smoothly transitions from light photo-scrim
+     * ink to crisp dark Day ink as the frosted-white Day header bar fades in on downward scroll.
+     */
+    static int headerForegroundColor(
+            boolean muted,
+            ThemeStyles.Palette palette,
+            boolean photoScrimActive,
+            float collapseFraction) {
+        ThemeStyles.Palette resolved = paletteFor(palette);
+        int normal = muted ? resolved.muted() : resolved.ink();
+        if (!photoScrimActive || palette == null) {
+            return normal;
+        }
+        int overPhotoLight = muted ? 0xE6F3F8FC : 0xFFF5F8FC;
+        if (!isDayPalette(palette)) {
+            return overPhotoLight;
+        }
+        return blendArgb(overPhotoLight, normal, collapseFraction);
+    }
+
+    static int headerCapsuleFillColor(
+            ThemeStyles.Palette palette,
+            boolean photoScrimActive,
+            boolean glassEnabled,
+            float collapseFraction) {
+        if (photoScrimActive && palette != null) {
+            if (isDayPalette(palette)) {
+                return blendArgb(0x2AFFFFFF, 0x14111827, collapseFraction);
+            }
+            return 0x2AFFFFFF;
+        }
+        if (palette == null) {
+            return DARK_CARD;
+        }
+        return glassCardFill(isDayPalette(palette), false, glassEnabled);
+    }
+
+    static int headerCapsuleStrokeColor(
+            ThemeStyles.Palette palette,
+            boolean photoScrimActive,
+            boolean glassEnabled,
+            float collapseFraction) {
+        if (photoScrimActive && palette != null) {
+            if (isDayPalette(palette)) {
+                return blendArgb(0x30FFFFFF, 0x24111827, collapseFraction);
+            }
+            return 0x30FFFFFF;
+        }
+        if (isDayPalette(palette)) {
+            return glassEnabled ? LIGHT_GLASS_STROKE : LIGHT_STROKE;
+        }
+        if (palette == ThemeStyles.NIGHT) {
+            return glassEnabled ? NIGHT_GLASS_STROKE : DARK_STROKE;
+        }
+        return DARK_STROKE;
+    }
+
+    static boolean shouldUseLightStatusBarIcons(
+            ThemeStyles.Palette palette,
+            boolean solidPage,
+            boolean photoScrimActive,
+            float collapseFraction) {
+        if (!isDayPalette(palette)) {
+            return false;
+        }
+        return solidPage || !photoScrimActive || collapseFraction >= 0.45f;
     }
 
     static int rippleFor(ThemeStyles.Palette themePalette) {
@@ -581,13 +675,68 @@ final class MiuixUiPrimitives {
      * rendering the underlying {@code sourceView} translated into local coordinates, keeping
      * sibling foreground icons, pills, and typography razor-sharp and consuming zero idle CPU/GPU.
      */
+    /**
+     * Content-anchored frosted-glass bar container whose height is determined exclusively by its
+     * foreground {@code anchorContentView} (never inflating backdrop/tint overlay layers to full screen).
+     */
+    static final class AnchoredGlassBarHost extends FrameLayout {
+        private View anchorContentView;
+
+        AnchoredGlassBarHost(Context context) {
+            super(context);
+        }
+
+        void setAnchorContentView(View anchorContentView) {
+            this.anchorContentView = anchorContentView;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            View anchor = anchorContentView;
+            if (anchor == null || anchor.getParent() != this || anchor.getVisibility() == GONE) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            measureChildWithMargins(anchor, widthMeasureSpec, 0, heightMeasureSpec, 0);
+            LayoutParams anchorLp = (LayoutParams) anchor.getLayoutParams();
+            int contentW = anchor.getMeasuredWidth() + anchorLp.leftMargin + anchorLp.rightMargin
+                    + getPaddingLeft() + getPaddingRight();
+            int contentH = anchor.getMeasuredHeight() + anchorLp.topMargin + anchorLp.bottomMargin
+                    + getPaddingTop() + getPaddingBottom();
+
+            int resolvedW = resolveSizeAndState(contentW, widthMeasureSpec, anchor.getMeasuredState());
+            int resolvedH = resolveSizeAndState(contentH, heightMeasureSpec,
+                    anchor.getMeasuredState() << MEASURED_HEIGHT_STATE_SHIFT);
+            int exactW = Math.max(0, (resolvedW & MEASURED_SIZE_MASK) - getPaddingLeft() - getPaddingRight());
+            int exactH = Math.max(0, (resolvedH & MEASURED_SIZE_MASK) - getPaddingTop() - getPaddingBottom());
+            int childWSpec = MeasureSpec.makeMeasureSpec(exactW, MeasureSpec.EXACTLY);
+            int childHSpec = MeasureSpec.makeMeasureSpec(exactH, MeasureSpec.EXACTLY);
+
+            for (int i = 0, count = getChildCount(); i < count; i++) {
+                View child = getChildAt(i);
+                if (child == anchor || child.getVisibility() == GONE) continue;
+                child.measure(childWSpec, childHSpec);
+            }
+            setMeasuredDimension(resolvedW, resolvedH);
+        }
+    }
+
     static final class BackdropBlurView extends View {
+        private static final ThreadLocal<Boolean> CAPTURING_BACKDROP =
+                ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+        static boolean isCapturingBackdrop() {
+            return Boolean.TRUE.equals(CAPTURING_BACKDROP.get());
+        }
+
         private final float blurRadiusPx;
         private final float cornerRadiusPx;
         private final int[] myLoc = new int[2];
         private final int[] srcLoc = new int[2];
         private View sourceView;
         private boolean blurEnabled = true;
+        private int fallbackBaseColor = NIGHT_GLASS_BG;
         private boolean capturing;
 
         BackdropBlurView(Context context, float blurRadiusPx, float cornerRadiusPx) {
@@ -626,6 +775,14 @@ final class MiuixUiPrimitives {
             syncRenderEffect();
         }
 
+        void setFallbackBaseColor(int color) {
+            if (this.fallbackBaseColor == color) return;
+            this.fallbackBaseColor = color;
+            if (isLiveBlurActive()) {
+                invalidate();
+            }
+        }
+
         boolean isLiveBlurActive() {
             return Build.VERSION.SDK_INT >= 31 && blurEnabled && sourceView != null && blurRadiusPx > 0.5f;
         }
@@ -643,11 +800,26 @@ final class MiuixUiPrimitives {
         }
 
         @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = resolveBackdropDimension(
+                    MeasureSpec.getMode(widthMeasureSpec),
+                    MeasureSpec.getSize(widthMeasureSpec),
+                    getSuggestedMinimumWidth());
+            int h = resolveBackdropDimension(
+                    MeasureSpec.getMode(heightMeasureSpec),
+                    MeasureSpec.getSize(heightMeasureSpec),
+                    getSuggestedMinimumHeight());
+            setMeasuredDimension(w, h);
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
-            if (!isLiveBlurActive() || capturing) {
+            if (!canvas.isHardwareAccelerated() || !isLiveBlurActive() || capturing || isCapturingBackdrop()) {
                 return;
             }
-            if (getWidth() <= 0 || getHeight() <= 0
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0
                     || sourceView.getWidth() <= 0 || sourceView.getHeight() <= 0) {
                 return;
             }
@@ -655,8 +827,13 @@ final class MiuixUiPrimitives {
                 return;
             }
             capturing = true;
+            CAPTURING_BACKDROP.set(Boolean.TRUE);
             int save = canvas.save();
             try {
+                canvas.clipRect(0, 0, w, h);
+                if (((fallbackBaseColor >>> 24) & 0xFF) > 0) {
+                    canvas.drawColor(fallbackBaseColor);
+                }
                 getLocationInWindow(myLoc);
                 sourceView.getLocationInWindow(srcLoc);
                 canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
@@ -666,6 +843,7 @@ final class MiuixUiPrimitives {
             } finally {
                 canvas.restoreToCount(save);
                 capturing = false;
+                CAPTURING_BACKDROP.set(Boolean.FALSE);
             }
         }
     }

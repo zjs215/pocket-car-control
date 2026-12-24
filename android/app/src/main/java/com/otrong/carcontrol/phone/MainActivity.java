@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
     private final ThemeDialogs dialogs = new ThemeDialogs(this, themeStyles);
     private FrameLayout homeRoot;
     private FrameLayout sceneLayer;
-    private FrameLayout headerGlassHost;
+    private MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
     private MiuixUiPrimitives.BackdropBlurView headerBlurView;
     private View headerTintView;
     private ImageView homeBackdrop;
@@ -177,7 +177,10 @@ public final class MainActivity extends Activity {
     private View navigationShade;
     private LinearLayout vehicleHeaderBar;
     private View vehicleHeaderDivider;
+    private Drawable homeBrandChevron;
+    private ImageButton headerSettingsButton;
     private ThemeStyles.Palette activeHeaderPalette;
+    private Boolean lastAppliedHeaderLightBars;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -218,9 +221,10 @@ public final class MainActivity extends Activity {
         setContentView(content);
         themeClock = new ThemeClock(this, List.of(app::phoneTheme, app::wearableTheme),
                 now -> {
+                    lastAppliedHeaderLightBars = null;
                     wearableSection.renderThemes(now, homeRoot, homeBackdrop, homeFade, navigationShade,
                             settingsController.phoneThemeSettingView(),
-                            settingsOpen || ledger.pageOpen() || (brandCenter != null && brandCenter.pageOpen()));
+                            isSolidSubpageOpen());
                     syncMiuixHeaderScroll();
                     invalidateGlassChrome();
                 });
@@ -693,16 +697,25 @@ public final class MainActivity extends Activity {
         int horizontal = dp(GalaxyWidgets.screenPaddingDp(this));
         int[] barInsets = new int[]{0, 0, 0, 0}; // left, top, right, bottom
 
-        // Overlapping Pinned MIUIX Frosted-Glass Header Bar with smooth scroll collapse & hairline divider
-        headerGlassHost = new FrameLayout(this);
+        themeStyles.bind(sceneLayer, (target, palette) -> {
+            int bg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette);
+            target.setBackgroundColor(bg);
+            if (headerBlurView != null) headerBlurView.setFallbackBaseColor(bg);
+            if (miuixNavBar != null) miuixNavBar.setBackdropFallbackColor(bg);
+        });
+
+        // Overlapping Pinned MIUIX Frosted-Glass Header Bar strictly anchored to headerColumn height
+        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
         headerBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(22), 0f);
         headerBlurView.setSourceView(sceneLayer);
         headerBlurView.setBlurEnabled(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
         headerBlurView.setAlpha(0f);
+        headerBlurView.setVisibility(View.INVISIBLE);
         headerGlassHost.addView(headerBlurView, new FrameLayout.LayoutParams(-1, -1));
 
         headerTintView = new View(this);
         headerTintView.setAlpha(0f);
+        headerTintView.setVisibility(View.INVISIBLE);
         headerTintView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         headerGlassHost.addView(headerTintView, new FrameLayout.LayoutParams(-1, -1));
 
@@ -710,10 +723,6 @@ public final class MainActivity extends Activity {
         LinearLayout vehicleHeader = row();
         vehicleHeaderBar = vehicleHeader;
         vehicleHeader.setPadding(horizontal, dp(10), horizontal, dp(6));
-        themeStyles.bind(vehicleHeader, (view, palette) -> {
-            activeHeaderPalette = palette;
-            syncMiuixHeaderScroll();
-        });
         vehicleNameText = photoText(app.vehicleName(), 21, INK, true);
         vehicleNameText.setSingleLine(true);
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
@@ -731,23 +740,20 @@ public final class MainActivity extends Activity {
             Drawable trailing = brandChevron.mutate();
             trailing.setBounds(0, 0, dp(13), dp(13));
             homeBrand.setCompoundDrawablesRelative(null, null, trailing, null);
-            themeStyles.bind(homeBrand, (view, palette) ->
-                    trailing.setTint(ui.isPhotoScrimActive() && palette != null
-                            ? 0xfff3f8fc : PhoneUiKit.foreground(MUTED, palette)));
+            homeBrandChevron = trailing;
         }
-        themeStyles.bind(homeBrand, (view, palette) -> {
-            boolean overPhoto = ui.isPhotoScrimActive() && palette != null;
-            int fill = overPhoto ? 0x2AFFFFFF : PhoneUiKit.surfaceColor(PhoneUiKit.PANEL, palette);
-            int stroke = overPhoto ? 0x30FFFFFF : PhoneUiKit.panelStrokeColor(palette);
-            view.setBackground(ui.squircle(fill, stroke, 20));
-        });
         MiuixUiPrimitives.attachSpringPress(homeBrand);
         homeBrand.setOnClickListener(view -> chooseBrand());
         LinearLayout.LayoutParams brandBounds = new LinearLayout.LayoutParams(-2, dp(38));
         brandBounds.setMarginStart(dp(6));
         vehicleHeader.addView(homeBrand, brandBounds);
 
-        addHeaderIcon(vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
+        headerSettingsButton = addHeaderIcon(
+                vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
+        themeStyles.bind(vehicleHeader, (view, palette) -> {
+            activeHeaderPalette = palette;
+            syncMiuixHeaderScroll();
+        });
         headerColumn.addView(vehicleHeader, new LinearLayout.LayoutParams(-1, -2));
 
         vehicleHeaderDivider = new View(this);
@@ -757,6 +763,7 @@ public final class MainActivity extends Activity {
                 target.setBackgroundColor(MiuixUiPrimitives.glassChromeStroke(palette, ui.isGlassEffectEnabled())));
         headerColumn.addView(vehicleHeaderDivider, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(-1, -2));
+        headerGlassHost.setAnchorContentView(headerColumn);
         homeRoot.addView(headerGlassHost, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         navigationShade = new View(this);
@@ -1171,11 +1178,19 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean isSolidSubpageOpen() {
+        return settingsOpen || (ledger != null && ledger.pageOpen())
+                || (brandCenter != null && brandCenter.pageOpen());
+    }
+
     private void invalidateGlassChrome() {
         if (miuixNavBar != null) {
             miuixNavBar.invalidateBackdropBlur();
         }
-        if (headerBlurView != null && headerBlurView.getAlpha() > 0.005f && headerBlurView.isLiveBlurActive()) {
+        if (headerBlurView != null
+                && headerBlurView.getVisibility() == View.VISIBLE
+                && headerBlurView.getAlpha() > 0.005f
+                && headerBlurView.isLiveBlurActive()) {
             headerBlurView.invalidate();
         }
     }
@@ -1193,9 +1208,23 @@ public final class MainActivity extends Activity {
         }
 
         float fraction = MiuixUiPrimitives.headerCollapseFraction(activeScrollY, Math.max(1, dp(56)));
+        boolean showChrome = fraction > 0.005f;
+        boolean glass = ui.isGlassEffectEnabled();
+        boolean photoScrim = ui.isPhotoScrimActive();
+        boolean liveBlur = glass && headerBlurView != null && headerBlurView.isLiveBlurActive();
+
         if (vehicleHeaderDivider != null) {
-            vehicleHeaderDivider.setAlpha(fraction);
+            vehicleHeaderDivider.setAlpha(showChrome ? fraction : 0f);
         }
+        int headerInk = MiuixUiPrimitives.headerForegroundColor(
+                false, activeHeaderPalette, photoScrim, fraction);
+        int headerMuted = MiuixUiPrimitives.headerForegroundColor(
+                true, activeHeaderPalette, photoScrim, fraction);
+        int pillFill = MiuixUiPrimitives.headerCapsuleFillColor(
+                activeHeaderPalette, photoScrim, glass, fraction);
+        int pillStroke = MiuixUiPrimitives.headerCapsuleStrokeColor(
+                activeHeaderPalette, photoScrim, glass, fraction);
+
         if (vehicleNameText != null) {
             float scale = MiuixUiPrimitives.headerTitleScale(fraction);
             vehicleNameText.setPivotX(vehicleNameText.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
@@ -1203,16 +1232,67 @@ public final class MainActivity extends Activity {
             vehicleNameText.setPivotY(vehicleNameText.getHeight() > 0 ? vehicleNameText.getHeight() / 2f : dp(22));
             vehicleNameText.setScaleX(scale);
             vehicleNameText.setScaleY(scale);
+            vehicleNameText.setTextColor(headerInk);
+        }
+        if (homeBrand != null) {
+            homeBrand.setTextColor(headerInk);
+            if (homeBrandChevron != null) {
+                homeBrandChevron.setTint(headerMuted);
+            }
+            homeBrand.setBackground(ui.squircle(pillFill, pillStroke, 20));
+        }
+        if (headerSettingsButton != null) {
+            headerSettingsButton.setImageTintList(android.content.res.ColorStateList.valueOf(headerInk));
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(pillFill);
+            circle.setStroke(Math.max(1, dp(1)), pillStroke);
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            int ripple = photoScrim && activeHeaderPalette != null && !MiuixUiPrimitives.isDayPalette(activeHeaderPalette)
+                    ? 0x33FFFFFF
+                    : MiuixUiPrimitives.rippleFor(activeHeaderPalette);
+            headerSettingsButton.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(ripple), circle, mask));
         }
         if (headerBlurView != null) {
-            headerBlurView.setAlpha(fraction);
+            if (showChrome && liveBlur) {
+                if (headerBlurView.getVisibility() != View.VISIBLE) {
+                    headerBlurView.setVisibility(View.VISIBLE);
+                }
+                headerBlurView.setAlpha(fraction);
+            } else {
+                headerBlurView.setAlpha(0f);
+                if (headerBlurView.getVisibility() != View.INVISIBLE) {
+                    headerBlurView.setVisibility(View.INVISIBLE);
+                }
+            }
         }
         if (headerTintView != null) {
-            boolean glass = ui.isGlassEffectEnabled();
-            boolean liveBlur = headerBlurView != null && headerBlurView.isLiveBlurActive();
-            int chromeColor = MiuixUiPrimitives.glassChromeFill(activeHeaderPalette, glass, liveBlur);
-            headerTintView.setBackgroundColor(chromeColor);
-            headerTintView.setAlpha(fraction);
+            if (showChrome) {
+                int chromeColor = MiuixUiPrimitives.glassChromeFill(activeHeaderPalette, glass, liveBlur);
+                headerTintView.setBackgroundColor(chromeColor);
+                if (headerTintView.getVisibility() != View.VISIBLE) {
+                    headerTintView.setVisibility(View.VISIBLE);
+                }
+                headerTintView.setAlpha(fraction);
+            } else {
+                headerTintView.setAlpha(0f);
+                if (headerTintView.getVisibility() != View.INVISIBLE) {
+                    headerTintView.setVisibility(View.INVISIBLE);
+                }
+            }
+        }
+        boolean solidPage = isSolidSubpageOpen();
+        boolean lightBars = MiuixUiPrimitives.shouldUseLightStatusBarIcons(
+                activeHeaderPalette, solidPage, photoScrim, fraction);
+        if (lastAppliedHeaderLightBars == null || lastAppliedHeaderLightBars != lightBars) {
+            lastAppliedHeaderLightBars = lightBars;
+            int rootBg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, activeHeaderPalette);
+            int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT
+                    : (activeHeaderPalette != null ? rootBg : PhoneUiKit.BG);
+            ThemeStyles.applySystemBars(getWindow(), barColor, lightBars);
         }
     }
 
@@ -1273,6 +1353,14 @@ public final class MainActivity extends Activity {
             if (ghost) {
                 clearFocus();
             }
+        }
+
+        @Override
+        public void draw(android.graphics.Canvas canvas) {
+            if (ghostKeepAlive && MiuixUiPrimitives.BackdropBlurView.isCapturingBackdrop()) {
+                return;
+            }
+            super.draw(canvas);
         }
 
         @Override

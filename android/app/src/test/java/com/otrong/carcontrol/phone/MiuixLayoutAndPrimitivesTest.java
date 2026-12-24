@@ -240,4 +240,59 @@ public final class MiuixLayoutAndPrimitivesTest {
         assertFalse(HomeLayoutMode.shouldInterceptBackToCockpit(
                 HomeLayoutMode.Mode.CLASSIC, HomeLayoutMode.Tab.SEAMLESS, false));
     }
+
+    @Test
+    public void backdropDimensionResolverNeverExpandsWrapContentAtMostSpecToFullScreen() {
+        // Android View.MeasureSpec constants: EXACTLY = 1 << 30, AT_MOST = 2 << 30, UNSPECIFIED = 0
+        int unspec = 0;
+        int exactly = 1 << 30;
+        int atMost = 2 << 30;
+
+        // Regression guard for P0 white-screen overlay bug: inside a WRAP_CONTENT FrameLayout,
+        // MATCH_PARENT backdrop children receive AT_MOST(screenHeight) and must NEVER expand to 2400px!
+        assertEquals(0, MiuixUiPrimitives.resolveBackdropDimension(atMost, 2400, 0));
+        assertEquals(24, MiuixUiPrimitives.resolveBackdropDimension(atMost, 2400, 24));
+        assertEquals(18, MiuixUiPrimitives.resolveBackdropDimension(atMost, 18, 24));
+
+        // AnchoredGlassBarHost passes MeasureSpec.EXACTLY(headerColumnHeight) (~186px), which fits 1:1
+        assertEquals(186, MiuixUiPrimitives.resolveBackdropDimension(exactly, 186, 0));
+        assertEquals(1080, MiuixUiPrimitives.resolveBackdropDimension(exactly, 1080, 0));
+        assertEquals(0, MiuixUiPrimitives.resolveBackdropDimension(unspec, 2400, 0));
+    }
+
+    @Test
+    public void dayPhotoWallpaperHeaderTransitionsFromLightScrimInkToDarkGlassInkOnScroll() {
+        // At scrollY = 0 over Day photo wallpaper scrim: crisp light text/icons & white status bar icons
+        int topDayPhotoInk = MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.DAY, true, 0f);
+        assertEquals(0xFFF5F8FC, topDayPhotoInk);
+        assertFalse(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.DAY, false, true, 0f));
+
+        // At scroll collapse = 1.0 over Day frosted-white header bar: transitions to dark Day ink & dark status bar icons
+        int collapsedDayPhotoInk = MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.DAY, true, 1f);
+        assertEquals(MiuixUiPrimitives.LIGHT_INK, collapsedDayPhotoInk);
+        assertTrue(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.DAY, false, true, 0.5f));
+        assertTrue(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.DAY, false, true, 1f));
+
+        // Mid-scroll blends smoothly between light scrim ink and dark Day ink
+        int midInk = MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.DAY, true, 0.5f);
+        int midRed = (midInk >>> 16) & 0xFF;
+        assertTrue(midRed > 40 && midRed < 220);
+
+        // Capsule fill over Day photo wallpaper transitions from translucent white to subtle dark-slate tint
+        int topPill = MiuixUiPrimitives.headerCapsuleFillColor(ThemeStyles.DAY, true, true, 0f);
+        int collapsedPill = MiuixUiPrimitives.headerCapsuleFillColor(ThemeStyles.DAY, true, true, 1f);
+        assertEquals(0x2AFFFFFF, topPill);
+        assertEquals(0x14111827, collapsedPill);
+
+        // Aurora Glass Day (!photoScrimActive) always uses dark ink and dark status bar icons
+        assertEquals(MiuixUiPrimitives.LIGHT_INK,
+                MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.DAY, false, 0f));
+        assertTrue(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.DAY, false, false, 0f));
+
+        // Night themes always keep light ink and light status bar icons
+        assertEquals(0xFFF5F8FC,
+                MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.NIGHT, true, 1f));
+        assertFalse(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.NIGHT, false, true, 1f));
+        assertFalse(MiuixUiPrimitives.shouldUseLightStatusBarIcons(ThemeStyles.NIGHT, true, false, 1f));
+    }
 }
