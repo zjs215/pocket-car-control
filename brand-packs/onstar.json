@@ -1,0 +1,124 @@
+{
+  "schema": 2,
+  "id": "ONSTAR",
+  "name": "安吉星",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "11.2.2",
+  "packageName": "com.shanghaionstar",
+  "provider": "com.shanghaionstar.appwidgets.r2l4.R2L4AppWidget",
+  "officialVersion": 110202,
+  "certificate": "2fa96b1d42fc6fa729c2e5abd13d357c5f068612af4dc50e7370749537183284",
+  "layout": "app_widget_r2l4_vehicle",
+  "icon": {
+    "path": "onstar/v1/icon.webp",
+    "sha256": "42a246ebb7a4c52aae84930bd21c9a3f9ae8481021ae8386d448746703e528ca"
+  },
+  "changeNotes": "新增安吉星 11.2.2 4x2 车况车控小组件（R2L4AppWidget）试装适配，兼容 4x4 胎压车控布局（app_widget_r4l4_vehicle）：支持续航、电量/油量与更新时间同步，以及上锁、解锁、寻车、远程启动、后备箱、车窗与天窗控车（APK 加固，待真车验证）。",
+  "fields": {
+    "vehicleImage": "app_widget_car_img",
+    "login": "app_widget_id_un_login_and_visitor",
+    "total": "app_widget_condition_fourth_value_tv",
+    "battery": "app_widget_condition_third_value_tv",
+    "fuelPercent": "app_widget_condition_second_value_tv",
+    "motion": "app_widget_id_tire_pressure_tv",
+    "time": "app_widget_id_refresh_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "app_widget_id_vehicle_condition_layout",
+    "alternateLayout": [
+      "app_widget_r4l4_vehicle"
+    ],
+    "refresh": [
+      "app_widget_refresh_condition",
+      "app_widget_id_refresh_time"
+    ],
+    "iconPrefix": "app_widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "app_widget_id_remote_first_iv",
+        "icon": "app_widget_id_remote_first_iv"
+      },
+      {
+        "container": "app_widget_id_remote_second_iv",
+        "icon": "app_widget_id_remote_second_iv"
+      },
+      {
+        "container": "app_widget_id_third_iv",
+        "icon": "app_widget_id_third_iv"
+      },
+      {
+        "container": "app_widget_id_fourth_iv",
+        "icon": "app_widget_id_fourth_iv"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "上锁",
+        "direction": "lock",
+        "tap": [
+          "lock_icon"
+        ]
+      },
+      {
+        "id": "unlock",
+        "label": "解锁",
+        "tap": [
+          "unlock_icon"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "flash_whistle_icon",
+          "cancel_flash_whistle_icon"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "open": [
+          "start_icon"
+        ],
+        "close": [
+          "cancel_start_icon"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_open_icon",
+          "trunk_un_lock_icon"
+        ],
+        "close": [
+          "trunk_lock_icon"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_open_icon"
+        ],
+        "close": [
+          "window_close_icon"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "skylight_open_icon"
+        ],
+        "close": [
+          "skylight_close_icon"
+        ]
+      }
+    ]
+  }
+}
