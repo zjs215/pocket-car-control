@@ -271,12 +271,16 @@ final class GenericKeyBindDialog {
             } else if (!draft.isValid()) {
                 livePreview.setText("实时校验：请填写至少 2 个字符的蓝牙名称/前缀，或有效的蓝牙 MAC 地址");
             } else {
-                DiscoveredKeyCandidate hit = findMatchingCandidate(draft);
+                KeySetupAdvisor.MergedBleCandidate hit = findMatchingCandidate(draft);
                 if (hit != null) {
-                    String sig = (hit.rssi() > -127 && hit.rssi() < 0)
-                            ? (" · " + KeySetupAdvisor.shortMeterHint(hit.rssi()) + " (" + hit.rssi() + " dBm)")
-                            : (hit.connectedGatt() ? "（当前已连接）" : (hit.bonded() ? "（本机已配对）" : ""));
-                    livePreview.setText("实时校验：已命中「" + hit.displayTitle() + "」" + sig
+                    int effRssi = hit.effectiveRssi();
+                    String sig = hit.connectedGatt()
+                            ? (effRssi > -127 && effRssi < 0
+                                    ? "（当前已连接 · " + effRssi + " dBm）" : "（当前已连接）")
+                            : (effRssi > -127 && effRssi < 0
+                                    ? (" · " + KeySetupAdvisor.shortMeterHint(effRssi) + " (" + effRssi + " dBm)")
+                                    : ((hit.bonded() || hit.companionBonded()) ? "（本机已配对）" : ""));
+                    livePreview.setText("实时校验：已命中「" + hit.displayTitle("未命名蓝牙设备") + "」" + sig
                             + (adapter.hasScreenOffHardwareNote() && draft.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
                 } else if (adapter.requiresMacAddress()) {
                     livePreview.setText("实时校验：MAC 地址有效，可直接保存并绑定");
@@ -301,7 +305,8 @@ final class GenericKeyBindDialog {
         Runnable[] renderCandidatesRef = new Runnable[1];
         Runnable renderCandidates = () -> {
             candidateList.removeAllViews();
-            List<DiscoveredKeyCandidate> sorted = sortedCandidates();
+            String preferredAddr = addressInput.getText() == null ? "" : addressInput.getText().toString();
+            List<KeySetupAdvisor.MergedBleCandidate> sorted = sortedCandidates(preferredAddr);
             if (sorted.isEmpty()) {
                 add(candidateList, summary(scanning
                         ? "正在搜索附近的低功耗蓝牙广播，请靠近车辆或打开官方 App 蓝牙钥匙…"
@@ -311,13 +316,16 @@ final class GenericKeyBindDialog {
             List<Integer> visibleIndices = KeySetupAdvisor.selectVisibleCandidateIndices(
                     sorted.size(), DEFAULT_VISIBLE_LIMIT, showAllCandidates,
                     idx -> {
-                        DiscoveredKeyCandidate c = sorted.get(idx);
-                        return (c.connectedGatt() || c.bonded())
+                        KeySetupAdvisor.MergedBleCandidate c = sorted.get(idx);
+                        return (c.connectedGatt() || c.bonded() || c.companionBonded())
                                 && !KeySetupAdvisor.isLikelyNonCarPeripheralName(c.name());
                     });
             for (int pos = 0; pos < visibleIndices.size(); pos++) {
-                DiscoveredKeyCandidate item = sorted.get(visibleIndices.get(pos));
+                KeySetupAdvisor.MergedBleCandidate item = sorted.get(visibleIndices.get(pos));
                 LinearLayout itemRow = candidateRow(item, () -> {
+                    capturedServiceUuid = item.serviceUuid();
+                    capturedManufacturerId = item.manufacturerId();
+                    confirmedAddresses = item.confirmedAddresses();
                     addressInput.setText(item.address());
                     if (item.name() != null && !item.name().isBlank()) {
                         nameInput.setText(item.name().trim());
@@ -331,7 +339,7 @@ final class GenericKeyBindDialog {
                     }
                     capturedServiceUuid = item.serviceUuid();
                     capturedManufacturerId = item.manufacturerId();
-                    confirmedAddresses = item.address();
+                    confirmedAddresses = item.confirmedAddresses();
                     updateRulePreview.run();
                 });
                 add(candidateList, itemRow, pos == 0 ? 0 : 6);
@@ -363,10 +371,16 @@ final class GenericKeyBindDialog {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 String typedAddr = GenericKeyProfile.normalizeMac(addressInput.getText().toString());
-                DiscoveredKeyCandidate known = typedAddr.isEmpty() ? null : candidatesByMac.get(typedAddr);
-                if (known != null) {
-                    capturedServiceUuid = known.serviceUuid();
-                    capturedManufacturerId = known.manufacturerId();
+                KeySetupAdvisor.MergedBleCandidate mergedKnown = findMergedCandidateByAddress(typedAddr);
+                if (mergedKnown != null) {
+                    capturedServiceUuid = mergedKnown.serviceUuid();
+                    capturedManufacturerId = mergedKnown.manufacturerId();
+                } else {
+                    DiscoveredKeyCandidate known = typedAddr.isEmpty() ? null : candidatesByMac.get(typedAddr);
+                    if (known != null) {
+                        capturedServiceUuid = known.serviceUuid();
+                        capturedManufacturerId = known.manufacturerId();
+                    }
                 }
                 updateRulePreview.run();
             }
@@ -459,23 +473,38 @@ final class GenericKeyBindDialog {
                 selectedCarAudioName);
     }
 
-    private DiscoveredKeyCandidate findMatchingCandidate(GenericKeyProfile draft) {
-        for (DiscoveredKeyCandidate candidate : sortedCandidates()) {
+    private KeySetupAdvisor.MergedBleCandidate findMatchingCandidate(GenericKeyProfile draft) {
+        for (KeySetupAdvisor.MergedBleCandidate candidate : sortedCandidates(draft.address())) {
             if (draft.matchesAdvertisement(candidate.address(), candidate.name())) {
+                return candidate;
+            }
+            for (String comp : candidate.companionAddresses()) {
+                if (draft.matchesAdvertisement(comp, candidate.name())) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private KeySetupAdvisor.MergedBleCandidate findMergedCandidateByAddress(String normalizedAddr) {
+        if (normalizedAddr == null || normalizedAddr.isEmpty()) return null;
+        for (KeySetupAdvisor.MergedBleCandidate candidate : sortedCandidates(normalizedAddr)) {
+            if (candidate.matchesAddress(normalizedAddr)) {
                 return candidate;
             }
         }
         return null;
     }
 
-    private List<DiscoveredKeyCandidate> sortedCandidates() {
-        List<DiscoveredKeyCandidate> list = new ArrayList<>(candidatesByMac.values());
-        list.sort(Comparator
-                .comparingInt((DiscoveredKeyCandidate c) -> KeySetupAdvisor.scoreBleCandidate(
-                        expectedBrand, c.name(), c.rssi(), c.connectedGatt(), c.bonded(),
-                        !c.serviceUuid().isEmpty() || c.manufacturerId() >= 0)).reversed()
-                .thenComparing(DiscoveredKeyCandidate::displayTitle, String.CASE_INSENSITIVE_ORDER));
-        return list;
+    private List<KeySetupAdvisor.MergedBleCandidate> sortedCandidates(String preferredAddress) {
+        List<KeySetupAdvisor.RawBleCandidate> raw = new ArrayList<>(candidatesByMac.size());
+        for (DiscoveredKeyCandidate c : candidatesByMac.values()) {
+            raw.add(new KeySetupAdvisor.RawBleCandidate(
+                    c.address(), c.name(), c.rssi(), c.connectedGatt(), c.bonded(),
+                    c.serviceUuid(), c.manufacturerId()));
+        }
+        return KeySetupAdvisor.mergeSameVehicleCandidates(expectedBrand, raw, preferredAddress);
     }
 
     @SuppressLint("MissingPermission")
@@ -732,7 +761,7 @@ final class GenericKeyBindDialog {
         Toast.makeText(activity, "请安装并打开" + app.brand.appName + " App", Toast.LENGTH_SHORT).show();
     }
 
-    private LinearLayout candidateRow(DiscoveredKeyCandidate item, Runnable onClick) {
+    private LinearLayout candidateRow(KeySetupAdvisor.MergedBleCandidate item, Runnable onClick) {
         LinearLayout row = column();
         int ripple = (dialogs.palette().accent() & 0x00ffffff) | 0x26000000;
         row.setBackground(new RippleDrawable(
@@ -747,13 +776,13 @@ final class GenericKeyBindDialog {
         row.setOnClickListener(v -> onClick.run());
 
         TextView title = new TextView(dialogs.context());
-        title.setText(item.displayTitle());
+        title.setText(item.displayTitle("未命名蓝牙设备"));
         title.setTextSize(14);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(dialogs.palette().ink());
         row.addView(title);
 
-        TextView sub = summary(item.displaySubtitle(expectedBrand));
+        TextView sub = summary(item.manualPickerSubtitle(expectedBrand));
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
         subParams.topMargin = dp(2);
         row.addView(sub, subParams);
