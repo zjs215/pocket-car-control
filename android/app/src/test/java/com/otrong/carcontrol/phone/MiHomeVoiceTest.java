@@ -3,11 +3,41 @@ package com.otrong.carcontrol.phone;
 import org.junit.Test;
 
 import java.util.EnumSet;
+import java.util.Map;
 
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.CHARGE_PORT_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.CHARGE_PORT_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.CLIMATE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.CLIMATE_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.CLIMATE_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.COOL;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.COOL_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.COOL_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.DEFROST;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.DEFROST_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.DEFROST_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.ENGINE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.ENGINE_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.ENGINE_OPEN;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.FIND;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.HEAT;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.HEAT_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.HEAT_OPEN;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.LOCK_TOGGLE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.PURIFY;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.PURIFY_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.PURIFY_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SENTRY;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SENTRY_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SENTRY_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SUNROOF;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SUNROOF_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.SUNROOF_OPEN;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TEST;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TRUNK_CLOSE;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TRUNK_OPEN;
+import static com.otrong.carcontrol.phone.MiHomeVoice.Command.TRUNK_TOGGLE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.UNLOCK;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_CLOSE;
 import static com.otrong.carcontrol.phone.MiHomeVoice.Command.WINDOW_OPEN;
@@ -25,12 +55,14 @@ public final class MiHomeVoiceTest {
         assertNull(MiHomeVoice.match("LYNKCO_V1", "GARAGE_V1:TEST", null, null));
         assertNull(MiHomeVoice.match("GARAGE_V1", "LYNKCO_V1:TEST", null, null));
         for (MiHomeVoice.Command command : MiHomeVoice.Command.values()) {
-            if (!MiHomeVoice.enabled("LYNKCO_V1", command)) assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
+            if (!MiHomeVoice.enabled("LYNKCO_V1", command)) {
+                assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
+            }
         }
     }
 
-    @Test public void lynkListsSupportedCommands() {
-        assertEquals(13, MiHomeVoice.commands("LYNKCO_V1").length);
+    @Test public void lynkListsSupportedCommandsPreservingTogglesAndAddingDirectionalSwitches() {
+        assertEquals(36, MiHomeVoice.commands("LYNKCO_V1").length);
         for (MiHomeVoice.Command command : MiHomeVoice.commands("LYNKCO_V1")) {
             String code = "LYNKCO_V1:" + command.name();
             assertEquals(command, MiHomeVoice.match("LYNKCO_V1", code, null, null).command());
@@ -42,18 +74,79 @@ public final class MiHomeVoiceTest {
                 assertNull(code, proposal.toggle());
             } else {
                 assertEquals(VoiceAdapter.Kind.CONTROL, proposal.kind());
-                assertEquals(code, LynkConfirmation.valueOf(command.name()), proposal.toggle());
+                LynkConfirmation expectedToggle = switch (command) {
+                    case WINDOW_VENT -> LynkConfirmation.VENT;
+                    case WINDOW_OPEN -> LynkConfirmation.OPEN;
+                    case WINDOW_CLOSE -> LynkConfirmation.CLOSE;
+                    default -> LynkConfirmation.valueOf(command.name());
+                };
+                assertEquals(code, expectedToggle, proposal.toggle());
+                assertEquals(code, expectedToggle.requiredDirection(), proposal.direction());
             }
         }
-        for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{LOCK, UNLOCK, WINDOW_OPEN, WINDOW_VENT, WINDOW_CLOSE}) {
+        // Verify every toggle command is preserved alongside its new directional open/close or lock/unlock commands
+        for (MiHomeVoice.Command preservedToggle : new MiHomeVoice.Command[]{
+                LOCK_TOGGLE, WINDOW_TOGGLE, TRUNK_TOGGLE, CLIMATE, ENGINE,
+                SUNROOF, HEAT, COOL, PURIFY, DEFROST, SENTRY, FIND}) {
+            VoiceAdapter.Proposal p = proposal(BrandConfig.LYNKCO, "LYNKCO_V1:" + preservedToggle.name());
+            assertNotNull(preservedToggle.name(), p);
+            assertNull(preservedToggle.name(), p.direction());
+            assertEquals("", p.directionBlock(ControlDirection.LOCK));
+            assertEquals("", p.directionBlock(ControlDirection.UNLOCK));
+            assertEquals("", p.directionBlock(ControlDirection.OPEN));
+            assertEquals("", p.directionBlock(ControlDirection.CLOSE));
+            assertEquals("", p.directionBlock(null));
+        }
+        Map<MiHomeVoice.Command, ControlDirection> directionalExpected = Map.ofEntries(
+                Map.entry(LOCK, ControlDirection.LOCK),
+                Map.entry(UNLOCK, ControlDirection.UNLOCK),
+                Map.entry(WINDOW_OPEN, ControlDirection.OPEN),
+                Map.entry(WINDOW_VENT, ControlDirection.OPEN),
+                Map.entry(WINDOW_CLOSE, ControlDirection.CLOSE),
+                Map.entry(TRUNK_OPEN, ControlDirection.OPEN),
+                Map.entry(TRUNK_CLOSE, ControlDirection.CLOSE),
+                Map.entry(CLIMATE_OPEN, ControlDirection.OPEN),
+                Map.entry(CLIMATE_CLOSE, ControlDirection.CLOSE),
+                Map.entry(ENGINE_OPEN, ControlDirection.OPEN),
+                Map.entry(ENGINE_CLOSE, ControlDirection.CLOSE),
+                Map.entry(SUNROOF_OPEN, ControlDirection.OPEN),
+                Map.entry(SUNROOF_CLOSE, ControlDirection.CLOSE),
+                Map.entry(HEAT_OPEN, ControlDirection.OPEN),
+                Map.entry(HEAT_CLOSE, ControlDirection.CLOSE),
+                Map.entry(COOL_OPEN, ControlDirection.OPEN),
+                Map.entry(COOL_CLOSE, ControlDirection.CLOSE),
+                Map.entry(PURIFY_OPEN, ControlDirection.OPEN),
+                Map.entry(PURIFY_CLOSE, ControlDirection.CLOSE),
+                Map.entry(DEFROST_OPEN, ControlDirection.OPEN),
+                Map.entry(DEFROST_CLOSE, ControlDirection.CLOSE),
+                Map.entry(SENTRY_OPEN, ControlDirection.OPEN),
+                Map.entry(SENTRY_CLOSE, ControlDirection.CLOSE));
+        directionalExpected.forEach((cmd, dir) -> {
+            VoiceAdapter.Proposal p = proposal(BrandConfig.LYNKCO, "LYNKCO_V1:" + cmd.name());
+            assertNotNull(cmd.name(), p);
+            assertEquals(cmd.name(), dir, p.direction());
+            assertEquals(cmd.name(), "", p.directionBlock(dir));
+            ControlDirection opposite = dir == ControlDirection.LOCK ? ControlDirection.UNLOCK
+                    : dir == ControlDirection.UNLOCK ? ControlDirection.LOCK
+                    : dir == ControlDirection.OPEN ? ControlDirection.CLOSE : ControlDirection.OPEN;
+            assertFalse(cmd.name(), p.directionBlock(opposite).isEmpty());
+            assertFalse(cmd.name(), p.directionBlock(null).isEmpty());
+        });
+
+        // Charge port remains closed on Lynk voice
+        for (MiHomeVoice.Command command : new MiHomeVoice.Command[]{CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE}) {
             assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:" + command.name(), null, null));
         }
         assertNull(MiHomeVoice.match("UNKNOWN", "UNKNOWN:TEST", null, null));
         assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:LOCK", "LYNKCO_V1:TEST", null));
+        assertNull(MiHomeVoice.match("LYNKCO_V1", "LYNKCO_V1:LOCK", "LYNKCO_V1:UNLOCK", null));
         assertTrue(MiHomeVoice.supported("HAJIRUI_EXTERNAL"));
         assertEquals(LOCK, MiHomeVoice.match("HAJIRUI_EXTERNAL", "HAJIRUI_EXTERNAL:LOCK", null, null).command());
         assertEquals(UNLOCK, MiHomeVoice.match("LINGSANFANG_EXTERNAL", "LINGSANFANG_EXTERNAL:UNLOCK", null, null).command());
         assertEquals(FIND, MiHomeVoice.match("LINGSANFANG_EXTERNAL", "LINGSANFANG_EXTERNAL:FIND", null, null).command());
+        // Lynk-only extended directional commands remain isolated from generic external namespaces
+        assertNull(MiHomeVoice.match("HAJIRUI_EXTERNAL", "HAJIRUI_EXTERNAL:SUNROOF_OPEN", null, null));
+        assertNull(MiHomeVoice.match("GALAXY_V1", "GALAXY_V1:SENTRY_OPEN", null, null));
     }
 
     @Test public void acceptsOnlyTheOfficialPackage() {
@@ -147,7 +240,7 @@ public final class MiHomeVoiceTest {
         }
     }
 
-    @Test public void galaxyCloseCommandMatchesOnlyClosingButtons() {
+    @Test public void closeCommandMatchesOnlyClosingButtonsAcrossBrands() {
         for (String code : new String[]{"GALAXY_V1:WINDOW_CLOSE", "GARAGE_V1:WINDOW_CLOSE"}) {
             VoiceAdapter.Proposal close = proposal(BrandConfig.GALAXY, code);
             assertNotNull(close);
@@ -160,9 +253,16 @@ public final class MiHomeVoiceTest {
         assertEquals(ControlDirection.CLOSE, closeGeely.direction());
         assertFalse(closeGeely.directionBlock(ControlDirection.OPEN).isEmpty());
         assertFalse(closeGeely.directionBlock(null).isEmpty());
-        for (BrandConfig brand : java.util.List.of(BrandConfig.LYNKCO, BrandConfig.ZEEKR)) {
-            assertNull(proposal(brand, brand.namespace + ":WINDOW_CLOSE"));
-        }
+
+        var closeLynk = proposal(BrandConfig.LYNKCO, "LYNKCO_V1:WINDOW_CLOSE");
+        assertNotNull(closeLynk);
+        assertEquals(LynkConfirmation.CLOSE, closeLynk.toggle());
+        assertEquals(ControlDirection.CLOSE, closeLynk.direction());
+        assertEquals("", closeLynk.directionBlock(ControlDirection.CLOSE));
+        assertFalse(closeLynk.directionBlock(ControlDirection.OPEN).isEmpty());
+        assertFalse(closeLynk.directionBlock(null).isEmpty());
+
+        assertNull(proposal(BrandConfig.ZEEKR, "ZEEKR_V1:WINDOW_CLOSE"));
     }
 
     @Test public void toggleCommandsPreserveExplicitOpenCloseAndSupportBidirectionalSwitching() {

@@ -78,10 +78,17 @@ final class MiHomeCommandList {
             case PARTIAL, UNREADABLE -> "配置待确认";
         };
         if (toggle != null) {
-            long matches = controls.values().stream().map(BrandAdapter.Control::target)
-                    .filter(target -> ActionRouter.matchesLynkToggle(target, toggle)).count();
-            if (matches > 1) return "已配置 · 有多个同类按钮";
-            return matches == 1 ? "已配置" : missing;
+            ControlDirection required = MiHomeVoice.requiredDirection(brand, command);
+            ActionRouter.LynkVoiceSelection selection =
+                    ActionRouter.selectLynkVoiceControl(controls, toggle, required);
+            if (selection.ambiguous()) return "已配置 · 有多个同类按钮";
+            BrandAdapter.Control selected = selection.control();
+            if (selected == null) return missing;
+            if (required == null) return "已配置";
+            ControlDirection direction = selected.wearDirection();
+            if (MiHomeVoice.directionBlock(brand, command, direction).isEmpty()) return "已配置";
+            if (direction == null) return "已配置 · 当前方向待确认";
+            return "已配置 · 当前方向不可用";
         }
         CarAction requestedAction = MiHomeVoice.action(brand, command);
         ControlDirection required = MiHomeVoice.requiredDirection(brand, command);
@@ -150,11 +157,16 @@ final class MiHomeCommandList {
             case CLIMATE -> "空调（免标记，可开启或关闭）";
             case FIND -> "寻车（无状态直达）";
             case ENGINE -> "发动机（远程启停）";
-            case HEAT -> "快速升温";
-            case COOL -> "快速降温";
-            case PURIFY -> "座舱通风 / 净化";
-            case DEFROST -> "除霜";
-            case SENTRY -> "哨兵模式 / 停车守卫";
+            case SUNROOF -> "天窗（免标记，可打开或关闭）";
+            case HEAT -> "快速升温（免标记，可开启或关闭）";
+            case COOL -> "快速降温（免标记，可开启或关闭）";
+            case PURIFY -> "座舱通风 / 净化（免标记，可开启或关闭）";
+            case PURIFY_OPEN -> "开启座舱通风 / 净化";
+            case PURIFY_CLOSE -> "关闭座舱通风 / 净化";
+            case DEFROST -> "除霜（免标记，可开启或关闭）";
+            case SENTRY -> "哨兵模式 / 停车守卫（免标记，可开启或关闭）";
+            case SENTRY_OPEN -> "开启哨兵模式 / 停车守卫";
+            case SENTRY_CLOSE -> "关闭哨兵模式 / 停车守卫";
             default -> command.label;
         };
     }
