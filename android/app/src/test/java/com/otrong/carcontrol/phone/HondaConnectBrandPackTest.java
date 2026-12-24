@@ -37,19 +37,21 @@ public final class HondaConnectBrandPackTest {
 
     @Test public void hondaConnectRulesParseCollectionSlotsSpacedDashesAndDigestIcons() throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/hondaconnect/v1/icon.webp"));
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/hondaconnect/v2/icon.webp"));
         assertEquals(256, BrandIcons.header(icon).width());
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/hondaconnect/v1/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/hondaconnect/v2/preview.webp"));
         assertEquals(512, BrandIcons.header(preview).width());
 
         byte[] rawJson = Files.readAllBytes(dir.resolve("hondaconnect.json"));
-        byte[] signedBytes = Files.readAllBytes(dir.resolve("hondaconnect-v1.brandpack"));
+        byte[] signedBytes = Files.readAllBytes(dir.resolve("hondaconnect-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signedBytes);
         assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), pack.payloadSha256()),
                 pack);
 
         assertEquals("HONDACONNECT", pack.id());
         assertEquals("智导互联", pack.name());
+        assertEquals(2, pack.version());
+        assertEquals(228, pack.minPhoneVersionCode());
         assertEquals("com.honda.vspAppAndroid", pack.packageName());
         assertEquals(91L, pack.officialVersion());
         assertFalse(pack.controls().foregroundLaunch());

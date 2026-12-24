@@ -105,7 +105,7 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 | **九号出行** | `v1` | `cn.ninebot.ninebot`（`MiddleDeviceAppWidget`） | **两轮电动车**；支持车辆名、电量百分比与进度条、预估续航、锁态、车辆图与刷新同步，支持车锁、开座桶与寻车后台车控。 | `NINEBOT_EXTERNAL` |
 | **雅迪智行** | `v1` | `com.yadea.smartmoto`（`VehicleAppWidgetProvider`） | **两轮电动车**；支持电量百分比与进度条、锁态、车辆图及分钟级刷新同步，支持电源启停、车锁解闭与寻车后台车控。 | `YADEA_EXTERNAL` |
 | **宝骏汽车+** | `v1` | `com.sgmw.baojunplus`（`CarWidgetControl4x2`） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；支持纯电与插混电量、续航、车型图及更新时间同步，支持车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉与双闪鸣笛九项车控。 | `BAOJUN_EXTERNAL` |
-| **智导互联** | `v1` | `com.honda.vspAppAndroid`（`MiddleAppWidget`） | 支持车名、续航里程、油电百分比与进度条、锁态、实车图及更新时间回读，支持 GridView 四槽空调开/关与闪灯/鸣笛寻车后台车控。 | `HONDACONNECT_EXTERNAL` |
+| **智导互联** | `v2` | `com.honda.vspAppAndroid`（`MiddleAppWidget`） | 支持车名、续航里程、油电百分比与进度条、锁态、实车图及更新时间回读，支持 GridView 四槽空调开/关与闪灯/鸣笛寻车后台车控。 | `HONDACONNECT_EXTERNAL` |
 
 > [!NOTE]
 > 静态分析、单元测试与构建校验通过不代表全部车型、年款及官方固件在真机环境均已实测验证；在线适配包统一标注为「试用」，实际车况回读与控车表现以登录官方账号后的真机卡片及实车安全环境测试为准。
