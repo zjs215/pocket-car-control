@@ -457,6 +457,8 @@ final class PhoneCockpitCard extends LinearLayout {
             WearDialConfig.HeroMetric heroMetric,
             VehicleType vehicleType) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
+        Integer effectiveTotalKm = WearDialConfig.effectiveTotalKm(
+                status.totalKm(), status.electricKm(), twoWheel ? null : status.fuelKm());
         List<EnergyBarModel> bars = new ArrayList<>(2);
         boolean shouldShowElectricBar = twoWheel
                 ? status.electricPercent() != null
@@ -478,7 +480,7 @@ final class PhoneCockpitCard extends LinearLayout {
             // Two-wheel safety redline: when battery SOC is absent, track fill stays 0 (NEVER estimate/fake 50%).
             int pct = status.electricPercent() != null
                     ? clampPercent(status.electricPercent())
-                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), status.totalKm()));
+                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), effectiveTotalKm));
             bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false));
         }
         if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
@@ -492,7 +494,7 @@ final class PhoneCockpitCard extends LinearLayout {
             }
             int pct = status.fuelPercent() != null
                     ? clampPercent(status.fuelPercent())
-                    : estimateRangePercent(status.fuelKm(), status.totalKm());
+                    : estimateRangePercent(status.fuelKm(), effectiveTotalKm);
             bars.add(new EnergyBarModel("燃油", value, pct, true));
         }
         return List.copyOf(bars);

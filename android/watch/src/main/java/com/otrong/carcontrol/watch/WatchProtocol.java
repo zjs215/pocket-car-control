@@ -602,9 +602,13 @@ final class WatchProtocol {
         if (!"—".equals(total)) return total + " km";
         String electricKm = rangeText(vehicle, "electricKm");
         String fuelKm = rangeText(vehicle, "fuelKm");
-        if (!"—".equals(electricKm) && "—".equals(fuelKm)) return electricKm + " km";
+        if (!"—".equals(electricKm) && !"—".equals(fuelKm)) {
+            return (Integer.parseInt(electricKm) + Integer.parseInt(fuelKm)) + " km";
+        }
+        if (!"—".equals(electricKm)) return electricKm + " km";
         int electricPercent = validPercent(vehicle, "electricPercent");
         int fuelPercent = validPercent(vehicle, "fuelPercent");
+        if (electricPercent < 0 && !"—".equals(fuelKm)) return fuelKm + " km";
         if (electricPercent >= 0 && fuelPercent < 0 && "—".equals(fuelKm)) return electricPercent + "%";
         return "— km";
     }

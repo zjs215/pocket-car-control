@@ -259,6 +259,21 @@ test('formatVehicleDisplay honors dial hero elec_pct, evKm preservation, hidden 
     updatedAt: 1700000900000
   }, 'GALAXY', { bars: false, meta: 'min' })
   assert.equal(hiddenBars.heroValue, '620')
+  const erevNoTotal = formatVehicleDisplay({
+    electricKm: 85,
+    electricPercent: 27,
+    fuelKm: 620,
+    updatedLabel: '12:10'
+  }, 'DEEPAL', { rev: 1 })
+  assert.equal(erevNoTotal.heroValue, '705')
+  assert.equal(erevNoTotal.heroUnit, 'km')
+  assert.equal(erevNoTotal.energyItems.length, 2)
+
+  const iceFuelOnly = formatVehicleDisplay({
+    fuelKm: 540,
+    fuelPercent: 75
+  }, 'CHERY', { rev: 1 })
+  assert.equal(iceFuelOnly.heroValue, '540')
   assert.equal(hiddenBars.energyItems.length, 0)
   assert.equal(hiddenBars.motion, '车门未锁')
 })
