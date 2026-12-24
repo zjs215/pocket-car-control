@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -13,7 +14,6 @@ import android.graphics.Insets;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -23,14 +23,21 @@ import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -66,6 +73,8 @@ final class BrandCenterUi {
     private static final String STATE_PAGE_OPEN = "brandCenterOpen";
     private static final String STATE_FILTER = "brandCenterFilter";
     private static final String STATE_CATEGORY = "brandCenterCategory";
+    private static final String STATE_GROUP = "brandCenterGroup";
+    private static final String STATE_SEARCH = "brandCenterSearch";
     private static final int COLLAPSED_FEATURE_LIMIT = 6;
 
     // Uses shared MiuixUiPrimitives HyperOS Day / Dark / Night-Glass palettes.
@@ -142,12 +151,15 @@ final class BrandCenterUi {
     private final ExecutorService closeExecutor = Executors.newSingleThreadExecutor();
     private final Set<String> previewInFlight = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Set<String> expandedFeatures = new HashSet<>();
+    private final Set<String> collapsedGroups = new HashSet<>();
     private final BrandResourceCenter.TaskTracker tracker = new BrandResourceCenter.TaskTracker();
 
     private final LinearLayout page;
     private final Button backButton;
     private final TextView pageTitle;
     private final Button refreshButton;
+    private final EditText searchInput;
+    private final Button clearSearchButton;
     private final ScrollView pageScroll;
     private final LinearLayout pageBody;
 
@@ -159,6 +171,9 @@ final class BrandCenterUi {
     private boolean pageOpen;
     private FilterTab activeFilter = FilterTab.ALL;
     private CategoryTab activeCategory = CategoryTab.ALL;
+    private String activeGroupId = BrandDirectory.ALL_GROUPS;
+    private String searchQuery = "";
+    private boolean suppressSearchWatcher;
     private String pendingLinkId;
     private boolean closingForTransition;
 
@@ -176,6 +191,7 @@ final class BrandCenterUi {
         page.setVisibility(View.GONE);
         page.setClickable(true);
         page.setFocusable(true);
+        page.setFocusableInTouchMode(true);
         page.setAccessibilityPaneTitle("车辆品牌");
         bindBackground(page, 0);
         page.setPadding(horizontal, dp(10), horizontal, 0);
@@ -200,12 +216,78 @@ final class BrandCenterUi {
                 Gravity.END | Gravity.CENTER_VERTICAL));
         add(page, toolbar, 0);
 
+        LinearLayout searchBar = row();
+        searchBar.setPadding(dp(13), dp(3), dp(8), dp(3));
+        theme.bind(searchBar, (target, palette) -> {
+            ThemeStyles.Palette colors = colors(palette);
+            float strokePx = Math.max(1f, activity.getResources().getDisplayMetrics().density);
+            target.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    colors.surface(), MiuixUiPrimitives.cardStrokeFor(palette), dp(16), strokePx));
+        });
+
+        SearchLensView searchLens = new SearchLensView(activity);
+        theme.bind(searchLens, (target, palette) -> ((SearchLensView) target).setTint(colors(palette).muted()));
+        searchBar.addView(searchLens, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        searchInput = new EditText(activity);
+        searchInput.setSingleLine(true);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        searchInput.setBackground(null);
+        searchInput.setHint("搜索品牌、车企、两轮或拼音（如 吉利 / 丰田 / 九号）");
+        searchInput.setContentDescription("搜索车辆品牌或车企");
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        searchInput.setMinHeight(dp(40));
+        searchInput.setMinimumHeight(dp(40));
+        searchInput.setPadding(dp(9), dp(6), dp(6), dp(6));
+        searchInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(48)});
+        theme.bind(searchInput, (target, palette) -> {
+            ThemeStyles.Palette colors = colors(palette);
+            EditText field = (EditText) target;
+            field.setTextColor(colors.ink());
+            field.setHintTextColor(colors.muted());
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard();
+                return true;
+            }
+            return false;
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (suppressSearchWatcher) return;
+                String next = s == null ? "" : s.toString();
+                if (next.equals(searchQuery)) return;
+                searchQuery = next;
+                clearSearchButton.setVisibility(searchQuery.isBlank() ? View.GONE : View.VISIBLE);
+                if (pageOpen) {
+                    pageScroll.scrollTo(0, 0);
+                    render();
+                }
+            }
+        });
+        searchBar.addView(searchInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearSearchButton = makeButton("清除", ButtonKind.QUIET, true, this::clearSearch);
+        clearSearchButton.setMinHeight(dp(32));
+        clearSearchButton.setMinimumHeight(dp(32));
+        clearSearchButton.setPadding(dp(10), dp(2), dp(10), dp(2));
+        clearSearchButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        clearSearchButton.setVisibility(View.GONE);
+        searchBar.addView(clearSearchButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        add(page, searchBar, 10);
+
         pageScroll = new ScrollView(activity);
         pageScroll.setFillViewport(true);
         pageScroll.setVerticalScrollBarEnabled(false);
         pageScroll.setClipToPadding(false);
         pageBody = column();
-        pageBody.setPadding(0, dp(12), 0, dp(28));
+        pageBody.setPadding(0, dp(10), 0, dp(28));
         pageScroll.addView(pageBody, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         page.addView(pageScroll, new LinearLayout.LayoutParams(
@@ -215,7 +297,7 @@ final class BrandCenterUi {
             page.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 page.setPadding(horizontal + bounds.left, dp(10) + bounds.top, horizontal + bounds.right, 0);
-                pageBody.setPadding(0, dp(12), 0, dp(28) + bounds.bottom);
+                pageBody.setPadding(0, dp(10), 0, dp(28) + bounds.bottom);
                 return insets;
             });
         }
@@ -229,13 +311,49 @@ final class BrandCenterUi {
         state.putBoolean(STATE_PAGE_OPEN, pageOpen);
         state.putString(STATE_FILTER, activeFilter.key);
         state.putString(STATE_CATEGORY, activeCategory.key);
+        state.putString(STATE_GROUP, activeGroupId);
+        state.putString(STATE_SEARCH, searchQuery);
     }
 
     boolean restoreState(Bundle state) {
         if (state == null) return false;
         activeFilter = FilterTab.fromKey(state.getString(STATE_FILTER));
         activeCategory = CategoryTab.fromKey(state.getString(STATE_CATEGORY));
+        String savedGroup = state.getString(STATE_GROUP);
+        activeGroupId = savedGroup == null || savedGroup.isBlank() ? BrandDirectory.ALL_GROUPS : savedGroup;
+        setSearchQueryInternal(state.getString(STATE_SEARCH));
         return state.getBoolean(STATE_PAGE_OPEN, false);
+    }
+
+    private void setSearchQueryInternal(String query) {
+        String normalized = query == null ? "" : query;
+        searchQuery = normalized;
+        suppressSearchWatcher = true;
+        try {
+            searchInput.setText(normalized);
+            searchInput.setSelection(normalized.length());
+        } finally {
+            suppressSearchWatcher = false;
+        }
+        clearSearchButton.setVisibility(normalized.isBlank() ? View.GONE : View.VISIBLE);
+    }
+
+    private void clearSearch() {
+        setSearchQueryInternal("");
+        hideKeyboard();
+        page.requestFocus();
+        if (pageOpen) {
+            pageScroll.scrollTo(0, 0);
+            render();
+        }
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && searchInput.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+        searchInput.clearFocus();
     }
 
     static String importBrandId(Intent intent) {
@@ -266,6 +384,7 @@ final class BrandCenterUi {
     }
 
     void destroy() {
+        hideKeyboard();
         cancelActiveTaskAsync();
         tracker.beginNewPageSession(false);
         previewInFlight.clear();
@@ -283,6 +402,7 @@ final class BrandCenterUi {
 
     void close() {
         if (!pageOpen) return;
+        hideKeyboard();
         pendingLinkId = null;
         cancelActiveTaskAsync();
         dismissSecondaryDialogsForTransition();
@@ -312,6 +432,9 @@ final class BrandCenterUi {
             return;
         }
         activeFilter = FilterTab.ALL;
+        activeCategory = CategoryTab.ALL;
+        activeGroupId = BrandDirectory.ALL_GROUPS;
+        setSearchQueryInternal("");
         showInternal(brandId);
     }
 
@@ -475,6 +598,7 @@ final class BrandCenterUi {
         pageOpen = true;
         page.setVisibility(View.VISIBLE);
         if (!wasOpen) {
+            page.requestFocus();
             onOpenPage.run();
             page.requestApplyInsets();
             pageScroll.scrollTo(0, 0);
@@ -569,6 +693,10 @@ final class BrandCenterUi {
         if (!hasTwoWheel && activeCategory != CategoryTab.ALL) {
             activeCategory = CategoryTab.ALL;
         }
+        List<BrandConfig> filteredBuiltIns = new ArrayList<>();
+        for (BrandConfig builtIn : BrandConfig.options()) {
+            if (activeCategory.matches(builtIn.vehicleType())) filteredBuiltIns.add(builtIn);
+        }
         List<BrandCatalog.Entry> filteredCatalog = new ArrayList<>();
         for (BrandCatalog.Entry e : catalogEntries) {
             if (activeCategory.matches(e.vehicleType())) filteredCatalog.add(e);
@@ -577,38 +705,47 @@ final class BrandCenterUi {
         for (BrandConfig b : installedExternal) {
             if (activeCategory.matches(b.vehicleType())) filteredInstalled.add(b);
         }
+        if ((activeFilter == FilterTab.INSTALLED && filteredInstalled.isEmpty())
+                || (activeFilter == FilterTab.BUILT_IN && filteredBuiltIns.isEmpty())) {
+            activeFilter = FilterTab.ALL;
+        }
 
-        addHeroCard();
+        BrandDirectory.DirectoryView directory = BrandDirectory.organize(
+                filteredBuiltIns,
+                filteredCatalog,
+                filteredInstalled,
+                BrandDirectory.SourceFilter.fromKey(activeFilter.key),
+                activeGroupId,
+                searchQuery);
+        activeGroupId = directory.effectiveGroupId();
+
+        int externalUnionCount = countExternalUnion(filteredCatalog, filteredInstalled);
+        boolean hasHero = !directory.hasSearchQuery();
+        if (hasHero) {
+            addHeroCard();
+        }
         if (hasTwoWheel) {
-            addCategorySegmentBar(catalogEntries, installedExternal);
+            addCategorySegmentBar(catalogEntries, installedExternal, hasHero);
         }
-        addFilterBar(filteredCatalog.size(), filteredInstalled.size());
+        addFilterBar(filteredBuiltIns.size(), filteredCatalog.size(), filteredInstalled.size(),
+                externalUnionCount, hasHero || hasTwoWheel);
+        addAutomakerChipBar(directory);
         addActiveTaskOrNoticeBanner();
-
-        boolean showBuiltIn = (activeFilter == FilterTab.ALL || activeFilter == FilterTab.BUILT_IN)
-                && activeCategory != CategoryTab.TWO_WHEEL;
-        boolean showExternal = activeFilter == FilterTab.ALL
-                || activeFilter == FilterTab.ONLINE
-                || activeFilter == FilterTab.INSTALLED;
-
-        if (showBuiltIn) {
-            addSectionHeader("内置品牌", "无需下载适配包，直接启用");
-            addBuiltInGrid();
-        }
-
-        if (showExternal) {
-            boolean installedOnly = activeFilter == FilterTab.INSTALLED;
-            String sectionTitle = installedOnly
-                    ? "已下载适配包"
-                    : (activeCategory == CategoryTab.TWO_WHEEL ? "两轮电动车适配包" : "在线品牌适配包");
-            String sectionSub = installedOnly
-                    ? "本机已验签保存的品牌适配包，依赖官方桌面小组件"
-                    : "依赖官方桌面小组件本地解析，免预检直接下载";
-            addSectionHeader(sectionTitle, sectionSub);
-            addExternalCards(filteredCatalog, filteredInstalled, installedOnly);
-        }
-
+        addGroupedDirectorySections(directory, filteredCatalog);
         addLocalImportCard();
+    }
+
+    private static int countExternalUnion(List<BrandCatalog.Entry> catalogEntries, List<BrandConfig> installedExternal) {
+        Set<String> slugs = new LinkedHashSet<>();
+        for (BrandCatalog.Entry entry : catalogEntries) {
+            if (entry != null) slugs.add(BrandDirectory.normalizeSlug(entry.id()));
+        }
+        for (BrandConfig ext : installedExternal) {
+            if (ext != null && ext.external() && ext.pack != null) {
+                slugs.add(BrandDirectory.normalizeSlug(ext.pack.id()));
+            }
+        }
+        return slugs.size();
     }
 
     private void addHeroCard() {
@@ -619,7 +756,7 @@ final class BrandCenterUi {
             add(hero, eyebrow, 0);
             TextView title = makeText("选择你的车辆品牌", 18, Tone.INK, true);
             add(hero, title, 4);
-            TextView desc = makeText("内置品牌可直接启用；在线适配包无需预装官方 App，一键下载即可保存。", 13, Tone.MUTED, false);
+            TextView desc = makeText("已按所属车企归类并支持直接搜索；内置品牌一键启用，在线适配包免预装官方 App 直接下载。", 13, Tone.MUTED, false);
             desc.setLineSpacing(dp(2), 1f);
             add(hero, desc, 4);
             TextView unlistedEntry = makeText("没找到你的车型品牌？采集小组件快照申请新车适配 ›", 13, Tone.ACCENT, true);
@@ -638,7 +775,12 @@ final class BrandCenterUi {
         row.addView(iconBox, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         LinearLayout info = column();
-        TextView eyebrow = makeText("当前使用品牌", 11, Tone.ACCENT, true);
+        BrandDirectory.BrandMeta currentMeta = BrandDirectory.resolveMeta(
+                current.id, displayBrandName(current), current.packageName, current.vehicleType());
+        String eyebrowCopy = currentMeta.group() == BrandDirectory.GROUP_OTHER
+                ? "当前使用品牌"
+                : "当前使用品牌 · " + currentMeta.group().chipLabel();
+        TextView eyebrow = makeText(eyebrowCopy, 11, Tone.ACCENT, true);
         add(info, eyebrow, 0);
         TextView name = makeText(displayBrandName(current), 18, Tone.INK, true);
         name.setSingleLine(true);
@@ -696,7 +838,8 @@ final class BrandCenterUi {
 
     private void addCategorySegmentBar(
             List<BrandCatalog.Entry> catalogEntries,
-            List<BrandConfig> installedExternal) {
+            List<BrandConfig> installedExternal,
+            boolean hasHeroAbove) {
         Set<String> carSlugs = new LinkedHashSet<>();
         Set<String> twoWheelSlugs = new LinkedHashSet<>();
         for (BrandConfig builtIn : BrandConfig.options()) {
@@ -721,13 +864,15 @@ final class BrandCenterUi {
         addCategoryChip(chips, "两轮电动车 (" + twoWheelSlugs.size() + ")", CategoryTab.TWO_WHEEL, 8);
         scroller.addView(chips, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        add(pageBody, scroller, 12);
+        add(pageBody, scroller, hasHeroAbove ? 12 : 0);
     }
 
     private void addCategoryChip(LinearLayout parent, String label, CategoryTab tab, int startGapDp) {
         Button chip = makeButton(label, ButtonKind.SELECTABLE, true, () -> {
             if (activeCategory == tab) return;
             activeCategory = tab;
+            activeGroupId = BrandDirectory.ALL_GROUPS;
+            pageScroll.scrollTo(0, 0);
             render();
         });
         chip.setActivated(activeCategory == tab);
@@ -741,14 +886,19 @@ final class BrandCenterUi {
         parent.addView(chip, params);
     }
 
-    private void addFilterBar(int onlineCount, int installedCount) {
+    private void addFilterBar(int builtInCount, int onlineCount, int installedCount,
+                              int externalUnionCount, boolean hasTopAbove) {
         HorizontalScrollView scroller = new HorizontalScrollView(activity);
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
         LinearLayout chips = row();
 
-        addFilterChip(chips, "全部", FilterTab.ALL, 0);
-        addFilterChip(chips, "内置品牌 (" + BrandConfig.options().size() + ")", FilterTab.BUILT_IN, 8);
+        int totalCount = builtInCount + externalUnionCount;
+        String allLabel = totalCount > 0 ? "全部 (" + totalCount + ")" : "全部";
+        addFilterChip(chips, allLabel, FilterTab.ALL, 0);
+        if (builtInCount > 0) {
+            addFilterChip(chips, "内置品牌 (" + builtInCount + ")", FilterTab.BUILT_IN, 8);
+        }
         String onlineLabel = onlineCount > 0 ? "在线适配包 (" + onlineCount + ")" : "在线适配包";
         addFilterChip(chips, onlineLabel, FilterTab.ONLINE, 8);
         if (installedCount > 0) {
@@ -757,20 +907,70 @@ final class BrandCenterUi {
 
         scroller.addView(chips, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        add(pageBody, scroller, 12);
+        add(pageBody, scroller, hasTopAbove ? 10 : 0);
     }
 
     private void addFilterChip(LinearLayout parent, String label, FilterTab tab, int startGapDp) {
         Button chip = makeButton(label, ButtonKind.SELECTABLE, true, () -> {
             if (activeFilter == tab) return;
             activeFilter = tab;
+            pageScroll.scrollTo(0, 0);
             render();
         });
         chip.setActivated(activeFilter == tab);
-        chip.setMinHeight(dp(36));
-        chip.setMinimumHeight(dp(36));
-        chip.setPadding(dp(14), dp(4), dp(14), dp(4));
+        chip.setMinHeight(dp(35));
+        chip.setMinimumHeight(dp(35));
+        chip.setPadding(dp(13), dp(4), dp(13), dp(4));
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (startGapDp > 0) params.setMarginStart(dp(startGapDp));
+        parent.addView(chip, params);
+    }
+
+    private void addAutomakerChipBar(BrandDirectory.DirectoryView directory) {
+        List<BrandDirectory.GroupChip> groupChips = directory.groupChips();
+        if (groupChips.size() <= 1) return;
+
+        int totalInChips = 0;
+        for (BrandDirectory.GroupChip item : groupChips) {
+            totalInChips += item.count();
+        }
+
+        HorizontalScrollView scroller = new HorizontalScrollView(activity);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setClipToPadding(false);
+        LinearLayout chips = row();
+
+        addAutomakerChip(chips, "全部车企 (" + totalInChips + ")", BrandDirectory.ALL_GROUPS,
+                BrandDirectory.ALL_GROUPS.equals(directory.effectiveGroupId()), 0);
+        for (BrandDirectory.GroupChip item : groupChips) {
+            String groupId = item.group().id();
+            boolean selected = groupId.equals(directory.effectiveGroupId());
+            String label = item.group().chipLabel() + " (" + item.count() + ")";
+            addAutomakerChip(chips, label, groupId, selected, 7);
+        }
+
+        scroller.addView(chips, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        add(pageBody, scroller, 8);
+    }
+
+    private void addAutomakerChip(LinearLayout parent, String label, String groupId, boolean selected, int startGapDp) {
+        Button chip = makeButton(label, ButtonKind.SELECTABLE, true, () -> {
+            String nextGroup = selected && !BrandDirectory.ALL_GROUPS.equals(groupId)
+                    ? BrandDirectory.ALL_GROUPS : groupId;
+            if (nextGroup.equals(activeGroupId)) return;
+            activeGroupId = nextGroup;
+            collapsedGroups.remove(nextGroup);
+            pageScroll.scrollTo(0, 0);
+            render();
+        });
+        chip.setActivated(selected);
+        chip.setMinHeight(dp(32));
+        chip.setMinimumHeight(dp(32));
+        chip.setPadding(dp(12), dp(3), dp(12), dp(3));
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (startGapDp > 0) params.setMarginStart(dp(startGapDp));
@@ -830,16 +1030,166 @@ final class BrandCenterUi {
         add(pageBody, header, 16);
     }
 
-    private void addBuiltInGrid() {
-        List<BrandConfig> builtIns = BrandConfig.options();
-        for (int i = 0; i < builtIns.size(); i += 2) {
+    private void addGroupedDirectorySections(
+            BrandDirectory.DirectoryView directory,
+            List<BrandCatalog.Entry> catalogEntries) {
+        if (directory.hasSearchQuery()) {
+            if (directory.matchedCount() == 0) {
+                LinearLayout empty = makeCard(false, 18);
+                empty.setPadding(dp(16), dp(15), dp(16), dp(15));
+                add(empty, makeText("未找到与「" + directory.normalizedQuery() + "」匹配的品牌", 15, Tone.INK, true), 0);
+                String hint = catalogLoading && catalogEntries.isEmpty()
+                        ? "正在获取在线品牌目录，请稍候；也可尝试搜索车企或子品牌简称。"
+                        : "支持输入品牌简称、所属车企、子品牌或拼音（如 丰田、哈弗、大众、BYD）。若你的爱车暂未收录，可直接采集官方小组件快照提交适配。";
+                TextView body = makeText(hint, 12, Tone.MUTED, false);
+                body.setLineSpacing(dp(2), 1f);
+                add(empty, body, 5);
+
+                LinearLayout actions = row();
+                Button clearBtn = makeButton("清空搜索", ButtonKind.NORMAL, true, this::clearSearch);
+                styleCompactAction(clearBtn);
+                actions.addView(clearBtn);
+
+                if (!tracker.hasActiveTask()) {
+                    Button adaptBtn = makeButton("申请新车适配", ButtonKind.PRIMARY, true, () -> {
+                        hideKeyboard();
+                        activity.openNewBrandAdaptationFlow();
+                    });
+                    styleCompactAction(adaptBtn);
+                    LinearLayout.LayoutParams adaptParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    adaptParams.setMarginStart(dp(8));
+                    actions.addView(adaptBtn, adaptParams);
+                }
+                add(empty, actions, 12);
+                add(pageBody, empty, 12);
+                return;
+            }
+
+            String summaryText = "搜索「" + directory.normalizedQuery() + "」匹配到 "
+                    + directory.matchedCount() + " 个品牌 · 共 " + directory.sections().size() + " 家车企";
+            add(pageBody, makeText(summaryText, 12, Tone.MUTED, false), 10);
+        } else if (directory.sections().isEmpty()) {
+            LinearLayout empty = makeCard(false, 16);
+            empty.setPadding(dp(16), dp(16), dp(16), dp(16));
+            String hint = catalogLoading
+                    ? "正在获取在线品牌适配包目录…"
+                    : activeFilter == FilterTab.INSTALLED
+                            ? "尚未下载外置适配包，可在「在线适配包」或「全部」中一键下载。"
+                            : "暂未获取到在线品牌目录，可点击右上角「刷新」重试，或从下方导入本地适配包。";
+            add(empty, makeText(hint, 13, Tone.MUTED, false), 0);
+            add(pageBody, empty, 12);
+            return;
+        }
+
+        boolean collapsible = !directory.hasSearchQuery()
+                && BrandDirectory.ALL_GROUPS.equals(directory.effectiveGroupId())
+                && directory.sections().size() > 1;
+
+        for (BrandDirectory.GroupedSection section : directory.sections()) {
+            String groupId = section.group().id();
+            boolean collapsed = collapsible && collapsedGroups.contains(groupId);
+            addAutomakerGroupHeader(section, collapsible, collapsed);
+            if (collapsed) continue;
+
+            boolean hasBuiltIn = !section.builtInItems().isEmpty();
+            if (hasBuiltIn) {
+                addBuiltInGrid(section.builtInItems());
+            }
+
+            List<BrandDirectory.Item> externals = section.externalItems();
+            for (int i = 0; i < externals.size(); i++) {
+                BrandDirectory.Item item = externals.get(i);
+                int topGap = (i == 0 && !hasBuiltIn) ? 8 : 10;
+                if (item.kind() == BrandDirectory.ItemKind.ONLINE && item.onlineEntry() != null) {
+                    add(pageBody,
+                            buildOnlineOrMergedCard(item.onlineEntry(), item.installedExternal(), item.brandNote()),
+                            topGap);
+                } else if (item.installedExternal() != null) {
+                    add(pageBody,
+                            buildLocalOnlyExternalCard(item.installedExternal(), item.brandNote()),
+                            topGap);
+                }
+            }
+        }
+
+        if (!directory.hasSearchQuery()
+                && catalogLoading
+                && catalogEntries.isEmpty()
+                && (activeFilter == FilterTab.ALL || activeFilter == FilterTab.ONLINE)) {
+            LinearLayout loadingCard = makeCard(false, 16);
+            loadingCard.setPadding(dp(15), dp(13), dp(15), dp(13));
+            add(loadingCard, makeText("正在同步更多车企的在线品牌适配包目录…", 12, Tone.MUTED, false), 0);
+            add(pageBody, loadingCard, 12);
+        }
+    }
+
+    private void addAutomakerGroupHeader(
+            BrandDirectory.GroupedSection section,
+            boolean collapsible,
+            boolean collapsed) {
+        LinearLayout header = column();
+        header.setPadding(dp(2), dp(4), dp(2), dp(2));
+
+        LinearLayout titleRow = row();
+        TextView heading = makeText(section.group().title(), 15, Tone.INK, true);
+        heading.setAccessibilityHeading(true);
+        heading.setSingleLine(true);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        titleRow.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView countBadge = makeBadge(section.totalCount() + " 个", false);
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeParams.setMarginStart(dp(7));
+        titleRow.addView(countBadge, badgeParams);
+
+        View spacer = new View(activity);
+        titleRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        if (collapsible) {
+            TextView toggle = makeText(collapsed ? "展开 ▾" : "收起 ▴", 12,
+                    collapsed ? Tone.ACCENT : Tone.MUTED, collapsed);
+            titleRow.addView(toggle, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        add(header, titleRow, 0);
+
+        String subtitle = section.group().subtitle();
+        if (subtitle != null && !subtitle.isBlank()) {
+            TextView subView = makeText(subtitle, 12, Tone.MUTED, false);
+            subView.setSingleLine(true);
+            subView.setEllipsize(TextUtils.TruncateAt.END);
+            add(header, subView, 2);
+        }
+
+        if (collapsible) {
+            String groupId = section.group().id();
+            header.setClickable(true);
+            header.setFocusable(true);
+            header.setOnClickListener(v -> {
+                if (collapsedGroups.contains(groupId)) collapsedGroups.remove(groupId);
+                else collapsedGroups.add(groupId);
+                render();
+            });
+        }
+        add(pageBody, header, 16);
+    }
+
+    private void addBuiltInGrid(List<BrandDirectory.Item> builtInItems) {
+        if (builtInItems.size() == 1) {
+            add(pageBody, buildBuiltInCard(builtInItems.get(0).builtIn()), 8);
+            return;
+        }
+        for (int i = 0; i < builtInItems.size(); i += 2) {
             LinearLayout pair = new LinearLayout(activity);
             pair.setOrientation(LinearLayout.HORIZONTAL);
-            View left = buildBuiltInCard(builtIns.get(i));
+            View left = buildBuiltInCard(builtInItems.get(i).builtIn());
             LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             pair.addView(left, leftParams);
-            if (i + 1 < builtIns.size()) {
-                View right = buildBuiltInCard(builtIns.get(i + 1));
+            if (i + 1 < builtInItems.size()) {
+                View right = buildBuiltInCard(builtInItems.get(i + 1).builtIn());
                 LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
                 rightParams.setMarginStart(dp(10));
                 pair.addView(right, rightParams);
@@ -864,7 +1214,7 @@ final class BrandCenterUi {
         View spacer = new View(activity);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         boolean hasBleKey = brand == BrandConfig.GALAXY || brand == BrandConfig.LYNKCO;
-        top.addView(makeBadge(active ? "使用中" : (hasBleKey ? "蓝牙钥匙" : "内置"), active));
+        top.addView(makeBadge(active ? "使用中" : (hasBleKey ? "内置 · 蓝牙钥匙" : "内置"), active));
         add(card, top, 0);
 
         TextView name = makeText(displayBrandName(brand), 16, Tone.INK, true);
@@ -879,8 +1229,8 @@ final class BrandCenterUi {
 
         boolean hasSaved = !active && !app.needsBrandSelection() && app.hasSavedBrandProfile(brand);
         String actionPrompt = active ? "当前车辆品牌 · 点击再添一辆同品牌车 ›"
-                : (app.needsBrandSelection() ? "点击启用 ›"
-                : (hasSaved ? "已保留配置 · 点击切换 ›" : "点击切换 ›"));
+                : (app.needsBrandSelection() ? "无需下载 · 点击启用 ›"
+                : (hasSaved ? "已保留配置 · 点击切换 ›" : "无需下载 · 点击切换 ›"));
         TextView footer = makeText(actionPrompt, 12, Tone.ACCENT, true);
         add(card, footer, 9);
 
@@ -888,41 +1238,7 @@ final class BrandCenterUi {
         return card;
     }
 
-    private void addExternalCards(List<BrandCatalog.Entry> catalogEntries,
-                                  List<BrandConfig> installedExternal,
-                                  boolean installedOnly) {
-        Set<String> renderedSlugs = new LinkedHashSet<>();
-        int count = 0;
-
-        for (BrandCatalog.Entry entry : catalogEntries) {
-            BrandConfig installed = installedFor(entry.id());
-            if (installedOnly && installed == null) continue;
-            renderedSlugs.add(entry.id());
-            add(pageBody, buildOnlineOrMergedCard(entry, installed), count == 0 ? 8 : 10);
-            count++;
-        }
-
-        for (BrandConfig localOnly : installedExternal) {
-            String slug = localOnly.pack.id().toLowerCase(Locale.ROOT);
-            if (renderedSlugs.contains(slug)) continue;
-            add(pageBody, buildLocalOnlyExternalCard(localOnly), count == 0 ? 8 : 10);
-            count++;
-        }
-
-        if (count == 0) {
-            LinearLayout empty = makeCard(false, 16);
-            empty.setPadding(dp(16), dp(16), dp(16), dp(16));
-            String hint = catalogLoading
-                    ? "正在获取在线品牌适配包目录…"
-                    : installedOnly
-                            ? "尚未下载外置适配包，可在「在线适配包」中一键下载。"
-                            : "暂未获取到在线品牌目录，可点击右上角「刷新」重试，或从下方导入本地适配包。";
-            add(empty, makeText(hint, 13, Tone.MUTED, false), 0);
-            add(pageBody, empty, 8);
-        }
-    }
-
-    private View buildOnlineOrMergedCard(BrandCatalog.Entry entry, BrandConfig installed) {
+    private View buildOnlineOrMergedCard(BrandCatalog.Entry entry, BrandConfig installed, String brandNote) {
         BrandPack pack = installed == null ? null : installed.pack;
         boolean currentBrand = installed != null && !app.needsBrandSelection()
                 && app.brand.external() && app.brand.id.equals(installed.id)
@@ -995,6 +1311,10 @@ final class BrandCenterUi {
                     : "适配包 v" + entry.version() + " · 需要手机端构建号 " + entry.minPhoneVersionCode();
             default -> "适配包 v" + (installed != null ? pack.version() : entry.version());
         };
+        if (brandNote != null && !brandNote.isBlank()
+                && plan.primary() != BrandResourceCenter.OnlineActionKind.UPGRADE_PHONE) {
+            subtitle += " · " + brandNote;
+        }
         if (!currentBrand && installed != null && !app.needsBrandSelection() && app.hasSavedBrandProfile(installed)) {
             subtitle += " · 已保留配置";
         }
@@ -1107,7 +1427,7 @@ final class BrandCenterUi {
         return button;
     }
 
-    private View buildLocalOnlyExternalCard(BrandConfig brand) {
+    private View buildLocalOnlyExternalCard(BrandConfig brand, String brandNote) {
         BrandPack pack = brand.pack;
         boolean currentBrand = !app.needsBrandSelection() && brand == app.brand;
         boolean hasIconDigest = pack.icon() != null;
@@ -1141,10 +1461,11 @@ final class BrandCenterUi {
         titleRow.addView(badge, badgeParams);
         add(meta, titleRow, 0);
 
+        String notePart = brandNote != null && !brandNote.isBlank() ? " · " + brandNote : "";
         String iconNote = hasIconDigest && !iconVerified ? " · 图标待修复" : "";
         String savedNote = !currentBrand && !app.needsBrandSelection() && app.hasSavedBrandProfile(brand)
                 ? " · 已保留配置" : "";
-        String subtitle = "适配包 v" + pack.version() + iconNote + savedNote;
+        String subtitle = "适配包 v" + pack.version() + notePart + iconNote + savedNote;
         add(meta, makeText(subtitle, 12, Tone.MUTED, false), 3);
 
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1228,6 +1549,7 @@ final class BrandCenterUi {
                 activity.toast("正在处理适配包任务，请稍候或取消后重试");
                 return;
             }
+            hideKeyboard();
             activity.openBrandPack();
         });
         styleCompactAction(pickBtn);
@@ -1247,12 +1569,18 @@ final class BrandCenterUi {
         probeCopyParams.setMarginEnd(dp(10));
         probeRow.addView(probeCopy, probeCopyParams);
 
-        Button probeBtn = makeButton("申请适配", ButtonKind.NORMAL, !busy, activity::openNewBrandAdaptationFlow);
+        Button probeBtn = makeButton("申请适配", ButtonKind.NORMAL, !busy, () -> {
+            hideKeyboard();
+            activity.openNewBrandAdaptationFlow();
+        });
         styleCompactAction(probeBtn);
         probeRow.addView(probeBtn);
         add(probeCard, probeRow, 0);
         if (!busy) {
-            makeClickableCard(probeCard, 18, activity::openNewBrandAdaptationFlow);
+            makeClickableCard(probeCard, 18, () -> {
+                hideKeyboard();
+                activity.openNewBrandAdaptationFlow();
+            });
         }
         add(pageBody, probeCard, 8);
     }
@@ -1306,6 +1634,7 @@ final class BrandCenterUi {
 
     private void activateBrand(BrandConfig selected) {
         if (selected == null) return;
+        hideKeyboard();
         boolean firstSelection = app.needsBrandSelection();
         if (!firstSelection && selected == app.brand) {
             activity.confirmAddAdditionalSameBrandVehicle(selected);
@@ -1316,6 +1645,7 @@ final class BrandCenterUi {
     }
 
     private void startDownload(BrandCatalog.Entry entry, String source, boolean confirmRequired) {
+        hideKeyboard();
         BrandResourceCenter.StartResult started = tracker.startTask(
                 BrandResourceCenter.TaskKind.DOWNLOAD_PACK, entry.id(), entry.version());
         if (started.status() == BrandResourceCenter.StartStatus.DUPLICATE) return;
@@ -1369,6 +1699,7 @@ final class BrandCenterUi {
     private void startIconRepair(BrandConfig installed, BrandCatalog.Entry entry,
                                  String source, boolean confirmRequired) {
         if (installed == null || installed.pack == null) return;
+        hideKeyboard();
         BrandPack pack = installed.pack;
         if (pack.icon() == null) {
             activity.toast("当前适配包缺少图标摘要，请更新适配包");
@@ -1585,6 +1916,15 @@ final class BrandCenterUi {
         ScrollView scroll = new ScrollView(activity);
         LinearLayout details = column();
         details.setPadding(0, dp(12), 0, dp(4));
+
+        BrandDirectory.BrandMeta meta = BrandDirectory.resolveMeta(
+                pack.id(), pack.name(), pack.packageName(), pack.vehicleType());
+        if (meta.group() != BrandDirectory.GROUP_OTHER) {
+            String oemLabel = meta.note() != null && !meta.note().isBlank()
+                    ? meta.group().title() + "（" + meta.note() + "）"
+                    : meta.group().title();
+            addConfirmRow(details, "所属车企", oemLabel, colors);
+        }
 
         String officialTarget = BrandResourceCenter.officialVersionLabel(pack);
         if (installedPack != null && installedPack.version() < pack.version()
@@ -2114,6 +2454,38 @@ final class BrandCenterUi {
 
     private record Candidate(BrandCatalog.Entry entry, BrandPackStore.Prepared prepared,
                              byte[] iconBytes, boolean iconRepairOnly, String source) {}
+
+    /** Pure-Java vector search magnifier icon for the brand search bar. */
+    private static final class SearchLensView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        SearchLensView(Context context) {
+            super(context);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void setTint(int color) {
+            paint.setColor(color);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float size = Math.min(w, h);
+            paint.setStrokeWidth(Math.max(1.8f, size * 0.105f));
+            float cx = w * 0.43f;
+            float cy = h * 0.43f;
+            float r = size * 0.27f;
+            canvas.drawCircle(cx, cy, r, paint);
+            float startOffset = r * 0.72f;
+            float endOffset = size * 0.42f;
+            canvas.drawLine(cx + startOffset, cy + startOffset, cx + endOffset, cy + endOffset, paint);
+        }
+    }
 
     /** Lightweight wrapping flow container for brand feature tags without external dependencies. */
     private static final class FlowLayout extends ViewGroup {
