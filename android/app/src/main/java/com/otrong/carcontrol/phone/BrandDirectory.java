@@ -771,6 +771,8 @@ final class BrandDirectory {
         registerPublishedTwoWheel(map, "yadea", "雅迪智行", "com.yadea.smartmoto");
         registerPublished(map, "baojun", "宝骏汽车+", "com.sgmw.baojunplus");
         registerPublished(map, "hondaconnect", "智导互联", "com.honda.vspAppAndroid");
+        registerPublishedTwoWheel(map, "tailg", "台铃智能", "com.tailg.run.intelligence");
+        registerPublishedTwoWheel(map, "niu", "小牛电动", "com.niu.cloud");
         return Map.copyOf(map);
     }
 
