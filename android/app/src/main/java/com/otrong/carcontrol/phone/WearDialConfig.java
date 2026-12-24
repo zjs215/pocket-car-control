@@ -416,6 +416,11 @@ final class WearDialConfig {
                 BrandProfile profile = BrandProfile.fromJson(prefs.getString(vehKey, ""));
                 return new Snapshot(scale, rev, profile);
             }
+            if (!CustomCarImageStore.allowsLegacyBrandFallback(vehicleId, fallbackBrandId)) {
+                TextScale scale = TextScale.fromId(prefs.getString(PREF_SCALE_KEY, TextScale.MEDIUM.id));
+                long rev = Math.max(0L, prefs.getLong(PREF_REV_KEY, 0L));
+                return new Snapshot(scale, rev, BrandProfile.DEFAULT);
+            }
         }
         return load(fallbackBrandId);
     }
@@ -425,14 +430,10 @@ final class WearDialConfig {
         if (vehicleId != null && !vehicleId.trim().isEmpty()) {
             String vehKey = VehicleProfileStore.dialVehicleKey(vehicleId);
             SharedPreferences.Editor editor = prefs.edit();
-            if (saved.brandProfile().isDefault()) {
-                editor.remove(vehKey);
-            } else {
-                try {
-                    editor.putString(vehKey, saved.brandProfile().toJson().toString());
-                } catch (JSONException unexpected) {
-                    throw new IllegalStateException("Unable to serialize per-vehicle WearDialConfig", unexpected);
-                }
+            try {
+                editor.putString(vehKey, saved.brandProfile().toJson().toString());
+            } catch (JSONException unexpected) {
+                throw new IllegalStateException("Unable to serialize per-vehicle WearDialConfig", unexpected);
             }
             editor.apply();
         }

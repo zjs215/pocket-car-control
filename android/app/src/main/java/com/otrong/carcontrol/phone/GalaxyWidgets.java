@@ -214,6 +214,8 @@ class GalaxyWidgets implements BrandAdapter {
             new WidgetConfigurationPolicy.ConfigureSession();
     private int preferredPrimaryCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private boolean allowAdditionalCardBind;
+    private boolean requireExplicitPrimaryCard;
+    private Set<Integer> reservedSiblingCardIds = Set.of();
     private java.util.function.BiPredicate<Card, VehicleStatus> antiCrossoverCacheWriteGate;
     private boolean listening;
     private boolean hostPausedSinceResume;
@@ -230,6 +232,49 @@ class GalaxyWidgets implements BrandAdapter {
 
     void setAllowAdditionalCardBind(boolean allow) {
         this.allowAdditionalCardBind = allow;
+    }
+
+    void setRequireExplicitPrimaryCard(boolean require) {
+        this.requireExplicitPrimaryCard = require;
+    }
+
+    void setReservedSiblingCardIds(Set<Integer> siblingIds) {
+        this.reservedSiblingCardIds = (siblingIds == null || siblingIds.isEmpty())
+                ? Set.of()
+                : Set.copyOf(siblingIds);
+    }
+
+    /**
+     * Pure JVM-testable primary widget card selector enforcing same-brand multi-vehicle slot isolation:
+     * never falls back to a card ID owned by a sibling {@link VehicleProfile}, and returns
+     * {@link AppWidgetManager#INVALID_APPWIDGET_ID} when the active vehicle requires its own slot
+     * ({@code requireExplicitPrimaryCard}) and has not bound a card yet.
+     */
+    static int selectPrimaryCardId(
+            java.util.Collection<Integer> availableCardIds,
+            int preferredPrimaryCardId,
+            boolean requireExplicitPrimaryCard,
+            Set<Integer> reservedSiblingCardIds) {
+        if (availableCardIds == null || availableCardIds.isEmpty()) {
+            return AppWidgetManager.INVALID_APPWIDGET_ID;
+        }
+        Set<Integer> reserved = reservedSiblingCardIds == null ? Set.of() : reservedSiblingCardIds;
+        if (preferredPrimaryCardId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            if (availableCardIds.contains(preferredPrimaryCardId)) {
+                return preferredPrimaryCardId;
+            }
+            if (requireExplicitPrimaryCard) {
+                return AppWidgetManager.INVALID_APPWIDGET_ID;
+            }
+        } else if (requireExplicitPrimaryCard) {
+            return AppWidgetManager.INVALID_APPWIDGET_ID;
+        }
+        for (Integer id : availableCardIds) {
+            if (id != null && id != AppWidgetManager.INVALID_APPWIDGET_ID && !reserved.contains(id)) {
+                return id;
+            }
+        }
+        return AppWidgetManager.INVALID_APPWIDGET_ID;
     }
 
     void setAntiCrossoverCacheWriteGate(java.util.function.BiPredicate<Card, VehicleStatus> gate) {
@@ -407,8 +452,10 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     boolean hasDirtyPrimaryReading() {
-        if (cards.isEmpty()) return false;
-        return cards.values().iterator().next().readingDirty;
+        int primaryId = selectPrimaryCardId(
+                cards.keySet(), preferredPrimaryCardId, requireExplicitPrimaryCard, reservedSiblingCardIds);
+        Card card = primaryId == AppWidgetManager.INVALID_APPWIDGET_ID ? null : cards.get(primaryId);
+        return card != null && card.readingDirty;
     }
 
     boolean flushDirtyReadings() {
@@ -516,6 +563,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         allowAdditionalCardBind = false;
         preferredPrimaryCardId = id;
+        requireExplicitPrimaryCard = true;
         wearCache.clear(id);
         addCard(id, info, new ArrayList<>());
         // On first bind the system may have dropped the previously empty host.
@@ -999,12 +1047,11 @@ class GalaxyWidgets implements BrandAdapter {
 
     Card primary() {
         if (cards.isEmpty()) return null;
-        Card card = preferredPrimaryCardId != AppWidgetManager.INVALID_APPWIDGET_ID
-                ? cards.get(preferredPrimaryCardId)
-                : null;
-        if (card == null) {
-            card = cards.values().iterator().next();
-        }
+        int selectedId = selectPrimaryCardId(
+                cards.keySet(), preferredPrimaryCardId, requireExplicitPrimaryCard, reservedSiblingCardIds);
+        if (selectedId == AppWidgetManager.INVALID_APPWIDGET_ID) return null;
+        Card card = cards.get(selectedId);
+        if (card == null) return null;
         flushDirtyReading(card);
         return card;
     }
