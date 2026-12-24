@@ -139,6 +139,8 @@ final class BrandDirectory {
             "hyundai-kia", "现代起亚集团", "现代/起亚", "北京现代（Bluelink）· 悦达起亚（Kia Connect）· 捷尼赛思", 222);
     static final AutomakerGroup GROUP_MAZDA = new AutomakerGroup(
             "mazda", "马自达中国", "马自达", "长安马自达（悦马星空）· EZ-6 · EZ-60", 225);
+    static final AutomakerGroup GROUP_VW_ANHUI = new AutomakerGroup(
+            "vw-anhui", "大众汽车集团", "大众安徽", "大众安徽（ID. 与众）", 228);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
             "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
@@ -336,6 +338,8 @@ final class BrandDirectory {
                 "捷尼赛思 genesis jienisaisi g70 g80 gv70 gv80", 3);
         register(map, "mazda", GROUP_MAZDA, "长安马自达悦马星空（新能源车系）",
                 "马自达 长安马自达 悦马星空 mazda changanmazda yuemaxk mazida mzd ez6 ez-6 ez60 ez-60 cx5 cx-5 cx50 昂克赛拉", 1);
+        register(map, "vwanhui", GROUP_VW_ANHUI, "大众安徽官方 App（ID. 与众）",
+                "大众安徽 大众 与众 idunyx id与众 unyx vwanhui volkswagenanhui dssomobile dzah", 1);
         register(map, "ninebot", GROUP_TWO_WHEEL, "九号公司两轮电动车",
                 "九号 九号出行 九号电动车 ninebot segway jiuhao 两轮 电动车 电摩", 1);
         register(map, "yadea", GROUP_TWO_WHEEL, "雅迪科技两轮电动车",
@@ -407,6 +411,9 @@ final class BrandDirectory {
         }
         if (containsAny(combined, "mazda", "yuemaxk", "马自达", "悦马星空")) {
             return GROUP_MAZDA;
+        }
+        if (containsAny(combined, "vwanhui", "dssomobile", "大众安徽", "id.unyx", "idunyx", "与众")) {
+            return GROUP_VW_ANHUI;
         }
         if (containsAny(combined, "hyundai", "bluelink", "kia", "uvo_c", "ubivelox", "genesis", "现代", "起亚", "捷尼赛思")) {
             return GROUP_HYUNDAI_KIA;
@@ -798,6 +805,7 @@ final class BrandDirectory {
         registerPublished(map, "mazda", "长安马自达", "com.cma.yuemaxk");
         registerPublishedTwoWheel(map, "jinjian", "金箭智行", "com.jinjiankjjt.jjzx");
         registerPublished(map, "onstar", "安吉星", "com.shanghaionstar");
+        registerPublished(map, "vwanhui", "大众安徽", "com.dssomobile.oneApp");
         return Map.copyOf(map);
     }
 

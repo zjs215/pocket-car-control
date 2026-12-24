@@ -1,0 +1,103 @@
+{
+  "schema": 2,
+  "id": "VWANHUI",
+  "name": "大众安徽",
+  "version": 1,
+  "minPhoneVersionCode": 232,
+  "officialVersionName": "1.28.0",
+  "packageName": "com.dssomobile.oneApp",
+  "provider": "com.dssomobile.oneapp.app.app.cea_mm_widget.widget.cea_mm.widget_provider.big.OneAppWidgetBigProvider",
+  "officialVersion": 342014160,
+  "certificate": "1be5a57a9fddcc0edef663feaa27f8043e4ffcaee84cb888f3fe603d12736a89",
+  "layout": "ids_widget_layout_big",
+  "icon": {
+    "path": "vwanhui/v1/icon.webp",
+    "sha256": "46ac13d482056f8eed78f152d279aa8b850600ddcbd3eee402d0e9d88818f6a9"
+  },
+  "changeNotes": "新增大众安徽（ID. 与众，1.27.0 / 1.28.0）5×5 桌面车控小组件（OneAppWidgetBigProvider，兼容 5×3 中组件布局）试装适配（后台广播直控，无需跳官方 App）：官方小组件为纯车控卡片（无电量/续航/时间戳文本），采用宿主观测时间锚点，支持车名、实车图与车锁、寻车、空调 3 项远程控车；未登录或无网络遮罩可见时自动拦截。",
+  "fields": {
+    "vehicleName": "tv_app_model_name",
+    "vehicleImage": "iv_app_vehicle_picture",
+    "login": "ll_status_no_login",
+    "noCar": [
+      "ll_status_no_net"
+    ],
+    "electricBars": [
+      "pg_veh_last_charge_red"
+    ],
+    "motion": "tv_status_no_net",
+    "timePolicy": "host_observed"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_status_login",
+    "alternateLayout": [
+      "ids_widget_layout_mid",
+      "car_layout_big_new",
+      "car_layout_mid_new"
+    ],
+    "refresh": [
+      "widget_root"
+    ],
+    "iconPrefix": "ids_icon_widget_fun_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "ll_function",
+        "icon": "bt_update",
+        "label": "tv_update"
+      },
+      {
+        "container": "ll_function_2",
+        "icon": "bt_update_2",
+        "label": "tv_update_2"
+      },
+      {
+        "container": "ll_function_3",
+        "icon": "bt_update_3",
+        "label": "tv_update_3"
+      },
+      {
+        "container": "ll_function_4",
+        "icon": "bt_update_4",
+        "label": "tv_update_4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "tapLabels": [
+          "车锁"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tapLabels": [
+          "寻车",
+          "闪灯鸣笛"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "openLabels": [
+          "开启空调",
+          "打开空调"
+        ],
+        "closeLabels": [
+          "关闭空调",
+          "空调已开启",
+          "空调运行中"
+        ],
+        "tapLabels": [
+          "空调",
+          "一键备车",
+          "预热",
+          "预冷"
+        ]
+      }
+    ]
+  }
+}

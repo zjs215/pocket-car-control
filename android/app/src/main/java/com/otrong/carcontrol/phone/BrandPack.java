@@ -464,7 +464,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                 || noCars.stream().anyMatch(visible) || UNAVAILABLE.matcher(status).find()) {
             return VehicleStatus.EMPTY;
         }
-        boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible);
+        boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible)
+                || isVwAnhuiControlOnlyPanel(visible);
         String distance = firstText(text, electrics);
         String percent = firstText(text, batteries);
         if (owner == null && percent.isEmpty() && units(distance, "").percent() != null) {
@@ -647,7 +648,7 @@ record BrandPack(String id, String name, int version, String packageName, String
             long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
-            String ingeekDetail = detail.isEmpty() ? "数字钥匙车控" : detail;
+            String ingeekDetail = detail.isEmpty() ? ("VWANHUI".equals(id) ? "大众安徽车控" : "数字钥匙车控") : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
         }
         var reading = WidgetReadings.parse(totalDistance,
@@ -665,6 +666,16 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private boolean isVwAnhuiControlOnlyPanel(Predicate<String> visible) {
+        if (!"VWANHUI".equals(id)) return false;
+        if (visible.test("ll_status_no_login") || visible.test("ll_status_no_net")) return false;
+        if (!visible.test("ll_status_login")) return false;
+        return visible.test("ll_function")
+                || visible.test("ll_function_2")
+                || visible.test("ll_function_3")
+                || visible.test("ll_function_4");
     }
 
     private boolean isSvwIngeekControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
