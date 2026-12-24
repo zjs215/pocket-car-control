@@ -103,7 +103,10 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         if (command.action == CarAction.CHARGE_PORT
-                && !"ZEEKR_V1".equals(namespace) && !BrandConfig.HONGQI_NAMESPACE.equals(namespace)) return false;
+                && !"ZEEKR_V1".equals(namespace)
+                && !BrandConfig.HONGQI_NAMESPACE.equals(namespace)
+                && !BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
+                && !BrandConfig.KIA_NAMESPACE.equals(namespace)) return false;
         if (BrandConfig.LI_AUTO_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK, UNLOCK, CLIMATE, TRUNK, FIND, WINDOW_OPEN, WINDOW_CLOSE, HEAT, COOL, DEFROST,
                     LI_REMOTE, LI_FRUNK, LI_LEFT, LI_RIGHT, LI_WHEEL -> true;
@@ -384,6 +387,25 @@ final class MiHomeVoice implements VoiceAdapter {
                     TRUNK, FIND -> true;
             default -> false;
         };
+        if (BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
+                || BrandConfig.KIA_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE, HEAT,
+                    ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    TRUNK, TRUNK_OPEN, LI_FRUNK,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE, WINDOW_VENT,
+                    SUNROOF, CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE,
+                    FIND -> true;
+            default -> false;
+        };
+        if (BrandConfig.MAZDA_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    TRUNK, TRUNK_OPEN, TRUNK_CLOSE,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE,
+                    HEAT, FIND -> true;
+            default -> false;
+        };
         if (command.name().startsWith("LI_")) return false;
         if ("ZEEKR_V1".equals(namespace) || "GEELY_V1".equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK, CLIMATE, FIND -> true;
@@ -436,7 +458,9 @@ final class MiHomeVoice implements VoiceAdapter {
                 || BrandConfig.VOLVO_NAMESPACE.equals(namespace)
                 || BrandConfig.TRUMPCHI_NAMESPACE.equals(namespace)
                 || BrandConfig.BUICK_NAMESPACE.equals(namespace)
-                || BrandConfig.BAIC_NAMESPACE.equals(namespace);
+                || BrandConfig.BAIC_NAMESPACE.equals(namespace)
+                || BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
+                || BrandConfig.KIA_NAMESPACE.equals(namespace);
     }
 
     static boolean usesDedicatedUnlockButton(BrandConfig brand) {
@@ -498,6 +522,13 @@ final class MiHomeVoice implements VoiceAdapter {
         if (BrandConfig.BUICK_NAMESPACE.equals(namespace) && command == Command.ENGINE) {
             return "远程启动";
         }
+        if ((BrandConfig.BLUELINK_NAMESPACE.equals(namespace) || BrandConfig.KIA_NAMESPACE.equals(namespace))
+                && command == Command.HEAT) {
+            return "电池调节/升温";
+        }
+        if (BrandConfig.MAZDA_NAMESPACE.equals(namespace) && command == Command.HEAT) {
+            return "一键备车";
+        }
         return command.label;
     }
 
@@ -508,7 +539,9 @@ final class MiHomeVoice implements VoiceAdapter {
 
     static boolean usesStaticDirectionalButtons(String namespace) {
         return BrandConfig.BYD_NAMESPACE.equals(namespace)
-                || BrandConfig.TRUMPCHI_NAMESPACE.equals(namespace);
+                || BrandConfig.TRUMPCHI_NAMESPACE.equals(namespace)
+                || BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
+                || BrandConfig.KIA_NAMESPACE.equals(namespace);
     }
 
     static boolean usesStaticDirectionalButtons(BrandConfig brand) {

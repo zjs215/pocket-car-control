@@ -188,6 +188,13 @@ public final class BrandDirectoryTest {
                 searchSlugs(builtIns, catalog, "吉利 蓝牙钥匙"));
         assertTrue(searchSlugs(builtIns, catalog, "九号").contains("ninebot"));
         assertTrue(searchSlugs(builtIns, catalog, "两轮").contains("ninebot"));
+        assertEquals(Set.of("bluelink"), searchSlugs(builtIns, catalog, "北京现代"));
+        assertEquals(Set.of("bluelink"), searchSlugs(builtIns, catalog, "伊兰特"));
+        assertEquals(Set.of("kia"), searchSlugs(builtIns, catalog, "悦达起亚"));
+        assertEquals(Set.of("kia"), searchSlugs(builtIns, catalog, "EV5"));
+        assertEquals(Set.of("bluelink", "kia"), searchSlugs(builtIns, catalog, "现代起亚"));
+        assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "悦马星空"));
+        assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "EZ-6"));
     }
 
     @Test
@@ -257,6 +264,12 @@ public final class BrandDirectoryTest {
         assertEquals(
                 BrandDirectory.GROUP_HONDA,
                 BrandDirectory.resolveMeta("hondaconnect", "Honda CONNECT", "com.honda.hondaconnect").group());
+        assertEquals(
+                BrandDirectory.GROUP_HYUNDAI_KIA,
+                BrandDirectory.resolveMeta("genesis_cn", "捷尼赛思", "com.ubivelox.genesis_c").group());
+        assertEquals(
+                BrandDirectory.GROUP_MAZDA,
+                BrandDirectory.resolveMeta("cma_mazda", "长安马自达", "com.cma.yuemaxk").group());
         assertEquals(
                 BrandDirectory.GROUP_TWO_WHEEL,
                 BrandDirectory.resolveMeta("ninebot", "九号出行", "cn.ninebot.ninebot").group());

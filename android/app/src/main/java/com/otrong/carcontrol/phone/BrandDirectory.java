@@ -135,6 +135,10 @@ final class BrandDirectory {
             "bmw", "宝马集团", "宝马", "华晨宝马 · 进口宝马 · MINI", 210);
     static final AutomakerGroup GROUP_TESLA = new AutomakerGroup(
             "tesla", "特斯拉", "特斯拉", "Tesla Model 3 / Y / S / X", 220);
+    static final AutomakerGroup GROUP_HYUNDAI_KIA = new AutomakerGroup(
+            "hyundai-kia", "现代起亚集团", "现代/起亚", "北京现代（Bluelink）· 悦达起亚（Kia Connect）· 捷尼赛思", 222);
+    static final AutomakerGroup GROUP_MAZDA = new AutomakerGroup(
+            "mazda", "马自达中国", "马自达", "长安马自达（悦马星空）· EZ-6 · EZ-60", 225);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
             "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
@@ -324,6 +328,14 @@ final class BrandDirectory {
                 "宝马 华晨宝马 迷你 bmw mini mybmw baoma bm 3系 5系 x3 x5 i3 ix3", 1);
         register(map, "tesla", GROUP_TESLA, "Tesla 官方 App",
                 "特斯拉 tesla tesila tsl model3 modely models modelx", 1);
+        register(map, "bluelink", GROUP_HYUNDAI_KIA, "北京现代 / 现代进口官方车联",
+                "现代 北京现代 现代汽车 bluelink hyundai ubivelox xiandai xd 伊兰特 索纳塔 途胜 胜达 库斯途 帕里斯帝 沐飒 ioniq5n", 1);
+        register(map, "kia", GROUP_HYUNDAI_KIA, "悦达起亚 / 起亚进口官方车联",
+                "起亚 悦达起亚 东风悦达起亚 kia kiaconnect uvo ubivelox qiya qy ev5 ev6 k3 k5 狮铂拓界 赛图斯 嘉华 索奈", 2);
+        register(map, "genesis", GROUP_HYUNDAI_KIA, "现代汽车集团豪华品牌捷尼赛思",
+                "捷尼赛思 genesis jienisaisi g70 g80 gv70 gv80", 3);
+        register(map, "mazda", GROUP_MAZDA, "长安马自达悦马星空（新能源车系）",
+                "马自达 长安马自达 悦马星空 mazda changanmazda yuemaxk mazida mzd ez6 ez-6 ez60 ez-60 cx5 cx-5 cx50 昂克赛拉", 1);
         register(map, "ninebot", GROUP_TWO_WHEEL, "九号公司两轮电动车",
                 "九号 九号出行 九号电动车 ninebot segway jiuhao 两轮 电动车 电摩", 1);
         register(map, "yadea", GROUP_TWO_WHEEL, "雅迪科技两轮电动车",
@@ -390,6 +402,12 @@ final class BrandDirectory {
         }
         if (containsAny(combined, "chery", "jetour", "exeed", "icar", "奇瑞", "捷途", "星途")) {
             return GROUP_CHERY;
+        }
+        if (containsAny(combined, "mazda", "yuemaxk", "马自达", "悦马星空")) {
+            return GROUP_MAZDA;
+        }
+        if (containsAny(combined, "hyundai", "bluelink", "kia", "uvo_c", "ubivelox", "genesis", "现代", "起亚", "捷尼赛思")) {
+            return GROUP_HYUNDAI_KIA;
         }
         if (containsAny(combined, "changan", "deepal", "oushang", "qiyuan", "avatar", "avatr", "长安", "深蓝", "启源", "阿维塔")) {
             return GROUP_CHANGAN;
@@ -773,6 +791,9 @@ final class BrandDirectory {
         registerPublished(map, "hondaconnect", "智导互联", "com.honda.vspAppAndroid");
         registerPublishedTwoWheel(map, "tailg", "台铃智能", "com.tailg.run.intelligence");
         registerPublishedTwoWheel(map, "niu", "小牛电动", "com.niu.cloud");
+        registerPublished(map, "bluelink", "现代 Bluelink", "com.ubivelox.bluelink_c");
+        registerPublished(map, "kia", "起亚 Kia Connect", "com.ubivelox.uvo_c");
+        registerPublished(map, "mazda", "长安马自达", "com.cma.yuemaxk");
         return Map.copyOf(map);
     }
 

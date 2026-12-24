@@ -50,6 +50,9 @@
 - [智导互联 v2](hondaconnect-v2.brandpack)
 - [台铃智能 v1](tailg-v1.brandpack)（两轮电动车 · 需跳官方App确认弹窗执行）
 - [小牛电动 v1](niu-v1.brandpack)（两轮电动车 · 需跳官方App执行）
+- [现代 Bluelink v1](bluelink-v1.brandpack)
+- [起亚 Kia Connect v1](kia-v1.brandpack)
+- [长安马自达 v1](mazda-v1.brandpack)
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -372,3 +375,21 @@
 - 对应官方 App：`小牛电动` `5.22.0`（`versionCode=51052200`，`com.niu.cloud`，开发者：北京牛电科技有限责任公司，备案号 `京ICP备15010724号-3A`），签名证书 SHA-256：`8148bfc27a7e15a36ab137da007f870e7e0e60489f9eb3e756b16f7061a4e9ac`。
 - 目标组件：`com.niu.appwidget.widget.AppWidgetInfoLargeComm`（4×2 可拉伸车控布局 `app_widget_info_comm_4x2`，兼容 `4x3` / `4x4` / `4x6`、车控+地图布局 `app_widget_info_map_comm_4x4` / `4x6` 及荣耀桌面同构布局 `app_widget_info_large` / `app_widget_info_and_map`；请勿绑定无车控栏的 2×2 纯车况小卡 `AppWidgetInfoSmallComm` 或纯地图卡）。
 - 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，需跳官方 App 执行）：官方 `AndroidManifest.xml` 核实小组件 Receiver 仅处理刷新广播，车控点击统一通过透明导出页 `AppWidgetEmptyActivity`（`com.niu.cloud.WIDGET_CLICK`）跳前台执行，按规则显式标记 `"foregroundLaunch": true`（两轮电动车通用蓝牙钥匙保持 `LockMode.NONE` 禁用）；支持车辆昵称（`tvNickName`）、纯数字电量与预估续航（`tvBatteryCount` / `tvMileage`）、状态提示（`tvHint`）、实车图（`ivCar`）及相对/时钟更新时间同步（`tvBottomHint` / `tvUpdateTime` + `host_observed` 兜底），未登录层（`llNoLogin`）可见时自动拦截。底部操作栏（`rlLock`、`rlPower`、`rlCall`、`rlCushion`，前缀 `icon_app_widget_opt_`）支持双向车锁（`lock_close` / `lock_open`）、电源启停（`power_on` -> `ENGINE` 显式文案「电源」：`power_close` / `power_open`，自动隔离异常态 `power_error`）、寻车鸣笛（`call_close`）与开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」：`cons_close` / `cons_open`），严格隔离空调/车窗/燃油等四轮专属字段，接入米家语音（`NIU_EXTERNAL`）与系统快捷磁贴。
+
+## 现代 Bluelink v1（`bluelink-v1.brandpack`）
+
+- 对应官方 App：`Bluelink` `5.11`（`versionCode=510`，`com.ubivelox.bluelink_c`，开发者/运营主体：现代汽车集团在华合资车联网主体「北京奥图思为信息技术有限公司」，备案号 `京ICP备14009013号-4A`，覆盖北京现代及现代进口支持 Bluelink 车型），签名证书 SHA-256：`2ec98f9676d6c609aa11897065fcbdb7d6c4d7ec3568683ff6d6995fbb358f08`。
+- 目标组件：`com.ubivelox.bluelink_c.widget.WidgetProvider`（4×2 布局 `bluelink_widget`）。
+- 试装适配（`minPhoneVersionCode: 203`，后台广播直控 `foregroundLaunch: false`，真机快照 `FB-261224-TXLG` 交叉核验 `redirectedToOfficialApp: false` + `ACTION_REQUEST_REMOTE_1..3` 广播派发）：支持车名（`widget_title`）、综合续航（`widget_distance_value`）、插混/增程纯电续航（`widget_erev_plug_distance_value`）、电量百分比（`widget_ev_fuel_value`）、燃油量百分比/续航（`widget_fuel_value`）、剩余充电时间（`widget_charging_value`）及分钟级更新时间（`widget_update_time`，`MM.dd HH:mm`）兼刷新区（`widget_refresh_btn`）与配置入口（`widget_config_btn`）回读，未登录/未注册层（`widget_empty`）或指令遮罩（`loading`）可见时自动拦截。右侧三静态快捷槽位 `icon_buttons`（`btn_Instruction_1..3` / `img_Instruction_1..3` / `txt_Instruction_1..3`，前缀 `_icon_`）结合矢量图标与中文标签双模识别十二项后台车控：独立解锁（`door_unlock`）、独立上锁（`door_lock`）、空调（`climate_on` / `climate_fast_cooling` 开启，`climate_off` 关闭）、电池调节/极速升温（`climate_fast_heating` / `battery_precondition_on` 开启，`battery_precondition_off` 关闭）、引擎启停（`engine_start` / `engine_stop`）、后备箱（`trunk_open` 解锁 / `power_tail_trunke` 电动尾门）、前备厢（`front_open`）、车窗（`window_open` / `window_close`）、车窗通风（`window_ventilation`）、天窗（`sunroof_open` / `sunroof_close`）、充电口盖（`charging_door_open` / `charging_door_close`）与闪灯鸣笛寻车（`horn_light` / `light` / `find_my_car`）；官方小组件快捷按钮不会随车况自动翻转，已接入 `usesStaticDirectionalButtons` 缺按钮引导、米家语音（`BLUELINK_EXTERNAL` 共 21 条指令）、OPPO 小布确认页、系统快捷磁贴及 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙联动。
+
+## 起亚 Kia Connect v1（`kia-v1.brandpack`）
+
+- 对应官方 App：`Kia Connect` `5.06`（`versionCode=425`，`com.ubivelox.uvo_c`，开发者/运营主体：现代起亚在华合资车联网主体「北京奥图思为信息技术有限公司」，备案号 `京ICP备14009013号-5A`，覆盖悦达起亚及起亚进口支持 Kia Connect / UVO 车型），签名证书 SHA-256：`2ec98f9676d6c609aa11897065fcbdb7d6c4d7ec3568683ff6d6995fbb358f08`（与现代 Bluelink 同证书同套 Ubivelox 小组件架构）。
+- 目标组件：`com.ubivelox.bluelink_c.widget.WidgetProvider`（4×2 布局 `bluelink_widget`）。
+- 试装适配（`minPhoneVersionCode: 203`，后台广播直控 `foregroundLaunch: false`）：与现代 Bluelink 共用同构视图树与 `_icon_*` 矢量车控资源体系，支持车名、综合/插混续航、电量/油量百分比、剩余充电时间及分钟级更新时间回读，三静态快捷槽位识别独立解锁、独立上锁、空调、电池调节/升温、引擎、后备箱/电动尾门、前备厢、车窗、车窗通风、天窗、充电口盖与闪灯鸣笛寻车十二项后台车控，接入米家语音（`KIA_EXTERNAL` 共 21 条指令）、OPPO 小布确认页、系统快捷磁贴及 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙联动。
+
+## 长安马自达 v1（`mazda-v1.brandpack`）
+
+- 对应官方 App：`悦马星空` `v1.0.75`（`versionCode=105`，`com.cma.yuemaxk`，开发者：长安马自达汽车有限公司，备案号 `苏ICP备11081080号-3A`），签名证书 SHA-256：`4ac7934612c13176f9a0c5379d0079239b3206b7399cb74dcc2e03039612d526`。
+- 目标组件：`com.cma.yuemaxk.desktopwidget.NewAppWidgetMedium`（4×2 车控布局 `new_app_widget2`，同时兼容 4×4 大号车控组件 `NewAppWidgetBig` / `new_app_widget3`；请勿绑定无车控按钮槽位的 2×2 小号组件 `NewAppWidgetSmall` / `new_app_widget`）。
+- 试装适配（`minPhoneVersionCode: 203`，后台广播直控 `foregroundLaunch: false`）：官方组件仅在绑定新能源车型（如 MAZDA EZ-6 / EZ-60 纯电及增程版）时展示 `energyCarTypeLayout` 车况车控面板；纯燃油车型官方卡片仅展示 `oilCarTypeLayout`（预约维保/上门取车/维保信息/商城四项服务入口，无车况及远控按钮），将与未登录层（`noLoginLayout`）、未绑车层（`noBindLayout`）和无数据层（`carNoDataLayout`）一并自动拦截以避免误授权。支持车辆昵称（`txtMyCarName`）、实车图片（`imgCar`）、综合续航（`txtEndurance`）、增程纯电与燃油分项续航（`textRemainedPowerMile` / `textFuelLevel`，按父容器可见性自动适配纯电与增程）及分钟级更新时间（`txtUpdateTime`）兼刷新/设置区（`imgReFresh` / `imgSetting`）回读。底部四槽 `icon_buttons`（`imgCarFunction1..4`，前缀 `widget_car_`，兼容中号与 `_big` 大号两套图标）按长安/深蓝同源有状态图标语义识别六项后台车控：车锁（`lock` 已闭锁点击解锁 / `unlock` 已解锁点击上锁）、空调（`air_conditioner` 开启 / `air_conditioner_open` 关闭）、后备箱（`trunk_close` 开启 / `trunk_open` 关闭）、车窗（`window_close` 开窗留缝 / `window_open_seams` 关窗）、一键备车（`prepare`）与寻车（`search`），接入米家语音（`MAZDA_EXTERNAL` 共 16 条指令）、OPPO 小布确认页、系统快捷磁贴及 `STATEFUL_SINGLE` 通用蓝牙靠近钥匙联动。
