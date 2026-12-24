@@ -181,4 +181,16 @@ public final class WearableCardModelTest {
         assertTrue(WearableCardModel.BLUEOS_INSTALL_GUIDE_MESSAGE.contains("OrbitV"));
         assertTrue(WearableCardModel.BLUEOS_INSTALL_GUIDE_MESSAGE.contains("Lite"));
     }
+
+    @Test public void pendingInstallerFlashSuppressesHomeCardUpdateAlertAndShowsAwaitingOpenSummary() {
+        WearVersionTracker.Snapshot pendingLatest = new WearVersionTracker.Snapshot(
+                "0.7.8", WearVersionTracker.LABEL_VELA, false, "0.8.0", "小米手环 9", false);
+        assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
+                WearDeviceMode.XIAOMI_VELA, pendingLatest, "0.8.0", false));
+        assertEquals("已刷入 v0.8.0 · 待打开",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.XIAOMI_VELA, pendingLatest, "0.8.0", false, "", false, ""));
+        assertFalse(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.XIAOMI_VELA, pendingLatest, "0.8.0", false, false, false));
+    }
 }

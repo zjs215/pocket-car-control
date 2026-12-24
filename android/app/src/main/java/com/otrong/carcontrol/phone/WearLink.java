@@ -412,6 +412,8 @@ final class WearLink {
             xiaomiTransport = xiaomi;
             xiaomi.setDeviceMode(deviceMode());
             xiaomi.setPreferBluetoothWatch(discovery != null && discovery.prefersWatch());
+            xiaomi.setPendingAutoLaunchGate(
+                    () -> WearVersionTracker.consumeAutoLaunchPendingVela(WearVersionTracker.prefsStore(prefs)));
         }
         transport.connect();
     }
@@ -498,6 +500,25 @@ final class WearLink {
                 hasBlueOsTarget(),
                 hasZeppTarget(),
                 prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+    }
+
+    boolean recordPendingWearInstall(ModuleRegistry.Wear transport,
+                                     String version,
+                                     boolean lite,
+                                     String deviceLabel,
+                                     long installedAtMs) {
+        boolean changed = WearVersionTracker.recordPendingInstall(
+                WearVersionTracker.prefsStore(prefs),
+                transport,
+                version,
+                lite,
+                deviceLabel,
+                installedAtMs);
+        XiaomiLink xiaomi = vela();
+        if (xiaomi != null && transport == ModuleRegistry.Wear.VELA) {
+            xiaomi.tryLaunchPendingWearApp();
+        }
+        return changed;
     }
 
     boolean isVelaLiteActive() {

@@ -137,4 +137,33 @@ public final class WearInstallerLinkTest {
         assertFalse(UpdateApkProvider.isAllowedAssetName("other.apk"));
         assertFalse(UpdateApkProvider.isAllowedAssetName(null));
     }
+
+    @Test
+    public void parsesInstallerStatusAndFormatsPendingInstallButtonLabel() {
+        WearInstallerLink.InstallerWearStatus velaLite = WearInstallerLink.parseInstallerWearStatus(
+                " 0.8.0 ", "vela", true, " 小米手环 9 ", 1766500000L);
+        assertNotNull(velaLite);
+        assertEquals(ModuleRegistry.Wear.VELA, velaLite.transport());
+        assertEquals("0.8.0", velaLite.version());
+        assertTrue(velaLite.lite());
+        assertEquals("小米手环 9", velaLite.deviceLabel());
+
+        WearInstallerLink.InstallerWearStatus watch = WearInstallerLink.parseInstallerWearStatus(
+                "0.8.2", "android_watch", true, "小米 Watch S4 Sport", 1766500100L);
+        assertNotNull(watch);
+        assertEquals(ModuleRegistry.Wear.SPP, watch.transport());
+        assertFalse("watch APK never marks Vela Lite", watch.lite());
+
+        assertNull(WearInstallerLink.parseInstallerWearStatus("", "vela", false, "", 0L));
+
+        WearVersionTracker.Snapshot pendingUpToDate = new WearVersionTracker.Snapshot(
+                "0.7.8", WearVersionTracker.LABEL_VELA, false, "0.8.0", "小米手环 9", false);
+        assertEquals("已刷入 v0.8.0（打开表端即可同步） · 重装",
+                WearInstallerLink.buttonLabel(true, pendingUpToDate, "0.8.0"));
+
+        WearVersionTracker.Snapshot pendingStillOutdated = new WearVersionTracker.Snapshot(
+                "0.7.8", WearVersionTracker.LABEL_VELA, false, "0.7.9", "小米手环 9", false);
+        assertEquals("更新腕上车控至 v0.8.0 · 打开安装助手",
+                WearInstallerLink.buttonLabel(true, pendingStillOutdated, "0.8.0"));
+    }
 }

@@ -345,6 +345,7 @@ public final class MainActivity extends Activity {
                     }
                     @Override public WearDeviceMode wearDeviceMode() { return app.wearDeviceMode(); }
                     @Override public WearVersionTracker.Snapshot wearVersionSnapshot() { return app.wearVersionSnapshot(); }
+                    @Override public void syncInstallerWearStatus() { app.syncInstallerWearStatus(); }
                     @Override public boolean isBlueOsLiteActive() { return app.isBlueOsLiteActive(); }
                     @Override public boolean isCompanionVehicleReady() {
                         return !app.needsBrandSelection() && app.widgets != null && app.widgets.primary() != null;
@@ -575,6 +576,7 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+        app.syncInstallerWearStatus();
         handleConfirmationIntent(entry);
         handleWearInstallerReturn(entry);
         if (brandCenter != null && entry != null) brandCenter.handleDeepLink(entry);

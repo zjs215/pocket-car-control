@@ -1578,6 +1578,27 @@ public final class GarageApp extends Application {
 
     String installedWearVersion() { return link.wearVersionSnapshot().version(); }
 
+    boolean recordPendingWearInstall(ModuleRegistry.Wear transport,
+                                     String version,
+                                     boolean lite,
+                                     String deviceLabel,
+                                     long installedAtMs) {
+        boolean changed = link.recordPendingWearInstall(transport, version, lite, deviceLabel, installedAtMs);
+        if (changed) changed();
+        return changed;
+    }
+
+    boolean syncInstallerWearStatus() {
+        WearInstallerLink.InstallerWearStatus status = WearInstallerLink.queryInstallerWearStatus(this);
+        if (status == null) return false;
+        return recordPendingWearInstall(
+                status.transport(),
+                status.version(),
+                status.lite(),
+                status.deviceLabel(),
+                status.installedAtMs());
+    }
+
     void setWearDeviceMode(WearDeviceMode mode) {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
         if (target == link.deviceMode()) return;

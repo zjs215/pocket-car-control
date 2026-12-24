@@ -23,6 +23,8 @@ final class CompanionBridge {
     static final String EXTRA_INSTALLED_WEAR_TARGET = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_TARGET";
     static final String EXTRA_INSTALLED_WEAR_VERSION = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_VERSION";
     static final String EXTRA_INSTALLED_WEAR_DEVICE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_DEVICE";
+    static final String EXTRA_INSTALLED_WEAR_LITE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_LITE";
+    static final String EXTRA_INSTALLED_WEAR_AT_MS = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_AT_MS";
 
     enum TargetTab {
         DEFAULT,
@@ -133,6 +135,16 @@ final class CompanionBridge {
                                             InstallTarget installedTarget,
                                             String installedVersion,
                                             String deviceLabel) {
+        return buildVerifyWearableIntent(
+                pm, phonePackage, installedTarget, installedVersion, deviceLabel, System.currentTimeMillis());
+    }
+
+    static Intent buildVerifyWearableIntent(PackageManager pm,
+                                            String phonePackage,
+                                            InstallTarget installedTarget,
+                                            String installedVersion,
+                                            String deviceLabel,
+                                            long installedAtMs) {
         if (pm == null || phonePackage == null || phonePackage.isEmpty()) return null;
         Intent launch = pm.getLaunchIntentForPackage(phonePackage);
         if (launch == null) return null;
@@ -141,6 +153,10 @@ final class CompanionBridge {
         launch.putExtra(EXTRA_INSTALLED_WEAR_TARGET, wearTargetHint(installedTarget));
         launch.putExtra(EXTRA_INSTALLED_WEAR_VERSION, installedVersion == null ? "" : installedVersion.trim());
         launch.putExtra(EXTRA_INSTALLED_WEAR_DEVICE, deviceLabel == null ? "" : deviceLabel.trim());
+        launch.putExtra(EXTRA_INSTALLED_WEAR_LITE, installedTarget == InstallTarget.BAND_LITE);
+        if (installedAtMs > 0) {
+            launch.putExtra(EXTRA_INSTALLED_WEAR_AT_MS, installedAtMs);
+        }
         return launch;
     }
 }

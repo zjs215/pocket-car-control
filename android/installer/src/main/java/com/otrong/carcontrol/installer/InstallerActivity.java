@@ -96,6 +96,7 @@ public final class InstallerActivity extends Activity {
     private Boolean companionVehicleReadyHint;
     private String companionBrandHint = "";
     private String lastInstalledWearVersion = "";
+    private long lastInstalledWearAtMs;
     private TextView phoneCompanionHint;
     private LinearLayout watchCompleteBox;
 
@@ -150,6 +151,7 @@ public final class InstallerActivity extends Activity {
             }
             companionBrandHint = savedState.getString("companionBrandHint", "");
             lastInstalledWearVersion = savedState.getString("lastInstalledWearVersion", "");
+            lastInstalledWearAtMs = savedState.getLong("lastInstalledWearAtMs", 0L);
         }
         try {
             packages = new BundledPackages(getAssets());
@@ -254,6 +256,9 @@ public final class InstallerActivity extends Activity {
                 useFeedbackSection(FeedbackSection.WEARABLE);
                 InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
             }
+            @Override public void onWatchVersionProbed(String installedVersion) {
+                persistWearableInstallStatus(InstallTarget.WATCH, installedVersion);
+            }
             @Override public int accentColor() { return COLOR_ACCENT; }
             @Override public int secondaryColor() { return COLOR_SECONDARY; }
         });
@@ -350,7 +355,7 @@ public final class InstallerActivity extends Activity {
                         InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
                     }
                     @Override public void onWearablePackageSent(InstallTarget installedTarget, String installedVersion) {
-                        lastInstalledWearVersion = installedVersion == null ? "" : installedVersion;
+                        persistWearableInstallStatus(installedTarget, installedVersion);
                     }
                     @Override public void setStatus(String message) {
                         useFeedbackSection(FeedbackSection.WEARABLE);
@@ -1250,6 +1255,7 @@ public final class InstallerActivity extends Activity {
         }
         state.putString("companionBrandHint", companionBrandHint);
         state.putString("lastInstalledWearVersion", lastInstalledWearVersion);
+        state.putLong("lastInstalledWearAtMs", lastInstalledWearAtMs);
         super.onSaveInstanceState(state);
     }
 
@@ -1366,6 +1372,23 @@ public final class InstallerActivity extends Activity {
         return null;
     }
 
+    private void persistWearableInstallStatus(InstallTarget installedTarget, String installedVersion) {
+        lastInstalledWearVersion = installedVersion == null ? "" : installedVersion.trim();
+        long nowMs = System.currentTimeMillis();
+        String deviceLabel = selectedWearable != null
+                ? getString(selectedWearable.label)
+                : getString(R.string.wearable_product);
+        if (WearInstallStatusStore.recordInstall(
+                WearInstallStatusStore.prefsStore(
+                        getSharedPreferences(WearInstallStatusStore.PREFS_NAME, MODE_PRIVATE)),
+                installedTarget,
+                lastInstalledWearVersion,
+                deviceLabel,
+                nowMs)) {
+            lastInstalledWearAtMs = nowMs;
+        }
+    }
+
     private void openCompanionForWearVerification(InstallTarget installedTarget, String installedVersion) {
         String deviceLabel = selectedWearable != null
                 ? getString(selectedWearable.label)
@@ -1375,7 +1398,8 @@ public final class InstallerActivity extends Activity {
                 InstallTarget.PHONE.packageName,
                 installedTarget,
                 installedVersion,
-                deviceLabel);
+                deviceLabel,
+                lastInstalledWearAtMs);
         if (verify != null) {
             try {
                 startActivity(verify);
@@ -1392,7 +1416,7 @@ public final class InstallerActivity extends Activity {
     private void showWearableInstallComplete(InstallTarget installedTarget,
                                              String installedVersion,
                                              String statusMessage) {
-        lastInstalledWearVersion = installedVersion == null ? "" : installedVersion;
+        persistWearableInstallStatus(installedTarget, installedVersion);
         if (installedTarget == InstallTarget.WATCH && watchCompleteBox != null) {
             watchCompleteBox.setVisibility(View.VISIBLE);
         }

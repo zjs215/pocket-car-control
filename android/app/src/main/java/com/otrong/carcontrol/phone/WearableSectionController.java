@@ -400,6 +400,14 @@ final class WearableSectionController {
         String targetHint = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_TARGET);
         String installedVer = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_VERSION);
         String deviceLabel = intent.getStringExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_DEVICE);
+        boolean installedLite = intent.getBooleanExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_LITE, false);
+        long installedAtMs = intent.getLongExtra(WearInstallerLink.EXTRA_INSTALLED_WEAR_AT_MS, 0L);
+        app.recordPendingWearInstall(
+                WearInstallerLink.transportForTargetHint(targetHint),
+                installedVer,
+                installedLite,
+                deviceLabel,
+                installedAtMs);
         WearDeviceMode currentMode = app.wearDeviceMode();
         WearDeviceMode reconciled = WearInstallerLink.reconcileModeAfterInstall(currentMode, targetHint);
         if (reconciled != currentMode) {
@@ -421,7 +429,8 @@ final class WearableSectionController {
         }
         WearDeviceMode mode = app.wearDeviceMode();
         boolean serviceRunning = app.hasService();
-        String installedWear = app.installedWearVersion();
+        WearVersionTracker.Snapshot wearSnap = app.wearVersionSnapshot();
+        String installedWear = wearSnap.version();
         String latestWear = latestWearVersionSupplier.get();
         List<String> devices = app.link.connectedDevices();
         boolean hasConnectedDevice = !devices.isEmpty();
@@ -481,12 +490,13 @@ final class WearableSectionController {
 
         if (wearInstallerButton != null) {
             boolean showInstallerCta = WearableCardModel.shouldShowTopLevelInstallerCta(
-                    mode, installedWear, latestWear, hasConnectedDevice);
+                    mode, wearSnap, latestWear, hasConnectedDevice);
             wearInstallerButton.setVisibility(showInstallerCta ? View.VISIBLE : View.GONE);
             if (showInstallerCta) {
                 boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
-                wearInstallerButton.setActivated(WearInstallerLink.hasWearUpdate(installedWear, latestWear));
+                wearInstallerButton.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
+                wearInstallerButton.setActivated(
+                        WearInstallerLink.hasWearUpdate(wearSnap.effectiveVersion(), latestWear));
             }
         }
 
@@ -562,14 +572,14 @@ final class WearableSectionController {
             boolean zeppPending = app.link.hasPendingZeppPair();
             String devSummary = WearableCardModel.deviceTileSummary(
                     mode,
-                    installedWear,
+                    wearSnap,
                     latestWear,
                     blueOsBound,
                     blueOsBound ? app.link.blueOsTargetSummary() : "",
                     zeppBound,
                     zeppBound ? app.link.zeppTargetSummary() : "");
             boolean highlighted = WearableCardModel.isDeviceTileHighlighted(
-                    mode, installedWear, latestWear, blueOsBound, zeppBound, zeppPending);
+                    mode, wearSnap, latestWear, blueOsBound, zeppBound, zeppPending);
             deviceTileSummary.setText(devSummary);
             deviceTile.setActivated(highlighted);
             if (highlighted != deviceTileHighlighted) {
@@ -948,7 +958,9 @@ final class WearableSectionController {
         Runnable syncModal = () -> {
             WearDeviceMode mode = app.wearDeviceMode();
             boolean running = app.hasService();
-            String installedWear = app.installedWearVersion();
+            WearVersionTracker.Snapshot wearSnap = app.wearVersionSnapshot();
+            String installedWear = wearSnap.version();
+            String effectiveWear = wearSnap.effectiveVersion();
             String latestWear = latestWearVersionSupplier.get();
             List<String> devices = app.link.connectedDevices();
 
@@ -970,11 +982,17 @@ final class WearableSectionController {
             installerCard.setVisibility(showInstaller ? View.VISIBLE : View.GONE);
             if (showInstaller) {
                 boolean hasInstaller = WearInstallerLink.isInstallerInstalled(activity.getPackageManager());
-                boolean hasUpdate = WearInstallerLink.hasWearUpdate(installedWear, latestWear);
-                installerDesc.setText(AppUpdater.isVersion(installedWear)
-                        ? "已记录当前表端版本：v" + installedWear.trim() + (hasUpdate ? "（检测到新版本 v" + latestWear.trim() + "）" : "，可随时重装或切换穿戴端")
-                        : "首次使用或更换手表 / 手环时，可通过车控安装助手一键刷入表端安装包");
-                openInstallerBtn.setText(WearInstallerLink.buttonLabel(hasInstaller, installedWear, latestWear));
+                boolean hasUpdate = WearInstallerLink.hasWearUpdate(effectiveWear, latestWear);
+                if (wearSnap.hasPendingInstall() && effectiveWear.equals(wearSnap.pendingInstalledVersion())) {
+                    installerDesc.setText("安装助手已刷入表端 v" + effectiveWear
+                            + "（在穿戴设备上打开一次「腕上车控」即可完成连接同步）");
+                } else if (AppUpdater.isVersion(installedWear)) {
+                    installerDesc.setText("已记录表端版本：v" + installedWear.trim()
+                            + (hasUpdate ? "（检测到新版本 v" + latestWear.trim() + "）" : "，可随时重装或切换穿戴端"));
+                } else {
+                    installerDesc.setText("首次使用或更换手表 / 手环时，可通过车控安装助手一键刷入表端安装包");
+                }
+                openInstallerBtn.setText(WearInstallerLink.buttonLabel(hasInstaller, wearSnap, latestWear));
                 openInstallerBtn.setActivated(hasUpdate);
             }
 

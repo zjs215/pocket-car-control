@@ -38,6 +38,7 @@ final class WatchInstallController {
         void refreshUpdates();
         void setStatus(String message);
         void showWearableInstallComplete(InstallTarget installedTarget, String installedVersion, String message);
+        default void onWatchVersionProbed(String installedVersion) {}
         int accentColor();
         int secondaryColor();
     }
@@ -606,6 +607,9 @@ final class WatchInstallController {
         watchReading = false;
         watchRead = read;
         watchedVersion = version;
+        if (read && version != null && GitHubRelease.isVersion(version.version())) {
+            host.onWatchVersionProbed(version.version());
+        }
         host.refreshUpdates();
     }
 }
