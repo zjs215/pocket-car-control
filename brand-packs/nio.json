@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "NIO",
   "name": "蔚来",
-  "version": 1,
-  "minPhoneVersionCode": 180,
+  "version": 2,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "6.11.1",
   "packageName": "cn.com.weilaihui3",
   "provider": "com.kcube.app.widget.AppWidgetProviderA",
@@ -11,10 +11,10 @@
   "certificate": "c0a6c95c1f3ae60e8e20bec7574d110a62e602a194f48da57c0a60a6ceedb86d",
   "layout": "appwidget_layout_a",
   "icon": {
-    "path": "nio/v1/icon.webp",
+    "path": "nio/v2/icon.webp",
     "sha256": "cfa3bf966ec0fb485d608efb54c78b6f854e3f98241265e768c2dbd9ae271d55"
   },
-  "changeNotes": "新增蔚来 4x2 中号小组件试装适配：支持纯电续航、电量百分比与进度条车况同步，车锁、空调、尾门、车窗、寻车、一键除雪六项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "蔚来 v2：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合语音或快捷磁贴可顺畅控车）；继续支持蔚来 4x2 中号小组件（AppWidgetProviderA）纯电续航、电量同步及车锁、空调、尾门、车窗、寻车、一键除雪六项车控。",
   "fields": {
     "login": "empty_tip_text",
     "electric": "tv_state_text_1",
@@ -135,6 +135,7 @@
           "car_defrost_on"
         ]
       }
-    ]
+    ],
+    "foregroundLaunch": true
   }
 }

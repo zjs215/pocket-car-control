@@ -61,7 +61,7 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 | **深蓝汽车** | `v4` | `deepal.com.cn.app`（`CarAppWidgetMedium` 4×2 中号车主组件） | 纯电/增程续航、电量；四槽识别车锁、空调、后备箱、寻车（含纯闪灯）、切换车窗、哨兵模式 | `DEEPAL_EXTERNAL` |
 | **长安引力域** | `v2` | `com.changan.uni`（`CarWidget4x2`） | 纯油/插混/纯电续航与油电进度条、点号时间；闭锁、解锁、空调、寻车/鸣笛（自动隔离 `_dis` 灰态并兼容 `AutoSize` 缩放） | `CHANGAN_EXTERNAL` |
 | **长城汽车** | `v1` | `com.gwm.fusion`（`MiddleAppWidgetProvider` 4×2，含哈弗/魏牌/坦克/欧拉/长城炮） | 插混/纯电/纯油/双油箱车况；闭锁、解锁、空调、切换车窗（跳过未学习防夹）、寻车、尾门 | `GWM_EXTERNAL` |
-| **蔚来** | `v1` | `cn.com.weilaihui3`（`AppWidgetProviderA` 4×2） | 纯电续航、电量、中英文与相对时间；双槽矢量轮廓识别车锁、空调、尾门、车窗、寻车、一键除雪 | `NIO_EXTERNAL` |
+| **蔚来** | `v2` | `cn.com.weilaihui3`（`AppWidgetProviderA` 4×2） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；纯电续航、电量、中英文与相对时间；双槽矢量轮廓识别车锁、空调、尾门、车窗、寻车、一键除雪 | `NIO_EXTERNAL` |
 | **乐道** | `v1` | `com.nio.alps`（`RbAppWidgetProvider2x4` 4×2） | 纯电续航、电量、双行状态与相对时间；双槽矢量轮廓识别车锁、空调、后备箱、车窗、寻车、车辆守卫（哨兵） | `ONVO_EXTERNAL` |
 | **零跑** | `v2` | `com.dahua.leapmotor`（`AlphaWidgetProvider` 4×2 车主大组件） | **需跳官方App（手机解锁态配合语音/快捷磁贴可用）**；纯电/增程双续航、三态油电条、相对时间；独立解锁、独立闭锁、空调、后备箱 | `LEAPMOTOR_EXTERNAL` |
 | **岚图** | `v1` | `com.voyah.fassistant`（`BigCarWidgetProviderNewStyle` 新版 4×2） | 综合与纯电/插混续航、电量、多通道时间；车锁、车窗、寻车及可选空调（跳过扫一扫入口） | `VOYAH_EXTERNAL` |

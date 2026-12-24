@@ -31,13 +31,19 @@ public final class NioBrandPackTest {
     }
 
     @Test public void verifiesSignedNioPackDualIconSlotsAndStatefulControls() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("nio-v1.brandpack"));
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("nio-v2.brandpack"));
+        assertEquals("50d365f3cdc03364",
+                new JSONObject(new String(signed, StandardCharsets.UTF_8)).getString("kid"));
         BrandPack pack = BrandPackStore.verified(signed);
+        byte[] rawJson = Files.readAllBytes(brandPacksDir().resolve("nio.json"));
+        assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), pack.payloadSha256()),
+                pack);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("NIO", pack.id());
         assertEquals("蔚来", pack.name());
-        assertEquals(1, pack.version());
-        assertEquals(180, pack.minPhoneVersionCode());
+        assertEquals(2, pack.version());
+        assertEquals(203, pack.minPhoneVersionCode());
+        assertEquals("nio/v2/icon.webp", pack.icon().path());
         assertEquals("6.11.1", pack.officialVersionName());
         assertEquals("cn.com.weilaihui3", pack.packageName());
         assertEquals("com.kcube.app.widget.AppWidgetProviderA", pack.provider());
@@ -56,6 +62,7 @@ public final class NioBrandPackTest {
         var controls = pack.controls();
         assertNotNull(controls);
         assertTrue(controls.isIconButtons());
+        assertTrue(controls.foregroundLaunch());
         assertTrue(controls.minutePrecision());
         assertEquals("widget_content_view", controls.vehicleContainer());
         assertEquals(List.of("ll_setting_group", "iv_setting"), controls.settingsViews());
@@ -76,6 +83,17 @@ public final class NioBrandPackTest {
         assertEquals(BrandConfig.NIO_NAMESPACE, config.namespace);
         assertEquals(List.of("ll_setting_group", "iv_setting"), config.settingsViews);
         assertFalse(config.requiresSecondTap(CarAction.LOCK));
+        assertEquals(GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(config));
+        assertFalse(GenericKeyEligibility.supportsBrand(config));
+        assertTrue(GenericKeyEligibility.blockedByForegroundLaunch(config, null));
+
+        BrandPack packV1 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("nio-v1.brandpack")));
+        assertEquals(1, packV1.version());
+        assertFalse(packV1.controls().foregroundLaunch());
+        assertEquals(BrandResourceCenter.ImportOperation.UPDATE_CURRENT_BRAND,
+                BrandResourceCenter.classifyOperation(pack, false, packV1, true, "NIO").operation());
+        assertEquals(BrandResourceCenter.ImportOperation.UPDATE_OTHER_BRAND,
+                BrandResourceCenter.classifyOperation(pack, false, packV1, true, "GALAXY").operation());
 
         var icons = controls.icons();
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
