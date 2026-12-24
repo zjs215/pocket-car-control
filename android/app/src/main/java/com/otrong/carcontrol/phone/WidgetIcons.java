@@ -114,6 +114,19 @@ final class WidgetIcons {
             new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
             "000000000006001e003e3fe6ff86c006fe06ffc6c6f67e3e780e000400000000:0001029c9c926100",
             new Match(CarAction.FIND, ""));
+    private static final String JINJIAN_DARK_CIRCLE_ALPHA =
+            "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0";
+    private static final String JINJIAN_LIGHT_CIRCLE_ALPHA =
+            "03c00ff01ff83ffc7ffe7ffeffffffffffffffff7ffe7ffe3ffc3ffc0ff003c0";
+    private static final Map<String, Match> JINJIAN_4X2_DIGEST16 = Map.of(
+            JINJIAN_DARK_CIRCLE_ALPHA + ":0f030d0a120d030f",
+            new Match(CarAction.ENGINE, ""),
+            JINJIAN_LIGHT_CIRCLE_ALPHA + ":0f0131685461030f",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            JINJIAN_LIGHT_CIRCLE_ALPHA + ":0f0111545075030f",
+            new Match(CarAction.FIND, ""),
+            JINJIAN_LIGHT_CIRCLE_ALPHA + ":0f0111686421030f",
+            new Match(CarAction.TRUNK, ""));
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
@@ -197,6 +210,9 @@ final class WidgetIcons {
             if ("YADEA".equals(config.id)) {
                 return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
             }
+            if ("JINJIAN".equals(config.id)) {
+                return matchJinjianRendered(image, drawable);
+            }
             return null;
         }
         return null;
@@ -244,6 +260,74 @@ final class WidgetIcons {
 
     static Match matchYadeaVehicleDigest16(String digest16) {
         return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
+    }
+
+    private static Match matchJinjianRendered(ImageView image, Drawable drawable) {
+        String entryName = "";
+        if (image != null && image.getId() != android.view.View.NO_ID) {
+            try {
+                entryName = image.getResources().getResourceEntryName(image.getId());
+            } catch (Resources.NotFoundException ignored) {
+            }
+        }
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            String d = SnapshotRedactor.computeIconDigest16(pixels);
+            return matchJinjian4x2(entryName, d);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchJinjian4x2Digest16(String digest16) {
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
+        Match direct = JINJIAN_4X2_DIGEST16.get(digest16);
+        if (direct != null) return direct;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        if ("0000000000000000".equals(dhashHex)) return null;
+        Match bestMatch = null;
+        int bestDhash = Integer.MAX_VALUE;
+        int secondDhash = Integer.MAX_VALUE;
+        for (Map.Entry<String, Match> entry : JINJIAN_4X2_DIGEST16.entrySet()) {
+            String key = entry.getKey();
+            int aDist = hexHammingDistance(alphaHex, key.substring(0, 64));
+            int dDist = hexHammingDistance(dhashHex, key.substring(65));
+            if (aDist < 0 || aDist > 24 || dDist < 0) continue;
+            if (dDist < bestDhash) {
+                secondDhash = bestDhash;
+                bestDhash = dDist;
+                bestMatch = entry.getValue();
+            } else if (dDist < secondDhash) {
+                secondDhash = dDist;
+            }
+        }
+        if (bestMatch == null || bestDhash > 6) return null;
+        if (secondDhash != Integer.MAX_VALUE && secondDhash - bestDhash < 2) return null;
+        return bestMatch;
+    }
+
+    static Match matchJinjian4x2(String iconEntryName, String digest16) {
+        Match byDigest = matchJinjian4x2Digest16(digest16);
+        if (byDigest != null) return byDigest;
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        if ("0000000000000000".equals(dhashHex)) return null;
+        int darkAlphaDist = hexHammingDistance(alphaHex, JINJIAN_DARK_CIRCLE_ALPHA);
+        int lightAlphaDist = hexHammingDistance(alphaHex, JINJIAN_LIGHT_CIRCLE_ALPHA);
+        boolean circularButtonMask = (darkAlphaDist >= 0 && darkAlphaDist <= 24)
+                || (lightAlphaDist >= 0 && lightAlphaDist <= 24);
+        if (!circularButtonMask || iconEntryName == null) return null;
+        return switch (iconEntryName) {
+            case "glance_view_id_017" -> new Match(CarAction.ENGINE, "");
+            case "glance_view_id_021" -> new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK);
+            case "glance_view_id_025" -> new Match(CarAction.FIND, "");
+            case "glance_view_id_029" -> new Match(CarAction.TRUNK, "");
+            default -> null;
+        };
     }
 
     static Match matchDigest16(String digest16, Map<String, Match> table) {

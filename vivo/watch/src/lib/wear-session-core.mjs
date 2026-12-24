@@ -61,7 +61,7 @@ const SWITCH_LABELS = {
 }
 const BUILTIN_REQUIRED_STATUS = ['GALAXY', 'GEELY']
 const UNLOCKED_MOTION = /车锁未关|未上锁|未锁车|未闭锁|车门未锁/
-const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告/
+const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告/
 
 export function maxHomeActions(brand, dial) {
   if (brand === 'JIYUE') return 5

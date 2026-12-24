@@ -546,7 +546,7 @@ final class WatchProtocol {
     }
 
     private static final Pattern ALERT_MOTION = Pattern.compile(
-            "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告");
+            "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告");
 
     static boolean isAlertMotion(String motion) {
         return motion != null && ALERT_MOTION.matcher(motion.trim()).find();

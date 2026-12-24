@@ -24,22 +24,26 @@ public final class BestuneBrandPackTest {
                 .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
     }
 
-    @Test public void bestuneRulesParseAssetsTelemetryFindVariantsBleAndVoice() throws Exception {
+    @Test public void bestuneRulesParseV2DirectionMappingsMissingRefreshStaleBypassAndVoice() throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/bestune/v1/icon.webp"));
+        // Legacy v1 signed pack remains verifiable
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("bestune-v1.brandpack")));
+        assertEquals(1, legacyV1.version());
+
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/bestune/v2/icon.webp"));
         BrandIcons.ImageInfo iconInfo = BrandIcons.header(icon);
         assertEquals("image/webp", iconInfo.mimeType());
         assertEquals(256, iconInfo.width());
         assertEquals(256, iconInfo.height());
 
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/bestune/v1/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/bestune/v2/preview.webp"));
         BrandIcons.ImageInfo previewInfo = BrandIcons.header(preview);
         assertEquals("image/webp", previewInfo.mimeType());
         assertEquals(512, previewInfo.width());
         assertEquals(240, previewInfo.height());
 
         byte[] rawJson = Files.readAllBytes(dir.resolve("bestune.json"));
-        Path signed = dir.resolve("bestune-v1.brandpack");
+        Path signed = dir.resolve("bestune-v2.brandpack");
         assertTrue(Files.isRegularFile(signed));
         byte[] signedBytes = Files.readAllBytes(signed);
         String kid = new JSONObject(new String(signedBytes, StandardCharsets.UTF_8)).getString("kid");
@@ -50,6 +54,7 @@ public final class BestuneBrandPackTest {
 
         assertEquals("BESTUNE", pack.id());
         assertEquals("奔腾", pack.name());
+        assertEquals(2, pack.version());
         assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("5.4.2", pack.officialVersionName());
         assertEquals("com.qm.dms.mobile.jtclub", pack.packageName());
@@ -60,14 +65,46 @@ public final class BestuneBrandPackTest {
         assertFalse(pack.controls().foregroundLaunch());
         assertTrue(pack.controls().minutePrecision());
 
+        // Verify v2 fixed bidirectional mappings (white-circle action glyph = tap to unlock/open; dark-blue = tap to lock/close)
+        Map<String, WidgetIcons.Match> icons = pack.controls().icons();
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                icons.get("ic_car_unlock"));
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
+                icons.get("ic_car_lock"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.OPEN),
+                icons.get("ic_trunk_open"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.OPEN),
+                icons.get("ic_trunk_open_e311"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.CLOSE),
+                icons.get("ic_trunk_close"));
+        assertEquals(new WidgetIcons.Match(CarAction.WINDOW_VENT, "", ControlDirection.OPEN),
+                icons.get("ic_window_open"));
+        assertEquals(new WidgetIcons.Match(CarAction.WINDOW_VENT, "", ControlDirection.CLOSE),
+                icons.get("ic_window_close"));
+        assertEquals(new WidgetIcons.Match(CarAction.SUNROOF, "", ControlDirection.OPEN),
+                icons.get("ic_scuttle_open"));
+        assertEquals(new WidgetIcons.Match(CarAction.SUNROOF, "", ControlDirection.CLOSE),
+                icons.get("ic_scuttle_close"));
+        assertEquals(new WidgetIcons.Match(CarAction.COOL, "", ControlDirection.OPEN),
+                icons.get("ic_extreme_cooling"));
+        assertEquals(new WidgetIcons.Match(CarAction.HEAT, "", ControlDirection.OPEN),
+                icons.get("ic_extreme_hot"));
+
+        // Verify missing-refresh-button stale bypass (YCXP/A5FR fuel widget where ll_report_time/tv_report_time have click=false)
+        long tboxAt = 1_766_570_000_000L;
+        long staleAge = 45 * 60_000L;
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", true, false, true, tboxAt, tboxAt, staleAge, 15L));
+        assertTrue(ActionRouter.canAcceptRefreshResult("cached", true, true, true, tboxAt, tboxAt, staleAge, 15L));
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", false, true, true, tboxAt, tboxAt, staleAge, 15L));
+        assertFalse(ActionRouter.canAcceptRefreshResult("cached", true, true, true, tboxAt, tboxAt, Long.MAX_VALUE, 15L));
+
         BrandConfig brand = new BrandConfig(pack);
         assertEquals(BrandConfig.BESTUNE_NAMESPACE, brand.namespace);
         assertEquals(GenericKeyEligibility.LockMode.STATEFUL_SINGLE, GenericKeyEligibility.lockMode(brand));
         assertTrue(KeySetupAdvisor.matchesBrandKeyName(brand, "Bestune_YOMI_BLE"));
 
-        // Verify find variant labels for flash_whistle + navication_to_car (both present side-by-side in JLYD)
-        WidgetIcons.Match flashWhistle = pack.controls().icons().get("ic_flash_whistle");
-        WidgetIcons.Match navToCar = pack.controls().icons().get("ic_navication_to_car");
+        WidgetIcons.Match flashWhistle = icons.get("ic_flash_whistle");
+        WidgetIcons.Match navToCar = icons.get("ic_navication_to_car");
         assertNotNull(flashWhistle);
         assertNotNull(navToCar);
         assertEquals("闪灯鸣笛", flashWhistle.variantLabel());
@@ -76,7 +113,6 @@ public final class BestuneBrandPackTest {
         ZoneId zone = ZoneId.of("Asia/Shanghai");
         long now = LocalDateTime.of(2026, 12, 24, 5, 0).atZone(zone).toInstant().toEpochMilli();
 
-        // EV snapshot (JLYD)
         Map<String, String> evTexts = Map.of(
                 "tv_series_name", "小马",
                 "tv_over_mileage", "185",
@@ -93,7 +129,6 @@ public final class BestuneBrandPackTest {
         assertNull(ev.fuelPercent());
         assertEquals(LocalDateTime.of(2026, 12, 24, 4, 42).atZone(zone).toInstant().toEpochMilli(), ev.updatedAt());
 
-        // XML default spaced dash placeholder "-\u2006-\u2006-" must be rejected as placeholder
         Map<String, String> unpopulated = Map.of(
                 "tv_series_name", "-\u2006-\u2006-",
                 "tv_over_mileage", "185",

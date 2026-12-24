@@ -325,6 +325,7 @@ record BrandPack(String id, String name, int version, String packageName, String
     boolean matchesLayout(String candidate) {
         if (candidate == null || candidate.isEmpty()) return false;
         if (layout.equals(candidate)) return true;
+        if (layout.startsWith("root_alias_") && candidate.startsWith("root_alias_")) return true;
         if (controls != null) return controls.alternateLayouts().contains(candidate);
         return owner != null && (candidate.equals("night_" + layout) || candidate.equals("follow_system_" + layout));
     }

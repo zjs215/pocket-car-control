@@ -140,7 +140,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_MAZDA = new AutomakerGroup(
             "mazda", "马自达中国", "马自达", "长安马自达（悦马星空）· EZ-6 · EZ-60", 225);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
-            "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动", 230);
+            "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动 · 金箭智行", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
             "other", "其他车企", "其他车企", "其他已验签车控品牌", 999);
 
@@ -344,14 +344,16 @@ final class BrandDirectory {
                 "台铃 台铃智能 台铃电动车 tailg tailing 赤兔 超能 两轮 电动车 电摩", 3);
         register(map, "niu", GROUP_TWO_WHEEL, "牛电科技两轮电动车",
                 "小牛 小牛电动 牛电科技 niu niucloud xiaoniu nqi uqi mqi fqi 两轮 电动车 电摩", 4);
+        register(map, "jinjian", GROUP_TWO_WHEEL, "金箭科技两轮电动车",
+                "金箭 金箭智行 金箭电动车 jinjian jjzx 两轮 电动车 电摩", 5);
         register(map, "aima", GROUP_TWO_WHEEL, "爱玛科技两轮电动车",
-                "爱玛 爱玛出行 aima 两轮 电动车 电摩", 5);
+                "爱玛 爱玛出行 aima 两轮 电动车 电摩", 6);
         register(map, "luyuan", GROUP_TWO_WHEEL, "绿源两轮电动车",
-                "绿源 绿源智能 luyuan 两轮 电动车 电摩", 6);
+                "绿源 绿源智能 luyuan 两轮 电动车 电摩", 7);
         register(map, "sunra", GROUP_TWO_WHEEL, "新日两轮电动车",
-                "新日 新日出行 锂享出行 sunra lixfz xinri 两轮 电动车 电摩", 7);
+                "新日 新日出行 锂享出行 sunra lixfz xinri 两轮 电动车 电摩", 8);
         register(map, "xiaodao", GROUP_TWO_WHEEL, "小刀新能源两轮电动车",
-                "小刀 小刀智行 xiaodao xdaoebike 两轮 电动车 电摩", 8);
+                "小刀 小刀智行 xiaodao xdaoebike 两轮 电动车 电摩", 9);
 
         return Map.copyOf(map);
     }
@@ -391,7 +393,7 @@ final class BrandDirectory {
     }
 
     private static AutomakerGroup inferGroup(String combined) {
-        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "九号", "雅迪", "小牛", "台铃", "爱玛", "绿源", "新日", "小刀")) {
+        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "jinjian", "jjzx", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "九号", "雅迪", "小牛", "台铃", "金箭", "爱玛", "绿源", "新日", "小刀")) {
             return GROUP_TWO_WHEEL;
         }
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {
@@ -794,6 +796,7 @@ final class BrandDirectory {
         registerPublished(map, "bluelink", "现代 Bluelink", "com.ubivelox.bluelink_c");
         registerPublished(map, "kia", "起亚 Kia Connect", "com.ubivelox.uvo_c");
         registerPublished(map, "mazda", "长安马自达", "com.cma.yuemaxk");
+        registerPublishedTwoWheel(map, "jinjian", "金箭智行", "com.jinjiankjjt.jjzx");
         return Map.copyOf(map);
     }
 

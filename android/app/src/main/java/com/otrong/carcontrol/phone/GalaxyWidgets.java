@@ -2585,6 +2585,9 @@ class GalaxyWidgets implements BrandAdapter {
                 }
                 return;
             }
+            if (!loading && hasNormalLayout(card)) {
+                requestProviderWidgetUpdate(card);
+            }
             result.accept("cached", loading
                     ? config.name + "卡片正在获取车况" : "当前卡片没有可用的刷新按钮");
             return;
@@ -2635,7 +2638,9 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private static boolean isLayoutPending(Card card) {
-        return card != null && (card.view.layout == null || card.view.layout.isEmpty());
+        return card != null && (card.view.layout == null
+                || card.view.layout.isEmpty()
+                || "glance_app_widget_stub".equals(card.view.layout));
     }
 
     private boolean requestProviderWidgetUpdate(Card card) {

@@ -683,7 +683,11 @@ final class KeySetupAdvisor {
             case "lynkco" -> List.of("lynk", "co_vehicle", "geelyvehicle", "08", "07", "09", "z10", "z20");
             case "zeekr" -> List.of("zeekr", "geelyvehicle");
             case "byd", "denza", "fangchengbao" -> List.of("byd", "denza", "fcb", "yangwang", "qin", "seal", "han", "tang", "song", "yuan");
-            case "deepal", "changan", "qiyuan", "avatr" -> List.of("deepal", "shenlan", "changan", "qiyuan", "avatr", "sl03", "s07", "s05", "l07", "g318");
+            case "deepal", "changan", "qiyuan", "avatr" -> List.of(
+                    "deepal", "shenlan", "changan", "qiyuan", "avatr",
+                    "sl03", "s07", "s05", "l07", "g318",
+                    "uni", "uni-z", "uniz", "uni-v", "uni-k", "uni-t",
+                    "cs75", "cs55", "yida", "yidong");
             case "xiaomi" -> List.of("xiaomi", "su7", "yu7", "mijia");
             case "xpeng" -> List.of("xpeng", "xiaopeng", "mona");
             case "nio", "onvo", "firefly" -> List.of("nio", "onvo", "ledao", "firefly", "alps");

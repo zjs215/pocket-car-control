@@ -5,6 +5,9 @@ import android.bluetooth.BluetoothDevice;
 
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -340,5 +343,17 @@ public final class BluetoothKeyUx2Test {
                                 "CC:00:00:00:00:03", "GeelyAuto", -86, false, false, "", -1)),
                 "");
         assertEquals(3, twoStarwishCars.size());
+    }
+
+    @Test
+    public void changanUniZAndSeriesModelNamesMatchBrandKeyHeuristic() throws Exception {
+        Path dir = List.of("../../brand-packs", "../brand-packs", "brand-packs").stream()
+                .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
+        BrandConfig changan = new BrandConfig(
+                BrandPackStore.verified(Files.readAllBytes(dir.resolve("changan-v4.brandpack"))));
+        assertTrue(KeySetupAdvisor.matchesBrandKeyName(changan, "UNI-Z_9A4F"));
+        assertTrue(KeySetupAdvisor.matchesBrandKeyName(changan, "UNIZ_BLE"));
+        assertTrue(KeySetupAdvisor.matchesBrandKeyName(changan, "CS75PLUS_KEY"));
+        assertTrue(KeySetupAdvisor.matchesBrandKeyName(changan, "YIDA_BLE"));
     }
 }

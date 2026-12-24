@@ -30,13 +30,18 @@ public final class GwmBrandPackTest {
     }
 
     @Test public void verifiesSignedGwmPackAndControlDefinitions() throws Exception {
-        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("gwm-v1.brandpack"));
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(brandPacksDir().resolve("gwm-v1.brandpack")));
+        assertEquals(1, legacyV1.version());
+
+        byte[] signed = Files.readAllBytes(brandPacksDir().resolve("gwm-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signed);
         assertTrue(pack.hasVerifiedPayload());
         assertEquals("GWM", pack.id());
         assertEquals("长城汽车", pack.name());
-        assertEquals(1, pack.version());
-        assertEquals(180, pack.minPhoneVersionCode());
+        assertEquals(2, pack.version());
+        assertEquals(203, pack.minPhoneVersionCode());
+        assertTrue(pack.matchesLayout("widget_layout_layout_middle"));
+        assertTrue(pack.matchesLayout("widget_layout_layout_large"));
         assertEquals("2.2.5", pack.officialVersionName());
         assertEquals("com.gwm.fusion", pack.packageName());
         assertEquals("com.gwm.widgets.MiddleAppWidgetProvider", pack.provider());

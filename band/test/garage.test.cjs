@@ -3864,3 +3864,34 @@ test('unavailable startup screen offers open_phone when linked and 3-step setup 
   assert.equal(offline.page.onBackPress(), true)
   assert.equal(offline.page.setupGuideOpen, false)
 })
+
+test('charging ETA phrases render purple charging dot and remain visible under minimal dial meta', () => {
+  const link = start(roundSingleFixture())
+  link.hello({ features: ['confirm', 'cancel', 'refresh', 'dial_v1'] })
+  link.push({
+    type: 'config',
+    confirmationMode: 'long_press',
+    switchStateCheck: true,
+    dial: { rev: 1, meta: 'min', car: 'auto', settings: true, slots: ['lock', 'climate'] }
+  })
+  link.reply({
+    brand: 'BYD',
+    brandName: '比亚迪',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 410, electricPercent: 78, motion: '预计01小时25分钟充满', updatedAt: 1700001200000, updatedLabel: '20:10' }
+  })
+  assert.equal(link.page.motionDot, '#c7a7ff')
+  assert.equal(link.page.motion, '预计01小时25分钟充满')
+
+  link.reply({
+    brand: 'BYD',
+    brandName: '比亚迪',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 510, electricPercent: 100, motion: '已充满', updatedAt: 1700001260000, updatedLabel: '20:11' }
+  })
+  assert.equal(link.page.motionDot, '#8999a6')
+})
