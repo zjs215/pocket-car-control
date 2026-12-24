@@ -382,6 +382,9 @@ final class VehicleProfileStore {
                 nowMs);
         saveProfileMetaOnly(profile, makePrimaryDefault || isFirst, nowMs);
         appendToOrder(vehicleId);
+        if (isFirst && activeVehicleId().isEmpty()) {
+            prefs.edit().putString(ACTIVE_VEHICLE_KEY, vehicleId).apply();
+        }
         return profile;
     }
 
@@ -465,14 +468,99 @@ final class VehicleProfileStore {
         return updated;
     }
 
+    VehicleProfile primaryDefaultVehicle() {
+        List<VehicleProfile> all = listVehicles();
+        for (VehicleProfile p : all) {
+            if (p.primaryLocked()) return p;
+        }
+        for (VehicleProfile p : all) {
+            if (p.primaryDefault()) return p;
+        }
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    VehicleProfile lockedPrimaryVehicle() {
+        for (VehicleProfile p : listVehicles()) {
+            if (p.primaryLocked()) return p;
+        }
+        return null;
+    }
+
+    boolean isPrimaryVehicleLocked() {
+        return lockedPrimaryVehicle() != null;
+    }
+
+    /**
+     * Evaluates whether an automated (non-manual) vehicle switch (such as Bluetooth proximity
+     * or background suggestion) is permitted to switch away from the locked primary vehicle.
+     */
+    boolean canAutoSwitchActiveVehicle(String candidateVehicleId) {
+        if (candidateVehicleId == null || candidateVehicleId.isBlank()) return false;
+        VehicleProfile locked = lockedPrimaryVehicle();
+        if (locked == null) return true;
+        return locked.vehicleId().equals(candidateVehicleId.trim());
+    }
+
     void setPrimaryDefaultVehicle(String vehicleId, long nowMs) {
+        if (getVehicle(vehicleId) == null) return;
         List<VehicleProfile> all = listVehicles();
         for (VehicleProfile p : all) {
             boolean shouldBePrimary = p.vehicleId().equals(vehicleId);
-            if (p.primaryDefault() != shouldBePrimary) {
-                saveProfileMetaOnly(p.withPrimaryDefault(shouldBePrimary, nowMs), false, nowMs);
+            VehicleProfile updated = shouldBePrimary
+                    ? p.withPrimaryDefault(true, nowMs)
+                    : p.withPrimaryDefault(false, nowMs);
+            if (!updated.equals(p)) {
+                saveProfileMetaOnly(updated, false, nowMs);
             }
         }
+    }
+
+    void setPrimaryLocked(String vehicleId, boolean locked, long nowMs) {
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return;
+        List<VehicleProfile> all = listVehicles();
+        for (VehicleProfile p : all) {
+            boolean isTarget = p.vehicleId().equals(target.vehicleId());
+            VehicleProfile updated;
+            if (isTarget) {
+                updated = locked
+                        ? p.withPrimaryDefault(true, nowMs).withPrimaryLocked(true, nowMs)
+                        : p.withPrimaryLocked(false, nowMs);
+            } else {
+                updated = locked
+                        ? p.withPrimaryDefault(false, nowMs)
+                        : p;
+            }
+            if (!updated.equals(p)) {
+                saveProfileMetaOnly(updated, false, nowMs);
+            }
+        }
+    }
+
+    VehicleProfile recalibrateIdentityAnchor(String vehicleId, VehicleIdentityAnchor newAnchor, long nowMs) {
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return null;
+        VehicleProfile updated = target.withIdentityAnchor(newAnchor, nowMs);
+        saveProfileMetaOnly(updated, false, nowMs);
+        sessionConfirmedTwinVehicles.add(updated.vehicleId());
+        return updated;
+    }
+
+    boolean moveVehicle(String vehicleId, int delta) {
+        if (vehicleId == null || vehicleId.isBlank() || delta == 0) return false;
+        List<VehicleProfile> list = listVehicles();
+        List<String> ids = new ArrayList<>(list.size());
+        int idx = -1;
+        for (int i = 0; i < list.size(); i++) {
+            String id = list.get(i).vehicleId();
+            ids.add(id);
+            if (id.equals(vehicleId)) idx = i;
+        }
+        int targetIdx = idx + delta;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= ids.size()) return false;
+        Collections.swap(ids, idx, targetIdx);
+        reorderVehicles(ids);
+        return true;
     }
 
     void reorderVehicles(List<String> orderedIds) {
@@ -490,20 +578,49 @@ final class VehicleProfileStore {
     boolean removeVehicle(String vehicleId, CustomCarImageStore imageStore) {
         VehicleProfile target = getVehicle(vehicleId);
         if (target == null) return false;
-        List<String> order = new ArrayList<>(readOrderList());
-        order.remove(target.vehicleId());
+        boolean wasPrimary = target.primaryDefault() || target.primaryLocked();
+        List<String> order = new ArrayList<>();
+        for (VehicleProfile p : listVehicles()) {
+            if (!p.vehicleId().equals(target.vehicleId())) {
+                order.add(p.vehicleId());
+            }
+        }
         SharedPreferences.Editor editor = prefs.edit()
                 .remove(profileKey(target.vehicleId()))
                 .remove(dialVehicleKey(target.vehicleId()))
                 .remove(cacheVehicleKey(target.vehicleId()))
                 .putString(ORDER_KEY, new JSONArray(order).toString());
         sessionConfirmedTwinVehicles.remove(target.vehicleId());
-        if (target.vehicleId().equals(activeVehicleId())) {
-            String nextActive = order.isEmpty() ? "" : order.get(0);
+        String nextActive = activeVehicleId();
+        if (target.vehicleId().equals(nextActive)) {
+            VehicleProfile fallbackPrimary = null;
+            for (String remainId : order) {
+                VehicleProfile candidate = getVehicle(remainId);
+                if (candidate != null && (candidate.primaryLocked() || candidate.primaryDefault())) {
+                    fallbackPrimary = candidate;
+                    break;
+                }
+            }
+            nextActive = fallbackPrimary != null
+                    ? fallbackPrimary.vehicleId()
+                    : (order.isEmpty() ? "" : order.get(0));
             if (nextActive.isEmpty()) editor.remove(ACTIVE_VEHICLE_KEY);
             else editor.putString(ACTIVE_VEHICLE_KEY, nextActive);
         }
         editor.apply();
+        if (wasPrimary && !order.isEmpty()) {
+            boolean anyStillPrimary = false;
+            for (VehicleProfile remain : listVehicles()) {
+                if (remain.primaryDefault()) {
+                    anyStillPrimary = true;
+                    break;
+                }
+            }
+            if (!anyStillPrimary) {
+                String promoteId = !nextActive.isEmpty() && order.contains(nextActive) ? nextActive : order.get(0);
+                setPrimaryDefaultVehicle(promoteId, System.currentTimeMillis());
+            }
+        }
         if (imageStore != null) {
             imageStore.clearVehicleImage(target.vehicleId());
         }
@@ -525,7 +642,9 @@ final class VehicleProfileStore {
             long nowMs) {
         Objects.requireNonNull(toBrand, "toBrand");
         VehicleProfile outgoing = activeVehicle();
-        if (outgoing != null && fromBrand != null && !outgoing.vehicleId().equals(targetVehicleId)) {
+        if (outgoing != null && fromBrand != null
+                && outgoing.brandId().equals(fromBrand.id)
+                && !outgoing.vehicleId().equals(targetVehicleId)) {
             saveLiveSnapshotForVehicle(outgoing, fromBrand, nowMs);
         }
 
@@ -624,6 +743,39 @@ final class VehicleProfileStore {
                 appName);
     }
 
+    VehicleIdentityAnchor.ProtectionDescriptor describeVehicleProtection(
+            VehicleProfile vehicle,
+            BrandConfig brand,
+            boolean hasSystemConfigure,
+            VehicleIdentityAnchor.Evaluation activeEvaluation) {
+        if (vehicle == null) {
+            return VehicleIdentityAnchor.describeProtection(
+                    null, 0, 0, false, false, null, brand == null ? "官方 App" : brand.appName);
+        }
+        List<VehicleProfile> all = listVehicles();
+        List<VehicleProfile> sameBrand = listVehiclesForBrand(vehicle.brandId());
+        boolean hasIdenticalSibling = hasIdenticalFollowerSibling(vehicle);
+        VehicleIdentityAnchor.Evaluation resolvedEval = activeEvaluation;
+        if (resolvedEval == null && sameBrand.size() >= 2 && !hasSystemConfigure && !vehicle.identityAnchor().systemConfigurable()) {
+            if ((hasIdenticalSibling || vehicle.identityAnchor().isEmpty()) && !isTwinSwitchConfirmed(vehicle.vehicleId())) {
+                resolvedEval = new VehicleIdentityAnchor.Evaluation(
+                        VehicleIdentityAnchor.Tier.GLOBAL_FOLLOWER_IDENTICAL,
+                        VehicleIdentityAnchor.VerdictKind.REQUIRE_SWITCH_CONFIRMATION,
+                        false,
+                        false,
+                        "确认已在" + (brand == null ? "官方 App" : brand.appName) + "切换至该车");
+            }
+        }
+        return VehicleIdentityAnchor.describeProtection(
+                vehicle,
+                all.size(),
+                sameBrand.size(),
+                hasIdenticalSibling,
+                hasSystemConfigure,
+                resolvedEval,
+                brand == null ? "官方 App" : brand.appName);
+    }
+
     /**
      * Captures the current live preferences into {@code vehicleProfile.v2.<vehicleId>} WITHOUT
      * clearing live authorization keys (used during vehicle switch, backup export, and arm/disarm).
@@ -674,6 +826,7 @@ final class VehicleProfileStore {
                     resolvedPackSha,
                     currentMeta.identityAnchor(),
                     currentMeta.primaryDefault(),
+                    currentMeta.primaryLocked(),
                     currentMeta.createdAtMs() > 0L ? currentMeta.createdAtMs() : nowMs,
                     nowMs);
 

@@ -125,6 +125,10 @@ public final class BandMessageContractTest {
         assertEquals("cancel", cancel.type());
         assertEquals(exec.token(), cancel.token());
 
+        BandMessage openPhone = decodeJson(requests.getJSONObject("openPhone"));
+        assertNotNull(openPhone);
+        assertEquals("open_phone", openPhone.type());
+
         JSONArray invalidCases = requests.getJSONArray("invalid");
         for (int i = 0; i < invalidCases.length(); i++) {
             JSONObject invalid = invalidCases.getJSONObject(i);

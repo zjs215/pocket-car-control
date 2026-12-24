@@ -119,7 +119,14 @@ export function createGarageController(options) {
     refreshing: false,
     slots: [],
     slotRows: [],
+    hasVehicleData: false,
+    canOpenPhoneSetup: false,
+    needsSetupCard: true,
     emptyText: '请在手机「穿戴设备」连接蓝河手表',
+    emptySubText: '打开手机「口袋车控」后点此刷新（下载：otrong.com）',
+    setupTitle: '待连接手机端',
+    setupHint: '请在手机「口袋车控」连接蓝河手表并添加车辆组件（手机端下载：otrong.com）',
+    setupActionLabel: '刷新连接状态',
     holdingAction: '',
     holdProgress: 0,
     confirmVisible: false,
@@ -385,11 +392,23 @@ export function createGarageController(options) {
     session.renewKeepScreenOn()
     if (!bleConnected) {
       if (transport) transport.resumeForeground()
-      session.showToast('等待手机连接，请在手机端开启穿戴通信')
+      session.showToast('请在手机「口袋车控 → 穿戴」连接蓝河手表并允许后台运行')
       return
     }
     if (!session.isHandshakeDone()) {
       session.requestHello()
+      return
+    }
+    session.triggerAuthenticatedRefresh()
+  }
+
+  function tapEmptySetup() {
+    session.renewKeepScreenOn()
+    if (!bleConnected || !session.isHandshakeDone()) {
+      tapRefresh()
+      return
+    }
+    if (view.canOpenPhoneSetup && session.requestOpenPhone()) {
       return
     }
     session.triggerAuthenticatedRefresh()
@@ -413,6 +432,7 @@ export function createGarageController(options) {
     onSessionReset: onSessionReset,
     setDeviceType: setDeviceType,
     tapRefresh: tapRefresh,
+    tapEmptySetup: tapEmptySetup,
     tapSlot: session.tapSlot,
     holdStart: session.holdStart,
     holdCancel: session.holdCancel,

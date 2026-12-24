@@ -90,12 +90,51 @@ final class PhoneCockpitCard extends LinearLayout {
             VehicleType vehicleType,
             boolean active,
             boolean primaryDefault,
+            boolean primaryLocked,
+            String antiCrossoverBadge,
             String metricSummary,
             String lockSummary,
             String updatedSummary) {
 
+        FleetCapsuleModel {
+            if (primaryLocked) {
+                primaryDefault = true;
+            }
+            antiCrossoverBadge = antiCrossoverBadge == null ? "" : antiCrossoverBadge.trim();
+        }
+
+        FleetCapsuleModel(
+                String vehicleId,
+                String brandId,
+                String displayName,
+                VehicleType vehicleType,
+                boolean active,
+                boolean primaryDefault,
+                String metricSummary,
+                String lockSummary,
+                String updatedSummary) {
+            this(
+                    vehicleId,
+                    brandId,
+                    displayName,
+                    vehicleType,
+                    active,
+                    primaryDefault,
+                    false,
+                    "",
+                    metricSummary,
+                    lockSummary,
+                    updatedSummary);
+        }
+
         String categoryBadgeText() {
             return vehicleType == VehicleType.TWO_WHEEL ? "两轮" : "汽车";
+        }
+
+        String primarySuffixText() {
+            if (primaryLocked) return " · 锁主车";
+            if (primaryDefault) return " ★";
+            return "";
         }
     }
 
@@ -345,6 +384,9 @@ final class PhoneCockpitCard extends LinearLayout {
                     : new HeroResolved("--", "km", "暂无车况数据");
         }
         WearDialConfig.HeroMetric preferred = profile.heroMetric();
+        if (twoWheel && preferred == WearDialConfig.HeroMetric.FUEL_KM) {
+            preferred = WearDialConfig.HeroMetric.AUTO;
+        }
         if (twoWheel && preferred == WearDialConfig.HeroMetric.AUTO && status.electricPercent() != null) {
             String caption = status.electricKm() != null
                     ? ("当前电量 · 预估续航 " + status.electricKm() + " km")
@@ -363,7 +405,15 @@ final class PhoneCockpitCard extends LinearLayout {
 
         Integer compiledTotal = status.totalKm();
         try {
-            JSONObject compiled = WearDialConfig.compileVehicleJson(status.json(), profile);
+            JSONObject sanitizedStatus = status.json();
+            if (twoWheel && sanitizedStatus != null) {
+                sanitizedStatus.remove("fuelKm");
+                sanitizedStatus.remove("fuelPercent");
+            }
+            JSONObject compiled = WearDialConfig.compileVehicleJson(sanitizedStatus,
+                    twoWheel && profile.heroMetric() == WearDialConfig.HeroMetric.FUEL_KM
+                            ? WearDialConfig.BrandProfile.DEFAULT
+                            : profile);
             if (compiled != null && compiled.has("totalKm") && !compiled.isNull("totalKm")) {
                 compiledTotal = compiled.optInt("totalKm");
             }
@@ -407,6 +457,8 @@ final class PhoneCockpitCard extends LinearLayout {
             WearDialConfig.HeroMetric heroMetric,
             VehicleType vehicleType) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
+        Integer effectiveTotalKm = WearDialConfig.effectiveTotalKm(
+                status.totalKm(), status.electricKm(), twoWheel ? null : status.fuelKm());
         List<EnergyBarModel> bars = new ArrayList<>(2);
         boolean shouldShowElectricBar = twoWheel
                 ? status.electricPercent() != null
@@ -428,7 +480,7 @@ final class PhoneCockpitCard extends LinearLayout {
             // Two-wheel safety redline: when battery SOC is absent, track fill stays 0 (NEVER estimate/fake 50%).
             int pct = status.electricPercent() != null
                     ? clampPercent(status.electricPercent())
-                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), status.totalKm()));
+                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), effectiveTotalKm));
             bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false));
         }
         if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
@@ -442,7 +494,7 @@ final class PhoneCockpitCard extends LinearLayout {
             }
             int pct = status.fuelPercent() != null
                     ? clampPercent(status.fuelPercent())
-                    : estimateRangePercent(status.fuelKm(), status.totalKm());
+                    : estimateRangePercent(status.fuelKm(), effectiveTotalKm);
             bars.add(new EnergyBarModel("燃油", value, pct, true));
         }
         return List.copyOf(bars);
@@ -717,12 +769,25 @@ final class PhoneCockpitCard extends LinearLayout {
             String activeVehicleId,
             VehicleStatus liveActiveReading,
             java.util.function.Function<String, VehicleStatus> cachedReadingLookup) {
+        return compileFleetCapsules(
+                vehicles, activeVehicleId, liveActiveReading, cachedReadingLookup, null, null);
+    }
+
+    static List<FleetCapsuleModel> compileFleetCapsules(
+            List<VehicleProfile> vehicles,
+            String activeVehicleId,
+            VehicleStatus liveActiveReading,
+            java.util.function.Function<String, VehicleStatus> cachedReadingLookup,
+            VehicleIdentityAnchor.Evaluation activeAntiCrossover,
+            java.util.function.Function<VehicleProfile, String> protectionBadgeLookup) {
         if (vehicles == null || vehicles.size() < 2) return List.of();
+        boolean allowLiveReading = activeAntiCrossover == null || activeAntiCrossover.allowCacheWrite();
         List<FleetCapsuleModel> out = new ArrayList<>(vehicles.size());
         for (VehicleProfile v : vehicles) {
             if (v == null) continue;
             boolean isActive = v.vehicleId().equals(activeVehicleId);
-            VehicleStatus st = isActive && liveActiveReading != null && liveActiveReading.updatedAt() > 0L
+            VehicleStatus st = (isActive && allowLiveReading
+                    && liveActiveReading != null && liveActiveReading.updatedAt() > 0L)
                     ? liveActiveReading
                     : (cachedReadingLookup != null ? cachedReadingLookup.apply(v.vehicleId()) : VehicleStatus.EMPTY);
             if (st == null) st = VehicleStatus.EMPTY;
@@ -731,6 +796,7 @@ final class PhoneCockpitCard extends LinearLayout {
             String updated = st.updatedLabel() == null || st.updatedLabel().trim().isEmpty()
                     ? "待同步"
                     : formatUpdatedText(st.updatedLabel(), true);
+            String badge = protectionBadgeLookup == null ? "" : protectionBadgeLookup.apply(v);
             out.add(new FleetCapsuleModel(
                     v.vehicleId(),
                     v.brandId(),
@@ -738,6 +804,8 @@ final class PhoneCockpitCard extends LinearLayout {
                     v.vehicleType(),
                     isActive,
                     v.primaryDefault(),
+                    v.primaryLocked(),
+                    badge,
                     metric,
                     lock,
                     updated));
@@ -1366,11 +1434,13 @@ final class PhoneCockpitCard extends LinearLayout {
     private Consumer<FleetCapsuleModel> onFleetCapsuleClicked = capsule -> {};
     private Consumer<FleetCapsuleModel> onFleetCapsuleLongPressed = capsule -> {};
     private Runnable onAntiCrossoverBannerClicked = () -> {};
+    private Runnable onOpenGarageManagerClicked = () -> {};
 
     private final LinearLayout fleetHeaderSection;
     private final HorizontalScrollView fleetCapsuleScroll;
     private final LinearLayout fleetCapsuleRow;
     private final TextView fleetOverviewToggleView;
+    private final TextView fleetManageButtonView;
     private final LinearLayout fleetOverviewListContainer;
     private final TextView antiCrossoverBannerView;
     private boolean fleetOverviewExpanded;
@@ -1450,6 +1520,18 @@ final class PhoneCockpitCard extends LinearLayout {
         LayoutParams toggleLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         toggleLp.setMarginStart(ui.dp(6));
         capsuleBarWrap.addView(fleetOverviewToggleView, toggleLp);
+
+        fleetManageButtonView = new TextView(context);
+        fleetManageButtonView.setText("＋ 车库");
+        fleetManageButtonView.setTextSize(11.5f);
+        fleetManageButtonView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        fleetManageButtonView.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        fleetManageButtonView.setFocusable(true);
+        fleetManageButtonView.setContentDescription("打开多车车库与档案管理");
+        fleetManageButtonView.setOnClickListener(v -> this.onOpenGarageManagerClicked.run());
+        LayoutParams manageLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        manageLp.setMarginStart(ui.dp(5));
+        capsuleBarWrap.addView(fleetManageButtonView, manageLp);
         fleetHeaderSection.addView(capsuleBarWrap, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         fleetOverviewListContainer = ui.column();
@@ -1714,6 +1796,7 @@ final class PhoneCockpitCard extends LinearLayout {
         if (app == null || carMode == null || carMode.disablesCarImage()) return null;
         String brandId = app.brand == null ? "GALAXY" : app.brand.id;
         String vehicleId = app.activeVehicleId();
+        String vehicleScope = (vehicleId == null || vehicleId.isBlank()) ? brandId : (brandId + "#" + vehicleId);
         CustomCarImageStore store = app.customCarImages();
 
         if (carMode == WearDialConfig.CarMode.CUSTOM && store != null
@@ -1738,7 +1821,7 @@ final class PhoneCockpitCard extends LinearLayout {
 
         CarImage.Packaged official = app.cockpitOfficialCarImage();
         if (official != null) {
-            String autoKey = "auto:" + brandId + ":" + official.hash();
+            String autoKey = "auto:" + vehicleScope + ":" + official.hash();
             if (autoKey.equals(cachedCarBitmapKey)
                     && cachedCarBitmap != null && !cachedCarBitmap.isRecycled()) {
                 return cachedCarBitmap;
@@ -1749,7 +1832,7 @@ final class PhoneCockpitCard extends LinearLayout {
                     : null;
             if (decodedOfficial != null) {
                 cachedCarBitmapKey = autoKey;
-                cachedAutoBrandId = brandId;
+                cachedAutoBrandId = vehicleScope;
                 cachedCarBitmap = decodedOfficial;
                 return cachedCarBitmap;
             }
@@ -1760,11 +1843,11 @@ final class PhoneCockpitCard extends LinearLayout {
         boolean refreshingOrBusy = controlBusy
                 || (app.widgets != null && app.widgets.isPrimaryCarImageRefreshing());
         if (shouldRetainPreviousAutoCarBitmap(
-                brandId, cachedAutoBrandId, hasCached, cardDisables, refreshingOrBusy)) {
+                vehicleScope, cachedAutoBrandId, hasCached, cardDisables, refreshingOrBusy)) {
             return cachedCarBitmap;
         }
 
-        cachedCarBitmapKey = "auto:" + brandId + ":none";
+        cachedCarBitmapKey = "auto:" + vehicleScope + ":none";
         cachedAutoBrandId = "";
         cachedCarBitmap = null;
         return null;
@@ -1819,7 +1902,8 @@ final class PhoneCockpitCard extends LinearLayout {
             cachedControlIconBitmaps.clear();
             return Map.of();
         }
-        String brandId = app.brand.id;
+        String vehId = app.activeVehicleId();
+        String brandId = (vehId == null || vehId.isBlank()) ? app.brand.id : (app.brand.id + "#" + vehId);
         boolean sameContext = brandId.equals(cachedControlIconsBrandId)
                 && cachedControlIconsDay != null
                 && cachedControlIconsDay == themeDay;
@@ -1886,9 +1970,18 @@ final class PhoneCockpitCard extends LinearLayout {
             Consumer<FleetCapsuleModel> onCapsuleTap,
             Consumer<FleetCapsuleModel> onCapsuleLongPress,
             Runnable onAntiCrossoverTap) {
+        bindFleetCallbacks(onCapsuleTap, onCapsuleLongPress, onAntiCrossoverTap, null);
+    }
+
+    void bindFleetCallbacks(
+            Consumer<FleetCapsuleModel> onCapsuleTap,
+            Consumer<FleetCapsuleModel> onCapsuleLongPress,
+            Runnable onAntiCrossoverTap,
+            Runnable onGarageManageTap) {
         this.onFleetCapsuleClicked = onCapsuleTap == null ? c -> {} : onCapsuleTap;
         this.onFleetCapsuleLongPressed = onCapsuleLongPress == null ? c -> {} : onCapsuleLongPress;
         this.onAntiCrossoverBannerClicked = onAntiCrossoverTap == null ? () -> {} : onAntiCrossoverTap;
+        this.onOpenGarageManagerClicked = onGarageManageTap == null ? () -> {} : onGarageManageTap;
     }
 
     private void renderFleetSection(List<FleetCapsuleModel> capsules, float scale) {
@@ -1906,9 +1999,12 @@ final class PhoneCockpitCard extends LinearLayout {
         int inkFg = PhoneUiKit.foreground(PhoneUiKit.INK, palette);
         int mutedFg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
 
-        fleetOverviewToggleView.setText(fleetOverviewExpanded ? "收起总览" : ("车库 (" + capsules.size() + ")"));
+        fleetOverviewToggleView.setText(fleetOverviewExpanded ? "收起总览" : ("总览 (" + capsules.size() + ")"));
         fleetOverviewToggleView.setTextColor(mintFg);
         fleetOverviewToggleView.setBackground(ui.rounded(
+                PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette), 12));
+        fleetManageButtonView.setTextColor(inkFg);
+        fleetManageButtonView.setBackground(ui.rounded(
                 PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette), 12));
 
         for (int i = 0; i < capsules.size(); i++) {
@@ -1933,8 +2029,9 @@ final class PhoneCockpitCard extends LinearLayout {
             pill.addView(glyph, glyphLp);
 
             TextView label = new TextView(getContext());
-            String star = cap.primaryDefault() ? " ★" : "";
-            label.setText(cap.displayName() + star);
+            String suffix = cap.primarySuffixText();
+            String badgeSuffix = cap.antiCrossoverBadge().isEmpty() ? "" : (" · " + cap.antiCrossoverBadge());
+            label.setText(cap.displayName() + suffix + badgeSuffix);
             label.setSingleLine(true);
             label.setTextSize(12f * Math.min(1.08f, scale));
             label.setTypeface(Typeface.DEFAULT, cap.active() ? Typeface.BOLD : Typeface.NORMAL);
@@ -1977,7 +2074,8 @@ final class PhoneCockpitCard extends LinearLayout {
             row.addView(glyph, gLp);
 
             TextView nameView = new TextView(getContext());
-            nameView.setText(cap.displayName() + " · " + cap.categoryBadgeText());
+            String overviewBadge = cap.antiCrossoverBadge().isEmpty() ? "" : (" · " + cap.antiCrossoverBadge());
+            nameView.setText(cap.displayName() + cap.primarySuffixText() + " · " + cap.categoryBadgeText() + overviewBadge);
             nameView.setSingleLine(true);
             nameView.setEllipsize(TextUtils.TruncateAt.END);
             nameView.setTextSize(12f);

@@ -28,7 +28,9 @@ import com.xiaomi.xms.wearable.service.ServiceApi;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -44,6 +46,9 @@ final class XiaomiLink implements WearTransport {
     private static final long AUTHORIZE_TIMEOUT_MS = 15_000;
     static final long NODE_POLL_MS = 5_000;
     static final long SCREEN_OFF_NODE_POLL_MS = 60_000;
+    static final long STEADY_INTERACTIVE_NODE_POLL_MS = 60_000;
+    static final long STEADY_SCREEN_OFF_POLL_PAUSED_MS = -1L;
+    static final long MISSING_WEAR_APP_COOLDOWN_MS = 5 * 60_000L;
     private static final long NODE_REPLY_TIMEOUT_MS = 10_000;
     private static final long MAX_IDLE_POLL_MS = 60_000;
     private static final long LISTENER_TIMEOUT_MS = 12_000;
@@ -73,6 +78,7 @@ final class XiaomiLink implements WearTransport {
     private final Set<String> checkedWearApp = new HashSet<>();
     private final Set<String> verifiedWearApps = new HashSet<>();
     private final Set<String> missingWearApps = new HashSet<>();
+    private final Map<String, Long> missingWearAppCooldownUntilMs = new HashMap<>();
     private final Set<OnMessageReceivedListener> ownedCallbacks = Collections.newSetFromMap(new WeakHashMap<>());
     private final Runnable poll = this::poll;
     private final Runnable nodePollTimeout = this::onNodePollTimeout;
@@ -83,6 +89,7 @@ final class XiaomiLink implements WearTransport {
             main.post(() -> {
                 if (!active) return;
                 bindWaitTimedOut = false;
+                missingWearAppCooldownUntilMs.clear();
                 invalidateNodePoll();
                 diagnostics.log("小米穿戴服务已绑定", environmentSummary, false);
                 idlePollMs = NODE_POLL_MS;
@@ -104,6 +111,7 @@ final class XiaomiLink implements WearTransport {
                 checkedWearApp.clear();
                 verifiedWearApps.clear();
                 missingWearApps.clear();
+                missingWearAppCooldownUntilMs.clear();
                 permissionNeeded.clear();
                 cancelAuthorizationWait();
                 invalidateNodePoll();
@@ -138,14 +146,23 @@ final class XiaomiLink implements WearTransport {
             String action = intent == null ? "" : intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 screenInteractive = false;
+                if (active && !parkedWithoutService && isSteadyState()) {
+                    main.removeCallbacks(poll);
+                }
             } else if (Intent.ACTION_SCREEN_ON.equals(action)
-                    || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                    || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)
+                    || BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
                 if (Intent.ACTION_SCREEN_ON.equals(action)) screenInteractive = true;
+                if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+                    clearMissingWearAppCooldowns(checkedWearApp, verifiedWearApps, missingWearAppCooldownUntilMs);
+                }
                 if (active && !parkedWithoutService) {
                     if (isServiceBound()) {
-                        idlePollMs = targetNodePollMs(screenInteractive);
+                        long nextMs = targetNodePollMs(
+                                screenInteractive, true, listenerReady, listenerRetiring, authorizing);
+                        idlePollMs = nextMs > 0L ? nextMs : SCREEN_OFF_NODE_POLL_MS;
                         schedulePoll(0);
-                    } else {
+                    } else if (shouldTriggerImmediateRecheckOnBroadcast(action, false)) {
                         requestServiceBindIfNeeded();
                     }
                 }
@@ -198,7 +215,13 @@ final class XiaomiLink implements WearTransport {
     }
 
     void tryLaunchPendingWearApp() {
-        if (!active || !listenerReady || listener == null || nodes == null) return;
+        if (!active || nodes == null) return;
+        if (listener != null && !verifiedWearApps.contains(listener.node())) {
+            missingWearAppCooldownUntilMs.remove(listener.node());
+            checkWearAppInstalled(listener.node(), generation);
+            return;
+        }
+        if (!listenerReady || listener == null) return;
         String nodeId = listener.node();
         if (!connected.contains(nodeId) || !verifiedWearApps.contains(nodeId)) return;
         if (!pendingAutoLaunchGate.getAsBoolean()) return;
@@ -245,6 +268,7 @@ final class XiaomiLink implements WearTransport {
 
     void recheckParkedService() {
         if (!active) return;
+        clearMissingWearAppCooldowns(checkedWearApp, verifiedWearApps, missingWearAppCooldownUntilMs);
         if (parkedWithoutService) {
             ProbeDecision decision = runProbe();
             if (decision.startSdkPolling()) {
@@ -253,7 +277,9 @@ final class XiaomiLink implements WearTransport {
             }
             return;
         }
-        if (!isServiceBound()) {
+        if (isServiceBound()) {
+            schedulePoll(0);
+        } else {
             requestServiceBindIfNeeded();
         }
     }
@@ -453,6 +479,7 @@ final class XiaomiLink implements WearTransport {
         parkedWithoutService = false;
         bindWaitTimedOut = false;
         everConnectedNode = false;
+        missingWearAppCooldownUntilMs.clear();
         generation++;
         lastPollError = "";
         lastCheckError = "";
@@ -524,6 +551,7 @@ final class XiaomiLink implements WearTransport {
         checkedWearApp.clear();
         verifiedWearApps.clear();
         missingWearApps.clear();
+        missingWearAppCooldownUntilMs.clear();
         nodes = null;
         auth = null;
         serviceApi = null;
@@ -560,8 +588,92 @@ final class XiaomiLink implements WearTransport {
         }
     }
 
+    static boolean isSteadyReady(boolean serviceBound,
+                                 boolean listenerReady,
+                                 boolean listenerRetiring,
+                                 boolean authorizing) {
+        return serviceBound && listenerReady && !listenerRetiring && !authorizing;
+    }
+
     static long targetNodePollMs(boolean screenInteractive) {
         return screenInteractive ? NODE_POLL_MS : SCREEN_OFF_NODE_POLL_MS;
+    }
+
+    static long targetNodePollMs(boolean screenInteractive,
+                                 boolean serviceBound,
+                                 boolean listenerReady,
+                                 boolean listenerRetiring,
+                                 boolean authorizing) {
+        if (isSteadyReady(serviceBound, listenerReady, listenerRetiring, authorizing)) {
+            return screenInteractive ? STEADY_INTERACTIVE_NODE_POLL_MS : STEADY_SCREEN_OFF_POLL_PAUSED_MS;
+        }
+        return targetNodePollMs(screenInteractive);
+    }
+
+    static boolean shouldTriggerImmediateRecheckOnBroadcast(String action, boolean serviceBound) {
+        if (Intent.ACTION_SCREEN_ON.equals(action) || BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+            return true;
+        }
+        return serviceBound && BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action);
+    }
+
+    static boolean isMissingWearAppCoolingDown(String nodeId,
+                                               Map<String, Long> missingCooldownUntilMs,
+                                               long nowElapsedMs) {
+        if (nodeId == null || nodeId.isEmpty() || missingCooldownUntilMs == null) return false;
+        Long cooldownUntil = missingCooldownUntilMs.get(nodeId);
+        if (cooldownUntil == null) return false;
+        if (nowElapsedMs < cooldownUntil) return true;
+        missingCooldownUntilMs.remove(nodeId);
+        return false;
+    }
+
+    static boolean shouldQueryWearAppInstalled(String nodeId,
+                                               Set<String> checkedWearApp,
+                                               Map<String, Long> missingCooldownUntilMs,
+                                               long nowElapsedMs) {
+        if (nodeId == null || nodeId.isEmpty() || checkedWearApp == null) return false;
+        if (checkedWearApp.contains(nodeId)) return false;
+        if (isMissingWearAppCoolingDown(nodeId, missingCooldownUntilMs, nowElapsedMs)) return false;
+        return checkedWearApp.add(nodeId);
+    }
+
+    static void recordMissingWearAppCooldown(String nodeId,
+                                             Set<String> checkedWearApp,
+                                             Map<String, Long> missingCooldownUntilMs,
+                                             long nowElapsedMs) {
+        if (checkedWearApp != null) checkedWearApp.remove(nodeId);
+        if (missingCooldownUntilMs != null && nodeId != null && !nodeId.isEmpty()) {
+            missingCooldownUntilMs.put(nodeId, nowElapsedMs + MISSING_WEAR_APP_COOLDOWN_MS);
+        }
+    }
+
+    static void clearMissingWearAppCooldowns(Set<String> checkedWearApp,
+                                             Set<String> verifiedWearApps,
+                                             Map<String, Long> missingCooldownUntilMs) {
+        if (missingCooldownUntilMs != null) missingCooldownUntilMs.clear();
+        if (checkedWearApp != null) {
+            if (verifiedWearApps == null || verifiedWearApps.isEmpty()) {
+                checkedWearApp.clear();
+            } else {
+                checkedWearApp.retainAll(verifiedWearApps);
+            }
+        }
+    }
+
+    private boolean isSteadyState() {
+        return isSteadyReady(isServiceBound(), listenerReady, listenerRetiring, authorizing);
+    }
+
+    private void applyScheduledPollPolicy() {
+        long nextPollMs = targetNodePollMs(
+                screenInteractive, isServiceBound(), listenerReady, listenerRetiring, authorizing);
+        if (nextPollMs < 0L) {
+            main.removeCallbacks(poll);
+            return;
+        }
+        idlePollMs = nextPollMs;
+        schedulePoll(nextPollMs);
     }
 
     private void registerInteractiveReceiver() {
@@ -569,6 +681,7 @@ final class XiaomiLink implements WearTransport {
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 context.registerReceiver(interactiveReceiver, filter, Context.RECEIVER_EXPORTED);
@@ -796,11 +909,10 @@ final class XiaomiLink implements WearTransport {
         registering.retainAll(current);
         checkedWearApp.retainAll(current);
         missingWearApps.retainAll(current);
+        missingWearAppCooldownUntilMs.keySet().retainAll(current);
         boolean verifiedAppsChanged = verifiedWearApps.retainAll(current);
-        // MessageApi remains push-driven while screen is off; slow down discovery IPC during standby.
-        long nextPollMs = targetNodePollMs(screenInteractive);
-        idlePollMs = nextPollMs;
-        schedulePoll(nextPollMs);
+        // Pause periodic discovery IPC completely during steady screen-off push standby and relax steady screen-on poll.
+        applyScheduledPollPolicy();
         devices.sort(String::compareTo);
         updateConnectedDevices(devices);
         if (verifiedAppsChanged) onChange.run();
@@ -824,10 +936,15 @@ final class XiaomiLink implements WearTransport {
             if (!listenerRetiring) checkWearAppInstalled(listener.node(), requestGeneration);
             return;
         }
-        if (SystemClock.elapsedRealtime() < listenerRetryAt) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (nowElapsed < listenerRetryAt) return;
         List<String> candidates = new ArrayList<>(current);
         candidates.sort(String::compareTo);
         for (String id : candidates) {
+            if (!verifiedWearApps.contains(id)
+                    && isMissingWearAppCoolingDown(id, missingWearAppCooldownUntilMs, nowElapsed)) {
+                continue;
+            }
             if ((authorizing && permissionNeeded.contains(id)) || !registering.add(id)) continue;
             auth.checkPermission(id, Permission.DEVICE_MANAGER).addOnSuccessListener(granted -> main.post(() -> {
                 if (!active || generation != requestGeneration || !connected.contains(id)) return;
@@ -849,6 +966,8 @@ final class XiaomiLink implements WearTransport {
                 String detail = WearDiagnostics.describeSdkError(error);
                 if (WearDiagnostics.isMissingWearAppError(error)) {
                     permissionNeeded.remove(id);
+                    recordMissingWearAppCooldown(
+                            id, checkedWearApp, missingWearAppCooldownUntilMs, SystemClock.elapsedRealtime());
                     if (!preferBluetoothWatch && !detail.equals(lastCheckError)) {
                         lastCheckError = detail;
                         Log.w(TAG, "checkPermission failed (missing/mismatched RPK): " + detail, error);
@@ -883,7 +1002,9 @@ final class XiaomiLink implements WearTransport {
         OnMessageReceivedListener callback = (device, data) -> main.post(() -> {
             if (!active || generation != requestGeneration || listener == null || listener.token() != token
                     || listenerRetiring || !connected.contains(id) || !id.equals(device)) return;
+            boolean becameReady = !listenerReady;
             listenerReady = true;
+            if (becameReady) applyScheduledPollPolicy();
             setStatus("已收到手环消息");
             receiver.onMessage(id, data);
         });
@@ -902,6 +1023,7 @@ final class XiaomiLink implements WearTransport {
                     return;
                 }
                 listenerReady = true;
+                applyScheduledPollPolicy();
                 if (!status.equals("已收到手环消息")) setStatus("手环已连接，等待打开腕上车控");
                 tryLaunchPendingWearApp();
             })).addOnFailureListener(error -> main.post(() -> listenerRegistrationFailed(id, operation, error)));
@@ -1116,19 +1238,24 @@ final class XiaomiLink implements WearTransport {
     }
 
     private void checkWearAppInstalled(String id, int requestGeneration) {
-        if (!checkedWearApp.add(id)) return;
+        if (!shouldQueryWearAppInstalled(
+                id, checkedWearApp, missingWearAppCooldownUntilMs, SystemClock.elapsedRealtime())) {
+            return;
+        }
         try {
             nodes.isWearAppInstalled(id)
                     .addOnSuccessListener(installed -> main.post(() -> {
                         if (!active || generation != requestGeneration || !connected.contains(id)) return;
                         if (Boolean.TRUE.equals(installed)) {
+                            missingWearAppCooldownUntilMs.remove(id);
                             missingWearApps.remove(id);
                             if (verifiedWearApps.add(id)) onChange.run();
                             diagnostics.log("穿戴端应用已就绪", "手表/手环已安装腕上车控 RPK", false);
                             register(id, requestGeneration);
                             tryLaunchPendingWearApp();
                         } else {
-                            checkedWearApp.remove(id);
+                            recordMissingWearAppCooldown(
+                                    id, checkedWearApp, missingWearAppCooldownUntilMs, SystemClock.elapsedRealtime());
                             if (missingWearApps.add(id)) diagnostics.log("穿戴端未检测到腕上车控",
                                     "小米运动健康报告该设备未安装包名 " + BuildConfig.APPLICATION_ID + " 的 RPK，或不支持 Vela 应用",
                                     true);

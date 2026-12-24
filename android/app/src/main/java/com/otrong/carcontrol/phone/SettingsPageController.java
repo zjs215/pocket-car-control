@@ -40,6 +40,8 @@ final class SettingsPageController {
 
     interface Host {
         void closeSettings();
+        void openVehicleGarage();
+        String garageSettingsSubtitle();
         void chooseBrand();
         void showBrandIcon(TextView view, BrandConfig brand, int sizeDp);
         void openPhoneTheme();
@@ -75,6 +77,7 @@ final class SettingsPageController {
     private LinearLayout homeFeaturesContainer;
     private Map<HomeFeature, View> homeFeaturePanels;
 
+    private TextView garageManageSetting;
     private TextView brandSetting;
     private TextView vehicleNameSetting;
     private TextView widgetManageSetting;
@@ -157,6 +160,8 @@ final class SettingsPageController {
         ui.add(fields, ui.text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 13, PhoneUiKit.MUTED, false), 0);
         LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
+        garageManageSetting = ui.addSettingsRow(vehicle, "多车车库与档案管理",
+                host.garageSettingsSubtitle(), host::openVehicleGarage);
         brandSetting = ui.addSettingsRow(vehicle, "车辆品牌", app.brand.name, host::chooseBrand);
         vehicleNameSetting = ui.addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
         widgetManageSetting = ui.addSettingsRow(vehicle, "官方小组件", "", this::showWidgetManagement);
@@ -418,6 +423,15 @@ final class SettingsPageController {
         refreshLayoutModeButtons();
         if (phoneGlassSwitch != null) {
             phoneGlassSwitch.setChecked(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
+        }
+        if (garageManageSetting != null) {
+            garageManageSetting.setText(host.garageSettingsSubtitle());
+        }
+        if (brandSetting != null) {
+            brandSetting.setText(app.brand.name);
+        }
+        if (vehicleNameSetting != null) {
+            vehicleNameSetting.setText(app.vehicleName());
         }
         host.showBrandIcon(brandSetting, app.brand, 20);
         if (smartAlertsSetting != null && app.smartAlerts() != null) {

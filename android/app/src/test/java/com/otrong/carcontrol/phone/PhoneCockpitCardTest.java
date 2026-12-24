@@ -60,6 +60,20 @@ public final class PhoneCockpitCardTest {
         assertEquals("727 km · 68%", defaultModel.energyBars().get(1).valueLabel());
         assertEquals("更新于 14:26", defaultModel.updatedText());
 
+        // Deepal EREV without raw totalKm synthesizes 705 km 综合续航 and non-zero proportional fuel bar fill
+        VehicleStatus deepalErev = new VehicleStatus(
+                null, 85, 620, 27, null, "已驻车", 1_735_000_000_000L, "12:10");
+        PhoneCockpitCard.Model deepalModel = PhoneCockpitCard.compileModel(
+                BrandConfig.GALAXY, "深蓝 S07", deepalErev, WearDialConfig.Snapshot.DEFAULT,
+                Map.of(), true, false, true);
+        assertEquals("705", deepalModel.heroNumber());
+        assertEquals("km", deepalModel.heroUnit());
+        assertEquals("综合续航", deepalModel.heroCaption());
+        assertEquals(2, deepalModel.energyBars().size());
+        assertEquals(27, deepalModel.energyBars().get(0).percent());
+        assertTrue("EREV fuel bar should use synthesized totalKm instead of 0%",
+                deepalModel.energyBars().get(1).percent() > 80);
+
         // Switch to ELEC_PCT hero + CarMode.OFF + TextScale.LARGE + minimalMeta
         WearDialConfig.Snapshot bigPctDial = new WearDialConfig.Snapshot(
                 WearDialConfig.TextScale.LARGE,

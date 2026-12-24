@@ -1,0 +1,107 @@
+{
+  "schema": 2,
+  "id": "NINEBOT",
+  "name": "九号出行",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 223,
+  "officialVersionName": "6.10.14",
+  "packageName": "cn.ninebot.ninebot",
+  "provider": "cn.ninebot.device.appWidget.widget.MiddleDeviceAppWidget",
+  "officialVersion": 610144568,
+  "certificate": "1e37782b5deb53a0f1ba6ff2f30a51f76a052ab20598a55e8776c9bfd74847dc",
+  "layout": "middle_device_app_widget",
+  "icon": {
+    "path": "ninebot/v1/icon.webp",
+    "sha256": "06f1fcc411150a6445cb289c0b35090f5f4c2ec780606f90cc79149daf6cfb63"
+  },
+  "changeNotes": "新增九号出行 6.10.14 中型车辆小组件（两轮电动车官方 App）试装适配（未真机验证，不跳前台）：支持车辆名、电量百分比与进度条、预估续航、锁态、车辆图与刷新同步，支持车锁、开座桶与寻车后台车控。",
+  "fields": {
+    "vehicleName": "tvBleName",
+    "vehicleImage": "deviceImg",
+    "login": "rlEmpty",
+    "electric": [
+      "tvMileage",
+      "tvMileageCharging"
+    ],
+    "battery": [
+      "tvBattery",
+      "tvBatteryCharging"
+    ],
+    "electricBars": [
+      "pbBattery",
+      "pbBatteryCharging"
+    ],
+    "charge": "tvChargeState",
+    "motion": "tvLockState",
+    "time": "tvRefresh"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "rlDevice",
+    "refresh": [
+      "rlRefresh",
+      "imgRefresh",
+      "tvRefresh"
+    ],
+    "iconPrefix": "ic_widget_",
+    "timePrecision": "minute",
+    "loading": [
+      "pbRefresh"
+    ],
+    "slots": [
+      {
+        "container": "imgLock",
+        "icon": "imgLock"
+      },
+      {
+        "container": "imgUnlock",
+        "icon": "imgUnlock"
+      },
+      {
+        "container": "rlSeat",
+        "icon": "imgSeat",
+        "progress": "openSeatPb"
+      },
+      {
+        "container": "imgBell",
+        "icon": "imgBell",
+        "progress": "openLightBg"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock",
+          "lock_close",
+          "img_lock",
+          "device_lock"
+        ]
+      },
+      {
+        "id": "seat_open",
+        "label": "开座桶",
+        "tap": [
+          "seat",
+          "seat_close",
+          "seat_open",
+          "open_seat",
+          "img_seat"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "bell",
+          "find",
+          "light",
+          "horn",
+          "img_bell"
+        ]
+      }
+    ]
+  }
+}

@@ -392,6 +392,58 @@ public final class GenericBluetoothKeyTest {
         }
     }
 
+    @Test
+    public void unavailableGuidanceExplainsForegroundLaunchReadOnlyAndIncompleteWidgetsWhileHidingTwoWheel() throws Exception {
+        Path dir = locateBrandPacksDir();
+
+        // Supported / built-in dedicated brands do not show unavailable card
+        assertFalse(GenericKeyEligibility.unavailableGuidance(
+                BrandConfig.GALAXY, false, false, "").shouldShowCard());
+        assertFalse(GenericKeyEligibility.unavailableGuidance(
+                BrandConfig.LYNKCO, false, false, "").shouldShowCard());
+        BrandConfig changanV2 = loadPackConfig(dir, "changan-v2.brandpack");
+        assertFalse(GenericKeyEligibility.unavailableGuidance(
+                changanV2, false, true, "UNI-V 蓝牙钥匙").shouldShowCard());
+
+        // Upgrading Changan v2 -> Changan v3 (foregroundLaunch) explains why background key stopped and reassures saved config is preserved
+        BrandConfig changanV3 = loadPackConfig(dir, "changan-v3.brandpack");
+        GenericKeyEligibility.UnavailableGuidance v3WithSaved = GenericKeyEligibility.unavailableGuidance(
+                changanV3, false, true, "UNI-V 蓝牙钥匙");
+        assertTrue(v3WithSaved.shouldShowCard());
+        assertEquals(GenericKeyEligibility.UnavailableReason.FOREGROUND_LAUNCH_REQUIRED, v3WithSaved.reason());
+        assertTrue(v3WithSaved.stateLabel().contains("需前台执行"));
+        assertTrue(v3WithSaved.detail().contains("已保留原蓝牙钥匙配置（UNI-V 蓝牙钥匙），未丢失"));
+        assertTrue(v3WithSaved.detail().contains("长安引力域"));
+        assertEquals("打开长安引力域 App", v3WithSaved.actionLabel());
+
+        // Fresh foregroundLaunch brand without saved profile (e.g. K83F first-time check) explains cleanly without saved-profile prefix
+        GenericKeyEligibility.UnavailableGuidance v3Fresh = GenericKeyEligibility.unavailableGuidance(
+                changanV3, false, false, "");
+        assertTrue(v3Fresh.shouldShowCard());
+        assertFalse(v3Fresh.detail().contains("已保留原蓝牙钥匙配置"));
+        assertTrue(v3Fresh.detail().contains("息屏锁屏下无法通过小组件静默自动解闭锁"));
+
+        // Unselected brand on onboarding stays hidden
+        assertFalse(GenericKeyEligibility.unavailableGuidance(
+                changanV3, true, false, "").shouldShowCard());
+
+        // Read-only legacy pack explains read-only widget limitation
+        BrandConfig deepalReadOnly = loadPackConfig(dir, "deepal.brandpack");
+        GenericKeyEligibility.UnavailableGuidance readOnlyGuidance = GenericKeyEligibility.unavailableGuidance(
+                deepalReadOnly, false, false, "");
+        assertTrue(readOnlyGuidance.shouldShowCard());
+        assertEquals(GenericKeyEligibility.UnavailableReason.READ_ONLY_WIDGET, readOnlyGuidance.reason());
+        assertTrue(readOnlyGuidance.stateLabel().contains("仅读车况"));
+
+        // Widget lacking bidirectional lock/unlock (Forthing v1) explains missing bidirectional lock controls
+        BrandConfig forthing = loadPackConfig(dir, "forthing-v1.brandpack");
+        GenericKeyEligibility.UnavailableGuidance singleDirGuidance = GenericKeyEligibility.unavailableGuidance(
+                forthing, false, false, "");
+        assertTrue(singleDirGuidance.shouldShowCard());
+        assertEquals(GenericKeyEligibility.UnavailableReason.MISSING_BIDIRECTIONAL_LOCK, singleDirGuidance.reason());
+        assertTrue(singleDirGuidance.stateLabel().contains("缺少双向车锁"));
+    }
+
     private static Path locateBrandPacksDir() {
         Path cwd = Path.of("").toAbsolutePath();
         for (Path cursor = cwd; cursor != null; cursor = cursor.getParent()) {

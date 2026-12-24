@@ -52,6 +52,7 @@ public final class LynkKeyService extends Service {
     private long lastBroadcastUi = -1;
     private boolean screenOn = true;
     private long screenOffSinceMs;
+    private long screenOnSinceMs;
     private boolean observingBtState;
     private final BroadcastReceiver btStateChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -69,14 +70,24 @@ public final class LynkKeyService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
+                if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
                 screenOn = true;
+                screenOffSinceMs = 0L;
                 MiHomeNotificationListener.recoverIfNeeded(app);
                 pocket.reset();
                 engine.updatePocketCover(-1L);
-                if (broadcast != null) broadcast.resetStaleRestarts();
+                if (broadcast != null) {
+                    broadcast.onScreenOn(
+                            eventNow,
+                            sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                            runtime.arbiter.home());
+                }
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
                 screenOn = false;
-                screenOffSinceMs = SystemClock.elapsedRealtime();
+                screenOnSinceMs = 0L;
+                if (screenOffSinceMs == 0L) screenOffSinceMs = eventNow;
             } else {
                 window.invalidate();
             }
@@ -243,6 +254,8 @@ public final class LynkKeyService extends Service {
         }, this::scheduleNow);
         PowerManager power = getSystemService(PowerManager.class);
         if (power != null) screenOn = power.isInteractive();
+        screenOffSinceMs = screenOn ? 0L : now;
+        screenOnSinceMs = screenOn ? now : 0L;
         runtime.initWakeLock(this, "PocketCar:LynkKeyRanging");
         try {
             ProximityMonitorRuntime.registerClockAndScreenReceiver(this, clockChanged);
@@ -381,12 +394,41 @@ public final class LynkKeyService extends Service {
                 || pendingDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()
                 || broadcastDistance.sampleFresh(nowElapsed));
-        boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
-                screenOn, sameVehicle && connectedRssi != null && connectedRssi.connected(),
-                pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture(),
-                broadcastDistanceSampleAt, screenOffSinceMs, nowElapsed);
-        long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayIdle, runtime.arbiter.home());
+        boolean awayIdle = isAwayIdle(nowElapsed);
+        boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
+        long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
+                activeRanging, awayIdle || interactiveAwayIdle, runtime.arbiter.home());
         main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
+    }
+
+    private boolean hasPendingProximityProposal() {
+        return (engine != null && engine.observed() != null)
+                || pendingDisconnectLock != null
+                || runtime.hasPendingCarAudioDeparture();
+    }
+
+    private boolean isAwayIdle(long nowElapsed) {
+        return GalaxyKeyPowerSavePolicy.isAwayIdle(
+                screenOn,
+                sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                broadcastDistanceSampleAt,
+                screenOffSinceMs,
+                nowElapsed);
+    }
+
+    private boolean isInteractiveAwayIdle(long nowElapsed) {
+        boolean activeLink = sameVehicle
+                || (connectedRssi != null && connectedRssi.connected())
+                || boundPeerConnected()
+                || runtime.carAudioConnected();
+        return GalaxyKeyPowerSavePolicy.isInteractiveAwayIdle(
+                screenOn,
+                activeLink,
+                hasPendingProximityProposal(),
+                broadcastDistanceSampleAt,
+                screenOnSinceMs,
+                nowElapsed);
     }
 
     private void record(int rssi, long at) {
@@ -561,7 +603,8 @@ public final class LynkKeyService extends Service {
             if (sameVehicle || connectedRssi.measuring()) loseConnection(now);
             reconnectDiscovery.clear();
             if (app.lynkKey.verifiedAddress(run.address())) {
-                broadcast.update(now, true, false, this::recordBroadcast, this::recordReconnectBroadcast);
+                broadcast.update(now, true, runtime.arbiter.home(), isAwayIdle(now), false,
+                        this::recordBroadcast, this::recordReconnectBroadcast);
             } else broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             runtime.stopLocation();
             publishStatus(now);
@@ -609,8 +652,12 @@ public final class LynkKeyService extends Service {
         else if (snapshot.state() == CarKeyConnections.State.BLUETOOTH_OFF) broadcast.pause(GalaxyProximity.ScanState.PAUSED);
         else if (discoverByName || app.lynkKey.verifiedAddress(run.address())) {
             boolean home = runtime.arbiter.home();
-            broadcast.update(now, home, home, discoverByName, this::recordBroadcast, this::recordReconnectBroadcast);
-            broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(), home, screenOn, false);
+            boolean awayIdle = isAwayIdle(now);
+            boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
+            broadcast.update(now, home, home, awayIdle, discoverByName,
+                    this::recordBroadcast, this::recordReconnectBroadcast);
+            broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
+                    home, screenOn, false, interactiveAwayIdle);
         } else broadcast.pause(GalaxyProximity.ScanState.PAUSED);
         engine.observeBoundLink(verified ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
         boolean inVehiclePresence = sameVehicle || boundPeerConnected() || runtime.carAudioConnected();

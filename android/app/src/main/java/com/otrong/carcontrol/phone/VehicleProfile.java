@@ -21,6 +21,8 @@ import java.util.UUID;
  *       disarm the previous vehicle, and switching back automatically restores {@code Armed}
  *       whenever the bound widget ID and signed brand-pack digest remain intact.</li>
  *   <li>Per-vehicle {@link VehicleIdentityAnchor} for 3-tier same-brand anti-crossover protection.</li>
+ *   <li>Per-vehicle primary-car designation ({@code primaryDefault}) and explicit manual primary
+ *       lock ({@code primaryLocked}) to suppress unwanted automatic vehicle switches.</li>
  *   <li>Per-vehicle custom car image ({@code custom_car_images/<vehicleId>.png}), wearable dial
  *       settings ({@code wear.dial.vehicle.v2.<vehicleId>}), and telemetry cache
  *       ({@code wear.lastVehicle.v2.<vehicleId>}).</li>
@@ -38,6 +40,7 @@ record VehicleProfile(
         String armedPackSha256,
         VehicleIdentityAnchor identityAnchor,
         boolean primaryDefault,
+        boolean primaryLocked,
         long createdAtMs,
         long updatedAtMs) {
 
@@ -52,6 +55,40 @@ record VehicleProfile(
         armedCardSignature = armedCardSignature == null ? "" : armedCardSignature.trim();
         armedPackSha256 = armedPackSha256 == null ? "" : armedPackSha256.trim();
         identityAnchor = identityAnchor == null ? VehicleIdentityAnchor.EMPTY : identityAnchor;
+        if (primaryLocked) {
+            primaryDefault = true;
+        }
+    }
+
+    VehicleProfile(
+            String vehicleId,
+            String brandId,
+            VehicleType vehicleType,
+            String displayName,
+            int appWidgetId,
+            boolean armed,
+            String armedCardSignature,
+            int armedPackVersion,
+            String armedPackSha256,
+            VehicleIdentityAnchor identityAnchor,
+            boolean primaryDefault,
+            long createdAtMs,
+            long updatedAtMs) {
+        this(
+                vehicleId,
+                brandId,
+                vehicleType,
+                displayName,
+                appWidgetId,
+                armed,
+                armedCardSignature,
+                armedPackVersion,
+                armedPackSha256,
+                identityAnchor,
+                primaryDefault,
+                false,
+                createdAtMs,
+                updatedAtMs);
     }
 
     static String newRandomVehicleId() {
@@ -118,7 +155,7 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, vehicleType, nextName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, primaryDefault, createdAtMs, nowMs);
+                identityAnchor, primaryDefault, primaryLocked, createdAtMs, nowMs);
     }
 
     VehicleProfile withWidgetAndAuthorization(
@@ -141,16 +178,45 @@ record VehicleProfile(
                 nextPackSha256,
                 nextAnchor == null ? identityAnchor : nextAnchor,
                 primaryDefault,
+                primaryLocked,
+                createdAtMs,
+                nowMs);
+    }
+
+    VehicleProfile withIdentityAnchor(VehicleIdentityAnchor nextAnchor, long nowMs) {
+        return new VehicleProfile(
+                vehicleId,
+                brandId,
+                vehicleType,
+                displayName,
+                appWidgetId,
+                armed,
+                armedCardSignature,
+                armedPackVersion,
+                armedPackSha256,
+                nextAnchor == null ? VehicleIdentityAnchor.EMPTY : nextAnchor,
+                primaryDefault,
+                primaryLocked,
                 createdAtMs,
                 nowMs);
     }
 
     VehicleProfile withPrimaryDefault(boolean isDefault, long nowMs) {
-        if (this.primaryDefault == isDefault) return this;
+        boolean nextLocked = isDefault && this.primaryLocked;
+        if (this.primaryDefault == isDefault && this.primaryLocked == nextLocked) return this;
         return new VehicleProfile(
                 vehicleId, brandId, vehicleType, displayName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, isDefault, createdAtMs, nowMs);
+                identityAnchor, isDefault, nextLocked, createdAtMs, nowMs);
+    }
+
+    VehicleProfile withPrimaryLocked(boolean locked, long nowMs) {
+        boolean nextPrimary = locked || this.primaryDefault;
+        if (this.primaryLocked == locked && this.primaryDefault == nextPrimary) return this;
+        return new VehicleProfile(
+                vehicleId, brandId, vehicleType, displayName, appWidgetId,
+                armed, armedCardSignature, armedPackVersion, armedPackSha256,
+                identityAnchor, nextPrimary, locked, createdAtMs, nowMs);
     }
 
     VehicleProfile withVehicleType(VehicleType nextType, long nowMs) {
@@ -158,7 +224,7 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, nextType, displayName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, primaryDefault, createdAtMs, nowMs);
+                identityAnchor, primaryDefault, primaryLocked, createdAtMs, nowMs);
     }
 
     JSONObject toJson() throws JSONException {
@@ -174,6 +240,7 @@ record VehicleProfile(
                 .put("armedPackSha256", armedPackSha256)
                 .put("identityAnchor", identityAnchor.toJson())
                 .put("primaryDefault", primaryDefault)
+                .put("primaryLocked", primaryLocked)
                 .put("createdAtMs", createdAtMs)
                 .put("updatedAtMs", updatedAtMs);
     }
@@ -190,11 +257,12 @@ record VehicleProfile(
         int packVer = json.optInt("armedPackVersion", ControlPolicy.AuthorizationRecord.NO_PACK_VERSION);
         String packSha = json.optString("armedPackSha256", "");
         VehicleIdentityAnchor anchor = VehicleIdentityAnchor.fromJson(json.optJSONObject("identityAnchor"));
-        boolean primaryDefault = json.optBoolean("primaryDefault", false);
+        boolean primaryLocked = json.optBoolean("primaryLocked", false);
+        boolean primaryDefault = primaryLocked || json.optBoolean("primaryDefault", false);
         long createdAt = json.optLong("createdAtMs", 0L);
         long updatedAt = json.optLong("updatedAtMs", createdAt);
         return new VehicleProfile(
                 id, brandId, type, name, widgetId, armed, cardSig, packVer, packSha,
-                anchor, primaryDefault, createdAt, updatedAt);
+                anchor, primaryDefault, primaryLocked, createdAt, updatedAt);
     }
 }

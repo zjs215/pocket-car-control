@@ -159,6 +159,25 @@ public final class WearDialConfigTest {
         assertEquals(145, asElecKm.getInt("electricKm"));
         assertEquals(815, asElecKm.getInt("fuelKm"));
 
+        // Deepal EREV / GWM PHEV omitting totalKm: AUTO and no-bars synthesize electricKm + fuelKm for legacy & modern wearables
+        JSONObject deepalErev = new JSONObject()
+                .put("electricKm", 85)
+                .put("electricPercent", 27)
+                .put("fuelKm", 620)
+                .put("updatedAt", 300L);
+        JSONObject deepalAuto = WearDialConfig.compileVehicleJson(deepalErev, WearDialConfig.BrandProfile.DEFAULT);
+        assertEquals(705, deepalAuto.getInt("totalKm"));
+        assertEquals(85, deepalAuto.getInt("electricKm"));
+        assertEquals(620, deepalAuto.getInt("fuelKm"));
+
+        WearDialConfig.BrandProfile autoNoBars = new WearDialConfig.BrandProfile(
+                WearDialConfig.CarMode.AUTO, WearDialConfig.HeroMetric.AUTO,
+                false, true, false, List.of(), Set.of(), Map.of());
+        JSONObject deepalNoBars = WearDialConfig.compileVehicleJson(deepalErev, autoNoBars);
+        assertEquals(705, deepalNoBars.getInt("totalKm"));
+        assertFalse(deepalNoBars.has("electricKm"));
+        assertFalse(deepalNoBars.has("fuelKm"));
+
         WearDialConfig.BrandProfile fuelKmNoBars = new WearDialConfig.BrandProfile(
                 WearDialConfig.CarMode.AUTO, WearDialConfig.HeroMetric.FUEL_KM,
                 false, true, false, List.of(), Set.of(), Map.of());

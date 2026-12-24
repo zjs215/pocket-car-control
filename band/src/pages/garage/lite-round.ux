@@ -6,7 +6,7 @@
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
           <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-          <div class="round-motion-group" if="{{ motion }}">
+          <div class="round-motion-group" if="{{ hasDisplayMotion }}">
             <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}"></div>
             <text class="round-motion">{{ motion }}</text>
           </div>
@@ -40,7 +40,7 @@
               </div>
             </div>
           </div>
-          <text class="round-empty" if="{{ compatibilityNotice || singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
+          <text class="round-empty" if="{{ compatibilityNotice || singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
         </div>
       </div>
     </div>
@@ -76,7 +76,7 @@
             <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
-            <div class="watch-motion-group" if="{{ motion }}">
+            <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
               <text class="watch-motion">{{ motion }}</text>
@@ -137,7 +137,7 @@
                 </div>
               </div>
             </div>
-            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
           </div>
           <div class="watch-controls-spacer"></div>
         </div>
@@ -147,6 +147,18 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <div class="guide-overlay" if="{{ setupGuideOpen && !confirmTitle }}">
+      <div class="guide-card">
+        <text class="guide-title">手机端设置指引</text>
+        <text class="guide-step">① 手机访问 otrong.com 安装「口袋车控」</text>
+        <text class="guide-step">② 选择车辆品牌并添加官方车控小组件</text>
+        <text class="guide-step">③ 开启穿戴通信，允许手机后台运行</text>
+        <div class="guide-actions">
+          <text class="guide-btn-primary" @click="retryFromSetupGuide">立即检测</text>
+          <text class="guide-btn-close" @click="closeSetupGuide">关闭</text>
+        </div>
+      </div>
+    </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
       <div class="{{ ui.confirmation }}">
         <div class="{{ ui.confirmAction }}">

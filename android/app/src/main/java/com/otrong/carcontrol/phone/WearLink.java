@@ -3,6 +3,7 @@ package com.otrong.carcontrol.phone;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -19,6 +20,7 @@ final class WearLink {
     static final String PREF_DEVICE_MODE = "wearDeviceMode";
     private static final String PREF_WATCH_ONLY_DETECTED = "wearAutoWatchDetected";
     private static final long VELA_DISCOVERY_MS = 30_000;
+    static final long VELA_ACTIVE_SESSION_WINDOW_MS = WearSessionRegistry.VELA_ACTIVE_SESSION_WINDOW_MS;
 
     private record Device(ModuleRegistry.Wear transport, String node) {}
 
@@ -335,7 +337,7 @@ final class WearLink {
     }
 
     void confirm(WearTransport.Session session) {
-        if (isCurrent(session) && confirmedSessions.add(session)) queueDiscoveryUpdate();
+        if (isCurrent(session) && confirmedSessions.add(session) && discovery != null) queueDiscoveryUpdate();
     }
 
     void attachSession(WearTransport.Session session, WearTransport transport) {
@@ -394,10 +396,7 @@ final class WearLink {
         WearTransport transport = entry == ModuleRegistry.Wear.VELA ? xiaomiTransport : null;
         if (transport == null) transport = entry.open(context, main, (node, data) -> {
             if (!acceptTransportCallback(entry, generation)) return;
-            Device device = new Device(entry, node);
-            WearTransport.Session session = sessions.computeIfAbsent(device,
-                    ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
-            receiver.accept(session, data);
+            deliverInbound(entry, node, data, SystemClock.elapsedRealtime());
         }, node -> {
             if (!acceptTransportCallback(entry, generation)) return;
             WearTransport.Session session = sessions.remove(new Device(entry, node));
@@ -480,8 +479,29 @@ final class WearLink {
         refreshStatus();
     }
 
+    void deliverInbound(ModuleRegistry.Wear entry, String node, byte[] data, long nowElapsedMs) {
+        Device device = new Device(entry, node);
+        WearTransport.Session session = sessions.computeIfAbsent(device,
+                ignored -> new WearTransport.Session(entry, node, ++sessionGeneration));
+        sessionRegistry.recordInboundActivity(session, nowElapsedMs);
+        receiver.accept(session, data);
+    }
+
     boolean hasConfirmedSessions() {
         return !confirmedSessions.isEmpty();
+    }
+
+    boolean hasActiveWearSessions() {
+        return hasActiveWearSessions(SystemClock.elapsedRealtime());
+    }
+
+    boolean hasActiveWearSessions(long nowElapsedMs) {
+        for (WearTransport.Session session : confirmedSessions) {
+            if (sessionRegistry.isActiveWearSession(session, nowElapsedMs)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     Set<ModuleRegistry.Wear> confirmedTransports() {

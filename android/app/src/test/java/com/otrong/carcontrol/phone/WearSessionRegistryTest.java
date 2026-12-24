@@ -3,6 +3,10 @@ package com.otrong.carcontrol.phone;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -127,5 +131,55 @@ public class WearSessionRegistryTest {
         // Fresh hello or disconnect clears session cache so reconnecting watch always receives initial theme
         registry.onDisconnected(blueSession);
         assertNotNull(registry.filterUnchangedBlueOsStateTheme(blueSession, skyNight));
+    }
+
+    @Test
+    public void expiresVelaActiveSessionAfter45SecondsToRestoreLazyWidgetParsingWhileKeepingConfirmedHistory() {
+        assertEquals(45_000L, WearSessionRegistry.VELA_ACTIVE_SESSION_WINDOW_MS);
+        assertEquals(45_000L, WearLink.VELA_ACTIVE_SESSION_WINDOW_MS);
+
+        AtomicReference<WearLink> linkRef = new AtomicReference<>();
+        WearLink link = new WearLink(
+                null, null, null,
+                (session, payload) -> linkRef.get().confirm(session),
+                ignored -> {},
+                () -> {},
+                (title, detail, warning) -> {});
+        linkRef.set(link);
+
+        assertFalse(link.hasConfirmedSessions());
+        assertFalse(link.hasActiveWearSessions(10_000L));
+
+        // 1. User opens Vela app on Xiaomi band at t = 10_000ms -> immediate widget parse enabled
+        link.deliverInbound(ModuleRegistry.Wear.VELA, "vela-node-1",
+                "{\"id\":\"1\",\"type\":\"hello\"}".getBytes(StandardCharsets.UTF_8), 10_000L);
+        assertTrue(link.hasConfirmedSessions());
+        assertEquals(Set.of(ModuleRegistry.Wear.VELA), link.confirmedTransports());
+        assertTrue(link.hasActiveWearSessions(10_000L));
+        assertTrue(link.hasActiveWearSessions(55_000L));
+        assertTrue(ControlPolicy.shouldParseWidgetImmediately(
+                false, false, false, link.hasActiveWearSessions(55_000L), false, false));
+
+        // 2. Band exits via $app.exit() without XiaomiLink onDisconnect: after 45s window (t = 55_001ms),
+        //    hasActiveWearSessions drops to false so background RemoteViews updates hibernate lazily,
+        //    while confirmedSessions / confirmedTransports remain intact for version & discovery UI.
+        assertFalse(link.hasActiveWearSessions(55_001L));
+        assertFalse(ControlPolicy.shouldParseWidgetImmediately(
+                false, false, false, link.hasActiveWearSessions(55_001L), false, false));
+        assertTrue(link.hasConfirmedSessions());
+        assertEquals(Set.of(ModuleRegistry.Wear.VELA), link.confirmedTransports());
+
+        // 3. Reopening the Vela band app at t = 120_000ms immediately reactivates the session
+        link.deliverInbound(ModuleRegistry.Wear.VELA, "vela-node-1",
+                "{\"id\":\"2\",\"type\":\"status\"}".getBytes(StandardCharsets.UTF_8), 120_000L);
+        assertTrue(link.hasActiveWearSessions(120_000L));
+        assertTrue(link.hasActiveWearSessions(165_000L));
+        assertFalse(link.hasActiveWearSessions(165_001L));
+
+        // 4. Connection-lifecycle transports (SPP / BLUEOS_BLE / ZEPP_LOOPBACK) remain active while confirmed
+        WearTransport.Session blueOsSession = new WearTransport.Session(ModuleRegistry.Wear.BLUEOS_BLE, "blueos:AA:BB", 99L);
+        link.attachSession(blueOsSession, null);
+        link.confirm(blueOsSession);
+        assertTrue(link.hasActiveWearSessions(3_600_000L));
     }
 }

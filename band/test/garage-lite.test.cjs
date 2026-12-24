@@ -142,7 +142,7 @@ test('Lite renders the 9 Pro main screen immediately after homeLayoutReady witho
   const render = () => walk([page.template(page)])
   assert.equal(page.homeLayoutReady, true)
   assert.ok(render().some(node => node.text === '待连接'))
-  assert.ok(render().some(node => node.text === '连接手机后显示已映射车控'))
+  assert.ok(render().some(node => node.text === '在手机打开「口袋车控」绑定车辆后即可抬腕控车'))
   page.openSettings()
   assert.ok(render().every(node => node.id !== 'settingsScroll' && node.text !== '设置'))
   assert.equal(page.settingsOpen, false)
@@ -1099,4 +1099,34 @@ test('GWM PHEV falls back to electricKm + fuelKm when totalKm is omitted due to 
   assert.equal(link.page.totalUnit, '\u00a0km')
   assert.equal(link.page.electric, '120')
   assert.equal(link.page.fuel, '650')
+})
+
+test('Lite hides empty range skeleton on first open, opens 3-step setup guide, and triggers open_phone when connected without widget', () => {
+  const link = startLite({ alreadyOpen: true, deviceInfo: {
+    screenWidth: 336, screenHeight: 480, screenShape: 'rect'
+  } })
+  const render = () => walkVisible([link.page.template(link.page)])
+  assert.equal(link.page.needsLiteSetupCard, true)
+  // Empty cruising range card and duplicate 等待车况 must not be exposed on uninitialized screen
+  assert.equal(render().some(n => n.text === '等待车况'), false)
+  assert.ok(render().some(n => n.text === '点击同步'))
+  const guideBtn = render().find(n => n.text === '设置指引')
+  assert.ok(guideBtn)
+  guideBtn.events.click({})
+  assert.equal(link.page.setupGuideOpen, true)
+  assert.ok(render().some(n => typeof n.text === 'string' && n.text.includes('otrong.com')))
+  link.page.closeSetupGuide()
+  assert.equal(link.page.setupGuideOpen, false)
+
+  // Connect to phone that has not configured any car widget yet -> offers 在手机上打开
+  link.hello({ features: ['confirm', 'cancel', 'refresh', 'open_phone'], brand: 'ZEEKR', brandName: '极氪' })
+  link.reply({ brand: 'ZEEKR', brandName: '极氪', mapped: [], available: [], vehicle: {} })
+  assert.equal(link.page.needsLiteSetupCard, true)
+  assert.ok(render().some(n => n.text === '手机已连接 · 待绑车'))
+  const openPhoneBtn = render().find(n => n.text === '在手机上打开')
+  assert.ok(openPhoneBtn)
+  openPhoneBtn.events.click({})
+  assert.equal(link.sent.at(-1).data.type, 'open_phone')
+  link.reply({ brand: 'ZEEKR', brandName: '极氪', status: 'notified', message: '已向手机发送通知，点开即可绑定极氪组件', mapped: [], available: [], vehicle: {} })
+  assert.equal(link.page.toastText, '已向手机发送通知，点开即可绑定极氪组件')
 })

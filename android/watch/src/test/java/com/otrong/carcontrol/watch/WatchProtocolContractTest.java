@@ -102,6 +102,13 @@ public final class WatchProtocolContractTest {
         JSONObject configPush = phone.getJSONObject("brandSwitchConfigPush");
         assertTrue(WatchProtocol.isConfigPush(configPush));
         assertTrue(WatchProtocol.isBrandSwitchPush(configPush, "ZEEKR"));
+
+        JSONObject openPhoneFixture = fixtures.getJSONObject("watchRequests").getJSONObject("openPhone");
+        JSONObject builtOpenPhone = WatchProtocol.buildRequest(
+                openPhoneFixture.getString("id"), WatchProtocol.OPEN_PHONE_FEATURE, null, null, null, "0.8.2");
+        assertEquals(openPhoneFixture.getInt("v"), builtOpenPhone.getInt("v"));
+        assertEquals(openPhoneFixture.getString("type"), builtOpenPhone.getString("type"));
+        assertTrue(jsonStringList(helloReply.getJSONArray("features")).contains(WatchProtocol.OPEN_PHONE_FEATURE));
     }
 
     private static List<String> renderSlotLabels(JSONObject payload, Map<String, String> dirs) throws Exception {

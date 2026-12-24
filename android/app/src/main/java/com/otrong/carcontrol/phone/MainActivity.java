@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
     static final String SHOW_VOICE_CONFIRMATION = "com.garage.bandcontrol.SHOW_VOICE_CONFIRMATION";
     static final String SHOW_OPPO_CONFIRMATION = "com.otrong.carcontrol.phone.SHOW_OPPO_CONFIRMATION";
+    static final String SHOW_WEAR_SETUP = "com.otrong.carcontrol.phone.SHOW_WEAR_SETUP";
     private static final int INK = PhoneUiKit.INK;
     private static final int MUTED = PhoneUiKit.MUTED;
     private static final int MINT = PhoneUiKit.MINT;
@@ -106,6 +107,10 @@ public final class MainActivity extends Activity {
     private BluetoothKeyPanelController bluetoothKeySection;
     private OnboardingChecklistController onboardingSection;
     private SettingsPageController settingsController;
+    private VehicleGarageController vehicleGarage;
+    private TextView standaloneAntiCrossoverBanner;
+    private boolean pendingAddNewVehicleFromGarage;
+    private static volatile boolean pendingPostRecreateSwitchPrompt;
     private KeepAliveScrollView homeScroll;
     private MiuixThreeTabDeck tabDeck;
     private ScrollView seamlessTabScroll;
@@ -278,9 +283,74 @@ public final class MainActivity extends Activity {
             @Override public void openNotificationAccess() { runtimeLogs.openNotificationAccess(); }
             @Override public void toast(String message) { MainActivity.this.toast(message); }
         });
+        vehicleGarage = new VehicleGarageController(this, app, dialogs, ui, new VehicleGarageController.Host() {
+            @Override public void switchToVehicle(String vehicleId) {
+                switchToFleetVehicle(vehicleId);
+            }
+            @Override public void openBrandCenterForNewVehicle() {
+                pendingAddNewVehicleFromGarage = true;
+                MainActivity.this.chooseBrand();
+            }
+            @Override public void openCustomImageAndDialStudioForVehicle(String vehicleId) {
+                if (vehicleId != null && !vehicleId.isBlank() && !vehicleId.equals(app.activeVehicleId())) {
+                    String prevBrand = app.brand.id;
+                    app.switchToVehicle(vehicleId);
+                    if (!prevBrand.equals(app.brand.id)) {
+                        settingsOpen = false;
+                        recreate();
+                        toast("已切换至目标座驾，请在穿戴页或座舱点击车图进入表盘定制");
+                        return;
+                    }
+                    shownWidget = null;
+                    updateScreen();
+                }
+                setSettingsOpen(false);
+                wearableSection.openWearDialStudio(() -> {
+                    updateScreen();
+                    if (settingsOpen) settingsController.updateSettingsSummary();
+                });
+            }
+            @Override public void bindOrRebindWidgetForVehicle(String vehicleId) {
+                if (vehicleId != null && !vehicleId.isBlank() && !vehicleId.equals(app.activeVehicleId())) {
+                    String prevBrand = app.brand.id;
+                    app.switchToVehicle(vehicleId);
+                    if (!prevBrand.equals(app.brand.id)) {
+                        settingsOpen = false;
+                        recreate();
+                        return;
+                    }
+                    shownWidget = null;
+                    updateScreen();
+                }
+                setSettingsOpen(false);
+                GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+                if (card == null) {
+                    MainActivity.this.bindWidget();
+                } else {
+                    MainActivity.this.confirmRebindWidget();
+                }
+            }
+            @Override public void onGarageStateMutated(boolean brandChanged) {
+                if (brandChanged) {
+                    settingsOpen = false;
+                    recreate();
+                } else {
+                    shownWidget = null;
+                    updateScreen();
+                    if (settingsOpen) settingsController.updateSettingsSummary();
+                }
+            }
+            @Override public void toast(String message) {
+                MainActivity.this.toast(message);
+            }
+        });
         settingsController = new SettingsPageController(this, app, homeDisplay, dialogs, ui,
                 probeSandbox, new SettingsPageController.Host() {
             @Override public void closeSettings() { setSettingsOpen(false); }
+            @Override public void openVehicleGarage() { vehicleGarage.showGarageManagerDialog(); }
+            @Override public String garageSettingsSubtitle() {
+                return vehicleGarage.currentOverview().settingsRowSubtitle();
+            }
             @Override public void chooseBrand() { MainActivity.this.chooseBrand(); }
             @Override public void showBrandIcon(TextView view, BrandConfig brand, int sizeDp) {
                 MainActivity.this.showBrandIcon(view, brand, sizeDp);
@@ -416,6 +486,14 @@ public final class MainActivity extends Activity {
 
     void confirmBrandChange(BrandConfig selected) {
         if (selected == null) return;
+        if (pendingAddNewVehicleFromGarage) {
+            pendingAddNewVehicleFromGarage = false;
+            if (brandCenter != null && brandCenter.pageOpen()) brandCenter.close();
+            if (vehicleGarage != null) {
+                vehicleGarage.showAddVehicleDialog(selected);
+                return;
+            }
+        }
         List<VehicleProfile> existingForTarget = app.boundVehiclesForBrand(selected.id);
         boolean hasExistingVehicle = !existingForTarget.isEmpty();
         boolean targetHasSaved = hasExistingVehicle || app.hasSavedBrandProfile(selected);
@@ -434,22 +512,20 @@ public final class MainActivity extends Activity {
                         (dialog, which) -> selectBrand(selected));
         if (hasExistingVehicle) {
             builder.setNeutralButton("再添一辆" + selected.name,
-                    (dialog, which) -> addAdditionalSameBrandVehicle(selected));
+                    (dialog, which) -> confirmAddAdditionalSameBrandVehicle(selected));
         }
         builder.show();
     }
 
     void confirmAddAdditionalSameBrandVehicle(BrandConfig targetBrand) {
         if (targetBrand == null) return;
-        int count = app.boundVehiclesForBrand(targetBrand.id).size();
-        dialogs.builder()
-                .setTitle("再添加一辆" + targetBrand.name + "？")
-                .setMessage("当前车库已有 " + Math.max(1, count) + " 辆" + targetBrand.name
-                        + "。新增后将分配独立车辆档案与小组件槽位；"
-                        + "若官方小组件支持独立选车可多卡并存直控，若为全局跟随卡片将自动启用三档防串车护栏。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("添加新车", (d, w) -> addAdditionalSameBrandVehicle(targetBrand))
-                .show();
+        pendingAddNewVehicleFromGarage = false;
+        if (brandCenter != null && brandCenter.pageOpen()) brandCenter.close();
+        if (vehicleGarage != null) {
+            vehicleGarage.showAddVehicleDialog(targetBrand);
+            return;
+        }
+        addAdditionalSameBrandVehicle(targetBrand);
     }
 
     private void addAdditionalSameBrandVehicle(BrandConfig targetBrand) {
@@ -770,6 +846,11 @@ public final class MainActivity extends Activity {
         vehicleNameText.setSingleLine(true);
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        vehicleNameText.setFocusable(true);
+        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开多车车库管理");
+        vehicleNameText.setOnClickListener(v -> {
+            if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
+        });
         vehicleHeader.addView(vehicleNameText, new LinearLayout.LayoutParams(0, dp(44), 1));
         String brandLabel = app.brand == BrandConfig.GEELY ? "吉利" : app.brand.name;
         homeBrand = text(brandLabel, 13, INK, true);
@@ -891,22 +972,38 @@ public final class MainActivity extends Activity {
             add(screen, onboardingSection.buildCard(), 10);
         }
 
+        add(screen, vehicleGarage.buildStandaloneFleetStrip(), 8);
+
         cockpitSwitcherBar = buildCockpitSwitcherBar();
         cockpitSwitcherBar.setVisibility(View.GONE);
         add(screen, cockpitSwitcherBar, 8);
+
+        standaloneAntiCrossoverBanner = text("", 13, INK, true);
+        standaloneAntiCrossoverBanner.setPadding(dp(13), dp(9), dp(13), dp(9));
+        standaloneAntiCrossoverBanner.setFocusable(true);
+        standaloneAntiCrossoverBanner.setOnClickListener(v -> handleAntiCrossoverInteraction());
+        themeStyles.bind(standaloneAntiCrossoverBanner, (view, palette) -> {
+            int bg = palette == ThemeStyles.DAY ? 0xffffe0b3 : 0xff492810;
+            int fg = palette == ThemeStyles.DAY ? 0xff8d4b13 : 0xffffbd69;
+            view.setBackground(rounded(bg, 12));
+            ((TextView) view).setTextColor(fg);
+        });
+        standaloneAntiCrossoverBanner.setVisibility(View.GONE);
+        add(screen, standaloneAntiCrossoverBanner, 8);
 
         widgetContainer = new PhoneCockpitCard.KeepAliveWidgetContainer(this, dp(20));
         cockpitCard = new PhoneCockpitCard(
                 this,
                 ui,
                 this::refreshCockpitReading,
-                null,
+                () -> wearableSection.openWearDialStudio(this::updateScreen),
                 this::toggleControl,
                 this::onCockpitTileClicked);
         cockpitCard.bindFleetCallbacks(
                 this::onFleetCapsuleTapped,
                 this::showFleetVehicleManageDialog,
-                this::handleAntiCrossoverInteraction);
+                this::handleAntiCrossoverInteraction,
+                () -> vehicleGarage.showGarageManagerDialog());
         cockpitStage = new PhoneCockpitCard.StageView(
                 this, ui, widgetContainer, cockpitCard, dp(app.brand.heightDp), this::selectCockpitMode);
         cockpitStage.setVisibility(View.GONE);
@@ -1451,6 +1548,7 @@ public final class MainActivity extends Activity {
     }
 
     private void onBrandCenterClosed() {
+        pendingAddNewVehicleFromGarage = false;
         updatePageVisibility();
         updatePageBackCallback();
         if (settingsOpen) settingsController.updateSettingsSummary();
@@ -1522,9 +1620,13 @@ public final class MainActivity extends Activity {
     private void updateScreen() {
         wearableSection.refreshStatus();
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
-        String officialVehicleName = card == null ? "" : app.widgets.officialCardVehicleName();
-        vehicleNameText.setText(PhoneCockpitCard.resolveCockpitTitle(
-                app.brand, app.vehicleName(), officialVehicleName));
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        String rawOfficialVehicleName = card == null ? "" : app.widgets.officialCardVehicleName();
+        String officialVehicleName = antiCrossover.allowCacheWrite() ? rawOfficialVehicleName : "";
+        String resolvedHeaderTitle = PhoneCockpitCard.resolveCockpitTitle(
+                app.brand, app.vehicleName(), officialVehicleName);
+        vehicleNameText.setText(resolvedHeaderTitle);
+        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开多车车库管理");
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -1535,6 +1637,21 @@ public final class MainActivity extends Activity {
         boolean autoRevealOfficial = card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
                 prefersCockpit, needsConfig, showsSetup, showsUnavailable, hasOfficialConfirm);
         boolean showCockpit = card != null && !autoRevealOfficial;
+        List<PhoneCockpitCard.FleetCapsuleModel> fleetCapsules = app.compileFleetCapsules();
+        if (vehicleGarage != null) {
+            vehicleGarage.renderStandaloneFleetStrip(
+                    fleetCapsules,
+                    VehicleGarageController.shouldShowStandaloneFleetStrip(fleetCapsules.size(), showCockpit));
+        }
+        if (standaloneAntiCrossoverBanner != null) {
+            boolean showStandaloneAnti = VehicleGarageController.shouldShowStandaloneAntiCrossoverBanner(
+                    card != null, showCockpit, antiCrossover);
+            standaloneAntiCrossoverBanner.setVisibility(showStandaloneAnti ? View.VISIBLE : View.GONE);
+            if (showStandaloneAnti) {
+                standaloneAntiCrossoverBanner.setText(
+                        VehicleGarageController.formatStandaloneAntiCrossoverBanner(antiCrossover));
+            }
+        }
         boolean canConfigureCard = card != null && app.widgets.canConfigure(card);
         updateCockpitSwitcherBar(
                 card != null, prefersCockpit, autoRevealOfficial, showCockpit, hasOfficialConfirm, canConfigureCard);
@@ -1591,19 +1708,24 @@ public final class MainActivity extends Activity {
         }
         Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
         boolean cockpitBusy = externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE;
-        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
         PhoneCockpitCard.Model cockpitModel = PhoneCockpitCard.compileModel(
                 app.brand,
                 app.vehicleName(),
                 officialVehicleName,
-                app.widgets.read(),
+                app.cockpitEffectiveReading(antiCrossover),
                 app.wearDialSnapshot(),
                 controls,
                 app.isArmed(),
                 cockpitBusy,
                 app.actions.confirmations.switchStateCheckEnabled(),
-                app.compileFleetCapsules(),
+                fleetCapsules,
                 antiCrossover);
+        if (pendingPostRecreateSwitchPrompt && resumed) {
+            pendingPostRecreateSwitchPrompt = false;
+            if (!antiCrossover.allowRemoteControl() && vehicleGarage != null) {
+                homeRoot.post(() -> vehicleGarage.maybePromptAntiCrossoverOnSwitch());
+            }
+        }
         cockpitCard.render(app, cockpitModel, controls);
         voiceSection.updateMiHomeCopyPage(card, controls);
         updateBandControls(controls);
@@ -2043,6 +2165,21 @@ public final class MainActivity extends Activity {
         } else if (SHOW_VOICE_CONFIRMATION.equals(intent.getAction())) {
             intent.setAction(null);
             if (intent.getData() != null) showVoiceConfirmation(intent.getData().getSchemeSpecificPart());
+        } else if (SHOW_WEAR_SETUP.equals(intent.getAction())) {
+            String guideToast = intent.getStringExtra(WearSetupGuide.EXTRA_IN_APP_TOAST);
+            intent.setAction(null);
+            WearSetupGuide.cancelNotification(this);
+            if (ledger.pageOpen()) setLedgerOpen(false);
+            setSettingsOpen(false);
+            if (app.needsBrandSelection()) {
+                if (brandCenter != null && !brandCenter.pageOpen()) brandCenter.show();
+            } else {
+                if (brandCenter != null && brandCenter.pageOpen()) brandCenter.close();
+                if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                    selectHomeTab(HomeLayoutMode.tabForDeepLink(HomeLayoutMode.DeepLinkTarget.COCKPIT_CONTROL), true);
+                }
+            }
+            if (guideToast != null && !guideToast.isEmpty()) toast(guideToast);
         } else if (LauncherShortcuts.ACTION_SHORTCUT_LEDGER.equals(intent.getAction())) {
             intent.setAction(null);
             if (brandCenter != null && brandCenter.pageOpen() && !app.needsBrandSelection()) {
@@ -2408,10 +2545,15 @@ public final class MainActivity extends Activity {
         String previousBrandId = app.brand.id;
         app.switchToVehicle(targetVehicleId);
         if (!previousBrandId.equals(app.brand.id)) {
+            pendingPostRecreateSwitchPrompt = true;
             recreate();
         } else {
             shownWidget = null;
             updateScreen();
+            if (settingsOpen) settingsController.updateSettingsSummary();
+            if (vehicleGarage != null) {
+                vehicleGarage.maybePromptAntiCrossoverOnSwitch();
+            }
         }
     }
 
@@ -2420,18 +2562,36 @@ public final class MainActivity extends Activity {
         List<String> labels = new ArrayList<>();
         List<Runnable> handlers = new ArrayList<>();
         if (!capsule.active()) {
-            labels.add("切换至「" + capsule.displayName() + "」");
+            labels.add("设为当前车（切换至「" + capsule.displayName() + "」）");
             handlers.add(() -> switchToFleetVehicle(capsule.vehicleId()));
         }
-        labels.add("修改座驾名称");
-        handlers.add(() -> promptRenameFleetVehicle(capsule));
-        if (!capsule.primaryDefault()) {
-            labels.add("设为默认主车 ★");
+        labels.add("编辑车辆档案（名称 / 主车 / 车图 / 组件）");
+        handlers.add(() -> {
+            if (vehicleGarage != null) vehicleGarage.showEditVehicleDialog(capsule.vehicleId());
+            else promptRenameFleetVehicle(capsule);
+        });
+        if (capsule.primaryLocked()) {
+            labels.add("解除主车锁定");
             handlers.add(() -> {
-                app.setPrimaryDefaultVehicle(capsule.vehicleId());
-                toast("已将「" + capsule.displayName() + "」设为默认主车");
+                app.setPrimaryLocked(capsule.vehicleId(), false);
+                toast("已解除「" + capsule.displayName() + "」的主车锁定");
                 updateScreen();
             });
+        } else {
+            labels.add("锁定为默认主车（抑制自动切车覆盖）");
+            handlers.add(() -> {
+                app.setPrimaryLocked(capsule.vehicleId(), true);
+                toast("已锁定「" + capsule.displayName() + "」为默认主车");
+                updateScreen();
+            });
+            if (!capsule.primaryDefault()) {
+                labels.add("设为默认主车 ★");
+                handlers.add(() -> {
+                    app.setPrimaryDefaultVehicle(capsule.vehicleId());
+                    toast("已将「" + capsule.displayName() + "」设为默认主车");
+                    updateScreen();
+                });
+            }
         }
         List<VehicleProfile> allVehicles = app.boundVehicles();
         if (!allVehicles.isEmpty() && !allVehicles.get(0).vehicleId().equals(capsule.vehicleId())) {
@@ -2446,17 +2606,24 @@ public final class MainActivity extends Activity {
         labels.add("同品牌再添一辆（" + capsuleBrand.name + "）");
         handlers.add(() -> confirmAddAdditionalSameBrandVehicle(capsuleBrand));
         labels.add("添加其他品牌车辆（汽车 / 两轮）");
-        handlers.add(this::chooseBrand);
+        handlers.add(() -> {
+            pendingAddNewVehicleFromGarage = true;
+            chooseBrand();
+        });
+        labels.add("打开多车车库总管理");
+        handlers.add(() -> {
+            if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
+        });
         if (allVehicles.size() >= 2) {
-            labels.add("从车库移除该车");
+            labels.add("删除该车档案");
             handlers.add(() -> dialogs.builder()
-                    .setTitle("移除「" + capsule.displayName() + "」？")
-                    .setMessage("将从多车车库移除该车档案及专属小组件绑定，车库内其余车辆不受影响。")
+                    .setTitle("删除「" + capsule.displayName() + "」档案？")
+                    .setMessage("将从多车车库移除该车档案及专属小组件绑定，车库内其余车辆的品牌包与车控授权不受影响。")
                     .setNegativeButton("取消", null)
-                    .setPositiveButton("确认移除", (d, w) -> {
+                    .setPositiveButton("确认删除", (d, w) -> {
                         String beforeBrand = app.brand.id;
                         if (app.removeVehicleFromGarage(capsule.vehicleId())) {
-                            toast("已移除「" + capsule.displayName() + "」");
+                            toast("已删除「" + capsule.displayName() + "」");
                             if (!beforeBrand.equals(app.brand.id)) recreate();
                             else {
                                 shownWidget = null;
@@ -2499,6 +2666,10 @@ public final class MainActivity extends Activity {
     }
 
     private void handleAntiCrossoverInteraction() {
+        if (vehicleGarage != null) {
+            vehicleGarage.showAntiCrossoverDialog(false);
+            return;
+        }
         VehicleIdentityAnchor.Evaluation eval = app.evaluateActiveAntiCrossover();
         if (eval.allowRemoteControl()) {
             updateScreen();

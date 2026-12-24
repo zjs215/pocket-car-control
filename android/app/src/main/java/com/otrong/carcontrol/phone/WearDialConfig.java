@@ -416,6 +416,11 @@ final class WearDialConfig {
                 BrandProfile profile = BrandProfile.fromJson(prefs.getString(vehKey, ""));
                 return new Snapshot(scale, rev, profile);
             }
+            if (!CustomCarImageStore.allowsLegacyBrandFallback(vehicleId, fallbackBrandId)) {
+                TextScale scale = TextScale.fromId(prefs.getString(PREF_SCALE_KEY, TextScale.MEDIUM.id));
+                long rev = Math.max(0L, prefs.getLong(PREF_REV_KEY, 0L));
+                return new Snapshot(scale, rev, BrandProfile.DEFAULT);
+            }
         }
         return load(fallbackBrandId);
     }
@@ -425,14 +430,10 @@ final class WearDialConfig {
         if (vehicleId != null && !vehicleId.trim().isEmpty()) {
             String vehKey = VehicleProfileStore.dialVehicleKey(vehicleId);
             SharedPreferences.Editor editor = prefs.edit();
-            if (saved.brandProfile().isDefault()) {
-                editor.remove(vehKey);
-            } else {
-                try {
-                    editor.putString(vehKey, saved.brandProfile().toJson().toString());
-                } catch (JSONException unexpected) {
-                    throw new IllegalStateException("Unable to serialize per-vehicle WearDialConfig", unexpected);
-                }
+            try {
+                editor.putString(vehKey, saved.brandProfile().toJson().toString());
+            } catch (JSONException unexpected) {
+                throw new IllegalStateException("Unable to serialize per-vehicle WearDialConfig", unexpected);
             }
             editor.apply();
         }
@@ -669,6 +670,14 @@ final class WearDialConfig {
         return visible.size() > limit ? List.copyOf(visible.subList(0, limit)) : List.copyOf(visible);
     }
 
+    static Integer effectiveTotalKm(Integer totalKm, Integer electricKm, Integer fuelKm) {
+        if (totalKm != null && totalKm >= 0) return totalKm;
+        if (electricKm != null && electricKm >= 0 && fuelKm != null && fuelKm >= 0) {
+            return electricKm + fuelKm;
+        }
+        return null;
+    }
+
     static JSONObject compileVehicleJson(JSONObject rawVehicle, BrandProfile profile) throws JSONException {
         if (rawVehicle == null) return null;
         BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
@@ -683,7 +692,11 @@ final class WearDialConfig {
 
         switch (active.heroMetric()) {
             case AUTO -> {
-                // Keep natural powertrain priority.
+                // Synthesize combined EREV/PHEV cruising range when widget exposes electricKm + fuelKm without totalKm (e.g. Deepal EREV, GWM PHEV).
+                Integer synthesized = effectiveTotalKm(totalKm, electricKm, fuelKm);
+                if (totalKm == null && synthesized != null) {
+                    out.put("totalKm", synthesized);
+                }
             }
             case TOTAL_KM -> {
                 if (totalKm == null) {
@@ -726,7 +739,8 @@ final class WearDialConfig {
             } else {
                 Integer heroKm = readNonNegativeInt(out, "totalKm");
                 if (heroKm == null) {
-                    heroKm = electricKm != null ? electricKm : fuelKm;
+                    Integer synthesized = effectiveTotalKm(null, electricKm, fuelKm);
+                    heroKm = synthesized != null ? synthesized : (electricKm != null ? electricKm : fuelKm);
                 }
                 if (heroKm != null) {
                     out.put("totalKm", heroKm);

@@ -54,6 +54,19 @@ final class CustomCarImageStore {
         return safeBrandId(fallbackBrandId);
     }
 
+    /**
+     * Restricts legacy {@code <brandId>.png} fallback strictly to empty vehicle IDs or the
+     * deterministically migrated v1 vehicle ({@code veh_<brandId>}) so a newly added 2nd vehicle
+     * of the same brand never inherits Vehicle 1's legacy custom car artwork.
+     */
+    static boolean allowsLegacyBrandFallback(String vehicleId, String fallbackBrandId) {
+        if (fallbackBrandId == null || fallbackBrandId.isBlank()) return false;
+        if (vehicleId == null || vehicleId.isBlank()) return true;
+        String trimmedVeh = vehicleId.trim();
+        if (trimmedVeh.equalsIgnoreCase(fallbackBrandId.trim())) return true;
+        return trimmedVeh.equals(VehicleProfile.deterministicMigratedId(fallbackBrandId));
+    }
+
     File fileForBrand(String brandId) {
         return new File(storeDir, safeBrandId(brandId) + ".png");
     }
@@ -62,8 +75,11 @@ final class CustomCarImageStore {
         String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
         File vehFile = new File(storeDir, vehKey + ".png");
         if (vehFile.isFile()) return vehFile;
-        File brandFile = fileForBrand(fallbackBrandId);
-        return brandFile.isFile() ? brandFile : vehFile;
+        if (allowsLegacyBrandFallback(vehicleId, fallbackBrandId)) {
+            File brandFile = fileForBrand(fallbackBrandId);
+            if (brandFile.isFile()) return brandFile;
+        }
+        return vehFile;
     }
 
     synchronized void copyBrandImageToVehicleIfAbsent(String brandId, String vehicleId) {
@@ -82,14 +98,16 @@ final class CustomCarImageStore {
     synchronized boolean hasCustomImageForVehicle(String vehicleId, String fallbackBrandId) {
         String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
         if (hasCustomImage(vehKey)) return true;
-        return fallbackBrandId != null && !fallbackBrandId.isBlank() && hasCustomImage(fallbackBrandId);
+        return allowsLegacyBrandFallback(vehicleId, fallbackBrandId) && hasCustomImage(fallbackBrandId);
     }
 
     synchronized byte[] readCustomPngBytesForVehicle(String vehicleId, String fallbackBrandId) {
         String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
         byte[] vehBytes = readCustomPngBytes(vehKey);
         if (vehBytes != null) return vehBytes;
-        return (fallbackBrandId != null && !fallbackBrandId.isBlank()) ? readCustomPngBytes(fallbackBrandId) : null;
+        return allowsLegacyBrandFallback(vehicleId, fallbackBrandId)
+                ? readCustomPngBytes(fallbackBrandId)
+                : null;
     }
 
     synchronized boolean clearVehicleImage(String vehicleId) {
@@ -197,7 +215,9 @@ final class CustomCarImageStore {
         String vehKey = safeVehicleKey(vehicleId, fallbackBrandId);
         CarImage.Packaged byVeh = packagedForMode(vehKey, mode);
         if (byVeh != null) return byVeh;
-        return fallbackBrandId != null ? packagedForMode(fallbackBrandId, mode) : null;
+        return allowsLegacyBrandFallback(vehicleId, fallbackBrandId)
+                ? packagedForMode(fallbackBrandId, mode)
+                : null;
     }
 
     synchronized CarImage.Packaged packagedByHash(String brandId, WearDialConfig.CarMode activeMode, String hash) {

@@ -1626,28 +1626,78 @@ final class BlueOsWatchLink implements WearTransport {
         }
     }
 
+    enum WakeFilterKind {
+        SERVICE_UUID,
+        SERVICE_DATA,
+        DEVICE_ADDRESS,
+        DEVICE_NAME
+    }
+
+    record WakeFilterSpec(WakeFilterKind kind, UUID serviceUuid, byte[] serviceData, String value) {
+        boolean isWildcard() {
+            return kind == null
+                    || (serviceUuid == null
+                    && (serviceData == null || serviceData.length == 0)
+                    && (value == null || value.isEmpty()));
+        }
+    }
+
+    static List<WakeFilterSpec> buildWakeScanFilterSpecs(String boundAddress,
+                                                         String cachedBleAddress,
+                                                         String boundName) {
+        List<WakeFilterSpec> specs = new ArrayList<>(6);
+        specs.add(new WakeFilterSpec(WakeFilterKind.SERVICE_UUID, BlueOsBleFrames.SERVICE_UUID, null, ""));
+        specs.add(new WakeFilterSpec(
+                WakeFilterKind.SERVICE_DATA,
+                BlueOsBleFrames.SERVICE_UUID,
+                BlueOsBleFrames.ADVERTISE_FOREGROUND_DATA.clone(),
+                ""));
+        String normalizedBound = boundAddress == null ? "" : boundAddress.trim();
+        if (!normalizedBound.isEmpty()) {
+            specs.add(new WakeFilterSpec(WakeFilterKind.DEVICE_ADDRESS, null, null, normalizedBound));
+        }
+        String normalizedCached = cachedBleAddress == null ? "" : cachedBleAddress.trim();
+        if (!normalizedCached.isEmpty() && !normalizedCached.equalsIgnoreCase(normalizedBound)) {
+            specs.add(new WakeFilterSpec(WakeFilterKind.DEVICE_ADDRESS, null, null, normalizedCached));
+        }
+        String normalizedName = boundName == null ? "" : boundName.trim();
+        if (!normalizedName.isEmpty()) {
+            specs.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, normalizedName));
+        }
+        return List.copyOf(specs);
+    }
+
+    static List<WakeFilterSpec> resolveActiveConnectScanFilterSpecs(boolean screenInteractive,
+                                                                    String boundAddress,
+                                                                    String cachedBleAddress,
+                                                                    String boundName) {
+        if (!activeScanRequiresNonEmptyFilter(screenInteractive)) {
+            return null;
+        }
+        return buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
+    }
+
     private List<ScanFilter> buildWakeScanFilters(String boundAddress, String boundName) {
-        List<ScanFilter> filters = new ArrayList<>(6);
-        ParcelUuid serviceUuid = new ParcelUuid(BlueOsBleFrames.SERVICE_UUID);
-        filters.add(new ScanFilter.Builder().setServiceUuid(serviceUuid).build());
-        filters.add(new ScanFilter.Builder()
-                .setServiceData(serviceUuid, BlueOsBleFrames.ADVERTISE_FOREGROUND_DATA.clone())
-                .build());
-        if (boundAddress != null && !boundAddress.isEmpty()) {
-            try {
-                filters.add(new ScanFilter.Builder().setDeviceAddress(boundAddress).build());
-            } catch (IllegalArgumentException ignored) {
+        List<WakeFilterSpec> specs = buildWakeScanFilterSpecs(
+                boundAddress, effectiveCachedBleAddress(), boundName);
+        List<ScanFilter> filters = new ArrayList<>(specs.size());
+        for (WakeFilterSpec spec : specs) {
+            switch (spec.kind()) {
+                case SERVICE_UUID -> filters.add(
+                        new ScanFilter.Builder().setServiceUuid(new ParcelUuid(spec.serviceUuid())).build());
+                case SERVICE_DATA -> filters.add(
+                        new ScanFilter.Builder()
+                                .setServiceData(new ParcelUuid(spec.serviceUuid()), spec.serviceData().clone())
+                                .build());
+                case DEVICE_ADDRESS -> {
+                    try {
+                        filters.add(new ScanFilter.Builder().setDeviceAddress(spec.value()).build());
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+                case DEVICE_NAME -> filters.add(
+                        new ScanFilter.Builder().setDeviceName(spec.value()).build());
             }
-        }
-        String cachedBle = effectiveCachedBleAddress();
-        if (!cachedBle.isEmpty() && (boundAddress == null || !cachedBle.equalsIgnoreCase(boundAddress))) {
-            try {
-                filters.add(new ScanFilter.Builder().setDeviceAddress(cachedBle).build());
-            } catch (IllegalArgumentException ignored) {
-            }
-        }
-        if (boundName != null && !boundName.isEmpty()) {
-            filters.add(new ScanFilter.Builder().setDeviceName(boundName).build());
         }
         return filters;
     }
@@ -1722,11 +1772,11 @@ final class BlueOsWatchLink implements WearTransport {
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) return;
 
-        // Run the brief 5s active connect scan unfiltered when screen is interactive, or with a
-        // single wildcard ScanFilter when the phone screen is off so Android 8.1+ ScanManager
-        // still delivers rotated-RPA advertisements with truncated watch names while in pocket.
+        // Run the brief 5s active connect scan unfiltered only while the phone screen is interactive;
+        // when screen is off, enforce targeted hardware ScanFilters so unrelated nearby BLE packets
+        // never bypass controller filtering and wake the host CPU.
         List<ScanFilter> activeFilters = activeScanRequiresNonEmptyFilter(screenInteractive)
-                ? List.of(new ScanFilter.Builder().build())
+                ? buildWakeScanFilters(targetAddress(), targetName())
                 : null;
         ScanSettings settings = new ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
