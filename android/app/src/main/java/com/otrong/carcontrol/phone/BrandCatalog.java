@@ -28,6 +28,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -296,9 +297,17 @@ final class BrandCatalog {
                         boolean forceNoCache, Consumer<Closeable> streamHook) throws IOException {
         if (!allowed(url) || !sameOrigin(allowedBase, url)) throw new IOException("不安全的资源地址");
         if (cancelled != null && cancelled.getAsBoolean()) throw new InterruptedIOException("请求已取消");
+        AtomicBoolean aborted = new AtomicBoolean(false);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         if (streamHook != null) {
-            streamHook.accept(connection::disconnect);
+            // Never close HttpURLConnection's InputStream from a foreign cancellation thread:
+            // Android's com.android.okhttp FixedLengthSource.close() re-enters Okio AsyncTimeout
+            // while read() is in flight and throws IllegalStateException("Unbalanced enter/exit").
+            // Disconnecting the underlying socket wakes read() so try-with-resources closes on the owner thread.
+            streamHook.accept(() -> {
+                aborted.set(true);
+                disconnectQuietly(connection);
+            });
         }
         try {
             connection.setRequestMethod("GET");
@@ -313,28 +322,37 @@ final class BrandCatalog {
                 connection.setRequestProperty("Pragma", "no-cache");
             }
             int status = connection.getResponseCode();
-            if (cancelled != null && cancelled.getAsBoolean()) throw new InterruptedIOException("请求已取消");
+            if (aborted.get() || (cancelled != null && cancelled.getAsBoolean())) {
+                throw new InterruptedIOException("请求已取消");
+            }
             if (status >= 300 && status < 400) throw new IOException("下载地址发生跳转");
             if (status != 200) throw new IOException("下载失败（HTTP " + status + "）");
             long contentLength = connection.getContentLengthLong();
             if (contentLength > maxBytes) throw new IOException("文件超过大小限制");
             try (InputStream input = connection.getInputStream()) {
-                if (streamHook != null) {
-                    streamHook.accept(() -> {
-                        try {
-                            input.close();
-                        } finally {
-                            connection.disconnect();
-                        }
-                    });
-                }
-                return readBounded(input, maxBytes, cancelled);
+                return readBounded(input, maxBytes, () -> aborted.get()
+                        || (cancelled != null && cancelled.getAsBoolean()));
             }
+        } catch (RuntimeException unexpected) {
+            if (aborted.get() || (cancelled != null && cancelled.getAsBoolean())) {
+                InterruptedIOException interrupted = new InterruptedIOException("请求已取消");
+                interrupted.initCause(unexpected);
+                throw interrupted;
+            }
+            throw unexpected;
         } finally {
             if (streamHook != null) {
                 streamHook.accept(null);
             }
+            disconnectQuietly(connection);
+        }
+    }
+
+    static void disconnectQuietly(HttpURLConnection connection) {
+        if (connection == null) return;
+        try {
             connection.disconnect();
+        } catch (RuntimeException ignored) {
         }
     }
 

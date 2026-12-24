@@ -119,7 +119,7 @@ final class BrandResourceCenter {
             if (closeable == null) return;
             try {
                 closeable.close();
-            } catch (IOException ignored) {
+            } catch (IOException | RuntimeException ignored) {
             }
         }
     }

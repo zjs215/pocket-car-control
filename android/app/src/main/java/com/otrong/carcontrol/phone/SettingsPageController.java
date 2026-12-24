@@ -656,7 +656,7 @@ final class SettingsPageController {
                                         + "从口袋车控移除当前小组件卡片。")
                                 .setNegativeButton("取消", null)
                                 .setPositiveButton("移除", (confirm, button) -> {
-                                    app.disarm();
+                                    app.disarm("移除当前小组件");
                                     app.widgets.remove(card.id);
                                     host.closeSettings();
                                     host.updateScreen();
