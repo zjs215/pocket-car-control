@@ -31,10 +31,10 @@ public final class OnStarBrandPackTest {
         assertEquals(110202L, pack.officialVersion());
         assertEquals("2fa96b1d42fc6fa729c2e5abd13d357c5f068612af4dc50e7370749537183284", pack.certificate());
         assertEquals("app_widget_r2l4_vehicle", pack.layout());
-        assertEquals(BrandPack.VehicleType.CAR, pack.vehicleType());
-        assertFalse(pack.foregroundLaunch());
+        assertEquals(VehicleType.CAR, pack.vehicleType());
+        assertFalse(pack.controls().foregroundLaunch());
         assertTrue(pack.controls().alternateLayouts().contains("app_widget_r4l4_vehicle"));
         assertEquals(4, pack.controls().slots().size());
-        assertEquals(7, pack.controls().actions().size());
+        assertEquals(7, pack.controls().actionLabels().size());
     }
 }
