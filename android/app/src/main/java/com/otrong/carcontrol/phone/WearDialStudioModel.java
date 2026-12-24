@@ -359,25 +359,61 @@ final class WearDialStudioModel {
     }
 
     static String formatOnlineSyncBadge(List<String> connectedDevices, boolean hasActiveSession) {
+        return formatOnlineSyncBadge(connectedDevices, hasActiveSession, "");
+    }
+
+    static String formatOnlineSyncBadge(List<String> connectedDevices, boolean hasActiveSession, String wearStatus) {
         String peer = firstCleanDeviceLabel(connectedDevices);
-        if (!peer.isEmpty()) {
-            return "座舱实时生效 · 表端在线（" + peer + "）";
-        }
         if (hasActiveSession) {
+            if (!peer.isEmpty()) {
+                return "座舱实时生效 · 表端在线（" + peer + "）";
+            }
             return "座舱实时生效 · 穿戴表端在线";
+        }
+        if (!peer.isEmpty()) {
+            if (isWearAppMissingStatus(wearStatus)) {
+                return "座舱实时生效 · 表端未装腕上车控（安装后同步）";
+            }
+            if (isWearAuthPendingStatus(wearStatus)) {
+                return "座舱实时生效 · 待授权穿戴通信后同步";
+            }
+            return "座舱实时生效 · 待打开腕上车控握手后同步";
         }
         return "座舱实时生效 · 表端连接后自动同步";
     }
 
     static String buildSaveReceipt(List<String> connectedDevices, boolean hasActiveSession) {
+        return buildSaveReceipt(connectedDevices, hasActiveSession, "");
+    }
+
+    static String buildSaveReceipt(List<String> connectedDevices, boolean hasActiveSession, String wearStatus) {
         String peer = firstCleanDeviceLabel(connectedDevices);
-        if (!peer.isEmpty()) {
-            return "已保存，已同步至手机座舱与 " + peer;
-        }
         if (hasActiveSession) {
+            if (!peer.isEmpty()) {
+                return "已保存，已同步至手机座舱与 " + peer;
+            }
             return "已保存，已同步至手机座舱与穿戴设备";
         }
+        if (!peer.isEmpty()) {
+            if (isWearAppMissingStatus(wearStatus)) {
+                return "已保存至手机座舱（穿戴端未检测到腕上车控，安装打开后自动同步）";
+            }
+            if (isWearAuthPendingStatus(wearStatus)) {
+                return "已保存至手机座舱（穿戴端授权并打开腕上车控后自动同步）";
+            }
+            return "已保存至手机座舱（打开穿戴端腕上车控后自动同步）";
+        }
         return "已保存至手机座舱（穿戴设备连接后自动同步）";
+    }
+
+    private static boolean isWearAppMissingStatus(String wearStatus) {
+        if (wearStatus == null || wearStatus.isEmpty()) return false;
+        return wearStatus.contains("未检测到腕上车控") || wearStatus.contains("AppNotInstalled");
+    }
+
+    private static boolean isWearAuthPendingStatus(String wearStatus) {
+        if (wearStatus == null || wearStatus.isEmpty()) return false;
+        return wearStatus.contains("请授权设备通信");
     }
 
     private static String firstCleanDeviceLabel(List<String> connectedDevices) {
