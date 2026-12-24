@@ -37,7 +37,7 @@ public final class BrandCenterTest {
                 "icar", "yipai", "arcfox", "aion", "trumpchi", "svw", "jiyue", "wuling", "jetour",
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun");
-        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 4, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -475,6 +475,9 @@ public final class BrandCenterTest {
         BrandPack changanV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("changan-v2.brandpack")));
         assertEquals(List.of("车况", "闭锁", "解锁", "空调", "寻车/鸣笛", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(changanV2));
+        BrandPack changanV4 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("changan-v4.brandpack")));
+        assertEquals(List.of("车况", "闭锁", "解锁", "空调", "寻车/鸣笛", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(changanV4));
 
         BrandPack gwmV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("gwm-v1.brandpack")));
         assertEquals(List.of("车况", "闭锁", "解锁", "空调", "切换车窗", "寻车", "尾门", "语音", "快捷磁贴"),
