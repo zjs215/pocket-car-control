@@ -1551,9 +1551,7 @@ final class WearableSectionController {
     }
 
     void openLauncherIcons(Runnable onChanged) {
-        LauncherIcons.show(activity, dialogs, SettingsPageController.DEFAULT_LAUNCHER_ALIAS,
-                R.mipmap.ic_launcher, R.mipmap.ic_launcher_mono, R.mipmap.ic_launcher_coral, R.mipmap.ic_launcher_cobalt,
-                onChanged);
+        LauncherIcons.show(activity, dialogs, SettingsPageController.phoneLauncherIconOptions(), onChanged);
     }
 
     void openWearableTheme() {
