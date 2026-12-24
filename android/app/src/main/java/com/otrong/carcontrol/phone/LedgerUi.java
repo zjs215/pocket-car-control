@@ -282,7 +282,12 @@ final class LedgerUi {
         theme.bind(view, (target, palette) -> {
             int bg = colors(palette).background();
             if (radius <= 0) {
-                target.setBackgroundColor(bg);
+                if (PhoneUiKit.isGlobalGlassEffectEnabled() && palette != null) {
+                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                            MiuixUiPrimitives.isDayPalette(palette)));
+                } else {
+                    target.setBackgroundColor(bg);
+                }
             } else {
                 target.setBackground(squircle(bg, radius, 0));
             }

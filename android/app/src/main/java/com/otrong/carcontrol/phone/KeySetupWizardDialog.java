@@ -58,6 +58,12 @@ final class KeySetupWizardDialog {
          */
         String completeWizard(GenericKeyProfile profile, KeySetupAdvisor.ActionPreset preset);
 
+        default String completeWizard(GenericKeyProfile profile,
+                                      KeySetupAdvisor.ActionPreset preset,
+                                      KeySetupAdvisor.DistancePreset distancePreset) {
+            return completeWizard(profile, preset);
+        }
+
         /** Opens the advanced manual rule dialog ({@link GenericKeyBindDialog}). */
         void openAdvancedManualDialog();
     }
@@ -114,6 +120,7 @@ final class KeySetupWizardDialog {
 
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
+    private ScanCallback extendedScanCallback;
     private boolean scanning;
     private boolean showAllCandidates;
     private long lastRefreshAtMs;
@@ -128,6 +135,7 @@ final class KeySetupWizardDialog {
     private String selectedCarAudioAddress = "";
     private String selectedCarAudioName = "";
     private KeySetupAdvisor.ActionPreset selectedPreset = KeySetupAdvisor.ActionPreset.UNLOCK_AND_LOCK;
+    private KeySetupAdvisor.DistancePreset selectedDistancePreset = KeySetupAdvisor.DistancePreset.STANDARD;
 
     private AlertDialog dialog;
     private LinearLayout stepHeaderRow;
@@ -165,6 +173,12 @@ final class KeySetupWizardDialog {
         }
         this.selectedPreset = KeySetupAdvisor.ActionPreset.fromCurrent(
                 currentUnlock, currentLock, currentNotice, !hasExisting);
+        this.selectedDistancePreset = !hasExisting ? KeySetupAdvisor.DistancePreset.STANDARD : null;
+    }
+
+    KeySetupWizardDialog withInitialDistancePreset(KeySetupAdvisor.DistancePreset initialDistancePreset) {
+        this.selectedDistancePreset = initialDistancePreset;
+        return this;
     }
 
     AlertDialog show() {
@@ -363,12 +377,20 @@ final class KeySetupWizardDialog {
         rescanBtn.setOnClickListener(v -> startLiveScan(scanHint, rescanBtn, renderList));
         renderList.run();
 
+        Button bondedBtn = button("未看到爱车？列出全部系统已配对设备 ›", () -> {
+            int added = revealAllBondedDevices(renderList);
+            scanHint.setText(added > 0
+                    ? "已从系统配对列表补入 " + added + " 台设备，点一下爱车即可继续"
+                    : "系统已配对设备均已在列表中，点一下爱车即可继续");
+        });
+        add(stepBodyContainer, bondedBtn, 12);
+
         Button advancedBtn = button("不在车旁 / 高级手动规则（前缀、MAC） ›", () -> {
             stopLiveScan();
             if (dialog != null) dialog.dismiss();
             completionHandler.openAdvancedManualDialog();
         });
-        add(stepBodyContainer, advancedBtn, 14);
+        add(stepBodyContainer, advancedBtn, 8);
 
         startLiveScan(scanHint, rescanBtn, renderList);
     }
@@ -478,6 +500,45 @@ final class KeySetupWizardDialog {
             add(stepBodyContainer, presetCard, 8);
         }
 
+        if (selectedPreset.unlock || selectedPreset.lock) {
+            add(stepBodyContainer, heading("触发距离快捷预设（近 / 中 / 远）"), 12);
+            LinearLayout distCard = surface(false);
+            LinearLayout distRow = row();
+            KeySetupAdvisor.DistancePreset[] tiers = KeySetupAdvisor.DistancePreset.values();
+            for (int i = 0; i < tiers.length; i++) {
+                KeySetupAdvisor.DistancePreset tier = tiers[i];
+                boolean activeTier = selectedDistancePreset == tier;
+                Button tierBtn = button(tier.shortLabel, () -> {
+                    selectedDistancePreset = tier;
+                    goToStep(3);
+                });
+                int fill = activeTier ? dialogs.palette().primary() : dialogs.palette().surface();
+                int stroke = activeTier ? dialogs.palette().accent() : dialogs.palette().border();
+                tierBtn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                        fill, stroke, dp(13), Math.max(1f, dp(activeTier ? 2 : 1))));
+                tierBtn.setTextColor(activeTier ? dialogs.palette().accent() : dialogs.palette().ink());
+                tierBtn.setTypeface(Typeface.DEFAULT, activeTier ? Typeface.BOLD : Typeface.NORMAL);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (i > 0) lp.setMarginStart(dp(6));
+                distRow.addView(tierBtn, lp);
+            }
+            add(distCard, distRow, 0);
+            if (selectedDistancePreset != null) {
+                add(distCard, summary("已选「" + selectedDistancePreset.title + "」：" + selectedDistancePreset.subtitle), 6);
+                if (selectedPreset.lock) {
+                    String warn = KeySetupAdvisor.lockSafetyWarning(selectedDistancePreset.lockDbm);
+                    if (!warn.isEmpty()) {
+                        TextView warnView = summary(warn);
+                        warnView.setTextColor(dialogs.isDay() ? 0xff8a4b08 : 0xffffd591);
+                        add(distCard, warnView, 6);
+                    }
+                }
+            } else {
+                add(distCard, summary("当前保持您已保存的自定义距离微调；点选上方「近 / 中 / 远」可一键覆盖（后续也可在「自动车锁方案」中精细调节）。"), 6);
+            }
+            add(stepBodyContainer, distCard, 6);
+        }
+
         if (!VendorKeepAlive.isIgnoringBatteryOptimizations(activity)) {
             LinearLayout keepAliveBox = surface(false);
             add(keepAliveBox, heading("建议顺手放行后台省电限制"), 0);
@@ -506,7 +567,7 @@ final class KeySetupWizardDialog {
             goToStep(1);
             return;
         }
-        String error = completionHandler.completeWizard(finalProfile, selectedPreset);
+        String error = completionHandler.completeWizard(finalProfile, selectedPreset, selectedDistancePreset);
         if (error != null) {
             Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
             return;
@@ -640,50 +701,8 @@ final class KeySetupWizardDialog {
 
         ScanCallback callback = new ScanCallback() {
             @Override public void onScanResult(int callbackType, ScanResult result) {
-                if (activeScanCallback != this || result == null || result.getDevice() == null) return;
-                if (activity.isFinishing() || app.brand != expectedBrand || !app.isArmed() || currentStep != 1) {
-                    main.post(KeySetupWizardDialog.this::stopLiveScan);
-                    return;
-                }
-                String addr;
-                boolean bondedDevice = false;
-                try {
-                    addr = GenericKeyProfile.normalizeMac(result.getDevice().getAddress());
-                    bondedDevice = result.getDevice().getBondState() == BluetoothDevice.BOND_BONDED;
-                } catch (SecurityException denied) {
-                    return;
-                }
-                if (addr.isEmpty()) return;
-                GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
-                WizardCandidate prev = candidatesByMac.get(addr);
-                boolean isBonded = bondedDevice || (prev != null && prev.bonded());
-                boolean isConnected = prev != null && prev.connectedGatt();
-                String mergedName = !parsed.name().isEmpty() ? parsed.name() : (prev == null ? "" : prev.name());
-                if (mergedName.isEmpty() && !isConnected && !isBonded && result.getRssi() < -80) {
-                    return;
-                }
-                String mergedUuid = !parsed.firstServiceUuid().isEmpty()
-                        ? parsed.firstServiceUuid() : (prev == null ? "" : prev.serviceUuid());
-                int mergedMfg = parsed.firstManufacturerId() >= 0
-                        ? parsed.firstManufacturerId()
-                        : (prev == null ? GenericKeyProfile.NO_MANUFACTURER_ID : prev.manufacturerId());
-                candidatesByMac.put(addr, new WizardCandidate(
-                        addr,
-                        mergedName,
-                        result.getRssi(),
-                        isConnected,
-                        isBonded,
-                        mergedUuid,
-                        mergedMfg));
-
-                long now = System.currentTimeMillis();
-                if (now - lastRefreshAtMs >= UI_REFRESH_THROTTLE_MS) {
-                    lastRefreshAtMs = now;
-                    main.post(() -> {
-                        if (!scanning || currentStep != 1) return;
-                        renderList.run();
-                    });
-                }
+                if (activeScanCallback != this || !scanning || currentStep != 1) return;
+                mergeBleScanResult(result, renderList);
             }
 
             @Override public void onScanFailed(int errorCode) {
@@ -708,6 +727,7 @@ final class KeySetupWizardDialog {
             } catch (RuntimeException vendorRequiresFilterList) {
                 scanner.startScan(List.of(new ScanFilter.Builder().build()), settings, callback);
             }
+            startExtendedScan(btAdapter, scanner, renderList);
             rescanBtn.setText("正在搜车…");
             scanHint.setText("正在搜索附近爱车信号（点一下列表中的爱车即可进入下一步）");
             main.postDelayed(() -> {
@@ -723,16 +743,128 @@ final class KeySetupWizardDialog {
         }
     }
 
+    private void mergeBleScanResult(ScanResult result, Runnable renderList) {
+        if (result == null || result.getDevice() == null) return;
+        if (activity.isFinishing() || app.brand != expectedBrand || !app.isArmed() || currentStep != 1) {
+            main.post(this::stopLiveScan);
+            return;
+        }
+        String addr;
+        boolean bondedDevice = false;
+        try {
+            addr = GenericKeyProfile.normalizeMac(result.getDevice().getAddress());
+            bondedDevice = result.getDevice().getBondState() == BluetoothDevice.BOND_BONDED;
+        } catch (SecurityException denied) {
+            return;
+        }
+        if (addr.isEmpty()) return;
+        GenericKeyBroadcastParser.ParsedAd parsed = GenericKeyBroadcastParser.parseScanResult(result, nameCache);
+        WizardCandidate prev = candidatesByMac.get(addr);
+        boolean isBonded = bondedDevice || (prev != null && prev.bonded());
+        boolean isConnected = prev != null && prev.connectedGatt();
+        String mergedName = !parsed.name().isEmpty() ? parsed.name() : (prev == null ? "" : prev.name());
+        if (mergedName.isEmpty() && !isConnected && !isBonded && result.getRssi() < -80) {
+            return;
+        }
+        String mergedUuid = !parsed.firstServiceUuid().isEmpty()
+                ? parsed.firstServiceUuid() : (prev == null ? "" : prev.serviceUuid());
+        int mergedMfg = parsed.firstManufacturerId() >= 0
+                ? parsed.firstManufacturerId()
+                : (prev == null ? GenericKeyProfile.NO_MANUFACTURER_ID : prev.manufacturerId());
+        candidatesByMac.put(addr, new WizardCandidate(
+                addr,
+                mergedName,
+                result.getRssi(),
+                isConnected,
+                isBonded,
+                mergedUuid,
+                mergedMfg));
+
+        long now = System.currentTimeMillis();
+        if (now - lastRefreshAtMs >= UI_REFRESH_THROTTLE_MS) {
+            lastRefreshAtMs = now;
+            main.post(() -> {
+                if (!scanning || currentStep != 1) return;
+                renderList.run();
+            });
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startExtendedScan(BluetoothAdapter btAdapter, BluetoothLeScanner scanner, Runnable renderList) {
+        try {
+            if (btAdapter == null || !btAdapter.isLeExtendedAdvertisingSupported()) return;
+            ScanSettings extended = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setReportDelay(0L)
+                    .setLegacy(false)
+                    .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+                    .build();
+            ScanCallback callback = new ScanCallback() {
+                @Override public void onScanResult(int callbackType, ScanResult result) {
+                    if (extendedScanCallback != this || !scanning || currentStep != 1) return;
+                    mergeBleScanResult(result, renderList);
+                }
+
+                @Override public void onScanFailed(int errorCode) {
+                    // Optional extended PHY scan must never tear down the primary legacy scan.
+                }
+            };
+            extendedScanCallback = callback;
+            scanner.startScan(null, extended, callback);
+        } catch (RuntimeException | LinkageError unsupported) {
+            extendedScanCallback = null;
+        }
+    }
+
+    /** Last-resort fallback picker listing every system-bonded device regardless of CoD/name filter. */
+    @SuppressLint("MissingPermission")
+    private int revealAllBondedDevices(Runnable renderList) {
+        if (!GenericKeyCarAudioMonitor.canConnectBluetooth(activity)) return 0;
+        BluetoothManager manager = activity.getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) return 0;
+        int added = 0;
+        try {
+            var bonded = adapter.getBondedDevices();
+            if (bonded != null) {
+                for (BluetoothDevice dev : bonded) {
+                    if (dev == null) continue;
+                    String addr = GenericKeyProfile.normalizeMac(dev.getAddress());
+                    if (addr.isEmpty() || candidatesByMac.containsKey(addr)) continue;
+                    String name = GenericKeyBroadcastParser.cleanDecodedName(dev.getName());
+                    if (!name.isEmpty()) nameCache.resolve(addr, name, null, null);
+                    boolean activeLink = BleCarTransport.isLowEnergyDeviceConnected(manager, dev);
+                    candidatesByMac.put(addr, new WizardCandidate(
+                            addr, name, -127, activeLink, true, "", GenericKeyProfile.NO_MANUFACTURER_ID));
+                    added++;
+                }
+            }
+        } catch (SecurityException | IllegalStateException ignored) {
+        }
+        showAllCandidates = true;
+        renderList.run();
+        return added;
+    }
+
     @SuppressLint("MissingPermission")
     private void stopLiveScan() {
         scanning = false;
         ScanCallback cb = activeScanCallback;
+        ScanCallback extCb = extendedScanCallback;
         BluetoothLeScanner scanner = activeScanner;
         activeScanCallback = null;
+        extendedScanCallback = null;
         activeScanner = null;
         if (scanner != null && cb != null) {
             try {
                 scanner.stopScan(cb);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (scanner != null && extCb != null) {
+            try {
+                scanner.stopScan(extCb);
             } catch (RuntimeException ignored) {
             }
         }

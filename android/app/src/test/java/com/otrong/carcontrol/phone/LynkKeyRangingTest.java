@@ -79,7 +79,7 @@ public final class LynkKeyRangingTest {
             assertTrue(radio.recordSample(new CarTransport.Sample(ADDRESS, -90, at, at, "ble_scan"), true, true, () -> choice));
         }
         var displayed = BluetoothKeyDisplay.signal(radio, 4500, false, true, true);
-        assertEquals("广播信号 · -90 dBm · 远场", displayed.label());
+        assertEquals("广播信号 · -90 dBm · 约 6–10 米 · 远场", displayed.label());
         assertNull(BluetoothKeyDisplay.signal(control, 4500, true, true, true));
         assertNull(control.nextProposal(4500));
         assertTrue(control.recordSample(new CarTransport.Sample(ADDRESS, -60, 4800, 4800, "connection"),

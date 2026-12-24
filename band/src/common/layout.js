@@ -177,7 +177,10 @@ export function watchControlsClasses(profile = 'circle', shortRect = false) {
       result[key] = base + ' ' + target + '-tall'
     }
   }
-  if (shortRect) result.settingsPill += ' watch-settings-pill-short'
+  if (shortRect) {
+    result.controlsPage += ' watch-controls-page-short'
+    result.settingsPill += ' watch-settings-pill-short'
+  }
   return result
 }
 

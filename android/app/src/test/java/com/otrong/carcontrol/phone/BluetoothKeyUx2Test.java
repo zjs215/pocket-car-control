@@ -16,22 +16,56 @@ import static org.junit.Assert.assertTrue;
 public final class BluetoothKeyUx2Test {
 
     @Test
-    public void distancePresetsMatchAndFormatHumanMeterLabels() {
+    public void distancePresetsMatchNearMidFarAndProvideAntiMislockAndFeelCopy() {
+        assertTrue(KeySetupAdvisor.DistancePreset.CLOSE.shortLabel.contains("近"));
+        assertTrue(KeySetupAdvisor.DistancePreset.STANDARD.shortLabel.contains("中"));
+        assertTrue(KeySetupAdvisor.DistancePreset.FAR.shortLabel.contains("远"));
+
+        // CLOSE lockDbm sits directly inside -70 ~ -75 dBm for strong-signal cars
+        assertTrue(KeySetupAdvisor.DistancePreset.CLOSE.lockDbm <= -70
+                && KeySetupAdvisor.DistancePreset.CLOSE.lockDbm >= -75);
+
         assertEquals(KeySetupAdvisor.DistancePreset.CLOSE,
-                KeySetupAdvisor.DistancePreset.matching(-68, -80));
+                KeySetupAdvisor.DistancePreset.matching(-64, -74));
         assertEquals(KeySetupAdvisor.DistancePreset.STANDARD,
                 KeySetupAdvisor.DistancePreset.matching(-75, -85));
         assertEquals(KeySetupAdvisor.DistancePreset.FAR,
-                KeySetupAdvisor.DistancePreset.matching(-82, -92));
-        // +/- 1 dBm tolerance still highlights preset
+                KeySetupAdvisor.DistancePreset.matching(-85, -95));
+        // +/- 1 dBm tolerance & single-direction lock-only matching
+        assertEquals(KeySetupAdvisor.DistancePreset.CLOSE,
+                KeySetupAdvisor.DistancePreset.matching(-65, -75));
+        assertEquals(KeySetupAdvisor.DistancePreset.CLOSE,
+                KeySetupAdvisor.DistancePreset.matching(false, -80, true, -74));
         assertEquals(KeySetupAdvisor.DistancePreset.STANDARD,
                 KeySetupAdvisor.DistancePreset.matching(-74, -85));
-        assertNull(KeySetupAdvisor.DistancePreset.matching(-62, -95));
+        assertNull(KeySetupAdvisor.DistancePreset.matching(-60, -95));
+        assertNull(KeySetupAdvisor.DistancePreset.matching(false, -75, false, -85));
 
+        // Anti-mislock warning triggers for CLOSE preset & -75 ~ -60 dBm early lock, silent at -85 / -95 dBm
+        assertTrue(KeySetupAdvisor.lockSafetyWarning(KeySetupAdvisor.DistancePreset.CLOSE.lockDbm).contains("防误锁提示"));
+        assertTrue(KeySetupAdvisor.lockSafetyWarning(-75).contains("防误锁提示"));
+        assertTrue(KeySetupAdvisor.lockSafetyWarning(-70).contains("防误锁提示"));
+        assertTrue(KeySetupAdvisor.lockSafetyWarning(-70).contains("车载蓝牙"));
+        assertEquals("", KeySetupAdvisor.lockSafetyWarning(-85));
+        assertEquals("", KeySetupAdvisor.lockSafetyWarning(-95));
+        assertTrue(KeySetupAdvisor.lockFarRangeNotice(-100).contains("距离提示"));
+        assertEquals("", KeySetupAdvisor.lockFarRangeNotice(-85));
+
+        // Human-feel descriptions across full widened range (-105 ~ -50 dBm)
         assertTrue(KeySetupAdvisor.formatThresholdLabel(-75).contains("约 2–4 米"));
         assertTrue(KeySetupAdvisor.formatThresholdLabel(-75).contains("−75 dBm"));
+        assertTrue(KeySetupAdvisor.describeSignalDistance(-53).contains("<0.5 米"));
         assertTrue(KeySetupAdvisor.describeSignalDistance(-66).contains("1–2 米"));
         assertTrue(KeySetupAdvisor.describeSignalDistance(-84).contains("4–6 米"));
+        assertTrue(KeySetupAdvisor.describeSignalDistance(-103).contains(">15 米"));
+        assertTrue(KeySetupAdvisor.describeUnlockThresholdFeel(-64).contains("体感："));
+        assertTrue(KeySetupAdvisor.describeLockThresholdFeel(-73).contains("体感："));
+        assertTrue(KeySetupAdvisor.formatWifiThresholdLabel(-75).contains("常规室内信号"));
+
+        // Live signal label includes human meter hint alongside dBm
+        String liveSig = new GalaxyProximity.Signal(false, -80, GalaxyProximityPolicy.Band.MIDDLE).label();
+        assertTrue(liveSig.contains("-80 dBm"));
+        assertTrue(liveSig.contains("约 4–6 米"));
     }
 
     @Test
@@ -62,6 +96,15 @@ public final class BluetoothKeyUx2Test {
         assertEquals(-72, lockRes.unlockDbm());
         assertTrue(lockRes.adjustedCompanion());
         assertTrue(new GalaxyUnlockProfiles.Actions(true, lockRes.unlockDbm(), true, lockRes.lockDbm()).distancesValid());
+
+        // Calibrating early walk-away lock at -72 dBm (strong-beacon car at ~10m) is now accepted without clamping to -80!
+        KeySetupAdvisor.CalibrationResult earlyLockRes = KeySetupAdvisor.calibrateLockFromSamples(
+                List.of(-71, -72, -73), -75);
+        assertNotNull(earlyLockRes);
+        assertEquals(-72, earlyLockRes.lockDbm());
+        assertEquals(-62, earlyLockRes.unlockDbm());
+        assertTrue(earlyLockRes.adjustedCompanion());
+        assertTrue(new GalaxyUnlockProfiles.Actions(true, earlyLockRes.unlockDbm(), true, earlyLockRes.lockDbm()).distancesValid());
 
         // Sweep every extreme RSSI from -110 to -40 dBm: calibrated pairs must ALWAYS pass GalaxyUnlockProfiles.distancesValid()
         for (int rssi = -110; rssi <= -40; rssi += 3) {

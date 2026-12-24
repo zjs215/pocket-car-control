@@ -452,12 +452,12 @@ record BrandPack(String id, String name, int version, String packageName, String
                        long now, ZoneId zone, boolean clock24) {
         String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
         String rawStatus = text.apply(motion);
-        String status = (rawStatus == null || rawStatus.trim().matches("--|—")) ? "" : rawStatus;
+        String status = (rawStatus == null || isDashPlaceholder(rawStatus)) ? "" : rawStatus;
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         boolean deepalMedium = "car_app_widget_medium".equals(layout);
         boolean zhijiNormal = "vehicle_widget_normal".equals(layout);
         boolean validOwner = owner != null ? visible.test(owner.panel()) && !visible.test(owner.loading())
-                : !vehicleName.isEmpty() ? !vehicle.isEmpty() && !vehicle.matches("--|—|无车辆|选择我的车辆")
+                : !vehicleName.isEmpty() ? !vehicle.isEmpty() && !isDashPlaceholder(vehicle) && !vehicle.matches("无车辆|选择我的车辆")
                 : controls != null && visible.test(controls.vehicleContainer());
         if (!validOwner || visible.test(login) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible) || UNAVAILABLE.matcher(status).find()) {
@@ -544,7 +544,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 electricPercent = bar;
             }
         }
-        boolean totalPlaceholder = !total.isEmpty() && text.apply(total).contains("--");
+        boolean totalPlaceholder = !total.isEmpty() && isDashPlaceholder(text.apply(total));
         if (electricPercent == null && !electricBars.isEmpty()) {
             Integer bar = progressPercent.apply(electricBars);
             // Two-wheel safety redline: never adopt a default ProgressBar layout value (e.g. fake 50%)
@@ -554,7 +554,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                     || (!distance.trim().isEmpty() && !isPlaceholderTelemetryText(distance))
                     || !charging.trim().isEmpty();
             if (bar != null && twoWheelHasRealTextEvidence
-                    && (bar > 0 || (!percent.contains("--") && !distance.contains("--") && !totalPlaceholder))) {
+                    && (bar > 0 || (!isDashPlaceholder(percent) && !isDashPlaceholder(distance) && !totalPlaceholder))) {
                 electricPercent = bar;
             }
         }
@@ -570,7 +570,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         if (fuelPercent == null && !fuelBars.isEmpty()) {
             Integer bar = progressPercent.apply(fuelBars);
-            if (bar != null && (bar > 0 || (!rawFuel.contains("--") && !totalPlaceholder))) {
+            if (bar != null && (bar > 0 || (!isDashPlaceholder(rawFuel) && !totalPlaceholder))) {
                 fuelPercent = bar;
             }
         }
@@ -665,16 +665,19 @@ record BrandPack(String id, String name, int version, String packageName, String
         }
         String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
         String rawStatus = text.apply(motion);
-        String status = (rawStatus == null || rawStatus.trim().matches("--|—")) ? "" : rawStatus;
+        String status = (rawStatus == null || isDashPlaceholder(rawStatus)) ? "" : rawStatus;
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         if (owner != null && !visible.test(owner.panel())) return "owner_panel_hidden";
         if (owner != null && visible.test(owner.loading())) return "widget_loading";
+        if (!visible.test(login) && isModelUnavailableStatus(status)) {
+            return "model_unavailable";
+        }
         if (visible.test(login) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible)) {
             return "login_or_nocar_overlay";
         }
         if (owner == null && !vehicleName.isEmpty()
-                && (vehicle == null || vehicle.isEmpty() || vehicle.matches("--|—|无车辆|选择我的车辆"))) {
+                && (vehicle == null || vehicle.isEmpty() || isDashPlaceholder(vehicle) || vehicle.matches("无车辆|选择我的车辆"))) {
             return "vehicle_name_placeholder";
         }
         if (owner == null && vehicleName.isEmpty() && controls != null && !visible.test(controls.vehicleContainer())) {
@@ -769,8 +772,22 @@ record BrandPack(String id, String name, int version, String packageName, String
         return firstText(text, unitKeys);
     }
 
+    private static boolean isDashPlaceholder(String raw) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        return trimmed.contains("--") || trimmed.equals("—")
+                || trimmed.matches("[-—]+([\\s\\u00a0\\u2000-\\u200a]+[-—]+)+");
+    }
+
     private static boolean hasNegativeNumberToken(String raw) {
         return raw != null && raw.trim().matches("[-−]\\s*\\d+.*");
+    }
+
+    static boolean isModelUnavailableStatus(String rawStatus) {
+        if (rawStatus == null) return false;
+        String trimmed = rawStatus.trim();
+        return !trimmed.isEmpty() && trimmed.matches(
+                ".*(车型适配中|当前车辆不支持|暂时不支持此功能|暂不支持远程|不支持远程车控|不支持车控).*");
     }
 
     private static WidgetReadings.Distance units(String text, String unit) {

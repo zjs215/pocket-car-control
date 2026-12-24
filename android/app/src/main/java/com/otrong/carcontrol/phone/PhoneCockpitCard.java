@@ -1076,6 +1076,18 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         @Override
+        public boolean canScrollHorizontally(int direction) {
+            if (!hasBoundCard) return false;
+            if (direction > 0) return pageOffset < 0.98f;
+            if (direction < 0) return pageOffset > 0.02f;
+            return false;
+        }
+
+        private boolean isAtOuterSwipeBoundary(float dx) {
+            return (dx < 0f && pageOffset >= 0.98f) || (dx > 0f && pageOffset <= 0.02f);
+        }
+
+        @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
             if (!hasBoundCard) return super.onInterceptTouchEvent(ev);
             // Let taps inside bottom pager dots go directly to pagerDotsView
@@ -1113,6 +1125,10 @@ final class PhoneCockpitCard extends LinearLayout {
                         return false;
                     }
                     if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.15f) {
+                        if (isAtOuterSwipeBoundary(dx)) {
+                            verticalRejected = true;
+                            return false;
+                        }
                         cancelSettleAnimator();
                         draggingHorizontal = true;
                         downX = ev.getX();
@@ -1152,6 +1168,9 @@ final class PhoneCockpitCard extends LinearLayout {
                     float dy = ev.getY() - downY;
                     if (!draggingHorizontal) {
                         if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.1f) {
+                            if (isAtOuterSwipeBoundary(dx)) {
+                                return false;
+                            }
                             draggingHorizontal = true;
                             downX = ev.getX();
                             dragStartOffset = pageOffset;

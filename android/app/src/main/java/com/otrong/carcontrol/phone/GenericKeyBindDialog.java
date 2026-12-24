@@ -274,7 +274,7 @@ final class GenericKeyBindDialog {
                 DiscoveredKeyCandidate hit = findMatchingCandidate(draft);
                 if (hit != null) {
                     String sig = (hit.rssi() > -127 && hit.rssi() < 0)
-                            ? (" " + hit.rssi() + " dBm")
+                            ? (" · " + KeySetupAdvisor.shortMeterHint(hit.rssi()) + " (" + hit.rssi() + " dBm)")
                             : (hit.connectedGatt() ? "（当前已连接）" : (hit.bonded() ? "（本机已配对）" : ""));
                     livePreview.setText("实时校验：已命中「" + hit.displayTitle() + "」" + sig
                             + (adapter.hasScreenOffHardwareNote() && draft.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));

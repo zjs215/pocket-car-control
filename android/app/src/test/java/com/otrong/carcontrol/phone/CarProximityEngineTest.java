@@ -118,6 +118,35 @@ public final class CarProximityEngineTest {
         assertNull(engine.nextProposal(21_000));
     }
 
+    @Test public void earlyLockThresholdAtMinus73LocksAndRearmsUnlockWhenStrongBeaconStaysAtMinus79AtTenMeters() {
+        CarProximityEngine engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        engine.syncSettings(1L, 0L);
+        var unlockPlan = new GalaxyUnlockProfiles.Choice("近 · 贴身早锁", -63, java.util.List.of());
+        var lockPlan = new GalaxyUnlockProfiles.Choice("近 · 贴身早锁", -73, java.util.List.of());
+        engine.selectLockProfile(lockPlan);
+        assertEquals(-73, engine.farDbm());
+        assertEquals(-73, engine.unlockFarDbm());
+
+        // 1. Owner stands beside the car door (-59 dBm) -> both policies confirm Visit.NEAR
+        samples(engine, unlockPlan, -59, 1_000, 3_000);
+        assertNull(engine.nextProposal(3_000));
+
+        // 2. Owner walks ~10m away; high-power car BLE beacon still reads -79 dBm (never reaches -85 dBm!)
+        samples(engine, unlockPlan, -79, 4_000, 11_000);
+        var lockProposal = engine.nextProposal(11_000);
+        assertNotNull("Expected LOCK proposal at -79 dBm when lockDbm is -73 dBm", lockProposal);
+        assertEquals(ControlDirection.LOCK, lockProposal.direction());
+        engine.consumeProposal(ControlDirection.LOCK);
+
+        // 3. Continuing to dwell at -79 dBm re-arms unlockPolicy (Visit.AWAY), so walking back to -60 dBm unlocks!
+        samples(engine, unlockPlan, -79, 12_000, 18_000);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        samples(engine, unlockPlan, -60, 19_000, 23_000);
+        var unlockProposal = engine.nextProposal(23_000);
+        assertNotNull("Expected UNLOCK proposal on return after -79 dBm departure", unlockProposal);
+        assertEquals(ControlDirection.UNLOCK, unlockProposal.direction());
+    }
+
     @Test public void longestRangeUnlockStillRequiresMovingFarEnoughFirst() {
         CarProximityEngine engine = new CarProximityEngine();
         var profile = GalaxyUnlockProfiles.fallback(-85);

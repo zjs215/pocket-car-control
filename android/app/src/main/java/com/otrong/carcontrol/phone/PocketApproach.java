@@ -5,6 +5,8 @@ import java.util.Objects;
 /** Uses the original filter outputs. The pocket threshold never feeds back into the raw state machine. */
 final class PocketApproach {
     static final long COVER_DWELL_MS = 800L;
+    /** Never extend automatic pants-pocket sensor compensation weaker than -90 dBm. */
+    static final int MIN_COMPENSATED_DBM = -90;
     private static final int MAX_COMPENSATION_DB = 8;
     private static final int FAR_MARGIN_DB = 2;
     private static final long CONFIRMATION_MS = 5_000L;
@@ -21,7 +23,7 @@ final class PocketApproach {
     private long confirmationUntil = -1;
 
     static int threshold(int nearDbm, int farDbm) {
-        return Math.max(GalaxyUnlockProfiles.MIN_DBM,
+        return Math.max(MIN_COMPENSATED_DBM,
                 Math.max(nearDbm - MAX_COMPENSATION_DB, farDbm + FAR_MARGIN_DB));
     }
 

@@ -6,7 +6,7 @@ import android.appwidget.AppWidgetManager;
  * Pure-Java policy rules decoupling vehicle control authorization and voice dispatch from wearable links.
  */
 final class ControlPolicy {
-    static final long SETUP_DISARM_GRACE_MS = 15_000L;
+    static final long SETUP_DISARM_GRACE_MS = 30_000L;
 
     enum DisarmDecision {
         KEEP_ARMED,

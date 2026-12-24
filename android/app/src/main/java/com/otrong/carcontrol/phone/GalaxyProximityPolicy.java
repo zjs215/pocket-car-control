@@ -108,8 +108,8 @@ final class GalaxyProximityPolicy {
     private long approachWeakAt = -1;
     private boolean approachCrossedMiddle;
     private long retainedGaps;
-    private static final GalaxyUnlockProfiles.Choice STANDARD = GalaxyUnlockProfiles.fallback(NEAR_DBM);
-    private GalaxyUnlockProfiles.Choice sensitivity = STANDARD;
+    private final GalaxyUnlockProfiles.Choice defaultSensitivity;
+    private GalaxyUnlockProfiles.Choice sensitivity;
 
     GalaxyProximityPolicy() {
         this(Tuning.DEFAULT);
@@ -118,6 +118,10 @@ final class GalaxyProximityPolicy {
     GalaxyProximityPolicy(Tuning tuning) {
         this.tuning = tuning == null ? Tuning.DEFAULT : tuning;
         this.samples = new ArrayDeque<>(this.tuning.minSamples());
+        int baseNearDbm = Math.max(NEAR_DBM,
+                this.tuning.farDbm() + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM);
+        this.defaultSensitivity = GalaxyUnlockProfiles.fallback(baseNearDbm);
+        this.sensitivity = this.defaultSensitivity;
     }
 
     Visit visit() { return visit; }
@@ -201,7 +205,7 @@ final class GalaxyProximityPolicy {
     GalaxyUnlockProfiles.Choice sensitivity() { return sensitivity; }
 
     void receive(int rssi, long at, long now) {
-        receive(rssi, at, now, STANDARD);
+        receive(rssi, at, now, defaultSensitivity);
     }
 
     void receive(int rssi, long at, long now, GalaxyUnlockProfiles.Choice nextSensitivity) {

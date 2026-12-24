@@ -1713,7 +1713,7 @@ public final class GarageApp extends Application {
         if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 && !isArmed()
                 && !hasDeferredControlAuthorization()) {
-            disarm();
+            disarm("小组件持续处于未登录或未就绪态超 30 秒");
         }
     }
 
@@ -1751,7 +1751,7 @@ public final class GarageApp extends Application {
             return;
         }
         boolean externalRuleRequiresReauth = sameBrand && brand.external();
-        disarm();
+        disarm(externalRuleRequiresReauth ? "外置品牌适配规则变更需重新核对" : "启动核对小组件授权未满足条件");
         if (externalRuleRequiresReauth) {
             lastResult = "适配规则已变更或缺少规则摘要，已保留" + brand.name + "小组件绑定，请核对车辆后重新开启车控授权";
         }
@@ -1804,6 +1804,10 @@ public final class GarageApp extends Application {
     }
 
     void disarm() {
+        disarm("");
+    }
+
+    private void disarm(String reason) {
         actions.revoke();
         if (brand == BrandConfig.LYNKCO) lynkKey.pauseForUnauthorized();
         if (genericKey.supportedForCurrentBrand()) genericKey.pauseForUnauthorized();
@@ -1823,7 +1827,9 @@ public final class GarageApp extends Application {
                     brand, currentWidgetId, false, "", null, System.currentTimeMillis());
         }
         suspendCarKey();
-        appendEvent("车控授权已关闭", "车控、语音直控与蓝牙钥匙监测已暂停", false);
+        String detail = "车控、语音直控与蓝牙钥匙监测已暂停"
+                + (reason == null || reason.isEmpty() ? "" : " · " + reason);
+        appendEvent("车控授权已关闭", detail, false);
         updateWidgetListening();
         changed();
     }
@@ -1906,7 +1912,7 @@ public final class GarageApp extends Application {
             updateWidgetListening();
         } else {
             clearSetupDisarmGrace();
-            disarm();
+            disarm("小组件已移除或持续未就绪");
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();

@@ -1,15 +1,21 @@
 package com.otrong.carcontrol.phone;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -17,6 +23,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.animation.OvershootInterpolator;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
@@ -25,49 +32,57 @@ import com.otrong.carcontrol.appearance.ThemeStyles;
 /**
  * Pure-Java Xiaomi HyperOS / MIUIX visual primitives (zero Kotlin, zero Compose, zero 3rd-party dependencies).
  *
- * <p>Provides G2-approximated superellipse ({@code miuix-squircle}) drawables, 46x26dp HyperOS
- * capsule {@code SuperSwitch} track/thumb drawables, HyperOS day/dark/glass color tokens, and
- * non-intercepting {@code 0.965x} spring press feedback compatible with API 28+.
+ * <p>Provides G2-approximated superellipse ({@code miuix-squircle}) drawables with top-lit glass
+ * specular rims, 46x26dp HyperOS capsule {@code SuperSwitch} track/thumb drawables, HyperOS
+ * Aurora Glass multi-radial ambient backdrops, hardware {@link RenderEffect} live frosted-glass
+ * {@link BackdropBlurView} on API 31+, and non-intercepting {@code 0.965x} spring press feedback.
  */
 final class MiuixUiPrimitives {
     static final float SMOOTHNESS_FACTOR = 0.62f;
+    static final String PREF_PHONE_GLASS_EFFECT = "phone.miuixGlass.v1";
 
     // HyperOS Accent & Semantic Tokens
     static final int HYPER_BLUE_DAY = 0xFF256FF0;
     static final int HYPER_BLUE_DARK = 0xFF4D94FF;
     static final int HYPER_BLUE_NIGHT_GLASS = 0xFF599CFF;
 
-    // HyperOS Classic / Pure Dark Tokens (palette == null)
+    // HyperOS Classic / Pure Dark Tokens (solid flat fallback when glass is disabled & palette == null)
     static final int DARK_BG = 0xFF0A0C11;
     static final int DARK_CARD = 0xFF161922;
     static final int DARK_TILE = 0xFF222633;
     static final int DARK_PRIMARY_TILE = 0xFF1B3057;
     static final int DARK_INK = 0xFFF3F5F9;
     static final int DARK_MUTED = 0xFF8F98A8;
-    static final int DARK_STROKE = 0x16FFFFFF;
+    static final int DARK_STROKE = 0x18FFFFFF;
     static final int DARK_BORDER = 0xFF2D3344;
     static final int DARK_SWITCH_OFF = 0xFF363C4A;
 
-    // HyperOS Light / Day Wallpaper Tokens (palette == ThemeStyles.DAY)
-    static final int LIGHT_BG = 0xFFF5F6FA;
-    static final int LIGHT_CARD = 0xF2FFFFFF;
-    static final int LIGHT_TILE = 0xFFEFF2F7;
-    static final int LIGHT_PRIMARY_TILE = 0xFFDCE9FF;
+    // HyperOS Light / Day Glass & Wallpaper Tokens (palette == ThemeStyles.DAY)
+    static final int LIGHT_BG = 0xFFEEF3FB;
+    static final int LIGHT_CARD = 0xC2FFFFFF;
+    static final int LIGHT_CARD_OVER_PHOTO = 0xD4FFFFFF;
+    static final int LIGHT_CARD_SOLID = 0xFFFFFFFF;
+    static final int LIGHT_TILE = 0xA8E5ECF7;
+    static final int LIGHT_TILE_SOLID = 0xFFEFF2F7;
+    static final int LIGHT_PRIMARY_TILE = 0xC8D4E5FF;
+    static final int LIGHT_PRIMARY_TILE_SOLID = 0xFFDCE9FF;
     static final int LIGHT_INK = 0xFF11141C;
-    static final int LIGHT_MUTED = 0xFF646E80;
-    static final int LIGHT_STROKE = 0x12111622;
+    static final int LIGHT_MUTED = 0xFF5B6577;
+    static final int LIGHT_STROKE = 0x20111827;
+    static final int LIGHT_GLASS_STROKE = 0x26111827;
     static final int LIGHT_BORDER = 0xFFDCE2EC;
-    static final int LIGHT_SWITCH_OFF = 0xFFD6DCE6;
+    static final int LIGHT_SWITCH_OFF = 0xFFCFD7E4;
 
-    // HyperOS Night Glass Wallpaper Tokens (palette == ThemeStyles.NIGHT)
-    static final int NIGHT_GLASS_BG = 0xFF0A0F1C;
-    static final int NIGHT_GLASS_CARD = 0xDD141C2C;
-    static final int NIGHT_GLASS_TILE = 0xFF212B40;
-    static final int NIGHT_GLASS_PRIMARY_TILE = 0xFF1D3661;
+    // HyperOS Night Glass & Wallpaper Tokens (palette == ThemeStyles.NIGHT)
+    static final int NIGHT_GLASS_BG = 0xFF09101E;
+    static final int NIGHT_GLASS_CARD = 0xA6152036;
+    static final int NIGHT_GLASS_CARD_OVER_PHOTO = 0xBC141E32;
+    static final int NIGHT_GLASS_TILE = 0x8F23304A;
+    static final int NIGHT_GLASS_PRIMARY_TILE = 0xB31E3C70;
     static final int NIGHT_GLASS_INK = 0xFFF4F7FC;
-    static final int NIGHT_GLASS_MUTED = 0xFF9BA8BE;
-    static final int NIGHT_GLASS_STROKE = 0x22FFFFFF;
-    static final int NIGHT_GLASS_BORDER = 0xFF303C54;
+    static final int NIGHT_GLASS_MUTED = 0xFFA2B0C6;
+    static final int NIGHT_GLASS_STROKE = 0x30FFFFFF;
+    static final int NIGHT_GLASS_BORDER = 0xFF32405A;
 
     static final ThemeStyles.Palette PALETTE_DARK = new ThemeStyles.Palette(
             DARK_BG, DARK_CARD, DARK_TILE, DARK_PRIMARY_TILE,
@@ -82,6 +97,15 @@ final class MiuixUiPrimitives {
             NIGHT_GLASS_INK, NIGHT_GLASS_MUTED, HYPER_BLUE_NIGHT_GLASS, NIGHT_GLASS_BORDER);
 
     private MiuixUiPrimitives() {}
+
+    static boolean isPhoneGlassEnabled(SharedPreferences prefs) {
+        return prefs == null || prefs.getBoolean(PREF_PHONE_GLASS_EFFECT, true);
+    }
+
+    static void setPhoneGlassEnabled(SharedPreferences prefs, boolean enabled) {
+        if (prefs == null) return;
+        prefs.edit().putBoolean(PREF_PHONE_GLASS_EFFECT, enabled).apply();
+    }
 
     static boolean isDayPalette(ThemeStyles.Palette palette) {
         return ThemeDialogs.isDayPalette(palette) || palette == PALETTE_LIGHT;
@@ -98,13 +122,70 @@ final class MiuixUiPrimitives {
     }
 
     static int cardStrokeFor(ThemeStyles.Palette themePalette) {
-        if (isDayPalette(themePalette)) return LIGHT_STROKE;
+        if (isDayPalette(themePalette)) return LIGHT_GLASS_STROKE;
         if (themePalette == ThemeStyles.NIGHT
                 || themePalette == PALETTE_NIGHT_GLASS
                 || (themePalette != null && themePalette.accent() == HYPER_BLUE_NIGHT_GLASS)) {
             return NIGHT_GLASS_STROKE;
         }
         return DARK_STROKE;
+    }
+
+    static int glassCardFill(boolean day, boolean overPhoto, boolean glassEnabled) {
+        if (!glassEnabled) {
+            return day ? LIGHT_CARD_SOLID : DARK_CARD;
+        }
+        if (day) {
+            return overPhoto ? LIGHT_CARD_OVER_PHOTO : LIGHT_CARD;
+        }
+        return overPhoto ? NIGHT_GLASS_CARD_OVER_PHOTO : NIGHT_GLASS_CARD;
+    }
+
+    static int glassTileFill(boolean day, boolean primary, boolean glassEnabled) {
+        if (!glassEnabled) {
+            if (day) return primary ? LIGHT_PRIMARY_TILE_SOLID : LIGHT_TILE_SOLID;
+            return primary ? DARK_PRIMARY_TILE : DARK_TILE;
+        }
+        if (day) {
+            return primary ? LIGHT_PRIMARY_TILE : LIGHT_TILE;
+        }
+        return primary ? NIGHT_GLASS_PRIMARY_TILE : NIGHT_GLASS_TILE;
+    }
+
+    /**
+     * Pure JVM-testable floating bar / header frosted glass tint color.
+     * Uses lower opacity when hardware {@link RenderEffect} backdrop blur is active on API 31+
+     * so blurred scrolling content shows through vividly, and higher opacity on API 28-30 fallback.
+     */
+    static int glassChromeFill(ThemeStyles.Palette palette, boolean glassEnabled, boolean liveBlurActive) {
+        boolean day = isDayPalette(palette);
+        if (!glassEnabled) {
+            return day ? 0xF5F6F8FC : 0xF2151922;
+        }
+        if (day) {
+            return liveBlurActive ? 0x9EF5F8FE : 0xD9F5F8FE;
+        }
+        if (palette == null) {
+            return liveBlurActive ? 0x96141924 : 0xD6141924;
+        }
+        return liveBlurActive ? 0x8F111A2C : 0xD4121B2E;
+    }
+
+    static int glassChromeStroke(ThemeStyles.Palette palette, boolean glassEnabled) {
+        boolean day = isDayPalette(palette);
+        if (!glassEnabled) {
+            return day ? LIGHT_STROKE : DARK_STROKE;
+        }
+        return day ? 0x26111827 : 0x38FFFFFF;
+    }
+
+    static int blendArgb(int from, int to, float fraction) {
+        float t = Math.max(0f, Math.min(1f, fraction));
+        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return Color.argb(a, r, g, b);
     }
 
     static int rippleFor(ThemeStyles.Palette themePalette) {
@@ -263,7 +344,7 @@ final class MiuixUiPrimitives {
 
     /**
      * G2-approximated superellipse squircle drawable supporting stateful fill {@link ColorStateList},
-     * crisp hairline borders, and hardware ripple outline clipping on API 28+.
+     * top-lit glass specular borders when translucent, and hardware ripple outline clipping.
      */
     static final class SquircleDrawable extends Drawable {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -272,7 +353,7 @@ final class MiuixUiPrimitives {
         private final Path strokePath = new Path();
         private final float radiusPx;
         private final float strokeWidthPx;
-        private ColorStateList fillColors;
+        private final ColorStateList fillColors;
         private int currentFillColor;
         private final int strokeColor;
         private int alpha = 255;
@@ -295,8 +376,29 @@ final class MiuixUiPrimitives {
         }
 
         private void syncPaintColors() {
-            fillPaint.setColor(applyAlpha(currentFillColor, alpha));
-            strokePaint.setColor(applyAlpha(strokeColor, alpha));
+            int resolvedFill = applyAlpha(currentFillColor, alpha);
+            fillPaint.setColor(resolvedFill);
+            Rect bounds = getBounds();
+            int baseStroke = applyAlpha(strokeColor, alpha);
+            if (strokeWidthPx > 0f
+                    && Color.alpha(baseStroke) > 0
+                    && Color.alpha(resolvedFill) > 0
+                    && Color.alpha(resolvedFill) < 250
+                    && bounds.height() > 2) {
+                int sAlpha = Color.alpha(baseStroke);
+                int topAlpha = Math.min(255, Math.round(sAlpha * 1.48f));
+                int bottomAlpha = Math.max(0, Math.round(sAlpha * 0.52f));
+                int rgb = baseStroke & 0x00FFFFFF;
+                int topColor = rgb | (topAlpha << 24);
+                int bottomColor = rgb | (bottomAlpha << 24);
+                strokePaint.setColor(Color.WHITE);
+                strokePaint.setShader(new LinearGradient(
+                        0f, bounds.top, 0f, bounds.bottom,
+                        topColor, bottomColor, Shader.TileMode.CLAMP));
+            } else {
+                strokePaint.setShader(null);
+                strokePaint.setColor(baseStroke);
+            }
         }
 
         private static int applyAlpha(int color, int alphaScale) {
@@ -323,6 +425,7 @@ final class MiuixUiPrimitives {
             } else {
                 strokePath.reset();
             }
+            syncPaintColors();
         }
 
         @Override
@@ -330,7 +433,9 @@ final class MiuixUiPrimitives {
             if (Color.alpha(fillPaint.getColor()) > 0) {
                 canvas.drawPath(fillPath, fillPaint);
             }
-            if (strokeWidthPx > 0f && Color.alpha(strokePaint.getColor()) > 0 && !strokePath.isEmpty()) {
+            if (strokeWidthPx > 0f
+                    && (strokePaint.getShader() != null || Color.alpha(strokePaint.getColor()) > 0)
+                    && !strokePath.isEmpty()) {
                 canvas.drawPath(strokePath, strokePaint);
             }
         }
@@ -389,6 +494,179 @@ final class MiuixUiPrimitives {
         @SuppressWarnings("deprecation")
         public int getOpacity() {
             return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /**
+     * Zero-bitmap pure-Java HyperOS Aurora Glass backdrop rendering multi-radial ambient light blooms
+     * over a full-bleed opaque gradient base (matching the MIUIX v0.8.5 interactive design spec).
+     */
+    static final class AuroraGlassBackdropDrawable extends Drawable {
+        private final boolean day;
+        private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint primaryBloomPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint secondaryBloomPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint lowerBloomPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+
+        AuroraGlassBackdropDrawable(boolean day) {
+            this.day = day;
+        }
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            float w = Math.max(1f, bounds.width());
+            float h = Math.max(1f, bounds.height());
+            float span = Math.max(w, h);
+
+            int[] baseStops = day
+                    ? new int[]{0xFFE8F0FC, 0xFFF3F6FC, 0xFFE5EEF9}
+                    : new int[]{0xFF0D172A, 0xFF080E1B, 0xFF050811};
+            basePaint.setShader(new LinearGradient(
+                    bounds.left, bounds.top, bounds.left, bounds.bottom,
+                    baseStops, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+
+            int[] topBlueBloom = day
+                    ? new int[]{0x38256FF0, 0x16256FF0, 0x00256FF0}
+                    : new int[]{0x593482FF, 0x223482FF, 0x003482FF};
+            primaryBloomPaint.setShader(new RadialGradient(
+                    bounds.left + w * 0.15f,
+                    bounds.top + h * 0.09f,
+                    Math.max(16f, span * 0.56f),
+                    topBlueBloom, new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+
+            int[] rightCyanBloom = day
+                    ? new int[]{0x2E0EA5E9, 0x1014B8A6, 0x0014B8A6}
+                    : new int[]{0x4018B777, 0x1714B8A6, 0x0018B777};
+            secondaryBloomPaint.setShader(new RadialGradient(
+                    bounds.left + w * 0.88f,
+                    bounds.top + h * 0.24f,
+                    Math.max(16f, span * 0.50f),
+                    rightCyanBloom, new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP));
+
+            int[] lowerIndigoBloom = day
+                    ? new int[]{0x243B82F6, 0x0C3B82F6, 0x003B82F6}
+                    : new int[]{0x324D94FF, 0x124D94FF, 0x004D94FF};
+            lowerBloomPaint.setShader(new RadialGradient(
+                    bounds.left + w * 0.50f,
+                    bounds.top + h * 0.80f,
+                    Math.max(16f, span * 0.58f),
+                    lowerIndigoBloom, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            canvas.drawRect(b, basePaint);
+            canvas.drawRect(b, primaryBloomPaint);
+            canvas.drawRect(b, secondaryBloomPaint);
+            canvas.drawRect(b, lowerBloomPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {}
+        @Override public void setColorFilter(ColorFilter colorFilter) {}
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
+    }
+
+    /**
+     * Hardware-accelerated live backdrop frosted-glass view on Android 12+ (API 31+).
+     *
+     * <p>Applies {@link RenderEffect#createBlurEffect} strictly to this background layer while
+     * rendering the underlying {@code sourceView} translated into local coordinates, keeping
+     * sibling foreground icons, pills, and typography razor-sharp and consuming zero idle CPU/GPU.
+     */
+    static final class BackdropBlurView extends View {
+        private final float blurRadiusPx;
+        private final float cornerRadiusPx;
+        private final int[] myLoc = new int[2];
+        private final int[] srcLoc = new int[2];
+        private View sourceView;
+        private boolean blurEnabled = true;
+        private boolean capturing;
+
+        BackdropBlurView(Context context, float blurRadiusPx, float cornerRadiusPx) {
+            super(context);
+            this.blurRadiusPx = Math.max(0f, blurRadiusPx);
+            this.cornerRadiusPx = Math.max(0f, cornerRadiusPx);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (this.cornerRadiusPx > 0f) {
+                setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        int w = view.getWidth();
+                        int h = view.getHeight();
+                        if (w <= 0 || h <= 0) {
+                            outline.setRect(0, 0, 0, 0);
+                            return;
+                        }
+                        float cr = clampedCornerRadius(w, h, BackdropBlurView.this.cornerRadiusPx);
+                        outline.setRoundRect(0, 0, w, h, cr);
+                    }
+                });
+                setClipToOutline(true);
+            }
+            syncRenderEffect();
+        }
+
+        void setSourceView(View sourceView) {
+            if (this.sourceView == sourceView) return;
+            this.sourceView = sourceView;
+            syncRenderEffect();
+        }
+
+        void setBlurEnabled(boolean enabled) {
+            if (this.blurEnabled == enabled) return;
+            this.blurEnabled = enabled;
+            syncRenderEffect();
+        }
+
+        boolean isLiveBlurActive() {
+            return Build.VERSION.SDK_INT >= 31 && blurEnabled && sourceView != null && blurRadiusPx > 0.5f;
+        }
+
+        private void syncRenderEffect() {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (isLiveBlurActive()) {
+                    setRenderEffect(RenderEffect.createBlurEffect(
+                            blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP));
+                } else {
+                    setRenderEffect(null);
+                }
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!isLiveBlurActive() || capturing) {
+                return;
+            }
+            if (getWidth() <= 0 || getHeight() <= 0
+                    || sourceView.getWidth() <= 0 || sourceView.getHeight() <= 0) {
+                return;
+            }
+            if (getAlpha() <= 0.005f || !isShown()) {
+                return;
+            }
+            capturing = true;
+            int save = canvas.save();
+            try {
+                getLocationInWindow(myLoc);
+                sourceView.getLocationInWindow(srcLoc);
+                canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
+                sourceView.draw(canvas);
+            } catch (Throwable ignored) {
+                // Fallback gracefully to translucent glass tint layer above
+            } finally {
+                canvas.restoreToCount(save);
+                capturing = false;
+            }
         }
     }
 }

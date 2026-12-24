@@ -279,4 +279,27 @@ public final class WidgetConfigurationPolicyTest {
                 () -> { throw new SecurityException("restricted"); },
                 "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle"::equals));
     }
+
+    @Test public void recognizesLegacyRangeOnlyFawvwLayoutsAndIgnoresOtherLayoutsOrBrands() {
+        assertTrue(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", "mos_love_car_mqb_widget_2x4"));
+        assertTrue(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", "mos_love_car_meb_widget_2x4"));
+        assertTrue(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", "mos_love_car_phev_widget_2x4"));
+
+        assertFalse(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", "mdk_meb_widget_2x4"));
+        assertFalse(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", "mos_cea_mqb_widget_2x4"));
+        assertFalse(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("SVW", "mos_love_car_mqb_widget_2x4"));
+        assertFalse(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", ""));
+        assertFalse(WidgetConfigurationPolicy.isLegacyRangeOnlyFawvwLayout("FAWVW", null));
+
+        assertEquals("legacy_range_only:mos_love_car_mqb_widget_2x4",
+                WidgetConfigurationPolicy.unsupportedLegacyCardReason("FAWVW", "mos_love_car_mqb_widget_2x4"));
+        assertEquals("当前车辆仅支持旧版续航卡（不含车控按钮）",
+                WidgetConfigurationPolicy.unsupportedLegacyCardStatus("FAWVW", "mos_love_car_mqb_widget_2x4"));
+        assertEquals(
+                "一汽大众当前返回旧代际卡片 mos_love_car_mqb_widget_2x4（仅含续航与健康报告，无远程控车按钮）。请升级或在一汽大众 App 切换新版 MOS CEA / MDK 桌面组件后再试",
+                WidgetConfigurationPolicy.unsupportedLegacyCardHint("FAWVW", "mos_love_car_mqb_widget_2x4", "一汽大众"));
+        assertEquals("", WidgetConfigurationPolicy.unsupportedLegacyCardReason("FAWVW", "mdk_mqb_widget_2x4"));
+        assertEquals("", WidgetConfigurationPolicy.unsupportedLegacyCardStatus("FAWVW", "mdk_mqb_widget_2x4"));
+        assertEquals("", WidgetConfigurationPolicy.unsupportedLegacyCardHint("FAWVW", "mdk_mqb_widget_2x4", "一汽大众"));
+    }
 }
