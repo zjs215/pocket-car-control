@@ -764,13 +764,13 @@ public final class MainActivity extends Activity {
         LinearLayout vehicleHeader = row();
         vehicleHeaderBar = vehicleHeader;
         vehicleHeader.setPadding(horizontal, dp(10), horizontal, dp(6));
-        vehicleNameText = photoText(app.vehicleName(), 21, INK, true);
+        vehicleNameText = text(app.vehicleName(), 21, INK, true);
         vehicleNameText.setSingleLine(true);
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         vehicleHeader.addView(vehicleNameText, new LinearLayout.LayoutParams(0, dp(44), 1));
         String brandLabel = app.brand == BrandConfig.GEELY ? "吉利" : app.brand.name;
-        homeBrand = photoText(brandLabel, 13, INK, true);
+        homeBrand = text(brandLabel, 13, INK, true);
         homeBrand.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         homeBrand.setSingleLine(true);
         homeBrand.setPaddingRelative(dp(11), 0, dp(9), 0);
@@ -1332,7 +1332,9 @@ public final class MainActivity extends Activity {
         boolean solidPage = isSolidSubpageOpen();
         boolean lightBars = MiuixUiPrimitives.shouldUseLightStatusBarIcons(
                 activeHeaderPalette, solidPage, photoScrim, fraction);
-        if (lastAppliedHeaderLightBars == null || lastAppliedHeaderLightBars != lightBars) {
+        if (themeClock != null
+                && getWindow().peekDecorView() != null
+                && (lastAppliedHeaderLightBars == null || lastAppliedHeaderLightBars != lightBars)) {
             lastAppliedHeaderLightBars = lightBars;
             int rootBg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, activeHeaderPalette);
             int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT

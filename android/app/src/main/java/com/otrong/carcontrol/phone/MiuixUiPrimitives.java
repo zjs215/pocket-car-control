@@ -684,6 +684,10 @@ final class MiuixUiPrimitives {
 
         AnchoredGlassBarHost(Context context) {
             super(context);
+            setClipChildren(true);
+            setClipToPadding(true);
+            setOutlineProvider(ViewOutlineProvider.BOUNDS);
+            setClipToOutline(true);
         }
 
         void setAnchorContentView(View anchorContentView) {
@@ -700,16 +704,15 @@ final class MiuixUiPrimitives {
             }
             measureChildWithMargins(anchor, widthMeasureSpec, 0, heightMeasureSpec, 0);
             LayoutParams anchorLp = (LayoutParams) anchor.getLayoutParams();
-            int contentW = anchor.getMeasuredWidth() + anchorLp.leftMargin + anchorLp.rightMargin
-                    + getPaddingLeft() + getPaddingRight();
-            int contentH = anchor.getMeasuredHeight() + anchorLp.topMargin + anchorLp.bottomMargin
-                    + getPaddingTop() + getPaddingBottom();
+            int contentW = Math.max(0, anchor.getMeasuredWidth() + anchorLp.leftMargin + anchorLp.rightMargin
+                    + getPaddingLeft() + getPaddingRight());
+            int contentH = Math.max(0, anchor.getMeasuredHeight() + anchorLp.topMargin + anchorLp.bottomMargin
+                    + getPaddingTop() + getPaddingBottom());
 
-            int resolvedW = resolveSizeAndState(contentW, widthMeasureSpec, anchor.getMeasuredState());
-            int resolvedH = resolveSizeAndState(contentH, heightMeasureSpec,
-                    anchor.getMeasuredState() << MEASURED_HEIGHT_STATE_SHIFT);
-            int exactW = Math.max(0, (resolvedW & MEASURED_SIZE_MASK) - getPaddingLeft() - getPaddingRight());
-            int exactH = Math.max(0, (resolvedH & MEASURED_SIZE_MASK) - getPaddingTop() - getPaddingBottom());
+            int resolvedW = resolveSize(contentW, widthMeasureSpec);
+            int resolvedH = resolveSize(contentH, heightMeasureSpec);
+            int exactW = Math.max(0, resolvedW - getPaddingLeft() - getPaddingRight());
+            int exactH = Math.max(0, resolvedH - getPaddingTop() - getPaddingBottom());
             int childWSpec = MeasureSpec.makeMeasureSpec(exactW, MeasureSpec.EXACTLY);
             int childHSpec = MeasureSpec.makeMeasureSpec(exactH, MeasureSpec.EXACTLY);
 
@@ -744,22 +747,24 @@ final class MiuixUiPrimitives {
             this.blurRadiusPx = Math.max(0f, blurRadiusPx);
             this.cornerRadiusPx = Math.max(0f, cornerRadiusPx);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            if (this.cornerRadiusPx > 0f) {
-                setOutlineProvider(new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        int w = view.getWidth();
-                        int h = view.getHeight();
-                        if (w <= 0 || h <= 0) {
-                            outline.setRect(0, 0, 0, 0);
-                            return;
-                        }
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    int w = view.getWidth();
+                    int h = view.getHeight();
+                    if (w <= 0 || h <= 0) {
+                        outline.setRect(0, 0, 0, 0);
+                        return;
+                    }
+                    if (BackdropBlurView.this.cornerRadiusPx > 0.5f) {
                         float cr = clampedCornerRadius(w, h, BackdropBlurView.this.cornerRadiusPx);
                         outline.setRoundRect(0, 0, w, h, cr);
+                    } else {
+                        outline.setRect(0, 0, w, h);
                     }
-                });
-                setClipToOutline(true);
-            }
+                }
+            });
+            setClipToOutline(true);
             syncRenderEffect();
         }
 
@@ -789,11 +794,15 @@ final class MiuixUiPrimitives {
 
         private void syncRenderEffect() {
             if (Build.VERSION.SDK_INT >= 31) {
-                if (isLiveBlurActive()) {
-                    setRenderEffect(RenderEffect.createBlurEffect(
-                            blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP));
-                } else {
-                    setRenderEffect(null);
+                try {
+                    if (isLiveBlurActive()) {
+                        setRenderEffect(RenderEffect.createBlurEffect(
+                                blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP));
+                    } else {
+                        setRenderEffect(null);
+                    }
+                } catch (Throwable ignored) {
+                    this.blurEnabled = false;
                 }
             }
             invalidate();
