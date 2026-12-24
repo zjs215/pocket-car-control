@@ -1727,6 +1727,10 @@ if (app.brand.externalControl())
         if (!sourceReady || !app.isArmed() || target.brand() != app.brand.brand) {
             return new DispatchResult("blocked", "车控授权或连接已变化");
         }
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        if (!antiCrossover.allowRemoteControl()) {
+            return new DispatchResult("blocked", antiCrossover.userPrompt());
+        }
         boolean exclusive = authorized.entry() == LegacyEntry.QUICK_ISLAND
                 || authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
                 || authorized.entry() == LegacyEntry.LYNK_PROXIMITY || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY
@@ -2535,11 +2539,14 @@ if (app.brand.externalControl())
     }
 
     String liveControlNotice(ControlPause pause, boolean requireWearService) {
-        return ControlPolicy.liveControlNotice(
+        String base = ControlPolicy.liveControlNotice(
                 pause == ControlPause.NONE ? "" : pause.message.replace("银河", app.brand.name),
                 requireWearService,
                 app.hasService(),
                 app.isArmed());
+        if (!base.isEmpty()) return base;
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        return antiCrossover.allowRemoteControl() ? "" : antiCrossover.userPrompt();
     }
 
     private BrandAdapter.Control control(CarAction action) {

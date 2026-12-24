@@ -35,7 +35,8 @@ $ownerButtonStateLabels = @(
     @{ key = 'windowToggle'; label = [regex]::Unescape('\u5207\u6362\u8f66\u7a97') },   # 切换车窗
     @{ key = 'sentryOff';    label = [regex]::Unescape('\u54e8\u5175\u6a21\u5f0f') }    # 哨兵模式
 )
-$quickTileActionIds = @('lock', 'climate', 'trunk', 'find', 'window_vent', 'window_open', 'defrost', 'engine', 'sunroof', 'sentry', 'heat', 'cool', 'purify')
+$quickTileActionIds = @('lock', 'climate', 'trunk', 'seat_open', 'power_on', 'find', 'window_vent', 'window_open', 'defrost', 'engine', 'sunroof', 'sentry', 'heat', 'cool', 'purify')
+$twoWheelAllowedActionIds = @('lock', 'unlock', 'power_on', 'engine', 'find', 'li_left', 'seat_open', 'trunk')
 
 if ($Release) {
     if ($PSBoundParameters.ContainsKey('Mode') -and $Mode -ne 'release') {
@@ -183,6 +184,16 @@ foreach ($slug in $brands) {
     $rulesPath = Join-Path $root "brand-packs/$slug.json"
     $rules = Get-Content -LiteralPath $rulesPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($rules.schema -ne 2) { throw "$slug.json must use schema 2 for the resource center." }
+    $vehicleType = 'car'
+    if ($rules.PSObject.Properties.Name -contains 'vehicle_type' -and $null -ne $rules.vehicle_type) {
+        $vehicleType = ([string]$rules.vehicle_type).Trim().ToLowerInvariant()
+        if ($vehicleType -notin @('car', 'two_wheel')) {
+            throw "$slug.json contains invalid vehicle_type: $vehicleType"
+        }
+    }
+    if ($vehicleType -eq 'two_wheel' -and $rules.ownerButtons) {
+        throw "$slug.json (two_wheel) cannot use four-wheel ownerButtons."
+    }
     $version = [int]$rules.version
     $prefix = "$slug/v$version"
     $packName = "$slug-v$version.brandpack"
@@ -205,15 +216,20 @@ foreach ($slug in $brands) {
     if ($iconHash -ne $rules.icon.sha256) { throw "$slug icon digest does not match signed rules." }
 
     $features = @($labelVehicleStatus)
-    if ($rules.controls -and ($rules.controls.PSObject.Properties.Name -contains 'foregroundLaunch') -and ([bool]$rules.controls.foregroundLaunch)) {
+    $isForegroundLaunch = [bool]($rules.controls -and ($rules.controls.PSObject.Properties.Name -contains 'foregroundLaunch') -and ([bool]$rules.controls.foregroundLaunch))
+    if ($isForegroundLaunch) {
         $features += $labelForegroundLaunch
     }
     $hasQuickTileAction = $false
     if ($rules.controls -and $rules.controls.actions) {
         foreach ($action in $rules.controls.actions) {
+            $actId = [string]$action.id
+            if ($vehicleType -eq 'two_wheel' -and ($twoWheelAllowedActionIds -notcontains $actId)) {
+                throw "$slug.json (two_wheel) forbids four-wheel control action '$actId'."
+            }
             $label = [string]$action.label
             if ($label -and ($features -notcontains $label)) { $features += $label }
-            if (!$rules.ownerButtons -and ($quickTileActionIds -contains ([string]$action.id))) {
+            if (!$rules.ownerButtons -and ($quickTileActionIds -contains $actId)) {
                 $hasQuickTileAction = $true
             }
         }
@@ -239,6 +255,7 @@ foreach ($slug in $brands) {
         id = $slug
         name = [string]$rules.name
         version = $version
+        vehicle_type = $vehicleType
         minPhoneVersionCode = [int]$rules.minPhoneVersionCode
         officialVersionName = [string]$rules.officialVersionName
         officialVersion = [long]$rules.officialVersion
@@ -246,6 +263,8 @@ foreach ($slug in $brands) {
         icon = "$prefix/icon.webp"
         features = $features
         status = $statusTrial
+        trial = $true
+        foregroundLaunch = $isForegroundLaunch
         androidPackage = [string]$rules.packageName
     }
     $catalogBrands += $entry

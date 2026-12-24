@@ -25,7 +25,14 @@ final class BrandResourceCenter {
 
     record PreviewPack(String id, String name, int version, int minPhoneVersionCode,
                        String officialVersionName, long officialVersion, String packageName,
-                       BrandPack.BrandIcon icon, String payloadSha256) {}
+                       BrandPack.BrandIcon icon, String payloadSha256, VehicleType vehicleType) {
+        PreviewPack(String id, String name, int version, int minPhoneVersionCode,
+                    String officialVersionName, long officialVersion, String packageName,
+                    BrandPack.BrandIcon icon, String payloadSha256) {
+            this(id, name, version, minPhoneVersionCode, officialVersionName,
+                    officialVersion, packageName, icon, payloadSha256, VehicleType.CAR);
+        }
+    }
 
     enum ImportOperation {
         FIRST_IMPORT,
@@ -268,13 +275,24 @@ final class BrandResourceCenter {
             String name = BrandPack.field(value, "name", "[^\\p{C}]{1,24}");
             String packageName = BrandPack.field(value, "packageName", "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
             String officialVersionName = BrandPack.field(value, "officialVersionName", "[0-9A-Za-z][0-9A-Za-z._-]{0,23}");
+            VehicleType packType = VehicleType.CAR;
+            if (value.has("vehicle_type") && !value.isNull("vehicle_type")) {
+                Object rawType = value.get("vehicle_type");
+                if (!(rawType instanceof String s) || s.trim().isEmpty()) {
+                    throw new IOException("预览适配包品类字段无效");
+                }
+                VehicleType parsedType = VehicleType.parseStrictOrDefault(s);
+                if (parsedType == null) throw new IOException("预览适配包品类字段无效");
+                packType = parsedType;
+            }
             String prefix = id.toLowerCase(Locale.ROOT) + "/v" + version + "/";
             BrandPack.BrandIcon icon = BrandPack.BrandIcon.parse(value.getJSONObject("icon"), prefix);
             if (!entry.id().equals(id.toLowerCase(Locale.ROOT))
                     || entry.version() != version
                     || entry.officialVersion() != officialVersion
                     || entry.minPhoneVersionCode() != minPhone
-                    || !entry.officialVersionName().equals(officialVersionName)) {
+                    || !entry.officialVersionName().equals(officialVersionName)
+                    || entry.vehicleType() != packType) {
                 throw new IOException("目录记录与验签后的品牌信息不一致");
             }
             if (entry.androidPackage() != null && !entry.androidPackage().equals(packageName)) {
@@ -284,7 +302,7 @@ final class BrandResourceCenter {
                 throw new IOException("目录图标路径与签名包不一致");
             }
             return new PreviewPack(id, name, version, minPhone, officialVersionName,
-                    officialVersion, packageName, icon, verified.sha256());
+                    officialVersion, packageName, icon, verified.sha256(), packType);
         } catch (JSONException invalid) {
             String detail = invalid.getMessage();
             throw new IOException(detail == null || detail.isBlank() ? "预览适配包格式无效" : detail, invalid);
@@ -321,6 +339,9 @@ final class BrandResourceCenter {
                 || entry.minPhoneVersionCode() != pack.minPhoneVersionCode()
                 || !entry.officialVersionName().equals(pack.officialVersionName())) {
             throw new IOException("目录记录与验签后的品牌信息不一致");
+        }
+        if (entry.vehicleType() != pack.vehicleType()) {
+            throw new IOException("目录记录的车辆品类不一致");
         }
         if (entry.androidPackage() != null && !entry.androidPackage().equals(pack.packageName())) {
             throw new IOException("目录记录的官方应用包名不一致");
@@ -372,6 +393,14 @@ final class BrandResourceCenter {
             return new OnlineCardPlan(OnlineActionKind.UPDATE, !currentBrand, true);
         }
         return new OnlineCardPlan(OnlineActionKind.DOWNLOAD, false, true);
+    }
+
+    static String incompatibleUpgradePrompt(BrandCatalog.Entry entry) {
+        if (entry != null && entry.isTwoWheel()) {
+            return "请升级至新版口袋车控后添加两轮电动车（最低构建号 " + entry.minPhoneVersionCode() + "）";
+        }
+        int minCode = entry == null ? 0 : entry.minPhoneVersionCode();
+        return "需要升级口袋车控（最低构建号 " + minCode + "）";
     }
 
     /**
@@ -460,6 +489,7 @@ final class BrandResourceCenter {
 
     static List<String> deriveFeatures(BrandPack pack) {
         if (pack == null) return List.of();
+        VehicleType type = pack.vehicleType();
         List<String> features = new ArrayList<>();
         features.add("车况");
         if (pack.controls() != null && pack.controls().foregroundLaunch()) {
@@ -467,15 +497,19 @@ final class BrandResourceCenter {
         }
         if (pack.controls() != null) {
             if (pack.controls().actionLabels() != null && !pack.controls().actionLabels().isEmpty()) {
-                for (String label : pack.controls().actionLabels().values()) {
-                    if (label != null && !label.isBlank() && !features.contains(label)) features.add(label);
+                for (var entry : pack.controls().actionLabels().entrySet()) {
+                    if (!type.allowsAction(entry.getKey())) continue;
+                    String label = type.sanitizeActionLabel(entry.getKey(), entry.getValue());
+                    if (!label.isBlank() && !features.contains(label)) features.add(label);
                 }
             } else if (pack.controls().labels() != null) {
-                for (String label : pack.controls().labels().keySet()) {
-                    if (label != null && !label.isBlank() && !features.contains(label)) features.add(label);
+                for (var entry : pack.controls().labels().entrySet()) {
+                    if (!type.allowsAction(entry.getValue())) continue;
+                    String label = type.sanitizeActionLabel(entry.getValue(), entry.getKey());
+                    if (!label.isBlank() && !features.contains(label)) features.add(label);
                 }
             }
-        } else if (pack.ownerButtons() != null) {
+        } else if (pack.ownerButtons() != null && !type.isTwoWheel()) {
             for (String label : pack.ownerButtons().featureLabels()) {
                 if (!features.contains(label)) features.add(label);
             }
@@ -487,9 +521,13 @@ final class BrandResourceCenter {
         boolean hasQuickTileAction = (pack.ownerButtons() != null && pack.ownerButtons().hasQuickTileAction())
                 || (pack.controls() != null && pack.ownerButtons() == null
                         && ((pack.controls().actionLabels() != null
-                                && pack.controls().actionLabels().keySet().stream().anyMatch(QuickTiles.supportedActions()::contains))
+                                && pack.controls().actionLabels().keySet().stream()
+                                        .filter(type::allowsAction)
+                                        .anyMatch(QuickTiles.supportedActions()::contains))
                         || (pack.controls().labels() != null
-                                && pack.controls().labels().values().stream().anyMatch(QuickTiles.supportedActions()::contains))));
+                                && pack.controls().labels().values().stream()
+                                        .filter(type::allowsAction)
+                                        .anyMatch(QuickTiles.supportedActions()::contains))));
         if (hasQuickTileAction && !features.contains("快捷磁贴")) {
             features.add("快捷磁贴");
         }

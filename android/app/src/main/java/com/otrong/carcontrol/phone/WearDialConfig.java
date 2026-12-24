@@ -403,6 +403,42 @@ final class WearDialConfig {
         return save(brandId, TextScale.MEDIUM, BrandProfile.DEFAULT);
     }
 
+    Snapshot resetVehicleAndGlobal(String vehicleId, String brandId) {
+        return saveForVehicle(vehicleId, brandId, TextScale.MEDIUM, BrandProfile.DEFAULT, false);
+    }
+
+    Snapshot loadForVehicle(String vehicleId, String fallbackBrandId) {
+        if (vehicleId != null && !vehicleId.trim().isEmpty()) {
+            String vehKey = VehicleProfileStore.dialVehicleKey(vehicleId);
+            if (prefs.contains(vehKey)) {
+                TextScale scale = TextScale.fromId(prefs.getString(PREF_SCALE_KEY, TextScale.MEDIUM.id));
+                long rev = Math.max(0L, prefs.getLong(PREF_REV_KEY, 0L));
+                BrandProfile profile = BrandProfile.fromJson(prefs.getString(vehKey, ""));
+                return new Snapshot(scale, rev, profile);
+            }
+        }
+        return load(fallbackBrandId);
+    }
+
+    Snapshot saveForVehicle(String vehicleId, String brandId, TextScale scale, BrandProfile profile, boolean forceRevisionBump) {
+        Snapshot saved = save(brandId, scale, profile, forceRevisionBump);
+        if (vehicleId != null && !vehicleId.trim().isEmpty()) {
+            String vehKey = VehicleProfileStore.dialVehicleKey(vehicleId);
+            SharedPreferences.Editor editor = prefs.edit();
+            if (saved.brandProfile().isDefault()) {
+                editor.remove(vehKey);
+            } else {
+                try {
+                    editor.putString(vehKey, saved.brandProfile().toJson().toString());
+                } catch (JSONException unexpected) {
+                    throw new IllegalStateException("Unable to serialize per-vehicle WearDialConfig", unexpected);
+                }
+            }
+            editor.apply();
+        }
+        return saved;
+    }
+
     static String normalizeCustomLabel(String raw) {
         if (raw == null) return "";
         StringBuilder cleaned = new StringBuilder(raw.length());
@@ -472,6 +508,9 @@ final class WearDialConfig {
             }
         }
         ordered.addAll(discovered);
+        if (brand != null && brand.isTwoWheel()) {
+            ordered.removeIf(action -> !VehicleType.TWO_WHEEL.allowsAction(action));
+        }
         return List.copyOf(ordered);
     }
 
@@ -504,9 +543,15 @@ final class WearDialConfig {
         String brandId = brand != null ? brand.id : response.optString("brand", "GALAXY");
         boolean isLynk = (brand != null && brand == BrandConfig.LYNKCO) || "LYNKCO".equals(brandId);
 
+        boolean twoWheel = brand != null && brand.isTwoWheel();
         JSONObject rawVehicle = response.optJSONObject("vehicle");
+        if (twoWheel && rawVehicle != null) {
+            rawVehicle = new JSONObject(rawVehicle.toString());
+            rawVehicle.remove("fuelKm");
+            rawVehicle.remove("fuelPercent");
+        }
         List<String> finalMapped = reorderAndFilterMapped(
-                response.optJSONArray("mapped"), brandId, profile);
+                response.optJSONArray("mapped"), brandId, profile, twoWheel ? VehicleType.TWO_WHEEL : VehicleType.CAR);
         int slotBudget = Math.max(maxAllowedSlots(brandId, profile), finalMapped.size());
         response.put("dial", active.toDialJson(rawVehicle, slotBudget));
 
@@ -570,6 +615,17 @@ final class WearDialConfig {
             }
             mergedLabels.put(actionId, label);
         }
+        if (twoWheel) {
+            for (String actionId : finalMapped) {
+                CarAction act = CarAction.fromId(actionId);
+                if (act == null) continue;
+                String existing = mergedLabels.optString(actionId, "");
+                String sanitized = VehicleType.TWO_WHEEL.sanitizeActionLabel(act, existing);
+                if (!sanitized.isEmpty() && !sanitized.equals(existing)) {
+                    mergedLabels.put(actionId, sanitized);
+                }
+            }
+        }
         if (isLynk || mergedLabels.length() > 0) {
             response.put("controlLabels", mergedLabels);
         }
@@ -577,11 +633,18 @@ final class WearDialConfig {
     }
 
     static List<String> reorderAndFilterMapped(JSONArray rawMapped, String brandId, BrandProfile profile) {
+        return reorderAndFilterMapped(rawMapped, brandId, profile, VehicleType.CAR);
+    }
+
+    static List<String> reorderAndFilterMapped(
+            JSONArray rawMapped, String brandId, BrandProfile profile, VehicleType vehicleType) {
         if (rawMapped == null || rawMapped.length() == 0) return List.of();
+        VehicleType activeType = vehicleType == null ? VehicleType.CAR : vehicleType;
         LinkedHashSet<String> present = new LinkedHashSet<>();
         for (int i = 0; i < rawMapped.length(); i++) {
             String id = rawMapped.optString(i, "");
-            if (CarAction.fromId(id) != null) present.add(id);
+            CarAction parsed = CarAction.fromId(id);
+            if (parsed != null && activeType.allowsAction(parsed)) present.add(id);
         }
         if (present.isEmpty()) return List.of();
 

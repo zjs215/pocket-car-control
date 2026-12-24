@@ -29,6 +29,10 @@ final class LiAuto {
                           long timeoutMs,
                           Map<CarAction, List<String>> titleKeywords) {
         static ConfirmOverlay parse(JSONObject value, Set<CarAction> declaredActions) throws JSONException {
+            return parse(value, declaredActions, VehicleType.CAR);
+        }
+
+        static ConfirmOverlay parse(JSONObject value, Set<CarAction> declaredActions, VehicleType vehicleType) throws JSONException {
             String container = BrandPack.resource(value, "container");
             String title = BrandPack.resource(value, "title");
             String accept = BrandPack.resource(value, "accept");
@@ -47,7 +51,7 @@ final class LiAuto {
                 JSONObject kwObj = value.getJSONObject("titleKeywords");
                 for (Iterator<String> it = kwObj.keys(); it.hasNext(); ) {
                     String actionId = it.next();
-                    CarAction action = CarAction.fromId(actionId);
+                    CarAction action = CarAction.fromBrandPackActionId(actionId, vehicleType);
                     if (action == null || !declaredActions.contains(action)) {
                         throw new JSONException("确认遮罩包含未声明的车控动作");
                     }
@@ -130,6 +134,13 @@ final class LiAuto {
         static DoubleTapConfirm parse(JSONObject value,
                                       Set<CarAction> declaredActions,
                                       ConfirmOverlay overlay) throws JSONException {
+            return parse(value, declaredActions, overlay, VehicleType.CAR);
+        }
+
+        static DoubleTapConfirm parse(JSONObject value,
+                                      Set<CarAction> declaredActions,
+                                      ConfirmOverlay overlay,
+                                      VehicleType vehicleType) throws JSONException {
             JSONArray list = value.getJSONArray("actions");
             if (list.length() > 12) {
                 throw new JSONException("二次点按车控动作数量超出范围");
@@ -140,7 +151,7 @@ final class LiAuto {
                 if (!(rawItem instanceof String rawId)) {
                     throw new JSONException("无效的二次点按车控动作");
                 }
-                CarAction action = CarAction.fromId(rawId);
+                CarAction action = CarAction.fromBrandPackActionId(rawId, vehicleType);
                 if (action == null || !declaredActions.contains(action)) {
                     throw new JSONException("二次点按包含未声明的车控动作");
                 }
@@ -237,16 +248,21 @@ final class LiAuto {
         }
 
         static Profile parse(JSONObject value, int version) throws JSONException {
+            return parse(value, version, VehicleType.CAR);
+        }
+
+        static Profile parse(JSONObject value, int version, VehicleType vehicleType) throws JSONException {
+            VehicleType effectiveType = vehicleType == null ? VehicleType.CAR : vehicleType;
             String profile = value.getString("profile");
             if ("li_auto".equals(profile)) {
                 if (version < 2) throw new JSONException("不支持的车控配置");
-                return parseLiAuto(value);
+                return parseLiAuto(value, effectiveType);
             }
-            if ("icon_buttons".equals(profile)) return parseIconButtons(value);
+            if ("icon_buttons".equals(profile)) return parseIconButtons(value, effectiveType);
             throw new JSONException("不支持的车控配置");
         }
 
-        private static Profile parseLiAuto(JSONObject value) throws JSONException {
+        private static Profile parseLiAuto(JSONObject value, VehicleType vehicleType) throws JSONException {
             var slots = new ArrayList<BrandConfig.Slot>();
             var slotLabels = new LinkedHashMap<String, String>();
             var slotsJson = value.getJSONArray("slots");
@@ -263,7 +279,7 @@ final class LiAuto {
             var actions = value.getJSONArray("actions");
             for (int i = 0; i < actions.length(); i++) {
                 var entry = actions.getJSONObject(i);
-                var action = CarAction.fromId(entry.getString("id"));
+                var action = CarAction.fromBrandPackActionId(entry.getString("id"), vehicleType);
                 if (action == null || labels.containsValue(action)
                         || labels.put(BrandPack.field(entry, "label", "[^\\p{C}]{1,24}"), action) != null)
                     throw new JSONException("无效或重复的车控动作");
@@ -291,7 +307,7 @@ final class LiAuto {
                     Map.of(), List.of(), false, false, Set.of());
         }
 
-        private static Profile parseIconButtons(JSONObject value) throws JSONException {
+        private static Profile parseIconButtons(JSONObject value, VehicleType vehicleType) throws JSONException {
             var slots = new ArrayList<BrandConfig.Slot>();
             var containers = new java.util.HashSet<String>();
             var slotIcons = new java.util.HashSet<String>();
@@ -343,7 +359,7 @@ final class LiAuto {
             if (actions.length() < 1 || actions.length() > 12) throw new JSONException("车控动作数量无效");
             for (int i = 0; i < actions.length(); i++) {
                 var entry = actions.getJSONObject(i);
-                var action = CarAction.fromId(entry.getString("id"));
+                var action = CarAction.fromBrandPackActionId(entry.getString("id"), vehicleType);
                 if (action == null || actionLabels.containsKey(action))
                     throw new JSONException("无效或重复的车控动作");
                 actionLabels.put(action, BrandPack.field(entry, "label", "[^\\p{C}]{1,24}"));
@@ -396,7 +412,9 @@ final class LiAuto {
                 }
                 if (action == CarAction.LOCK) {
                     if (direction == null) throw new JSONException("车锁动作需要方向");
-                } else if (direction != null && !action.acceptsDirection(direction)) {
+                } else if (direction != null && !action.acceptsDirection(direction)
+                        && !(vehicleType == VehicleType.TWO_WHEEL && action == CarAction.TRUNK
+                                && (direction == ControlDirection.OPEN || direction == ControlDirection.CLOSE))) {
                     throw new JSONException("车控动作不支持该方向");
                 }
                 int count = 0;
@@ -424,10 +442,10 @@ final class LiAuto {
             }
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
-                    ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet())
+                    ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet(), vehicleType)
                     : null;
             DoubleTapConfirm doubleTapConfirm = value.has("doubleTapConfirm") && !value.isNull("doubleTapConfirm")
-                    ? DoubleTapConfirm.parse(value.getJSONObject("doubleTapConfirm"), actionLabels.keySet(), confirmOverlay)
+                    ? DoubleTapConfirm.parse(value.getJSONObject("doubleTapConfirm"), actionLabels.keySet(), confirmOverlay, vehicleType)
                     : null;
             return new Profile("icon_buttons", BrandPack.resource(value, "vehicleContainer"),
                     alternateLayout, alternateLayouts,

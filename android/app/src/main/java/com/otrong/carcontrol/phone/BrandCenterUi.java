@@ -65,6 +65,7 @@ final class BrandCenterUi {
     private static final String CATALOG_PATH_PREFIX = "/import/brand/";
     private static final String STATE_PAGE_OPEN = "brandCenterOpen";
     private static final String STATE_FILTER = "brandCenterFilter";
+    private static final String STATE_CATEGORY = "brandCenterCategory";
     private static final int COLLAPSED_FEATURE_LIMIT = 6;
 
     // Uses shared MiuixUiPrimitives HyperOS Day / Dark / Night-Glass palettes.
@@ -85,6 +86,45 @@ final class BrandCenterUi {
             }
             return ALL;
         }
+    }
+
+    enum CategoryTab {
+        ALL("all", "全部"),
+        CAR("car", "汽车"),
+        TWO_WHEEL("two_wheel", "两轮电动车");
+
+        final String key;
+        final String label;
+
+        CategoryTab(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+
+        static CategoryTab fromKey(String key) {
+            for (CategoryTab item : values()) {
+                if (item.key.equals(key)) return item;
+            }
+            return ALL;
+        }
+
+        boolean matches(VehicleType type) {
+            VehicleType resolved = type == null ? VehicleType.CAR : type;
+            return switch (this) {
+                case ALL -> true;
+                case CAR -> resolved == VehicleType.CAR;
+                case TWO_WHEEL -> resolved == VehicleType.TWO_WHEEL;
+            };
+        }
+    }
+
+    static boolean shouldShowCategoryFilterBar(
+            List<BrandCatalog.Entry> catalogEntries,
+            List<BrandConfig> installedExternal) {
+        if (catalogEntries != null && catalogEntries.stream().anyMatch(BrandCatalog.Entry::isTwoWheel)) {
+            return true;
+        }
+        return installedExternal != null && installedExternal.stream().anyMatch(BrandConfig::isTwoWheel);
     }
 
     private enum Tone { INK, MUTED, ACCENT }
@@ -118,6 +158,7 @@ final class BrandCenterUi {
     private boolean catalogLoading;
     private boolean pageOpen;
     private FilterTab activeFilter = FilterTab.ALL;
+    private CategoryTab activeCategory = CategoryTab.ALL;
     private String pendingLinkId;
     private boolean closingForTransition;
 
@@ -187,11 +228,13 @@ final class BrandCenterUi {
         if (state == null) return;
         state.putBoolean(STATE_PAGE_OPEN, pageOpen);
         state.putString(STATE_FILTER, activeFilter.key);
+        state.putString(STATE_CATEGORY, activeCategory.key);
     }
 
     boolean restoreState(Bundle state) {
         if (state == null) return false;
         activeFilter = FilterTab.fromKey(state.getString(STATE_FILTER));
+        activeCategory = CategoryTab.fromKey(state.getString(STATE_CATEGORY));
         return state.getBoolean(STATE_PAGE_OPEN, false);
     }
 
@@ -487,7 +530,7 @@ final class BrandCenterUi {
             return;
         }
         if (entry.minPhoneVersionCode() > BuildConfig.VERSION_CODE) {
-            activity.toast("请先升级口袋车控后再导入" + entry.name());
+            activity.toast(BrandResourceCenter.incompatibleUpgradePrompt(entry));
             render();
             return;
         }
@@ -522,11 +565,28 @@ final class BrandCenterUi {
             activeFilter = FilterTab.ALL;
         }
 
+        boolean hasTwoWheel = shouldShowCategoryFilterBar(catalogEntries, installedExternal);
+        if (!hasTwoWheel && activeCategory != CategoryTab.ALL) {
+            activeCategory = CategoryTab.ALL;
+        }
+        List<BrandCatalog.Entry> filteredCatalog = new ArrayList<>();
+        for (BrandCatalog.Entry e : catalogEntries) {
+            if (activeCategory.matches(e.vehicleType())) filteredCatalog.add(e);
+        }
+        List<BrandConfig> filteredInstalled = new ArrayList<>();
+        for (BrandConfig b : installedExternal) {
+            if (activeCategory.matches(b.vehicleType())) filteredInstalled.add(b);
+        }
+
         addHeroCard();
-        addFilterBar(catalogEntries.size(), installedExternal.size());
+        if (hasTwoWheel) {
+            addCategorySegmentBar(catalogEntries, installedExternal);
+        }
+        addFilterBar(filteredCatalog.size(), filteredInstalled.size());
         addActiveTaskOrNoticeBanner();
 
-        boolean showBuiltIn = activeFilter == FilterTab.ALL || activeFilter == FilterTab.BUILT_IN;
+        boolean showBuiltIn = (activeFilter == FilterTab.ALL || activeFilter == FilterTab.BUILT_IN)
+                && activeCategory != CategoryTab.TWO_WHEEL;
         boolean showExternal = activeFilter == FilterTab.ALL
                 || activeFilter == FilterTab.ONLINE
                 || activeFilter == FilterTab.INSTALLED;
@@ -538,9 +598,14 @@ final class BrandCenterUi {
 
         if (showExternal) {
             boolean installedOnly = activeFilter == FilterTab.INSTALLED;
-            addSectionHeader(installedOnly ? "已下载适配包" : "在线品牌适配包",
-                    installedOnly ? "本机已验签保存的品牌适配包，不限制官方 App 版本" : "免预检直接下载，不限制官方 App 版本");
-            addExternalCards(catalogEntries, installedExternal, installedOnly);
+            String sectionTitle = installedOnly
+                    ? "已下载适配包"
+                    : (activeCategory == CategoryTab.TWO_WHEEL ? "两轮电动车适配包" : "在线品牌适配包");
+            String sectionSub = installedOnly
+                    ? "本机已验签保存的品牌适配包，依赖官方桌面小组件"
+                    : "依赖官方桌面小组件本地解析，免预检直接下载";
+            addSectionHeader(sectionTitle, sectionSub);
+            addExternalCards(filteredCatalog, filteredInstalled, installedOnly);
         }
 
         addLocalImportCard();
@@ -627,6 +692,53 @@ final class BrandCenterUi {
         switchHint.setLineSpacing(dp(2), 1f);
         add(hero, switchHint, 10);
         add(pageBody, hero, 0);
+    }
+
+    private void addCategorySegmentBar(
+            List<BrandCatalog.Entry> catalogEntries,
+            List<BrandConfig> installedExternal) {
+        Set<String> carSlugs = new LinkedHashSet<>();
+        Set<String> twoWheelSlugs = new LinkedHashSet<>();
+        for (BrandConfig builtIn : BrandConfig.options()) {
+            carSlugs.add(builtIn.id.toLowerCase(Locale.ROOT));
+        }
+        for (BrandCatalog.Entry e : catalogEntries) {
+            if (e.isTwoWheel()) twoWheelSlugs.add(e.id());
+            else carSlugs.add(e.id());
+        }
+        for (BrandConfig ext : installedExternal) {
+            String slug = ext.id.toLowerCase(Locale.ROOT);
+            if (ext.isTwoWheel()) twoWheelSlugs.add(slug);
+            else carSlugs.add(slug);
+        }
+
+        HorizontalScrollView scroller = new HorizontalScrollView(activity);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setClipToPadding(false);
+        LinearLayout chips = row();
+        addCategoryChip(chips, "全部", CategoryTab.ALL, 0);
+        addCategoryChip(chips, "汽车 (" + carSlugs.size() + ")", CategoryTab.CAR, 8);
+        addCategoryChip(chips, "两轮电动车 (" + twoWheelSlugs.size() + ")", CategoryTab.TWO_WHEEL, 8);
+        scroller.addView(chips, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        add(pageBody, scroller, 12);
+    }
+
+    private void addCategoryChip(LinearLayout parent, String label, CategoryTab tab, int startGapDp) {
+        Button chip = makeButton(label, ButtonKind.SELECTABLE, true, () -> {
+            if (activeCategory == tab) return;
+            activeCategory = tab;
+            render();
+        });
+        chip.setActivated(activeCategory == tab);
+        chip.setMinHeight(dp(36));
+        chip.setMinimumHeight(dp(36));
+        chip.setPadding(dp(14), dp(4), dp(14), dp(4));
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (startGapDp > 0) params.setMarginStart(dp(startGapDp));
+        parent.addView(chip, params);
     }
 
     private void addFilterBar(int onlineCount, int installedCount) {
@@ -766,15 +878,13 @@ final class BrandCenterUi {
         add(card, capabilities, 3);
 
         boolean hasSaved = !active && !app.needsBrandSelection() && app.hasSavedBrandProfile(brand);
-        String actionPrompt = active ? "当前车辆品牌"
+        String actionPrompt = active ? "当前车辆品牌 · 点击再添一辆同品牌车 ›"
                 : (app.needsBrandSelection() ? "点击启用 ›"
                 : (hasSaved ? "已保留配置 · 点击切换 ›" : "点击切换 ›"));
-        TextView footer = makeText(actionPrompt, 12, active ? Tone.MUTED : Tone.ACCENT, !active);
+        TextView footer = makeText(actionPrompt, 12, Tone.ACCENT, true);
         add(card, footer, 9);
 
-        if (!active) {
-            makeClickableCard(card, 16, () -> activateBrand(brand));
-        }
+        makeClickableCard(card, 16, () -> activateBrand(brand));
         return card;
     }
 
@@ -859,6 +969,13 @@ final class BrandCenterUi {
             badgeText = entry.status();
             badgeAccent = false;
         }
+        if (entry.isTwoWheel()) {
+            TextView twoWheelBadge = makeBadge("两轮", true);
+            LinearLayout.LayoutParams twParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            twParams.setMarginStart(dp(6));
+            titleRow.addView(twoWheelBadge, twParams);
+        }
         if (badgeText != null && !badgeText.isBlank()) {
             TextView badge = makeBadge(badgeText, badgeAccent);
             LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
@@ -873,7 +990,9 @@ final class BrandCenterUi {
             case NEWER_INSTALLED -> "已装较新版本 v" + pack.version() + " · 在线目录 v" + entry.version();
             case REPAIR_ICON -> "适配包 v" + pack.version() + " · 品牌图标待修复";
             case LEGACY_NEEDS_UPDATE -> "旧版适配包 v" + pack.version() + " · 缺少签名图标摘要";
-            case UPGRADE_PHONE -> "适配包 v" + entry.version() + " · 需要手机端构建号 " + entry.minPhoneVersionCode();
+            case UPGRADE_PHONE -> entry.isTwoWheel()
+                    ? "请升级至新版口袋车控后添加两轮电动车（构建号 ≥ " + entry.minPhoneVersionCode() + "）"
+                    : "适配包 v" + entry.version() + " · 需要手机端构建号 " + entry.minPhoneVersionCode();
             default -> "适配包 v" + (installed != null ? pack.version() : entry.version());
         };
         if (!currentBrand && installed != null && !app.needsBrandSelection() && app.hasSavedBrandProfile(installed)) {
@@ -898,6 +1017,15 @@ final class BrandCenterUi {
             actions.addView(secondaryUse, secParams);
         }
 
+        if (plan.primary() == BrandResourceCenter.OnlineActionKind.CURRENT && installed != null) {
+            Button addSecond = makeButton("再添一辆", ButtonKind.NORMAL, !busy,
+                    () -> activity.confirmAddAdditionalSameBrandVehicle(installed));
+            styleCompactAction(addSecond);
+            LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            addLp.setMarginEnd(dp(6));
+            actions.addView(addSecond, addLp);
+        }
         Button primaryBtn = buildPrimaryOnlineButton(entry, installed, plan, busy);
         actions.addView(primaryBtn);
         header.addView(actions);
@@ -966,7 +1094,7 @@ final class BrandCenterUi {
             case UPGRADE_PHONE -> {
                 label = "需升级";
                 enabled = true;
-                action = () -> activity.toast("需要升级口袋车控（最低构建号 " + entry.minPhoneVersionCode() + "）");
+                action = () -> activity.toast(BrandResourceCenter.incompatibleUpgradePrompt(entry));
             }
             default -> {
                 label = "下载";
@@ -999,6 +1127,13 @@ final class BrandCenterUi {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title);
+        if (brand.isTwoWheel()) {
+            TextView twBadge = makeBadge("两轮", true);
+            LinearLayout.LayoutParams twLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            twLp.setMarginStart(dp(6));
+            titleRow.addView(twBadge, twLp);
+        }
         TextView badge = makeBadge(currentBrand ? "当前" : "本地已装", currentBrand);
         LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1028,6 +1163,13 @@ final class BrandCenterUi {
             actions.addView(repair, repParams);
         }
         if (currentBrand) {
+            Button addSecond = makeButton("再添一辆", ButtonKind.NORMAL, !busy,
+                    () -> activity.confirmAddAdditionalSameBrandVehicle(brand));
+            styleCompactAction(addSecond);
+            LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            addLp.setMarginEnd(dp(6));
+            actions.addView(addSecond, addLp);
             Button activeBtn = makeButton("使用中", ButtonKind.NORMAL, false, null);
             styleCompactAction(activeBtn);
             actions.addView(activeBtn);
@@ -1166,7 +1308,7 @@ final class BrandCenterUi {
         if (selected == null) return;
         boolean firstSelection = app.needsBrandSelection();
         if (!firstSelection && selected == app.brand) {
-            activity.toast("当前正在使用" + selected.name);
+            activity.confirmAddAdditionalSameBrandVehicle(selected);
             return;
         }
         if (firstSelection) activity.selectBrand(selected);

@@ -410,12 +410,53 @@ public final class MainActivity extends Activity {
     }
 
     void confirmBrandChange(BrandConfig selected) {
-        boolean targetHasSaved = app.hasSavedBrandProfile(selected);
-        dialogs.builder().setTitle("切换到" + selected.name + "？")
-                .setMessage(BrandProfileStore.switchDialogMessage(app.brand, selected, targetHasSaved))
+        if (selected == null) return;
+        List<VehicleProfile> existingForTarget = app.boundVehiclesForBrand(selected.id);
+        boolean hasExistingVehicle = !existingForTarget.isEmpty();
+        boolean targetHasSaved = hasExistingVehicle || app.hasSavedBrandProfile(selected);
+        String categoryLabel = selected.isTwoWheel() ? "两轮电动车" : "车辆";
+        String msg = hasExistingVehicle
+                ? ("将切换至已绑定的「" + existingForTarget.get(0).displayName() + "」（" + selected.name
+                        + "）。当前「" + app.vehicleName() + "」的小组件绑定与车控授权将自动保留在多车车库中，切回时无需重新授权。")
+                : ("将向多车车库添加" + selected.name + categoryLabel + "并切换至该座驾。当前「"
+                        + app.vehicleName() + "」的小组件绑定与车控授权将原样保留（切车不撤防）。"
+                        + (targetHasSaved ? "\n\n检测到历史保存配置，将自动恢复。" : ""));
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle((hasExistingVehicle ? "切换到" : "添加并切换到") + selected.name + "？")
+                .setMessage(msg)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("切换品牌", (dialog, which) -> selectBrand(selected))
+                .setPositiveButton(hasExistingVehicle ? "切换座驾" : "添加并切换",
+                        (dialog, which) -> selectBrand(selected));
+        if (hasExistingVehicle) {
+            builder.setNeutralButton("再添一辆" + selected.name,
+                    (dialog, which) -> addAdditionalSameBrandVehicle(selected));
+        }
+        builder.show();
+    }
+
+    void confirmAddAdditionalSameBrandVehicle(BrandConfig targetBrand) {
+        if (targetBrand == null) return;
+        int count = app.boundVehiclesForBrand(targetBrand.id).size();
+        dialogs.builder()
+                .setTitle("再添加一辆" + targetBrand.name + "？")
+                .setMessage("当前车库已有 " + Math.max(1, count) + " 辆" + targetBrand.name
+                        + "。新增后将分配独立车辆档案与小组件槽位；"
+                        + "若官方小组件支持独立选车可多卡并存直控，若为全局跟随卡片将自动启用三档防串车护栏。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("添加新车", (d, w) -> addAdditionalSameBrandVehicle(targetBrand))
                 .show();
+    }
+
+    private void addAdditionalSameBrandVehicle(BrandConfig targetBrand) {
+        if (pendingBind != NO_WIDGET && app.widgets != null) app.widgets.cancelBind(pendingBind);
+        pendingBind = NO_WIDGET;
+        if (brandCenter != null && brandCenter.pageOpen()) brandCenter.close();
+        settingsOpen = false;
+        VehicleProfile created = app.addNewVehicleForBrand(targetBrand, "");
+        if (created != null) {
+            toast("已添加「" + created.displayName() + "」，请绑定对应官方小组件");
+        }
+        recreate();
     }
 
     void selectBrand(BrandConfig selected) {
@@ -853,6 +894,10 @@ public final class MainActivity extends Activity {
                 null,
                 this::toggleControl,
                 this::onCockpitTileClicked);
+        cockpitCard.bindFleetCallbacks(
+                this::onFleetCapsuleTapped,
+                this::showFleetVehicleManageDialog,
+                this::handleAntiCrossoverInteraction);
         cockpitStage = new PhoneCockpitCard.StageView(
                 this, ui, widgetContainer, cockpitCard, dp(app.brand.heightDp), this::selectCockpitMode);
         cockpitStage.setVisibility(View.GONE);
@@ -1452,6 +1497,7 @@ public final class MainActivity extends Activity {
         }
         Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
         boolean cockpitBusy = externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE;
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
         PhoneCockpitCard.Model cockpitModel = PhoneCockpitCard.compileModel(
                 app.brand,
                 app.vehicleName(),
@@ -1461,7 +1507,9 @@ public final class MainActivity extends Activity {
                 controls,
                 app.isArmed(),
                 cockpitBusy,
-                app.actions.confirmations.switchStateCheckEnabled());
+                app.actions.confirmations.switchStateCheckEnabled(),
+                app.compileFleetCapsules(),
+                antiCrossover);
         cockpitCard.render(app, cockpitModel, controls);
         voiceSection.updateMiHomeCopyPage(card, controls);
         updateBandControls(controls);
@@ -2244,6 +2292,158 @@ public final class MainActivity extends Activity {
         updateScreen();
     }
 
+    private void onFleetCapsuleTapped(PhoneCockpitCard.FleetCapsuleModel capsule) {
+        if (capsule == null) return;
+        if (capsule.active()) {
+            showFleetVehicleManageDialog(capsule);
+            return;
+        }
+        switchToFleetVehicle(capsule.vehicleId());
+    }
+
+    private void switchToFleetVehicle(String targetVehicleId) {
+        if (targetVehicleId == null || targetVehicleId.isBlank()) return;
+        if (externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE) {
+            toast("正在执行车控或等待确认，请稍候切换座驾");
+            return;
+        }
+        if (pendingBind != NO_WIDGET && app.widgets != null) {
+            app.widgets.cancelBind(pendingBind);
+            pendingBind = NO_WIDGET;
+        }
+        String previousBrandId = app.brand.id;
+        app.switchToVehicle(targetVehicleId);
+        if (!previousBrandId.equals(app.brand.id)) {
+            recreate();
+        } else {
+            shownWidget = null;
+            updateScreen();
+        }
+    }
+
+    private void showFleetVehicleManageDialog(PhoneCockpitCard.FleetCapsuleModel capsule) {
+        if (capsule == null) return;
+        List<String> labels = new ArrayList<>();
+        List<Runnable> handlers = new ArrayList<>();
+        if (!capsule.active()) {
+            labels.add("切换至「" + capsule.displayName() + "」");
+            handlers.add(() -> switchToFleetVehicle(capsule.vehicleId()));
+        }
+        labels.add("修改座驾名称");
+        handlers.add(() -> promptRenameFleetVehicle(capsule));
+        if (!capsule.primaryDefault()) {
+            labels.add("设为默认主车 ★");
+            handlers.add(() -> {
+                app.setPrimaryDefaultVehicle(capsule.vehicleId());
+                toast("已将「" + capsule.displayName() + "」设为默认主车");
+                updateScreen();
+            });
+        }
+        List<VehicleProfile> allVehicles = app.boundVehicles();
+        if (!allVehicles.isEmpty() && !allVehicles.get(0).vehicleId().equals(capsule.vehicleId())) {
+            labels.add("前移胶囊排序");
+            handlers.add(() -> {
+                if (app.moveVehicleEarlier(capsule.vehicleId())) {
+                    updateScreen();
+                }
+            });
+        }
+        BrandConfig capsuleBrand = app.findBrandConfigById(capsule.brandId());
+        labels.add("同品牌再添一辆（" + capsuleBrand.name + "）");
+        handlers.add(() -> confirmAddAdditionalSameBrandVehicle(capsuleBrand));
+        labels.add("添加其他品牌车辆（汽车 / 两轮）");
+        handlers.add(this::chooseBrand);
+        if (allVehicles.size() >= 2) {
+            labels.add("从车库移除该车");
+            handlers.add(() -> dialogs.builder()
+                    .setTitle("移除「" + capsule.displayName() + "」？")
+                    .setMessage("将从多车车库移除该车档案及专属小组件绑定，车库内其余车辆不受影响。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认移除", (d, w) -> {
+                        String beforeBrand = app.brand.id;
+                        if (app.removeVehicleFromGarage(capsule.vehicleId())) {
+                            toast("已移除「" + capsule.displayName() + "」");
+                            if (!beforeBrand.equals(app.brand.id)) recreate();
+                            else {
+                                shownWidget = null;
+                                updateScreen();
+                            }
+                        }
+                    })
+                    .show());
+        }
+        dialogs.builder()
+                .setTitle(capsule.displayName() + " · " + capsule.categoryBadgeText() + "管理")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which >= 0 && which < handlers.size()) {
+                        handlers.get(which).run();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void promptRenameFleetVehicle(PhoneCockpitCard.FleetCapsuleModel capsule) {
+        android.widget.EditText input = new android.widget.EditText(dialogs.context());
+        input.setSingleLine(true);
+        input.setText(capsule.displayName());
+        input.setSelection(input.getText().length());
+        input.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(GarageApp.MAX_VEHICLE_NAME_LENGTH)});
+        LinearLayout box = column();
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        dialogs.builder()
+                .setTitle("修改座驾名称")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (d, w) -> {
+                    app.renameVehicleById(capsule.vehicleId(), input.getText().toString());
+                    updateScreen();
+                })
+                .show();
+    }
+
+    private void handleAntiCrossoverInteraction() {
+        VehicleIdentityAnchor.Evaluation eval = app.evaluateActiveAntiCrossover();
+        if (eval.allowRemoteControl()) {
+            updateScreen();
+            return;
+        }
+        String appName = app.brand.appName;
+        if (eval.verdict() == VehicleIdentityAnchor.VerdictKind.REQUIRE_SWITCH_CONFIRMATION) {
+            dialogs.builder()
+                    .setTitle("同品牌多车防串车确认")
+                    .setMessage("当前同品牌多辆车共用全局跟随小组件且外观/车型特征一致。\n\n"
+                            + "为防止误控另一辆车，请确认您已在「" + appName + "」切换至「" + app.vehicleName() + "」。")
+                    .setPositiveButton("确认已切换至该车", (d, w) -> {
+                        app.confirmTwinSwitchForActiveVehicle();
+                        toast("已确认当前座驾，远控已解锁");
+                        updateScreen();
+                    })
+                    .setNeutralButton("一键打开" + appName, (d, w) -> {
+                        if (!OfficialAppUpgradeDetector.launchOfficialApp(this, app.brand.packageName)) {
+                            toast("未找到可打开的" + appName);
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        dialogs.builder()
+                .setTitle("防串车熔断保护")
+                .setMessage(eval.userPrompt()
+                        + "\n\n当前官方小组件停留在另一辆车，已自动冻结本车缓存写入并熔断远控按键；在「"
+                        + appName + "」切回「" + app.vehicleName() + "」后将自动恢复。")
+                .setPositiveButton("一键打开" + appName, (d, w) -> {
+                    if (!OfficialAppUpgradeDetector.launchOfficialApp(this, app.brand.packageName)) {
+                        toast("未找到可打开的" + appName);
+                    }
+                })
+                .setNegativeButton("知道了", null)
+                .show();
+    }
+
     private void refreshCockpitReading() {
         if (externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE) {
             toast("正在执行车控或等待确认，请稍候");
@@ -2276,6 +2476,11 @@ public final class MainActivity extends Activity {
             } else {
                 toast("请先配置" + app.brand.name + "官方小组件并开启允许车控");
             }
+            return;
+        }
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        if (!antiCrossover.allowRemoteControl()) {
+            handleAntiCrossoverInteraction();
             return;
         }
         BrandAdapter.Control selected = live.get(tile.slotAction());

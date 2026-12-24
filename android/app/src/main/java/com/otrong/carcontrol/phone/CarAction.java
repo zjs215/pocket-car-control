@@ -28,6 +28,9 @@ enum CarAction {
     UNLOCK("unlock", "解锁"),
     CLIMATE_TOGGLE("climate_toggle", "空调");
 
+    static final String TWO_WHEEL_ALIAS_POWER_ON = "power_on";
+    static final String TWO_WHEEL_ALIAS_SEAT_OPEN = "seat_open";
+
     final String id;
     final String label;
 
@@ -58,5 +61,20 @@ enum CarAction {
             if (action.id.equals(id)) return action;
         }
         return null;
+    }
+
+    /**
+     * Resolves {@code .brandpack} action identifiers while preserving the 26-action five-end wire
+     * contract: on {@link VehicleType#TWO_WHEEL}, semantic aliases {@code power_on} and
+     * {@code seat_open} map transparently to {@link #ENGINE} and {@link #TRUNK} (with UI/wire
+     * labels rewritten to {@code 电驱启停} and {@code 开座桶}), while four-wheel {@code car} packs
+     * reject two-wheel-only aliases.
+     */
+    static CarAction fromBrandPackActionId(String id, VehicleType vehicleType) {
+        if (vehicleType == VehicleType.TWO_WHEEL) {
+            if (TWO_WHEEL_ALIAS_POWER_ON.equals(id)) return ENGINE;
+            if (TWO_WHEEL_ALIAS_SEAT_OPEN.equals(id)) return TRUNK;
+        }
+        return fromId(id);
     }
 }
