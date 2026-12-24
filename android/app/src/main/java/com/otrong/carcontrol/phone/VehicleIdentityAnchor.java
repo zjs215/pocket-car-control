@@ -3,6 +3,8 @@ package com.otrong.carcontrol.phone;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -22,7 +24,7 @@ import java.util.Set;
  *       the matching vehicle.</li>
  *   <li>{@link Tier#GLOBAL_FOLLOWER_IDENTICAL}: {@code info.configure == null} and multiple vehicles
  *       of the same brand share an identical anchor (same model &amp; color without distinct plate
- *       text) — marks as shared-focus twin vehicle, Withholds unconfirmed cache cross-writes and
+ *       text) — marks as shared-focus twin vehicle, withholds unconfirmed cache cross-writes and
  *       prompts a one-time post-switch confirmation guard ("确认已在官方 App 切换至该车 / 一键打开官方 App")
  *       before the first remote control dispatch after switching vehicles.</li>
  * </ol>
@@ -52,6 +54,21 @@ record VehicleIdentityAnchor(
         REQUIRE_SWITCH_CONFIRMATION
     }
 
+    enum ProtectionMode {
+        /** Single brand vehicle or cross-brand mixed fleet (isolated AppWidgetHost & brandpack). */
+        CROSS_BRAND_ISOLATED,
+        /** Tier 1: Same-brand multi-vehicle with per-widget system configuration (info.configure != null). */
+        TIER1_INDEPENDENT_WIDGET,
+        /** Tier 2: Same-brand global card with distinct model/image anchor currently matched. */
+        TIER2_FOLLOWER_ANCHORED,
+        /** Tier 2 triggered: Live widget shows another vehicle; cache frozen & remote controls circuit-broken. */
+        TIER2_FOLLOWER_FUSED,
+        /** Tier 3 unconfirmed: Same-brand twin/unanchored vehicle awaiting post-switch session confirmation. */
+        TIER3_TWIN_UNCONFIRMED,
+        /** Tier 3 confirmed: Same-brand twin/unanchored vehicle confirmed for the active session. */
+        TIER3_TWIN_CONFIRMED
+    }
+
     record Evaluation(
             Tier tier,
             VerdictKind verdict,
@@ -64,6 +81,14 @@ record VehicleIdentityAnchor(
         }
     }
 
+    record ProtectionDescriptor(
+            ProtectionMode mode,
+            String shortBadge,
+            String statusTitle,
+            String guidanceText,
+            boolean warning,
+            boolean requiresAction) {}
+
     VehicleIdentityAnchor {
         modelText = normalizeModelText(modelText);
         pixelFingerprint = normalizePixelFingerprint(pixelFingerprint);
@@ -71,6 +96,25 @@ record VehicleIdentityAnchor(
 
     boolean isEmpty() {
         return modelText.isEmpty() && pixelFingerprint.isEmpty();
+    }
+
+    String anchorSummary() {
+        if (systemConfigurable) {
+            return modelText.isEmpty()
+                    ? "支持单卡独立选车配置"
+                    : ("独立选车 · 车型「" + modelText + "」");
+        }
+        List<String> parts = new ArrayList<>(2);
+        if (!modelText.isEmpty()) {
+            parts.add("车型「" + modelText + "」");
+        }
+        if (!pixelFingerprint.isEmpty()) {
+            String shortFp = pixelFingerprint.length() > 11
+                    ? pixelFingerprint.substring(0, 11)
+                    : pixelFingerprint;
+            parts.add("车图特征 " + shortFp);
+        }
+        return parts.isEmpty() ? "待首次授权自动采集特征锚点" : String.join(" + ", parts);
     }
 
     static String normalizeModelText(String raw) {
@@ -207,6 +251,86 @@ record VehicleIdentityAnchor(
                 true,
                 true,
                 "");
+    }
+
+    /**
+     * Produces structured UI badges and guidance text for same-brand dual-vehicle and mixed-fleet
+     * garages across Cockpit capsules, standalone multi-car strips, and Settings archive cards.
+     */
+    static ProtectionDescriptor describeProtection(
+            VehicleProfile vehicle,
+            int totalVehicles,
+            int sameBrandVehicleCount,
+            boolean hasIdenticalSibling,
+            boolean hasSystemConfigure,
+            Evaluation activeEvaluation,
+            String officialAppName) {
+        String appLabel = (officialAppName == null || officialAppName.isBlank()) ? "官方 App" : officialAppName.trim();
+        VehicleIdentityAnchor anchor = vehicle == null ? EMPTY : vehicle.identityAnchor();
+        boolean sysCfg = hasSystemConfigure || anchor.systemConfigurable();
+
+        if (activeEvaluation != null && activeEvaluation.verdict() == VerdictKind.FREEZE_MISMATCHED_VEHICLE) {
+            return new ProtectionDescriptor(
+                    ProtectionMode.TIER2_FOLLOWER_FUSED,
+                    "异车熔断",
+                    "Tier 2 防串车异车熔断保护中",
+                    appLabel + "小组件当前停留在另一辆车，已自动冻结本车缓存写入并熔断远控按键；前往"
+                            + appLabel + "切回本车后自动恢复。",
+                    true,
+                    true);
+        }
+
+        if (activeEvaluation != null && activeEvaluation.verdict() == VerdictKind.REQUIRE_SWITCH_CONFIRMATION) {
+            return new ProtectionDescriptor(
+                    ProtectionMode.TIER3_TWIN_UNCONFIRMED,
+                    "待确认",
+                    "Tier 3 同品牌双车切换待确认",
+                    "同品牌多车共用全局跟随小组件且特征一致，首次远控与车况写入前请确认已在" + appLabel + "切换至本车。",
+                    true,
+                    true);
+        }
+
+        if (sameBrandVehicleCount < 2) {
+            String badge = totalVehicles >= 2 ? "" : "";
+            String guidance = totalVehicles >= 2
+                    ? "跨品牌独立宿主与适配包隔离，切车不撤防、车图与车况互不干扰。"
+                    : "单车独立绑定；后续添加第二辆汽车或两轮电动车将自动开启隔离保护。";
+            return new ProtectionDescriptor(
+                    ProtectionMode.CROSS_BRAND_ISOLATED,
+                    badge,
+                    "独立品牌宿主隔离",
+                    guidance,
+                    false,
+                    false);
+        }
+
+        if (sysCfg) {
+            return new ProtectionDescriptor(
+                    ProtectionMode.TIER1_INDEPENDENT_WIDGET,
+                    "独立多卡",
+                    "Tier 1 独立选车多卡直控",
+                    "官方小组件支持单卡独立绑定车辆，同品牌多卡并存秒切直控，无需切换" + appLabel + "焦点。",
+                    false,
+                    false);
+        }
+
+        if (hasIdenticalSibling || anchor.isEmpty()) {
+            return new ProtectionDescriptor(
+                    ProtectionMode.TIER3_TWIN_CONFIRMED,
+                    "同款护栏",
+                    "Tier 3 同款全局卡护栏已确认",
+                    "本次会话已确认" + appLabel + "停留在当前车辆；切换到同品牌另一辆同款车时将再次开启确认护栏。",
+                    false,
+                    false);
+        }
+
+        return new ProtectionDescriptor(
+                ProtectionMode.TIER2_FOLLOWER_ANCHORED,
+                "防串车",
+                "Tier 2 全局跟随特征锚定",
+                "已锚定" + anchor.anchorSummary() + "；若" + appLabel + "停留在另一辆车将自动冻结缓存并熔断远控。",
+                false,
+                false);
     }
 
     private static boolean matchesFingerprint(
