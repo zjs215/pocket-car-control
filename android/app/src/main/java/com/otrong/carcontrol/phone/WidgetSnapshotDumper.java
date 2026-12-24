@@ -555,6 +555,12 @@ final class WidgetSnapshotDumper {
         return node.idEntry().isEmpty() ? node.path() : node.path() + "(" + node.idEntry() + ")";
     }
 
+    static int pxToDp(int px, float density) {
+        if (px <= 0) return 0;
+        if (density <= 0f) return px;
+        return Math.max(1, Math.round(px / density));
+    }
+
     static EnvMeta captureEnv(Context context, int hostWidthDp, int hostHeightDp) {
         Configuration cfg = context.getResources().getConfiguration();
         boolean night = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -575,8 +581,9 @@ final class WidgetSnapshotDumper {
         String providerName = providerComp != null ? providerComp.getClassName()
                 : (fallbackProvider == null ? "" : fallbackProvider);
         String configureName = info != null && info.configure != null ? info.configure.getClassName() : "";
-        int minW = info != null ? info.minWidth : 0;
-        int minH = info != null ? info.minHeight : 0;
+        float density = context.getResources().getDisplayMetrics().density;
+        int minW = info != null ? pxToDp(info.minWidth, density) : 0;
+        int minH = info != null ? pxToDp(info.minHeight, density) : 0;
         String initialLayout = "";
         if (info != null && info.initialLayout != 0 && !pkg.isEmpty()) {
             initialLayout = resolveExternalEntryName(pm, pkg, info.initialLayout);

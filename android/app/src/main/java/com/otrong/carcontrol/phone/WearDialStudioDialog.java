@@ -693,7 +693,15 @@ final class WearDialStudioDialog {
         app.saveWearDialConfig(draftScale, nextProfile, customImageMutated);
         onChanged.run();
         toast.accept(WearDialStudioModel.buildSaveReceipt(
-                app.connectedWearDevices(), app.hasActiveWearSession()));
+                app.connectedWearDevices(), hasReadyWearSyncSession(), currentWearLinkStatus()));
+    }
+
+    private boolean hasReadyWearSyncSession() {
+        return (app.link != null && app.link.hasConfirmedSessions()) || app.hasActiveWearSession();
+    }
+
+    private String currentWearLinkStatus() {
+        return app.link == null ? "" : app.link.status();
     }
 
     private boolean hasSavedCustomImage() {
@@ -1003,8 +1011,9 @@ final class WearDialStudioDialog {
         try {
             if (onlineSyncBadgeView != null) {
                 List<String> devices = app.connectedWearDevices();
-                boolean online = !devices.isEmpty() || app.hasActiveWearSession();
-                onlineSyncBadgeView.setText(WearDialStudioModel.formatOnlineSyncBadge(devices, online));
+                boolean online = hasReadyWearSyncSession();
+                onlineSyncBadgeView.setText(WearDialStudioModel.formatOnlineSyncBadge(
+                        devices, online, currentWearLinkStatus()));
                 ui.themeStyles().bind(onlineSyncBadgeView, (v, palette) ->
                         ((TextView) v).setTextColor(PhoneUiKit.foreground(
                                 online ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));

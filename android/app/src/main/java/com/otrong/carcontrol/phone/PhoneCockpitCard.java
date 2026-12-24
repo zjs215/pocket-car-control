@@ -264,6 +264,12 @@ final class PhoneCockpitCard extends LinearLayout {
                 brand, vehicleName, "", reading, dialSnapshot, liveControls, armed, controlBusy, switchStateCheck);
     }
 
+    private static boolean isBlankMotion(String rawMotion) {
+        if (rawMotion == null) return true;
+        String trimmed = rawMotion.trim();
+        return trimmed.isEmpty() || "--".equals(trimmed) || "—".equals(trimmed);
+    }
+
     static Model compileModel(
             BrandConfig brand,
             String vehicleName,
@@ -313,10 +319,10 @@ final class PhoneCockpitCard extends LinearLayout {
             motionText = "等待车况同步";
         } else {
             tone = classifyStatusTone(rawMotion);
-            if (profile.minimalMeta() && tone == StatusTone.NORMAL) {
+            if (isBlankMotion(rawMotion) || (profile.minimalMeta() && tone == StatusTone.NORMAL)) {
                 motionText = "";
             } else {
-                motionText = rawMotion.isEmpty() ? "已驻车" : rawMotion;
+                motionText = rawMotion;
             }
         }
 
