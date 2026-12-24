@@ -78,6 +78,14 @@ public final class ConfirmationTest {
         assertTrue(ConfirmationCoordinator.isStatelessQuickAction(CarAction.LYNK_KJCK, lynkFind));
         assertFalse(ConfirmationCoordinator.isStatelessQuickAction(CarAction.LYNK_KJCK, lynkEngine));
         assertEquals("车锁", LynkConfirmation.LOCK_TOGGLE.functionName());
+        assertEquals("车锁", LynkConfirmation.LOCK.functionName());
+        assertEquals("车锁", LynkConfirmation.UNLOCK.functionName());
+        assertEquals("车窗微开", LynkConfirmation.VENT.functionName());
+        assertEquals("车窗全开", LynkConfirmation.OPEN.functionName());
+        assertEquals("车窗", LynkConfirmation.CLOSE.functionName());
+        assertEquals("后备箱", LynkConfirmation.TRUNK_OPEN.functionName());
+        assertEquals("天窗", LynkConfirmation.SUNROOF_OPEN.functionName());
+        assertEquals("哨兵模式", LynkConfirmation.SENTRY_CLOSE.functionName());
         assertEquals("寻车", LynkConfirmation.FIND.functionName());
         assertEquals("发动机", LynkConfirmation.ENGINE.functionName());
         assertFalse(LynkConfirmation.FIND.matches("确认寻车"));
@@ -108,21 +116,53 @@ public final class ConfirmationTest {
         assertTrue(LynkConfirmation.ENGINE_CLOSE.matches("确认关闭引擎吗?"));
         assertTrue(LynkConfirmation.ENGINE.matches("确认启动引擎吗?"));
 
+        assertTrue(LynkConfirmation.TRUNK_OPEN.matches("确认解锁后备箱吗?"));
+        assertFalse(LynkConfirmation.TRUNK_OPEN.matches("确认关闭后备箱吗?"));
+        assertTrue(LynkConfirmation.TRUNK_CLOSE.matches("确认关闭后备箱吗?"));
+        assertFalse(LynkConfirmation.TRUNK_CLOSE.matches("确认打开后备箱吗?"));
         assertTrue(LynkConfirmation.TRUNK_TOGGLE.matches("确认解锁后备箱吗?"));
+        assertTrue(LynkConfirmation.TRUNK_TOGGLE.matches("确认关闭尾门吗?"));
+
+        assertTrue(LynkConfirmation.SUNROOF_OPEN.matches("确认打开天窗吗?"));
+        assertFalse(LynkConfirmation.SUNROOF_OPEN.matches("确认关闭天窗吗?"));
+        assertTrue(LynkConfirmation.SUNROOF_CLOSE.matches("确认关闭天窗吗?"));
         assertTrue(LynkConfirmation.SUNROOF.matches("确认打开天窗吗?"));
         assertTrue(LynkConfirmation.SUNROOF.matches("确认关闭天窗吗?"));
+
         assertTrue(LynkConfirmation.SUNSHADE.matches("确认打开遮阳帘吗？"));
         assertTrue(LynkConfirmation.SUNSHADE.matches("是否确认关闭遮阳帘？"));
+
+        assertTrue(LynkConfirmation.HEAT_OPEN.matches("极速升温吗?"));
+        assertTrue(LynkConfirmation.HEAT_OPEN.matches("是否确认打开极速升温？"));
+        assertFalse(LynkConfirmation.HEAT_OPEN.matches("确认关闭极速升温吗?"));
+        assertTrue(LynkConfirmation.HEAT_CLOSE.matches("确认关闭极速升温吗?"));
         assertTrue(LynkConfirmation.HEAT.matches("极速升温吗?"));
         assertTrue(LynkConfirmation.HEAT.matches("是否确认打开极速升温？"));
+
+        assertTrue(LynkConfirmation.COOL_OPEN.matches("确认打开极速降温吗?"));
+        assertFalse(LynkConfirmation.COOL_OPEN.matches("确认关闭极速降温吗?"));
+        assertTrue(LynkConfirmation.COOL_CLOSE.matches("确认关闭快速降温吗?"));
         assertTrue(LynkConfirmation.COOL.matches("确认打开极速降温吗?"));
         assertTrue(LynkConfirmation.COOL.matches("极速降温吗?"));
+
+        assertTrue(LynkConfirmation.PURIFY_OPEN.matches("是否确认打开座舱通风？"));
+        assertFalse(LynkConfirmation.PURIFY_OPEN.matches("确认关闭座舱通风吗？"));
+        assertTrue(LynkConfirmation.PURIFY_CLOSE.matches("确认关闭空气净化吗？"));
         assertTrue(LynkConfirmation.PURIFY.matches("是否确认打开座舱通风？"));
+
+        assertTrue(LynkConfirmation.DEFROST_OPEN.matches("确定开启除霜吗？"));
+        assertFalse(LynkConfirmation.DEFROST_OPEN.matches("确认关闭除霜吗？"));
+        assertTrue(LynkConfirmation.DEFROST_CLOSE.matches("确认关闭除霜吗？"));
         assertTrue(LynkConfirmation.DEFROST.matches("确定开启除霜吗？"));
+
+        assertTrue(LynkConfirmation.SENTRY_OPEN.matches("确认开启哨兵模式吗？"));
+        assertFalse(LynkConfirmation.SENTRY_OPEN.matches("确认关闭哨兵模式吗"));
+        assertTrue(LynkConfirmation.SENTRY_CLOSE.matches("确认关闭停车守卫吗"));
         assertTrue(LynkConfirmation.SENTRY.matches("确认开启哨兵模式吗？"));
         assertTrue(LynkConfirmation.SENTRY.matches("确认关闭哨兵模式吗"));
         assertTrue(LynkConfirmation.SENTRY.matches("确认开启停车守卫吗？"));
         assertTrue(LynkConfirmation.SENTRY.matches("确认关闭停车守卫吗"));
+
         assertTrue(LynkConfirmation.CHARGE_PORT.matches("确认打开充电口吗？"));
         assertTrue(LynkConfirmation.CHARGE_PORT.matches("是否确认打开充电口盖？"));
 
@@ -132,6 +172,14 @@ public final class ConfirmationTest {
         var lockUnlockTarget = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 1, 2, "fr_kjck",
                 "fp", "车锁", "", ControlDirection.UNLOCK, LynkWidgetIcons.Kind.CLOSED_LOCK, 0);
         assertEquals(LynkConfirmation.UNLOCK, ActionRouter.lynkConfirmationForTarget(lockUnlockTarget));
+        var unknownLockTarget = new BrandAdapter.Target(BrandConfig.Brand.LYNKCO, 1, 2, "fr_unlock",
+                "fp", "车锁", "", null, LynkWidgetIcons.Kind.LOCK, 0);
+        assertEquals(LynkConfirmation.LOCK_TOGGLE,
+                ActionRouter.expectedLynkVoiceConfirmation(unknownLockTarget, LynkConfirmation.LOCK_TOGGLE));
+        assertEquals(LynkConfirmation.LOCK,
+                ActionRouter.expectedLynkVoiceConfirmation(unknownLockTarget, LynkConfirmation.LOCK));
+        assertEquals(LynkConfirmation.UNLOCK,
+                ActionRouter.expectedLynkVoiceConfirmation(unknownLockTarget, LynkConfirmation.UNLOCK));
     }
 
     @Test public void allBrandsAlignWithGalaxySeamlessConfirmationDefaults() throws Exception {

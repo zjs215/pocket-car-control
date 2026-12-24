@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class MiHomeCommandListTest {
@@ -116,16 +117,61 @@ public final class MiHomeCommandListTest {
         assertEquals(List.of("寻车"), state.functions());
         assertEquals("已配置 · 有多个同类按钮", status(state, "LYNKCO_V1:FIND"));
         assertEquals("未配置", status(state, "LYNKCO_V1:LOCK_TOGGLE"));
+        assertEquals("未配置", status(state, "LYNKCO_V1:LOCK"));
+        assertEquals("未配置", status(state, "LYNKCO_V1:UNLOCK"));
 
         String third = brand.slots.get(2);
-        var withClimate = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second, third), Map.of(
+        String fourth = brand.slots.get(3);
+        var withClimate = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second, third, fourth), Map.of(
                 CarAction.LYNK_UNLOCK, control(brand, CARD, first, ControlDirection.OPEN, LynkWidgetIcons.Kind.ENGINE),
                 CarAction.LYNK_WINDOW, control(brand, CARD, second, ControlDirection.OPEN, LynkWidgetIcons.Kind.CLIMATE),
-                CarAction.LYNK_KJCK, control(brand, CARD, third, ControlDirection.UNLOCK, LynkWidgetIcons.Kind.CLOSED_LOCK)));
-        assertEquals(Set.of("发动机", "空调", "车锁"), Set.copyOf(withClimate.functions()));
+                CarAction.LYNK_KJCK, control(brand, CARD, third, ControlDirection.UNLOCK, LynkWidgetIcons.Kind.CLOSED_LOCK),
+                CarAction.LYNK_CCQK, control(brand, CARD, fourth, null, LynkWidgetIcons.Kind.HEAT)));
+        assertEquals(Set.of("发动机", "空调", "车锁", "快速升温"), Set.copyOf(withClimate.functions()));
         assertEquals("已配置", status(withClimate, "LYNKCO_V1:ENGINE"));
+        assertEquals("已配置", status(withClimate, "LYNKCO_V1:ENGINE_OPEN"));
+        assertEquals("已配置 · 当前方向不可用", status(withClimate, "LYNKCO_V1:ENGINE_CLOSE"));
         assertEquals("已配置", status(withClimate, "LYNKCO_V1:CLIMATE"));
+        assertEquals("已配置", status(withClimate, "LYNKCO_V1:CLIMATE_OPEN"));
+        assertEquals("已配置 · 当前方向不可用", status(withClimate, "LYNKCO_V1:CLIMATE_CLOSE"));
         assertEquals("已配置", status(withClimate, "LYNKCO_V1:LOCK_TOGGLE"));
+        assertEquals("已配置", status(withClimate, "LYNKCO_V1:UNLOCK"));
+        assertEquals("已配置 · 当前方向不可用", status(withClimate, "LYNKCO_V1:LOCK"));
+        assertEquals("已配置", status(withClimate, "LYNKCO_V1:HEAT"));
+        assertEquals("已配置 · 当前方向待确认", status(withClimate, "LYNKCO_V1:HEAT_OPEN"));
+        assertEquals("已配置 · 当前方向待确认", status(withClimate, "LYNKCO_V1:HEAT_CLOSE"));
+    }
+
+    @Test public void lynkWindowOpenVentAndCloseCoexistWithWindowToggle() {
+        BrandConfig brand = BrandConfig.LYNKCO;
+        String first = brand.slots.get(0);
+        String second = brand.slots.get(1);
+        String third = brand.slots.get(2);
+        String fourth = brand.slots.get(3);
+        var controls = Map.of(
+                CarAction.LYNK_UNLOCK, control(brand, CARD, first, ControlDirection.OPEN, LynkWidgetIcons.Kind.WINDOW),
+                CarAction.LYNK_WINDOW, control(brand, CARD, second, ControlDirection.CLOSE, LynkWidgetIcons.Kind.WINDOW_VENT),
+                CarAction.LYNK_KJCK, control(brand, CARD, third, ControlDirection.OPEN, LynkWidgetIcons.Kind.TRUNK),
+                CarAction.LYNK_CCQK, control(brand, CARD, fourth, ControlDirection.CLOSE, LynkWidgetIcons.Kind.SENTRY));
+        var snap = MiHomeCommandList.read(brand, CARD, true, Set.of(first, second, third, fourth), controls);
+        // With both full window and vent window on the card, WINDOW_TOGGLE warns of multiple window buttons,
+        // while WINDOW_OPEN targets full window, WINDOW_VENT targets vent window, and WINDOW_CLOSE picks the open vent slot!
+        assertEquals("已配置 · 有多个同类按钮", status(snap, "LYNKCO_V1:WINDOW_TOGGLE"));
+        assertEquals("已配置", status(snap, "LYNKCO_V1:WINDOW_OPEN"));
+        assertEquals("已配置 · 当前方向不可用", status(snap, "LYNKCO_V1:WINDOW_VENT"));
+        assertEquals("已配置", status(snap, "LYNKCO_V1:WINDOW_CLOSE"));
+
+        var closeSelection = ActionRouter.selectLynkVoiceControl(
+                controls, LynkConfirmation.CLOSE, ControlDirection.CLOSE);
+        assertFalse(closeSelection.ambiguous());
+        assertEquals(CarAction.LYNK_WINDOW, closeSelection.action());
+
+        assertEquals("已配置", status(snap, "LYNKCO_V1:TRUNK_TOGGLE"));
+        assertEquals("已配置", status(snap, "LYNKCO_V1:TRUNK_OPEN"));
+        assertEquals("已配置 · 当前方向不可用", status(snap, "LYNKCO_V1:TRUNK_CLOSE"));
+        assertEquals("已配置", status(snap, "LYNKCO_V1:SENTRY"));
+        assertEquals("已配置 · 当前方向不可用", status(snap, "LYNKCO_V1:SENTRY_OPEN"));
+        assertEquals("已配置", status(snap, "LYNKCO_V1:SENTRY_CLOSE"));
     }
 
     @Test public void switchesNamespaceAndExcludesTargetsFromAnotherBrandOrCard() {

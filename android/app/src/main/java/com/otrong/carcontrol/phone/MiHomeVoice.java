@@ -37,15 +37,27 @@ final class MiHomeVoice implements VoiceAdapter {
         FIND(CarAction.FIND),
         WINDOW_OPEN(CarAction.WINDOW_OPEN, CarAction.WINDOW_OPEN.label, ControlDirection.OPEN),
         HEAT(CarAction.HEAT),
+        HEAT_OPEN(CarAction.HEAT, "开启快速升温", ControlDirection.OPEN),
+        HEAT_CLOSE(CarAction.HEAT, "关闭快速升温", ControlDirection.CLOSE),
         COOL(CarAction.COOL),
+        COOL_OPEN(CarAction.COOL, "开启快速降温", ControlDirection.OPEN),
+        COOL_CLOSE(CarAction.COOL, "关闭快速降温", ControlDirection.CLOSE),
         PURIFY(CarAction.PURIFY),
+        PURIFY_OPEN(CarAction.PURIFY, "开启净化", ControlDirection.OPEN),
+        PURIFY_CLOSE(CarAction.PURIFY, "关闭净化", ControlDirection.CLOSE),
         DEFROST(CarAction.DEFROST),
+        DEFROST_OPEN(CarAction.DEFROST, "开启除霜", ControlDirection.OPEN),
+        DEFROST_CLOSE(CarAction.DEFROST, "关闭除霜", ControlDirection.CLOSE),
         SENTRY(CarAction.SENTRY),
+        SENTRY_OPEN(CarAction.SENTRY, "开启哨兵模式", ControlDirection.OPEN),
+        SENTRY_CLOSE(CarAction.SENTRY, "关闭哨兵模式", ControlDirection.CLOSE),
         WINDOW_CLOSE(CarAction.WINDOW_OPEN, "关闭车窗", ControlDirection.CLOSE),
         ENGINE(CarAction.ENGINE),
         ENGINE_OPEN(CarAction.ENGINE, "启动发动机", ControlDirection.OPEN),
         ENGINE_CLOSE(CarAction.ENGINE, "关闭发动机", ControlDirection.CLOSE),
         SUNROOF(CarAction.SUNROOF),
+        SUNROOF_OPEN(CarAction.SUNROOF, "打开天窗", ControlDirection.OPEN),
+        SUNROOF_CLOSE(CarAction.SUNROOF, "关闭天窗", ControlDirection.CLOSE),
         LI_REMOTE(CarAction.LI_REMOTE, "授权驾驶", ControlDirection.OPEN),
         LI_FRUNK(CarAction.LI_FRUNK),
         LI_LEFT(CarAction.LI_LEFT),
@@ -68,6 +80,15 @@ final class MiHomeVoice implements VoiceAdapter {
             this.requiredDirection = requiredDirection;
         }
 
+        boolean isLynkExtendedDirectional() {
+            return switch (this) {
+                case HEAT_OPEN, HEAT_CLOSE, COOL_OPEN, COOL_CLOSE,
+                        PURIFY_OPEN, PURIFY_CLOSE, DEFROST_OPEN, DEFROST_CLOSE,
+                        SENTRY_OPEN, SENTRY_CLOSE, SUNROOF_OPEN, SUNROOF_CLOSE -> true;
+                default -> false;
+            };
+        }
+
         String directionBlock(ControlDirection direction) {
             return requiredDirection == null || requiredDirection == direction
                     ? "" : "当前卡片没有「" + label + "」方向的按钮";
@@ -75,6 +96,7 @@ final class MiHomeVoice implements VoiceAdapter {
     }
 
     static boolean enabled(String namespace, Command command) {
+        if (!"LYNKCO_V1".equals(namespace) && command.isLynkExtendedDirectional()) return false;
         if (BrandConfig.JIYUE_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK, UNLOCK, TRUNK, FIND, WINDOW_VENT, WINDOW_CLOSE,
                     TRUNK_OPEN, TRUNK_CLOSE, CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE -> true;
@@ -364,8 +386,19 @@ final class MiHomeVoice implements VoiceAdapter {
             default -> false;
         };
         if ("LYNKCO_V1".equals(namespace)) return switch (command) {
-            case TEST, LOCK_TOGGLE, WINDOW_TOGGLE, TRUNK_TOGGLE,
-                    CLIMATE, FIND, ENGINE, SUNROOF, HEAT, COOL, PURIFY, DEFROST, SENTRY -> true;
+            case TEST,
+                    LOCK_TOGGLE, LOCK, UNLOCK,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_VENT, WINDOW_CLOSE,
+                    TRUNK_TOGGLE, TRUNK_OPEN, TRUNK_CLOSE,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    FIND,
+                    ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    SUNROOF, SUNROOF_OPEN, SUNROOF_CLOSE,
+                    HEAT, HEAT_OPEN, HEAT_CLOSE,
+                    COOL, COOL_OPEN, COOL_CLOSE,
+                    PURIFY, PURIFY_OPEN, PURIFY_CLOSE,
+                    DEFROST, DEFROST_OPEN, DEFROST_CLOSE,
+                    SENTRY, SENTRY_OPEN, SENTRY_CLOSE -> true;
             default -> false;
         };
         if (namespace != null && namespace.matches("[A-Z][A-Z0-9_]{1,23}_EXTERNAL")) {
@@ -574,17 +607,40 @@ final class MiHomeVoice implements VoiceAdapter {
         if (!BrandConfig.LYNKCO.namespace.equals(namespace)) return null;
         return switch (command) {
             case WINDOW_TOGGLE -> LynkConfirmation.WINDOW_TOGGLE;
+            case WINDOW_VENT -> LynkConfirmation.VENT;
+            case WINDOW_OPEN -> LynkConfirmation.OPEN;
+            case WINDOW_CLOSE -> LynkConfirmation.CLOSE;
             case LOCK_TOGGLE -> LynkConfirmation.LOCK_TOGGLE;
+            case LOCK -> LynkConfirmation.LOCK;
+            case UNLOCK -> LynkConfirmation.UNLOCK;
             case TRUNK_TOGGLE -> LynkConfirmation.TRUNK_TOGGLE;
+            case TRUNK_OPEN -> LynkConfirmation.TRUNK_OPEN;
+            case TRUNK_CLOSE -> LynkConfirmation.TRUNK_CLOSE;
             case CLIMATE -> LynkConfirmation.CLIMATE;
+            case CLIMATE_OPEN -> LynkConfirmation.CLIMATE_OPEN;
+            case CLIMATE_CLOSE -> LynkConfirmation.CLIMATE_CLOSE;
             case FIND -> LynkConfirmation.FIND;
             case ENGINE -> LynkConfirmation.ENGINE;
+            case ENGINE_OPEN -> LynkConfirmation.ENGINE_OPEN;
+            case ENGINE_CLOSE -> LynkConfirmation.ENGINE_CLOSE;
             case SUNROOF -> LynkConfirmation.SUNROOF;
+            case SUNROOF_OPEN -> LynkConfirmation.SUNROOF_OPEN;
+            case SUNROOF_CLOSE -> LynkConfirmation.SUNROOF_CLOSE;
             case HEAT -> LynkConfirmation.HEAT;
+            case HEAT_OPEN -> LynkConfirmation.HEAT_OPEN;
+            case HEAT_CLOSE -> LynkConfirmation.HEAT_CLOSE;
             case COOL -> LynkConfirmation.COOL;
+            case COOL_OPEN -> LynkConfirmation.COOL_OPEN;
+            case COOL_CLOSE -> LynkConfirmation.COOL_CLOSE;
             case PURIFY -> LynkConfirmation.PURIFY;
+            case PURIFY_OPEN -> LynkConfirmation.PURIFY_OPEN;
+            case PURIFY_CLOSE -> LynkConfirmation.PURIFY_CLOSE;
             case DEFROST -> LynkConfirmation.DEFROST;
+            case DEFROST_OPEN -> LynkConfirmation.DEFROST_OPEN;
+            case DEFROST_CLOSE -> LynkConfirmation.DEFROST_CLOSE;
             case SENTRY -> LynkConfirmation.SENTRY;
+            case SENTRY_OPEN -> LynkConfirmation.SENTRY_OPEN;
+            case SENTRY_CLOSE -> LynkConfirmation.SENTRY_CLOSE;
             default -> null;
         };
     }

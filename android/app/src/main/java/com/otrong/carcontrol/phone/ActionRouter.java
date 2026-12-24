@@ -502,25 +502,21 @@ final class ActionRouter {
         BrandAdapter.Control control;
         if (toggle != null) {
             String function = toggle.functionName();
-            Map.Entry<CarAction, BrandAdapter.Control> selected = null;
-            for (var entry : app.activeBrand().resolve().entrySet()) {
-                BrandAdapter.Target target = entry.getValue().target();
-                if (target == null || !matchesLynkToggle(target, toggle)) continue;
-                if (selected != null) {
-                    app.reportMiHomeControl(proposal.label(), ControlStage.BLOCKED,
-                            "官方卡片有多个" + function + "按钮，请在穿戴端选择");
-                    return;
-                }
-                selected = entry;
+            LynkVoiceSelection selection = selectLynkVoiceControl(
+                    app.activeBrand().resolve(), toggle, proposal.direction());
+            if (selection.ambiguous()) {
+                app.reportMiHomeControl(proposal.label(), ControlStage.BLOCKED,
+                        "官方卡片有多个" + function + "按钮，请在穿戴端选择");
+                return;
             }
-            if (selected == null) {
+            if (selection.control() == null) {
                 String notice = liveControlNotice(controlPause(), false);
                 app.reportMiHomeControl(proposal.label(), ControlStage.BLOCKED,
                         notice.isEmpty() ? "未识别到可用的领克" + function + "按钮" : notice);
                 return;
             }
-            action = selected.getKey();
-            control = selected.getValue();
+            action = selection.action();
+            control = selection.control();
         } else {
             Map<CarAction, BrandAdapter.Control> controls = app.activeBrand().resolve();
             ResolvedVoiceControl resolved = resolveVoiceControl(controls, proposal.action(), proposal.direction());
@@ -531,7 +527,8 @@ final class ActionRouter {
         if (blocked.isEmpty()) {
             if (toggle != null && !app.widgets.hasValidReading(control.target().cardId())) {
                 blocked = "当前卡片状态不可读，请先刷新领克车况";
-            } else if (toggle == null && confirmations.switchStateCheckEnabled()) {
+            }
+            if (blocked.isEmpty() && confirmations.switchStateCheckEnabled()) {
                 blocked = proposal.directionBlock(control.wearDirection());
             }
         }
@@ -557,7 +554,7 @@ final class ActionRouter {
                     control.target(), null, control.target().title()));
         } else {
             result = dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, action, control.target(),
-                    lynkConfirmation(control.target()), proposal.label()));
+                    lynkVoiceConfirmation(control.target(), toggle), proposal.label()));
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
@@ -642,6 +639,11 @@ final class ActionRouter {
         if (!app.voiceEnabled() || pending.brand() != app.brand || !voiceTargetMatches(pending, control)) blocked = "车控授权或按钮已变化";
         else if (pending.toggle() != null && !app.widgets.hasValidReading(control.target().cardId())) {
             blocked = "当前卡片状态不可读，请先刷新领克车况";
+        } else if (pending.toggle() != null && pending.toggle().requiredDirection() != null
+                && confirmations.switchStateCheckEnabled()
+                && pending.toggle().requiredDirection() != control.wearDirection()) {
+            blocked = MiHomeVoice.formatDirectionBlockMessage(
+                    app.brand.namespace, pending.action(), pending.toggle().requiredDirection(), pending.title());
         }
         if (blocked.isEmpty() && app.brand.controls != null) {
             confirmLi(app.brand, pending.action(), control, LegacyEntry.MI_HOME,
@@ -663,29 +665,79 @@ final class ActionRouter {
         }
         DispatchResult result = blocked.isEmpty()
                 ? dispatchControl(new AuthorizedTarget(LegacyEntry.MI_HOME, null, pending.action(), control.target(),
-                        lynkConfirmation(control.target()), pending.title()))
+                        lynkVoiceConfirmation(control.target(), pending.toggle()), pending.title()))
                 : new DispatchResult("blocked", blocked);
         Log.i(TAG, "event=dispatch_result id=" + pending.id() + " type=voice_confirmation action="
                 + pending.action().id + " result=" + result.state());
         reportMiHomeResult(pending.title(), result);
     }
 
+    record LynkVoiceSelection(CarAction action, BrandAdapter.Control control, boolean ambiguous) {}
+
+    static LynkVoiceSelection selectLynkVoiceControl(
+            Map<CarAction, BrandAdapter.Control> controls,
+            LynkConfirmation toggle,
+            ControlDirection requiredDirection) {
+        if (controls == null || toggle == null) return new LynkVoiceSelection(null, null, false);
+        List<Map.Entry<CarAction, BrandAdapter.Control>> matches = new ArrayList<>();
+        for (var entry : controls.entrySet()) {
+            BrandAdapter.Control candidate = entry.getValue();
+            if (candidate == null || candidate.target() == null) continue;
+            if (matchesLynkToggle(candidate.target(), toggle)) {
+                matches.add(entry);
+            }
+        }
+        if (matches.isEmpty()) return new LynkVoiceSelection(null, null, false);
+        if (matches.size() == 1) {
+            var single = matches.get(0);
+            return new LynkVoiceSelection(single.getKey(), single.getValue(), false);
+        }
+        if (toggle == LynkConfirmation.CLOSE && requiredDirection == ControlDirection.CLOSE) {
+            boolean hasVent = false;
+            boolean hasFull = false;
+            for (var entry : matches) {
+                if ("车窗微开".equals(entry.getValue().target().lynkCategory())) hasVent = true;
+                else hasFull = true;
+            }
+            if (hasVent && hasFull && matches.size() == 2) {
+                List<Map.Entry<CarAction, BrandAdapter.Control>> closable = new ArrayList<>();
+                Map.Entry<CarAction, BrandAdapter.Control> unknown = null;
+                for (var entry : matches) {
+                    ControlDirection dir = entry.getValue().wearDirection();
+                    if (dir == ControlDirection.CLOSE) closable.add(entry);
+                    else if (dir == null && unknown == null) unknown = entry;
+                }
+                if (closable.size() == 1) {
+                    var chosen = closable.get(0);
+                    return new LynkVoiceSelection(chosen.getKey(), chosen.getValue(), false);
+                }
+                if (closable.isEmpty()) {
+                    var fallback = unknown != null ? unknown : matches.get(0);
+                    return new LynkVoiceSelection(fallback.getKey(), fallback.getValue(), false);
+                }
+            }
+        }
+        return new LynkVoiceSelection(null, null, true);
+    }
+
     static boolean matchesLynkToggle(BrandAdapter.Target target, LynkConfirmation toggle) {
         if (target == null || toggle == null) return false;
         return switch (toggle) {
-            case WINDOW_TOGGLE -> target.isLynkWindow();
-            case LOCK_TOGGLE -> target.isLynkLock();
-            case TRUNK_TOGGLE -> target.isLynkTrunk();
+            case WINDOW_TOGGLE, CLOSE -> target.isLynkWindow();
+            case VENT -> target.isLynkWindow() && "车窗微开".equals(target.lynkCategory());
+            case OPEN -> target.isLynkWindow() && !"车窗微开".equals(target.lynkCategory());
+            case LOCK_TOGGLE, LOCK, UNLOCK -> target.isLynkLock();
+            case TRUNK_TOGGLE, TRUNK_OPEN, TRUNK_CLOSE -> target.isLynkTrunk();
             case CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE -> target.isLynkClimate();
             case FIND -> target.isLynkFind();
             case ENGINE, ENGINE_OPEN, ENGINE_CLOSE -> target.isLynkEngine();
-            case SUNROOF -> target.isLynkSunroof();
+            case SUNROOF, SUNROOF_OPEN, SUNROOF_CLOSE -> target.isLynkSunroof();
             case SUNSHADE -> target.isLynkSunshade();
-            case HEAT -> target.isLynkHeat();
-            case COOL -> target.isLynkCool();
-            case PURIFY -> target.isLynkPurify();
-            case DEFROST -> target.isLynkDefrost();
-            case SENTRY -> target.isLynkSentry();
+            case HEAT, HEAT_OPEN, HEAT_CLOSE -> target.isLynkHeat();
+            case COOL, COOL_OPEN, COOL_CLOSE -> target.isLynkCool();
+            case PURIFY, PURIFY_OPEN, PURIFY_CLOSE -> target.isLynkPurify();
+            case DEFROST, DEFROST_OPEN, DEFROST_CLOSE -> target.isLynkDefrost();
+            case SENTRY, SENTRY_OPEN, SENTRY_CLOSE -> target.isLynkSentry();
             case CHARGE_PORT -> target.isLynkChargePort();
             default -> false;
         };
@@ -2260,6 +2312,21 @@ if (app.brand.externalControl())
         return lynkConfirmationForTarget(target);
     }
 
+    private LynkConfirmation lynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
+        if (app.brand != BrandConfig.LYNKCO || target == null || !app.widgets.hasValidReading(target.cardId())) {
+            return null;
+        }
+        return expectedLynkVoiceConfirmation(target, requestedToggle);
+    }
+
+    static LynkConfirmation expectedLynkVoiceConfirmation(BrandAdapter.Target target, LynkConfirmation requestedToggle) {
+        if (target == null) return null;
+        if (requestedToggle != null && requestedToggle.requiredDirection() != null) {
+            return requestedToggle;
+        }
+        return lynkConfirmationForTarget(target);
+    }
+
     static LynkConfirmation lynkConfirmationForTarget(BrandAdapter.Target target) {
         if (target == null) return null;
         LynkConfirmation marked = LynkConfirmation.forMark(target.lockState(), target.direction());
@@ -2275,16 +2342,16 @@ if (app.brand.externalControl())
             }
             return LynkConfirmation.WINDOW_TOGGLE;
         }
-        if (target.isLynkTrunk()) return LynkConfirmation.TRUNK_TOGGLE;
+        if (target.isLynkTrunk()) return LynkConfirmation.forTrunkDirection(target.direction());
         if (target.isLynkClimate()) return LynkConfirmation.forClimateDirection(target.direction());
         if (target.isLynkEngine()) return LynkConfirmation.forEngineDirection(target.direction());
-        if (target.isLynkSunroof()) return LynkConfirmation.SUNROOF;
+        if (target.isLynkSunroof()) return LynkConfirmation.forSunroofDirection(target.direction());
         if (target.isLynkSunshade()) return LynkConfirmation.SUNSHADE;
-        if (target.isLynkHeat()) return LynkConfirmation.HEAT;
-        if (target.isLynkCool()) return LynkConfirmation.COOL;
-        if (target.isLynkPurify()) return LynkConfirmation.PURIFY;
-        if (target.isLynkDefrost()) return LynkConfirmation.DEFROST;
-        if (target.isLynkSentry()) return LynkConfirmation.SENTRY;
+        if (target.isLynkHeat()) return LynkConfirmation.forHeatDirection(target.direction());
+        if (target.isLynkCool()) return LynkConfirmation.forCoolDirection(target.direction());
+        if (target.isLynkPurify()) return LynkConfirmation.forPurifyDirection(target.direction());
+        if (target.isLynkDefrost()) return LynkConfirmation.forDefrostDirection(target.direction());
+        if (target.isLynkSentry()) return LynkConfirmation.forSentryDirection(target.direction());
         if (target.isLynkChargePort()) return LynkConfirmation.CHARGE_PORT;
         return null;
     }
