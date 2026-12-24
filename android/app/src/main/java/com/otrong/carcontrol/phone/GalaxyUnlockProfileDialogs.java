@@ -168,6 +168,8 @@ final class GalaxyUnlockProfileDialogs {
             Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
             wake.setEnabled(reviewVehicle != null);
             wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        } else {
+            addGenericProbeSensitivitySettings(keyWake, app);
         }
         Switch charging = addActionToggle(keyWake, "手机充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
@@ -183,6 +185,33 @@ final class GalaxyUnlockProfileDialogs {
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
         return list;
     }
+    private void addGenericProbeSensitivitySettings(LinearLayout parent, GarageApp app) {
+        GenericKeyProbePolicy.Sensitivity[] modes = GenericKeyProbePolicy.Sensitivity.values();
+        String[] options = {
+                "智能双模（推荐） · 芯片白名单零唤醒守候 + 靠近直连快探",
+                "高灵敏常驻 · 持续高频主动探测（适配静默加密钥匙熄屏秒解）",
+                "省电优先 · 仅依靠蓝牙广播与亮屏唤醒短时探测"
+        };
+        Button selector = button("", null);
+        Runnable render = () -> selector.setText("连接探测灵敏度 · " + app.genericKey.probeSensitivity().label);
+        selector.setOnClickListener(v -> {
+            int selected = 0;
+            GenericKeyProbePolicy.Sensitivity current = app.genericKey.probeSensitivity();
+            for (int i = 0; i < modes.length; i++) {
+                if (modes[i] == current) selected = i;
+            }
+            planDialog("连接探测灵敏度").setSingleChoiceItems(options, selected, (dialog, index) -> {
+                app.genericKey.setProbeSensitivity(modes[index]);
+                render.run();
+                onChanged.run();
+                dialog.dismiss();
+            }).setNegativeButton("取消", null).show();
+        });
+        render.run();
+        add(parent, selector, 0);
+        add(parent, summary("针对红旗等配对后空闲不发广播的加密车钥匙，智能双模通过蓝牙芯片白名单兼顾熄屏秒连与待机省电；若实车熄屏走近响应偏慢可切至「高灵敏常驻」。"), 3);
+    }
+
     private void addWashSettings(LinearLayout parent, GarageApp app) {
         GalaxyWashMode wash = app.washMode;
         int[] values = {15, 30, 60, 0};

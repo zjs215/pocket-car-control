@@ -6,31 +6,75 @@ import android.bluetooth.BluetoothDevice;
 
 /**
  * Coordinates dual-mode, read-only GATT RSSI probing for paired encrypted BLE digital keys that
- * emit no legacy advertisements while idle:
+ * emit no matchable advertisements while idle:
  * <ul>
- *   <li>{@link Mode#DIRECT_FAST} ({@code autoConnect = false}) opens a bounded fast-connect window
- *       on wake triggers (screen on, leaving home Wi-Fi, car audio disconnect, cold start, or
- *       post-yield reconnect) for 1–3s door-side acquisition.</li>
+ *   <li>{@link Mode#DIRECT_FAST} ({@code autoConnect = false}) opens a bounded {@code 10s}
+ *       fast-connect window ({@code 900ms} retry / {@code 2.5s} timeout) on wake triggers (cold
+ *       start, screen on, leaving home Wi-Fi, car-audio disconnect, or post-yield reconnect) for
+ *       1–3s door-side acquisition.</li>
  *   <li>{@link Mode#PASSIVE_STANDBY} ({@code autoConnect = true}) offloads the bonded key's
- *       identity/IRK to the Bluetooth controller whitelist during screen-off away idle or smart
- *       {@code NetworkProximityArbiter.HOME} suppression with zero CPU wake polling.</li>
+ *       identity/IRK to the Bluetooth controller Resolving List + Filter Accept List during
+ *       screen-off {@code awayIdle} or smart {@code NetworkProximityArbiter.HOME} suppression
+ *       with zero short timers, passing {@code AWAY_TICK_INTERVAL_MS}/{@code HOME_TICK_INTERVAL_MS}
+ *       (15s) straight through to preserve HyperOS background battery discipline (PR #360).</li>
+ *   <li>{@link Sensitivity} tiers ({@code AUTO}, {@code HIGH}, {@code POWER_SAVE}) combine
+ *       standalone broadcast auto-classification with optional aggressive active probing for
+ *       vendor BT firmwares that throttle background {@code autoConnect = true} scan duty cycle.</li>
  * </ul>
- * Keys already observed emitting legacy BLE advertisements stay zero-connect while away/home so
- * background power discipline from HyperOS optimization (PR #360) is preserved.
  */
 final class GenericKeyProbePolicy {
     static final long PROBE_IDLE_MS = 18_000L;
+    static final long HIGH_PROBE_IDLE_MS = 1_000L;
+    static final long POST_LINK_BROADCAST_GRACE_MS = 60_000L;
+
     static final long PROBE_WINDOW_MS = 10_000L;
+    static final long PROBE_POWER_SAVE_WINDOW_MS = 8_000L;
+
     static final long PROBE_COOLDOWN_MS = 20_000L;
+    static final long PROBE_AWAY_RELEASE_MAX_MS = 60_000L;
+
+    static final long PROBE_HIGH_COOLDOWN_MS = 2_000L;
+    static final long PROBE_HIGH_SCREEN_ON_MAX_BACKOFF_MS = 3_000L;
+    static final long PROBE_HIGH_SCREEN_OFF_MAX_BACKOFF_MS = 6_000L;
+    static final long PROBE_HIGH_AWAY_RELEASE_MAX_MS = 12_000L;
+
+    static final long PROBE_POWER_SAVE_SCREEN_ON_MAX_BACKOFF_MS = 45_000L;
+    static final long PROBE_POWER_SAVE_SCREEN_OFF_MAX_BACKOFF_MS = 120_000L;
+
     static final long PROBE_MAX_CONTINUOUS_HOLD_MS = 60_000L;
     static final long PROBE_AWAY_RELEASE_HOLD_MS = 12_000L;
-    // Strictly below CarProximityEngine.SIGNAL_LOSS_MS (20s) so yielding a single-slot BLE link
-    // never drops in-cabin/near visit state while letting OEM PEPS grab the slot for ignition.
+
+    // Strictly above SELF_PROBE_DISCONNECT_GUARD_MS (1.8s) so an OEM vehicle-app GATT link
+    // established during the yield window is immediately recognized as external, and strictly below
+    // CarProximityEngine.SIGNAL_LOSS_MS (20s) so yielding never drops near/in-cabin visit state.
     static final long PROBE_NEAR_YIELD_MS = 2_500L;
     static final long PROBE_POST_UNLOCK_YIELD_MS = 2_500L;
     static final long SELF_PROBE_DISCONNECT_GUARD_MS = 1_800L;
 
     enum Mode { NONE, DIRECT_FAST, PASSIVE_STANDBY }
+
+    enum Sensitivity {
+        AUTO("auto", "智能双模（推荐）"),
+        HIGH("high", "高灵敏常驻"),
+        POWER_SAVE("power_save", "省电优先");
+
+        final String id;
+        final String label;
+
+        Sensitivity(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        static Sensitivity fromId(String raw) {
+            if (raw != null) {
+                for (Sensitivity value : values()) {
+                    if (value.id.equalsIgnoreCase(raw.trim())) return value;
+                }
+            }
+            return AUTO;
+        }
+    }
 
     record Decision(boolean shouldProbe, String targetAddress, Mode mode) {
         static final Decision STOP = new Decision(false, "", Mode.NONE);
@@ -44,31 +88,56 @@ final class GenericKeyProbePolicy {
         }
 
         boolean passiveAutoConnect() {
-            return mode == Mode.PASSIVE_STANDBY;
+            return shouldProbe && mode == Mode.PASSIVE_STANDBY;
+        }
+
+        boolean directFast() {
+            return shouldProbe && mode == Mode.DIRECT_FAST;
         }
     }
 
+    private Sensitivity sensitivity = Sensitivity.AUTO;
     private long lastSignalAtMs = -1L;
+    private long lastGattActiveAtMs = -1L;
     private long probeWindowUntilMs = -1L;
     private long probeConnectedSinceMs = -1L;
     private long nextProbeAtMs = -1L;
+    private int probeFailures;
+    private int awayReleaseStreak;
     private boolean broadcastObserved;
     private boolean passiveStandbyActive;
     private boolean nearYieldPending;
     private boolean postUnlockYieldPending;
+    private boolean wakeResetPending;
     private String activeProbeAddress = "";
     private String guardedSelfProbeAddress = "";
     private long selfProbeGuardUntilMs = -1L;
 
+    void setSensitivity(Sensitivity mode) {
+        Sensitivity next = mode == null ? Sensitivity.AUTO : mode;
+        if (this.sensitivity != next) {
+            this.sensitivity = next;
+            resetBackoff();
+        }
+    }
+
+    Sensitivity sensitivity() {
+        return sensitivity;
+    }
+
     void reset() {
         lastSignalAtMs = -1L;
+        lastGattActiveAtMs = -1L;
         probeWindowUntilMs = -1L;
         probeConnectedSinceMs = -1L;
         nextProbeAtMs = -1L;
+        probeFailures = 0;
+        awayReleaseStreak = 0;
         broadcastObserved = false;
         passiveStandbyActive = false;
         nearYieldPending = false;
         postUnlockYieldPending = false;
+        wakeResetPending = false;
         activeProbeAddress = "";
         guardedSelfProbeAddress = "";
         selfProbeGuardUntilMs = -1L;
@@ -76,7 +145,17 @@ final class GenericKeyProbePolicy {
 
     void onBroadcastSample(long nowElapsedMs) {
         lastSignalAtMs = nowElapsedMs;
-        broadcastObserved = true;
+        probeFailures = 0;
+        awayReleaseStreak = 0;
+        // Residual advertisements within 60s of an active GATT session (e.g. right after closing an
+        // official car app) suppress immediate probing without permanently classifying a silent
+        // encrypted key as cold-broadcast capable.
+        boolean withinPostLinkGrace = lastGattActiveAtMs >= 0L
+                && nowElapsedMs >= lastGattActiveAtMs
+                && (nowElapsedMs - lastGattActiveAtMs) <= POST_LINK_BROADCAST_GRACE_MS;
+        if (!withinPostLinkGrace) {
+            broadcastObserved = true;
+        }
         passiveStandbyActive = false;
         nearYieldPending = false;
         postUnlockYieldPending = false;
@@ -86,25 +165,44 @@ final class GenericKeyProbePolicy {
 
     void onConnectedRssiSample(long nowElapsedMs) {
         lastSignalAtMs = nowElapsedMs;
+        lastGattActiveAtMs = nowElapsedMs;
+        probeFailures = 0;
+    }
+
+    void onApproachSignalObserved() {
+        awayReleaseStreak = 0;
     }
 
     /** Called on wake triggers (screen on, leaving smart HOME, car audio disconnect) to open a fresh fast window. */
     void resetBackoff() {
+        probeFailures = 0;
+        awayReleaseStreak = 0;
         passiveStandbyActive = false;
         nearYieldPending = false;
+        wakeResetPending = true;
         if (probeWindowUntilMs <= 0L) {
             nextProbeAtMs = -1L;
         }
     }
 
-    /** Schedules a brief one-shot yield after unlock dispatch so single-slot OEM PEPS can take over. */
+    /** Schedules a brief one-shot 2.5s yield after unlock dispatch so single-slot OEM PEPS can take over. */
     void requestPostUnlockYield(long nowElapsedMs) {
+        awayReleaseStreak = 0;
         postUnlockYieldPending = true;
     }
 
     void onExternalGattActive() {
+        onExternalGattActive(-1L);
+    }
+
+    void onExternalGattActive(long nowElapsedMs) {
+        if (nowElapsedMs >= 0L) {
+            lastGattActiveAtMs = nowElapsedMs;
+        }
         probeWindowUntilMs = -1L;
         probeConnectedSinceMs = -1L;
+        probeFailures = 0;
+        awayReleaseStreak = 0;
         passiveStandbyActive = false;
         nearYieldPending = false;
         postUnlockYieldPending = false;
@@ -155,6 +253,10 @@ final class GenericKeyProbePolicy {
         return probeWindowUntilMs > nowElapsedMs;
     }
 
+    boolean hasPendingNearYield(long nowElapsedMs) {
+        return nearYieldPending && nextProbeAtMs > nowElapsedMs;
+    }
+
     Decision evaluate(long now,
                       boolean homeSuppressed,
                       boolean carAudioConnected,
@@ -165,6 +267,31 @@ final class GenericKeyProbePolicy {
                       boolean transactionBusy,
                       boolean settledAwayOrLockedFar,
                       boolean settledNearAfterUnlock) {
+        return evaluate(now, homeSuppressed, carAudioConnected, bleRecentlySeen, screenOn,
+                bondedTargetAddress, probeCurrentlyConnected, transactionBusy,
+                settledAwayOrLockedFar, settledNearAfterUnlock, sensitivity);
+    }
+
+    Decision evaluate(long now,
+                      boolean homeSuppressed,
+                      boolean carAudioConnected,
+                      boolean bleRecentlySeen,
+                      boolean screenOn,
+                      String bondedTargetAddress,
+                      boolean probeCurrentlyConnected,
+                      boolean transactionBusy,
+                      boolean settledAwayOrLockedFar,
+                      boolean settledNearAfterUnlock,
+                      Sensitivity activeSensitivity) {
+        Sensitivity tier = activeSensitivity == null ? Sensitivity.AUTO : activeSensitivity;
+        this.sensitivity = tier;
+        if (wakeResetPending) {
+            wakeResetPending = false;
+            if (probeWindowUntilMs > 0L && probeWindowUntilMs <= now) {
+                probeWindowUntilMs = -1L;
+            }
+            nextProbeAtMs = -1L;
+        }
         String target = bondedTargetAddress == null ? "" : bondedTargetAddress.trim();
         if (carAudioConnected || bleRecentlySeen || target.isEmpty()) {
             probeWindowUntilMs = -1L;
@@ -176,10 +303,12 @@ final class GenericKeyProbePolicy {
         }
 
         if (probeCurrentlyConnected) {
+            lastGattActiveAtMs = now;
             if (probeConnectedSinceMs < 0L) {
                 probeConnectedSinceMs = now;
             }
             probeWindowUntilMs = -1L;
+            probeFailures = 0;
             passiveStandbyActive = false;
             nearYieldPending = false;
             long heldMs = now - probeConnectedSinceMs;
@@ -193,7 +322,8 @@ final class GenericKeyProbePolicy {
                 }
                 if (settledAwayOrLockedFar && heldMs >= PROBE_AWAY_RELEASE_HOLD_MS) {
                     probeConnectedSinceMs = -1L;
-                    nextProbeAtMs = now + PROBE_COOLDOWN_MS;
+                    awayReleaseStreak = Math.min(awayReleaseStreak + 1, 4);
+                    nextProbeAtMs = now + computeAwayReleaseCooldownMs(tier, awayReleaseStreak);
                     return Decision.STOP;
                 }
                 if (settledNearAfterUnlock && heldMs >= PROBE_MAX_CONTINUOUS_HOLD_MS) {
@@ -210,19 +340,33 @@ final class GenericKeyProbePolicy {
         probeConnectedSinceMs = -1L;
 
         // Smart NetworkProximityArbiter.HOME: strict pause already returned earlier in GenericKeyService.
-        // Silent encrypted keys hang passive autoConnect=true in the BT controller whitelist so they can
-        // break the HOME deadlock without CPU polling; broadcast-confirmed keys stay zero-connect.
+        // - POWER_SAVE: strictly suppresses probing under HOME.
+        // - AUTO (and screen-off HIGH): silent encrypted keys hang passive autoConnect=true in the BT
+        //   controller whitelist with ZERO short timers (15s HOME_TICK_INTERVAL_MS passes straight
+        //   through), breaking the HOME deadlock without active page-scan drain; broadcast-confirmed
+        //   keys stay zero-connect in AUTO.
+        // - Screen-on HIGH: permits active DIRECT_FAST windows across HOME for instant courtyard response.
         if (homeSuppressed) {
-            probeWindowUntilMs = -1L;
-            nearYieldPending = false;
-            postUnlockYieldPending = false;
-            if (broadcastObserved || now < nextProbeAtMs) {
+            if (tier == Sensitivity.POWER_SAVE) {
+                probeWindowUntilMs = -1L;
                 passiveStandbyActive = false;
+                nearYieldPending = false;
+                postUnlockYieldPending = false;
                 return Decision.STOP;
             }
-            passiveStandbyActive = true;
-            activeProbeAddress = target;
-            return Decision.passive(target);
+            if (tier == Sensitivity.AUTO || !screenOn) {
+                probeWindowUntilMs = -1L;
+                nearYieldPending = false;
+                postUnlockYieldPending = false;
+                if ((tier == Sensitivity.AUTO && broadcastObserved) || now < nextProbeAtMs) {
+                    passiveStandbyActive = false;
+                    return Decision.STOP;
+                }
+                nextProbeAtMs = -1L;
+                passiveStandbyActive = true;
+                activeProbeAddress = target;
+                return Decision.passive(target);
+            }
         }
 
         if (probeWindowUntilMs > now) {
@@ -232,34 +376,68 @@ final class GenericKeyProbePolicy {
         }
         if (probeWindowUntilMs > 0L) {
             probeWindowUntilMs = -1L;
-            if (!broadcastObserved) {
-                passiveStandbyActive = true;
-                activeProbeAddress = target;
-                return Decision.passive(target);
+            probeFailures = Math.min(probeFailures + 1, 4);
+            if (tier == Sensitivity.AUTO) {
+                if (!broadcastObserved) {
+                    // PR #360 discipline: PASSIVE_STANDBY never sets a short nextProbeAtMs.
+                    nextProbeAtMs = -1L;
+                    passiveStandbyActive = true;
+                    activeProbeAddress = target;
+                    return Decision.passive(target);
+                }
+                nextProbeAtMs = now + PROBE_COOLDOWN_MS;
+                return Decision.STOP;
             }
-            nextProbeAtMs = now + PROBE_COOLDOWN_MS;
+            if (tier == Sensitivity.HIGH) {
+                long maxBackoff = screenOn ? PROBE_HIGH_SCREEN_ON_MAX_BACKOFF_MS : PROBE_HIGH_SCREEN_OFF_MAX_BACKOFF_MS;
+                long backoff = Math.min(PROBE_HIGH_COOLDOWN_MS << (probeFailures - 1), maxBackoff);
+                nextProbeAtMs = now + backoff;
+                return Decision.STOP;
+            }
+            // Sensitivity.POWER_SAVE
+            long maxBackoff = screenOn
+                    ? PROBE_POWER_SAVE_SCREEN_ON_MAX_BACKOFF_MS
+                    : PROBE_POWER_SAVE_SCREEN_OFF_MAX_BACKOFF_MS;
+            long backoff = Math.min(PROBE_COOLDOWN_MS << (probeFailures - 1), maxBackoff);
+            nextProbeAtMs = now + backoff;
             return Decision.STOP;
         }
 
         if (now < nextProbeAtMs) {
             return Decision.STOP;
         }
-        if (passiveStandbyActive && !broadcastObserved) {
+        if (tier == Sensitivity.AUTO && passiveStandbyActive && !broadcastObserved) {
+            nextProbeAtMs = -1L;
             activeProbeAddress = target;
             return Decision.passive(target);
         }
-        if (!nearYieldPending && lastSignalAtMs >= 0L && now - lastSignalAtMs < PROBE_IDLE_MS) {
+        long idleGraceMs = tier == Sensitivity.HIGH ? HIGH_PROBE_IDLE_MS : PROBE_IDLE_MS;
+        if (!nearYieldPending && lastSignalAtMs >= 0L && now - lastSignalAtMs < idleGraceMs) {
             return Decision.STOP;
         }
-        if (broadcastObserved && !screenOn && !nearYieldPending) {
+        if (tier != Sensitivity.HIGH && broadcastObserved && !screenOn && !nearYieldPending) {
             return Decision.STOP;
         }
         nearYieldPending = false;
         postUnlockYieldPending = false;
         passiveStandbyActive = false;
-        probeWindowUntilMs = now + PROBE_WINDOW_MS;
+        long windowMs = tier == Sensitivity.POWER_SAVE ? PROBE_POWER_SAVE_WINDOW_MS : PROBE_WINDOW_MS;
+        probeWindowUntilMs = now + windowMs;
         activeProbeAddress = target;
         return Decision.direct(target);
+    }
+
+    private static long computeAwayReleaseCooldownMs(Sensitivity tier, int streak) {
+        int shift = Math.max(0, Math.min(streak - 1, 3));
+        if (tier == Sensitivity.HIGH) {
+            return Math.min(3_000L << shift, PROBE_HIGH_AWAY_RELEASE_MAX_MS);
+        }
+        if (tier == Sensitivity.POWER_SAVE) {
+            return Math.min(PROBE_COOLDOWN_MS << shift, PROBE_POWER_SAVE_SCREEN_OFF_MAX_BACKOFF_MS);
+        }
+        // AUTO: first away-release uses exact 20s PROBE_COOLDOWN_MS; consecutive stationary FAR
+        // releases (e.g. bedroom above garage) escalate up to 60s so vehicle 12V BLE sleeps.
+        return Math.min(PROBE_COOLDOWN_MS << shift, PROBE_AWAY_RELEASE_MAX_MS);
     }
 
     long clampTickDelayMs(long baseDelayMs, boolean probeConnected, long nowElapsedMs) {
@@ -267,10 +445,11 @@ final class GenericKeyProbePolicy {
     }
 
     /**
-     * Clamps the next service tick delay so active ranging, DIRECT_FAST windows, in-window
-     * {@link GalaxyConnectedRssi#PROBE_RETRY_MS} retries, and scheduled {@code nextProbeAtMs}
-     * wakeups (yield / cooldown) fire on time. PASSIVE_STANDBY never arms a short timer, so
-     * PR #360's 15s {@code awayIdle}/{@code HOME} tick interval remains completely untouched.
+     * Clamps the next service tick delay so active ranging, {@link Mode#DIRECT_FAST} windows,
+     * in-window {@link GalaxyConnectedRssi#PROBE_RETRY_MS} retries, and scheduled
+     * {@code nextProbeAtMs} wakeups (yield / cooldown) fire on time. {@link Mode#PASSIVE_STANDBY}
+     * never arms {@code probeWindowUntilMs} or {@code nextProbeAtMs}, so PR #360's 15s
+     * {@code awayIdle}/{@code HOME} tick interval passes straight through untouched.
      */
     long clampTickDelayMs(long baseDelayMs, boolean probeConnected, long nowElapsedMs, long rssiRetryDelayMs) {
         if (probeConnected) {

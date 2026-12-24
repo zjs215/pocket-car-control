@@ -582,9 +582,11 @@ public final class GenericKeyService extends Service {
                     || refreshCoordinator.inFlight()
                     || pendingGattDisconnectLock != null
                     || runtime.hasPendingCarAudioDeparture();
-            var primaryPolicy = engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK);
+            boolean useLockPolicy = run.lock() && !runtime.arbiter.home();
+            var primaryPolicy = engine.activePolicy(useLockPolicy ? ControlDirection.LOCK : ControlDirection.UNLOCK);
             boolean settledAway = !transactionBusy && (primaryPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY
-                    || (engine.isInferredLocked() && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR));
+                    || ((engine.isInferredLocked() || runtime.arbiter.home())
+                            && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR));
             boolean settledNear = !transactionBusy && engine.unlockConsumedForVisit()
                     && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR;
             String bondedTarget = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, app.genericKey.profile());
@@ -598,7 +600,8 @@ public final class GenericKeyService extends Service {
                     probeConnected,
                     transactionBusy,
                     settledAway,
-                    settledNear);
+                    settledNear,
+                    app.genericKey.probeSensitivity());
             if (!decision.shouldProbe()) {
                 if (connectedRssi != null && connectedRssi.probeMode()) {
                     stopConnectedRssi();
@@ -608,7 +611,7 @@ public final class GenericKeyService extends Service {
             target = decision.targetAddress();
             passiveAutoConnect = decision.passiveAutoConnect();
         } else {
-            probePolicy.onExternalGattActive();
+            probePolicy.onExternalGattActive(now);
             if (bleRecentlySeen) {
                 return;
             }
@@ -626,10 +629,11 @@ public final class GenericKeyService extends Service {
         }
         connectedRssi.setProbeMode(probing);
         connectedRssi.setAutoConnect(passiveAutoConnect);
-        boolean sustainedNearInCar = !runtime.arbiter.home()
-                && engine.unlockConsumedForVisit()
-                && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
-                        == GalaxyProximityPolicy.Band.NEAR;
+        boolean sustainedNearInCar = runtime.carAudioConnected()
+                || (!runtime.arbiter.home()
+                        && engine.unlockConsumedForVisit()
+                        && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
+                                == GalaxyProximityPolicy.Band.NEAR);
         connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar));
         connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, activeTarget));
     }
@@ -731,6 +735,7 @@ public final class GenericKeyService extends Service {
             runtime.observeBleNearForCarAudio(sample.rssi(), engine.farDbm(), sample.atElapsedMs());
             if (sample.rssi() > engine.farDbm() + 3) {
                 clearGattDisconnectLockGrace();
+                probePolicy.onApproachSignalObserved();
             }
             if (runtime.arbiter.home()) return;
             quickNoticeRssi.receive(sample.rssi(), sample.atElapsedMs(), now);
@@ -862,6 +867,7 @@ public final class GenericKeyService extends Service {
                 || engine.observed() != null
                 || (gattConnected && connectedRssi != null && connectedRssi.measuring())
                 || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
+                || probePolicy.hasPendingNearYield(now)
                 || pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()) {
             keepAwakeForRanging(now);

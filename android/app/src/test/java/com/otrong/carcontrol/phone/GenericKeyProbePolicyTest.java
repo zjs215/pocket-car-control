@@ -11,7 +11,7 @@ public final class GenericKeyProbePolicyTest {
     private static final String OTHER_MAC = "DD:EE:FF:44:55:66";
 
     @Test
-    public void coldStartOpensDirectFastWindowAndClampsAwayIdleAndRssiRetryTicks() {
+    public void coldStartOpens10sDirectFastWindowAndClampsAwayIdleAnd900msRssiRetryTicks() {
         GenericKeyProbePolicy policy = new GenericKeyProbePolicy();
 
         // Cold start (no prior signal) opens a 10s DIRECT_FAST window immediately at t = 0
@@ -40,7 +40,7 @@ public final class GenericKeyProbePolicyTest {
     }
 
     @Test
-    public void silentKeyTransitionsToPassiveStandbyAfterDirectWindowAndWakesOnScreenOn() {
+    public void silentKeyTransitionsToPassiveStandbyWithZeroShortTimersAndWakesOnScreenOn() {
         GenericKeyProbePolicy policy = new GenericKeyProbePolicy();
 
         // Window 1: [0, 10_000) in DIRECT_FAST
@@ -50,14 +50,15 @@ public final class GenericKeyProbePolicyTest {
         assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
                 policy.evaluate(9_999L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
 
-        // Window expires at 10_000 -> silent key switches to hardware-whitelist PASSIVE_STANDBY (autoConnect = true)
+        // Expires at 10_000 -> silent key switches immediately to hardware-whitelist PASSIVE_STANDBY (autoConnect = true)
         GenericKeyProbePolicy.Decision standby = policy.evaluate(
                 10_000L, false, false, false, false, KEY_MAC, false, false, false, false);
         assertTrue(standby.shouldProbe());
         assertEquals(GenericKeyProbePolicy.Mode.PASSIVE_STANDBY, standby.mode());
         assertTrue(standby.passiveAutoConnect());
+        assertFalse(policy.hasActiveWindow(10_000L));
 
-        // PR #360 power discipline: PASSIVE_STANDBY never clamps the 15s awayIdle tick
+        // PR #360 power discipline: PASSIVE_STANDBY NEVER sets a short nextProbeAtMs and passes 15s awayIdle untouched!
         assertEquals(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS,
                 policy.clampTickDelayMs(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS, false, 12_000L));
 
@@ -89,47 +90,97 @@ public final class GenericKeyProbePolicyTest {
         assertEquals("", policy.filterExternalGattAddress(KEY_MAC, false, "", 11_200L));
         assertTrue(policy.isSelfProbeOwnedAddress(KEY_MAC, false, "", 11_200L));
 
-        // After guard expires, an official-app connection on KEY_MAC is recognized as genuine external GATT
+        // After 1.8s guard expires (strictly before 2.5s PROBE_NEAR_YIELD_MS finishes), an official-app
+        // connection on KEY_MAC is recognized as genuine external GATT
+        assertTrue(GenericKeyProbePolicy.PROBE_NEAR_YIELD_MS > GenericKeyProbePolicy.SELF_PROBE_DISCONNECT_GUARD_MS);
         assertEquals(KEY_MAC, policy.filterExternalGattAddress(KEY_MAC, false, "", 12_000L));
         assertFalse(policy.isSelfProbeOwnedAddress(KEY_MAC, false, "", 12_000L));
     }
 
     @Test
-    public void homeSmartSuppressionAllowsPassiveStandbyOnlyForSilentKeysAndNeverBreaksCarAudio() {
+    public void homeSmartSuppressionAndBroadcastClassificationIsolateSilentVsBeaconKeys() {
         GenericKeyProbePolicy silent = new GenericKeyProbePolicy();
 
-        // Silent encrypted key under smart HOME enters PASSIVE_STANDBY to break arbiter deadlock
+        // 1. Silent encrypted key under smart HOME enters PASSIVE_STANDBY to break arbiter deadlock
+        // while keeping 15s HOME_TICK_INTERVAL_MS completely untouched (PR #360 boundary)
         GenericKeyProbePolicy.Decision homeDecision = silent.evaluate(
                 1_000L, true, false, false, false, KEY_MAC, false, false, false, false);
         assertTrue(homeDecision.shouldProbe());
         assertEquals(GenericKeyProbePolicy.Mode.PASSIVE_STANDBY, homeDecision.mode());
         assertTrue(homeDecision.passiveAutoConnect());
-        // Tick stays at 15s HOME interval with zero CPU wake polling
         assertEquals(GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
                 silent.clampTickDelayMs(GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS, false, 2_000L));
 
         // Already connected probe stays active under smart HOME so 500ms RSSI samples can exit HOME
         assertTrue(silent.evaluate(3_000L, true, false, false, false, KEY_MAC, true, false, false, false).shouldProbe());
 
-        // Car audio, recent BLE broadcast, and empty target always suppress probing
-        assertFalse(silent.evaluate(4_000L, false, true, false, true, KEY_MAC, false, false, false, false).shouldProbe());
-        assertFalse(silent.evaluate(4_000L, false, false, true, true, KEY_MAC, false, false, false, false).shouldProbe());
-        assertFalse(silent.evaluate(4_000L, false, false, false, true, "", false, false, false, false).shouldProbe());
+        // Residual broadcast within 60s of an active GATT link suppresses immediate probing without
+        // permanently classifying the silent key as cold-broadcast capable
+        silent.onBroadcastSample(10_000L);
+        assertFalse(silent.isBroadcastObserved());
 
-        // Broadcast-observed key stays zero-connect in both HOME and screen-off away idle
+        // Car audio, recent BLE broadcast, and empty target always suppress probing
+        assertFalse(silent.evaluate(11_000L, false, true, false, true, KEY_MAC, false, false, false, false).shouldProbe());
+        assertFalse(silent.evaluate(11_000L, false, false, true, true, KEY_MAC, false, false, false, false).shouldProbe());
+        assertFalse(silent.evaluate(11_000L, false, false, false, true, "", false, false, false, false).shouldProbe());
+
+        // 2. Cold standalone broadcast key stays zero-connect in both HOME and screen-off away idle
         GenericKeyProbePolicy beacon = new GenericKeyProbePolicy();
         beacon.onBroadcastSample(10_000L);
         assertTrue(beacon.isBroadcastObserved());
         assertFalse(beacon.evaluate(25_000L, false, false, false, true, KEY_MAC, false, false, false, false).shouldProbe());
         assertFalse(beacon.evaluate(35_000L, true, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
         assertFalse(beacon.evaluate(35_000L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
-        // Only interactive screen-on after PROBE_IDLE_MS falls back to a bounded DIRECT_FAST window
+        // Only interactive screen-on after PROBE_IDLE_MS (18s) falls back to a bounded DIRECT_FAST window
         assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
                 beacon.evaluate(35_000L, false, false, false, true, KEY_MAC, false, false, false, false).mode());
     }
 
     @Test
-    public void settledNearAndPostUnlockYieldForPepsAndCooldownNextProbeAtMsIsClamped() {
+    public void threeTierSensitivityEnforcesHighResponsivenessAndPowerSaveDiscipline() {
+        // 1. HIGH tier: 1s idle grace, 10s DIRECT_FAST window, short clamped screen-off backoff (2s -> 4s -> 6s),
+        // screen-on HOME allows active DIRECT_FAST while screen-off HOME parks in zero-short-timer PASSIVE_STANDBY
+        GenericKeyProbePolicy high = new GenericKeyProbePolicy();
+        high.setSensitivity(GenericKeyProbePolicy.Sensitivity.HIGH);
+        assertEquals(GenericKeyProbePolicy.Sensitivity.HIGH,
+                GenericKeyProbePolicy.Sensitivity.fromId("high"));
+
+        high.onBroadcastSample(1_000L);
+        assertFalse(high.evaluate(1_500L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                high.evaluate(2_001L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
+
+        // Window [2_001, 12_001) expires -> 2s screen-off cooldown, clamping 15s awayIdle tick down to 2_000ms
+        assertFalse(high.evaluate(12_001L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(2_000L,
+                high.clampTickDelayMs(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS, false, 12_001L));
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                high.evaluate(14_001L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
+
+        // Screen-on under HOME runs DIRECT_FAST; screen-off under HOME parks in PASSIVE_STANDBY without clamping 15s HOME tick
+        high.resetBackoff();
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                high.evaluate(30_000L, true, false, false, true, KEY_MAC, false, false, false, false).mode());
+        GenericKeyProbePolicy.Decision highHomeScreenOff = high.evaluate(
+                31_000L, true, false, false, false, KEY_MAC, false, false, false, false);
+        assertEquals(GenericKeyProbePolicy.Mode.PASSIVE_STANDBY, highHomeScreenOff.mode());
+        assertEquals(GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                high.clampTickDelayMs(GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS, false, 31_000L));
+
+        // 2. POWER_SAVE tier: 8s window, exponential backoff (20s -> 40s -> 80s -> 120s screen-off), STOP under HOME
+        GenericKeyProbePolicy powerSave = new GenericKeyProbePolicy();
+        powerSave.setSensitivity(GenericKeyProbePolicy.Sensitivity.POWER_SAVE);
+        assertFalse(powerSave.evaluate(0L, true, false, false, true, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                powerSave.evaluate(0L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
+        assertFalse(powerSave.evaluate(8_000L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertFalse(powerSave.evaluate(27_999L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                powerSave.evaluate(28_000L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
+    }
+
+    @Test
+    public void settledNearAndPostUnlockYield2500msForPepsAndCooldownNextProbeAtMsIsClamped() {
         GenericKeyProbePolicy policy = new GenericKeyProbePolicy();
 
         // Connected probe starts holding at t = 1_000
@@ -141,12 +192,14 @@ public final class GenericKeyProbePolicyTest {
 
         // At 61_000 (held 60s settled near after unlock, no pending proposal), yields for 2.5s (< 20s SIGNAL_LOSS_MS)
         assertFalse(policy.evaluate(61_000L, false, false, false, false, KEY_MAC, true, false, false, true).shouldProbe());
+        assertTrue(policy.hasPendingNearYield(62_000L));
         long yieldDelay = policy.clampTickDelayMs(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS, false, 61_000L);
         assertEquals(GenericKeyProbePolicy.PROBE_NEAR_YIELD_MS, yieldDelay);
 
         // Re-opens immediately after 2.5s yield (at 63_500) without waiting 18s PROBE_IDLE_MS
         assertFalse(policy.evaluate(63_000L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
-        assertTrue(policy.evaluate(63_500L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                policy.evaluate(63_500L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
 
         // One-shot post-unlock yield gives OEM PEPS an immediate 2.5s slot right after unlock completes
         assertTrue(policy.evaluate(70_000L, false, false, false, false, KEY_MAC, true, false, false, false).shouldProbe());
@@ -154,15 +207,22 @@ public final class GenericKeyProbePolicyTest {
         assertFalse(policy.evaluate(71_000L, false, false, false, false, KEY_MAC, true, false, false, false).shouldProbe());
         assertEquals(GenericKeyProbePolicy.PROBE_POST_UNLOCK_YIELD_MS,
                 policy.clampTickDelayMs(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS, false, 71_000L));
-        assertTrue(policy.evaluate(73_500L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertEquals(GenericKeyProbePolicy.Mode.DIRECT_FAST,
+                policy.evaluate(73_500L, false, false, false, false, KEY_MAC, false, false, false, false).mode());
 
         // When locked & settled away for >= 12s, releases into 20s cooldown; regular nextProbeAtMs MUST be clamped
         assertTrue(policy.evaluate(80_000L, false, false, false, false, KEY_MAC, true, false, true, false).shouldProbe());
         assertFalse(policy.evaluate(92_000L, false, false, false, false, KEY_MAC, true, false, true, false).shouldProbe());
-        // At t = 109_000, 3_000ms remain until nextProbeAtMs = 112_000 (must clamp below 15_000ms awayIdle tick!)
+        // At t = 109_000, 3_000ms remain until nextProbeAtMs = 112_000 (clamps below 15_000ms awayIdle tick!)
         assertEquals(3_000L, policy.clampTickDelayMs(GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS, false, 109_000L));
         assertFalse(policy.evaluate(111_999L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
         assertTrue(policy.evaluate(112_000L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+
+        // Second consecutive stationary FAR release escalates to 40s so bedroom-above-garage lets vehicle 12V sleep
+        assertTrue(policy.evaluate(115_000L, false, false, false, false, KEY_MAC, true, false, true, false).shouldProbe());
+        assertFalse(policy.evaluate(127_000L, false, false, false, false, KEY_MAC, true, false, true, false).shouldProbe());
+        assertFalse(policy.evaluate(166_999L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
+        assertTrue(policy.evaluate(167_000L, false, false, false, false, KEY_MAC, false, false, false, false).shouldProbe());
     }
 
     @Test
