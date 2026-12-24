@@ -3881,7 +3881,9 @@ test('charging ETA phrases render purple charging dot and remain visible under m
   assert.equal(link.page.motionDotColor, '#c7a7ff')
   assert.equal(link.page.motion, '预计01小时25分钟充满')
 
-  link.reply({
+  const doneLink = start(roundSingleFixture())
+  doneLink.hello({ brand: 'BYD', brandName: '比亚迪', features: ['confirm', 'cancel', 'refresh'] })
+  doneLink.reply({
     brand: 'BYD',
     brandName: '比亚迪',
     brandControls: true,
@@ -3891,6 +3893,6 @@ test('charging ETA phrases render purple charging dot and remain visible under m
     controlDirections: { lock: 'lock', climate: 'open' },
     vehicle: { totalKm: 510, electricPercent: 100, motion: '已充满', updatedAt: 1700001260000, updatedLabel: '20:11' }
   })
-  assert.equal(link.page.motion, '')
-  assert.equal(link.page.motionDotColor, '#8999a6')
+  assert.equal(doneLink.page.motion, '')
+  assert.equal(doneLink.page.motionDotColor, '#8999a6')
 })
