@@ -92,7 +92,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_GEELY = new AutomakerGroup(
             "geely", "吉利控股集团", "吉利控股", "吉利银河 · 领克 · 吉利汽车 · 极氪 · 沃尔沃 · 极越", 10);
     static final AutomakerGroup GROUP_SAIC = new AutomakerGroup(
-            "saic", "上汽集团", "上汽集团", "MG 名爵 · 荣威 · 智己 · 上汽大众 · 别克 · 五菱", 20);
+            "saic", "上汽集团", "上汽集团", "MG 名爵 · 荣威 · 智己 · 上汽大众 · 别克 · 五菱 · 宝骏", 20);
     static final AutomakerGroup GROUP_CHERY = new AutomakerGroup(
             "chery", "奇瑞控股集团", "奇瑞控股", "奇瑞 · 捷途 · 星途 · iCAR · 奇瑞QQ", 30);
     static final AutomakerGroup GROUP_CHANGAN = new AutomakerGroup(
@@ -178,16 +178,18 @@ final class BrandDirectory {
                 "上汽大众 大众 斯柯达 svw vw volkswagen skoda shangqidazhong sqdz id3 id4x id6x 帕萨特 途观 朗逸", 4);
         register(map, "buick", GROUP_SAIC, "上汽通用 iBuick",
                 "别克 上汽通用 通用 ibuick buick bieke bk gl8 昂科威 君越 微蓝 e5", 5);
-        register(map, "wuling", GROUP_SAIC, "上汽通用五菱 / 宝骏",
-                "五菱 五菱汽车 上汽通用五菱 宝骏 菱菱邦 wuling baojun sgmw wulingqiche wl 缤果 宏光 星光 云朵 悦也", 6);
+        register(map, "wuling", GROUP_SAIC, "上汽通用五菱",
+                "五菱 五菱汽车 上汽通用五菱 菱菱邦 wuling sgmw wulingqiche wl 缤果 宏光 星光 凯捷 佳辰 星辰 星驰", 6);
+        register(map, "baojun", GROUP_SAIC, "上汽通用五菱宝骏汽车+",
+                "宝骏 宝骏汽车 宝骏汽车+ 上汽通用五菱 baojun baojunplus sgmw 云朵 云海 悦也 享境 kiwi 华境", 7);
         register(map, "onstar", GROUP_SAIC, "上汽通用安吉星（凯迪拉克 / 别克 / 雪佛兰）",
-                "安吉星 上汽通用 凯迪拉克 雪佛兰 别克 onstar cadillac chevrolet buick anjixing", 7);
+                "安吉星 上汽通用 凯迪拉克 雪佛兰 别克 onstar cadillac chevrolet buick anjixing", 8);
         register(map, "cadillac", GROUP_SAIC, "上汽通用凯迪拉克",
-                "凯迪拉克 上汽通用 cadillac mycadillac kaidilake iq傲歌 锐歌 ct5 xt5", 8);
+                "凯迪拉克 上汽通用 cadillac mycadillac kaidilake iq傲歌 锐歌 ct5 xt5", 9);
         register(map, "chevrolet", GROUP_SAIC, "上汽通用雪佛兰",
-                "雪佛兰 上汽通用 chevrolet mychevy xuefolan", 9);
+                "雪佛兰 上汽通用 chevrolet mychevy xuefolan", 10);
         register(map, "maxus", GROUP_SAIC, "上汽大通 MAXUS",
-                "上汽大通 大通 maxus shangqidatong", 10);
+                "上汽大通 大通 maxus shangqidatong", 11);
 
         // 3. 奇瑞控股集团
         register(map, "chery", GROUP_CHERY, "含风云 / 瑞虎 / 艾瑞泽",
