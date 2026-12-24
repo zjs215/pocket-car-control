@@ -3,7 +3,7 @@
  * One-click bootstrapper for the Pocket Car Control Feishu Bitable Feedback Kanban table.
  *
  * Creates a fresh table named "口袋车控用户反馈与日志看板" inside an existing Feishu Bitable app
- * with all 12 standardized columns (exact types + pre-configured status/category options) and
+ * with all 13 standardized columns (exact types + pre-configured status/category options + 回复内容) and
  * a Kanban view grouped by "处理状态", then prints the `FEISHU_BITABLE_TABLE_ID` to bind in Worker Secrets.
  *
  * Usage:
@@ -95,6 +95,7 @@ async function main() {
         ],
       },
     },
+    { field_name: "回复内容", type: 1 },
   ];
 
   const createTableResp = await fetch(
@@ -140,7 +141,7 @@ async function main() {
   );
   const viewData = await viewResp.json();
 
-  console.log("Successfully initialized Feishu Bitable Feedback Kanban!");
+  console.log("Successfully initialized Feishu Bitable Feedback Kanban (13 columns)!");
   console.log(`FEISHU_BITABLE_TABLE_ID=${tableId}`);
   if (viewData.code === 0) {
     console.log(`Created Kanban View ID: ${viewData.data?.view?.view_id}`);

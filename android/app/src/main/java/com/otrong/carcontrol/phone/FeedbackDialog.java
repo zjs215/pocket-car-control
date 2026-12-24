@@ -96,6 +96,9 @@ final class FeedbackDialog {
                 13f, palette.muted(), false);
         intro.setLineSpacing(dp(activity, 3), 1f);
         body.addView(intro);
+        final AlertDialog[] dialogHolder = new AlertDialog[]{null};
+        MyFeedbackDialog.attachHeaderEntryCard(
+                activity, app, dialogs, host, body, () -> dialogHolder[0]);
 
         TextView catLabel = makeText(activity, "问题分类", 13.5f, palette.ink(), true);
         addWithTopMargin(body, catLabel, dp(activity, 14));
@@ -181,6 +184,7 @@ final class FeedbackDialog {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("提交反馈", null)
                 .show();
+        dialogHolder[0] = dialog;
         ThemeDialogs.bindRotaryScroll(dialog, scroll);
 
         final String explicitTrim = explicitSnapshotJson == null ? "" : explicitSnapshotJson.trim();
@@ -453,11 +457,15 @@ final class FeedbackDialog {
                         if (activity.isFinishing() || activity.isDestroyed()) return;
                         dialog.dismiss();
                         if (res.success()) {
-                            FeedbackUploader.recordLocalSubmission(activity, System.currentTimeMillis());
+                            long submittedAtMs = System.currentTimeMillis();
+                            FeedbackUploader.recordLocalSubmission(activity, submittedAtMs);
+                            FeedbackHistoryStore.recordSubmission(
+                                    activity, res.feedbackId(), res.userToken(), payload, submittedAtMs);
                             if (app != null) {
                                 app.note("意见反馈已提交", "反馈单号 " + res.feedbackId(), false);
                             }
-                            showSuccessReceipt(activity, dialogs, res.feedbackId(),
+                            showSuccessReceipt(activity, app, dialogs, host,
+                                    res.feedbackId(), res.userToken(),
                                     !payload.snapshotJson().isEmpty());
                         } else {
                             String fallbackText = FeedbackUploader.formatClipboardFallback(
@@ -595,22 +603,32 @@ final class FeedbackDialog {
     }
 
     private static void showSuccessReceipt(Activity activity,
+                                           GarageApp app,
                                            ThemeDialogs dialogs,
+                                           Host host,
                                            String feedbackId,
+                                           String userToken,
                                            boolean includedSnapshot) {
         String idText = feedbackId == null || feedbackId.isEmpty() ? "已登记" : feedbackId;
+        String normToken = FeedbackHistoryStore.normalizeUserToken(userToken);
+        String copyCode = !normToken.isEmpty() && !"已登记".equals(idText)
+                ? (idText + "#" + normToken)
+                : idText;
         String artifactLabel = includedSnapshot ? "反馈、脱敏日志与组件快照" : "反馈与脱敏日志";
         dialogs.builder()
                 .setTitle("反馈提交成功")
-                .setMessage("您的" + artifactLabel + "已同步至开发者看板。\n\n反馈单号：" + idText
-                        + "\n\n如需跟进进度可保留该单号；也可关注微信公众号，第一时间获取新品牌上线与版本更新通知。")
+                .setMessage("您的" + artifactLabel + "已同步至开发者看板，并已自动存入「我的反馈」，"
+                        + "可随时在应用内查看处理状态与开发者回复。\n\n反馈单号：" + idText)
                 .setNegativeButton("完成", null)
-                .setNeutralButton("关注公众号", (d, w) ->
-                        SocialFollowHub.show(activity, dialogs, SocialFollowHub.Channel.WECHAT))
-                .setPositiveButton("复制单号", (d, w) -> {
-                    copyToClipboard(activity, "口袋车控反馈单号", idText);
-                    Toast.makeText(activity, "已复制反馈单号 " + idText, Toast.LENGTH_SHORT).show();
+                .setNeutralButton(normToken.isEmpty() ? "复制单号" : "复制找回码", (d, w) -> {
+                    copyToClipboard(activity, "口袋车控反馈找回码", copyCode);
+                    String tip = normToken.isEmpty()
+                            ? ("已复制反馈单号 " + idText)
+                            : "已复制单号与找回码（重装应用后可凭此恢复）";
+                    Toast.makeText(activity, tip, Toast.LENGTH_SHORT).show();
                 })
+                .setPositiveButton("查看我的反馈", (d, w) ->
+                        MyFeedbackDialog.show(activity, app, dialogs, host, null))
                 .show();
     }
 

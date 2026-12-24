@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS feedback_items (
   contact TEXT NOT NULL DEFAULT '',
   ip_day_hash TEXT NOT NULL,
   read_token_hash TEXT NOT NULL,
+  user_token_hash TEXT NOT NULL DEFAULT '',
+  feishu_record_id TEXT NOT NULL DEFAULT '',
+  ticket_status TEXT NOT NULL DEFAULT '待排查',
+  reply_content TEXT NOT NULL DEFAULT '',
+  replied_at INTEGER,
+  status_updated_at INTEGER,
   diag_txt_gzip BLOB,
   diag_txt_bytes INTEGER NOT NULL DEFAULT 0,
   snap_json_gzip BLOB,
@@ -39,3 +45,9 @@ CREATE TABLE IF NOT EXISTS used_challenges (
 );
 
 CREATE INDEX IF NOT EXISTS idx_challenges_expires ON used_challenges(expires_at);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+  key TEXT PRIMARY KEY,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  cursor_value TEXT NOT NULL DEFAULT ''
+);
