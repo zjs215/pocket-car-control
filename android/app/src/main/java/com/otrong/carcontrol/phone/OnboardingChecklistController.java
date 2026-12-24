@@ -32,6 +32,7 @@ final class OnboardingChecklistController {
         void completeWidgetOrControlStep();
         void openKeepAliveGuide();
         void scrollToWearableOrVoice();
+        default void openVideoTutorials() {}
     }
 
     private final PhoneUiKit ui;
@@ -162,6 +163,10 @@ final class OnboardingChecklistController {
 
             ui.add(cardView, row, i == 0 ? 10 : 6);
         }
+        TextView videoLink = ui.text(SocialFollowHub.ONBOARDING_VIDEO_LINK_TEXT, 12, PhoneUiKit.MINT, false);
+        videoLink.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(2));
+        videoLink.setOnClickListener(v -> actions.openVideoTutorials());
+        ui.add(cardView, videoLink, 6);
         cardView.setVisibility(View.GONE);
         return cardView;
     }

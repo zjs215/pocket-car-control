@@ -469,6 +469,9 @@ public final class MainActivity extends Activity {
                                     new Rect(0, 0, wearPanel.getWidth(), dp(160)), true));
                         }
                     }
+                    @Override public void openVideoTutorials() {
+                        SocialFollowHub.show(MainActivity.this, dialogs, SocialFollowHub.Channel.BILIBILI);
+                    }
                 });
     }
 

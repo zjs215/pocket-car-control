@@ -498,6 +498,13 @@ final class WearDialStudioDialog {
                 }), 8);
 
         ui.add(tab, detailsCard, 8);
+
+        TextView showcaseLink = ui.text(SocialFollowHub.DIAL_SHOWCASE_LINK_TEXT, 12, PhoneUiKit.MINT, false);
+        showcaseLink.setGravity(Gravity.CENTER_HORIZONTAL);
+        showcaseLink.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(4));
+        showcaseLink.setOnClickListener(v ->
+                SocialFollowHub.show(activity, dialogs, SocialFollowHub.Channel.XIAOHONGSHU));
+        ui.add(tab, showcaseLink, 6);
         return tab;
     }
 
