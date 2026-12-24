@@ -58,10 +58,13 @@ final class LedgerScreen {
     private final LedgerUi ui;
     private final LedgerStore store;
     private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
-    private final FrameLayout page, floatingHeader;
+    private final FrameLayout page, sceneLayer;
+    private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
+    private final LinearLayout headerColumn;
     private final ScrollView scrollView;
     private final MiuixUiPrimitives.BackdropBlurView topBlurView;
-    private final View topChromeOverlay;
+    private final View topChromeOverlay, headerDivider;
+    private final TextView pageTitleView;
 
     private final TextView homeTotal, homeCount, homeAllTotal, homeEmpty;
     private final LedgerCharts.EnergyBarView homeEnergyBar;
@@ -72,6 +75,7 @@ final class LedgerScreen {
     private final Button monthSelector, importButton, exportButton;
     private final View floatingButton;
 
+    private ThemeStyles.Palette activeHeaderPalette;
     private LedgerEditor editor;
     private Dialog receiptDialog;
     private ValueAnimator totalAnimator;
@@ -143,41 +147,68 @@ final class LedgerScreen {
         page.setVisibility(View.GONE);
         page.setClickable(true);
         page.setAccessibilityPaneTitle("用车账本");
-        ui.background(page, 0);
+
+        // Underlying Aurora Glass Scene Layer (acts as live blur source with day/night base color)
+        sceneLayer = new FrameLayout(activity);
+        ui.background(sceneLayer, 0);
 
         scrollView = new ScrollView(activity);
         scrollView.setClipToPadding(false);
         scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeaderScroll());
         scrollContent = ui.column();
-        scrollContent.setPadding(ui.dp(14), ui.dp(68), ui.dp(14), ui.dp(24));
+        scrollContent.setPadding(ui.dp(14), ui.dp(62), ui.dp(14), ui.dp(24));
         scrollView.addView(scrollContent, new ScrollView.LayoutParams(-1, -2));
-        page.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
+        sceneLayer.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
+        page.addView(sceneLayer, new FrameLayout.LayoutParams(-1, -1));
 
-        // Floating Frosted-Glass Top Bar (API 31+ live backdrop blur)
-        floatingHeader = new FrameLayout(activity);
-        int topBarRadiusPx = ui.dp(22);
-        topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(20), topBarRadiusPx);
-        topBlurView.setSourceView(scrollView);
-        floatingHeader.addView(topBlurView, new FrameLayout.LayoutParams(-1, -1));
+        // Seamless Edge-to-Edge HyperOS Pinned Header (transparent at rest, full-bleed frosted glass on scroll)
+        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
+        topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(22), 0f);
+        topBlurView.setSourceView(sceneLayer);
+        topBlurView.setAlpha(0f);
+        topBlurView.setVisibility(View.INVISIBLE);
+        headerGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(-1, -1));
 
         topChromeOverlay = new View(activity);
-        styles.bind(topChromeOverlay, (target, palette) -> syncTopBarGlass(palette));
-        floatingHeader.addView(topChromeOverlay, new FrameLayout.LayoutParams(-1, -1));
+        topChromeOverlay.setAlpha(0f);
+        topChromeOverlay.setVisibility(View.INVISIBLE);
+        topChromeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerGlassHost.addView(topChromeOverlay, new FrameLayout.LayoutParams(-1, -1));
 
+        headerColumn = ui.column();
+        headerColumn.setPadding(0, ui.dp(6), 0, 0);
         FrameLayout toolbarRow = new FrameLayout(activity);
-        toolbarRow.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+        toolbarRow.setPadding(ui.dp(14), 0, ui.dp(14), 0);
+
         View backButton = ui.circleGlassButton(R.drawable.ic_ledger_back, "返回", close);
         toolbarRow.addView(backButton, new FrameLayout.LayoutParams(ui.dp(38), ui.dp(38), Gravity.START | Gravity.CENTER_VERTICAL));
-        toolbarRow.addView(ui.heading("用车账本", 18.5f), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        pageTitleView = ui.heading("用车账本", 19.5f);
+        toolbarRow.addView(pageTitleView, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
         Button topAddPill = ui.glowPillButton(
-                "记一笔", R.drawable.ic_ledger_add, true,
+                "记一笔", R.drawable.ic_ledger_add, true, true,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
         toolbarRow.addView(topAddPill, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
-        floatingHeader.addView(toolbarRow, new FrameLayout.LayoutParams(-1, ui.dp(52)));
+        headerColumn.addView(toolbarRow, new LinearLayout.LayoutParams(-1, ui.dp(50)));
 
-        FrameLayout.LayoutParams headerBounds = new FrameLayout.LayoutParams(-1, ui.dp(52), Gravity.TOP);
-        headerBounds.setMargins(ui.dp(12), ui.dp(8), ui.dp(12), 0);
-        page.addView(floatingHeader, headerBounds);
+        headerDivider = new View(activity);
+        headerDivider.setAlpha(0f);
+        headerDivider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerColumn.addView(headerDivider, new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.8f))));
+
+        headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(-1, -2));
+        headerGlassHost.setAnchorContentView(headerColumn);
+        page.addView(headerGlassHost, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        styles.bind(headerGlassHost, (target, palette) -> {
+            activeHeaderPalette = palette;
+            topBlurView.setFallbackBaseColor(LedgerUi.colors(palette).background());
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            headerDivider.setBackgroundColor(day ? 0x16111827 : 0x22FFFFFF);
+            syncHeaderScroll();
+        });
 
         // Hero Energy Telemetry Card
         LinearLayout heroCard = ui.panel(true);
@@ -277,14 +308,10 @@ final class LedgerScreen {
         if (Build.VERSION.SDK_INT >= 30) {
             page.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                FrameLayout.LayoutParams hb = (FrameLayout.LayoutParams) floatingHeader.getLayoutParams();
-                hb.leftMargin = ui.dp(12) + bounds.left;
-                hb.rightMargin = ui.dp(12) + bounds.right;
-                hb.topMargin = ui.dp(8) + bounds.top;
-                floatingHeader.setLayoutParams(hb);
+                headerColumn.setPadding(bounds.left, ui.dp(6) + bounds.top, bounds.right, 0);
                 scrollContent.setPadding(
                         ui.dp(14) + bounds.left,
-                        ui.dp(68) + bounds.top,
+                        ui.dp(62) + bounds.top,
                         ui.dp(14) + bounds.right,
                         ui.dp(24) + bounds.bottom);
                 return insets;
@@ -294,12 +321,53 @@ final class LedgerScreen {
         renderFilterChips();
     }
 
-    private void syncTopBarGlass(ThemeStyles.Palette palette) {
+    private void syncHeaderScroll() {
+        int scrollY = scrollView != null ? scrollView.getScrollY() : 0;
+        float fraction = MiuixUiPrimitives.headerCollapseFraction(scrollY, Math.max(1, ui.dp(48)));
+        boolean showChrome = fraction > 0.005f;
         boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+
         topBlurView.setBlurEnabled(glass);
-        int fill = MiuixUiPrimitives.glassChromeFill(palette, glass, topBlurView.isLiveBlurActive());
-        int stroke = MiuixUiPrimitives.glassChromeStroke(palette, glass);
-        topChromeOverlay.setBackground(ui.squircle(fill, 22, stroke));
+        boolean liveBlur = glass && topBlurView.isLiveBlurActive();
+        int chromeFill = MiuixUiPrimitives.glassChromeFill(activeHeaderPalette, glass, liveBlur);
+        topChromeOverlay.setBackgroundColor(chromeFill);
+
+        if (pageTitleView != null) {
+            float scale = 1.0f - 0.05f * fraction;
+            if (pageTitleView.getWidth() > 0) {
+                pageTitleView.setPivotX(pageTitleView.getWidth() / 2f);
+                pageTitleView.setPivotY(pageTitleView.getHeight() / 2f);
+            }
+            pageTitleView.setScaleX(scale);
+            pageTitleView.setScaleY(scale);
+        }
+
+        headerDivider.setAlpha(showChrome ? fraction : 0f);
+
+        if (showChrome && liveBlur) {
+            if (topBlurView.getVisibility() != View.VISIBLE) {
+                topBlurView.setVisibility(View.VISIBLE);
+            }
+            topBlurView.setAlpha(fraction);
+            topBlurView.invalidate();
+        } else {
+            topBlurView.setAlpha(0f);
+            if (topBlurView.getVisibility() == View.VISIBLE) {
+                topBlurView.setVisibility(View.INVISIBLE);
+            }
+        }
+
+        if (showChrome) {
+            if (topChromeOverlay.getVisibility() != View.VISIBLE) {
+                topChromeOverlay.setVisibility(View.VISIBLE);
+            }
+            topChromeOverlay.setAlpha(fraction);
+        } else {
+            topChromeOverlay.setAlpha(0f);
+            if (topChromeOverlay.getVisibility() == View.VISIBLE) {
+                topChromeOverlay.setVisibility(View.INVISIBLE);
+            }
+        }
     }
 
     private void attachMonthSwipeGesture(View target) {
@@ -338,7 +406,9 @@ final class LedgerScreen {
         pageOpen = show;
         page.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
-            syncTopBarGlass(ui.currentPalette());
+            activeHeaderPalette = ui.currentPalette();
+            topBlurView.setFallbackBaseColor(LedgerUi.colors(activeHeaderPalette).background());
+            syncHeaderScroll();
             page.requestApplyInsets();
             refreshMonth();
         }
@@ -446,6 +516,7 @@ final class LedgerScreen {
             trendView.setTrend(summary.trend(), target, true);
             renderFilterChips();
             showFiltered();
+            syncHeaderScroll();
         }, message -> {
             if (request == monthRequest) {
                 monthStatus.setText(message);
@@ -498,9 +569,8 @@ final class LedgerScreen {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             int tint = toneCategory.colorForDay(day);
             ((TextView) view).setTextColor(tint);
-            view.setBackground(ui.squircle(
+            view.setBackground(ui.pillDrawable(
                     LedgerUi.withAlpha(tint, day ? 0x18 : 0x26),
-                    9,
                     LedgerUi.withAlpha(tint, day ? 0x3A : 0x50)));
         });
         momBadge.setVisibility(View.VISIBLE);
