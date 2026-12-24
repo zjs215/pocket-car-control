@@ -91,6 +91,13 @@ final class WidgetIcons {
             new Match(CarAction.WINDOW_OPEN, ""),
             "000000000008003c01e41f043c04240424043c041f8406e4023c020800000000:0000000000000000",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> NINEBOT_MIDDLE_DIGEST16 = Map.of(
+            "0000000003c00240066006600ff01818100813c813c8100810080ff000000000:000416176d4d2300",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "00000000030007000d700a60161014081c08180c07e00ff80ff807e000000000:000b335331030300",
+            new Match(CarAction.TRUNK, ""),
+            "00000000000007801fce305c6440465e465e6440305c1fce0780000000000000:000c75d5d5650c00",
+            new Match(CarAction.FIND, ""));
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
@@ -165,6 +172,9 @@ final class WidgetIcons {
             if ("QIANKUN".equals(config.id)) {
                 return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
             }
+            if ("NINEBOT".equals(config.id)) {
+                return matchRenderedDigest16(drawable, NINEBOT_MIDDLE_DIGEST16);
+            }
             return null;
         }
         return null;
@@ -195,6 +205,10 @@ final class WidgetIcons {
 
     static Match matchQiankun4x4Digest16(String digest16) {
         return matchDigest16(digest16, QIANKUN_4X4_DIGEST16);
+    }
+
+    static Match matchNinebotMiddleDigest16(String digest16) {
+        return matchDigest16(digest16, NINEBOT_MIDDLE_DIGEST16);
     }
 
     static Match matchDigest16(String digest16, Map<String, Match> table) {
