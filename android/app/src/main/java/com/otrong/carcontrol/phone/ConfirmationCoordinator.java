@@ -156,8 +156,35 @@ final class ConfirmationCoordinator {
         return setSwitchStateCheckEnabled(enabled);
     }
 
+    static String foregroundLaunchKey(String brandId) {
+        return "confirm." + brandId + ".foreground_launch";
+    }
+
     static String foregroundLaunchKey(BrandConfig brand) {
-        return "confirm." + brand.id + ".foreground_launch";
+        return foregroundLaunchKey(brand.id);
+    }
+
+    static boolean shouldResetForegroundLaunchOnPackUpgrade(BrandPack previousPack, BrandPack updatedPack) {
+        if (previousPack == null || updatedPack == null || !previousPack.id().equals(updatedPack.id())) {
+            return false;
+        }
+        boolean previousRequired = previousPack.controls() != null && previousPack.controls().foregroundLaunch();
+        boolean updatedRequires = updatedPack.controls() != null && updatedPack.controls().foregroundLaunch();
+        return previousRequired && !updatedRequires;
+    }
+
+    static boolean resetForegroundLaunchOnPackUpgrade(SharedPreferences prefs,
+                                                      BrandPack previousPack,
+                                                      BrandPack updatedPack) {
+        if (prefs == null || !shouldResetForegroundLaunchOnPackUpgrade(previousPack, updatedPack)) {
+            return false;
+        }
+        String key = foregroundLaunchKey(updatedPack.id());
+        if (!prefs.getBoolean(key, false)) {
+            return false;
+        }
+        prefs.edit().putBoolean(key, false).apply();
+        return true;
     }
 
     static boolean readForegroundLaunch(SharedPreferences prefs, BrandConfig brand) {

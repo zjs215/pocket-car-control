@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "CHANGAN",
   "name": "长安引力域",
-  "version": 3,
+  "version": 4,
   "minPhoneVersionCode": 203,
   "officialVersionName": "3.3.0",
   "packageName": "com.changan.uni",
@@ -11,10 +11,10 @@
   "certificate": "d8e4296eade7685be5a0cd0a4f0cae172b4bc160094fc71eb1bf42f06eb4d178",
   "layout": "widget_trad_car_4x2",
   "icon": {
-    "path": "changan/v3/icon.webp",
+    "path": "changan/v4/icon.webp",
     "sha256": "11e95a6969cbd8368e9cfeb9dd6b3571e711065ebeafebae39b3d23c9172e49a"
   },
-  "changeNotes": "长安引力域 v3：标记需跳转官方 App 前台执行（开启「允许跳转官方 App 执行」后，手机解锁态配合语音或快捷磁贴可顺畅控车）；继续支持长安引力域 4x2 小组件续航、电量同步及闭锁、解锁、空调、寻车/鸣笛四项车控与语音。",
+  "changeNotes": "长安引力域 v4：恢复后台静默直控（无需跳转官方 App 前台，支持锁屏/息屏穿戴、语音与通用蓝牙钥匙直控；请在系统设置中允许长安引力域自启动与无限制省电，确保后台服务正常响应）。",
   "fields": {
     "vehicleName": "tv_car_name",
     "login": "layout_no_login",
@@ -89,7 +89,6 @@
           "find_car_sel"
         ]
       }
-    ],
-    "foregroundLaunch": true
+    ]
   }
 }
