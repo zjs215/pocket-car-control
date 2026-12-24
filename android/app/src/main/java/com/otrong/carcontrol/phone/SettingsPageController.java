@@ -178,7 +178,7 @@ final class SettingsPageController {
         widgetManageSetting = ui.addSettingsRow(vehicle, "官方小组件", "", this::showWidgetManagement);
         smartAlertsSetting = ui.addSettingsRow(vehicle, "离车主动提醒", "",
                 () -> app.smartAlerts().showSettingsDialog(activity, dialogs, ui, this::updateSettingsSummary));
-        ui.addSettingsRow(vehicle, "适配快照与探测沙盒", "导出零隐私结构快照或采样未收录品牌", this::showSnapshotAndSandboxMenu);
+        ui.addSettingsRow(vehicle, "适配快照与探测沙盒", "导出组件快照或采集未收录品牌", this::showSnapshotAndSandboxMenu);
 
         LinearLayout appearance = ui.addSettingsGroup(fields, "外观", 12);
         phoneThemeSetting = ui.addSettingsRow(appearance, "手机主题", "", host::openPhoneTheme);
@@ -190,9 +190,9 @@ final class SettingsPageController {
         ui.add(homeDisplayGroup, buildHomeLayoutModeSetting(), 8);
         ui.add(homeDisplayGroup, buildNativeCockpitDisplaySetting(), 8);
         ui.add(homeDisplayGroup, buildLedgerDisplaySetting(), 8);
-        ui.addSettingsRow(homeDisplayGroup, "虚拟演示座驾", "免绑卡沙盒体验原生座舱、四类车况与控车反馈",
+        ui.addSettingsRow(homeDisplayGroup, "虚拟演示座驾", "免绑车体验高清座舱、模拟车况与控车反馈",
                 () -> DemoCockpitController.showPreviewDialog(activity, app, dialogs, ui, null));
-        ui.add(homeDisplayGroup, ui.text("经典直屏模式下的功能勾选与拖拽排序", 13, PhoneUiKit.MUTED, false), 10);
+        ui.add(homeDisplayGroup, ui.text("经典直屏模块显示与拖拽排序", 13, PhoneUiKit.MUTED, false), 10);
         homeFeatureSettings = new ReorderableRows(activity, scroll, this::moveHomeFeature);
         ui.add(homeDisplayGroup, homeFeatureSettings, 6);
         for (HomeFeature feature : homeFeatureOrder) {
@@ -225,20 +225,20 @@ final class SettingsPageController {
         }
 
         LinearLayout data = ui.addSettingsGroup(fields, "数据管理", 12);
-        ui.addSettingsRow(data, "配置备份与迁移", "导出或恢复品牌配置、表盘外观、钥匙方案与车图",
+        ui.addSettingsRow(data, "配置备份与迁移", "备份或恢复品牌、表盘、钥匙方案与车图",
                 host::openConfigBackup);
         ui.addSettingsRow(data, "账本管理", "查看记录、导入或导出", host::openLedger);
 
         LinearLayout background = ui.addSettingsGroup(fields, "后台运行", 12);
-        ui.addSettingsRow(background, "新手激活与保活体检", "在首页展开 4 步快速激活与权限自检向导",
+        ui.addSettingsRow(background, "新手激活与保活体检", "重新展开首页激活与权限自检向导",
                 host::reopenOnboardingChecklist);
-        ui.addSettingsRow(background, "应用权限与系统信息", "打开系统应用详情页，核对附近设备（蓝牙）、位置与通知权限",
+        ui.addSettingsRow(background, "应用权限与系统信息", "前往系统设置管理蓝牙、位置与通知权限",
                 () -> VendorKeepAlive.openApplicationDetails(
                         activity, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()));
         ui.add(background, buildHideFromRecentsSetting(), 8);
         batteryStatus = ui.addSettingsRow(background, "省电策略与自启动", "", host::showBatteryGuide);
         lockGuideStatus = ui.addSettingsRow(background, "应用锁定引导", "", host::showLockGuide);
-        reclaimDiagStatus = ui.addSettingsRow(background, "通知监听与受限解锁", "后台重绑或侧载灰开关解锁引导",
+        reclaimDiagStatus = ui.addSettingsRow(background, "通知监听与受限解锁", notificationAccessSubtitle(false),
                 host::showNotificationKeepAliveGuide);
 
         LinearLayout about = ui.addSettingsGroup(fields, AppNotices.SUPPORT_GROUP_TITLE, 12);
@@ -248,7 +248,7 @@ final class SettingsPageController {
                 this::showSupportDialog);
         ui.addSettingsRow(about, SocialFollowHub.SETTINGS_ROW_TITLE, SocialFollowHub.SETTINGS_ROW_SUBTITLE,
                 () -> SocialFollowHub.show(activity, dialogs));
-        ui.addSettingsRow(about, "意见反馈与日志上报", "反馈控车异常（自动带当前组件快照）或申请新车适配",
+        ui.addSettingsRow(about, "意见反馈与日志上报", "提交控车异常、功能建议或新车适配申请",
                 this::showFeedbackDialog);
         ui.addSettingsRow(about, LegalDocuments.HUB_ROW_TITLE, LegalDocuments.HUB_ROW_SUBTITLE,
                 () -> LegalDocuments.showHub(activity, dialogs));
@@ -260,7 +260,7 @@ final class SettingsPageController {
         ui.bindSurface(item, PhoneUiKit.CONTROL, 15);
         LinearLayout labels = ui.column();
         ui.add(labels, ui.text("澎湃毛玻璃效果", 15, PhoneUiKit.INK, true), 0);
-        ui.add(labels, ui.text("开启极光玻璃底衬、半透磨砂卡片及顶底栏与抽屉实时毛玻璃", 12, PhoneUiKit.MUTED, false), 3);
+        ui.add(labels, ui.text("半透磨砂卡片，顶底栏与弹窗实时背景模糊", 12, PhoneUiKit.MUTED, false), 3);
         labels.setPadding(ui.dp(12), ui.dp(9), ui.dp(8), ui.dp(9));
         item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         phoneGlassSwitch = ui.styledSwitch("澎湃毛玻璃效果");
@@ -286,10 +286,14 @@ final class SettingsPageController {
         ui.add(card, layoutModeHintView, 3);
 
         LinearLayout segRow = ui.row();
-        threeTabModeBtn = ui.button("三栏 · 座舱/无感/穿戴", () -> selectLayoutMode(HomeLayoutMode.Mode.THREE_TAB));
-        classicModeBtn = ui.button("经典直屏 · 一屏直滚", () -> selectLayoutMode(HomeLayoutMode.Mode.CLASSIC));
-        threeTabModeBtn.setTextSize(12.5f);
-        classicModeBtn.setTextSize(12.5f);
+        threeTabModeBtn = ui.button(layoutModeButtonLabel(HomeLayoutMode.Mode.THREE_TAB),
+                () -> selectLayoutMode(HomeLayoutMode.Mode.THREE_TAB));
+        classicModeBtn = ui.button(layoutModeButtonLabel(HomeLayoutMode.Mode.CLASSIC),
+                () -> selectLayoutMode(HomeLayoutMode.Mode.CLASSIC));
+        threeTabModeBtn.setSingleLine(true);
+        classicModeBtn.setSingleLine(true);
+        threeTabModeBtn.setTextSize(13f);
+        classicModeBtn.setTextSize(13f);
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -2, 1f);
         lp1.setMarginEnd(ui.dp(6));
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -313,9 +317,7 @@ final class SettingsPageController {
         if (threeTabModeBtn != null) threeTabModeBtn.setActivated(threeTab);
         if (classicModeBtn != null) classicModeBtn.setActivated(!threeTab);
         if (layoutModeHintView != null) {
-            layoutModeHintView.setText(threeTab
-                    ? "当前为方案 B 底部悬浮三栏，支持页面左右滑动或点击底栏切换「座舱 · 无感 · 穿戴」"
-                    : "当前为传统单页纵向直滚模式（隐藏底部三栏，完全按下方自定义勾选与顺序展示）");
+            layoutModeHintView.setText(layoutModeHint(active));
         }
     }
 
@@ -324,7 +326,7 @@ final class SettingsPageController {
         ui.bindSurface(item, PhoneUiKit.PANEL, 10);
         LinearLayout labels = ui.column();
         ui.add(labels, ui.text("原生座舱卡片", 15, PhoneUiKit.INK, true), 0);
-        ui.add(labels, ui.text("首页默认展示穿戴同款高清座舱，支持左右滑动随时切换官方原卡", 12, PhoneUiKit.MUTED, false), 3);
+        ui.add(labels, ui.text("默认展示高清座舱，左右滑动切换官方原卡", 12, PhoneUiKit.MUTED, false), 3);
         labels.setPadding(ui.dp(8), ui.dp(5), ui.dp(6), ui.dp(5));
         item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         nativeCockpitSwitch = ui.styledSwitch("原生座舱卡片");
@@ -345,7 +347,7 @@ final class SettingsPageController {
         ui.bindSurface(item, PhoneUiKit.PANEL, 10);
         LinearLayout labels = ui.column();
         ui.add(labels, ui.text("用车账本", 15, PhoneUiKit.INK, true), 0);
-        ui.add(labels, ui.text("在车况下方显示摘要，同时开启悬浮记账按钮", 12, PhoneUiKit.MUTED, false), 3);
+        ui.add(labels, ui.text("在车况下方显示账本摘要与记账按钮", 12, PhoneUiKit.MUTED, false), 3);
         labels.setPadding(ui.dp(8), ui.dp(5), ui.dp(6), ui.dp(5));
         item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         Switch option = ui.styledSwitch("用车账本");
@@ -467,10 +469,8 @@ final class SettingsPageController {
         hideFromRecentsSwitch.setChecked(app.hideFromRecents());
         updateLockGuideStatus();
         if (reclaimDiagStatus != null) {
-            boolean hasAccess = MiHomeNotificationListener.hasAccess(activity);
-            reclaimDiagStatus.setText(hasAccess
-                    ? "通知使用权已开启 · 异常时可重绑"
-                    : "未开启 · 支持侧载灰开关三步解锁引导");
+            reclaimDiagStatus.setText(notificationAccessSubtitle(
+                    MiHomeNotificationListener.hasAccess(activity)));
         }
         if (updateVersionStatus != null) {
             updateVersionStatus.setText(currentVersionSubtitle());
@@ -563,10 +563,10 @@ final class SettingsPageController {
         String activeLabel = hasActiveBrand
                 ? "导出" + app.brand.name + "当前小组件快照"
                 : "导出当前品牌小组件快照（需先绑定）";
-        String adaptFlowLabel = "申请新车适配（未收录品牌快照流程）";
+        String adaptFlowLabel = "申请新车适配";
         String sandboxLabel = probeSandbox.hasActiveProbeWidget()
-                ? "未收录品牌探测沙盒（进行中 · 本地导出）"
-                : "未收录品牌探测沙盒（只读挂载采样）";
+                ? "未收录品牌探测沙盒（进行中）"
+                : "未收录品牌探测沙盒";
         dialogs.builder()
                 .setTitle("适配快照与探测沙盒")
                 .setItems(new String[]{activeLabel, adaptFlowLabel, sandboxLabel}, (dialog, which) -> {
@@ -578,16 +578,38 @@ final class SettingsPageController {
                 .show();
     }
 
+    static String layoutModeButtonLabel(HomeLayoutMode.Mode mode) {
+        HomeLayoutMode.Mode resolved = mode == null ? HomeLayoutMode.Mode.THREE_TAB : mode;
+        return resolved.shortTitle;
+    }
+
+    static String layoutModeHint(HomeLayoutMode.Mode mode) {
+        return mode == HomeLayoutMode.Mode.CLASSIC
+                ? "单页纵向滚动，按下方勾选与顺序展示模块"
+                : "左右滑动或点按底栏切换「座舱 · 无感 · 穿戴」";
+    }
+
+    static String notificationAccessSubtitle(boolean hasAccess) {
+        return hasAccess
+                ? "已开启 · 异常时可重新绑定"
+                : "未开启 · 含受限设置解锁引导";
+    }
+
+    static String formatVersionSubtitle(String phoneVersion, WearVersionTracker.Snapshot wear) {
+        if (wear != null) {
+            String effectiveWear = wear.effectiveVersion();
+            if (wear.hasPendingInstall() && effectiveWear.equals(wear.pendingInstalledVersion())) {
+                return "手机 v" + phoneVersion + " · 穿戴 v" + effectiveWear + "（待打开同步）";
+            }
+            if (AppUpdater.isVersion(wear.version())) {
+                return "手机 v" + phoneVersion + " · 穿戴 v" + wear.version();
+            }
+        }
+        return "当前 v" + phoneVersion;
+    }
+
     private String currentVersionSubtitle() {
-        WearVersionTracker.Snapshot wear = app.wearVersionSnapshot();
-        String effectiveWear = wear.effectiveVersion();
-        if (wear.hasPendingInstall() && effectiveWear.equals(wear.pendingInstalledVersion())) {
-            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴已安装 v" + effectiveWear + "（待打开同步）";
-        }
-        if (AppUpdater.isVersion(wear.version())) {
-            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴 v" + wear.version();
-        }
-        return "当前版本 v" + BuildConfig.VERSION_NAME;
+        return formatVersionSubtitle(BuildConfig.VERSION_NAME, app.wearVersionSnapshot());
     }
 
     private void showSupportDialog() {

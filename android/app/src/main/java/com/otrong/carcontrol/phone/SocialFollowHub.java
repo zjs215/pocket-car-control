@@ -52,7 +52,7 @@ final class SocialFollowHub {
     static final String FOLLOW_HUB_URL = "https://otrong.com/follow";
 
     static final String SETTINGS_ROW_TITLE = "关注作者与视频教程";
-    static final String SETTINGS_ROW_SUBTITLE = "微信公众号 · B站实操视频 · 小红书 · 抖音";
+    static final String SETTINGS_ROW_SUBTITLE = "公众号 · B站教程 · 小红书 · 抖音";
 
     static final String ONBOARDING_VIDEO_LINK_TEXT = "卡在安装或保活步骤？看 B 站 / 抖音真机实操视频 →";
     static final String DIAL_SHOWCASE_LINK_TEXT = "表盘搭配灵感 · 去小红书 @其乐无穷啊 看车主真机晒单 →";
