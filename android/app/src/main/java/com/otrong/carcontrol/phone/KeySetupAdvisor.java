@@ -113,7 +113,7 @@ final class KeySetupAdvisor {
             "airpods", "earbuds", "buds", "headphone", "headset", "watch", "mi band", "smart band",
             "amazfit", "garmin", "coros", "pencil", "stylus", "mouse", "keyboard", "gamepad", "joystick",
             "pro controller", "wireless controller", "xbox", "dualshock", "dualsense", "joy-con",
-            "logitech", "razer", "keychron",
+            "logitech", "razer", "keychron", "wh-1000", "wh1000", "wf-1000", "wf1000", "quietcomfort", "soundcore",
             "printer", "tv ", "bravia", "mi tv", "soundbar", "homepod", "tile", "airtag",
             "手环", "手表", "耳机", "鼠标", "键盘", "手柄"
     );
@@ -283,10 +283,30 @@ final class KeySetupAdvisor {
      * so they can leverage OS auto-reconnect; we MUST admit {@code PERIPHERAL} unless its name
      * clearly belongs to a consumer mouse/keyboard/stylus/gamepad.
      */
+    /**
+     * Encrypted digital keys often advertise a compact VIN/ECU-style uppercase serial (e.g.
+     * {@code FPHC0XX1S2A00001}, {@code GAC1E00XX000123}) without human-readable brand words.
+     * Requiring >= 4 digits and >= 3 uppercase ASCII letters separates vehicle serial beacons
+     * from consumer speaker/headset model names like {@code BEATSSTUDIO3}.
+     */
+    static boolean looksLikeVehicleSerialName(String name) {
+        if (name == null || isLikelyNonCarPeripheralName(name)) return false;
+        String clean = name.trim();
+        if (clean.length() < 12 || clean.length() > 24) return false;
+        int digits = 0;
+        int upperLetters = 0;
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c >= '0' && c <= '9') digits++;
+            else if (c >= 'A' && c <= 'Z') upperLetters++;
+            else return false;
+        }
+        return digits >= 4 && upperLetters >= 3;
+    }
+
     static boolean shouldIncludeBondedKeyCandidate(BrandConfig brand, int deviceType,
                                                    int majorDeviceClass, String name) {
         if (isLikelyNonCarPeripheralName(name)) return false;
-        boolean brandMatched = matchesBrandKeyName(brand, name);
         if (majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
                 || majorDeviceClass == BluetoothClass.Device.Major.IMAGING
                 || majorDeviceClass == BluetoothClass.Device.Major.TOY
@@ -295,11 +315,14 @@ final class KeySetupAdvisor {
                 || majorDeviceClass == BluetoothClass.Device.Major.PHONE) {
             return false;
         }
+        boolean brandMatched = matchesBrandKeyName(brand, name);
         if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && !brandMatched) {
             return false;
         }
         if (deviceType == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
-            return brandMatched || majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL;
+            return brandMatched
+                    || looksLikeVehicleSerialName(name)
+                    || majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL;
         }
         return true;
     }
@@ -375,7 +398,7 @@ final class KeySetupAdvisor {
             case "buick" -> List.of("buick");
             case "nissan" -> List.of("nissan");
             case "roewe", "mg", "zhiji" -> List.of("roewe", "mg_", "zhiji", "im_");
-            case "hongqi" -> List.of("hongqi", "faw");
+            case "hongqi" -> List.of("hongqi", "faw", "fphc");
             case "yipai", "voyah", "forthing" -> List.of("yipai", "epi", "voyah", "dongfeng", "forthing", "xinghai", "dflq", "dflzm", "fengxing");
             case "arcfox" -> List.of("arcfox", "bjev");
             case "jiyue" -> List.of("jiyue", "robocar");
@@ -405,6 +428,7 @@ final class KeySetupAdvisor {
         int score = 0;
         boolean hasName = name != null && !name.isBlank();
         if (matchesBrandKeyName(brand, name)) score += 1_000;
+        else if (looksLikeVehicleSerialName(name)) score += 450;
         if (connectedGatt) score += 600;
         if (bonded) score += 180;
         if (hasName) score += 140;

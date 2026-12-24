@@ -1144,11 +1144,17 @@ final class GalaxyUnlockProfileDialogs {
         if (btAdapter == null || !btAdapter.isEnabled()) return;
 
         String connectedKeyAddr = resolveConnectedCalibrationAddress(manager, btAdapter, boundProfile);
+        boolean calibProbeMode = false;
+        if (connectedKeyAddr.isEmpty() && generic) {
+            connectedKeyAddr = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, boundProfile);
+            calibProbeMode = !connectedKeyAddr.isEmpty();
+        }
         if (!connectedKeyAddr.isEmpty()) {
             liveCalibConnectedRssi = new GalaxyConnectedRssi(activity, liveHandler, connectedKeyAddr, (rssi, at) -> {
                 pushLiveRssiSample(rssi);
                 refreshLabel.run();
             });
+            liveCalibConnectedRssi.setProbeMode(calibProbeMode);
             liveCalibConnectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
             liveCalibConnectedRssi.update(btAdapter, android.os.SystemClock.elapsedRealtime(), true, () -> true);
         }

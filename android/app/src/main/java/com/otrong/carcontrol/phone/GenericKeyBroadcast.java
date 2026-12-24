@@ -35,6 +35,7 @@ final class GenericKeyBroadcast {
     private ScanCallback scanCallback;
     private GenericKeyProfile activeFilterProfile;
     private boolean activeWideFallback;
+    private boolean legacyOnlyFallback;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
     private boolean fast;
     private long retryAt;
@@ -170,19 +171,18 @@ final class GenericKeyBroadcast {
 
             @Override public void onScanFailed(int errorCode) {
                 if (scanCallback != this) return;
+                if (!legacyOnlyFallback && errorCode == ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED) {
+                    legacyOnlyFallback = true;
+                }
                 stopScanning();
                 failed(SystemClock.elapsedRealtime(), errorCode);
             }
         };
 
-        ScanSettings settings = new ScanSettings.Builder()
-                .setScanMode(desiredMode)
-                .setReportDelay(0L)
-                .build();
         try {
             this.scanner = leScanner;
             this.scanCallback = callback;
-            leScanner.startScan(filters, settings, callback);
+            startHardwareFilteredScan(adapter, leScanner, filters, desiredMode, callback);
             scanStartedAt = now;
             error = "";
             state = fast ? GalaxyProximity.ScanState.FAST
@@ -191,6 +191,41 @@ final class GenericKeyBroadcast {
         } catch (IllegalStateException | SecurityException | IllegalArgumentException unavailable) {
             stopScanning();
             failed(now, 0);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startHardwareFilteredScan(BluetoothAdapter adapter,
+                                           BluetoothLeScanner leScanner,
+                                           List<ScanFilter> filters,
+                                           int desiredMode,
+                                           ScanCallback callback) {
+        if (!legacyOnlyFallback && supportsExtendedAdvertisingScan(adapter)) {
+            try {
+                ScanSettings extended = new ScanSettings.Builder()
+                        .setScanMode(desiredMode)
+                        .setReportDelay(0L)
+                        .setLegacy(false)
+                        .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+                        .build();
+                leScanner.startScan(filters, extended, callback);
+                return;
+            } catch (RuntimeException | LinkageError unsupported) {
+                legacyOnlyFallback = true;
+            }
+        }
+        ScanSettings legacy = new ScanSettings.Builder()
+                .setScanMode(desiredMode)
+                .setReportDelay(0L)
+                .build();
+        leScanner.startScan(filters, legacy, callback);
+    }
+
+    private static boolean supportsExtendedAdvertisingScan(BluetoothAdapter adapter) {
+        try {
+            return adapter != null && adapter.isLeExtendedAdvertisingSupported();
+        } catch (RuntimeException | LinkageError ignored) {
+            return false;
         }
     }
 
