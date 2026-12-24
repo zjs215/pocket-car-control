@@ -47,6 +47,36 @@ public final class GalaxyKeyScanHealthPolicyTest {
                 GalaxyKeyScanHealthPolicy.evaluate(true, true, true, true, 50_000L, 10_000L, 0L, 0L, 0));
     }
 
+    @Test public void screenOnRecoveryGateAndInteractiveAwayBackoffStopFrequentScannerChurn() {
+        assertEquals(60_000L, GalaxyKeyScanHealthPolicy.SCREEN_ON_RECOVERY_STALE_MS);
+        // Not scanning -> always recover on screen-on
+        assertTrue(GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(false, 25_000L, 10_000L, 20_000L));
+        // Scanning with recent start or callback (< 60s) -> skip recovery to avoid scanner teardown on frequent screen toggles
+        assertFalse(GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(true, 69_999L, 10_000L, 0L));
+        assertFalse(GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(true, 85_000L, 10_000L, 30_000L));
+        // Scanning without start/callback evidence for >= 60s -> allow single screen-on recovery
+        assertTrue(GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(true, 70_000L, 10_000L, 0L));
+        assertTrue(GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(true, 90_000L, 10_000L, 30_000L));
+
+        // Interactive away backoff (>= 120s screen-on away from vehicle) suppresses 8s/25s restarts and uses 180s / 15m backoff
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, true, false, true,
+                        150_000L, 100_000L, 0L, 100_000L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, true, false, true,
+                        279_999L, 100_000L, 0L, 100_000L, 0));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.RESTART,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, true, false, true,
+                        280_000L, 100_000L, 0L, 100_000L, 0));
+        // At >= 4 consecutive restarts, interactive away backoff escalates to 15-minute deep idle stale threshold
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.NONE,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, true, false, true,
+                        500_000L, 100_000L, 0L, 100_000L, 4));
+        assertEquals(GalaxyKeyScanHealthPolicy.Action.RESTART,
+                GalaxyKeyScanHealthPolicy.evaluate(true, false, false, true, false, true,
+                        100_000L + GalaxyKeyScanHealthPolicy.DEEP_IDLE_STALE_MS, 100_000L, 0L, 100_000L, 4));
+    }
+
     @Test public void discoveryBoostTriggersOncePerCooldownWindowAndExpiresAfterSixSeconds() {
         var boost = new GalaxyKeyScanHealthPolicy.DiscoveryBoost();
         assertFalse(boost.onDiscoveryHint(1_000L, false, false));

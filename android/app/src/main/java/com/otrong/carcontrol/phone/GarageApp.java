@@ -211,7 +211,7 @@ public final class GarageApp extends Application {
                 screenVisible,
                 host.isConfiguring(),
                 hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold(),
-                link != null && link.hasConfirmedSessions(),
+                link != null && link.hasActiveWearSessions(),
                 QuickTiles.hasListeningTiles(),
                 actions != null && actions.hasPendingWidgetObservation()));
         VehicleProfile activeVeh = activeVehicleProfile();

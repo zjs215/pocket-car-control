@@ -9,10 +9,13 @@ import java.util.Set;
 
 /**
  * Owns per-session wear transport state (theme day/night, Vela versioned hello,
- * Vela / BlueOS Lite classification, and BlueOS BLE delivered theme deduplication)
- * so {@link GarageApp} does not store raw transport maps.
+ * Vela / BlueOS Lite classification, BlueOS BLE delivered theme deduplication, and
+ * inbound activity timestamps for Vela foreground session liveness) so {@link GarageApp}
+ * does not store raw transport maps.
  */
 final class WearSessionRegistry {
+    static final long VELA_ACTIVE_SESSION_WINDOW_MS = 45_000L;
+
     enum LiteTransition {
         NONE,
         MARK_LITE,
@@ -25,6 +28,27 @@ final class WearSessionRegistry {
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> liteSessions = new HashSet<>();
     private final Map<WearTransport.Session, String> blueOsDeliveredThemes = new LinkedHashMap<>();
+    private final Map<WearTransport.Session, Long> lastInboundElapsedMs = new LinkedHashMap<>();
+
+    void recordInboundActivity(WearTransport.Session session, long nowElapsedMs) {
+        if (session == null || nowElapsedMs < 0L) return;
+        lastInboundElapsedMs.put(session, nowElapsedMs);
+    }
+
+    Long lastInboundActivityFor(WearTransport.Session session) {
+        return session == null ? null : lastInboundElapsedMs.get(session);
+    }
+
+    boolean isActiveWearSession(WearTransport.Session session, long nowElapsedMs) {
+        if (session == null) return false;
+        if (session.transport() != ModuleRegistry.Wear.VELA) {
+            return true;
+        }
+        Long lastInbound = lastInboundElapsedMs.get(session);
+        return lastInbound != null
+                && nowElapsedMs >= lastInbound
+                && (nowElapsedMs - lastInbound) <= VELA_ACTIVE_SESSION_WINDOW_MS;
+    }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
         if (session == null) return;
@@ -106,6 +130,7 @@ final class WearSessionRegistry {
         velaVersionedHelloSessions.remove(session);
         liteSessions.remove(session);
         blueOsDeliveredThemes.remove(session);
+        lastInboundElapsedMs.remove(session);
     }
 
     void clear() {
@@ -113,6 +138,7 @@ final class WearSessionRegistry {
         velaVersionedHelloSessions.clear();
         liteSessions.clear();
         blueOsDeliveredThemes.clear();
+        lastInboundElapsedMs.clear();
     }
 
     int trackedSessionCount() {
@@ -120,6 +146,7 @@ final class WearSessionRegistry {
         all.addAll(velaVersionedHelloSessions);
         all.addAll(liteSessions);
         all.addAll(blueOsDeliveredThemes.keySet());
+        all.addAll(lastInboundElapsedMs.keySet());
         return all.size();
     }
 }
