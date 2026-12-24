@@ -237,7 +237,8 @@ public class MiHomeNotificationListener extends NotificationListenerService {
             app.lynkKey.verifyCurrentOfficialPeer();
             return;
         }
-        if (BrandConfig.GALAXY.packageName.equals(source)) {
+        String activeKeyNoticePkg = app.galaxyKeyNotifications.rule().packageName();
+        if (!activeKeyNoticePkg.isEmpty() && activeKeyNoticePkg.equals(source)) {
             if (readingGalaxyKey && app.usesGalaxyKeyNotifications()) {
                 boolean wasReady = app.galaxyKeyNotifications.ready();
                 app.galaxyKeyNotifications.update(this, posted);
@@ -279,7 +280,8 @@ public class MiHomeNotificationListener extends NotificationListenerService {
     @Override public void onNotificationRemoved(StatusBarNotification removed) {
         if (bound != this) return;
         String source = removed.getPackageName();
-        if (readingGalaxyKey && BrandConfig.GALAXY.packageName.equals(source)) {
+        String activeKeyNoticePkg = app().galaxyKeyNotifications.rule().packageName();
+        if (readingGalaxyKey && !activeKeyNoticePkg.isEmpty() && activeKeyNoticePkg.equals(source)) {
             app().galaxyKeyNotifications.remove(removed.getKey());
         }
     }

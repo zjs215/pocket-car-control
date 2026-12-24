@@ -155,7 +155,7 @@ export function normalizeAutoExit(seconds) {
 }
 
 function isExecutionSuccessStatus(status) {
-  return status === 'dispatched' || status === 'triggered' || status === 'ok' || status === 'ready'
+  return status === 'dispatched' || status === 'waiting_unlock' || status === 'triggered' || status === 'ok' || status === 'ready'
 }
 
 export function formatVehicleDisplay(rawVehicle, brand, dial) {
@@ -303,6 +303,9 @@ export function createWearGarageSession(options) {
   let brandName = ''
   let pendingReq = null
   let autoExecuteAction = ''
+  let lastSentExecuteToken = ''
+  let waitingUnlockToken = ''
+  let waitingUnlockTimer = null
   let requestTimer = null
   let pollTimer = null
   let toastTimer = null
@@ -785,18 +788,61 @@ export function createWearGarageSession(options) {
     rebuildSlots()
   }
 
+  let lastExecuteToken = ''
+  let waitingUnlockCancelToken = ''
+  let waitingUnlockExpireTimer = null
+
+  function armWaitingUnlockToken(token) {
+    cancelSchedule(waitingUnlockExpireTimer)
+    waitingUnlockCancelToken = (typeof token === 'string' && token.length === 36)
+      ? token : '00000000-0000-4000-8000-6c6f636b6564'
+    view.waitingUnlockCancelable = true
+    waitingUnlockExpireTimer = schedule(() => {
+      waitingUnlockCancelToken = ''
+      waitingUnlockExpireTimer = null
+      view.waitingUnlockCancelable = false
+      emit()
+    }, 60000)
+  }
+
+  function clearWaitingUnlockToken() {
+    cancelSchedule(waitingUnlockExpireTimer)
+    waitingUnlockExpireTimer = null
+    waitingUnlockCancelToken = ''
+    view.waitingUnlockCancelable = false
+  }
+
+  function cancelWaitingUnlock() {
+    const token = waitingUnlockCancelToken
+    if (!token) return false
+    clearWaitingUnlockToken()
+    if (isTransportOnline() && features.indexOf('cancel') !== -1) {
+      sendCancelWirePayload({ v: PROTOCOL_VERSION, id: nextId('cancel'), type: 'cancel', token: token })
+    }
+    pulseShort()
+    showToast('已取消手机锁屏待续发操作')
+    emit()
+    scheduleStatusPoll(postExecuteSyncMs)
+    return true
+  }
+
   function sendExecuteToken(actionId, token) {
+    lastExecuteToken = token || ''
     view.executing = true
     rebuildSlots()
     emit()
-    sendRequest({
+    const payload = {
       v: PROTOCOL_VERSION,
       id: nextId('exec'),
       type: 'execute',
       action: actionId,
       token: token,
       compactAck: features.indexOf('compact_execute_ack') !== -1
-    }, 12000)
+    }
+    if (features.indexOf('waiting_unlock') !== -1) {
+      payload.supportsWaitingUnlock = true
+    }
+    sendRequest(payload, 12000)
   }
 
   function onPhoneMessage(rawText) {
@@ -891,6 +937,8 @@ export function createWearGarageSession(options) {
     if (msg.type === 'execute_ack') {
       autoExecuteAction = ''
       clearConfirmOverlay()
+      if (msg.status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken)
+      else clearWaitingUnlockToken()
       const ok = isExecutionSuccessStatus(msg.status)
       if (ok) pulseShort()
       else pulseFailure()
@@ -941,6 +989,8 @@ export function createWearGarageSession(options) {
       }
       if (active && active.type === 'execute') {
         clearConfirmOverlay()
+        if (status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken)
+        else clearWaitingUnlockToken()
         const ok = isExecutionSuccessStatus(status)
         if (ok) pulseShort()
         else pulseFailure()
@@ -1135,6 +1185,10 @@ export function createWearGarageSession(options) {
 
   function dismissConfirm() {
     renewKeepScreenOn()
+    if (!view.confirmVisible && waitingUnlockCancelToken) {
+      cancelWaitingUnlock()
+      return
+    }
     cancelActiveConfirmation(true)
   }
 
@@ -1266,6 +1320,7 @@ export function createWearGarageSession(options) {
     holdStart: holdStart,
     holdCancel: holdCancel,
     confirmExecute: confirmExecute,
+    cancelWaitingUnlock: cancelWaitingUnlock,
     dismissConfirm: dismissConfirm,
     setWatchPage: setWatchPage,
     openSettings: openSettings,

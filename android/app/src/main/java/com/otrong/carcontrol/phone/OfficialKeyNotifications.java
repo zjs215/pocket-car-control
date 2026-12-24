@@ -15,26 +15,194 @@ import android.widget.FrameLayout;
 import android.widget.RemoteViews;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
-/** Tracks current official key notifications only. All calls run on the main thread. */
+/**
+ * Tracks current official Bluetooth/digital key notifications using a declarative
+ * {@link KeyNoticeRule} (decoupled from Galaxy hardcoding in MVP Batch 3 while preserving 100%
+ * backward compatibility with Galaxy defaults).
+ *
+ * <p>Security &amp; Lockscreen Redline: when {@link KeyNoticeRule#rejectActivityPendingIntents()}
+ * is enabled (default {@code true}), {@code PendingIntent.getActivity} notification buttons are
+ * rejected so lockscreen alternative channels strictly invoke silent background
+ * {@code Broadcast}/{@code Service} intents.
+ */
 final class OfficialKeyNotifications {
     private static final Pattern ENGLISH_LOCK_STATE = Pattern.compile(
             "(?:(?:vehicle|car|doors?) (?:is |are )?)?(locked|unlocked)[.!]?");
     private static final Pattern NEGATED_UNLOCK = Pattern.compile("\\b(?:not|never) (?:yet )?unlocked\\b");
-    private final String officialPackage;
-    OfficialKeyNotifications() { this(BrandConfig.GALAXY.packageName); }
-    OfficialKeyNotifications(String officialPackage) { this.officialPackage = officialPackage; }
+    private static final Pattern RESOURCE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{1,63}");
+
+    private static final Set<String> DEFAULT_KEY_HINTS = Set.of(
+            "蓝牙钥匙", "手机钥匙", "数字钥匙", "无感钥匙",
+            "bluetooth key", "digital key", "phone key");
+
+    record KeyNoticeRule(
+            String brandLabel,
+            String packageName,
+            Set<String> connectedViewIds,
+            Set<String> disconnectedViewIds,
+            Set<String> lockViewIds,
+            Set<String> unlockViewIds,
+            Set<String> keyHintTokens,
+            boolean rejectActivityPendingIntents) {
+
+        static KeyNoticeRule galaxyDefault() {
+            return new KeyNoticeRule(
+                    "银河",
+                    BrandConfig.GALAXY.packageName,
+                    Set.of("notif_tv_status_conn", "notif_layout_lock_unlock"),
+                    Set.of("notif_tv_status_disconn", "notif_tv_status_no"),
+                    Set.of("notif_tv_lock"),
+                    Set.of("notif_tv_unlock"),
+                    DEFAULT_KEY_HINTS,
+                    true);
+        }
+
+        static KeyNoticeRule genericForPackage(String brandLabel, String packageName) {
+            String safeBrand = (brandLabel == null || brandLabel.isBlank()) ? "官方" : brandLabel.trim();
+            String safePkg = packageName == null ? "" : packageName.trim();
+            return new KeyNoticeRule(
+                    safeBrand,
+                    safePkg,
+                    Set.of("notif_tv_status_conn", "notif_layout_lock_unlock"),
+                    Set.of("notif_tv_status_disconn", "notif_tv_status_no"),
+                    Set.of("notif_tv_lock"),
+                    Set.of("notif_tv_unlock"),
+                    DEFAULT_KEY_HINTS,
+                    true);
+        }
+
+        static KeyNoticeRule parseJson(String brandLabel, String packageName, JSONObject json) throws JSONException {
+            if (packageName == null || packageName.isBlank()) {
+                throw new JSONException("钥匙通知规则缺少官方包名");
+            }
+            if (json == null) {
+                return genericForPackage(brandLabel, packageName);
+            }
+            Set<String> connIds = parseResourceSet(json, "connectedViews");
+            Set<String> disconnIds = parseResourceSet(json, "disconnectedViews");
+            Set<String> lockIds = parseResourceSet(json, "lockViews");
+            Set<String> unlockIds = parseResourceSet(json, "unlockViews");
+            for (String id : lockIds) {
+                if (unlockIds.contains(id)) {
+                    throw new JSONException("钥匙通知规则闭锁与解锁控件 ID 冲突: " + id);
+                }
+            }
+            Set<String> hints = parseHintSet(json, "keyHints");
+            String safeBrand = (brandLabel == null || brandLabel.isBlank()) ? "官方" : brandLabel.trim();
+            return new KeyNoticeRule(
+                    safeBrand,
+                    packageName.trim(),
+                    connIds,
+                    disconnIds,
+                    lockIds,
+                    unlockIds,
+                    hints.isEmpty() ? DEFAULT_KEY_HINTS : hints,
+                    true);
+        }
+
+        private static Set<String> parseResourceSet(JSONObject json, String key) throws JSONException {
+            if (!json.has(key) || json.isNull(key)) return Set.of();
+            JSONArray arr = json.getJSONArray(key);
+            Set<String> out = new LinkedHashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                String raw = arr.getString(i).trim();
+                if (!RESOURCE_NAME.matcher(raw).matches()) {
+                    throw new JSONException("无效的钥匙通知控件资源名: " + raw);
+                }
+                out.add(raw);
+            }
+            return Collections.unmodifiableSet(out);
+        }
+
+        private static Set<String> parseHintSet(JSONObject json, String key) throws JSONException {
+            if (!json.has(key) || json.isNull(key)) return Set.of();
+            JSONArray arr = json.getJSONArray(key);
+            Set<String> out = new LinkedHashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                String raw = normalize(arr.getString(i));
+                if (raw.isEmpty()) {
+                    throw new JSONException("钥匙通知识别词不能为空");
+                }
+                out.add(raw);
+            }
+            return Collections.unmodifiableSet(out);
+        }
+
+        ControlDirection idDirection(String viewId) {
+            if (viewId == null || viewId.isEmpty()) return null;
+            if (lockViewIds.contains(viewId)) return ControlDirection.LOCK;
+            if (unlockViewIds.contains(viewId)) return ControlDirection.UNLOCK;
+            return null;
+        }
+
+        boolean isKnownStatusView(String viewId) {
+            return viewId != null && !viewId.isEmpty()
+                    && (connectedViewIds.contains(viewId) || idDirection(viewId) != null);
+        }
+
+        boolean matchesKeyHint(String normalizedText, String compactText) {
+            for (String token : keyHintTokens) {
+                if (token.contains(" ")) {
+                    if (normalizedText.contains(token)) return true;
+                } else {
+                    if (compactText.contains(token) || normalizedText.contains(token)) return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private KeyNoticeRule rule;
     private final Map<String, KeyNotice> notices = new LinkedHashMap<>();
     private final Set<String> officialPosts = new LinkedHashSet<>();
+
+    OfficialKeyNotifications() {
+        this(KeyNoticeRule.galaxyDefault());
+    }
+
+    OfficialKeyNotifications(String officialPackage) {
+        this(BrandConfig.GALAXY.packageName.equals(officialPackage)
+                ? KeyNoticeRule.galaxyDefault()
+                : KeyNoticeRule.genericForPackage("官方", officialPackage));
+    }
+
+    OfficialKeyNotifications(KeyNoticeRule rule) {
+        this.rule = rule == null ? KeyNoticeRule.galaxyDefault() : rule;
+    }
+
+    KeyNoticeRule rule() {
+        return rule;
+    }
+
+    void setRule(KeyNoticeRule nextRule) {
+        KeyNoticeRule resolved = nextRule == null ? KeyNoticeRule.galaxyDefault() : nextRule;
+        if (!this.rule.equals(resolved)) {
+            this.rule = resolved;
+            clear();
+        }
+    }
+
+    static boolean isAllowedBackgroundActionIntent(Boolean pendingIntentIsActivity, boolean rejectActivity) {
+        if (rejectActivity && Boolean.TRUE.equals(pendingIntentIsActivity)) {
+            return false;
+        }
+        return true;
+    }
 
     record Button(PendingIntent intent, View view) {
         boolean send() throws PendingIntent.CanceledException {
@@ -79,7 +247,8 @@ final class OfficialKeyNotifications {
 
     @SuppressWarnings("deprecation")
     void update(Context context, StatusBarNotification posted) {
-        if (!officialPackage.equals(posted.getPackageName())) return;
+        String officialPackage = rule.packageName();
+        if (officialPackage.isEmpty() || !officialPackage.equals(posted.getPackageName())) return;
         remove(posted.getKey());
         if (!Process.myUserHandle().equals(posted.getUser())
                 || Build.VERSION.SDK_INT >= 29 && !officialPackage.equals(posted.getOpPkg())) return;
@@ -103,11 +272,15 @@ final class OfficialKeyNotifications {
                 for (Notification.Action action : notification.actions) {
                     if (action == null || action.actionIntent == null || action.actionIntent.getCreatorUid() != uid
                             || !officialPackage.equals(action.actionIntent.getCreatorPackage())) continue;
+                    Boolean isAct = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            ? action.actionIntent.isActivity() : null;
+                    if (!isAllowedBackgroundActionIntent(isAct, rule.rejectActivityPendingIntents())) {
+                        continue;
+                    }
                     add(actions, direction(action.title), new Button(action.actionIntent, null));
                 }
             }
             boolean ready = fields.ready && !fields.disconnected;
-            // Some notifications carry only a status label. Only an explicit device identifies the peer.
             Object device = notification.extras == null ? null : notification.extras.getParcelable(BluetoothDevice.EXTRA_DEVICE);
             notices.put(posted.getKey(), new KeyNotice(fields.choose(ControlDirection.UNLOCK, actions),
                     fields.choose(ControlDirection.LOCK, actions), ready,
@@ -119,7 +292,8 @@ final class OfficialKeyNotifications {
     }
 
     private NoticeFields readFields(Context context, Bundle extras, RemoteViews remote) {
-        NoticeFields fields = new NoticeFields();
+        String officialPackage = rule.packageName();
+        NoticeFields fields = new NoticeFields(rule);
         if (extras != null) {
             for (String key : List.of(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT,
                     Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT)) {
@@ -147,8 +321,11 @@ final class OfficialKeyNotifications {
     }
 
     String status() {
+        String brandLabel = rule.brandLabel();
         if (notices.isEmpty()) {
-            return officialPosts.isEmpty() ? "未读到银河通知" : "读到银河通知，未识别钥匙状态";
+            return officialPosts.isEmpty()
+                    ? "未读到" + brandLabel + "通知"
+                    : "读到" + brandLabel + "通知，未识别钥匙状态";
         }
         if (notices.size() != 1) return "存在多条钥匙通知";
         return ready() ? "钥匙已就绪" : "钥匙通知未就绪";
@@ -197,7 +374,8 @@ final class OfficialKeyNotifications {
 
     static boolean readyText(String text) {
         return switch (normalize(text)) {
-            case "已连接", "已连接车辆", "车辆已连接", "蓝牙钥匙已连接", "手机钥匙已连接", "连接状态：已连接", "连接状态:已连接" -> true;
+            case "已连接", "已连接车辆", "车辆已连接", "蓝牙钥匙已连接", "手机钥匙已连接",
+                    "数字钥匙已连接", "连接状态：已连接", "连接状态:已连接" -> true;
             case "connected", "vehicle connected", "connected to vehicle", "digital key connected",
                     "bluetooth key connected", "phone key connected", "connection status: connected" -> true;
             default -> false;
@@ -238,6 +416,7 @@ final class OfficialKeyNotifications {
     }
 
     private static final class NoticeFields {
+        final KeyNoticeRule rule;
         final EnumMap<ControlDirection, List<Button>> views = new EnumMap<>(ControlDirection.class);
         final EnumMap<ControlDirection, List<Button>> identifiedViews = new EnumMap<>(ControlDirection.class);
         boolean keyNotice;
@@ -245,6 +424,10 @@ final class OfficialKeyNotifications {
         boolean disconnected;
         Boolean lockState;
         int lockStatePriority;
+
+        NoticeFields(KeyNoticeRule rule) {
+            this.rule = rule;
+        }
 
         boolean recognized() { return keyNotice && (ready || disconnected); }
         boolean hasButtons() { return !views.isEmpty() || !identifiedViews.isEmpty(); }
@@ -257,8 +440,7 @@ final class OfficialKeyNotifications {
             if (value == null) return;
             String text = normalize(value);
             String compact = text.replace(" ", "");
-            keyNotice |= compact.contains("蓝牙钥匙") || compact.contains("手机钥匙")
-                    || text.contains("bluetooth key") || text.contains("digital key") || text.contains("phone key");
+            keyNotice |= rule.matchesKeyHint(text, compact);
             ready |= readyText(text) || readyText(compact);
             disconnected |= compact.contains("未连接") || compact.contains("已断开") || compact.contains("连接中")
                     || text.contains("disconnected") || text.contains("not connected") || text.contains("connecting");
@@ -284,18 +466,23 @@ final class OfficialKeyNotifications {
                     // Some rendered views have generated IDs.
                 }
             }
-            switch (id) {
-                case "notif_tv_status_conn" -> { keyNotice = true; ready = true; }
-                case "notif_layout_lock_unlock" -> { keyNotice = true; ready = true; }
-                case "notif_tv_status_disconn", "notif_tv_status_no" -> { keyNotice = true; disconnected = true; }
-                case "notif_tv_lock", "notif_tv_unlock" -> keyNotice = true;
-                default -> { }
+            if (!id.isEmpty()) {
+                if (rule.connectedViewIds().contains(id)) {
+                    keyNotice = true;
+                    ready = true;
+                } else if (rule.disconnectedViewIds().contains(id)) {
+                    keyNotice = true;
+                    disconnected = true;
+                } else if (rule.idDirection(id) != null) {
+                    keyNotice = true;
+                }
             }
             if (view instanceof TextView text) {
-                observeText(text.getText(), "notif_tv_status_conn".equals(id) || idDirection(id) != null);
+                ControlDirection idDir = rule.idDirection(id);
+                observeText(text.getText(), rule.isKnownStatusView(id));
                 if (view.isEnabled() && view.hasOnClickListeners()) {
-                    ControlDirection direction = viewDirection(id, text.getText());
-                    add(idDirection(id) == null ? views : identifiedViews, direction, new Button(null, view));
+                    ControlDirection direction = viewDirection(rule, id, text.getText());
+                    add(idDir == null ? views : identifiedViews, direction, new Button(null, view));
                 }
             }
             if (view instanceof ViewGroup group) {
@@ -315,17 +502,17 @@ final class OfficialKeyNotifications {
     }
 
     static ControlDirection viewDirection(String id, CharSequence label) {
+        return viewDirection(KeyNoticeRule.galaxyDefault(), id, label);
+    }
+
+    static ControlDirection viewDirection(KeyNoticeRule rule, String id, CharSequence label) {
         ControlDirection text = direction(label);
-        ControlDirection resource = idDirection(id);
+        ControlDirection resource = rule == null ? idDirection(id) : rule.idDirection(id);
         if (text != null && resource != null && text != resource) return null;
         return resource != null ? resource : text;
     }
 
     private static ControlDirection idDirection(String id) {
-        return switch (id) {
-            case "notif_tv_lock" -> ControlDirection.LOCK;
-            case "notif_tv_unlock" -> ControlDirection.UNLOCK;
-            default -> null;
-        };
+        return KeyNoticeRule.galaxyDefault().idDirection(id);
     }
 }

@@ -232,10 +232,31 @@ final class ActionRouter {
         if (liPending != null && session.equals(liPending.session())) finishLi(liPending, false);
     }
 
+    private String activeWearLockedQueueToken = "";
+
     void cancel(WearTransport.Session session, String token) {
         confirmations.cancel(session, token);
         if (liPending != null && session.equals(liPending.session()) && liPending.token().equals(token))
             finishLi(liPending, false);
+        if (BandMessage.LOCKED_QUEUE_CANCEL_TOKEN.equals(token)
+                || (token != null && !token.isEmpty() && token.equals(activeWearLockedQueueToken))) {
+            activeWearLockedQueueToken = "";
+            LockedActionQueue.QueuedContinuation cancelled = lockedQueue.clear();
+            if (cancelled != null) {
+                unregisterLockedQueueReceiverAndDismissNotice();
+                app.note("穿戴端已取消锁屏待续发车控", cancelled.appName() + " · " + cancelled.action().label, false);
+            }
+        }
+    }
+
+    private String resolveWearExecuteReplyState(BandMessage request, String dispatchState) {
+        if ("dispatched".equals(dispatchState) && lockedQueue.peek(SystemClock.elapsedRealtime()) != null) {
+            activeWearLockedQueueToken = request.token();
+            if (request.supportsWaitingUnlock()) {
+                return BandMessage.WAITING_UNLOCK_FEATURE;
+            }
+        }
+        return dispatchState;
     }
 
     static boolean canCompleteSecondTap(boolean hasControls,
@@ -1139,7 +1160,7 @@ final class ActionRouter {
         var authorized = new AuthorizedTarget(LegacyEntry.WEAR, session, executing, target, expected, null);
         if (app.brand.controls != null) {
             dispatchLi(authorized, request.token(), () -> app.hasService() && app.link.isCurrent(session),
-                    (state, note) -> receipt(session, request, state, note));
+                    (state, note) -> receipt(session, request, resolveWearExecuteReplyState(request, state), note));
             return;
         }
         if (app.brand.ownerButtons != null) {

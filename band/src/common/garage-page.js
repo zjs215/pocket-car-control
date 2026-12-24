@@ -51,6 +51,7 @@ const TOAST_DURATION_MS = 2800
 const PROTOCOL = 1
 const MIN_PHONE_APP = '0.1.14'
 const COMPACT_EXECUTE_ACK = 'compact_execute_ack'
+const WAITING_UNLOCK_FEATURE = 'waiting_unlock'
 const HELLO_TIMEOUT_MS = 2000
 const READ_RETRY_MS = 500
 const MAX_REPLY_BYTES = 2048
@@ -666,6 +667,8 @@ export function createGaragePage(options = {}) {
     this.rowsKey = ''
     this.confirmAction = ''
     this.confirmToken = ''
+    this.waitingUnlockToken = ''
+    this.waitingUnlockTimer = null
     this.connection = null
     this.linkOpenState = 0
     this.linkGeneration = 0
@@ -2058,6 +2061,10 @@ export function createGaragePage(options = {}) {
       this.cancel()
       return true
     }
+    if (this.waitingUnlockToken) {
+      this.cancelWaitingUnlock()
+      return true
+    }
     if (this.setupGuideOpen) {
       this.closeSetupGuide()
       return true
@@ -2244,10 +2251,41 @@ export function createGaragePage(options = {}) {
     } else if (status === 'unknown') {
       text = (text ? text + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
     }
+    if (status === WAITING_UNLOCK_FEATURE && text) {
+      text = text + '（右滑/返回可取消）'
+    }
     this.showToast(text)
     this.receiptShowing = !!text
-    if (status === 'dispatched') this.vibrateShort()
+    if (status === 'dispatched' || status === WAITING_UNLOCK_FEATURE) this.vibrateShort()
     else this.vibrateFailure()
+  },
+
+  armWaitingUnlockCancel(token) {
+    clearTimeout(this.waitingUnlockTimer)
+    this.waitingUnlockToken = (typeof token === 'string' && token.length === 36)
+      ? token : '00000000-0000-4000-8000-6c6f636b6564'
+    this.waitingUnlockTimer = setTimeout(() => {
+      this.waitingUnlockToken = ''
+      this.waitingUnlockTimer = null
+    }, 60000)
+  },
+
+  clearWaitingUnlockCancel() {
+    clearTimeout(this.waitingUnlockTimer)
+    this.waitingUnlockTimer = null
+    this.waitingUnlockToken = ''
+  },
+
+  cancelWaitingUnlock() {
+    const token = this.waitingUnlockToken
+    this.clearWaitingUnlockCancel()
+    if (!token) return
+    this.showToast('已取消锁屏待续发')
+    this.vibrateShort()
+    if (this.linked && this.connection && this.supportsRequest('cancel')) {
+      this.sendRequest({ v: PROTOCOL, id: this.nextId(), type: 'cancel', token })
+    }
+    this.scheduleStatus()
   },
 
   toggleRange() {
@@ -2602,7 +2640,10 @@ export function createGaragePage(options = {}) {
     if (type === THEME_ASSET) Object.assign(request, themeRequest(this.themeSync))
     if (action) request.action = action
     if (token) request.token = token
-    if (type === 'execute' && this.features && this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
+    if (type === 'execute' && this.features) {
+      if (this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
+      if (this.features.includes(WAITING_UNLOCK_FEATURE)) request.supportsWaitingUnlock = true
+    }
     if (type === 'prepare') {
       request.brand = this.brand
       if (this.controlDirections[action]) request.controlDirection = this.controlDirections[action]
@@ -2809,7 +2850,9 @@ export function createGaragePage(options = {}) {
       return
     }
     if (request.type === 'execute' && reply.v === PROTOCOL && reply.type === 'execute_ack'
-        && ['dispatched', 'unknown', 'blocked', 'phone_confirm'].includes(reply.status)) {
+        && ['dispatched', WAITING_UNLOCK_FEATURE, 'unknown', 'blocked', 'phone_confirm'].includes(reply.status)) {
+      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token)
+      else this.clearWaitingUnlockCancel()
       this.recordEvent('recv', request, 'execute_ack:' + reply.status)
       this.clearRequest()
       this.clearConfirmation()
@@ -3017,6 +3060,8 @@ export function createGaragePage(options = {}) {
         this.vibrateFailure()
       }, 13000)
     } else if (request.type === 'execute' && this.mode === 'live') {
+      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token)
+      else this.clearWaitingUnlockCancel()
       this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
     } else if (request.type !== 'status') {
       const dispatched = (request.type === 'execute' && reply.status === 'dispatched')
