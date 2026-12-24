@@ -797,6 +797,7 @@ final class BrandDirectory {
         registerPublished(map, "kia", "起亚 Kia Connect", "com.ubivelox.uvo_c");
         registerPublished(map, "mazda", "长安马自达", "com.cma.yuemaxk");
         registerPublishedTwoWheel(map, "jinjian", "金箭智行", "com.jinjiankjjt.jjzx");
+        registerPublished(map, "onstar", "安吉星", "com.shanghaionstar");
         return Map.copyOf(map);
     }
 

@@ -54,6 +54,7 @@
 - [起亚 Kia Connect v1](kia-v1.brandpack)
 - [长安马自达 v1](mazda-v1.brandpack)
 - [金箭智行 v1](jinjian-v1.brandpack)（两轮电动车 · 待真车验证）
+- [安吉星 v1](onstar-v1.brandpack)（待真车验证）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -400,3 +401,7 @@
 - 对应官方 App：`金箭智行` `4.2.1`（`versionCode=2331`，`com.jinjiankjjt.jjzx`，开发者/备案主体：无锡金箭科技集团有限公司，备案号 `苏ICP备2022036473号-2A`），签名证书 SHA-256：`b3a2d88f8ba32db3bde12de929d2b6db748b35940f2f5f4c80c57f5a14f4759a`。
 - 目标组件：`com.jjcy.garow.ui.desktopwidget.AppWidget4x2Receiver`（Jetpack Glance 4×2 车控布局 `root_alias_*`，初始占位布局 `glance_app_widget_stub`）。
 - 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 231`，`foregroundLaunch: false`，待真车验证）：基于真机脱敏快照（`FB-261224-NE82`，`redirectedToOfficialApp: false`）构建；支持车辆名称（`glance_view_id_006`）、纯数字电量百分比（`glance_view_id_010`）、连接与设防状态（`glance_view_id_012`）、车辆图（`glance_view_id_013`）及 `host_observed` 宿主观测同步时间回读，异常占位（`error_text_view`）可见时自动拦截。底部四圆形操作槽（`glance_view_id_016/017`、`020/021`、`024/025`、`028/029`）结合 `digest16` 圆形掩码 `dHash` 与 Glance 固定槽位兜底识别电源（`power_on` -> `ENGINE` 显式文案「电源」）、车锁、寻车与开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」），严格隔离空调/车窗/燃油等四轮专属字段，接入米家语音（`JINJIAN_EXTERNAL`）与系统快捷磁贴。
+
+## 安吉星 v1
+
+官方 App 11.2.2（110202，`com.shanghaionstar`，上海安吉星信息服务有限公司，`沪ICP备11047918号-6A`），证书 SHA-256 为 `2fa96b1d42fc6fa729c2e5abd13d357c5f068612af4dc50e7370749537183284`。推荐绑定 4×2 车况车控小组件（`com.shanghaionstar.appwidgets.r2l4.R2L4AppWidget`，布局 `app_widget_r2l4_vehicle`），同时兼容 4×4 胎压车控布局（`app_widget_r4l4_vehicle`）；请勿绑定 2×2 仅车况或仅双键远控小组件（无完整遥测与按钮组合）。APK 经梆梆加固（`com.secneo.apkwrapper`），当前快照 `D2GG` 中 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false`。支持综合续航、电量、油量与更新时间同步，以及上锁、解锁、寻车（闪灯鸣笛）、远程启动、后备箱、车窗与天窗控车（具体可用按钮取决于车型与官方小组件槽位配置，待登录后真车验证）。
