@@ -10,7 +10,7 @@
 - [乐道 v1](onvo-v1.brandpack)
 - [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [岚图 v1](voyah-v1.brandpack)
-- [比亚迪 v1](byd-v1.brandpack)
+- [比亚迪 v2](byd-v2.brandpack)
 - [奇瑞汽车 v2](chery-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [阿维塔 v1](avatr-v1.brandpack)
 - [小鹏汽车 v1](xpeng-v1.brandpack)
@@ -19,7 +19,6 @@
 - [长安启源 v1](qiyuan-v1.brandpack)
 - [沃尔沃 v1](volvo-v1.brandpack)
 - [荣威 v2](roewe-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [极越汽车 v3](jiyue-v3.brandpack)
 - [萤火虫 v1](firefly-v1.brandpack)
 - [智己汽车 v1](zhiji-v1.brandpack)
 - [红旗 v1](hongqi-v1.brandpack)
@@ -29,9 +28,26 @@
 - [广汽埃安 v1](aion-v1.brandpack)
 - [广汽传祺 v1](trumpchi-v1.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
+- [极越汽车 v3](jiyue-v3.brandpack)
 - [五菱汽车 v1](wuling-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [捷途汽车 v1](jetour-v1.brandpack)
+- [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [梅赛德斯-奔驰 v1](mercedes-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [别克 v1](buick-v1.brandpack)
+- [星途汽车 v1](exeed-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [东风日产 v1](nissan-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [哪吒汽车 v1](neta-v1.brandpack)
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [赛力斯蓝电 v1](landian-v1.brandpack)
+- [丰云行 v1](fengyunxing-v1.brandpack)
+- [一汽大众 v1](fawvw-v1.brandpack)
+- [北京越野 v1](baic-v1.brandpack)
+- [东风风行 v1](forthing-v1.brandpack)
+- [奔腾 v1](bestune-v1.brandpack)
+- [华为乾崑 v1](qiankun-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [九号出行 v1](ninebot-v1.brandpack)（两轮电动车）
+- [雅迪智行 v1](yadea-v1.brandpack)（两轮电动车）
+- [宝骏汽车+ v1](baojun-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [智导互联 v1](hondaconnect-v1.brandpack)
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
