@@ -49,6 +49,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String HAPTICS_KEY = "control-haptics";
     private static final String TRIGGER_MODE_KEY = "control-trigger";
     private static final String TWO_PAGE_KEY = "watch-two-page";
+    private static final String TEXT_SCALE_KEY = "watch-text-scale";
     private static final String PHONE_ADDR_KEY = "preferred-phone-address";
     private static final String THEME_ASSET = WatchThemeController.THEME_ASSET;
 
@@ -75,6 +76,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private String triggerMode = WatchProtocol.TRIGGER_DIALOG;
     private boolean pendingLongPress;
     private boolean twoPageMode = true;
+    private String localTextScale = WatchProtocol.SCALE_AUTO;
     private Object backInvokedCallback;
     private boolean backCallbackRegistered;
     private boolean swipeTracking;
@@ -196,6 +198,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         @Override public List<BluetoothPhoneClient.PairedDevice> bondedDevices() { return client.bondedDevices(); }
         @Override public String preferredPhoneAddress() { return client.preferredAddress(); }
         @Override public void onNoBondedDevices() { showToast("暂无已配对蓝牙设备"); }
+        @Override public String localTextScaleOverride() { return localTextScale; }
+        @Override public void onLocalTextScaleChanged(String scaleToken) {
+            localTextScale = WatchProtocol.normalizeLocalTextScale(scaleToken);
+            prefs.edit().putString(TEXT_SCALE_KEY, localTextScale).apply();
+        }
     };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -205,6 +212,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         hapticsEnabled = !"off".equals(prefs.getString(HAPTICS_KEY, "on"));
         triggerMode = WatchProtocol.normalizeTriggerMode(prefs.getString(TRIGGER_MODE_KEY, WatchProtocol.TRIGGER_DIALOG));
         twoPageMode = !"off".equals(prefs.getString(TWO_PAGE_KEY, "on"));
+        localTextScale = WatchProtocol.normalizeLocalTextScale(prefs.getString(TEXT_SCALE_KEY, WatchProtocol.SCALE_AUTO));
         boolean roundScreen = getResources().getConfiguration().isScreenRound();
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int controlColumns = WatchProtocol.controlColumns(roundScreen, dm.widthPixels, dm.heightPixels);
@@ -225,6 +233,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         themeClock = new ThemeClock(this, themeController::activeTheme,
                 now -> themeController.renderTheme(this, now, views, WatchDashboardViews.BG, this::renderGrid));
         loadSnapshot();
+        views.applyDial(dialConfig);
         assetCache.loadCachedControlIcons(brand);
         views.showCarBitmap(assetCache.loadCachedCarImage(brand));
         renderAll();
