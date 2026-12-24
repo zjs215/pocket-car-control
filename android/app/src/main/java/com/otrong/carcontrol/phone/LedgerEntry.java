@@ -13,29 +13,58 @@ record LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, B
     private static final long MAX_CENTS = 99_999_999;
 
     enum Category {
-        FUEL("加油", 0xffe6b48a), CHARGE("充电", 0xff92c0d8), WASH("洗车", 0xffa3d1e2),
-        PARKING("停车", 0xffa5d8c5), SERVICE("保养", 0xffc7db99), REPAIR("维修", 0xffefa99d),
-        TOLL("高速过路费", 0xffe6bc7b), INSPECTION("年检", 0xffb9bddf), INSURANCE("保险", 0xffd3bcdf),
-        OTHER("其他", 0xffc4d9da);
+        CHARGE("充电", 0xFF18E09C, 0xFF0C8A5C),
+        FUEL("加油", 0xFFFF9F2E, 0xFFC76706),
+        PARKING("停车", 0xFF38BDF8, 0xFF0272B5),
+        WASH("洗车", 0xFF2DD4BF, 0xFF0C8274),
+        TOLL("高速过路费", 0xFFFBBF24, 0xFFA86F00),
+        SERVICE("保养", 0xFFA3E635, 0xFF49780D),
+        REPAIR("维修", 0xFFFB7185, 0xFFC42F46),
+        INSURANCE("保险", 0xFFC084FC, 0xFF7935E8),
+        INSPECTION("年检", 0xFF818CF8, 0xFF3F35C2),
+        OTHER("其他", 0xFF94A3B8, 0xFF475569);
 
         final String label;
         final int barColor;
+        final int dayColor;
 
-        Category(String label, int barColor) {
+        Category(String label, int barColor, int dayColor) {
             this.label = label;
             this.barColor = barColor;
+            this.dayColor = dayColor;
         }
 
-        boolean hasQuantity() { return this == FUEL || this == CHARGE; }
+        String shortLabel() {
+            return this == TOLL ? "高速" : label;
+        }
+
+        boolean hasQuantity() {
+            return this == CHARGE || this == FUEL;
+        }
+
+        String unitLabel() {
+            return this == CHARGE ? "kWh" : this == FUEL ? "L" : "";
+        }
+
+        String priceUnitLabel() {
+            return this == CHARGE ? "度" : this == FUEL ? "L" : "";
+        }
+
+        int colorForDay(boolean day) {
+            return day ? dayColor : barColor;
+        }
 
         static Category fromLabel(String text) {
+            String trimmed = text == null ? "" : text.trim();
             for (Category category : values()) {
-                if (category.label.equals(text) || category.name().equalsIgnoreCase(text)) return category;
+                if (category.label.equals(trimmed) || category.name().equalsIgnoreCase(trimmed)) return category;
             }
-            return switch (text) {
-                case "高速", "过路费", "高速过路", "通行费" -> TOLL;
-                case "加油记录" -> FUEL;
-                case "充电记录" -> CHARGE;
+            return switch (trimmed) {
+                case "高速", "过路费", "高速过路", "通行费", "ETC" -> TOLL;
+                case "充电记录", "快充", "超充", "电费", "补能" -> CHARGE;
+                case "加油记录", "油费" -> FUEL;
+                case "停车费" -> PARKING;
+                case "洗车费" -> WASH;
                 default -> throw new IllegalArgumentException("无法识别分类「" + text + "」");
             };
         }
