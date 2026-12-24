@@ -27,6 +27,8 @@ final class WatchProtocol {
 
     static final int PROTOCOL = 1;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
+    static final String WAITING_UNLOCK_FEATURE = "waiting_unlock";
+    static final String LOCKED_QUEUE_CANCEL_TOKEN = "00000000-0000-4000-8000-6c6f636b6564";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String OPEN_PHONE_FEATURE = "open_phone";
     static final String TRIGGER_DIALOG = "dialog";
@@ -579,7 +581,7 @@ final class WatchProtocol {
     static boolean isExecuteAck(JSONObject reply) {
         return reply.optInt("v") == PROTOCOL && "execute_ack".equals(reply.optString("type"))
                 && switch (reply.optString("status")) {
-                    case "dispatched", "unknown", "blocked", "phone_confirm" -> true;
+                    case "dispatched", "waiting_unlock", "unknown", "blocked", "phone_confirm" -> true;
                     default -> false;
                 };
     }

@@ -282,13 +282,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private boolean hasBackTarget() {
-        return WatchProtocol.shouldInterceptBack(!confirmTitle.isEmpty(), settingsOpen,
-                vehicleReady && views.useTwoPageShell(), views.currentPage());
+        return !waitingUnlockToken.isEmpty()
+                || WatchProtocol.shouldInterceptBack(!confirmTitle.isEmpty(), settingsOpen,
+                        vehicleReady && views.useTwoPageShell(), views.currentPage());
     }
 
     private boolean handleBackNavigation() {
         if (!confirmTitle.isEmpty()) {
             cancelConfirmation();
+            return true;
+        }
+        if (!waitingUnlockToken.isEmpty()) {
+            cancelWaitingUnlockQueue();
             return true;
         }
         if (settingsOpen) {
@@ -650,8 +655,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 request.put(WearThemeSync.FIELD, themeController.themeSyncReport().json());
             }
             if ("prepare".equals(type)) request.put("brand", brand);
-            if ("execute".equals(type) && features != null && features.contains(WatchProtocol.COMPACT_EXECUTE_ACK)) {
-                request.put("compactAck", true);
+            if ("execute".equals(type) && features != null) {
+                if (features.contains(WatchProtocol.COMPACT_EXECUTE_ACK)) {
+                    request.put("compactAck", true);
+                }
+                if (features.contains(WatchProtocol.WAITING_UNLOCK_FEATURE)) {
+                    request.put("supportsWaitingUnlock", true);
+                }
             }
             recordEvent("send", req, "");
             client.send(request.toString(), () -> {
@@ -783,6 +793,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             controlNotice = "";
             statusOnly = true;
             String status = reply.optString("status");
+            if (WatchProtocol.WAITING_UNLOCK_FEATURE.equals(status)) {
+                armWaitingUnlockCancel(WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN);
+            } else {
+                clearWaitingUnlockCancel();
+            }
             showExecutionReceipt(status, "unknown".equals(status) ? "" : reply.optString("message"), request.command());
             renderAll();
             syncStatus();
@@ -1373,10 +1388,51 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             case "unknown" -> (message.isEmpty() ? "" : message + "，") + "结果待核对，请在" + brandName() + " App 查看";
             default -> message;
         };
+        if (WatchProtocol.WAITING_UNLOCK_FEATURE.equals(status) && !text.isEmpty()) {
+            text = text + "（按返回键可取消）";
+        }
         showToast(text);
         receiptShowing = !text.isEmpty();
-        if ("dispatched".equals(status)) vibrateShort();
+        if ("dispatched".equals(status) || WatchProtocol.WAITING_UNLOCK_FEATURE.equals(status)) vibrateShort();
         else vibrateFailure();
+    }
+
+    private String waitingUnlockToken = "";
+    private final Runnable clearWaitingUnlockTask = () -> {
+        waitingUnlockToken = "";
+        updateBackInvokedCallback();
+    };
+
+    private void armWaitingUnlockCancel(String token) {
+        main.removeCallbacks(clearWaitingUnlockTask);
+        waitingUnlockToken = (token == null || token.length() != 36)
+                ? WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN : token;
+        main.postDelayed(clearWaitingUnlockTask, 60_000L);
+        updateBackInvokedCallback();
+    }
+
+    private void clearWaitingUnlockCancel() {
+        main.removeCallbacks(clearWaitingUnlockTask);
+        waitingUnlockToken = "";
+        updateBackInvokedCallback();
+    }
+
+    private void cancelWaitingUnlockQueue() {
+        String token = waitingUnlockToken;
+        clearWaitingUnlockCancel();
+        if (token.isEmpty()) return;
+        showToast("已取消锁屏待续发车控");
+        vibrateShort();
+        if (visible && linked && client.isConnected() && supportsRequest("cancel")) {
+            try {
+                String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
+                String payload = WatchProtocol.buildRequest(
+                        id, "cancel", null, token, null, BuildConfig.VERSION_NAME).toString();
+                client.send(payload, () -> {}, () -> visible);
+            } catch (JSONException ignored) {
+            }
+        }
+        schedulePoll();
     }
 
     private void vibrateShort() {

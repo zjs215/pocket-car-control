@@ -2263,7 +2263,7 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json(), false);
                     }
-                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE);
+                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE);
                         return hello;
                     });
                 }
@@ -2591,7 +2591,7 @@ public final class GarageApp extends Application {
         if (!liteSession) {
             features.put(ThemeConfig.FEATURE);
         }
-        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE);
+        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE);
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");
