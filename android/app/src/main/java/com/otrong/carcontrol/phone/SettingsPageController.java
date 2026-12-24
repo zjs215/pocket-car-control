@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.LauncherIcons;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.util.List;
 import java.util.Map;
@@ -140,30 +141,140 @@ final class SettingsPageController {
     }
 
     View buildSettingsScreen() {
-        LinearLayout page = ui.column();
+        FrameLayout page = new FrameLayout(activity);
+        page.setClickable(true);
         page.setAccessibilityPaneTitle("设置");
-        ui.bindSurface(page, PhoneUiKit.BG, 0);
         int horizontal = ui.dp(GalaxyWidgets.screenPaddingDp(activity));
-        page.setPadding(horizontal, ui.dp(14), horizontal, 0);
 
-        FrameLayout header = new FrameLayout(activity);
-        header.addView(ui.button("返回", host::closeSettings),
-                new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
-        TextView title = ui.text("设置", 22, PhoneUiKit.INK, true);
-        title.setAccessibilityHeading(true);
-        header.addView(title, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        ui.add(page, header, 0);
+        FrameLayout sceneLayer = new FrameLayout(activity);
+        ui.bindSurface(sceneLayer, PhoneUiKit.BG, 0);
 
         ScrollView scroll = new ScrollView(activity);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout fields = ui.column();
-        fields.setPadding(0, ui.dp(16), 0, ui.dp(24));
+        fields.setPadding(horizontal, ui.dp(74), horizontal, ui.dp(24));
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
+        sceneLayer.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        page.addView(sceneLayer, new FrameLayout.LayoutParams(-1, -1));
+
+        MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost =
+                new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
+        MiuixUiPrimitives.BackdropBlurView topBlurView =
+                new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(22), 0f);
+        topBlurView.setSourceView(sceneLayer);
+        topBlurView.setAlpha(0f);
+        topBlurView.setVisibility(View.INVISIBLE);
+        headerGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(-1, -1));
+
+        View topChromeOverlay = new View(activity);
+        topChromeOverlay.setAlpha(0f);
+        topChromeOverlay.setVisibility(View.INVISIBLE);
+        topChromeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerGlassHost.addView(topChromeOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout headerColumn = ui.column();
+        FrameLayout header = new FrameLayout(activity);
+        header.setPadding(horizontal, ui.dp(10), horizontal, ui.dp(10));
+        header.addView(ui.button("返回", host::closeSettings),
+                new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+        TextView title = ui.text("设置", 21, PhoneUiKit.INK, true);
+        title.setAccessibilityHeading(true);
+        header.addView(title, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        headerColumn.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        View headerDivider = new View(activity);
+        headerDivider.setAlpha(0f);
+        headerDivider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerColumn.addView(headerDivider, new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1))));
+
+        headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(-1, -2));
+        headerGlassHost.setAnchorContentView(headerColumn);
+        page.addView(headerGlassHost, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        final ThemeStyles.Palette[] activeHeaderPalette = new ThemeStyles.Palette[1];
+        final int[] insetsBounds = new int[4];
+        Runnable syncHeader = () -> {
+            float fraction = MiuixUiPrimitives.headerCollapseFraction(
+                    scroll.getScrollY(), Math.max(1, ui.dp(48)));
+            boolean showChrome = fraction > 0.005f;
+            boolean glass = ui.isGlassEffectEnabled();
+            topBlurView.setBlurEnabled(glass);
+            boolean liveBlur = glass && topBlurView.isLiveBlurActive();
+            topChromeOverlay.setBackgroundColor(
+                    MiuixUiPrimitives.glassChromeFill(activeHeaderPalette[0], glass, liveBlur));
+
+            float scale = 1.0f - 0.05f * fraction;
+            if (title.getWidth() > 0) {
+                title.setPivotX(title.getWidth() / 2f);
+                title.setPivotY(title.getHeight() / 2f);
+            }
+            title.setScaleX(scale);
+            title.setScaleY(scale);
+            headerDivider.setAlpha(showChrome ? fraction : 0f);
+
+            if (showChrome && liveBlur) {
+                if (topBlurView.getVisibility() != View.VISIBLE) {
+                    topBlurView.setVisibility(View.VISIBLE);
+                }
+                topBlurView.setAlpha(fraction);
+                topBlurView.invalidate();
+            } else {
+                topBlurView.setAlpha(0f);
+                if (topBlurView.getVisibility() == View.VISIBLE) {
+                    topBlurView.setVisibility(View.INVISIBLE);
+                }
+            }
+            if (showChrome) {
+                if (topChromeOverlay.getVisibility() != View.VISIBLE) {
+                    topChromeOverlay.setVisibility(View.VISIBLE);
+                }
+                topChromeOverlay.setAlpha(fraction);
+            } else {
+                topChromeOverlay.setAlpha(0f);
+                if (topChromeOverlay.getVisibility() == View.VISIBLE) {
+                    topChromeOverlay.setVisibility(View.INVISIBLE);
+                }
+            }
+        };
+
+        Runnable syncFieldsPadding = () -> {
+            int measuredHeader = headerColumn.getHeight();
+            int topPad = (measuredHeader > 0 ? measuredHeader : (ui.dp(62) + insetsBounds[1])) + ui.dp(10);
+            fields.setPadding(
+                    horizontal + insetsBounds[0],
+                    topPad,
+                    horizontal + insetsBounds[2],
+                    ui.dp(24) + insetsBounds[3]);
+        };
+
+        headerColumn.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((b - t) != (ob - ot)) {
+                syncFieldsPadding.run();
+            }
+        });
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeader.run());
+
+        ui.themeStyles().bind(headerGlassHost, (target, palette) -> {
+            activeHeaderPalette[0] = palette;
+            topBlurView.setFallbackBaseColor(PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette));
+            headerDivider.setBackgroundColor(MiuixUiPrimitives.headerHairlineDividerColor(palette));
+            syncHeader.run();
+        });
+
         if (Build.VERSION.SDK_INT >= 30) {
             page.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                page.setPadding(horizontal + bounds.left, ui.dp(14) + bounds.top, horizontal + bounds.right, 0);
-                fields.setPadding(0, ui.dp(16), 0, ui.dp(24) + bounds.bottom);
+                insetsBounds[0] = bounds.left;
+                insetsBounds[1] = bounds.top;
+                insetsBounds[2] = bounds.right;
+                insetsBounds[3] = bounds.bottom;
+                header.setPadding(
+                        horizontal + bounds.left,
+                        ui.dp(10) + bounds.top,
+                        horizontal + bounds.right,
+                        ui.dp(10));
+                syncFieldsPadding.run();
                 return insets;
             });
         }
