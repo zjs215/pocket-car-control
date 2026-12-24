@@ -155,7 +155,13 @@ final class BrandCenterUi {
     private final Set<String> collapsedGroups = new HashSet<>();
     private final BrandResourceCenter.TaskTracker tracker = new BrandResourceCenter.TaskTracker();
 
-    private final LinearLayout page;
+    private final FrameLayout page;
+    private final FrameLayout sceneLayer;
+    private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
+    private final MiuixUiPrimitives.BackdropBlurView topBlurView;
+    private final View topChromeOverlay;
+    private final LinearLayout headerColumn;
+    private final View headerDivider;
     private final Button backButton;
     private final TextView pageTitle;
     private final Button refreshButton;
@@ -163,6 +169,11 @@ final class BrandCenterUi {
     private final Button clearSearchButton;
     private final ScrollView pageScroll;
     private final LinearLayout pageBody;
+    private ThemeStyles.Palette activeHeaderPalette;
+    private int lastInsetLeft;
+    private int lastInsetTop;
+    private int lastInsetRight;
+    private int lastInsetBottom;
 
     private AlertDialog confirmDialog;
     private AlertDialog auxiliaryDialog;
@@ -190,14 +201,48 @@ final class BrandCenterUi {
         this.onClosePage = onClosePage;
 
         int horizontal = dp(GalaxyWidgets.screenPaddingDp(activity));
-        page = column();
+        page = new FrameLayout(activity);
         page.setVisibility(View.GONE);
         page.setClickable(true);
         page.setFocusable(true);
         page.setFocusableInTouchMode(true);
         page.setAccessibilityPaneTitle("车辆品牌");
-        bindBackground(page, 0);
-        page.setPadding(horizontal, dp(10), horizontal, 0);
+
+        sceneLayer = new FrameLayout(activity);
+        bindBackground(sceneLayer, 0);
+
+        pageScroll = new ScrollView(activity);
+        pageScroll.setFillViewport(true);
+        pageScroll.setVerticalScrollBarEnabled(false);
+        pageScroll.setClipToPadding(false);
+        pageScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeaderScroll());
+        pageBody = column();
+        pageBody.setPadding(horizontal, dp(122), horizontal, dp(28));
+        pageScroll.addView(pageBody, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sceneLayer.addView(pageScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        page.addView(sceneLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
+        topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, dp(22), 0f);
+        topBlurView.setSourceView(sceneLayer);
+        topBlurView.setAlpha(0f);
+        topBlurView.setVisibility(View.INVISIBLE);
+        headerGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        topChromeOverlay = new View(activity);
+        topChromeOverlay.setAlpha(0f);
+        topChromeOverlay.setVisibility(View.INVISIBLE);
+        topChromeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerGlassHost.addView(topChromeOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        headerColumn = column();
+        LinearLayout headerContent = column();
+        headerContent.setPadding(horizontal, dp(10), horizontal, dp(10));
 
         FrameLayout toolbar = new FrameLayout(activity);
         backButton = makeButton("返回", ButtonKind.NORMAL, true, this::close);
@@ -215,15 +260,18 @@ final class BrandCenterUi {
         toolbar.addView(refreshButton, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
-        add(page, toolbar, 0);
+        add(headerContent, toolbar, 0);
 
         LinearLayout searchBar = row();
         searchBar.setPadding(dp(13), dp(3), dp(8), dp(3));
         theme.bind(searchBar, (target, palette) -> {
-            ThemeStyles.Palette colors = colors(palette);
-            float strokePx = Math.max(1f, activity.getResources().getDisplayMetrics().density);
-            target.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                    colors.surface(), MiuixUiPrimitives.cardStrokeFor(palette), dp(16), strokePx));
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+            int fill = resolveBrandCardFill(palette, false, glass);
+            int stroke = resolveBrandCardStroke(palette, false, glass);
+            float strokePx = stroke == 0
+                    ? 0f
+                    : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+            target.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(16), strokePx));
         });
 
         SearchLensView searchLens = new SearchLensView(activity);
@@ -266,6 +314,7 @@ final class BrandCenterUi {
                 clearSearchButton.setVisibility(searchQuery.isBlank() ? View.GONE : View.VISIBLE);
                 if (pageOpen) {
                     pageScroll.scrollTo(0, 0);
+                    syncHeaderScroll();
                     render();
                 }
             }
@@ -281,24 +330,49 @@ final class BrandCenterUi {
         clearSearchButton.setVisibility(View.GONE);
         searchBar.addView(clearSearchButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        add(page, searchBar, 10);
-
-        pageScroll = new ScrollView(activity);
-        pageScroll.setFillViewport(true);
-        pageScroll.setVerticalScrollBarEnabled(false);
-        pageScroll.setClipToPadding(false);
-        pageBody = column();
-        pageBody.setPadding(0, dp(10), 0, dp(28));
-        pageScroll.addView(pageBody, new ScrollView.LayoutParams(
+        add(headerContent, searchBar, 8);
+        headerColumn.addView(headerContent, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        page.addView(pageScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        headerDivider = new View(activity);
+        headerDivider.setAlpha(0f);
+        headerDivider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerColumn.addView(headerDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f))));
+
+        headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        headerGlassHost.setAnchorContentView(headerColumn);
+        page.addView(headerGlassHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        headerColumn.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
+            int measured = bottom - top;
+            if (measured != (oldB - oldT)) {
+                applyBodyPadding(horizontal);
+            }
+        });
+
+        theme.bind(headerGlassHost, (target, palette) -> {
+            activeHeaderPalette = palette;
+            topBlurView.setFallbackBaseColor(colors(palette).background());
+            headerDivider.setBackgroundColor(MiuixUiPrimitives.headerHairlineDividerColor(palette));
+            syncHeaderScroll();
+        });
 
         if (Build.VERSION.SDK_INT >= 30) {
             page.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                page.setPadding(horizontal + bounds.left, dp(10) + bounds.top, horizontal + bounds.right, 0);
-                pageBody.setPadding(0, dp(10), 0, dp(28) + bounds.bottom);
+                lastInsetLeft = bounds.left;
+                lastInsetTop = bounds.top;
+                lastInsetRight = bounds.right;
+                lastInsetBottom = bounds.bottom;
+                headerContent.setPadding(
+                        horizontal + bounds.left,
+                        dp(10) + bounds.top,
+                        horizontal + bounds.right,
+                        dp(10));
+                applyBodyPadding(horizontal);
                 return insets;
             });
         }
@@ -368,6 +442,7 @@ final class BrandCenterUi {
         page.requestFocus();
         if (pageOpen) {
             pageScroll.scrollTo(0, 0);
+            syncHeaderScroll();
             render();
         }
     }
@@ -635,6 +710,7 @@ final class BrandCenterUi {
             page.requestApplyInsets();
             pageScroll.scrollTo(0, 0);
         }
+        syncHeaderScroll();
         if (snapshot == null || linkId != null) {
             loadCatalog();
         } else {
@@ -2388,16 +2464,112 @@ final class BrandCenterUi {
         parent.addView(child, params);
     }
 
+    static int resolveBrandCardFill(ThemeStyles.Palette palette, boolean highlight, boolean glassEnabled) {
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        if (highlight) {
+            return MiuixUiPrimitives.glassTileFill(day, true, glassEnabled);
+        }
+        return MiuixUiPrimitives.glassCardFill(day, false, glassEnabled);
+    }
+
+    static int resolveBrandCardStroke(ThemeStyles.Palette palette, boolean highlight, boolean glassEnabled) {
+        if (highlight) {
+            return colors(palette).accent();
+        }
+        if (!glassEnabled) {
+            return 0;
+        }
+        return MiuixUiPrimitives.isDayPalette(palette)
+                ? MiuixUiPrimitives.LIGHT_GLASS_STROKE
+                : MiuixUiPrimitives.NIGHT_GLASS_STROKE;
+    }
+
+    static int resolveBrandControlFill(ThemeStyles.Palette palette, boolean active, boolean glassEnabled) {
+        return MiuixUiPrimitives.glassTileFill(MiuixUiPrimitives.isDayPalette(palette), active, glassEnabled);
+    }
+
+    static int resolvePinnedBodyTopPaddingPx(int measuredHeaderHeightPx, int fallbackHeaderHeightPx, int gapPx) {
+        int base = measuredHeaderHeightPx > 0 ? measuredHeaderHeightPx : Math.max(0, fallbackHeaderHeightPx);
+        return base + Math.max(0, gapPx);
+    }
+
+    private void applyBodyPadding(int horizontal) {
+        int topPad = resolvePinnedBodyTopPaddingPx(
+                headerColumn.getHeight(),
+                dp(112) + lastInsetTop,
+                dp(8));
+        int leftPad = horizontal + lastInsetLeft;
+        int rightPad = horizontal + lastInsetRight;
+        int bottomPad = dp(28) + lastInsetBottom;
+        if (pageBody.getPaddingLeft() != leftPad
+                || pageBody.getPaddingTop() != topPad
+                || pageBody.getPaddingRight() != rightPad
+                || pageBody.getPaddingBottom() != bottomPad) {
+            pageBody.setPadding(leftPad, topPad, rightPad, bottomPad);
+        }
+    }
+
+    private void syncHeaderScroll() {
+        int scrollY = pageScroll != null ? pageScroll.getScrollY() : 0;
+        float fraction = MiuixUiPrimitives.headerCollapseFraction(scrollY, Math.max(1, dp(48)));
+        boolean showChrome = fraction > 0.005f;
+        boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+
+        topBlurView.setBlurEnabled(glass);
+        boolean liveBlur = glass && topBlurView.isLiveBlurActive();
+        int chromeFill = MiuixUiPrimitives.glassChromeFill(activeHeaderPalette, glass, liveBlur);
+        topChromeOverlay.setBackgroundColor(chromeFill);
+
+        if (pageTitle != null) {
+            float scale = 1.0f - 0.05f * fraction;
+            if (pageTitle.getWidth() > 0) {
+                pageTitle.setPivotX(pageTitle.getWidth() / 2f);
+                pageTitle.setPivotY(pageTitle.getHeight() / 2f);
+            }
+            pageTitle.setScaleX(scale);
+            pageTitle.setScaleY(scale);
+        }
+
+        headerDivider.setAlpha(showChrome ? fraction : 0f);
+
+        if (showChrome && liveBlur) {
+            if (topBlurView.getVisibility() != View.VISIBLE) {
+                topBlurView.setVisibility(View.VISIBLE);
+            }
+            topBlurView.setAlpha(fraction);
+            topBlurView.invalidate();
+        } else {
+            topBlurView.setAlpha(0f);
+            if (topBlurView.getVisibility() == View.VISIBLE) {
+                topBlurView.setVisibility(View.INVISIBLE);
+            }
+        }
+
+        if (showChrome) {
+            if (topChromeOverlay.getVisibility() != View.VISIBLE) {
+                topChromeOverlay.setVisibility(View.VISIBLE);
+            }
+            topChromeOverlay.setAlpha(fraction);
+        } else {
+            topChromeOverlay.setAlpha(0f);
+            if (topChromeOverlay.getVisibility() == View.VISIBLE) {
+                topChromeOverlay.setVisibility(View.INVISIBLE);
+            }
+        }
+    }
+
     private LinearLayout makeCard(boolean highlight, int radiusDp) {
         LinearLayout panel = column();
         int upgraded = MiuixUiPrimitives.upgradedCardRadiusDp(radiusDp);
         theme.bind(panel, (view, palette) -> {
-            ThemeStyles.Palette colors = colors(palette);
-            int fill = highlight ? colors.primary() : colors.surface();
-            int stroke = highlight ? colors.accent() : MiuixUiPrimitives.cardStrokeFor(palette);
-            float strokePx = highlight
-                    ? Math.max(1.5f, dp(1.5f))
-                    : Math.max(1f, activity.getResources().getDisplayMetrics().density);
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+            int fill = resolveBrandCardFill(palette, highlight, glass);
+            int stroke = resolveBrandCardStroke(palette, highlight, glass);
+            float strokePx = stroke == 0
+                    ? 0f
+                    : (highlight
+                            ? Math.max(1.5f, dp(1.5f))
+                            : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f));
             view.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(upgraded), strokePx));
         });
         return panel;
@@ -2419,7 +2591,12 @@ final class BrandCenterUi {
         theme.bind(view, (target, palette) -> {
             int bg = colors(palette).background();
             if (radiusDp <= 0) {
-                target.setBackgroundColor(bg);
+                if (PhoneUiKit.isGlobalGlassEffectEnabled()) {
+                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                            MiuixUiPrimitives.isDayPalette(palette)));
+                } else {
+                    target.setBackgroundColor(bg);
+                }
             } else {
                 target.setBackground(squircle(bg, radiusDp, 0));
             }
@@ -2529,18 +2706,20 @@ final class BrandCenterUi {
                         new int[][]{{-android.R.attr.state_enabled}, {}},
                         new int[]{colors.muted(), textColor}));
             }
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+            int idleControl = resolveBrandControlFill(palette, false, glass);
             int radius = kind == ButtonKind.SELECTABLE ? 18 : 15;
             int fill = switch (kind) {
                 case PRIMARY -> colors.accent();
                 case QUIET -> Color.TRANSPARENT;
-                default -> colors.control();
+                default -> idleControl;
             };
             Drawable normal = squircle(fill, radius, 0);
             StateListDrawable states = new StateListDrawable();
-            states.addState(new int[]{-android.R.attr.state_enabled}, squircle(colors.control(), radius, 0));
+            states.addState(new int[]{-android.R.attr.state_enabled}, squircle(idleControl, radius, 0));
             if (kind == ButtonKind.SELECTABLE) {
                 states.addState(new int[]{android.R.attr.state_activated},
-                        squircle(colors.primary(), radius, colors.accent()));
+                        squircle(resolveBrandControlFill(palette, true, glass), radius, colors.accent()));
             }
             states.addState(new int[0], normal);
             int ripple = kind == ButtonKind.PRIMARY ? 0x33FFFFFF : MiuixUiPrimitives.rippleFor(palette);
