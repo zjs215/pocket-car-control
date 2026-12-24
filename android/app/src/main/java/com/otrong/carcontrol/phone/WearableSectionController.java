@@ -588,9 +588,14 @@ final class WearableSectionController {
     private ThemeStyles.Palette currentPhonePalette() {
         if (activePhonePalette != null) return activePhonePalette;
         ThemeConfig config = app.phoneTheme();
-        if (config.isClassic() && config.online() == null) return null;
+        boolean glass = MiuixUiPrimitives.isPhoneGlassEnabled(
+                activity.getSharedPreferences("home_display", Context.MODE_PRIVATE));
         ThemeConfig.Variant system = ThemeStyles.systemVariant(activity);
-        return ThemeStyles.forVariant(config.activeVariant(ZonedDateTime.now(), system));
+        ThemeConfig.Variant active = config.activeVariant(ZonedDateTime.now(), system);
+        if (config.isClassic() && config.online() == null && !glass) {
+            return active == ThemeConfig.Variant.DAY ? ThemeStyles.DAY : null;
+        }
+        return ThemeStyles.forVariant(active);
     }
 
     private void openInteractionSettingsDialog() {
@@ -1589,29 +1594,73 @@ final class WearableSectionController {
         ThemeConfig config = app.phoneTheme();
         ThemeConfig.Variant active = config.activeVariant(now, system);
         boolean day = active == ThemeConfig.Variant.DAY;
+        boolean glassEnabled = MiuixUiPrimitives.isPhoneGlassEnabled(
+                activity.getSharedPreferences("home_display", Context.MODE_PRIVATE));
+        dialogs.setMiuixGlassBlurEnabled(glassEnabled);
+
         int shade = day ? 0x00000000 : 0x180d1626;
-        boolean themed = config.online() == null
-                ? ThemeArtwork.show(homeBackdrop, config.asset(active), shade, 1)
-                : ThemeArtwork.show(homeBackdrop,
-                ThemeFiles.asset(activity, config.online(), OnlineTheme.Asset.phone(active)), shade, 1);
-        ThemeStyles.Palette palette = themed ? ThemeStyles.forVariant(active) : null;
+        boolean hasPhotoWallpaper = false;
+        if (config.online() != null) {
+            hasPhotoWallpaper = ThemeArtwork.show(homeBackdrop,
+                    ThemeFiles.asset(activity, config.online(), OnlineTheme.Asset.phone(active)), shade, 1);
+        } else if (!config.isClassic()) {
+            hasPhotoWallpaper = ThemeArtwork.show(homeBackdrop, config.asset(active), shade, 1);
+        }
+
+        boolean auroraGlassActive = !hasPhotoWallpaper && glassEnabled;
+        if (!hasPhotoWallpaper) {
+            homeBackdrop.setColorFilter(null);
+            if (auroraGlassActive) {
+                String auroraTag = day ? "miuix:aurora:day" : "miuix:aurora:night";
+                if (!auroraTag.equals(homeBackdrop.getTag())) {
+                    homeBackdrop.setImageDrawable(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(day));
+                    homeBackdrop.setTag(auroraTag);
+                }
+            } else {
+                homeBackdrop.setTag(null);
+                homeBackdrop.setImageDrawable(null);
+            }
+        }
+
+        ThemeStyles.Palette palette = (hasPhotoWallpaper || auroraGlassActive)
+                ? ThemeStyles.forVariant(active)
+                : (day ? ThemeStyles.DAY : null);
         activePhonePalette = palette;
+
+        boolean backdropChanged = ui.updateBackdropState(glassEnabled, hasPhotoWallpaper);
         ui.themeStyles().apply(palette);
-        homeRoot.setBackgroundColor(themed ? palette.background() : PhoneUiKit.BG);
-        if (themed) {
+        if (backdropChanged) {
+            ui.themeStyles().reapply();
+        }
+
+        int rootBg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette);
+        homeRoot.setBackgroundColor(rootBg);
+        if (hasPhotoWallpaper) {
             homeFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{0x990d1724, 0x730d1724, 0x000d1724}));
             navigationShade.setBackgroundColor(0xb00d1724);
         } else {
             homeFade.setBackground(null);
-            navigationShade.setBackgroundColor(PhoneUiKit.BG);
+            navigationShade.setBackgroundColor(auroraGlassActive
+                    ? (day ? 0x33E5EEF9 : 0x55050811)
+                    : rootBg);
         }
         if (phoneThemeSetting != null) {
-            phoneThemeSetting.setText(config.summary(active, ThemeConfig.SYSTEM_LABEL));
+            if (config.isClassic() && glassEnabled) {
+                String modeSource = switch (config.mode()) {
+                    case SCHEDULE -> "定时";
+                    case FIXED -> "固定";
+                    case SYSTEM -> ThemeConfig.SYSTEM_LABEL;
+                };
+                phoneThemeSetting.setText("澎湃玻璃 · " + active.title + " · " + modeSource);
+            } else {
+                phoneThemeSetting.setText(config.summary(active, ThemeConfig.SYSTEM_LABEL));
+            }
         }
+        boolean lightBars = (solidPage || !hasPhotoWallpaper) && palette == ThemeStyles.DAY;
         int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT
-                : solidPage && themed ? palette.background() : PhoneUiKit.BG;
-        ThemeStyles.applySystemBars(activity.getWindow(), barColor, solidPage && palette == ThemeStyles.DAY);
+                : (palette != null ? rootBg : PhoneUiKit.BG);
+        ThemeStyles.applySystemBars(activity.getWindow(), barColor, lightBars);
         return palette;
     }
 

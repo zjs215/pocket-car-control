@@ -50,6 +50,7 @@ final class SettingsPageController {
         void updateLedgerSpacing();
         void onHomeFeatureToggled(HomeFeature feature, boolean checked);
         void onHomeLayoutModeChanged(HomeLayoutMode.Mode mode);
+        void onPhoneGlassEffectChanged(boolean enabled);
         void bindWidget();
         void openWidgetConfiguration();
         void confirmRebindWidget();
@@ -81,6 +82,7 @@ final class SettingsPageController {
     private TextView phoneThemeSetting;
     private TextView launcherIconSetting;
     private Switch nativeCockpitSwitch;
+    private Switch phoneGlassSwitch;
     private Button threeTabModeBtn;
     private Button classicModeBtn;
     private TextView layoutModeHintView;
@@ -164,6 +166,7 @@ final class SettingsPageController {
 
         LinearLayout appearance = ui.addSettingsGroup(fields, "外观", 12);
         phoneThemeSetting = ui.addSettingsRow(appearance, "手机主题", "", host::openPhoneTheme);
+        ui.add(appearance, buildPhoneGlassEffectSetting(), 8);
         launcherIconSetting = ui.addSettingsRow(appearance, "桌面图标", "",
                 () -> host.openLauncherIcons(this::refreshLauncherIconTitle));
 
@@ -238,6 +241,28 @@ final class SettingsPageController {
         return page;
     }
 
+    private View buildPhoneGlassEffectSetting() {
+        LinearLayout item = ui.row();
+        ui.bindSurface(item, PhoneUiKit.CONTROL, 15);
+        LinearLayout labels = ui.column();
+        ui.add(labels, ui.text("澎湃毛玻璃效果", 15, PhoneUiKit.INK, true), 0);
+        ui.add(labels, ui.text("开启极光玻璃底衬、半透磨砂卡片及顶底栏与抽屉实时毛玻璃", 12, PhoneUiKit.MUTED, false), 3);
+        labels.setPadding(ui.dp(12), ui.dp(9), ui.dp(8), ui.dp(9));
+        item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        phoneGlassSwitch = ui.styledSwitch("澎湃毛玻璃效果");
+        phoneGlassSwitch.setMinimumHeight(ui.dp(48));
+        phoneGlassSwitch.setPaddingRelative(0, 0, ui.dp(10), 0);
+        phoneGlassSwitch.setChecked(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
+        phoneGlassSwitch.setOnCheckedChangeListener((view, checked) -> {
+            if (MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay) == checked) return;
+            MiuixUiPrimitives.setPhoneGlassEnabled(homeDisplay, checked);
+            host.onPhoneGlassEffectChanged(checked);
+        });
+        labels.setOnClickListener(view -> phoneGlassSwitch.toggle());
+        item.addView(phoneGlassSwitch, new LinearLayout.LayoutParams(-2, -2));
+        return item;
+    }
+
     private View buildHomeLayoutModeSetting() {
         LinearLayout card = ui.column();
         card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(11));
@@ -275,7 +300,7 @@ final class SettingsPageController {
         if (classicModeBtn != null) classicModeBtn.setActivated(!threeTab);
         if (layoutModeHintView != null) {
             layoutModeHintView.setText(threeTab
-                    ? "当前为方案 B 底部悬浮三栏（穿戴栏下方同屏附带运行日志）；可随时切回经典直屏"
+                    ? "当前为方案 B 底部悬浮三栏，支持页面左右滑动或点击底栏切换「座舱 · 无感 · 穿戴」"
                     : "当前为传统单页纵向直滚模式（隐藏底部三栏，完全按下方自定义勾选与顺序展示）");
         }
     }
@@ -377,7 +402,10 @@ final class SettingsPageController {
         homeFeatureOrder.add(to, homeFeatureOrder.remove(from));
         for (HomeFeature item : homeFeatureOrder) {
             if (homeFeaturesContainer != null && homeFeaturePanels != null) {
-                homeFeaturesContainer.bringChildToFront(homeFeaturePanels.get(item));
+                View panel = homeFeaturePanels.get(item);
+                if (panel != null && panel.getParent() == homeFeaturesContainer) {
+                    homeFeaturesContainer.bringChildToFront(panel);
+                }
             }
         }
         homeDisplay.edit().putString(HOME_FEATURE_ORDER, HomeFeature.serializeOrder(homeFeatureOrder)).apply();
@@ -395,6 +423,9 @@ final class SettingsPageController {
 
     void updateSettingsSummary() {
         refreshLayoutModeButtons();
+        if (phoneGlassSwitch != null) {
+            phoneGlassSwitch.setChecked(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
+        }
         host.showBrandIcon(brandSetting, app.brand, 20);
         if (smartAlertsSetting != null && app.smartAlerts() != null) {
             smartAlertsSetting.setText(app.smartAlerts().settingsSubtitle());

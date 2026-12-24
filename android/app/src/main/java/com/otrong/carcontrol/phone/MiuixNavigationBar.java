@@ -9,6 +9,8 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -20,12 +22,17 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Pure-Java HyperOS / MIUIX floating capsule 3-tab bottom navigation bar
- * ({@code 座舱 · 无感 · 穿戴}).
+ * Pure-Java HyperOS / MIUIX floating capsule 3-tab bottom navigation bar ({@code 座舱 · 无感 · 穿戴})
+ * with live hardware {@code RenderEffect} frosted-glass backdrop blur (API 31+) and a continuous
+ * finger-tracking sliding capsule indicator.
  */
-final class MiuixNavigationBar extends LinearLayout {
+final class MiuixNavigationBar extends FrameLayout {
     private final PhoneUiKit ui;
     private final Consumer<HomeLayoutMode.Tab> onTabSelected;
+    private final MiuixUiPrimitives.BackdropBlurView backdropBlurView;
+    private final View chromeOverlayView;
+    private final View slidingPillView;
+    private final LinearLayout tabsRow;
     private final Map<HomeLayoutMode.Tab, LinearLayout> tabContainers =
             new EnumMap<>(HomeLayoutMode.Tab.class);
     private final Map<HomeLayoutMode.Tab, TabIconView> tabIcons =
@@ -34,7 +41,11 @@ final class MiuixNavigationBar extends LinearLayout {
             new EnumMap<>(HomeLayoutMode.Tab.class);
 
     private HomeLayoutMode.Tab selectedTab = HomeLayoutMode.Tab.COCKPIT;
+    private float scrollPosition = 0f;
     private ThemeStyles.Palette activePalette;
+    private final int innerPadPx;
+    private final int cellGapPx;
+    private final int cellHeightPx;
 
     MiuixNavigationBar(
             Context context,
@@ -43,41 +54,85 @@ final class MiuixNavigationBar extends LinearLayout {
         super(context);
         this.ui = Objects.requireNonNull(ui, "ui");
         this.onTabSelected = onTabSelected == null ? tab -> {} : onTabSelected;
+        this.innerPadPx = ui.dp(5);
+        this.cellGapPx = ui.dp(4);
+        this.cellHeightPx = ui.dp(48);
 
-        setOrientation(HORIZONTAL);
-        setGravity(Gravity.CENTER_VERTICAL);
-        int pad = ui.dp(5);
-        setPadding(pad, pad, pad, pad);
         setElevation(ui.dp(10));
+        setClipChildren(false);
         setClipToPadding(false);
+
+        backdropBlurView = new MiuixUiPrimitives.BackdropBlurView(
+                context, ui.dp(22), ui.dp(25));
+        addView(backdropBlurView, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        chromeOverlayView = new View(context);
+        chromeOverlayView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        addView(chromeOverlayView, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        FrameLayout pillHost = new FrameLayout(context);
+        pillHost.setPadding(innerPadPx, innerPadPx, innerPadPx, innerPadPx);
+        pillHost.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        slidingPillView = new View(context);
+        slidingPillView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        pillHost.addView(slidingPillView, new LayoutParams(0, cellHeightPx, Gravity.START | Gravity.CENTER_VERTICAL));
+        addView(pillHost, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        tabsRow = new LinearLayout(context);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setGravity(Gravity.CENTER_VERTICAL);
+        tabsRow.setPadding(innerPadPx, innerPadPx, innerPadPx, innerPadPx);
+        tabsRow.setClipToPadding(false);
 
         for (HomeLayoutMode.Tab tab : HomeLayoutMode.Tab.values()) {
             LinearLayout cell = buildTabCell(context, tab);
-            LayoutParams lp = new LayoutParams(0, ui.dp(48), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellHeightPx, 1f);
             if (tab != HomeLayoutMode.Tab.COCKPIT) {
-                lp.setMarginStart(ui.dp(4));
+                lp.setMarginStart(cellGapPx);
             }
-            addView(cell, lp);
+            tabsRow.addView(cell, lp);
             tabContainers.put(tab, cell);
         }
+        addView(tabsRow, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         ui.themeStyles().bind(this, (view, palette) -> {
             this.activePalette = palette;
+            backdropBlurView.setBlurEnabled(ui.isGlassEffectEnabled());
             applyBarChrome(palette);
             refreshTabStyles();
         });
     }
 
+    void setBackdropBlurSource(View sourceView) {
+        backdropBlurView.setSourceView(sourceView);
+        applyBarChrome(activePalette);
+    }
+
+    void setGlassBlurEnabled(boolean enabled) {
+        backdropBlurView.setBlurEnabled(enabled);
+        applyBarChrome(activePalette);
+    }
+
+    void invalidateBackdropBlur() {
+        if (getVisibility() == View.VISIBLE && backdropBlurView.isLiveBlurActive()) {
+            backdropBlurView.invalidate();
+        }
+    }
+
     private LinearLayout buildTabCell(Context context, HomeLayoutMode.Tab tab) {
         LinearLayout cell = new LinearLayout(context);
-        cell.setOrientation(VERTICAL);
+        cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER);
         cell.setFocusable(true);
         cell.setClickable(true);
         cell.setContentDescription(tab.label + "栏目");
 
         TabIconView iconView = new TabIconView(context, tab);
-        cell.addView(iconView, new LayoutParams(ui.dp(20), ui.dp(20)));
+        cell.addView(iconView, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
         tabIcons.put(tab, iconView);
 
         TextView labelView = new TextView(context);
@@ -85,7 +140,8 @@ final class MiuixNavigationBar extends LinearLayout {
         labelView.setTextSize(11.5f);
         labelView.setSingleLine(true);
         labelView.setGravity(Gravity.CENTER);
-        LayoutParams labelLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         labelLp.topMargin = ui.dp(2);
         cell.addView(labelView, labelLp);
         tabLabels.put(tab, labelView);
@@ -93,7 +149,7 @@ final class MiuixNavigationBar extends LinearLayout {
         MiuixUiPrimitives.attachSpringPress(cell);
         cell.setOnClickListener(v -> {
             if (selectedTab != tab) {
-                setSelectedTab(tab);
+                this.selectedTab = tab;
                 this.onTabSelected.accept(tab);
             }
         });
@@ -102,43 +158,70 @@ final class MiuixNavigationBar extends LinearLayout {
 
     void setSelectedTab(HomeLayoutMode.Tab tab) {
         HomeLayoutMode.Tab next = tab == null ? HomeLayoutMode.Tab.COCKPIT : tab;
-        if (this.selectedTab == next) {
-            refreshTabStyles();
-            return;
-        }
         this.selectedTab = next;
         refreshTabStyles();
+    }
+
+    void setScrollPosition(float position) {
+        float clamped = Math.max(0f, Math.min(2f, position));
+        this.scrollPosition = clamped;
+        HomeLayoutMode.Tab nearest = HomeLayoutMode.tabAt(Math.round(clamped));
+        this.selectedTab = nearest;
+        updateSlidingPillBounds();
+        refreshTabStyles();
+        invalidateBackdropBlur();
     }
 
     HomeLayoutMode.Tab selectedTab() {
         return selectedTab;
     }
 
-    private void applyBarChrome(ThemeStyles.Palette palette) {
-        int fill;
-        int stroke;
-        if (palette == ThemeStyles.DAY) {
-            fill = 0xF2FFFFFF;
-            stroke = 0x16111622;
-        } else if (palette == ThemeStyles.NIGHT) {
-            fill = 0xEB151E30;
-            stroke = 0x26FFFFFF;
-        } else {
-            fill = 0xF2181C26;
-            stroke = 0x1EFFFFFF;
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateSlidingPillBounds();
+    }
+
+    private void updateSlidingPillBounds() {
+        int totalW = getWidth();
+        if (totalW <= 0) return;
+        int innerW = Math.max(0, totalW - innerPadPx * 2);
+        float cellW = Math.max(0f, (innerW - cellGapPx * 2f) / 3f);
+        int pillWidthPx = Math.max(1, Math.round(cellW));
+        ViewGroup.LayoutParams lp = slidingPillView.getLayoutParams();
+        if (lp.width != pillWidthPx) {
+            lp.width = pillWidthPx;
+            slidingPillView.setLayoutParams(lp);
         }
+        boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        float offset = scrollPosition * (cellW + cellGapPx);
+        slidingPillView.setTranslationX(rtl ? -offset : offset);
+    }
+
+    private void applyBarChrome(ThemeStyles.Palette palette) {
+        boolean glass = ui.isGlassEffectEnabled();
+        boolean liveBlur = backdropBlurView.isLiveBlurActive();
+        int fill = MiuixUiPrimitives.glassChromeFill(palette, glass, liveBlur);
+        int stroke = MiuixUiPrimitives.glassChromeStroke(palette, glass);
         float strokePx = Math.max(1f, getResources().getDisplayMetrics().density);
-        setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(25), strokePx));
+        chromeOverlayView.setBackground(
+                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(25), strokePx));
+
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        int activePillFill = day ? 0x26256FF0 : 0x36599CFF;
+        int activePillStroke = glass ? (day ? 0x24256FF0 : 0x38599CFF) : 0;
+        slidingPillView.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                activePillFill, activePillStroke, ui.dp(20), activePillStroke == 0 ? 0f : strokePx));
+        updateSlidingPillBounds();
     }
 
     private void refreshTabStyles() {
         int activeInk = PhoneUiKit.foreground(PhoneUiKit.MINT, activePalette);
         int inactiveInk = PhoneUiKit.foreground(PhoneUiKit.MUTED, activePalette);
-        int activePillFill = activePalette == ThemeStyles.DAY
-                ? 0x22256FF0
-                : 0x2E4D94FF;
 
         for (HomeLayoutMode.Tab tab : HomeLayoutMode.Tab.values()) {
+            int idx = tab.ordinal();
+            float weight = Math.max(0f, 1f - Math.abs(scrollPosition - idx));
             boolean active = tab == selectedTab;
             LinearLayout cell = tabContainers.get(tab);
             TabIconView icon = tabIcons.get(tab);
@@ -146,16 +229,11 @@ final class MiuixNavigationBar extends LinearLayout {
             if (cell == null || icon == null || label == null) continue;
 
             cell.setSelected(active);
-            if (active) {
-                cell.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                        activePillFill, 0, ui.dp(20), 0f));
-            } else {
-                cell.setBackground(null);
-            }
-            icon.setTint(active ? activeInk : inactiveInk);
-            label.setTextColor(active ? activeInk : inactiveInk);
+            int blended = MiuixUiPrimitives.blendArgb(inactiveInk, activeInk, weight);
+            icon.setTint(blended);
+            label.setTextColor(blended);
             label.setTypeface(Typeface.create(
-                    "sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+                    "sans-serif-medium", weight >= 0.5f ? Typeface.BOLD : Typeface.NORMAL));
         }
     }
 
@@ -196,7 +274,6 @@ final class MiuixNavigationBar extends LinearLayout {
 
             switch (tab) {
                 case COCKPIT -> {
-                    // Sleek dashboard card + gauge indicator
                     float padX = w * 0.13f;
                     float padY = h * 0.17f;
                     rect.set(padX, padY, w - padX, h - padY);
@@ -206,7 +283,6 @@ final class MiuixNavigationBar extends LinearLayout {
                     canvas.drawLine(w * 0.63f, h * 0.39f, w * 0.72f, h * 0.39f, paint);
                 }
                 case SEAMLESS -> {
-                    // Proximity radar arcs + key beacon dot
                     rect.set(w * 0.12f, h * 0.22f, w * 0.88f, h * 0.98f);
                     canvas.drawArc(rect, 205f, 130f, false, paint);
                     rect.set(w * 0.27f, h * 0.38f, w * 0.73f, h * 0.84f);
@@ -215,7 +291,6 @@ final class MiuixNavigationBar extends LinearLayout {
                     canvas.drawCircle(w * 0.5f, h * 0.68f, stroke * 1.15f, paint);
                 }
                 case WEARABLE -> {
-                    // Smart watch / band dial + top & bottom straps
                     float cx = w * 0.5f;
                     float cy = h * 0.5f;
                     float dialR = Math.min(w, h) * 0.25f;

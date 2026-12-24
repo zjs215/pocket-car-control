@@ -53,6 +53,78 @@ public final class MiuixLayoutAndPrimitivesTest {
     }
 
     @Test
+    public void frostedGlassTokensProvideTrueTranslucencyAndGracefulFallback() {
+        assertTrue(MiuixUiPrimitives.isPhoneGlassEnabled(null));
+
+        // Translucent frosted glass cards (< 215 alpha) when glass is enabled vs 255 opaque when disabled
+        int nightGlassCard = MiuixUiPrimitives.glassCardFill(false, false, true);
+        int dayGlassCard = MiuixUiPrimitives.glassCardFill(true, false, true);
+        int nightSolidCard = MiuixUiPrimitives.glassCardFill(false, false, false);
+        int daySolidCard = MiuixUiPrimitives.glassCardFill(true, false, false);
+
+        assertTrue(((nightGlassCard >>> 24) & 0xFF) <= 185);
+        assertTrue(((nightGlassCard >>> 24) & 0xFF) >= 145);
+        assertTrue(((dayGlassCard >>> 24) & 0xFF) <= 210);
+        assertTrue(((dayGlassCard >>> 24) & 0xFF) >= 175);
+        assertEquals(255, (nightSolidCard >>> 24) & 0xFF);
+        assertEquals(255, (daySolidCard >>> 24) & 0xFF);
+
+        // Live hardware blur on API 31+ uses lower tint opacity than non-blur fallback
+        int liveNavFill = MiuixUiPrimitives.glassChromeFill(ThemeStyles.NIGHT, true, true);
+        int fallbackNavFill = MiuixUiPrimitives.glassChromeFill(ThemeStyles.NIGHT, true, false);
+        assertTrue(((liveNavFill >>> 24) & 0xFF) < ((fallbackNavFill >>> 24) & 0xFF));
+
+        // Bottom-sheet window glass surface resolution
+        int blurredSheet = ThemeDialogs.resolveSheetSurfaceColor(0xFF161F33, false, true, true);
+        int fallbackSheet = ThemeDialogs.resolveSheetSurfaceColor(0xFF161F33, false, true, false);
+        int solidSheet = ThemeDialogs.resolveSheetSurfaceColor(0xFF161F33, false, false, true);
+        assertTrue(((blurredSheet >>> 24) & 0xFF) < ((fallbackSheet >>> 24) & 0xFF));
+        assertEquals(255, (solidSheet >>> 24) & 0xFF);
+    }
+
+    @Test
+    public void threeTabHorizontalSwipeClampsOverscrollAndResolvesFlingAndDistanceCleanly() {
+        assertEquals(0, HomeLayoutMode.tabIndex(HomeLayoutMode.Tab.COCKPIT));
+        assertEquals(1, HomeLayoutMode.tabIndex(HomeLayoutMode.Tab.SEAMLESS));
+        assertEquals(2, HomeLayoutMode.tabIndex(HomeLayoutMode.Tab.WEARABLE));
+        assertEquals(HomeLayoutMode.Tab.COCKPIT, HomeLayoutMode.tabAt(-1));
+        assertEquals(HomeLayoutMode.Tab.SEAMLESS, HomeLayoutMode.tabAt(1));
+        assertEquals(HomeLayoutMode.Tab.WEARABLE, HomeLayoutMode.tabAt(5));
+
+        // Pass-through within [0, 2] and damped rubber-band overscroll outside [0, 2]
+        assertEquals(0.65f, HomeLayoutMode.clampDeckPosition(0.65f), 0.001f);
+        assertEquals(1.45f, HomeLayoutMode.clampDeckPosition(1.45f), 0.001f);
+        float leftOverscroll = HomeLayoutMode.clampDeckPosition(-0.50f);
+        assertTrue(leftOverscroll < 0f && leftOverscroll >= -HomeLayoutMode.MAX_EDGE_OVERSCROLL);
+        float rightOverscroll = HomeLayoutMode.clampDeckPosition(2.80f);
+        assertTrue(rightOverscroll > 2f && rightOverscroll <= 2f + HomeLayoutMode.MAX_EDGE_OVERSCROLL);
+
+        // Slow drag below threshold snaps back to start tab
+        assertEquals(0, HomeLayoutMode.resolveSettleTabIndex(0, 0.18f, 0f, 400f));
+        assertEquals(1, HomeLayoutMode.resolveSettleTabIndex(1, 0.82f, 0f, 400f));
+
+        // Drag past 26% commits to adjacent tab
+        assertEquals(1, HomeLayoutMode.resolveSettleTabIndex(0, 0.30f, 0f, 400f));
+        assertEquals(2, HomeLayoutMode.resolveSettleTabIndex(1, 1.32f, 0f, 400f));
+        assertEquals(1, HomeLayoutMode.resolveSettleTabIndex(2, 1.68f, 0f, 400f));
+        assertEquals(0, HomeLayoutMode.resolveSettleTabIndex(1, 0.70f, 0f, 400f));
+
+        // Fast fling advances/retreats even on short drag displacement, clamping at outer tabs
+        assertEquals(1, HomeLayoutMode.resolveSettleTabIndex(0, 0.09f, -950f, 400f));
+        assertEquals(2, HomeLayoutMode.resolveSettleTabIndex(1, 1.10f, -820f, 400f));
+        assertEquals(2, HomeLayoutMode.resolveSettleTabIndex(2, 2.05f, -1200f, 400f));
+        assertEquals(0, HomeLayoutMode.resolveSettleTabIndex(1, 0.91f, 920f, 400f));
+        assertEquals(0, HomeLayoutMode.resolveSettleTabIndex(0, -0.05f, 1100f, 400f));
+
+        // Header scroll Y interpolates smoothly across tabs during horizontal drag
+        assertEquals(100, HomeLayoutMode.interpolateHeaderScrollY(100, 0, 200, 0f));
+        assertEquals(50, HomeLayoutMode.interpolateHeaderScrollY(100, 0, 200, 0.5f));
+        assertEquals(0, HomeLayoutMode.interpolateHeaderScrollY(100, 0, 200, 1.0f));
+        assertEquals(100, HomeLayoutMode.interpolateHeaderScrollY(100, 0, 200, 1.5f));
+        assertEquals(200, HomeLayoutMode.interpolateHeaderScrollY(100, 0, 200, 2.0f));
+    }
+
+    @Test
     public void layoutModeDefaultsToSchemeBThreeTabAndParsesClassicCleanly() {
         assertEquals(HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.parseMode(null));
         assertEquals(HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.parseMode(""));
@@ -95,30 +167,30 @@ public final class MiuixLayoutAndPrimitivesTest {
         }
 
         // Tab 2 (无感): shows Bluetooth Key + Voice + Quick Tiles (even if unchecked in old single-page prefs)
-        assertTrue(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.BLUETOOTH_KEY, false, false));
-        assertTrue(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, false, false));
-        assertTrue(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, false, false));
-        assertFalse(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.WEARABLE, true, false));
-        assertFalse(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.LOGS, true, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.BLUETOOTH_KEY, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, false));
+        assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.WEARABLE, false));
+        assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.LOGS, false));
 
         // Read-only brands still suppress Voice & Quick Tiles on Seamless tab
-        assertFalse(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, true, true));
-        assertFalse(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, true, true));
+        assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, true));
+        assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, true));
 
         // Tab 3 (穿戴): shows Wearable 2x2 card + co-located Runtime Logs right below it!
-        assertTrue(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.WEARABLE, HomeFeature.WEARABLE, false, false));
-        assertTrue(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.WEARABLE, HomeFeature.LOGS, false, false));
-        assertFalse(HomeLayoutMode.showsFeaturePanel(
-                HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.WEARABLE, HomeFeature.BLUETOOTH_KEY, true, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.WEARABLE, HomeFeature.WEARABLE, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.WEARABLE, HomeFeature.LOGS, false));
+        assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.WEARABLE, HomeFeature.BLUETOOTH_KEY, false));
         assertEquals(List.of(HomeFeature.WEARABLE, HomeFeature.LOGS),
                 HomeLayoutMode.orderedFeaturesFor(
                         HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.WEARABLE, List.of()));

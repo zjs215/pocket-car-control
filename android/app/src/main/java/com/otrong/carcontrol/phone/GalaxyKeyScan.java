@@ -152,7 +152,8 @@ final class GalaxyKeyScan {
                 .append(" 个匿名候选 · ").append(packets).append(" 条样本");
         candidates.values().stream().sorted(Comparator.comparingLong(Sample::elapsedNanos).reversed())
                 .limit(DISPLAY_LIMIT).forEach(sample -> output.append("\n候选 ").append(sample.number())
-                        .append(" · ").append(sample.rssi()).append(" dBm · ")
+                        .append(" · ").append(KeySetupAdvisor.shortMeterHint(sample.rssi()))
+                        .append(" (").append(sample.rssi()).append(" dBm) · ")
                         .append(Math.max(0, now - sample.elapsedNanos()) / 1_000_000_000).append(" 秒前"));
         return output.toString();
     }

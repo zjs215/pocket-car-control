@@ -2,10 +2,10 @@
 <resources>
     <style name="GarageTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#10161B</item>
-        <item name="android:colorAccent">#9AE8CE</item>
-        <item name="android:statusBarColor">#10161B</item>
-        <item name="android:navigationBarColor">#10161B</item>
+        <item name="android:windowBackground">#09101E</item>
+        <item name="android:colorAccent">#4D94FF</item>
+        <item name="android:statusBarColor">#09101E</item>
+        <item name="android:navigationBarColor">#09101E</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>

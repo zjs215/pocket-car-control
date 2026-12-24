@@ -49,6 +49,7 @@ public final class GenericKeyService extends Service {
     private final GalaxyKeyScanHealthPolicy.StartBudget scanBudget = new GalaxyKeyScanHealthPolicy.StartBudget();
     private final KeyRangingWindow window = new KeyRangingWindow();
     private final KeyLockRefreshCoordinator refreshCoordinator = new KeyLockRefreshCoordinator();
+    private final GenericKeyProbePolicy probePolicy = new GenericKeyProbePolicy();
 
     private PendingIntent windowAlarm;
     private Instant scheduledWake;
@@ -69,6 +70,8 @@ public final class GenericKeyService extends Service {
     private boolean screenOn = true;
     private long screenOffSinceMs;
     private boolean gattConnected;
+    private boolean lastCarAudioConnected;
+    private boolean lastHomeSuppressed;
 
     private record PendingDisconnectLock(long deadlineElapsedMs, long manualDispatchSeq,
                                          GalaxyUnlockProfiles.Choice plan) {}
@@ -114,6 +117,7 @@ public final class GenericKeyService extends Service {
                 if (pocket != null) pocket.reset();
                 if (engine != null) engine.updatePocketCover(-1L);
                 if (broadcast != null) broadcast.resetStaleRestarts();
+                probePolicy.resetBackoff();
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 screenOn = false;
                 screenOffSinceMs = SystemClock.elapsedRealtime();
@@ -214,10 +218,13 @@ public final class GenericKeyService extends Service {
         engine.syncSettings(run.id(), now);
         broadcast = new GenericKeyBroadcast(this, scanBudget, app.genericKey, selected, this::scheduleNow);
         lastBroadcastSampleAt = -1L;
+        probePolicy.reset();
         runtime.resetSessionCarAudioState();
         lastUiPublishAt = -1L;
         activeSampleSource = SOURCE_BLE_SCAN;
         gattConnected = false;
+        lastCarAudioConnected = false;
+        lastHomeSuppressed = false;
         window.invalidate();
         windowAlarm = PendingIntent.getService(this, NOTICE_ID, new Intent(this, GenericKeyService.class)
                 .setAction(WINDOW).putExtra(GenericKeyAutomation.RUN_ID, selected.id()),
@@ -266,7 +273,10 @@ public final class GenericKeyService extends Service {
                 var expectedRun = run;
                 transport.observeConnection(this, keyAddr, connected -> {
                     if (!app.genericKey.current(expectedRun) || runtime.environmentPaused()) return;
-                    if (!connected) onGattDisconnected(SystemClock.elapsedRealtime());
+                    long eventNow = SystemClock.elapsedRealtime();
+                    if (!connected && !isSelfProbeOwnedLink(keyAddr, eventNow)) {
+                        onGattDisconnected(eventNow);
+                    }
                     scheduleNow();
                 });
             }
@@ -399,6 +409,8 @@ public final class GenericKeyService extends Service {
                 screenOffSinceMs,
                 nowElapsed);
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayIdle, runtime.arbiter.home());
+        boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
+        delay = probePolicy.clampTickDelayMs(delay, probeConnected, nowElapsed);
         main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
     }
 
@@ -432,7 +444,20 @@ public final class GenericKeyService extends Service {
             return;
         }
 
-        String liveGattAddress = app.genericKey.connectedGattKeyAddress();
+        boolean nowCarAudio = runtime.carAudioConnected();
+        if (lastCarAudioConnected && !nowCarAudio) {
+            probePolicy.resetBackoff();
+        }
+        lastCarAudioConnected = nowCarAudio;
+
+        boolean home = runtime.arbiter.home();
+        if (lastHomeSuppressed && !home) {
+            probePolicy.resetBackoff();
+        }
+        lastHomeSuppressed = home;
+
+        String rawGattAddress = app.genericKey.connectedGattKeyAddress();
+        String liveGattAddress = filterExternalGattAddress(rawGattAddress, now);
         boolean nowGattConnected = !liveGattAddress.isEmpty();
         if (gattConnected && !nowGattConnected) {
             onGattDisconnected(now);
@@ -446,7 +471,6 @@ public final class GenericKeyService extends Service {
         BluetoothManager btManager = getSystemService(BluetoothManager.class);
         BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
         boolean btOff = btAdapter == null || !btAdapter.isEnabled();
-        boolean home = runtime.arbiter.home();
 
         if (btOff) {
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
@@ -458,7 +482,7 @@ public final class GenericKeyService extends Service {
                 broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
             } else {
                 broadcast.update(now, home, home, screenOn, this::recordBroadcast);
-                broadcast.checkHealth(now, gattConnected && connectedRssi != null && connectedRssi.connected(),
+                broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
                         home, screenOn, false);
             }
             updateConnectedRssi(btAdapter, now, liveGattAddress);
@@ -489,29 +513,83 @@ public final class GenericKeyService extends Service {
         evaluate(now);
     }
 
-    private void updateConnectedRssi(BluetoothAdapter btAdapter, long now, String gattAddress) {
+    private boolean isSelfProbeOwnedLink(String address, long nowElapsedMs) {
+        return probePolicy.isSelfProbeOwnedAddress(
+                address,
+                connectedRssi != null && connectedRssi.probeMode(),
+                connectedRssiAddress,
+                nowElapsedMs);
+    }
+
+    private String filterExternalGattAddress(String rawGattAddress, long nowElapsedMs) {
+        return probePolicy.filterExternalGattAddress(
+                rawGattAddress,
+                connectedRssi != null && connectedRssi.probeMode(),
+                connectedRssiAddress,
+                nowElapsedMs);
+    }
+
+    private void updateConnectedRssi(BluetoothAdapter btAdapter, long now, String externalGattAddress) {
         boolean bleRecentlySeen = lastBroadcastSampleAt >= 0L && (now - lastBroadcastSampleAt) <= BLE_PREFERRED_OVER_GATT_MS;
-        boolean maySample = !gattAddress.isEmpty() && !bleRecentlySeen;
-        if (!maySample) {
-            if (gattAddress.isEmpty()) stopConnectedRssi();
-            return;
+        boolean probing = externalGattAddress.isEmpty();
+        String target = externalGattAddress;
+        if (probing) {
+            boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
+            boolean transactionBusy = engine.observed() != null
+                    || refreshCoordinator.inFlight()
+                    || pendingGattDisconnectLock != null
+                    || runtime.hasPendingCarAudioDeparture();
+            var primaryPolicy = engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK);
+            boolean settledAway = !transactionBusy && (primaryPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY
+                    || (engine.isInferredLocked() && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR));
+            boolean settledNear = !transactionBusy && engine.unlockConsumedForVisit()
+                    && primaryPolicy.signalBand() == GalaxyProximityPolicy.Band.NEAR;
+            String bondedTarget = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, app.genericKey.profile());
+            GenericKeyProbePolicy.Decision decision = probePolicy.evaluate(
+                    now,
+                    runtime.arbiter.home(),
+                    runtime.carAudioConnected(),
+                    bleRecentlySeen,
+                    screenOn,
+                    bondedTarget,
+                    probeConnected,
+                    transactionBusy,
+                    settledAway,
+                    settledNear);
+            if (!decision.shouldProbe()) {
+                if (connectedRssi != null && connectedRssi.probeMode()) {
+                    stopConnectedRssi();
+                }
+                return;
+            }
+            target = decision.targetAddress();
+        } else {
+            probePolicy.onExternalGattActive();
+            if (bleRecentlySeen) {
+                return;
+            }
         }
-        if (connectedRssi == null || !gattAddress.equals(connectedRssiAddress)) {
+        String activeTarget = target;
+        if (connectedRssi == null || !activeTarget.equalsIgnoreCase(connectedRssiAddress)) {
             stopConnectedRssi();
-            connectedRssiAddress = gattAddress;
+            connectedRssiAddress = activeTarget;
             var expectedRun = run;
-            connectedRssi = new GalaxyConnectedRssi(this, main, gattAddress, (rssi, at) -> {
+            connectedRssi = new GalaxyConnectedRssi(this, main, activeTarget, (rssi, at) -> {
                 if (app.genericKey.current(expectedRun) && run == expectedRun) {
-                    recordConnectedRssi(gattAddress, rssi, at);
+                    recordConnectedRssi(activeTarget, rssi, at);
                 }
             }, this::scheduleNow);
         }
+        connectedRssi.setProbeMode(probing);
         connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(runtime.arbiter.home()));
-        connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, gattAddress));
+        connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, activeTarget));
     }
 
     private void stopConnectedRssi() {
         if (connectedRssi != null) {
+            if (connectedRssi.probeMode()) {
+                probePolicy.onProbeClosed(connectedRssiAddress, SystemClock.elapsedRealtime());
+            }
             connectedRssi.stop();
             connectedRssi = null;
         }
@@ -525,6 +603,7 @@ public final class GenericKeyService extends Service {
         if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
         if (app.washMode.active()) {
             lastBroadcastSampleAt = sample.atElapsedMs();
+            probePolicy.onBroadcastSample(now);
             broadcast.accepted(sample.atElapsedMs());
             recordWashSignal(SOURCE_BLE_SCAN, sample.rssi(), sample.atElapsedMs(), now);
             return;
@@ -534,6 +613,7 @@ public final class GenericKeyService extends Service {
         if (window.phase() == KeyRangingWindow.Phase.PAUSED) return;
 
         lastBroadcastSampleAt = sample.atElapsedMs();
+        probePolicy.onBroadcastSample(now);
         engine.observeOwnBroadcast(sample.atElapsedMs());
         broadcast.accepted(sample.atElapsedMs());
 
@@ -553,6 +633,7 @@ public final class GenericKeyService extends Service {
     private void recordConnectedRssi(String address, int rssi, long at) {
         long now = SystemClock.elapsedRealtime();
         if (automationBlockedByEnvironment() || !app.genericKey.current(run)) return;
+        probePolicy.onConnectedRssiSample(now);
         var card = app.genericKey.cardState();
         if (card != GenericKeyAutomation.CardState.READY && !awaitingSameCardRefresh(card)) return;
         if (app.washMode.active()) {
@@ -731,6 +812,7 @@ public final class GenericKeyService extends Service {
         if (engine.sampleFresh(now)
                 || engine.observed() != null
                 || (gattConnected && connectedRssi != null && connectedRssi.measuring())
+                || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
                 || pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()) {
             keepAwakeForRanging(now);
@@ -1108,7 +1190,8 @@ public final class GenericKeyService extends Service {
 
     private void publishStatus(long now) {
         boolean fresh = engine.sampleFresh(now);
-        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource) && gattConnected;
+        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource)
+                && (gattConnected || (connectedRssi != null && connectedRssi.connected()));
         LocalDateTime time = LocalDateTime.now();
         boolean unlockInWindow = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(time);
         var noticePolicy = noticeSignal(unlockInWindow, run.lock());
@@ -1217,7 +1300,8 @@ public final class GenericKeyService extends Service {
         }
         if (now >= quickControlFeedbackUntilMs) quickControlFeedback = "";
         var band = fresh ? signal.signalBand() : null;
-        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource) && gattConnected;
+        boolean connectedSample = fresh && SOURCE_CONNECTION.equals(activeSampleSource)
+                && (gattConnected || (connectedRssi != null && connectedRssi.connected()));
         String body = fresh ? new GalaxyProximity.Signal(connectedSample || gattConnected,
                 engine.lastRssi(), band).label() : "蓝牙已连接 · 等待测距";
         liveIsland.update(this, currentBrandLabel(), band, signal.smoothedRssi(), body,
@@ -1233,7 +1317,7 @@ public final class GenericKeyService extends Service {
                 && btAdapter != null && btAdapter.isEnabled()
                 && card == GenericKeyAutomation.CardState.READY;
         if (canRange) {
-            String liveGattAddress = app.genericKey.connectedGattKeyAddress();
+            String liveGattAddress = filterExternalGattAddress(app.genericKey.connectedGattKeyAddress(), now);
             gattConnected = !liveGattAddress.isEmpty();
             boolean connectedFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
                     && SOURCE_CONNECTION.equals(activeSampleSource) && quickNoticeRssi.hasFreshSample(now);
@@ -1501,6 +1585,7 @@ public final class GenericKeyService extends Service {
         transport.stop(this);
         observedAclAddress = "";
         stopConnectedRssi();
+        probePolicy.reset();
         if (broadcast != null) broadcast.pause(GalaxyProximity.ScanState.STOPPED);
         runtime.resetLocationState();
         refreshCoordinator.resetAll();

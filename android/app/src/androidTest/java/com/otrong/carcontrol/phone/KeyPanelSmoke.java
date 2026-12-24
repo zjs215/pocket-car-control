@@ -204,7 +204,7 @@ final class KeyPanelSmoke {
                 GalaxyProximity.ScanState.BALANCED, new GalaxyProximity.Signal(false, -88, GalaxyProximityPolicy.Band.FAR),
                 false, true, true, false);
         panel = show(activity, null, radio);
-        require(find(panel, "监测中 · 平衡扫描") != null && find(panel, "广播信号 · -88 dBm · 远场") != null, "broadcast status");
+        require(find(panel, "监测中 · 平衡扫描") != null && find(panel, "广播信号 · -88 dBm · 约 6–10 米 · 远场") != null, "broadcast status");
         require(find(panel, "停止监测") != null && find(panel, status) != null, "progress and profile");
         save(panel, context, "key-monitoring-fixture.png");
         TextView progress = find(panel, status, TextView.class);
@@ -215,9 +215,9 @@ final class KeyPanelSmoke {
         var connected = new MainActivity.KeyCardContent(MainActivity.KeyStep.MONITORING, identity, status,
                 GalaxyProximity.ScanState.CONNECTED, new GalaxyProximity.Signal(true, -62, GalaxyProximityPolicy.Band.NEAR),
                 false, true, true, false);
-        require(find(show(activity, null, connected), "连接态信号 · -62 dBm · 近场") != null, "connection sample");
+        require(find(show(activity, null, connected), "连接态信号 · -62 dBm · 约 0.5–1 米 · 近场") != null, "connection sample");
         panel = show(activity, galaxy, radio);
-        require(find(panel, "广播信号 · -88 dBm · 远场") != null
+        require(find(panel, "广播信号 · -88 dBm · 约 6–10 米 · 远场") != null
                 && find(panel, "离开自动上锁") != null, "Galaxy regression");
         checkPlanEntry(panel, "Galaxy");
         checkPlanDialog(activity, context, true);

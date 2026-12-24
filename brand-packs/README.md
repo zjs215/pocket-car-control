@@ -305,6 +305,12 @@
 - 目标组件：`com.dflzm.dflzm.car.widget.CarWidget4x2`（4×2 布局 `widget_car_4x2`）。
 - 试装适配（未真机验证）：基于星海 S7 真机脱敏快照（`NUYZ`，`redirectedToOfficialApp: false`，不跳官方 App 前台）构建；支持车系名称（`tv_car_main_series_name`）、续航里程（`tv_car_main_mileage_info` + `tv_car_main_mileage_unit`）、纯电/增程油电百分比与进度条（`tv_electric_rang` + `progress_electric`，以及可见时的 `tv_fuel_rang` + `progress_fuel`；纯电车型 `layout_fuel` 隐藏时自动隔离零值油量）、实车图（`img_car`）及分钟精度更新时间兼刷新触发（`layout_refresh` / `img_refresh` / `tv_update_time`，加载态 `progress_refresh`），未登录提示（`tv_no_data`）可见时自动拦截。底部四固定槽位（`lay_lock`/`img_lock`、`lay_trunk`/`img_trunk`、`lay_air`/`img_air`、`img_find`）结合候选资源名与实测 `digest16` 像素指纹识别车锁、后备箱、空调与寻车四项后台车控，接入米家语音（`FORTHING_EXTERNAL`）、OPPO 小布确认页与系统快捷磁贴（当前仅采集到停泊闭锁态 `ic_2` 图标指纹，解锁态第二帧指纹待实车补采后开启双向锁态与通用蓝牙钥匙）。
 
+## 一汽奔腾 v1（`bestune-v1.brandpack`）
+
+- 对应官方 App：`奔腾 YOMI` `5.4.2`（`versionCode=542`，`com.qm.dms.mobile.jtclub`，开发者：一汽奔腾轿车有限公司 / 一汽奔腾轿车有限公司销售分公司），签名证书 SHA-256：`e5ddfa261990dda4ec094fe88d9470f7c48d9c307a1f0699d754ce444a6a6474`。
+- 目标组件：`com.qm.dms.mobile.jtclub.dlife2.cardwidget.VehState4x2WidgetProvider`（4×2 布局 `d_life_2_widget_vehstate_4_2`，兼容 4×4 `d_life_2_widget_vehstate_4_4`）。
+- 试装适配（未真机验证）：结合真机脱敏快照（`JLYD`，`redirectedToOfficialApp: false`，后台 `VehStateWidgetProviderService` 执行不跳前台）与官方 APK 资源构建；支持车系名称（`tv_series_name`，自动拦截 XML 默认 `- - -` 窄空格占位）、综合续航里程（`tv_over_mileage` + `tv_over_mileage_unit`）、电量/油量百分比（`tv_over_energy` / `tv_over_oil`，规避隐藏层零值进度条污染）、发动机状态（`tv_engine_status`）、实车图（`iv_car_e131` / `iv_car`）及分钟级更新时间（`tv_report_time`，加载态 `flipper`），未登录层（`iv_login`）可见时自动拦截。底部三自定义槽位（`ll_control_0` / `ll_control_1` / `ll_control_2`，前缀 `d_life_2_`）支持车锁（`ic_car_lock` 闭锁 / `ic_car_unlock` 开锁）、空调、急速制冷、急速升温、发动机启停、后备箱、车窗通风、天窗与寻车（闪灯鸣笛/闪灯/车辆位置），接入米家语音（`BESTUNE_EXTERNAL`）、OPPO 小布确认页、快捷磁贴与 `STATEFUL_SINGLE` 通用蓝牙靠近钥匙。
+
 ## 华为乾崑 v1（`qiankun-v1.brandpack`）
 
 - 对应官方 App：`华为乾崑` `2.0.5.300`（`versionCode=2005302`，`com.yinwang.qiankunapp`，开发者：深圳引望智能技术有限公司），签名证书 SHA-256：`6e53555a113996b072220e9efec40ee67e5b55784e5a7b1e1bf9da1e9c26b3b7`。

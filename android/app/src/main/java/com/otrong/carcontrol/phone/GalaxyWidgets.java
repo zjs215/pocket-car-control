@@ -706,13 +706,23 @@ class GalaxyWidgets implements BrandAdapter {
         onChange.accept(AppWidgetManager.INVALID_APPWIDGET_ID);
     }
 
+    private boolean showsModelUnavailable(Card card) {
+        return hasNormalLayout(card) && tree.showsModelUnavailable(card.view);
+    }
+
     boolean showsSetup(Card card) {
-        return cards.get(card.id) == card && (card.view.layout.equals(config.setupLayout)
-                || hasNormalLayout(card) && tree.showsGuest(card.view));
+        return cards.get(card.id) == card && !showsModelUnavailable(card)
+                && (card.view.layout.equals(config.setupLayout)
+                        || hasNormalLayout(card) && tree.showsGuest(card.view));
     }
 
     boolean showsUnavailable(Card card) {
-        return cards.get(card.id) == card && card.view.layout.equals(config.unavailableLayout);
+        return cards.get(card.id) == card
+                && (card.view.layout.equals(config.unavailableLayout) || showsModelUnavailable(card));
+    }
+
+    String layoutName(Card card) {
+        return card == null || card.view == null || card.view.layout == null ? "" : card.view.layout;
     }
 
     List<WidgetTree.Button> buttons(Card card) {
@@ -942,6 +952,9 @@ class GalaxyWidgets implements BrandAdapter {
                     .status().name().toLowerCase(Locale.ROOT);
         }
         if (!hasNormalLayout(card)) {
+            String legacyReason = WidgetConfigurationPolicy.unsupportedLegacyCardReason(
+                    config.id, card.view.layout);
+            if (!legacyReason.isEmpty()) return legacyReason;
             return card.view.layout == null || card.view.layout.isEmpty()
                     ? "layout_pending" : "layout_mismatch:" + card.view.layout;
         }

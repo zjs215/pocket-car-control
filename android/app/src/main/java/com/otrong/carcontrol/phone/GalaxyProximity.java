@@ -47,7 +47,8 @@ final class GalaxyProximity {
 
     record Signal(boolean connected, int dbm, GalaxyProximityPolicy.Band band) {
         String label() {
-            return (connected ? "连接态信号" : "广播信号") + " · " + dbm + " dBm"
+            String distance = (dbm > -127 && dbm < 0) ? " · " + KeySetupAdvisor.shortMeterHint(dbm) : "";
+            return (connected ? "连接态信号" : "广播信号") + " · " + dbm + " dBm" + distance
                     + (band == null ? "" : " · " + band.label);
         }
     }

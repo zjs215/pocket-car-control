@@ -19,8 +19,8 @@ import android.widget.TextView;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
 /**
- * Shared MIUIX (Xiaomi HyperOS) palette constants and theme-bound pure-Java View builders for phone
- * home and settings controllers.
+ * Shared MIUIX (Xiaomi HyperOS) palette constants, frosted-glass state coordinator, and theme-bound
+ * pure-Java View builders for phone home and settings controllers.
  */
 final class PhoneUiKit {
     static final int BG = MiuixUiPrimitives.DARK_BG;
@@ -32,8 +32,13 @@ final class PhoneUiKit {
     static final int MINT = MiuixUiPrimitives.HYPER_BLUE_DARK;
     static final int[][] BUTTON_STATES = {{-android.R.attr.state_enabled}, {android.R.attr.state_activated}, {}};
 
+    private static volatile boolean activeGlassEffectEnabled = true;
+    private static volatile boolean activePhotoScrim = false;
+
     private final Activity activity;
     private final ThemeStyles themeStyles;
+    private boolean glassEffectEnabled = true;
+    private boolean photoScrimActive = false;
 
     PhoneUiKit(Activity activity, ThemeStyles themeStyles) {
         this.activity = activity;
@@ -42,6 +47,33 @@ final class PhoneUiKit {
 
     ThemeStyles themeStyles() {
         return themeStyles;
+    }
+
+    boolean isGlassEffectEnabled() {
+        return glassEffectEnabled;
+    }
+
+    boolean isPhotoScrimActive() {
+        return photoScrimActive;
+    }
+
+    static boolean isGlobalGlassEffectEnabled() {
+        return activeGlassEffectEnabled;
+    }
+
+    /**
+     * Synchronizes whether MIUIX frosted-glass rendering and scenic-photo top scrim are active.
+     *
+     * @return {@code true} if either flag changed and bound views should re-evaluate.
+     */
+    boolean updateBackdropState(boolean glassEnabled, boolean overPhotoWallpaper) {
+        boolean changed = (this.glassEffectEnabled != glassEnabled)
+                || (this.photoScrimActive != overPhotoWallpaper);
+        this.glassEffectEnabled = glassEnabled;
+        this.photoScrimActive = overPhotoWallpaper;
+        activeGlassEffectEnabled = glassEnabled;
+        activePhotoScrim = overPhotoWallpaper;
+        return changed;
     }
 
     int dp(int size) {
@@ -85,9 +117,13 @@ final class PhoneUiKit {
 
     TextView photoText(String value, int size, int color, boolean strong) {
         TextView view = text(value, size, color, strong);
-        themeStyles.bind(view, (target, palette) -> ((TextView) target).setTextColor(
-                palette == null ? foreground(color, null)
-                        : color == MINT ? 0xFF8AB8FF : 0xFFF5F8FC));
+        themeStyles.bind(view, (target, palette) -> {
+            if (photoScrimActive && palette != null) {
+                ((TextView) target).setTextColor(color == MINT ? 0xFF8AB8FF : 0xFFF5F8FC);
+            } else {
+                ((TextView) target).setTextColor(foreground(color, palette));
+            }
+        });
         return view;
     }
 
@@ -139,9 +175,10 @@ final class PhoneUiKit {
         button.setStateListAnimator(null);
         button.setElevation(0f);
         themeStyles.bind(button, (view, palette) -> {
-            int tint = overPhoto && palette != null ? 0xFFF5F8FC : foreground(INK, palette);
+            boolean usePhotoOverlay = overPhoto && photoScrimActive && palette != null;
+            int tint = usePhotoOverlay ? 0xFFF5F8FC : foreground(INK, palette);
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(tint));
-            applyHeaderCircleBackground(view, palette, overPhoto);
+            applyHeaderCircleBackground(view, palette, usePhotoOverlay);
         });
         MiuixUiPrimitives.attachSpringPress(button);
         button.setOnClickListener(view -> clicked.run());
@@ -151,12 +188,12 @@ final class PhoneUiKit {
         return button;
     }
 
-    private void applyHeaderCircleBackground(View view, ThemeStyles.Palette palette, boolean overPhoto) {
-        int fill = overPhoto && palette != null
-                ? 0x26FFFFFF
+    private void applyHeaderCircleBackground(View view, ThemeStyles.Palette palette, boolean overPhotoScrim) {
+        int fill = overPhotoScrim
+                ? 0x2AFFFFFF
                 : surfaceColor(PANEL, palette);
-        int stroke = overPhoto && palette != null ? 0x24FFFFFF : panelStrokeColor(palette);
-        int ripple = overPhoto && palette != null ? 0x30FFFFFF : rippleColor(palette);
+        int stroke = overPhotoScrim ? 0x30FFFFFF : panelStrokeColor(palette);
+        int ripple = overPhotoScrim ? 0x33FFFFFF : rippleColor(palette);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(fill);
@@ -212,18 +249,27 @@ final class PhoneUiKit {
         }
         int control = surfaceColor(CONTROL, palette);
         int active = surfaceColor(PRIMARY_CONTROL, palette);
+        int stroke = glassEffectEnabled && palette != null
+                ? (palette == ThemeStyles.DAY ? 0x16111827 : 0x22FFFFFF)
+                : 0;
+        float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.8f);
         ColorStateList fillList = new ColorStateList(BUTTON_STATES, new int[]{control, active, control});
-        Drawable surface = new MiuixUiPrimitives.SquircleDrawable(fillList, 0, dp(15), 0f);
+        Drawable surface = new MiuixUiPrimitives.SquircleDrawable(fillList, stroke, dp(15), strokePx);
         Drawable mask = squircle(Color.WHITE, 0, 15);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
     }
 
     void bindSurface(View view, int color, int radius) {
         themeStyles.bind(view, (target, palette) -> {
-            int fill = surfaceColor(color, palette);
             if (radius <= 0) {
-                target.setBackgroundColor(fill);
+                if (color == BG && glassEffectEnabled && palette != null) {
+                    target.setBackground(new MiuixUiPrimitives.AuroraGlassBackdropDrawable(
+                            palette == ThemeStyles.DAY));
+                } else {
+                    target.setBackgroundColor(surfaceColor(color, palette));
+                }
             } else {
+                int fill = surfaceColor(color, palette);
                 int stroke = color == PANEL && radius >= 18 ? panelStrokeColor(palette) : 0;
                 int upgradedRadius = radius == 18 ? 23 : (radius == 12 || radius == 10 ? 15 : radius);
                 target.setBackground(squircle(fill, stroke, upgradedRadius));
@@ -270,8 +316,12 @@ final class PhoneUiKit {
     }
 
     static int panelStrokeColor(ThemeStyles.Palette palette) {
-        if (palette == ThemeStyles.DAY) return MiuixUiPrimitives.LIGHT_STROKE;
-        if (palette == ThemeStyles.NIGHT) return MiuixUiPrimitives.NIGHT_GLASS_STROKE;
+        if (palette == ThemeStyles.DAY) {
+            return activeGlassEffectEnabled ? MiuixUiPrimitives.LIGHT_GLASS_STROKE : MiuixUiPrimitives.LIGHT_STROKE;
+        }
+        if (palette == ThemeStyles.NIGHT) {
+            return activeGlassEffectEnabled ? MiuixUiPrimitives.NIGHT_GLASS_STROKE : MiuixUiPrimitives.DARK_STROKE;
+        }
         return MiuixUiPrimitives.DARK_STROKE;
     }
 
@@ -296,18 +346,19 @@ final class PhoneUiKit {
     static int surfaceColor(int color, ThemeStyles.Palette palette) {
         if (palette == null) return color;
         boolean day = palette == ThemeStyles.DAY;
+        boolean glass = activeGlassEffectEnabled;
         if (color == BG) {
             return day ? MiuixUiPrimitives.LIGHT_BG : MiuixUiPrimitives.NIGHT_GLASS_BG;
         }
         if (color == PANEL) {
-            return day ? MiuixUiPrimitives.LIGHT_CARD : MiuixUiPrimitives.NIGHT_GLASS_CARD;
+            return MiuixUiPrimitives.glassCardFill(day, activePhotoScrim, glass);
         }
         if (color == PRIMARY_CONTROL) {
-            return day ? MiuixUiPrimitives.LIGHT_PRIMARY_TILE : MiuixUiPrimitives.NIGHT_GLASS_PRIMARY_TILE;
+            return MiuixUiPrimitives.glassTileFill(day, true, glass);
         }
         if (color == 0xff3a3028) {
             return day ? 0xFFFFF3E0 : color;
         }
-        return day ? MiuixUiPrimitives.LIGHT_TILE : MiuixUiPrimitives.NIGHT_GLASS_TILE;
+        return MiuixUiPrimitives.glassTileFill(day, false, glass);
     }
 }

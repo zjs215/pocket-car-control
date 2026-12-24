@@ -72,8 +72,12 @@ public final class ControlPolicyTest {
         // 1. Bound authorized card enters transient setup/cold-start frame -> HOLD_GRACE up to 15s
         assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
                 ControlPolicy.evaluateAutoDisarm(true, false, false, true, 0L, t0));
+        assertEquals(30_000L, ControlPolicy.SETUP_DISARM_GRACE_MS);
         assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
                 ControlPolicy.evaluateAutoDisarm(true, false, false, true, deadline, t0 + 3_000L));
+        // Covers 17s launcher desktop cold-start refresh window observed in FB-261223-DAAY
+        assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
+                ControlPolicy.evaluateAutoDisarm(true, false, false, true, deadline, t0 + 17_000L));
 
         // 2. Recovery RemoteViews frame within grace window restores KEEP_ARMED
         assertEquals(ControlPolicy.DisarmDecision.KEEP_ARMED,

@@ -303,7 +303,8 @@ final class GalaxyUnlockProfileDialogs {
         SeekBar rssiSlider = addSensitivity(content, "有效 Wi-Fi 信号门槛",
                 app.networkSuppressionMinDbm(),
                 NetworkSuppressionGate.MIN_THRESHOLD_DBM,
-                NetworkSuppressionGate.MAX_THRESHOLD_DBM);
+                NetworkSuppressionGate.MAX_THRESHOLD_DBM,
+                SliderKind.WIFI, null);
         add(content, summary("低于此信号强度或无有效网络时自动解除抑制，避免走进地下车库时拦住自动解锁。"), 2);
         add(content, count, 12);
         add(content, rows, 4);
@@ -312,7 +313,7 @@ final class GalaxyUnlockProfileDialogs {
             var live = NetworkSuppressionGate.readCurrentSnapshot(activity);
             if (live.hasSsid()) {
                 String rssiText = live.rssiDbm() != NetworkSuppressionGate.UNKNOWN_RSSI
-                        ? " · " + live.rssiDbm() + " dBm" : "";
+                        ? " · " + KeySetupAdvisor.formatWifiThresholdLabel(live.rssiDbm()) : "";
                 String netText = live.validated() ? "（网络可用）" : "（无有效网络）";
                 currentSignal.setText("当前信号：" + live.ssid() + rssiText + netText);
             } else {
@@ -746,15 +747,21 @@ final class GalaxyUnlockProfileDialogs {
         }
     }
 
+    private enum SliderKind { BLE_UNLOCK, BLE_LOCK, WIFI }
+
+    private interface SliderDragObserver {
+        void onChanged(int dbm, boolean fromUser);
+    }
+
     private ActionEditor addActions(LinearLayout content, GalaxyUnlockProfiles.Actions settings) {
         add(content, heading("自动动作与距离标定"), 17);
 
         LinearLayout quickPresetCard = surface();
-        add(quickPresetCard, label("距离档位快速选择（自动匹配防跳锁安全间隔）", 14, true, dialogs.palette().ink()), 0);
+        add(quickPresetCard, label("距离档位快捷预设（近 / 中 / 远）", 14, true, dialogs.palette().ink()), 0);
         LinearLayout presetRow = row();
-        Button closePresetBtn = button("贴身 1–2m", null);
-        Button stdPresetBtn = button("标准 2–4m", null);
-        Button farPresetBtn = button("较远 4–6m", null);
+        Button closePresetBtn = button(KeySetupAdvisor.DistancePreset.CLOSE.shortLabel, null);
+        Button stdPresetBtn = button(KeySetupAdvisor.DistancePreset.STANDARD.shortLabel, null);
+        Button farPresetBtn = button(KeySetupAdvisor.DistancePreset.FAR.shortLabel, null);
         presetRow.addView(closePresetBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, -2, 1f);
         midLp.setMarginStart(dp(6));
@@ -762,6 +769,16 @@ final class GalaxyUnlockProfileDialogs {
         presetRow.addView(stdPresetBtn, midLp);
         presetRow.addView(farPresetBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         add(quickPresetCard, presetRow, 8);
+
+        TextView presetDescLabel = label("", 12, false, dialogs.palette().muted());
+        add(quickPresetCard, presetDescLabel, 6);
+
+        LinearLayout safetyBanner = group();
+        safetyBanner.setPadding(dp(11), dp(9), dp(11), dp(9));
+        TextView safetyText = label("", 12, false, dialogs.palette().ink());
+        safetyBanner.addView(safetyText, new LinearLayout.LayoutParams(-1, -2));
+        safetyBanner.setVisibility(View.GONE);
+        add(quickPresetCard, safetyBanner, 8);
 
         TextView liveSignalLabel = summary("正在读取当前车机信号…");
         add(quickPresetCard, liveSignalLabel, 10);
@@ -773,13 +790,39 @@ final class GalaxyUnlockProfileDialogs {
         lockPinLp.setMarginStart(dp(8));
         calibRow.addView(pinLockBtn, lockPinLp);
         add(quickPresetCard, calibRow, 6);
-        add(quickPresetCard, label("站在期望开锁或锁车的位置点一下即可自动采样，无需理解 dBm 数值。"), 4);
+        add(quickPresetCard, label("站在期望开锁或锁车的位置点一下即可自动采样。不同车型蓝牙发射功率与揣兜遮挡差异较大，米数为常规体感参考。"), 4);
         add(content, quickPresetCard, 8);
+
+        String defaultGapCopy = "同时启用时，上锁触发点会自动比解锁远至少约 1–2 步（信号弱至少 "
+                + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm），防止站在临界点反复跳锁。";
+        TextView gap = summary(defaultGapCopy);
+        Runnable[] syncStateRef = new Runnable[1];
+        boolean[] linkingSliders = {false};
 
         Switch unlock = addActionToggle(content, "靠近解锁", settings.unlock());
         LinearLayout unlockDistance = group();
+        SeekBar[] lockSliderRef = new SeekBar[1];
         SeekBar unlockSlider = addSensitivity(unlockDistance, "解锁距离微调", settings.unlockDbm(),
-                GalaxyUnlockProfiles.MIN_DBM, GalaxyUnlockProfiles.MAX_DBM);
+                GalaxyUnlockProfiles.MIN_DBM, GalaxyUnlockProfiles.MAX_DBM,
+                SliderKind.BLE_UNLOCK, (uDbm, fromUser) -> {
+                    if (fromUser && !linkingSliders[0] && unlock.isChecked() && lockSliderRef[0] != null) {
+                        int lDbm = GalaxyUnlockProfiles.MIN_LOCK_DBM + lockSliderRef[0].getProgress();
+                        int maxLock = GalaxyUnlockProfiles.maxLockDbm(uDbm);
+                        if (lDbm > maxLock) {
+                            linkingSliders[0] = true;
+                            try {
+                                lockSliderRef[0].setProgress(maxLock - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+                            } finally {
+                                linkingSliders[0] = false;
+                            }
+                            gap.setText("已自动同步将离开上锁推远至 " + thresholdLabel(maxLock)
+                                    + "（保持至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm / 约 1–2 步缓冲防跳锁）。");
+                        } else {
+                            gap.setText(defaultGapCopy);
+                        }
+                    }
+                    if (syncStateRef[0] != null) syncStateRef[0].run();
+                });
         Switch pocket = addActionToggle(unlockDistance, "口袋补偿", settings.pocketUnlock());
         add(unlockDistance, label("手机揣在裤兜身体会遮挡蓝牙信号，开启后自动补偿约半步距离。"), 2);
         if (!PocketDetector.supported(activity)) {
@@ -787,36 +830,101 @@ final class GalaxyUnlockProfileDialogs {
             add(unlockDistance, label("口袋补偿需要手机支持接近和运动传感器"), 2);
         }
         add(content, unlockDistance, 0);
+
         Switch lock = addActionToggle(content, "离开上锁", settings.lock());
         LinearLayout lockDistance = group();
         SeekBar lockSlider = addSensitivity(lockDistance, "上锁距离微调", settings.lockDbm(),
-                GalaxyUnlockProfiles.MIN_LOCK_DBM, GalaxyUnlockProfiles.MAX_LOCK_DBM);
+                GalaxyUnlockProfiles.MIN_LOCK_DBM, GalaxyUnlockProfiles.MAX_LOCK_DBM,
+                SliderKind.BLE_LOCK, (lDbm, fromUser) -> {
+                    if (fromUser && !linkingSliders[0] && lock.isChecked() && unlock.isChecked()) {
+                        int uDbm = GalaxyUnlockProfiles.MIN_DBM + unlockSlider.getProgress();
+                        int minUnlock = GalaxyUnlockProfiles.minUnlockDbm(lDbm);
+                        if (uDbm < minUnlock) {
+                            linkingSliders[0] = true;
+                            try {
+                                unlockSlider.setProgress(minUnlock - GalaxyUnlockProfiles.MIN_DBM);
+                            } finally {
+                                linkingSliders[0] = false;
+                            }
+                            gap.setText("已自动同步将靠近解锁调近至 " + thresholdLabel(minUnlock)
+                                    + "（保持至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm / 约 1–2 步缓冲防跳锁）。");
+                        } else {
+                            gap.setText(defaultGapCopy);
+                        }
+                    }
+                    if (syncStateRef[0] != null) syncStateRef[0].run();
+                });
+        lockSliderRef[0] = lockSlider;
         add(content, lockDistance, 0);
-        TextView gap = summary("同时启用时，上锁距离会自动比解锁远至少 " + GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM + " dBm 防反复跳锁。");
         add(content, gap, 4);
 
         Runnable syncPresetHighlight = () -> {
             int uDbm = GalaxyUnlockProfiles.MIN_DBM + unlockSlider.getProgress();
             int lDbm = GalaxyUnlockProfiles.MIN_LOCK_DBM + lockSlider.getProgress();
-            KeySetupAdvisor.DistancePreset matched = KeySetupAdvisor.DistancePreset.matching(uDbm, lDbm);
-            closePresetBtn.setTextColor(matched == KeySetupAdvisor.DistancePreset.CLOSE ? dialogs.palette().accent() : dialogs.palette().ink());
-            stdPresetBtn.setTextColor(matched == KeySetupAdvisor.DistancePreset.STANDARD ? dialogs.palette().accent() : dialogs.palette().ink());
-            farPresetBtn.setTextColor(matched == KeySetupAdvisor.DistancePreset.FAR ? dialogs.palette().accent() : dialogs.palette().ink());
+            boolean uOn = unlock.isChecked();
+            boolean lOn = lock.isChecked();
+            KeySetupAdvisor.DistancePreset matched = KeySetupAdvisor.DistancePreset.matching(uOn, uDbm, lOn, lDbm);
+            stylePresetButton(closePresetBtn, matched == KeySetupAdvisor.DistancePreset.CLOSE);
+            stylePresetButton(stdPresetBtn, matched == KeySetupAdvisor.DistancePreset.STANDARD);
+            stylePresetButton(farPresetBtn, matched == KeySetupAdvisor.DistancePreset.FAR);
+
+            if (matched != null) {
+                presetDescLabel.setText("当前档位：" + matched.title + " —— " + matched.subtitle);
+            } else if (!uOn && !lOn) {
+                presetDescLabel.setText("当前未开启自动解锁或离开上锁；点选上方「近 / 中 / 远」可一键启用推荐距离。");
+            } else {
+                List<String> customParts = new ArrayList<>(2);
+                if (uOn) customParts.add("解锁 " + thresholdLabel(uDbm));
+                if (lOn) customParts.add("上锁 " + thresholdLabel(lDbm));
+                presetDescLabel.setText("当前档位：自定义微调（" + String.join(" · ", customParts) + "）");
+            }
+
+            String earlyWarn = lOn ? KeySetupAdvisor.lockSafetyWarning(lDbm) : "";
+            String farNotice = (lOn && earlyWarn.isEmpty()) ? KeySetupAdvisor.lockFarRangeNotice(lDbm) : "";
+            if (!earlyWarn.isEmpty()) {
+                int fill = dialogs.isDay() ? 0xfffff7e8 : 0x2ef5a623;
+                int stroke = dialogs.isDay() ? 0xffe6a23c : 0x99f5a623;
+                int ink = dialogs.isDay() ? 0xff8a4b08 : 0xffffd591;
+                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                        fill, stroke, dp(12), Math.max(1f, dp(1))));
+                safetyText.setTextColor(ink);
+                safetyText.setText(earlyWarn);
+                safetyBanner.setVisibility(View.VISIBLE);
+            } else if (!farNotice.isEmpty()) {
+                safetyBanner.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                        dialogs.palette().primary(), dialogs.palette().border(), dp(12), Math.max(1f, dp(1))));
+                safetyText.setTextColor(dialogs.palette().muted());
+                safetyText.setText(farNotice);
+                safetyBanner.setVisibility(View.VISIBLE);
+            } else {
+                safetyBanner.setVisibility(View.GONE);
+            }
         };
+        syncStateRef[0] = syncPresetHighlight;
+
         java.util.function.Consumer<KeySetupAdvisor.DistancePreset> applyPreset = preset -> {
             if (!unlock.isChecked() && !lock.isChecked()) {
                 unlock.setChecked(true);
                 lock.setChecked(true);
             }
-            unlockSlider.setProgress(preset.unlockDbm - GalaxyUnlockProfiles.MIN_DBM);
-            lockSlider.setProgress(preset.lockDbm - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            linkingSliders[0] = true;
+            try {
+                unlockSlider.setProgress(preset.unlockDbm - GalaxyUnlockProfiles.MIN_DBM);
+                lockSlider.setProgress(preset.lockDbm - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            } finally {
+                linkingSliders[0] = false;
+            }
+            gap.setText(defaultGapCopy);
             syncPresetHighlight.run();
-            message("已应用「" + preset.title + "」：" + preset.subtitle);
+            String toast = "已应用「" + preset.title + "」";
+            if (preset == KeySetupAdvisor.DistancePreset.CLOSE) {
+                toast += "（触发较早，建议关联车载蓝牙防车内误锁）";
+            }
+            message(toast);
         };
         closePresetBtn.setOnClickListener(v -> applyPreset.accept(KeySetupAdvisor.DistancePreset.CLOSE));
         stdPresetBtn.setOnClickListener(v -> applyPreset.accept(KeySetupAdvisor.DistancePreset.STANDARD));
         farPresetBtn.setOnClickListener(v -> applyPreset.accept(KeySetupAdvisor.DistancePreset.FAR));
-        syncPresetHighlight.run();
 
         startLiveCalibrationSampler(liveSignalLabel);
         pinUnlockBtn.setOnClickListener(v -> {
@@ -827,8 +935,14 @@ final class GalaxyUnlockProfileDialogs {
                 return;
             }
             if (!unlock.isChecked()) unlock.setChecked(true);
-            unlockSlider.setProgress(res.unlockDbm() - GalaxyUnlockProfiles.MIN_DBM);
-            lockSlider.setProgress(res.lockDbm() - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            linkingSliders[0] = true;
+            try {
+                unlockSlider.setProgress(res.unlockDbm() - GalaxyUnlockProfiles.MIN_DBM);
+                lockSlider.setProgress(res.lockDbm() - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            } finally {
+                linkingSliders[0] = false;
+            }
+            gap.setText(defaultGapCopy);
             syncPresetHighlight.run();
             message(res.message());
         });
@@ -840,8 +954,14 @@ final class GalaxyUnlockProfileDialogs {
                 return;
             }
             if (!lock.isChecked()) lock.setChecked(true);
-            unlockSlider.setProgress(res.unlockDbm() - GalaxyUnlockProfiles.MIN_DBM);
-            lockSlider.setProgress(res.lockDbm() - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            linkingSliders[0] = true;
+            try {
+                unlockSlider.setProgress(res.unlockDbm() - GalaxyUnlockProfiles.MIN_DBM);
+                lockSlider.setProgress(res.lockDbm() - GalaxyUnlockProfiles.MIN_LOCK_DBM);
+            } finally {
+                linkingSliders[0] = false;
+            }
+            gap.setText(defaultGapCopy);
             syncPresetHighlight.run();
             message(res.message());
         });
@@ -860,11 +980,21 @@ final class GalaxyUnlockProfileDialogs {
             lockDistance.setVisibility(lock.isChecked() ? View.VISIBLE : View.GONE);
             gap.setVisibility(unlock.isChecked() && lock.isChecked() ? View.VISIBLE : View.GONE);
             route.setVisibility(unlock.isChecked() || lock.isChecked() ? View.VISIBLE : View.GONE);
+            syncPresetHighlight.run();
         };
         unlock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         lock.setOnCheckedChangeListener((view, checked) -> showDistances.run());
         showDistances.run();
         return new ActionEditor(unlock, unlockSlider, lock, lockSlider, pocket, notification, plugged);
+    }
+
+    private void stylePresetButton(Button btn, boolean selected) {
+        int fill = selected ? dialogs.palette().primary() : dialogs.palette().surface();
+        int stroke = selected ? dialogs.palette().accent() : dialogs.palette().border();
+        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                fill, stroke, dp(13), Math.max(1f, dp(selected ? 2 : 1))));
+        btn.setTextColor(selected ? dialogs.palette().accent() : dialogs.palette().ink());
+        btn.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
 
     private Switch addActionToggle(LinearLayout content, String action, boolean enabled) {
@@ -877,7 +1007,10 @@ final class GalaxyUnlockProfileDialogs {
 
     private boolean checkDistances(GalaxyUnlockProfiles.Actions settings) {
         if (settings.distancesValid()) return true;
-        message("上锁距离请设为 " + thresholdLabel(GalaxyUnlockProfiles.maxLockDbm(settings.unlockDbm())) + " 或更远");
+        message("防反复跳锁：请将上锁设为 "
+                + thresholdLabel(GalaxyUnlockProfiles.maxLockDbm(settings.unlockDbm()))
+                + " 或更远，或将解锁调近至 "
+                + thresholdLabel(GalaxyUnlockProfiles.minUnlockDbm(settings.lockDbm())));
         return false;
     }
 
@@ -893,9 +1026,11 @@ final class GalaxyUnlockProfileDialogs {
         return labels.isEmpty() ? "未启用自动动作" : String.join(" · ", labels);
     }
 
-    private SeekBar addSensitivity(LinearLayout content, String title, int initial, int min, int max) {
+    private SeekBar addSensitivity(LinearLayout content, String title, int initial, int min, int max,
+                                   SliderKind kind, SliderDragObserver observer) {
         LinearLayout card = surface();
-        TextView current = summary(thresholdLabel(initial));
+        int clampedInitial = Math.max(min, Math.min(max, initial));
+        TextView current = summary(formatSliderValue(kind, clampedInitial));
         LinearLayout header = row();
         header.addView(label(title, 15, true, dialogs.palette().ink()), new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(current);
@@ -904,24 +1039,59 @@ final class GalaxyUnlockProfileDialogs {
         SeekBar slider = new SeekBar(dialogs.context());
         slider.setContentDescription(title + "阈值");
         slider.setMax(max - min);
-        slider.setProgress(initial - min);
+        slider.setProgress(clampedInitial - min);
         slider.setThumbTintList(ColorStateList.valueOf(dialogs.palette().accent()));
         slider.setProgressTintList(ColorStateList.valueOf(dialogs.palette().accent()));
+
+        TextView feelHint = kind == SliderKind.WIFI ? null : label(describeSliderFeel(kind, clampedInitial));
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                current.setText(thresholdLabel(min + progress));
+                int dbm = min + progress;
+                current.setText(formatSliderValue(kind, dbm));
+                if (feelHint != null) {
+                    feelHint.setText(describeSliderFeel(kind, dbm));
+                }
+                if (observer != null) {
+                    observer.onChanged(dbm, fromUser);
+                }
             }
             @Override public void onStartTrackingTouch(SeekBar view) {}
             @Override public void onStopTrackingTouch(SeekBar view) {}
         });
         card.addView(slider, new LinearLayout.LayoutParams(-1, dp(44)));
         LinearLayout endpoints = row();
-        boolean wifi = title.contains("Wi-Fi");
-        endpoints.addView(label(wifi ? "较弱信号也抑制" : "较远触发"), new LinearLayout.LayoutParams(0, -2, 1));
-        endpoints.addView(label(wifi ? "仅强信号抑制" : "更近触发"));
+        String leftEndpoint = switch (kind) {
+            case WIFI -> "较弱信号也抑制";
+            case BLE_LOCK -> "走更远才锁（宽松防误锁）";
+            case BLE_UNLOCK -> "更远触发（提前迎宾）";
+        };
+        String rightEndpoint = switch (kind) {
+            case WIFI -> "仅强信号抑制";
+            case BLE_LOCK -> "走几步早锁（强信号车型）";
+            case BLE_UNLOCK -> "更近触发（贴身防误开）";
+        };
+        endpoints.addView(label(leftEndpoint, 12, false, dialogs.palette().muted()), new LinearLayout.LayoutParams(0, -2, 1));
+        endpoints.addView(label(rightEndpoint, 12, false, dialogs.palette().muted()));
         add(card, endpoints, 0);
+        if (feelHint != null) {
+            add(card, feelHint, 6);
+        }
         add(content, card, 12);
         return slider;
+    }
+
+    private static String formatSliderValue(SliderKind kind, int dbm) {
+        return kind == SliderKind.WIFI
+                ? KeySetupAdvisor.formatWifiThresholdLabel(dbm)
+                : thresholdLabel(dbm);
+    }
+
+    private static String describeSliderFeel(SliderKind kind, int dbm) {
+        return switch (kind) {
+            case BLE_UNLOCK -> KeySetupAdvisor.describeUnlockThresholdFeel(dbm);
+            case BLE_LOCK -> KeySetupAdvisor.describeLockThresholdFeel(dbm);
+            case WIFI -> "";
+        };
     }
 
     private static String thresholdLabel(int dbm) { return KeySetupAdvisor.formatThresholdLabel(dbm); }
@@ -974,11 +1144,17 @@ final class GalaxyUnlockProfileDialogs {
         if (btAdapter == null || !btAdapter.isEnabled()) return;
 
         String connectedKeyAddr = resolveConnectedCalibrationAddress(manager, btAdapter, boundProfile);
+        boolean calibProbeMode = false;
+        if (connectedKeyAddr.isEmpty() && generic) {
+            connectedKeyAddr = GenericKeyProbePolicy.resolveBondedTargetAddress(btAdapter, boundProfile);
+            calibProbeMode = !connectedKeyAddr.isEmpty();
+        }
         if (!connectedKeyAddr.isEmpty()) {
             liveCalibConnectedRssi = new GalaxyConnectedRssi(activity, liveHandler, connectedKeyAddr, (rssi, at) -> {
                 pushLiveRssiSample(rssi);
                 refreshLabel.run();
             });
+            liveCalibConnectedRssi.setProbeMode(calibProbeMode);
             liveCalibConnectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
             liveCalibConnectedRssi.update(btAdapter, android.os.SystemClock.elapsedRealtime(), true, () -> true);
         }
