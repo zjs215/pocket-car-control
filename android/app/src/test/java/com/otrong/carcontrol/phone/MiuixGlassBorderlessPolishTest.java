@@ -5,6 +5,7 @@ import com.otrong.carcontrol.appearance.ThemeStyles;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class MiuixGlassBorderlessPolishTest {
@@ -52,5 +53,37 @@ public final class MiuixGlassBorderlessPolishTest {
         // Pinned header scroll divider remains subtly visible in both Day and Night modes
         assertTrue(((MiuixUiPrimitives.headerHairlineDividerColor(ThemeStyles.DAY) >>> 24) & 0xFF) > 0);
         assertTrue(((MiuixUiPrimitives.headerHairlineDividerColor(ThemeStyles.NIGHT) >>> 24) & 0xFF) > 0);
+    }
+
+    @Test
+    public void runtimeLogNestedScrollerYieldsHorizontalSwipesToTabDeckWhileKeepingVerticalLogScroll() {
+        int slop = 8;
+
+        // Sub-slop micro-jitter stays undecided
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_UNDECIDED,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(4f, 5f, slop, true, true));
+
+        // Horizontal left/right swipes inside Runtime Logs (even slightly curved thumb arcs) yield to 3-tab deck
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_HORIZONTAL_SWIPE,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(28f, 9f, slop, true, true));
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_HORIZONTAL_SWIPE,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(-11f, 10f, slop, true, true));
+
+        // In-bounds vertical scroll stays inside the 220dp log box (dy < 0 scrolls down, dy > 0 scrolls up)
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_VERTICAL_INNER,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(3f, -24f, slop, false, true));
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_VERTICAL_INNER,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(-4f, 24f, slop, true, false));
+
+        // Pulling past top/bottom log boundary hands off smoothly to the outer tab ScrollView
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(2f, 24f, slop, false, true));
+        assertEquals(RuntimeLogSectionController.LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF,
+                RuntimeLogSectionController.resolveNestedLogTouchDecision(2f, -24f, slop, true, false));
+
+        // MiuixThreeTabDeck ignores vertical-child disallow requests while honoring horizontal widget disallow
+        assertTrue(MiuixThreeTabDeck.shouldIgnoreChildDisallowIntercept(true, true));
+        assertFalse(MiuixThreeTabDeck.shouldIgnoreChildDisallowIntercept(true, false));
+        assertFalse(MiuixThreeTabDeck.shouldIgnoreChildDisallowIntercept(false, true));
     }
 }

@@ -16,6 +16,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -27,7 +28,9 @@ import java.util.function.Consumer;
  * permanently laid out at valid screen coordinates.
  *
  * <p>Automatically yields horizontal touches inside {@link PhoneCockpitCard.StageView} (unless
- * {@code StageView} is already at its outer boundary in the swipe direction) and {@link SeekBar}s.
+ * {@code StageView} is already at its outer boundary in the swipe direction) and {@link SeekBar}s,
+ * while remaining eligible to intercept horizontal swipes starting inside nested vertical scrollers
+ * (such as the co-located Runtime Logs box on the {@code 穿戴} tab).
  */
 final class MiuixThreeTabDeck extends FrameLayout {
     private static final long SETTLE_DURATION_MS = 235L;
@@ -58,6 +61,7 @@ final class MiuixThreeTabDeck extends FrameLayout {
     private float downY;
     private boolean draggingHorizontal;
     private boolean verticalOrChildRejected;
+    private boolean verticalChildDisallowingParentScroll;
     private VelocityTracker velocityTracker;
     private ValueAnimator settleAnimator;
 
@@ -86,6 +90,73 @@ final class MiuixThreeTabDeck extends FrameLayout {
         addView(seamlessScroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(wearableScroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         applyPosition(0f);
+    }
+
+    /**
+     * Disallows touch interception on ancestor vertical {@link ScrollView}s below this deck while
+     * keeping {@link MiuixThreeTabDeck} eligible to intercept horizontal 3-tab swipe gestures.
+     */
+    static void requestDisallowVerticalAncestorsOnly(View source, boolean disallow) {
+        if (source == null) return;
+        ViewParent parent = source.getParent();
+        if (parent == null) return;
+        MiuixThreeTabDeck deck = findAncestorDeck(parent);
+        if (deck == null) {
+            parent.requestDisallowInterceptTouchEvent(disallow);
+            return;
+        }
+        boolean prev = deck.verticalChildDisallowingParentScroll;
+        deck.verticalChildDisallowingParentScroll = true;
+        try {
+            parent.requestDisallowInterceptTouchEvent(disallow);
+        } finally {
+            deck.verticalChildDisallowingParentScroll = prev;
+        }
+    }
+
+    /**
+     * Runs a nested vertical scroller {@code super} touch method while preventing internal
+     * {@code ScrollView} {@code requestDisallowInterceptTouchEvent(true)} calls from blocking
+     * {@link MiuixThreeTabDeck} horizontal tab swipe detection.
+     */
+    static boolean callWithVerticalAncestorGuard(View source, BooleanSupplier action) {
+        ViewParent parent = source == null ? null : source.getParent();
+        MiuixThreeTabDeck deck = findAncestorDeck(parent);
+        if (deck == null) {
+            return action.getAsBoolean();
+        }
+        boolean prev = deck.verticalChildDisallowingParentScroll;
+        deck.verticalChildDisallowingParentScroll = true;
+        try {
+            return action.getAsBoolean();
+        } finally {
+            deck.verticalChildDisallowingParentScroll = prev;
+        }
+    }
+
+    static boolean shouldIgnoreChildDisallowIntercept(
+            boolean disallowIntercept, boolean verticalChildScopeActive) {
+        return disallowIntercept && verticalChildScopeActive;
+    }
+
+    private static MiuixThreeTabDeck findAncestorDeck(ViewParent start) {
+        ViewParent cursor = start;
+        while (cursor != null) {
+            if (cursor instanceof MiuixThreeTabDeck deck) {
+                return deck;
+            }
+            cursor = cursor.getParent();
+        }
+        return null;
+    }
+
+    @Override
+    public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+        if (shouldIgnoreChildDisallowIntercept(
+                disallowIntercept, verticalChildDisallowingParentScroll)) {
+            return;
+        }
+        super.requestDisallowInterceptTouchEvent(disallowIntercept);
     }
 
     float currentPosition() {

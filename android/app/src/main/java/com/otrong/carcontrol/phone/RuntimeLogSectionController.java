@@ -11,6 +11,7 @@ import android.os.Build;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -34,6 +35,11 @@ import java.util.function.Consumer;
  */
 final class RuntimeLogSectionController {
     private static final int LOG_VIEW_HEIGHT_DP = 220;
+
+    static final int LOG_TOUCH_UNDECIDED = 0;
+    static final int LOG_TOUCH_VERTICAL_INNER = 1;
+    static final int LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF = 2;
+    static final int LOG_TOUCH_HORIZONTAL_SWIPE = -1;
 
     private final Activity activity;
     private final GarageApp app;
@@ -63,6 +69,31 @@ final class RuntimeLogSectionController {
         this.exportRequestCode = exportRequestCode;
         this.isResumed = isResumed;
         this.toast = toast;
+    }
+
+    /**
+     * Resolves touch direction inside the nested 220dp Runtime Logs scroller so horizontal drags
+     * always yield cleanly to {@link MiuixThreeTabDeck} while in-bounds vertical drags scroll logs
+     * and top/bottom boundary drags hand off smoothly to the outer tab {@link ScrollView}.
+     */
+    static int resolveNestedLogTouchDecision(
+            float dx,
+            float dy,
+            int touchSlop,
+            boolean canScrollUp,
+            boolean canScrollDown) {
+        float absDx = Math.abs(dx);
+        float absDy = Math.abs(dy);
+        if (absDx > touchSlop && absDx > absDy) {
+            return LOG_TOUCH_HORIZONTAL_SWIPE;
+        }
+        if (absDy > touchSlop && absDy >= absDx) {
+            boolean canScrollInDirection = dy > 0f ? canScrollUp : canScrollDown;
+            return canScrollInDirection
+                    ? LOG_TOUCH_VERTICAL_INNER
+                    : LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF;
+        }
+        return LOG_TOUCH_UNDECIDED;
     }
 
     TextView buildWeakWifiBanner() {
@@ -106,25 +137,7 @@ final class RuntimeLogSectionController {
         clear.setOnClickListener(view -> app.clearUiEvents());
         logHeader.addView(clear);
         ui.add(logs, logHeader, 0);
-        logScroll = new ScrollView(activity) {
-            @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-                if (canScrollVertically(1) || canScrollVertically(-1)) {
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                }
-                return super.onInterceptTouchEvent(ev);
-            }
-
-            @Override public boolean onTouchEvent(MotionEvent ev) {
-                if (canScrollVertically(1) || canScrollVertically(-1)) {
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                }
-                int action = ev.getActionMasked();
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    getParent().requestDisallowInterceptTouchEvent(false);
-                }
-                return super.onTouchEvent(ev);
-            }
-        };
+        logScroll = new NestedLogScrollView(activity);
         logScroll.setFillViewport(true);
         logScroll.setVerticalScrollBarEnabled(true);
         logScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -138,6 +151,102 @@ final class RuntimeLogSectionController {
         logBounds.topMargin = ui.dp(6);
         logs.addView(logScroll, logBounds);
         return logs;
+    }
+
+    private static final class NestedLogScrollView extends ScrollView {
+        private final int touchSlop;
+        private float downX;
+        private float downY;
+        private int touchDecision = LOG_TOUCH_UNDECIDED;
+
+        NestedLogScrollView(Context context) {
+            super(context);
+            this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            setNestedScrollingEnabled(true);
+        }
+
+        private boolean canScrollEitherVerticalDirection() {
+            return canScrollVertically(1) || canScrollVertically(-1);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            switch (action) {
+                case MotionEvent.ACTION_DOWN -> {
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    touchDecision = LOG_TOUCH_UNDECIDED;
+                    MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(
+                            this, canScrollEitherVerticalDirection());
+                }
+                case MotionEvent.ACTION_MOVE -> {
+                    updateVerticalAncestorDisallow(ev);
+                    if (touchDecision == LOG_TOUCH_HORIZONTAL_SWIPE
+                            || touchDecision == LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF) {
+                        return false;
+                    }
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    touchDecision = LOG_TOUCH_UNDECIDED;
+                    MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(this, false);
+                }
+                default -> {}
+            }
+            return MiuixThreeTabDeck.callWithVerticalAncestorGuard(
+                    this, () -> super.onInterceptTouchEvent(ev));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            switch (action) {
+                case MotionEvent.ACTION_DOWN -> {
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    touchDecision = LOG_TOUCH_UNDECIDED;
+                    MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(
+                            this, canScrollEitherVerticalDirection());
+                }
+                case MotionEvent.ACTION_MOVE -> {
+                    updateVerticalAncestorDisallow(ev);
+                    if (touchDecision == LOG_TOUCH_HORIZONTAL_SWIPE) {
+                        return true;
+                    }
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    touchDecision = LOG_TOUCH_UNDECIDED;
+                    MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(this, false);
+                }
+                default -> {}
+            }
+            boolean handled = MiuixThreeTabDeck.callWithVerticalAncestorGuard(
+                    this, () -> super.onTouchEvent(ev));
+            if (action == MotionEvent.ACTION_MOVE
+                    && touchDecision == LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF) {
+                MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(this, false);
+            }
+            return handled;
+        }
+
+        private void updateVerticalAncestorDisallow(MotionEvent ev) {
+            if (touchDecision == LOG_TOUCH_UNDECIDED) {
+                touchDecision = resolveNestedLogTouchDecision(
+                        ev.getX() - downX,
+                        ev.getY() - downY,
+                        touchSlop,
+                        canScrollVertically(-1),
+                        canScrollVertically(1));
+            }
+            if (touchDecision == LOG_TOUCH_VERTICAL_INNER) {
+                float dy = ev.getY() - downY;
+                boolean stillCanScroll = dy > 0f ? canScrollVertically(-1) : canScrollVertically(1);
+                MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(this, stillCanScroll);
+            } else if (touchDecision == LOG_TOUCH_HORIZONTAL_SWIPE
+                    || touchDecision == LOG_TOUCH_VERTICAL_BOUNDARY_HANDOFF) {
+                MiuixThreeTabDeck.requestDisallowVerticalAncestorsOnly(this, false);
+            }
+        }
     }
 
     void startWifiMonitoring() {
