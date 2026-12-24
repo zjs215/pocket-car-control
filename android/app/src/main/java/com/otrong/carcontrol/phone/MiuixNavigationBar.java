@@ -117,6 +117,10 @@ final class MiuixNavigationBar extends FrameLayout {
         applyBarChrome(activePalette);
     }
 
+    void setBackdropFallbackColor(int color) {
+        backdropBlurView.setFallbackBaseColor(color);
+    }
+
     void invalidateBackdropBlur() {
         if (getVisibility() == View.VISIBLE && backdropBlurView.isLiveBlurActive()) {
             backdropBlurView.invalidate();
@@ -200,7 +204,9 @@ final class MiuixNavigationBar extends FrameLayout {
 
     private void applyBarChrome(ThemeStyles.Palette palette) {
         boolean glass = ui.isGlassEffectEnabled();
-        boolean liveBlur = backdropBlurView.isLiveBlurActive();
+        boolean liveBlur = glass && backdropBlurView.isLiveBlurActive();
+        backdropBlurView.setFallbackBaseColor(PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette));
+        backdropBlurView.setVisibility(liveBlur ? View.VISIBLE : View.INVISIBLE);
         int fill = MiuixUiPrimitives.glassChromeFill(palette, glass, liveBlur);
         int stroke = MiuixUiPrimitives.glassChromeStroke(palette, glass);
         float strokePx = Math.max(1f, getResources().getDisplayMetrics().density);

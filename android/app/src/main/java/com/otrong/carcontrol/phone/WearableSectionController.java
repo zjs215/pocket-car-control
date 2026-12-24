@@ -1657,7 +1657,8 @@ final class WearableSectionController {
                 phoneThemeSetting.setText(config.summary(active, ThemeConfig.SYSTEM_LABEL));
             }
         }
-        boolean lightBars = (solidPage || !hasPhotoWallpaper) && palette == ThemeStyles.DAY;
+        boolean lightBars = MiuixUiPrimitives.shouldUseLightStatusBarIcons(
+                palette, solidPage, hasPhotoWallpaper, 0f);
         int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT
                 : (palette != null ? rootBg : PhoneUiKit.BG);
         ThemeStyles.applySystemBars(activity.getWindow(), barColor, lightBars);
