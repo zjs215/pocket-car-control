@@ -324,4 +324,32 @@ final class ConfirmationCoordinator {
         clearOppoPage();
         app.changed();
     }
+
+    static String highRiskLockscreenModeKey(BrandConfig brand) {
+        return "confirm." + brand.id + ".high_risk_lockscreen_mode";
+    }
+
+    static LockedActionQueue.HighRiskMode readHighRiskLockscreenMode(SharedPreferences prefs, BrandConfig brand) {
+        if (prefs == null || brand == null) {
+            return LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK;
+        }
+        return LockedActionQueue.HighRiskMode.fromId(
+                prefs.getString(highRiskLockscreenModeKey(brand),
+                        LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK.id));
+    }
+
+    LockedActionQueue.HighRiskMode highRiskLockscreenMode() {
+        return readHighRiskLockscreenMode(prefs, app.brand);
+    }
+
+    boolean setHighRiskLockscreenMode(LockedActionQueue.HighRiskMode mode) {
+        LockedActionQueue.HighRiskMode resolved = mode == null
+                ? LockedActionQueue.HighRiskMode.CONFIRM_AFTER_UNLOCK : mode;
+        String key = highRiskLockscreenModeKey(app.brand);
+        if (highRiskLockscreenMode() == resolved && prefs.contains(key)) return false;
+        prefs.edit().putString(key, resolved.id).apply();
+        wearable.clear();
+        clearMiHome();
+        return true;
+    }
 }
