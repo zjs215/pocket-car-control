@@ -276,7 +276,7 @@
             android:launchMode="singleTop"
             android:showWhenLocked="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@style/GarageTranslucentTheme"
             android:turnScreenOn="true" />
         <activity
             android:name=".AutomationTriggerActivity"
@@ -285,7 +285,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:theme="@style/GarageTranslucentTheme">
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
