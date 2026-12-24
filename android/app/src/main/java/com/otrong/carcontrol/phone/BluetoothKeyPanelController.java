@@ -147,11 +147,8 @@ final class BluetoothKeyPanelController {
             } else if (app.genericKey.supportedForCurrentBrand()) {
                 backend = Backend.GENERIC;
             } else {
-                renderKeyPanel = null;
-                LinearLayout card = ui.panel();
-                card.setVisibility(View.GONE);
-                keyPanel = card;
-                return card;
+                keyPanel = buildUnavailableKeyPanelViews();
+                return keyPanel;
             }
         }
         GalaxyProximity selectedProximity = proximity;
@@ -285,6 +282,51 @@ final class BluetoothKeyPanelController {
         };
         return new MainActivity.KeyCardContent(step, identityLabel, detail, scan, signalReading,
                 missingOfficialApp, unlockOn, lockOn, quickNoticeOn);
+    }
+
+    private LinearLayout buildUnavailableKeyPanelViews() {
+        LinearLayout card = ui.panel();
+        LinearLayout header = ui.row();
+        LinearLayout heading = ui.column();
+        TextView title = ui.text("蓝牙钥匙", 18, PhoneUiKit.INK, true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(heading, title, 0);
+        TextView state = ui.text("", 12, PhoneUiKit.MUTED, false);
+        state.setSingleLine(true);
+        state.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(heading, state, 1);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        ui.add(card, header, 0);
+
+        TextView detailView = ui.text("", 14, PhoneUiKit.MUTED, false);
+        detailView.setLineSpacing(ui.dp(4), 1f);
+        ui.add(card, detailView, 6);
+
+        Button openAppBtn = ui.button("", this::openCurrentBrandApp);
+        ui.add(card, openAppBtn, 10);
+
+        renderKeyPanel = () -> {
+            if (!visitingKeyFromNotification && !host.showsKeyFeature()) {
+                card.setVisibility(View.GONE);
+                return;
+            }
+            GenericKeyEligibility.UnavailableGuidance guidance = GenericKeyEligibility.unavailableGuidance(
+                    app.brand,
+                    app.needsBrandSelection(),
+                    app.genericKey.profileConfigured(),
+                    app.genericKey.savedKeyLabel());
+            if (!guidance.shouldShowCard()) {
+                card.setVisibility(View.GONE);
+                return;
+            }
+            card.setVisibility(View.VISIBLE);
+            updateKeyText(state, guidance.stateLabel());
+            updateKeyText(detailView, guidance.detail());
+            updateKeyText(openAppBtn, guidance.actionLabel());
+        };
+        renderKeyPanel.run();
+        return card;
     }
 
     LinearLayout buildKeyPanelViews(GalaxyProximity proximity, Supplier<MainActivity.KeyCardContent> source) {
