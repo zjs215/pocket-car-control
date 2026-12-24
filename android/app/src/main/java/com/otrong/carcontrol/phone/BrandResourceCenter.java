@@ -147,6 +147,10 @@ final class BrandResourceCenter {
             return !catalogLoading && activeTask == null;
         }
 
+        boolean canForceRefreshCatalog() {
+            return activeTask == null;
+        }
+
         int beginNewPageSession(boolean cancelTasks) {
             if (cancelTasks) cancelActiveTask();
             return ++lifecycleId;

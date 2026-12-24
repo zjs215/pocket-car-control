@@ -66,6 +66,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Full-screen brand selector, online brand pack downloader, local importer and App Link handler. */
 final class BrandCenterUi {
@@ -166,8 +167,10 @@ final class BrandCenterUi {
     private AlertDialog confirmDialog;
     private AlertDialog auxiliaryDialog;
     private AlertDialog localProgressDialog;
+    private final AtomicReference<Closeable> activeCatalogStream = new AtomicReference<>();
     private BrandCatalog.Snapshot snapshot;
     private boolean catalogLoading;
+    private boolean forceRefreshingCatalog;
     private boolean pageOpen;
     private FilterTab activeFilter = FilterTab.ALL;
     private CategoryTab activeCategory = CategoryTab.ALL;
@@ -208,9 +211,7 @@ final class BrandCenterUi {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
 
-        refreshButton = makeButton("刷新", ButtonKind.NORMAL, true, () -> {
-            if (tracker.canRefreshCatalog(catalogLoading)) loadCatalog();
-        });
+        refreshButton = makeButton("强制刷新", ButtonKind.NORMAL, true, this::forceRefreshCatalog);
         toolbar.addView(refreshButton, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
@@ -305,6 +306,29 @@ final class BrandCenterUi {
 
     View page() { return page; }
     boolean pageOpen() { return pageOpen; }
+
+    List<BrandCatalog.Entry> currentCatalogEntries() {
+        return snapshot == null ? List.of() : snapshot.entries();
+    }
+
+    void focusExistingBrand(BrandDirectory.ExistingBrandMatch match) {
+        activeCategory = CategoryTab.ALL;
+        activeFilter = FilterTab.ALL;
+        activeGroupId = BrandDirectory.ALL_GROUPS;
+        boolean canSearchImmediately = match != null
+                && (match.isReadyOnDevice() || (snapshot != null && !snapshot.entries().isEmpty()));
+        setSearchQueryInternal(canSearchImmediately ? match.displayName() : "");
+        showInternal(null);
+    }
+
+    private void openLocalBrandPackPicker() {
+        if (tracker.hasActiveTask()) {
+            activity.toast("正在处理适配包任务，请稍候或取消后重试");
+            return;
+        }
+        hideKeyboard();
+        activity.openBrandPack();
+    }
 
     void saveState(Bundle state) {
         if (state == null) return;
@@ -570,7 +594,15 @@ final class BrandCenterUi {
         }
     }
 
+    private void cancelActiveCatalogStreamAsync() {
+        Closeable catalogStream = activeCatalogStream.getAndSet(null);
+        if (catalogStream != null) {
+            closeExecutor.execute(() -> BrandResourceCenter.TaskHandle.closeQuietly(catalogStream));
+        }
+    }
+
     private void cancelActiveTaskAsync() {
+        cancelActiveCatalogStreamAsync();
         Closeable stream = tracker.cancelActiveTask();
         if (stream != null) {
             closeExecutor.execute(() -> BrandResourceCenter.TaskHandle.closeQuietly(stream));
@@ -615,12 +647,29 @@ final class BrandCenterUi {
         boolean firstSelection = app.needsBrandSelection();
         backButton.setVisibility(firstSelection ? View.GONE : View.VISIBLE);
         pageTitle.setText(firstSelection ? "选择车辆品牌" : "车辆品牌");
-        boolean canRefresh = tracker.canRefreshCatalog(catalogLoading);
-        refreshButton.setText(catalogLoading ? "刷新中…" : "刷新");
-        refreshButton.setEnabled(canRefresh);
+        boolean canForce = !forceRefreshingCatalog && tracker.canForceRefreshCatalog();
+        refreshButton.setText(forceRefreshingCatalog ? "强刷中…" : "强制刷新");
+        refreshButton.setEnabled(canForce);
     }
 
     private void loadCatalog() {
+        loadCatalogInternal(false);
+    }
+
+    void forceRefreshCatalog() {
+        if (!pageOpen) return;
+        if (!tracker.canForceRefreshCatalog()) {
+            activity.toast("正在处理适配包任务，请稍候或先取消");
+            updateHeaderBar();
+            return;
+        }
+        hideKeyboard();
+        cancelActiveCatalogStreamAsync();
+        previewInFlight.clear();
+        loadCatalogInternal(true);
+    }
+
+    private void loadCatalogInternal(boolean forceRefresh) {
         if (!pageOpen) return;
         if (tracker.hasActiveTask()) {
             updateHeaderBar();
@@ -629,15 +678,30 @@ final class BrandCenterUi {
         int life = tracker.lifecycleId();
         int requestSeq = tracker.nextCatalogRequest();
         catalogLoading = true;
+        forceRefreshingCatalog = forceRefresh;
         render();
         URL url = catalogUrl();
         executor.execute(() -> {
-            BrandCatalog.Snapshot loaded = BrandCatalog.load(activity, url);
+            BrandCatalog.Snapshot loaded = BrandCatalog.load(
+                    activity,
+                    url,
+                    forceRefresh,
+                    () -> !tracker.isCurrentCatalogRequest(life, requestSeq),
+                    activeCatalogStream::set);
             activity.runOnUiThread(() -> {
                 if (!canDeliverToUi() || !pageOpen || !tracker.isCurrentCatalogRequest(life, requestSeq)) return;
                 snapshot = loaded;
                 catalogLoading = false;
+                boolean wasManualForce = forceRefreshingCatalog;
+                forceRefreshingCatalog = false;
                 render();
+                if (wasManualForce) {
+                    if (loaded.online()) {
+                        activity.toast("已强制刷新品牌目录（共 " + loaded.entries().size() + " 个在线适配包）");
+                    } else {
+                        activity.toast("目录拉取失败，可前往夸克网盘下载 .brandpack 手动导入");
+                    }
+                }
                 if (pendingLinkId != null) processPendingLink();
             });
         });
@@ -1002,19 +1066,41 @@ final class BrandCenterUi {
             return;
         }
 
-        if (!catalogLoading && snapshot != null && !snapshot.notice().isEmpty()) {
-            LinearLayout banner = makeCard(false, 14);
-            banner.setPadding(dp(14), dp(10), dp(12), dp(10));
-            LinearLayout row = row();
-            TextView label = makeText(snapshot.notice(), 12, Tone.MUTED, false);
-            LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            row.addView(label, textParams);
-            if (tracker.canRefreshCatalog(false)) {
-                Button retry = makeButton("重试", ButtonKind.QUIET, true, this::loadCatalog);
-                styleCompactAction(retry);
-                row.addView(retry);
+        if (!catalogLoading && snapshot != null && !snapshot.online()) {
+            LinearLayout banner = makeCard(true, 16);
+            banner.setPadding(dp(15), dp(13), dp(15), dp(13));
+            String headline = snapshot.fromCache()
+                    ? "在线目录连接超时 · 当前显示本地缓存"
+                    : "在线品牌目录拉取失败";
+            add(banner, makeText(headline, 14, Tone.INK, true), 0);
+
+            String guidance = snapshot.notice()
+                    + "\n可打开夸克网盘进入「" + BrandCatalog.QUARK_BRAND_PACK_FOLDER
+                    + "」文件夹下载对应品牌的 .brandpack 适配包，再点击下方「导入本地 .brandpack」手动安装；也可切换网络后点击「强制刷新」。";
+            TextView detail = makeText(guidance, 12, Tone.MUTED, false);
+            detail.setLineSpacing(dp(2), 1f);
+            add(banner, detail, 4);
+
+            boolean busy = tracker.hasActiveTask();
+            FlowLayout actions = new FlowLayout(activity, dp(8), dp(8));
+            Button quarkBtn = makeButton("去夸克网盘下载", ButtonKind.PRIMARY, !busy, () -> {
+                hideKeyboard();
+                activity.openQuarkBrandPacks();
+            });
+            styleCompactAction(quarkBtn);
+            actions.addView(quarkBtn);
+
+            Button importBtn = makeButton("导入本地 .brandpack", ButtonKind.NORMAL, !busy,
+                    this::openLocalBrandPackPicker);
+            styleCompactAction(importBtn);
+            actions.addView(importBtn);
+
+            if (tracker.canForceRefreshCatalog()) {
+                Button forceBtn = makeButton("强制刷新", ButtonKind.NORMAL, true, this::forceRefreshCatalog);
+                styleCompactAction(forceBtn);
+                actions.addView(forceBtn);
             }
-            add(banner, row, 0);
+            add(banner, actions, 10);
             add(pageBody, banner, 10);
         }
     }
@@ -1035,31 +1121,54 @@ final class BrandCenterUi {
             List<BrandCatalog.Entry> catalogEntries) {
         if (directory.hasSearchQuery()) {
             if (directory.matchedCount() == 0) {
-                LinearLayout empty = makeCard(false, 18);
+                boolean offlineNoCatalog = !catalogLoading && snapshot != null && !snapshot.online() && catalogEntries.isEmpty();
+                LinearLayout empty = makeCard(offlineNoCatalog, 18);
                 empty.setPadding(dp(16), dp(15), dp(16), dp(15));
                 add(empty, makeText("未找到与「" + directory.normalizedQuery() + "」匹配的品牌", 15, Tone.INK, true), 0);
                 String hint = catalogLoading && catalogEntries.isEmpty()
                         ? "正在获取在线品牌目录，请稍候；也可尝试搜索车企或子品牌简称。"
-                        : "支持输入品牌简称、所属车企、子品牌或拼音（如 丰田、哈弗、大众、BYD）。若你的爱车暂未收录，可直接采集官方小组件快照提交适配。";
+                        : offlineNoCatalog
+                                ? "当前在线品牌目录未加载成功（" + snapshot.failureReason()
+                                        + "），仅检索了内置与已下载品牌。若该品牌已发布适配包，可打开夸克网盘进入「"
+                                        + BrandCatalog.QUARK_BRAND_PACK_FOLDER + "」下载 .brandpack 并手动导入。"
+                                : "支持输入品牌简称、所属车企、子品牌或拼音（如 丰田、哈弗、大众、BYD）。若你的爱车暂未收录，可直接采集官方小组件快照提交适配。";
                 TextView body = makeText(hint, 12, Tone.MUTED, false);
                 body.setLineSpacing(dp(2), 1f);
                 add(empty, body, 5);
 
-                LinearLayout actions = row();
+                boolean busy = tracker.hasActiveTask();
+                FlowLayout actions = new FlowLayout(activity, dp(8), dp(8));
+                if (offlineNoCatalog && !busy) {
+                    Button quarkBtn = makeButton("去夸克网盘下载", ButtonKind.PRIMARY, true, () -> {
+                        hideKeyboard();
+                        activity.openQuarkBrandPacks();
+                    });
+                    styleCompactAction(quarkBtn);
+                    actions.addView(quarkBtn);
+
+                    Button importBtn = makeButton("导入本地 .brandpack", ButtonKind.NORMAL, true,
+                            this::openLocalBrandPackPicker);
+                    styleCompactAction(importBtn);
+                    actions.addView(importBtn);
+
+                    Button forceBtn = makeButton("强制刷新", ButtonKind.NORMAL, true, this::forceRefreshCatalog);
+                    styleCompactAction(forceBtn);
+                    actions.addView(forceBtn);
+                }
+
                 Button clearBtn = makeButton("清空搜索", ButtonKind.NORMAL, true, this::clearSearch);
                 styleCompactAction(clearBtn);
                 actions.addView(clearBtn);
 
-                if (!tracker.hasActiveTask()) {
-                    Button adaptBtn = makeButton("申请新车适配", ButtonKind.PRIMARY, true, () -> {
-                        hideKeyboard();
-                        activity.openNewBrandAdaptationFlow();
-                    });
+                if (!busy) {
+                    Button adaptBtn = makeButton("申请新车适配",
+                            offlineNoCatalog ? ButtonKind.NORMAL : ButtonKind.PRIMARY,
+                            true, () -> {
+                                hideKeyboard();
+                                activity.openNewBrandAdaptationFlow();
+                            });
                     styleCompactAction(adaptBtn);
-                    LinearLayout.LayoutParams adaptParams = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    adaptParams.setMarginStart(dp(8));
-                    actions.addView(adaptBtn, adaptParams);
+                    actions.addView(adaptBtn);
                 }
                 add(empty, actions, 12);
                 add(pageBody, empty, 12);
@@ -1075,9 +1184,34 @@ final class BrandCenterUi {
             String hint = catalogLoading
                     ? "正在获取在线品牌适配包目录…"
                     : activeFilter == FilterTab.INSTALLED
-                            ? "尚未下载外置适配包，可在「在线适配包」或「全部」中一键下载。"
-                            : "暂未获取到在线品牌目录，可点击右上角「刷新」重试，或从下方导入本地适配包。";
-            add(empty, makeText(hint, 13, Tone.MUTED, false), 0);
+                            ? "尚未下载外置适配包，可在「在线适配包」或「全部」中一键下载，也可从夸克网盘下载 .brandpack 手动导入。"
+                            : "暂未获取到在线品牌目录。你可以前往夸克网盘进入「"
+                                    + BrandCatalog.QUARK_BRAND_PACK_FOLDER
+                                    + "」下载 .brandpack 文件并手动导入，或点击「强制刷新」重试。";
+            TextView hintView = makeText(hint, 13, Tone.MUTED, false);
+            hintView.setLineSpacing(dp(2), 1f);
+            add(empty, hintView, 0);
+            if (!catalogLoading && !tracker.hasActiveTask()) {
+                FlowLayout actions = new FlowLayout(activity, dp(8), dp(8));
+                Button quarkBtn = makeButton("去夸克网盘下载", ButtonKind.PRIMARY, true, () -> {
+                    hideKeyboard();
+                    activity.openQuarkBrandPacks();
+                });
+                styleCompactAction(quarkBtn);
+                actions.addView(quarkBtn);
+
+                Button importBtn = makeButton("导入本地 .brandpack", ButtonKind.NORMAL, true,
+                        this::openLocalBrandPackPicker);
+                styleCompactAction(importBtn);
+                actions.addView(importBtn);
+
+                if (tracker.canForceRefreshCatalog()) {
+                    Button forceBtn = makeButton("强制刷新", ButtonKind.NORMAL, true, this::forceRefreshCatalog);
+                    styleCompactAction(forceBtn);
+                    actions.addView(forceBtn);
+                }
+                add(empty, actions, 12);
+            }
             add(pageBody, empty, 12);
             return;
         }
@@ -1532,29 +1666,31 @@ final class BrandCenterUi {
     }
 
     private void addLocalImportCard() {
-        addSectionHeader("本地导入", null);
+        addSectionHeader("夸克网盘与本地导入", null);
         LinearLayout card = makeCard(false, 18);
         card.setPadding(dp(14), dp(13), dp(14), dp(13));
-        LinearLayout row = row();
-        LinearLayout copy = column();
-        add(copy, makeText("从本地导入适配包", 15, Tone.INK, true), 0);
-        add(copy, makeText("支持离线导入已签名的 .brandpack 规则文件", 12, Tone.MUTED, false), 3);
-        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        copyParams.setMarginEnd(dp(10));
-        row.addView(copy, copyParams);
+        add(card, makeText("手动导入 .brandpack 适配包", 15, Tone.INK, true), 0);
+        TextView importDesc = makeText(
+                "若在线目录拉取缓慢，可打开夸克网盘进入「" + BrandCatalog.QUARK_BRAND_PACK_FOLDER
+                        + "」下载对应品牌的 .brandpack 规则文件，再选择本地文件导入。",
+                12, Tone.MUTED, false);
+        importDesc.setLineSpacing(dp(2), 1f);
+        add(card, importDesc, 4);
 
         boolean busy = tracker.hasActiveTask();
-        Button pickBtn = makeButton("选择文件", ButtonKind.NORMAL, !busy, () -> {
-            if (tracker.hasActiveTask()) {
-                activity.toast("正在处理适配包任务，请稍候或取消后重试");
-                return;
-            }
-            hideKeyboard();
-            activity.openBrandPack();
-        });
+        FlowLayout actions = new FlowLayout(activity, dp(8), dp(8));
+        Button pickBtn = makeButton("导入本地 .brandpack", ButtonKind.NORMAL, !busy,
+                this::openLocalBrandPackPicker);
         styleCompactAction(pickBtn);
-        row.addView(pickBtn);
-        add(card, row, 0);
+        actions.addView(pickBtn);
+
+        Button quarkBtn = makeButton("打开夸克网盘", ButtonKind.NORMAL, !busy, () -> {
+            hideKeyboard();
+            activity.openQuarkBrandPacks();
+        });
+        styleCompactAction(quarkBtn);
+        actions.addView(quarkBtn);
+        add(card, actions, 10);
         add(pageBody, card, 8);
 
         addSectionHeader("新品牌适配采样", null);
@@ -1690,10 +1826,33 @@ final class BrandCenterUi {
                 activity.runOnUiThread(() -> {
                     if (!canDeliverToUi() || !tracker.finishIfCurrent(task)) return;
                     if (pageOpen) render();
-                    activity.toast("下载失败 · " + message(failure));
+                    showOnlineDownloadFallbackDialog(entry, failure);
                 });
             }
         });
+    }
+
+    private void showOnlineDownloadFallbackDialog(BrandCatalog.Entry entry, Throwable failure) {
+        String reason = BrandCatalog.describeNetworkFailure(failure);
+        if (!canDeliverToUi() || entry == null) {
+            activity.toast("下载失败 · " + reason);
+            return;
+        }
+        String msg = "无法从官网节点下载「" + entry.name() + "」适配包（" + reason + "）。\n\n"
+                + "你可以打开夸克网盘，进入「" + BrandCatalog.QUARK_BRAND_PACK_FOLDER + "」文件夹下载 "
+                + entry.id() + "-v" + entry.version() + ".brandpack，随后点击「导入本地 .brandpack」手动完成安装。";
+        AlertDialog dialog = activity.dialogBuilder()
+                .setTitle("在线下载适配包失败")
+                .setMessage(msg)
+                .setNegativeButton("稍后", null)
+                .setNeutralButton("导入本地 .brandpack", (d, w) -> openLocalBrandPackPicker())
+                .setPositiveButton("去夸克网盘下载", (d, w) -> activity.openQuarkBrandPacks())
+                .create();
+        replaceAuxiliaryDialog(dialog);
+        dialog.setOnDismissListener(d -> {
+            if (auxiliaryDialog == dialog) auxiliaryDialog = null;
+        });
+        showDecorated(dialog);
     }
 
     private void startIconRepair(BrandConfig installed, BrandCatalog.Entry entry,

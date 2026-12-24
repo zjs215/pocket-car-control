@@ -848,4 +848,92 @@ public final class BrandCenterTest {
                 now, zone, true);
         assertEquals(VehicleStatus.EMPTY, blockedByPlaceholder);
     }
+
+    @Test public void catalogFallbackDescribesCloudflareTimeoutsCachesOfflineAndSupportsForceRefresh() throws Exception {
+        assertEquals("https://pan.quark.cn/s/d3dd8ef1cf7a", BrandCatalog.QUARK_SHARE_URL);
+        assertEquals("在线品牌适配包", BrandCatalog.QUARK_BRAND_PACK_FOLDER);
+
+        assertTrue(BrandCatalog.describeNetworkFailure(new java.net.SocketTimeoutException("connect timed out"))
+                .contains("连接官网目录超时"));
+        assertTrue(BrandCatalog.describeNetworkFailure(new java.net.UnknownHostException("otrong.com"))
+                .contains("无法解析官网域名"));
+        assertTrue(BrandCatalog.describeNetworkFailure(new java.net.ConnectException("Connection refused"))
+                .contains("无法连接官网节点"));
+        assertTrue(BrandCatalog.describeNetworkFailure(new javax.net.ssl.SSLException("SSL handshake timed out"))
+                .contains("安全连接握手超时"));
+        assertEquals("官网边缘节点响应超时（HTTP 522）",
+                BrandCatalog.describeNetworkFailure(new IOException("下载失败（HTTP 522）")));
+        assertEquals("网络不可用", BrandCatalog.describeNetworkFailure(new IOException("")));
+
+        Path tempDir = Files.createTempDirectory("brand-catalog-fallback-test");
+        java.io.File cacheFile = tempDir.resolve("brand-catalog.json").toFile();
+
+        // 1. First-time Cloudflare timeout with no local cache -> explicit failure notice & empty entries.
+        var observedForceFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+        BrandCatalog.Snapshot coldTimeout = BrandCatalog.loadWithFetcher(cacheFile, false, forceNoCache -> {
+            observedForceFlag.set(forceNoCache);
+            throw new java.net.SocketTimeoutException("Read timed out");
+        });
+        assertFalse(observedForceFlag.get());
+        assertFalse(coldTimeout.online());
+        assertTrue(coldTimeout.failed());
+        assertFalse(coldTimeout.fromCache());
+        assertTrue(coldTimeout.entries().isEmpty());
+        assertTrue(coldTimeout.notice().contains("无法拉取在线品牌目录"));
+        assertTrue(coldTimeout.failureReason().contains("连接官网目录超时"));
+
+        // 2. Manual force refresh passes forceNoCache=true and populates local cache when network recovers.
+        byte[] validCatalogBytes = syntheticCatalog().toString().getBytes(StandardCharsets.UTF_8);
+        BrandCatalog.Snapshot recovered = BrandCatalog.loadWithFetcher(cacheFile, true, forceNoCache -> {
+            observedForceFlag.set(forceNoCache);
+            return validCatalogBytes;
+        });
+        assertTrue(observedForceFlag.get());
+        assertTrue(recovered.online());
+        assertFalse(recovered.failed());
+        assertFalse(recovered.fromCache());
+        assertEquals(33, recovered.entries().size());
+        assertEquals("", recovered.notice());
+        assertEquals(33, BrandCatalog.readCachedEntries(cacheFile).size());
+
+        // 3. Subsequent Cloudflare HTTP 522 timeout falls back to valid local cache with clear notice.
+        BrandCatalog.Snapshot cachedFallback = BrandCatalog.loadWithFetcher(cacheFile, false, forceNoCache -> {
+            throw new IOException("下载失败（HTTP 522）");
+        });
+        assertFalse(cachedFallback.online());
+        assertTrue(cachedFallback.failed());
+        assertTrue(cachedFallback.fromCache());
+        assertEquals(33, cachedFallback.entries().size());
+        assertTrue(cachedFallback.notice().contains("当前显示本地缓存目录"));
+        assertTrue(cachedFallback.notice().contains("HTTP 522"));
+
+        // 4. Corrupt cache file is safely ignored instead of crashing fallback.
+        Files.write(cacheFile.toPath(), "{broken-json".getBytes(StandardCharsets.UTF_8));
+        assertTrue(BrandCatalog.readCachedEntries(cacheFile).isEmpty());
+        BrandCatalog.Snapshot corruptFallback = BrandCatalog.loadWithFetcher(cacheFile, true, forceNoCache -> {
+            throw new java.net.SocketTimeoutException("connect timed out");
+        });
+        assertFalse(corruptFallback.online());
+        assertFalse(corruptFallback.fromCache());
+        assertTrue(corruptFallback.entries().isEmpty());
+    }
+
+    @Test public void taskTrackerAllowsManualForceRefreshDuringHangingCatalogLoadButBlocksDuringPackTasks() {
+        BrandResourceCenter.TaskTracker tracker = new BrandResourceCenter.TaskTracker();
+        tracker.beginNewPageSession(true);
+
+        // While initial auto-load is hanging on Cloudflare timeout (catalogLoading == true),
+        // normal auto-refresh is suppressed, but manual force refresh remains enabled.
+        assertFalse(tracker.canRefreshCatalog(true));
+        assertTrue(tracker.canForceRefreshCatalog());
+
+        // While a pack download or local .brandpack import task is running, force refresh is blocked.
+        BrandResourceCenter.StartResult importTask = tracker.startTask(
+                BrandResourceCenter.TaskKind.LOCAL_IMPORT, "", 0);
+        assertEquals(BrandResourceCenter.StartStatus.STARTED, importTask.status());
+        assertFalse(tracker.canForceRefreshCatalog());
+
+        assertTrue(tracker.finishIfCurrent(importTask.task()));
+        assertTrue(tracker.canForceRefreshCatalog());
+    }
 }

@@ -17,6 +17,8 @@ import java.util.stream.Collectors;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class BrandDirectoryTest {
@@ -288,5 +290,108 @@ public final class BrandDirectoryTest {
                 })
                 .map(BrandDirectory.Item::slug)
                 .collect(Collectors.toSet());
+    }
+
+    @Test
+    public void existingBrandLookupCoversBuiltInsInstalledPacksCachedCatalogAndAllPublishedOnlinePacksOffline() throws Exception {
+        List<BrandConfig> builtIns = BrandConfig.options();
+        List<BrandCatalog.Entry> repoCatalog = loadAllRepoCatalogEntries();
+
+        // 1. Built-in 4 brands always resolve as BUILT_IN (ready on device).
+        for (BrandConfig builtIn : builtIns) {
+            BrandDirectory.ExistingBrandMatch match = BrandDirectory.findExistingBrandByPackage(
+                    builtIn.packageName, builtIns, List.of(), List.of());
+            assertNotNull("Built-in package must match: " + builtIn.packageName, match);
+            assertEquals(BrandDirectory.ExistingMatchSource.BUILT_IN, match.source());
+            assertTrue(match.isReadyOnDevice());
+            assertEquals(" [已内置]", match.pickerBadgeTag());
+        }
+
+        // 2. Installed .brandpack takes precedence over cached catalog and published registry.
+        BrandPack changanPack = BrandPackStore.verified(
+                Files.readAllBytes(brandPacksDir().resolve("changan-v4.brandpack")));
+        BrandConfig installedChangan = new BrandConfig(changanPack);
+        BrandDirectory.ExistingBrandMatch installedMatch = BrandDirectory.findExistingBrandByPackage(
+                "  COM.CHANGAN.UNI  ", builtIns, List.of(installedChangan), repoCatalog);
+        assertNotNull(installedMatch);
+        assertEquals(BrandDirectory.ExistingMatchSource.INSTALLED_PACK, installedMatch.source());
+        assertEquals("changan", installedMatch.slug());
+        assertTrue(installedMatch.isReadyOnDevice());
+        assertEquals(" [已安装适配包]", installedMatch.pickerBadgeTag());
+
+        // 3. Cached catalog matches uninstalled brand (including dynamic new catalog entries not in static map).
+        BrandCatalog.Entry futureEntry = new BrandCatalog.Entry(
+                "futureev", "未来汽车", 1, 175, "1.0.0", 100L,
+                "futureev/v1/futureev.brandpack", "futureev/v1/icon.webp",
+                List.of("车况", "车锁"), "试用", "com.futureev.mobile");
+        BrandDirectory.ExistingBrandMatch cachedMatch = BrandDirectory.findExistingBrandByPackage(
+                "com.futureev.mobile", builtIns, List.of(), List.of(futureEntry));
+        assertNotNull(cachedMatch);
+        assertEquals(BrandDirectory.ExistingMatchSource.CACHED_CATALOG, cachedMatch.source());
+        assertEquals("futureev", cachedMatch.slug());
+        assertEquals("未来汽车", cachedMatch.displayName());
+        assertFalse(cachedMatch.isReadyOnDevice());
+        assertEquals(" [已有在线适配包]", cachedMatch.pickerBadgeTag());
+
+        // 4. Cold-offline fallback (cachedCatalog is empty due to Cloudflare timeout):
+        // Every active brand pack in brand-packs/active-brands.json MUST resolve via PUBLISHED_REGISTRY.
+        for (BrandCatalog.Entry entry : repoCatalog) {
+            BrandDirectory.ExistingBrandMatch offlineMatch = BrandDirectory.findExistingBrandByPackage(
+                    entry.androidPackage(), builtIns, List.of(), List.of());
+            assertNotNull(
+                    "Active repo brand pack missing from BrandDirectory KNOWN_PUBLISHED_PACKAGES: "
+                            + entry.id() + " (" + entry.androidPackage() + ")",
+                    offlineMatch);
+            assertEquals(BrandDirectory.ExistingMatchSource.PUBLISHED_REGISTRY, offlineMatch.source());
+            assertEquals(entry.id(), offlineMatch.slug());
+            assertFalse(offlineMatch.isReadyOnDevice());
+            assertNotEquals(BrandDirectory.GROUP_OTHER.id(), offlineMatch.group().id());
+        }
+
+        // 5. Genuinely unlisted packages return null so real new-brand requests are not blocked.
+        assertNull(BrandDirectory.findExistingBrandByPackage(
+                "com.unlisted.brandcar", builtIns, List.of(installedChangan), repoCatalog));
+        assertNull(BrandDirectory.findExistingBrandByPackage("", builtIns, List.of(), repoCatalog));
+        assertNull(BrandDirectory.findExistingBrandByPackage(null, builtIns, List.of(), repoCatalog));
+    }
+
+    @Test
+    public void existingBrandFreeTextDetectionAndGuidanceCopyHandleEdgeCasesCleanly() {
+        List<BrandConfig> builtIns = BrandConfig.options();
+
+        // Embedded 3-segment & 2-segment official packages in unlisted feedback summary text.
+        BrandDirectory.ExistingBrandMatch changanInText = BrandDirectory.findExistingBrandInText(
+                "求适配长安引力域小组件，包名 com.changan.uni 谢谢！", builtIns, List.of(), List.of());
+        assertNotNull(changanInText);
+        assertEquals("changan", changanInText.slug());
+
+        BrandDirectory.ExistingBrandMatch buickInText = BrandDirectory.findExistingBrandInText(
+                "别克 iBuick（com.buick）麻烦收录", builtIns, List.of(), List.of());
+        assertNotNull(buickInText);
+        assertEquals("buick", buickInText.slug());
+
+        BrandDirectory.ExistingBrandMatch toyotaInText = BrandDirectory.findExistingBrandInText(
+                "一汽丰田丰云行 com.yongyou 桌面组件", builtIns, List.of(), List.of());
+        assertNotNull(toyotaInText);
+        assertEquals("fengyunxing", toyotaInText.slug());
+
+        // Must NOT false-match longer unknown package sharing a 2-segment prefix.
+        assertNull(BrandDirectory.findExistingBrandInText(
+                "未收录测试包 com.buick.experimental", builtIns, List.of(), List.of()));
+        assertNull(BrandDirectory.findExistingBrandInText(
+                "申请适配某款新概念车 com.conceptcar.official", builtIns, List.of(), List.of()));
+
+        // Guidance message copy checks:
+        BrandDirectory.ExistingBrandMatch builtInMatch = BrandDirectory.findExistingBrandByPackage(
+                "com.lynkco.customer", builtIns, List.of(), List.of());
+        String builtInCopy = BrandDirectory.buildExistingBrandGuidanceMessage(builtInMatch);
+        assertTrue(builtInCopy.contains("已内置"));
+        assertTrue(builtInCopy.contains("品牌资源中心"));
+
+        String onlineCopy = BrandDirectory.buildExistingBrandGuidanceMessage(changanInText);
+        assertTrue(onlineCopy.contains("长安引力域"));
+        assertTrue(onlineCopy.contains(BrandCatalog.QUARK_BRAND_PACK_FOLDER));
+        assertTrue(onlineCopy.contains("changan"));
+        assertTrue(onlineCopy.contains("导入本地 .brandpack"));
     }
 }

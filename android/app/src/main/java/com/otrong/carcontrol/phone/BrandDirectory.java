@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Pure JVM-testable automaker (OEM) taxonomy, multi-keyword search matcher, and grouping pipeline
@@ -673,5 +675,202 @@ final class BrandDirectory {
             grouped.computeIfAbsent(item.group().id(), ignored -> new ArrayList<>()).add(item);
         }
         return grouped;
+    }
+
+    enum ExistingMatchSource {
+        BUILT_IN,
+        INSTALLED_PACK,
+        CACHED_CATALOG,
+        PUBLISHED_REGISTRY
+    }
+
+    record ExistingBrandMatch(
+            ExistingMatchSource source,
+            String slug,
+            String displayName,
+            String androidPackage,
+            AutomakerGroup group) {
+        boolean isReadyOnDevice() {
+            return source == ExistingMatchSource.BUILT_IN
+                    || source == ExistingMatchSource.INSTALLED_PACK;
+        }
+
+        String pickerBadgeTag() {
+            return switch (source) {
+                case BUILT_IN -> " [已内置]";
+                case INSTALLED_PACK -> " [已安装适配包]";
+                case CACHED_CATALOG, PUBLISHED_REGISTRY -> " [已有在线适配包]";
+            };
+        }
+    }
+
+    private record PublishedBrandRef(String slug, String displayName, String androidPackage, VehicleType vehicleType) {}
+
+    private static final Pattern EMBEDDED_PACKAGE_TOKEN =
+            Pattern.compile("(?<![A-Za-z0-9_./])([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+)(?![A-Za-z0-9_.])");
+
+    private static final Map<String, PublishedBrandRef> KNOWN_PUBLISHED_PACKAGES = createKnownPublishedPackages();
+
+    private static Map<String, PublishedBrandRef> createKnownPublishedPackages() {
+        Map<String, PublishedBrandRef> map = new LinkedHashMap<>();
+        registerPublished(map, "lixiang", "理想汽车", "com.chehejia.oc.m01");
+        registerPublished(map, "deepal", "深蓝汽车", "deepal.com.cn.app");
+        registerPublished(map, "changan", "长安引力域", "com.changan.uni");
+        registerPublished(map, "gwm", "长城汽车", "com.gwm.fusion");
+        registerPublished(map, "nio", "蔚来", "cn.com.weilaihui3");
+        registerPublished(map, "onvo", "乐道", "com.nio.alps");
+        registerPublished(map, "leapmotor", "零跑", "com.dahua.leapmotor");
+        registerPublished(map, "voyah", "岚图", "com.voyah.fassistant");
+        registerPublished(map, "byd", "比亚迪", "com.byd.aeri.caranywhere");
+        registerPublished(map, "chery", "奇瑞汽车", "com.digitalmall.chery");
+        registerPublished(map, "avatr", "阿维塔", "com.avatar.buyer.client");
+        registerPublished(map, "xpeng", "小鹏汽车", "com.xiaopeng.mycarinfo");
+        registerPublished(map, "mg", "MG", "com.saicmotor.mg");
+        registerPublished(map, "xiaomi", "小米汽车", "com.mi.car.mobile");
+        registerPublished(map, "qiyuan", "长安启源", "com.changan.oushangCos1");
+        registerPublished(map, "volvo", "沃尔沃", "cn.volvo.vcc");
+        registerPublished(map, "roewe", "荣威", "com.saicmotor.tocapp");
+        registerPublished(map, "firefly", "萤火虫", "com.nio.fy");
+        registerPublished(map, "zhiji", "智己汽车", "com.immotors.lapp");
+        registerPublished(map, "hongqi", "红旗", "com.sunao.qm.qm_android");
+        registerPublished(map, "icar", "iCAR", "com.chery.icar");
+        registerPublished(map, "yipai", "东风奕派", "com.dfmc.dfpv.sapp");
+        registerPublished(map, "arcfox", "极狐", "com.bjev.arcfox");
+        registerPublished(map, "aion", "广汽埃安", "com.gacne.www");
+        registerPublished(map, "trumpchi", "广汽传祺", "com.cloudy.component");
+        registerPublished(map, "svw", "上汽大众", "com.svw.sc.mos");
+        registerPublished(map, "jiyue", "极越汽车", "com.jiduauto.app");
+        registerPublished(map, "wuling", "五菱汽车", "com.cloudy.linglingbang");
+        registerPublished(map, "jetour", "捷途汽车", "com.jetour.traveller");
+        registerPublished(map, "mercedes", "梅赛德斯-奔驰", "com.daimler.ris.mercedesme.cn.android");
+        registerPublished(map, "buick", "别克", "com.buick");
+        registerPublished(map, "exeed", "星途汽车", "com.chery.exeed");
+        registerPublished(map, "nissan", "东风日产", "com.szlanyou.nissaniov");
+        registerPublished(map, "neta", "哪吒汽车", "com.hezhong.nezha");
+        registerPublished(map, "cheryqq", "奇瑞QQ", "com.chery.app.qq");
+        registerPublished(map, "landian", "赛力斯蓝电", "intl.seres.app.blue_e");
+        registerPublished(map, "fengyunxing", "丰云行", "com.yongyou");
+        registerPublished(map, "fawvw", "一汽大众", "com.timanetworks.android.faw.vw.aftermarket.release");
+        registerPublished(map, "baic", "北京越野", "cn.com.beijingauto.offroad");
+        registerPublished(map, "forthing", "东风风行", "com.dflq.aifx");
+        registerPublished(map, "bestune", "奔腾", "com.qm.dms.mobile.jtclub");
+        registerPublished(map, "qiankun", "华为乾崑", "com.yinwang.qiankunapp");
+        registerPublishedTwoWheel(map, "ninebot", "九号出行", "cn.ninebot.ninebot");
+        registerPublishedTwoWheel(map, "yadea", "雅迪智行", "com.yadea.smartmoto");
+        registerPublished(map, "baojun", "宝骏汽车+", "com.sgmw.baojunplus");
+        registerPublished(map, "hondaconnect", "智导互联", "com.honda.vspAppAndroid");
+        return Map.copyOf(map);
+    }
+
+    private static void registerPublished(Map<String, PublishedBrandRef> map,
+                                          String slug, String displayName, String androidPackage) {
+        map.put(androidPackage.toLowerCase(Locale.ROOT),
+                new PublishedBrandRef(normalizeSlug(slug), displayName, androidPackage, VehicleType.CAR));
+    }
+
+    private static void registerPublishedTwoWheel(Map<String, PublishedBrandRef> map,
+                                                  String slug, String displayName, String androidPackage) {
+        map.put(androidPackage.toLowerCase(Locale.ROOT),
+                new PublishedBrandRef(normalizeSlug(slug), displayName, androidPackage, VehicleType.TWO_WHEEL));
+    }
+
+    /**
+     * Checks whether a given official app {@code packageName} is already supported via built-in
+     * brands, locally installed {@code .brandpack}s, locally cached {@code brand-catalog.json}, or
+     * the known published brand-pack registry (offline fallback when Cloudflare timed out).
+     */
+    static ExistingBrandMatch findExistingBrandByPackage(
+            String rawPackageName,
+            List<BrandConfig> builtIns,
+            List<BrandConfig> installedExternal,
+            List<BrandCatalog.Entry> cachedCatalog) {
+        if (rawPackageName == null) return null;
+        String pkg = rawPackageName.trim();
+        if (pkg.isEmpty()) return null;
+
+        if (builtIns != null) {
+            for (BrandConfig builtIn : builtIns) {
+                if (builtIn != null && builtIn.packageName != null
+                        && builtIn.packageName.equalsIgnoreCase(pkg)) {
+                    String slug = normalizeSlug(builtIn.id);
+                    String displayName = builtIn == BrandConfig.GALAXY ? "吉利银河" : builtIn.name;
+                    BrandMeta meta = resolveMeta(slug, displayName, builtIn.packageName, builtIn.vehicleType());
+                    return new ExistingBrandMatch(
+                            ExistingMatchSource.BUILT_IN, slug, displayName, builtIn.packageName, meta.group());
+                }
+            }
+        }
+
+        if (installedExternal != null) {
+            for (BrandConfig ext : installedExternal) {
+                if (ext != null && ext.external() && ext.packageName != null
+                        && ext.packageName.equalsIgnoreCase(pkg)) {
+                    String slug = normalizeSlug(ext.pack != null ? ext.pack.id() : ext.id);
+                    BrandMeta meta = resolveMeta(slug, ext.name, ext.packageName, ext.vehicleType());
+                    return new ExistingBrandMatch(
+                            ExistingMatchSource.INSTALLED_PACK, slug, ext.name, ext.packageName, meta.group());
+                }
+            }
+        }
+
+        if (cachedCatalog != null) {
+            for (BrandCatalog.Entry entry : cachedCatalog) {
+                if (entry != null && entry.androidPackage() != null
+                        && entry.androidPackage().equalsIgnoreCase(pkg)) {
+                    String slug = normalizeSlug(entry.id());
+                    BrandMeta meta = resolveMeta(slug, entry.name(), entry.androidPackage(), entry.vehicleType());
+                    return new ExistingBrandMatch(
+                            ExistingMatchSource.CACHED_CATALOG, slug, entry.name(), entry.androidPackage(), meta.group());
+                }
+            }
+        }
+
+        PublishedBrandRef published = KNOWN_PUBLISHED_PACKAGES.get(pkg.toLowerCase(Locale.ROOT));
+        if (published != null) {
+            BrandMeta meta = resolveMeta(
+                    published.slug(), published.displayName(), published.androidPackage(), published.vehicleType());
+            return new ExistingBrandMatch(
+                    ExistingMatchSource.PUBLISHED_REGISTRY,
+                    published.slug(),
+                    published.displayName(),
+                    published.androidPackage(),
+                    meta.group());
+        }
+        return null;
+    }
+
+    static ExistingBrandMatch findExistingBrandInText(
+            String freeText,
+            List<BrandConfig> builtIns,
+            List<BrandConfig> installedExternal,
+            List<BrandCatalog.Entry> cachedCatalog) {
+        if (freeText == null || freeText.isBlank()) return null;
+        Matcher matcher = EMBEDDED_PACKAGE_TOKEN.matcher(freeText);
+        while (matcher.find()) {
+            ExistingBrandMatch match = findExistingBrandByPackage(
+                    matcher.group(1), builtIns, installedExternal, cachedCatalog);
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    static String buildExistingBrandGuidanceMessage(ExistingBrandMatch match) {
+        if (match == null) return "";
+        if (match.source() == ExistingMatchSource.BUILT_IN) {
+            return "「" + match.displayName() + "」（" + match.androidPackage()
+                    + "）已内置在口袋车控中，无需提交未收录申请或下载适配包，直接前往「品牌资源中心」切换或添加即可使用。\n\n"
+                    + "若绑定小组件后遇到按钮未识别或车况不刷新，请改选「控车与组件」分类提交反馈。";
+        }
+        if (match.source() == ExistingMatchSource.INSTALLED_PACK) {
+            return "本机已下载安装「" + match.displayName() + "」适配包（" + match.androidPackage()
+                    + "），无需提交未收录申请，直接前往「品牌资源中心」切换或添加该座驾即可。\n\n"
+                    + "若绑定小组件后遇到按钮未识别或车况不刷新，请改选「控车与组件」分类提交反馈。";
+        }
+        return "口袋车控已支持「" + match.displayName() + "」官方小组件适配包（包名 " + match.androidPackage()
+                + "），无需重复申请未收录适配：\n\n"
+                + "• 在线下载：打开「品牌资源中心」搜索「" + match.displayName() + "」直接下载；\n"
+                + "• 夸克网盘手动导入（目录超时推荐）：打开夸克网盘 → 进入「"
+                + BrandCatalog.QUARK_BRAND_PACK_FOLDER + "」文件夹 → 下载 "
+                + match.slug() + " 适配包（.brandpack）→ 在品牌资源中心点击「导入本地 .brandpack」即可安装。";
     }
 }

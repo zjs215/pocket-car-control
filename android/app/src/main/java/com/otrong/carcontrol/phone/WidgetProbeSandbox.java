@@ -118,7 +118,10 @@ final class WidgetProbeSandbox {
 
     record ProviderEntry(AppWidgetProviderInfo info, String appLabel, String widgetLabel,
                          String packageName, String providerClass, int minWidthDp, int minHeightDp,
-                         boolean hasConfigure, boolean knownBrand, boolean systemApp) {
+                         boolean hasConfigure, BrandDirectory.ExistingBrandMatch existingMatch, boolean systemApp) {
+        boolean knownBrand() {
+            return existingMatch != null;
+        }
         boolean matchesQuery(String queryLower) {
             if (queryLower == null || queryLower.isEmpty()) return true;
             return appLabel.toLowerCase(Locale.ROOT).contains(queryLower)
@@ -198,6 +201,20 @@ final class WidgetProbeSandbox {
 
             @Override public void exportSnapshotFile(String snapshotJson, String slugHint) {
                 exportRawSnapshotJson(snapshotJson, slugHint);
+            }
+
+            @Override public BrandDirectory.ExistingBrandMatch findExistingBrandForUnlisted(
+                    String packageName, String summaryText) {
+                return activity.findExistingBrandForUnlisted(packageName, summaryText);
+            }
+
+            @Override public void onExistingBrandRedirect(
+                    BrandDirectory.ExistingBrandMatch match, boolean openQuark) {
+                pendingFeedbackReturn = null;
+                activity.openBrandCenterForExistingMatch(match);
+                if (openQuark) {
+                    activity.openQuarkBrandPacks();
+                }
             }
         };
         restoreSavedProbeIfValid();
@@ -597,7 +614,9 @@ final class WidgetProbeSandbox {
                 row.setPadding(dp(6), dp(10), dp(6), dp(10));
 
                 TextView title = new TextView(ctx);
-                String tag = item.knownBrand() ? " [已收录]" : (item.systemApp() ? " [系统]" : " [未收录]");
+                String tag = item.existingMatch() != null
+                        ? item.existingMatch().pickerBadgeTag()
+                        : (item.systemApp() ? " [系统]" : " [未收录]");
                 title.setText(item.appLabel() + " · " + item.widgetLabel() + tag);
                 title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
                 title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -628,6 +647,10 @@ final class WidgetProbeSandbox {
             ProviderEntry chosen = filtered.get(position);
             choosingItem[0] = true;
             if (pickerDialog != null) pickerDialog.dismiss();
+            if (inFeedbackFlow && chosen.existingMatch() != null) {
+                activity.showExistingBrandGuideDialog(chosen.existingMatch(), this::restorePendingFeedbackOnCancel);
+                return;
+            }
             startProbeBind(chosen.info());
         });
 
@@ -664,10 +687,6 @@ final class WidgetProbeSandbox {
 
     private List<ProviderEntry> loadInstalledProviders() {
         PackageManager pm = activity.getPackageManager();
-        Set<String> knownPackages = new HashSet<>();
-        for (BrandConfig option : app.brandOptions()) {
-            if (option.packageName != null) knownPackages.add(option.packageName);
-        }
         String selfPkg = activity.getPackageName();
         List<AppWidgetProviderInfo> rawList = manager.getInstalledProvidersForProfile(Process.myUserHandle());
         List<ProviderEntry> entries = new ArrayList<>();
@@ -705,7 +724,7 @@ final class WidgetProbeSandbox {
                     info.minWidth,
                     info.minHeight,
                     info.configure != null,
-                    knownPackages.contains(pkg),
+                    activity.findExistingBrandByPackage(pkg),
                     systemApp));
         }
 

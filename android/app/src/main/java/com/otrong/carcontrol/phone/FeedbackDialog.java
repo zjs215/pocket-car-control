@@ -54,6 +54,13 @@ final class FeedbackDialog {
         void launchUnlistedProbeFlow(String draftSummary, String draftContact, boolean forcePicker);
         void launchActiveBrandMultiFrameFlow(String draftSummary, String draftContact);
         void exportSnapshotFile(String snapshotJson, String slugHint);
+
+        default BrandDirectory.ExistingBrandMatch findExistingBrandForUnlisted(
+                String packageName, String summaryText) {
+            return null;
+        }
+
+        default void onExistingBrandRedirect(BrandDirectory.ExistingBrandMatch match, boolean openQuark) {}
     }
 
     static void show(Activity activity,
@@ -217,9 +224,45 @@ final class FeedbackDialog {
                         }
                     }
 
+                    BrandDirectory.ExistingBrandMatch existingMatch = host == null ? null
+                            : host.findExistingBrandForUnlisted(plan.brief().packageName(), "");
                     LinearLayout card = makeInfoCard(activity, palette, true);
-                    String title = "已就绪未收录品牌快照：" + plan.brief().displayTargetName();
+                    String title = existingMatch != null
+                            ? "提示：「" + existingMatch.displayName() + "」已有现成适配支持"
+                            : "已就绪未收录品牌快照：" + plan.brief().displayTargetName();
                     card.addView(makeText(activity, title, 13f, palette.accent(), true));
+                    if (existingMatch != null) {
+                        TextView guideTip = makeText(activity,
+                                existingMatch.isReadyOnDevice()
+                                        ? "无需提交未收录申请，直接前往品牌资源中心切换或添加即可使用。"
+                                        : "无需重复申请未收录适配，可直接前往品牌中心下载，或从夸克网盘「"
+                                                + BrandCatalog.QUARK_BRAND_PACK_FOLDER + "」下载 .brandpack 手动导入。",
+                                12f, palette.ink(), false);
+                        guideTip.setLineSpacing(dp(activity, 2), 1f);
+                        addWithTopMargin(card, guideTip, dp(activity, 3));
+                        LinearLayout guideLinks = makeRow(activity);
+                        TextView goCenterLink = makeActionLink(activity,
+                                existingMatch.isReadyOnDevice() ? "去品牌中心启用" : "去品牌中心查看/导入",
+                                palette.accent());
+                        goCenterLink.setPadding(0, dp(activity, 5), dp(activity, 12), dp(activity, 3));
+                        goCenterLink.setOnClickListener(v -> {
+                            dialog.dismiss();
+                            host.onExistingBrandRedirect(existingMatch, false);
+                        });
+                        guideLinks.addView(goCenterLink);
+                        dynamicInteractiveViews.add(goCenterLink);
+                        if (!existingMatch.isReadyOnDevice()) {
+                            TextView goQuarkLink = makeActionLink(activity, "去夸克网盘下载", palette.accent());
+                            goQuarkLink.setPadding(0, dp(activity, 5), dp(activity, 8), dp(activity, 3));
+                            goQuarkLink.setOnClickListener(v -> {
+                                dialog.dismiss();
+                                host.onExistingBrandRedirect(existingMatch, true);
+                            });
+                            guideLinks.addView(goQuarkLink);
+                            dynamicInteractiveViews.add(goQuarkLink);
+                        }
+                        addWithTopMargin(card, guideLinks, dp(activity, 2));
+                    }
 
                     String metaLine = buildSnapshotMetaSubtitle(plan.brief());
                     if (!metaLine.isEmpty()) {
@@ -430,6 +473,38 @@ final class FeedbackDialog {
 
             submitBtn.setOnClickListener(v -> {
                 String rawSummary = textOf(summaryInput);
+                if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT && host != null) {
+                    String candidateSnap = !currentResolvedSnapRef[0].isEmpty()
+                            ? currentResolvedSnapRef[0]
+                            : probeSandboxSnap;
+                    FeedbackUploader.SnapshotBrief snapBrief = FeedbackUploader.inspectSnapshot(candidateSnap);
+                    String candidatePkg = snapBrief == null ? "" : snapBrief.packageName();
+                    BrandDirectory.ExistingBrandMatch existing =
+                            host.findExistingBrandForUnlisted(candidatePkg, rawSummary);
+                    if (existing != null) {
+                        AlertDialog.Builder guide = dialogs.builder()
+                                .setTitle("「" + existing.displayName() + "」已有适配支持")
+                                .setMessage(BrandDirectory.buildExistingBrandGuidanceMessage(existing))
+                                .setNegativeButton("留在当前页", null);
+                        if (existing.isReadyOnDevice()) {
+                            guide.setPositiveButton("去品牌中心启用", (d, w) -> {
+                                dialog.dismiss();
+                                host.onExistingBrandRedirect(existing, false);
+                            });
+                        } else {
+                            guide.setNeutralButton("去品牌中心下载/导入", (d, w) -> {
+                                dialog.dismiss();
+                                host.onExistingBrandRedirect(existing, false);
+                            });
+                            guide.setPositiveButton("去夸克网盘下载", (d, w) -> {
+                                dialog.dismiss();
+                                host.onExistingBrandRedirect(existing, true);
+                            });
+                        }
+                        guide.show();
+                        return;
+                    }
+                }
                 String validationError = FeedbackUploader.validateSummary(rawSummary);
                 if (!validationError.isEmpty()) {
                     Toast.makeText(activity, validationError, Toast.LENGTH_SHORT).show();
