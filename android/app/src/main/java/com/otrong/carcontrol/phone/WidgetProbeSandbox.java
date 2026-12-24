@@ -858,10 +858,25 @@ final class WidgetProbeSandbox {
                     thumbIv.setPadding(dp(3), dp(3), dp(3), dp(3));
                     thumbIv.setBackground(new MiuixUiPrimitives.SquircleDrawable(
                             day ? 0xFFF4F7FD : 0xFF131B2D, palette.border(), dp(8), Math.max(1f, density * 0.5f)));
+                    thumbIv.setFocusable(false);
                     thumbIv.setOnClickListener(v -> showCandidatePreviewDialog(item, catalog, inFeedbackFlow, choosingItem));
                     LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(dp(54), dp(36));
                     thumbLp.bottomMargin = dp(4);
                     rightCol.addView(thumbIv, thumbLp);
+                } else {
+                    TextView gridBox = new TextView(ctx);
+                    gridBox.setText(adv.grid().gridBadge());
+                    gridBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
+                    gridBox.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    gridBox.setTextColor(palette.ink());
+                    gridBox.setGravity(Gravity.CENTER);
+                    gridBox.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                            day ? 0xFFF4F7FD : 0xFF131B2D, palette.border(), dp(8), Math.max(1f, density * 0.5f)));
+                    gridBox.setFocusable(false);
+                    gridBox.setOnClickListener(v -> showCandidatePreviewDialog(item, catalog, inFeedbackFlow, choosingItem));
+                    LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(dp(52), dp(32));
+                    gridLp.bottomMargin = dp(4);
+                    rightCol.addView(gridBox, gridLp);
                 }
 
                 TextView previewChip = new TextView(ctx);
@@ -1439,7 +1454,10 @@ final class WidgetProbeSandbox {
 
         String mergedSummary;
         if (targetCat == FeedbackUploader.Category.BRAND_ADAPT) {
-            mergedSummary = FeedbackUploader.buildUnlistedAdaptPrefill(brief, existingDraft);
+            String basePrefill = FeedbackUploader.buildUnlistedAdaptPrefill(brief, existingDraft);
+            UnlistedWidgetAdvisor.SnapshotAudit snapAudit = auditSnapshotWithInstalledCatalog(snapJson);
+            mergedSummary = UnlistedWidgetAdvisor.mergeAdaptSummaryWithSpec(
+                    basePrefill, session.target().provider(), snapAudit);
         } else {
             String activeName = (!app.needsBrandSelection() && app.brand != null) ? app.brand.name : "";
             mergedSummary = FeedbackUploader.buildControlSnapshotPrefill(brief, activeName, existingDraft);

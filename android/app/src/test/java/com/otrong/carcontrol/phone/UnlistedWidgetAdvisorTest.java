@@ -267,5 +267,14 @@ public final class UnlistedWidgetAdvisorTest {
         assertTrue(wf.nodes().stream().anyMatch(UnlistedWidgetAdvisor.WireframeNode::heroImagePlaceholder));
         assertTrue(wf.nodes().stream().anyMatch(n -> Integer.valueOf(78).equals(n.progressPercent())));
         assertTrue(wf.nodes().stream().anyMatch(n -> n.clickable() && "车锁".equals(n.labelText())));
+        String prefill = "申请适配未收录品牌小组件：安吉星 (v11.2.2) [com.shanghaionstar]，点击动作跳官方 App 前台：否。";
+        String enriched = UnlistedWidgetAdvisor.mergeAdaptSummaryWithSpec(
+                prefill, "com.shanghaionstar.Control4x2Provider", readyAudit);
+        assertTrue(enriched.contains("所选组件规格：Control4x2Provider · 4×2 · 280×130dp · 2键/2图标/1帧 (体检通过)"));
+        // Re-merging replaces the spec line cleanly without duplication
+        String remerged = UnlistedWidgetAdvisor.mergeAdaptSummaryWithSpec(
+                enriched + "\n车型：凯迪拉克 CT5", "com.shanghaionstar.Control4x2Provider", readyAudit);
+        assertEquals(1, remerged.split("所选组件规格：", -1).length - 1);
+        assertTrue(remerged.endsWith("车型：凯迪拉克 CT5"));
     }
 }

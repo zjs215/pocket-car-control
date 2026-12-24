@@ -1110,6 +1110,54 @@ final class UnlistedWidgetAdvisor {
         }
     }
 
+    private static final String AUTO_WIDGET_SPEC_PREFIX = "所选组件规格：";
+
+    static String formatAdaptSummaryNote(String providerClass, SnapshotAudit audit) {
+        if (audit == null) return "";
+        String shortProv = safe(providerClass);
+        int dot = shortProv.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < shortProv.length()) {
+            shortProv = shortProv.substring(dot + 1);
+        }
+        String statusTag = switch (audit.level()) {
+            case READY -> "体检通过";
+            case CAUTION -> (audit.pureButtonsWithoutTelemetry() ? "纯按钮无续航" : "建议核对大卡");
+            case NEEDS_ATTENTION -> (audit.unloggedOrUnavailableGate() ? "未登录遮罩态"
+                    : (audit.skeletonOnly() ? "初始骨架帧" : "0控车键"));
+        };
+        StringBuilder sb = new StringBuilder(AUTO_WIDGET_SPEC_PREFIX);
+        if (!shortProv.isEmpty()) {
+            sb.append(shortProv).append(" · ");
+        }
+        sb.append(audit.grid().dimensionSummary())
+                .append(" · ").append(audit.childClickableCount()).append("键/")
+                .append(audit.iconCount()).append("图标/")
+                .append(Math.max(1, audit.frameCount())).append("帧 (")
+                .append(statusTag).append(')');
+        return sb.toString();
+    }
+
+    static String mergeAdaptSummaryWithSpec(String basePrefill, String providerClass, SnapshotAudit audit) {
+        String specLine = formatAdaptSummaryNote(providerClass, audit);
+        if (basePrefill == null || basePrefill.isBlank()) return specLine;
+        String[] lines = basePrefill.replace("\r\n", "\n").split("\n");
+        List<String> kept = new ArrayList<>(lines.length + 1);
+        for (String line : lines) {
+            if (!line.trim().startsWith(AUTO_WIDGET_SPEC_PREFIX)) {
+                kept.add(line);
+            }
+        }
+        if (specLine.isEmpty()) return String.join("\n", kept).trim();
+        if (kept.isEmpty()) return specLine;
+        List<String> merged = new ArrayList<>(kept.size() + 1);
+        merged.add(kept.get(0));
+        merged.add(specLine);
+        for (int i = 1; i < kept.size(); i++) {
+            if (!kept.get(i).isBlank()) merged.add(kept.get(i));
+        }
+        return String.join("\n", merged);
+    }
+
     private static String safe(String raw) {
         return raw == null ? "" : raw.trim();
     }
