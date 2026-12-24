@@ -259,4 +259,86 @@ public final class BluetoothKeyUx2Test {
         assertTrue(profileText.contains("约 2–4 米"));
         assertTrue(profileText.contains("-75 dBm"));
     }
+
+    @Test
+    public void sameVehicleDualChannelBleCandidatesFoldIntoConnectedPrimaryWhileIsolatingSharedModelNames() {
+        // 1. Exact real-car Galaxy Starshine 8 reproduction:
+        //    - Active GATT connection on tail 17:20 (stopped advertising -> rssi = -127)
+        //    - Concurrent secondary RPA broadcast on tail 3D:BD (-91 dBm, carrying wake UUID & mfg ID)
+        //    - Bonded car audio infotainment "银河星耀8" on tail D6:D3
+        List<KeySetupAdvisor.RawBleCandidate> starshine8Scan = List.of(
+                new KeySetupAdvisor.RawBleCandidate(
+                        "AA:BB:CC:DD:17:20", "GeelyVehicle464", -127, true, false, "", -1),
+                new KeySetupAdvisor.RawBleCandidate(
+                        "11:22:33:44:D6:D3", "银河星耀8", -127, false, true, "", -1),
+                new KeySetupAdvisor.RawBleCandidate(
+                        "EE:FF:00:11:3D:BD", "GeelyVehicle464", -91, false, false,
+                        "0000180f-0000-1000-8000-00805f9b34fb", 0x038F)
+        );
+
+        List<KeySetupAdvisor.MergedBleCandidate> merged = KeySetupAdvisor.mergeSameVehicleCandidates(
+                BrandConfig.GALAXY, starshine8Scan, "AA:BB:CC:DD:17:20");
+        assertEquals(2, merged.size());
+
+        KeySetupAdvisor.MergedBleCandidate keyCard = merged.get(0);
+        assertEquals("GeelyVehicle464", keyCard.name());
+        assertEquals("AA:BB:CC:DD:17:20", keyCard.address());
+        assertTrue(keyCard.connectedGatt());
+        assertEquals(-91, keyCard.companionRssi());
+        assertEquals("0000180f-0000-1000-8000-00805f9b34fb", keyCard.serviceUuid());
+        assertEquals(0x038F, keyCard.manufacturerId());
+        assertEquals("AA:BB:CC:DD:17:20,EE:FF:00:11:3D:BD", keyCard.confirmedAddresses());
+        assertTrue(keyCard.matchesAddress("AA:BB:CC:DD:17:20"));
+        assertTrue(keyCard.matchesAddress("ee:ff:00:11:3d:bd"));
+        String subtitle = keyCard.wizardFriendlySubtitle(BrandConfig.GALAXY);
+        assertTrue("Unexpected subtitle: " + subtitle, subtitle.contains("当前已直连 BLE"));
+        assertTrue("Unexpected subtitle: " + subtitle, subtitle.contains("已合并同车副广播 -91 dBm"));
+        assertTrue("Unexpected subtitle: " + subtitle, subtitle.contains("尾号 17:20"));
+
+        assertEquals("银河星耀8", merged.get(1).name());
+        assertFalse(merged.get(1).hasCompanionChannels());
+
+        // 2. Offline historical bonded RPA + live rotated RPA promotes live broadcasting MAC as primary
+        List<KeySetupAdvisor.MergedBleCandidate> rotated = KeySetupAdvisor.mergeSameVehicleCandidates(
+                BrandConfig.GALAXY,
+                List.of(
+                        new KeySetupAdvisor.RawBleCandidate(
+                                "11:22:33:44:55:01", "GeelyVehicle464", -127, false, true, "", -1),
+                        new KeySetupAdvisor.RawBleCandidate(
+                                "66:77:88:99:AA:02", "GeelyVehicle464", -68, false, false, "", -1)),
+                "");
+        assertEquals(1, rotated.size());
+        assertEquals("66:77:88:99:AA:02", rotated.get(0).address());
+        assertEquals("66:77:88:99:AA:02,11:22:33:44:55:01", rotated.get(0).confirmedAddresses());
+        assertTrue(rotated.get(0).companionBonded());
+        assertTrue(rotated.get(0).wizardFriendlySubtitle(BrandConfig.GALAXY).contains("已合并同车配对记录"));
+
+        // 3. Shared model names without per-vehicle serial (Starwish GeelyAuto/Geely_Auto, infotainment,
+        //    3-digit car model numbers like ZEEKR 001 / 坦克300) MUST NEVER merge across different MACs!
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "GeelyAuto"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "Geely_Auto"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "银河星耀8"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "GeelyVehicle48"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.ZEEKR, "ZEEKR 001"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.ZEEKR, "ZEEKR001"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.fromId("tank"), "TANK300"));
+        assertFalse(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "Sony WH-1000XM5"));
+
+        assertTrue(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, "GeelyVehicle464"));
+        assertTrue(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.LYNKCO, "Lynk&CoVehicle08123"));
+        assertTrue(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.fromId("hongqi"), "FPHC0XX1S2A00001"));
+        assertTrue(KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.ZEEKR, "ZEEKR_DK_9A4F"));
+
+        List<KeySetupAdvisor.MergedBleCandidate> twoStarwishCars = KeySetupAdvisor.mergeSameVehicleCandidates(
+                BrandConfig.GALAXY,
+                List.of(
+                        new KeySetupAdvisor.RawBleCandidate(
+                                "AA:00:00:00:00:01", "GeelyAuto", -127, true, false, "", -1),
+                        new KeySetupAdvisor.RawBleCandidate(
+                                "BB:00:00:00:00:02", "Geely_Auto", -82, false, false, "", -1),
+                        new KeySetupAdvisor.RawBleCandidate(
+                                "CC:00:00:00:00:03", "GeelyAuto", -86, false, false, "", -1)),
+                "");
+        assertEquals(3, twoStarwishCars.size());
+    }
 }

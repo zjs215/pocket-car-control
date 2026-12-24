@@ -5,13 +5,21 @@ import android.bluetooth.BluetoothDevice;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.IntPredicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Pure UX decision helpers for Bluetooth Key 2.0:
- * (1) Smart brand BLE candidate scoring, paired HID/BLE key admission, & pinned visibility,
+ * (1) Smart brand BLE candidate scoring, paired HID/BLE key admission, same-vehicle multi-channel
+ *     (live GATT + secondary RPA broadcast) folding, & pinned visibility,
  * (2) 3-preset ("近 / 中 / 远") human-readable distance tiers, anti-mislock safety hints,
  *     & live RSSI median stand-here calibration with automatic walk-away lock hysteresis pushing, and
  * (3) Quick car-wash pause countdown & onboarding step labels.
@@ -22,6 +30,13 @@ final class KeySetupAdvisor {
     static final int AGGRESSIVE_EARLY_LOCK_DBM = -70;
     static final int FAR_LOCK_NOTICE_DBM = -96;
     private static final int MAX_PINNED_OVERFLOW_CANDIDATES = 8;
+
+    private static final Pattern UNIQUE_GEELY_OR_LYNK_KEY_NAME = Pattern.compile(
+            "^(?:GeelyVehicle[A-Z0-9]{3,}|Lynk&CoVehicle[A-Z0-9]{3,}|CO_VEHICLE[_-]?[A-Z0-9]{3,})$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DELIMITED_HEX_SERIAL_SUFFIX = Pattern.compile(
+            "[_\\-\\s]([0-9A-F]{4,})$",
+            Pattern.CASE_INSENSITIVE);
 
     enum DistancePreset {
         CLOSE(
@@ -109,6 +124,124 @@ final class KeySetupAdvisor {
 
     record CalibrationResult(int unlockDbm, int lockDbm, boolean adjustedCompanion, String message) {}
 
+    record RawBleCandidate(
+            String address,
+            String name,
+            int rssi,
+            boolean connectedGatt,
+            boolean bonded,
+            String serviceUuid,
+            int manufacturerId) {
+        RawBleCandidate {
+            address = GenericKeyProfile.normalizeMac(address);
+            name = name == null ? "" : name.trim();
+            serviceUuid = GenericKeyProfile.normalizeUuid(serviceUuid);
+            manufacturerId = (manufacturerId >= 0 && manufacturerId <= 0xFFFF)
+                    ? manufacturerId : GenericKeyProfile.NO_MANUFACTURER_ID;
+        }
+    }
+
+    record MergedBleCandidate(
+            String address,
+            String name,
+            int rssi,
+            int companionRssi,
+            boolean connectedGatt,
+            boolean bonded,
+            boolean companionBonded,
+            String serviceUuid,
+            int manufacturerId,
+            String confirmedAddresses,
+            List<String> companionAddresses) {
+
+        MergedBleCandidate {
+            address = GenericKeyProfile.normalizeMac(address);
+            name = name == null ? "" : name.trim();
+            serviceUuid = GenericKeyProfile.normalizeUuid(serviceUuid);
+            manufacturerId = (manufacturerId >= 0 && manufacturerId <= 0xFFFF)
+                    ? manufacturerId : GenericKeyProfile.NO_MANUFACTURER_ID;
+            companionAddresses = companionAddresses == null ? List.of() : List.copyOf(companionAddresses);
+            confirmedAddresses = confirmedAddresses == null ? address : confirmedAddresses;
+        }
+
+        int effectiveRssi() {
+            return isLiveRssi(rssi) ? rssi : companionRssi;
+        }
+
+        boolean hasCompanionChannels() {
+            return !companionAddresses.isEmpty();
+        }
+
+        boolean hasHardwareFilter() {
+            return !serviceUuid.isEmpty() || manufacturerId >= 0;
+        }
+
+        boolean matchesAddress(String candidateAddress) {
+            String norm = GenericKeyProfile.normalizeMac(candidateAddress);
+            if (norm.isEmpty()) return false;
+            if (norm.equalsIgnoreCase(address)) return true;
+            for (String companion : companionAddresses) {
+                if (norm.equalsIgnoreCase(companion)) return true;
+            }
+            return false;
+        }
+
+        String displayTitle(String emptyFallback) {
+            return (name == null || name.isBlank()) ? emptyFallback : name;
+        }
+
+        boolean recommended(BrandConfig brand) {
+            return isRecommendedVehicleCandidate(
+                    brand, name, connectedGatt, bonded || companionBonded, effectiveRssi());
+        }
+
+        int score(BrandConfig brand) {
+            return scoreBleCandidate(
+                    brand, name, effectiveRssi(), connectedGatt, bonded || companionBonded, hasHardwareFilter());
+        }
+
+        String wizardFriendlySubtitle(BrandConfig brand) {
+            List<String> parts = new ArrayList<>(3);
+            if (recommended(brand)) {
+                parts.add("疑似本车 · 推荐点选");
+            } else if (connectedGatt) {
+                parts.add("当前已连接");
+            } else if (bonded || companionBonded) {
+                parts.add("已配对");
+            }
+            parts.add(mergedCandidateSignalHint(this));
+            if (!address.isEmpty() && address.length() >= 5) {
+                parts.add("尾号 " + address.substring(address.length() - 5));
+            }
+            return String.join(" · ", parts);
+        }
+
+        String manualPickerSubtitle(BrandConfig brand) {
+            List<String> parts = new ArrayList<>(6);
+            if (recommended(brand)) {
+                parts.add("疑似本车");
+            }
+            if (connectedGatt) {
+                parts.add("已连 BLE");
+            } else if (bonded || companionBonded) {
+                parts.add("已配对");
+            }
+            if (isLiveRssi(rssi)) {
+                parts.add(shortMeterHint(rssi) + " (" + rssi + " dBm)");
+            }
+            if (hasCompanionChannels()) {
+                parts.add(isLiveRssi(companionRssi)
+                        ? "已合并同车副广播 (" + companionRssi + " dBm)"
+                        : "已合并同车多通道");
+            }
+            if (hasHardwareFilter()) {
+                parts.add("支持息屏唤醒");
+            }
+            parts.add(address);
+            return String.join(" · ", parts);
+        }
+    }
+
     private static final List<String> NON_CAR_PERIPHERAL_TOKENS = List.of(
             "airpods", "earbuds", "buds", "headphone", "headset", "watch", "mi band", "smart band",
             "amazfit", "garmin", "coros", "pencil", "stylus", "mouse", "keyboard", "gamepad", "joystick",
@@ -123,6 +256,10 @@ final class KeySetupAdvisor {
     );
 
     private KeySetupAdvisor() {}
+
+    private static boolean isLiveRssi(int rssi) {
+        return rssi > -127 && rssi < 0;
+    }
 
     static String describeSignalDistance(int dbm) {
         if (dbm >= -56) return "紧贴车门 (<0.5 米)";
@@ -276,14 +413,6 @@ final class KeySetupAdvisor {
     }
 
     /**
-     * Determines whether a system-bonded {@link BluetoothDevice} should be surfaced as a BLE key
-     * candidate even when it stops broadcasting advertisements after pairing/connecting.
-     *
-     * <p>Crucially, BLE HID car keys report {@link BluetoothClass.Device.Major#PERIPHERAL} (0x0500)
-     * so they can leverage OS auto-reconnect; we MUST admit {@code PERIPHERAL} unless its name
-     * clearly belongs to a consumer mouse/keyboard/stylus/gamepad.
-     */
-    /**
      * Encrypted digital keys often advertise a compact VIN/ECU-style uppercase serial (e.g.
      * {@code FPHC0XX1S2A00001}, {@code GAC1E00XX000123}) without human-readable brand words.
      * Requiring >= 4 digits and >= 3 uppercase ASCII letters separates vehicle serial beacons
@@ -304,6 +433,176 @@ final class KeySetupAdvisor {
         return digits >= 4 && upperLetters >= 3;
     }
 
+    /**
+     * Returns {@code true} only when {@code rawName} carries a per-vehicle unique digital key
+     * identifier (such as {@code GeelyVehicle464}, {@code Lynk&CoVehicle08123}, an encrypted
+     * VIN/ECU serial like {@code FPHC0XX1S2A00001}, or a vehicle BLE key ending in a delimited
+     * 4+ character hex/numeric serial like {@code ZEEKR_DK_9A4F}).
+     *
+     * <p>Shared model names without a per-car serial ({@code GeelyAuto}, {@code Geely_Auto},
+     * {@code 银河星耀8}, {@code 领克Z20}, {@code ZEEKR 001}, {@code 坦克300}) return {@code false}
+     * so two different vehicles of the same model in a parking garage are never merged together.
+     */
+    static boolean hasUniqueVehicleKeyIdentity(BrandConfig brand, String rawName) {
+        if (rawName == null || rawName.isBlank() || isLikelyNonCarPeripheralName(rawName)) {
+            return false;
+        }
+        String clean = rawName.trim();
+        if (GalaxyKeyPeer.isGenericGeelyAutoName(clean)) {
+            return false;
+        }
+        if (UNIQUE_GEELY_OR_LYNK_KEY_NAME.matcher(clean).matches()) {
+            return true;
+        }
+        if (looksLikeVehicleSerialName(clean)) {
+            return true;
+        }
+        if (!matchesBrandKeyName(brand, clean)) {
+            return false;
+        }
+        Matcher suffix = DELIMITED_HEX_SERIAL_SUFFIX.matcher(clean);
+        if (!suffix.find()) {
+            return false;
+        }
+        String serial = suffix.group(1);
+        int digits = 0;
+        for (int i = 0; i < serial.length(); i++) {
+            char c = serial.charAt(i);
+            if (c >= '0' && c <= '9') digits++;
+        }
+        return digits >= 2;
+    }
+
+    /**
+     * Folds multiple BLE channels belonging to the exact same uniquely-identified vehicle key
+     * (for example, Geely Galaxy's active GATT connection {@code 17:20} alongside its concurrent
+     * secondary RPA advertisement {@code 3D:BD} both named {@code GeelyVehicle464}) into a single
+     * sorted candidate row while keeping non-unique / shared model names strictly separate per MAC.
+     */
+    static List<MergedBleCandidate> mergeSameVehicleCandidates(BrandConfig brand,
+                                                               List<RawBleCandidate> rawCandidates,
+                                                               String preferredSelectedAddress) {
+        if (rawCandidates == null || rawCandidates.isEmpty()) return List.of();
+        String normSelected = GenericKeyProfile.normalizeMac(preferredSelectedAddress);
+        Map<String, List<RawBleCandidate>> grouped = new LinkedHashMap<>();
+        int distinctSeq = 0;
+        for (RawBleCandidate raw : rawCandidates) {
+            if (raw == null || raw.address().isEmpty()) continue;
+            String groupKey = hasUniqueVehicleKeyIdentity(brand, raw.name())
+                    ? "veh:" + raw.name().toLowerCase(Locale.ROOT)
+                    : "mac:" + raw.address() + "#" + (distinctSeq++);
+            grouped.computeIfAbsent(groupKey, ignored -> new ArrayList<>(2)).add(raw);
+        }
+
+        List<MergedBleCandidate> merged = new ArrayList<>(grouped.size());
+        for (List<RawBleCandidate> members : grouped.values()) {
+            if (members.size() == 1) {
+                RawBleCandidate single = members.get(0);
+                merged.add(new MergedBleCandidate(
+                        single.address(),
+                        single.name(),
+                        single.rssi(),
+                        -127,
+                        single.connectedGatt(),
+                        single.bonded(),
+                        false,
+                        single.serviceUuid(),
+                        single.manufacturerId(),
+                        single.address(),
+                        List.of()));
+                continue;
+            }
+            members.sort((a, b) -> compareSameVehicleChannelPriority(a, b, normSelected));
+            RawBleCandidate primary = members.get(0);
+            int bestCompanionRssi = -127;
+            boolean anyCompanionBonded = false;
+            String inheritedUuid = primary.serviceUuid();
+            int inheritedMfg = primary.manufacturerId();
+            Set<String> allAddresses = new LinkedHashSet<>();
+            allAddresses.add(primary.address());
+            List<String> companions = new ArrayList<>(members.size() - 1);
+
+            for (int i = 1; i < members.size(); i++) {
+                RawBleCandidate comp = members.get(i);
+                if (!comp.address().equalsIgnoreCase(primary.address()) && !companions.contains(comp.address())) {
+                    companions.add(comp.address());
+                }
+                if (allAddresses.size() < GenericKeyProfile.MAX_CONFIRMED_ADDRESSES) {
+                    allAddresses.add(comp.address());
+                }
+                if (isLiveRssi(comp.rssi()) && (!isLiveRssi(bestCompanionRssi) || comp.rssi() > bestCompanionRssi)) {
+                    bestCompanionRssi = comp.rssi();
+                }
+                if (comp.bonded()) {
+                    anyCompanionBonded = true;
+                }
+                if (inheritedUuid.isEmpty() && !comp.serviceUuid().isEmpty()) {
+                    inheritedUuid = comp.serviceUuid();
+                }
+                if (inheritedMfg < 0 && comp.manufacturerId() >= 0) {
+                    inheritedMfg = comp.manufacturerId();
+                }
+            }
+
+            merged.add(new MergedBleCandidate(
+                    primary.address(),
+                    primary.name(),
+                    primary.rssi(),
+                    bestCompanionRssi,
+                    primary.connectedGatt(),
+                    primary.bonded(),
+                    anyCompanionBonded,
+                    inheritedUuid,
+                    inheritedMfg,
+                    String.join(",", allAddresses),
+                    companions));
+        }
+
+        merged.sort(Comparator
+                .comparingInt((MergedBleCandidate c) -> c.score(brand)).reversed()
+                .thenComparing(c -> c.displayTitle(""), String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(MergedBleCandidate::address, String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(merged);
+    }
+
+    private static int compareSameVehicleChannelPriority(RawBleCandidate a,
+                                                         RawBleCandidate b,
+                                                         String normSelected) {
+        if (a.connectedGatt() != b.connectedGatt()) {
+            return a.connectedGatt() ? -1 : 1;
+        }
+        boolean aLive = isLiveRssi(a.rssi());
+        boolean bLive = isLiveRssi(b.rssi());
+        if (!a.connectedGatt() && aLive != bLive) {
+            return aLive ? -1 : 1;
+        }
+        if (a.bonded() != b.bonded()) {
+            return a.bonded() ? -1 : 1;
+        }
+        if (aLive && bLive && a.rssi() != b.rssi()) {
+            return Integer.compare(b.rssi(), a.rssi());
+        }
+        if (!normSelected.isEmpty()) {
+            boolean aSelected = normSelected.equalsIgnoreCase(a.address());
+            boolean bSelected = normSelected.equalsIgnoreCase(b.address());
+            if (aSelected != bSelected) return aSelected ? -1 : 1;
+        }
+        boolean aHw = !a.serviceUuid().isEmpty() || a.manufacturerId() >= 0;
+        boolean bHw = !b.serviceUuid().isEmpty() || b.manufacturerId() >= 0;
+        if (aHw != bHw) {
+            return aHw ? -1 : 1;
+        }
+        return a.address().compareToIgnoreCase(b.address());
+    }
+
+    /**
+     * Determines whether a system-bonded {@link BluetoothDevice} should be surfaced as a BLE key
+     * candidate even when it stops broadcasting advertisements after pairing/connecting.
+     *
+     * <p>Crucially, BLE HID car keys report {@link BluetoothClass.Device.Major#PERIPHERAL} (0x0500)
+     * so they can leverage OS auto-reconnect; we MUST admit {@code PERIPHERAL} unless its name
+     * clearly belongs to a consumer mouse/keyboard/stylus/gamepad.
+     */
     static boolean shouldIncludeBondedKeyCandidate(BrandConfig brand, int deviceType,
                                                    int majorDeviceClass, String name) {
         if (isLikelyNonCarPeripheralName(name)) return false;
@@ -421,7 +720,7 @@ final class KeySetupAdvisor {
 
     static int scoreBleCandidate(BrandConfig brand, String name, int rssi,
                                  boolean connectedGatt, boolean bonded, boolean hasHardwareFilter) {
-        int clampedRssi = (rssi > -127 && rssi < 0) ? Math.max(-105, Math.min(-35, rssi)) : -105;
+        int clampedRssi = isLiveRssi(rssi) ? Math.max(-105, Math.min(-35, rssi)) : -105;
         if (isLikelyNonCarPeripheralName(name)) {
             // Wrist wearables and earbuds are frequently GATT-connected and bonded at strong RSSI;
             // keep them strictly below all plausible vehicle candidates.
@@ -444,13 +743,40 @@ final class KeySetupAdvisor {
     }
 
     static String candidateSignalHint(int rssi, boolean connectedGatt, boolean bonded) {
-        if (rssi > -127 && rssi < 0) {
+        if (isLiveRssi(rssi)) {
             return shortMeterHint(rssi) + " (" + rssi + " dBm)";
         }
         if (connectedGatt) {
             return "当前已直连 BLE";
         }
         return bonded ? "本机已配对（连车停播时可直接点选）" : "已记录设备";
+    }
+
+    static String mergedCandidateSignalHint(MergedBleCandidate candidate) {
+        if (candidate == null) return "已记录设备";
+        if (!candidate.hasCompanionChannels()) {
+            return candidateSignalHint(candidate.rssi(), candidate.connectedGatt(), candidate.bonded());
+        }
+        boolean primaryLive = isLiveRssi(candidate.rssi());
+        boolean companionLive = isLiveRssi(candidate.companionRssi());
+        if (candidate.connectedGatt()) {
+            if (primaryLive) {
+                return "当前已直连 BLE · " + shortMeterHint(candidate.rssi())
+                        + " (" + candidate.rssi() + " dBm，已合并同车副广播)";
+            }
+            if (companionLive) {
+                return "当前已直连 BLE（已合并同车副广播 " + candidate.companionRssi() + " dBm）";
+            }
+            return "当前已直连 BLE（已合并同车历史通道）";
+        }
+        if (primaryLive) {
+            String suffix = candidate.companionBonded() ? "，已合并同车配对记录" : "，已合并同车副广播";
+            return shortMeterHint(candidate.rssi()) + " (" + candidate.rssi() + " dBm" + suffix + ")";
+        }
+        if (candidate.bonded() || candidate.companionBonded()) {
+            return "本机已配对（已合并同车多通道记录）";
+        }
+        return "已记录设备";
     }
 
     static String washQuickButtonLabel(long washState, int configuredMinutes, long nowWallMs) {

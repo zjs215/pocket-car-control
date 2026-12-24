@@ -550,11 +550,21 @@ final class LynkKeyAutomation {
             return "领克专有测距引擎需要有效的蓝牙 MAC 地址，请先点选扫描到的设备或手动填写 MAC";
         }
         String previous = address();
+        boolean sameUniqueNamedVehicle = !mapped.deviceName().isEmpty()
+                && KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.LYNKCO, mapped.deviceName())
+                && mapped.deviceName().equalsIgnoreCase(savedName());
         boolean sameVehicle = keepSettings && matchesWidget()
-                && previous.equalsIgnoreCase(mapped.address())
+                && (previous.equalsIgnoreCase(mapped.address()) || sameUniqueNamedVehicle)
                 && (savedName().isEmpty() || savedName().equalsIgnoreCase(mapped.deviceName()));
         if (run != null) stop("重新绑定车机，监测已暂停");
-        var history = new GalaxyKeyAddresses(mapped.address(), sameVehicle ? reviewedAddresses().encode() : "");
+        String pickerConfirmed = (draft != null
+                && draft.matchMode() != GenericKeyProfile.MatchMode.ADDRESS_ONLY
+                && KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.LYNKCO, mapped.deviceName()))
+                ? draft.confirmedAddresses() : "";
+        String prevReviewed = sameVehicle ? reviewedAddresses().encode() : "";
+        String combinedHistory = pickerConfirmed.isEmpty() ? prevReviewed
+                : (prevReviewed.isEmpty() ? pickerConfirmed : pickerConfirmed + "," + prevReviewed);
+        var history = new GalaxyKeyAddresses(mapped.address(), combinedHistory);
         var editor = prefs.edit()
                 .putString(ADDRESS, mapped.address())
                 .putString(REVIEWED_NAME, mapped.deviceName())

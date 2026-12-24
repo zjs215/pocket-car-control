@@ -327,7 +327,7 @@ final class KeySetupWizardDialog {
         Runnable[] renderListRef = new Runnable[1];
         Runnable renderList = () -> {
             listContainer.removeAllViews();
-            List<WizardCandidate> sorted = sortedCandidates();
+            List<KeySetupAdvisor.MergedBleCandidate> sorted = sortedCandidates();
             if (sorted.isEmpty()) {
                 LinearLayout emptyBox = surface(false);
                 add(emptyBox, label(scanning
@@ -339,14 +339,17 @@ final class KeySetupWizardDialog {
             List<Integer> visibleIndices = KeySetupAdvisor.selectVisibleCandidateIndices(
                     sorted.size(), DEFAULT_VISIBLE_LIMIT, showAllCandidates,
                     idx -> {
-                        WizardCandidate c = sorted.get(idx);
-                        return (c.connectedGatt() || c.bonded())
+                        KeySetupAdvisor.MergedBleCandidate c = sorted.get(idx);
+                        return (c.connectedGatt() || c.bonded() || c.companionBonded())
                                 && !KeySetupAdvisor.isLikelyNonCarPeripheralName(c.name());
                     });
             for (int pos = 0; pos < visibleIndices.size(); pos++) {
-                WizardCandidate item = sorted.get(visibleIndices.get(pos));
+                KeySetupAdvisor.MergedBleCandidate item = sorted.get(visibleIndices.get(pos));
                 boolean isRecommended = item.recommended(expectedBrand);
-                boolean isSelected = !selectedKeyAddress.isEmpty() && selectedKeyAddress.equalsIgnoreCase(item.address());
+                boolean isSelected = (!selectedKeyAddress.isEmpty() && item.matchesAddress(selectedKeyAddress))
+                        || (selectedMatchMode != GenericKeyProfile.MatchMode.ADDRESS_ONLY
+                                && KeySetupAdvisor.hasUniqueVehicleKeyIdentity(expectedBrand, selectedKeyName)
+                                && selectedKeyName.equalsIgnoreCase(item.name()));
                 LinearLayout rowCard = surface(isRecommended || isSelected);
                 makeClickable(rowCard, () -> {
                     selectCandidate(item);
@@ -354,13 +357,13 @@ final class KeySetupWizardDialog {
                     goToStep(2);
                 });
                 TextView title = new TextView(dialogs.context());
-                title.setText((isSelected ? "✓ " : "") + item.displayTitle());
+                title.setText((isSelected ? "✓ " : "") + item.displayTitle("附近车机蓝牙设备"));
                 title.setTextSize(15);
                 title.setTypeface(Typeface.DEFAULT_BOLD);
                 title.setTextColor(isRecommended ? dialogs.palette().accent() : dialogs.palette().ink());
                 rowCard.addView(title);
 
-                add(rowCard, summary(item.friendlySubtitle(expectedBrand)), 3);
+                add(rowCard, summary(item.wizardFriendlySubtitle(expectedBrand)), 3);
                 add(listContainer, rowCard, pos == 0 ? 0 : 8);
             }
             int remaining = sorted.size() - visibleIndices.size();
@@ -395,7 +398,11 @@ final class KeySetupWizardDialog {
         startLiveScan(scanHint, rescanBtn, renderList);
     }
 
-    private void selectCandidate(WizardCandidate item) {
+    private void selectCandidate(KeySetupAdvisor.MergedBleCandidate item) {
+        String prevConfirmed = (KeySetupAdvisor.hasUniqueVehicleKeyIdentity(expectedBrand, item.name())
+                && !selectedKeyName.isEmpty()
+                && item.name().equalsIgnoreCase(selectedKeyName))
+                ? selectedConfirmedAddresses : "";
         selectedKeyAddress = item.address();
         if (item.name() != null && !item.name().isBlank()) {
             selectedKeyName = item.name().trim();
@@ -406,7 +413,9 @@ final class KeySetupWizardDialog {
         }
         selectedServiceUuid = item.serviceUuid();
         selectedManufacturerId = item.manufacturerId();
-        selectedConfirmedAddresses = item.address();
+        selectedConfirmedAddresses = prevConfirmed.isEmpty()
+                ? item.confirmedAddresses()
+                : item.confirmedAddresses() + "," + prevConfirmed;
     }
 
     private void renderStep2CarAudio() {
@@ -611,12 +620,14 @@ final class KeySetupWizardDialog {
                 selectedCarAudioName);
     }
 
-    private List<WizardCandidate> sortedCandidates() {
-        List<WizardCandidate> list = new ArrayList<>(candidatesByMac.values());
-        list.sort(Comparator
-                .comparingInt((WizardCandidate c) -> c.score(expectedBrand)).reversed()
-                .thenComparing(WizardCandidate::displayTitle, String.CASE_INSENSITIVE_ORDER));
-        return list;
+    private List<KeySetupAdvisor.MergedBleCandidate> sortedCandidates() {
+        List<KeySetupAdvisor.RawBleCandidate> raw = new ArrayList<>(candidatesByMac.size());
+        for (WizardCandidate c : candidatesByMac.values()) {
+            raw.add(new KeySetupAdvisor.RawBleCandidate(
+                    c.address(), c.name(), c.rssi(), c.connectedGatt(), c.bonded(),
+                    c.serviceUuid(), c.manufacturerId()));
+        }
+        return KeySetupAdvisor.mergeSameVehicleCandidates(expectedBrand, raw, selectedKeyAddress);
     }
 
     @SuppressLint("MissingPermission")

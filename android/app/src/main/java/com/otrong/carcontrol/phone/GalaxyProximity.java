@@ -759,17 +759,26 @@ final class GalaxyProximity {
         String signature = app.widgets.galaxyKeyCardSignature();
         if (card == null || signature.isEmpty()) return "请刷新能显示车辆图的银河官方卡片";
         if (card.id != reviewedCardId || !signature.equals(reviewedSignature)) return "车辆卡片已变化，请重新核对绑定";
+        boolean sameUniqueNamedVehicle = !mapped.deviceName().isEmpty()
+                && KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, mapped.deviceName())
+                && mapped.deviceName().equalsIgnoreCase(savedDeviceName());
         boolean sameVehicle = keepSettings && binding != null
                 && binding.cardId() == card.id
-                && binding.address().equalsIgnoreCase(mapped.address())
+                && (binding.address().equalsIgnoreCase(mapped.address()) || sameUniqueNamedVehicle)
                 && !conflictsWithBoundName(mapped.deviceName());
         stop();
         clearAddressObservation();
         autoConfirmWaitSince = -1L;
         binding = new Binding(card.id, signature, mapped.address());
         nextReturnNoticeCheck = 0L;
+        String pickerConfirmed = (draft != null
+                && draft.matchMode() != GenericKeyProfile.MatchMode.ADDRESS_ONLY
+                && KeySetupAdvisor.hasUniqueVehicleKeyIdentity(BrandConfig.GALAXY, mapped.deviceName()))
+                ? draft.confirmedAddresses() : "";
         String prevConfirmed = sameVehicle && addresses != null ? addresses.encode() : "";
-        addresses = new GalaxyKeyAddresses(mapped.address(), prevConfirmed);
+        String combinedConfirmed = pickerConfirmed.isEmpty() ? prevConfirmed
+                : (prevConfirmed.isEmpty() ? pickerConfirmed : pickerConfirmed + "," + prevConfirmed);
+        addresses = new GalaxyKeyAddresses(mapped.address(), combinedConfirmed);
         reviewedReturnPeers = new GalaxyKeyAddresses(mapped.address(),
                 sameVehicle && reviewedReturnPeers != null ? reviewedReturnPeers.encode() : "");
         status = "";
