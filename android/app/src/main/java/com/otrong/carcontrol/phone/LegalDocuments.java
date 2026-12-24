@@ -334,11 +334,11 @@ final class LegalDocuments {
                 super.onMeasure(widthMeasureSpec, cappedSpec);
             }
         };
-        GradientDrawable readingCardBg = new GradientDrawable();
-        readingCardBg.setCornerRadius(Math.round(15 * density));
-        readingCardBg.setColor(palette.control());
-        readingCardBg.setStroke(Math.max(1, Math.round(density)), palette.border());
-        scroll.setBackground(readingCardBg);
+        int innerFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int innerStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float innerStrokePx = innerStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
+        scroll.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                innerFill, innerStroke, Math.round(16 * density), innerStrokePx));
         scroll.setClipToOutline(true);
 
         TextView body = new TextView(dialogs.context());
@@ -375,7 +375,7 @@ final class LegalDocuments {
                     chip.setTextColor(palette.ink());
                     chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
                     chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                            palette.control(), palette.border(), radiusPx, strokePx));
+                            innerFill, innerStroke, radiusPx, innerStrokePx));
                 }
             }
             subtitleView.setText(selectedDoc.subtitle);

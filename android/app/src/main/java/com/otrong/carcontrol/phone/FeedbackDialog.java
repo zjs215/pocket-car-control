@@ -688,11 +688,14 @@ final class FeedbackDialog {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(activity, 12));
-        bg.setColor(palette.control());
-        bg.setStroke(dp(activity, 1), accentBorder ? palette.accent() : palette.border());
-        box.setBackground(bg);
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+        int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
+        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(
+                day, glass, accentBorder, palette.accent(), palette.border());
+        float density = activity.getResources().getDisplayMetrics().density;
+        float strokePx = stroke == 0 ? 0f : (accentBorder ? Math.max(1.2f, density) : Math.max(1f, density * 0.65f));
+        box.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(activity, 14), strokePx));
         return box;
     }
 
@@ -743,10 +746,16 @@ final class FeedbackDialog {
                 chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(palette.accent(), 0, dp(activity, 13), 0f));
             } else {
+                boolean day = MiuixUiPrimitives.isDayPalette(palette);
+                boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+                int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
+                int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(
+                        day, glass, false, palette.accent(), palette.border());
+                float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
                 chip.setTextColor(palette.ink());
                 chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
                 chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                        palette.control(), palette.border(), dp(activity, 13), Math.max(1f, dp(activity, 1))));
+                        fill, stroke, dp(activity, 13), strokePx));
             }
         }
     }

@@ -434,10 +434,31 @@ final class VoiceSectionController {
         ui.add(customBox, customActions, 8);
         ui.add(header, customBox, 10);
 
+        list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        list.setDividerHeight(ui.dp(6));
+        list.setSelector(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        list.setPadding(ui.dp(16), ui.dp(2), ui.dp(16), ui.dp(10));
+        list.setClipToPadding(false);
+        list.setVerticalScrollBarEnabled(false);
+        header.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(10));
         list.addHeaderView(header, null, false);
         List<MiHomeCommandList.Row> rows = new ArrayList<>();
         ArrayAdapter<MiHomeCommandList.Row> adapter =
-                new ArrayAdapter<>(builder.getContext(), android.R.layout.simple_list_item_1, rows);
+                new ArrayAdapter<>(builder.getContext(), android.R.layout.simple_list_item_1, rows) {
+                    @Override
+                    public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                        TextView tv = (TextView) super.getView(position, convertView, parent);
+                        tv.setTextColor(dialogs.palette().ink());
+                        tv.setTextSize(14f);
+                        tv.setLineSpacing(ui.dp(2), 1f);
+                        tv.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
+                        int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+                        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+                        float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+                        tv.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(15), strokePx));
+                        return tv;
+                    }
+                };
         list.setAdapter(adapter);
         AlertDialog dialog = builder
                 .setTitle(brand.name + " · 复制米家指令码")

@@ -279,11 +279,11 @@ final class SocialFollowHub {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int cardPad = Math.round(14 * density);
         card.setPadding(cardPad, cardPad, cardPad, cardPad);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setCornerRadius(Math.round(16 * density));
-        cardBg.setColor(palette.control());
-        cardBg.setStroke(Math.max(1, Math.round(density)), palette.border());
-        card.setBackground(cardBg);
+        int innerFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int innerStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float innerStrokePx = innerStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
+        card.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                innerFill, innerStroke, Math.round(18 * density), innerStrokePx));
 
         TextView accountView = new TextView(dialogs.context());
         accountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -391,7 +391,7 @@ final class SocialFollowHub {
                     chip.setTextColor(palette.ink());
                     chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
                     chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                            palette.control(), palette.border(), chipRadiusPx, strokePx));
+                            innerFill, innerStroke, chipRadiusPx, innerStrokePx));
                 }
             }
             accountView.setText(selected.accountLine);
@@ -442,8 +442,11 @@ final class SocialFollowHub {
         btn.setMinHeight(Math.round(36 * density));
         btn.setMinimumHeight(Math.round(36 * density));
         btn.setStateListAnimator(null);
+        int secFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int secStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float secStrokePx = secStroke == 0 ? 0f : Math.max(1f, density * 0.65f);
         btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                palette.surface(), palette.border(), Math.round(11 * density), Math.max(1f, density)));
+                secFill, secStroke, Math.round(12 * density), secStrokePx));
         MiuixUiPrimitives.attachSpringPress(btn);
         return btn;
     }
