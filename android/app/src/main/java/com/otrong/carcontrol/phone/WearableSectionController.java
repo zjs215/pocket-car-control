@@ -1559,14 +1559,21 @@ final class WearableSectionController {
     }
 
     void openWearDialStudio() {
-        openWearDialStudio(null);
+        openWearDialStudio(null, WearDialStudioModel.EntrySource.WEARABLE);
     }
 
     void openWearDialStudio(Runnable afterSaved) {
+        WearDialStudioModel.EntrySource source = afterSaved == null
+                ? WearDialStudioModel.EntrySource.WEARABLE
+                : WearDialStudioModel.EntrySource.COCKPIT;
+        openWearDialStudio(afterSaved, source);
+    }
+
+    void openWearDialStudio(Runnable afterSaved, WearDialStudioModel.EntrySource entrySource) {
         WearDialStudioDialog.show(activity, app, dialogs, ui, toast, () -> {
             refreshStatus();
             if (afterSaved != null) afterSaved.run();
-        }, this::launchCustomCarImagePicker);
+        }, this::launchCustomCarImagePicker, entrySource);
     }
 
     private void launchCustomCarImagePicker(Consumer<Uri> callback) {

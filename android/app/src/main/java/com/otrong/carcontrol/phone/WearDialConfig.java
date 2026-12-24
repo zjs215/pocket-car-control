@@ -41,7 +41,9 @@ final class WearDialConfig {
     static final String PREF_REV_KEY = "wear.dial.rev.v1";
     static final String PREF_BRAND_PREFIX = "wear.dial.brand.v1.";
 
-    private static final Pattern LYNK_PLACEHOLDER_LABEL = Pattern.compile("^功能[1-4]$");
+    private static final Pattern LYNK_PLACEHOLDER_LABEL = Pattern.compile(
+            "^(?:功能[1-4]|槽位\\s*[1-4](?:[（(].*[)）])?|(?:kjck|ccqk)(?:[（(].*[)）])?|待验证|待识别|待标记)$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern ALERT_MOTION_PATTERN = Pattern.compile(
             "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告");
     private static final List<CarAction> DEFAULT_BUILTIN_CANDIDATES = List.of(
@@ -440,6 +442,12 @@ final class WearDialConfig {
         return saved;
     }
 
+    static boolean isReservedPlaceholderLabel(String raw) {
+        if (raw == null) return true;
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() || LYNK_PLACEHOLDER_LABEL.matcher(trimmed).matches();
+    }
+
     static String normalizeCustomLabel(String raw) {
         if (raw == null) return "";
         StringBuilder cleaned = new StringBuilder(raw.length());
@@ -451,14 +459,14 @@ final class WearDialConfig {
             }
         }
         String trimmed = cleaned.toString().trim();
-        if (trimmed.isEmpty() || "待验证".equals(trimmed) || LYNK_PLACEHOLDER_LABEL.matcher(trimmed).matches()) {
+        if (isReservedPlaceholderLabel(trimmed)) {
             return "";
         }
         int count = trimmed.codePointCount(0, trimmed.length());
         if (count > MAX_CUSTOM_LABEL_CODE_POINTS) {
             trimmed = trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_CUSTOM_LABEL_CODE_POINTS)).trim();
         }
-        if (trimmed.isEmpty() || "待验证".equals(trimmed) || LYNK_PLACEHOLDER_LABEL.matcher(trimmed).matches()) {
+        if (isReservedPlaceholderLabel(trimmed)) {
             return "";
         }
         return trimmed;
@@ -467,6 +475,10 @@ final class WearDialConfig {
     /**
      * Resolves the ordered list of candidate {@link CarAction}s for {@code brand} in the Phone Studio editor,
      * honoring any previously saved {@code slotOrder} while appending newly discovered widget slots.
+     *
+     * <p>For Lynk &amp; Co, once a real widget reading or cached mapping has discovered active slots
+     * (e.g. a 3-slot Lynk 03 widget), phantom undisplayed slots are NOT injected—aligning 1:1 with
+     * {@link PhoneCockpitCard}.
      */
     static List<CarAction> candidateActions(
             BrandConfig brand,
@@ -487,7 +499,9 @@ final class WearDialConfig {
         }
         if (brand != null && !brand.readOnly()) {
             if (brand == BrandConfig.LYNKCO) {
-                discovered.addAll(LYNK_CANDIDATES);
+                if (discovered.isEmpty()) {
+                    discovered.addAll(LYNK_CANDIDATES);
+                }
             } else if (brand.ownerButtons != null) {
                 for (CarAction candidate : OWNER_BUTTON_CANDIDATES) {
                     if (brand.ownerButtons.hasAction(candidate)) discovered.add(candidate);
@@ -513,6 +527,13 @@ final class WearDialConfig {
             ordered.removeIf(action -> !VehicleType.TWO_WHEEL.allowsAction(action));
         }
         return List.copyOf(ordered);
+    }
+
+    static List<CarAction> defaultCandidateActions(
+            BrandConfig brand,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            JSONArray cachedMapped) {
+        return candidateActions(brand, liveControls, cachedMapped, BrandProfile.DEFAULT);
     }
 
     static int maxAllowedSlots(String brandId, BrandProfile profile) {
@@ -775,9 +796,7 @@ final class WearDialConfig {
         if (labels == null) return false;
         if (states != null && "unknown".equals(states.optString(actionId))) return false;
         String current = labels.optString(actionId, "").trim();
-        return !current.isEmpty()
-                && !"待验证".equals(current)
-                && !LYNK_PLACEHOLDER_LABEL.matcher(current).matches();
+        return !isReservedPlaceholderLabel(current);
     }
 
     private static Integer readNonNegativeInt(JSONObject obj, String key) {
