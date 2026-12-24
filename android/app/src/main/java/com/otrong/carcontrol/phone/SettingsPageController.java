@@ -549,9 +549,13 @@ final class SettingsPageController {
     }
 
     private String currentVersionSubtitle() {
-        String wearVersion = app.installedWearVersion();
-        if (AppUpdater.isVersion(wearVersion)) {
-            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴 v" + wearVersion;
+        WearVersionTracker.Snapshot wear = app.wearVersionSnapshot();
+        String effectiveWear = wear.effectiveVersion();
+        if (wear.hasPendingInstall() && effectiveWear.equals(wear.pendingInstalledVersion())) {
+            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴已安装 v" + effectiveWear + "（待打开同步）";
+        }
+        if (AppUpdater.isVersion(wear.version())) {
+            return "当前手机 v" + BuildConfig.VERSION_NAME + " · 穿戴 v" + wear.version();
         }
         return "当前版本 v" + BuildConfig.VERSION_NAME;
     }

@@ -172,4 +172,66 @@ public class WearVersionTrackerTest {
                 store, "AA:BB:CC:DD:EE:11", "AA:BB:CC:DD:EE:22"));
         assertFalse(WearVersionTracker.isBlueOsLiteActive(store, WearDeviceMode.BLUEOS, true));
     }
+
+    @Test
+    public void tracksPendingInstallerFlashClearsOnRealHandshakeAndGatesSingleAutoLaunch() {
+        Map<String, String> backing = new HashMap<>();
+        WearVersionTracker.Store store = WearVersionTracker.mapStore(backing);
+
+        // Previous handshake was v0.7.8 at T=1000
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.VELA, "0.7.8", false, 1000L));
+
+        // Installer flashes v0.8.0 Lite at T=2000; user hasn't opened wrist app yet
+        assertTrue(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "0.8.0", true, "小米手环 9", 2000L));
+        // Duplicate sync with same timestamp is idempotent
+        assertFalse(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "0.8.0", true, "小米手环 9", 2000L));
+
+        WearVersionTracker.Snapshot pendingSnap = WearVersionTracker.resolve(
+                store, WearDeviceMode.AUTO, Set.of(), false, false);
+        assertEquals("0.7.8", pendingSnap.version());
+        assertEquals("0.8.0", pendingSnap.pendingInstalledVersion());
+        assertEquals("小米手环 9", pendingSnap.pendingDeviceLabel());
+        assertTrue(pendingSnap.hasPendingInstall());
+        assertEquals("0.8.0", pendingSnap.effectiveVersion());
+        assertFalse(pendingSnap.liveConnected());
+        assertTrue(WearVersionTracker.isVelaLiteActive(store, WearDeviceMode.AUTO, Set.of(), false));
+
+        // Auto-launch gate fires exactly once for T=2000
+        assertTrue(WearVersionTracker.consumeAutoLaunchPendingVela(store));
+        assertFalse(WearVersionTracker.consumeAutoLaunchPendingVela(store));
+
+        // Now user opens wrist app (or remote launch succeeds) and sends real hello at T=3000
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.VELA, "0.8.0", true, 3000L));
+        WearVersionTracker.Snapshot confirmedSnap = WearVersionTracker.resolve(
+                store, WearDeviceMode.AUTO, EnumSet.of(ModuleRegistry.Wear.VELA), false, false);
+        assertEquals("0.8.0", confirmedSnap.version());
+        assertEquals("", confirmedSnap.pendingInstalledVersion());
+        assertFalse(confirmedSnap.hasPendingInstall());
+        assertEquals("0.8.0", confirmedSnap.effectiveVersion());
+        assertTrue(confirmedSnap.liveConnected());
+
+        // Subsequent ContentProvider re-read of the older T=2000 installer record must not resurrect pending state
+        assertFalse(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "0.8.0", true, "小米手环 9", 2000L));
+        assertFalse(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "0.7.9", true, "小米手环 9", 2500L));
+    }
+
+    @Test
+    public void firstTimePendingInstallResolvesCleanlyBeforeAnyHandshake() {
+        Map<String, String> backing = new HashMap<>();
+        WearVersionTracker.Store store = WearVersionTracker.mapStore(backing);
+
+        assertTrue(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.SPP, "0.8.2", false, "小米 Watch S4 Sport", 5000L));
+        WearVersionTracker.Snapshot watchPending = WearVersionTracker.resolve(
+                store, WearDeviceMode.AUTO, Set.of(), false, false);
+        assertEquals("", watchPending.version());
+        assertEquals("0.8.2", watchPending.pendingInstalledVersion());
+        assertEquals(WearVersionTracker.LABEL_ANDROID_WATCH, watchPending.channelLabel());
+        assertTrue(watchPending.hasPendingInstall());
+        assertEquals("0.8.2", watchPending.effectiveVersion());
+    }
 }

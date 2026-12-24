@@ -32,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class XiaomiLink implements WearTransport {
@@ -170,7 +171,9 @@ final class XiaomiLink implements WearTransport {
     private String lastNodeSignature = "";
     private List<String> connectedDevices = List.of();
     private boolean emptyNodesLogged;
+    private static final String VELA_ENTRY_PATH = "/garage";
     private boolean preferBluetoothWatch;
+    private BooleanSupplier pendingAutoLaunchGate = () -> false;
     private WearDeviceMode deviceMode = WearDeviceMode.AUTO;
     private boolean parkedWithoutService;
     private boolean bindWaitTimedOut;
@@ -188,6 +191,31 @@ final class XiaomiLink implements WearTransport {
 
     void setPreferBluetoothWatch(boolean prefer) {
         this.preferBluetoothWatch = prefer;
+    }
+
+    void setPendingAutoLaunchGate(BooleanSupplier gate) {
+        this.pendingAutoLaunchGate = gate == null ? () -> false : gate;
+    }
+
+    void tryLaunchPendingWearApp() {
+        if (!active || !listenerReady || listener == null || nodes == null) return;
+        String nodeId = listener.node();
+        if (!connected.contains(nodeId) || !verifiedWearApps.contains(nodeId)) return;
+        if (!pendingAutoLaunchGate.getAsBoolean()) return;
+        int requestGeneration = generation;
+        try {
+            nodes.launchWearApp(nodeId, VELA_ENTRY_PATH)
+                    .addOnSuccessListener(ignored -> main.post(() -> {
+                        if (!active || generation != requestGeneration) return;
+                        diagnostics.log("已自动唤起穿戴端同步新版本",
+                                "目标节点 " + WearDiagnostics.formatNodeLabel(nodeId, "") + " · " + VELA_ENTRY_PATH,
+                                false);
+                    }))
+                    .addOnFailureListener(ignored -> {
+                        // Best-effort auto-open; pending install version still suppresses false update prompts.
+                    });
+        } catch (RuntimeException ignored) {
+        }
     }
 
     boolean isParkedWithoutService() {
@@ -875,6 +903,7 @@ final class XiaomiLink implements WearTransport {
                 }
                 listenerReady = true;
                 if (!status.equals("已收到手环消息")) setStatus("手环已连接，等待打开腕上车控");
+                tryLaunchPendingWearApp();
             })).addOnFailureListener(error -> main.post(() -> listenerRegistrationFailed(id, operation, error)));
         } catch (RuntimeException unavailable) {
             listenerRegistrationFailed(id, operation, unavailable);
@@ -1097,6 +1126,7 @@ final class XiaomiLink implements WearTransport {
                             if (verifiedWearApps.add(id)) onChange.run();
                             diagnostics.log("穿戴端应用已就绪", "手表/手环已安装腕上车控 RPK", false);
                             register(id, requestGeneration);
+                            tryLaunchPendingWearApp();
                         } else {
                             checkedWearApp.remove(id);
                             if (missingWearApps.add(id)) diagnostics.log("穿戴端未检测到腕上车控",

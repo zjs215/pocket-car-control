@@ -234,17 +234,40 @@ final class AppUpdater {
                                                       String installedWear,
                                                       WearDeviceMode deviceMode,
                                                       CheckResult result) {
+        String cleanWear = installedWear == null ? "" : installedWear.trim();
+        WearVersionTracker.Snapshot legacySnap = new WearVersionTracker.Snapshot(
+                cleanWear, "", false, "", "", true);
+        return buildManualCheckDisplay(installedPhone, legacySnap, deviceMode, result);
+    }
+
+    static ManualCheckDisplay buildManualCheckDisplay(String installedPhone,
+                                                      WearVersionTracker.Snapshot wearSnapshot,
+                                                      WearDeviceMode deviceMode,
+                                                      CheckResult result) {
         boolean blueOsMode = deviceMode == WearDeviceMode.BLUEOS;
         boolean zeppMode = deviceMode == WearDeviceMode.ZEPP_OS;
+        WearVersionTracker.Snapshot snap = wearSnapshot == null
+                ? new WearVersionTracker.Snapshot("", "", false, "", "", false)
+                : wearSnapshot;
+        String confirmedWear = snap.version() == null ? "" : snap.version().trim();
+        String effectiveWear = snap.effectiveVersion();
+        boolean pendingAwaitingOpen = !blueOsMode && !zeppMode
+                && snap.hasPendingInstall()
+                && effectiveWear.equals(snap.pendingInstalledVersion());
+
         String safeInstalledPhone = (installedPhone == null || installedPhone.isBlank())
                 ? "未知" : installedPhone.trim();
         ReleaseInfo phone = result == null ? null : result.phone();
         ReleaseInfo wear = (result == null || zeppMode) ? null : (blueOsMode ? result.vivo() : result.wear());
-        boolean wearHasUpdate = wear != null && isVersion(installedWear)
-                && isNewerVersion(installedWear, wear.version());
+        boolean wearHasUpdate = wear != null && isVersion(effectiveWear)
+                && isNewerVersion(effectiveWear, wear.version());
 
-        String title = wearHasUpdate ? "发现穿戴端新版本"
-                : (phone != null ? "当前已是最新版本" : "检查更新");
+        String title;
+        if (wearHasUpdate) {
+            title = snap.liveConnected() ? "发现穿戴端新版本" : "发现穿戴端新版本（待连接确认）";
+        } else {
+            title = phone != null ? "当前已是最新版本" : "检查更新";
+        }
 
         String phoneStatusLine;
         if (phone != null) {
@@ -264,15 +287,25 @@ final class AppUpdater {
                 : (blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端");
         String wearStatusLine;
         if (zeppMode) {
-            wearStatusLine = isVersion(installedWear)
-                    ? (wearLabel + "：当前 v" + installedWear.trim() + "（通过 Zepp App 管理）")
+            wearStatusLine = isVersion(confirmedWear)
+                    ? (wearLabel + "：当前 v" + confirmedWear + "（通过 Zepp App 管理）")
                     : (wearLabel + "：通过 Zepp App 安装与更新");
         } else if (wear != null) {
-            if (isVersion(installedWear)) {
-                String cleanWear = installedWear.trim();
+            if (pendingAwaitingOpen) {
                 wearStatusLine = wearHasUpdate
-                        ? (wearLabel + "：当前 v" + cleanWear + " → 最新 v" + wear.version() + "（建议更新）")
-                        : (wearLabel + "：当前 v" + cleanWear + "（已是最新）");
+                        ? (wearLabel + "：已安装 v" + effectiveWear + " → 最新 v" + wear.version() + "（建议更新）")
+                        : (wearLabel + "：已安装 v" + effectiveWear + "（在穿戴端打开一次即可完成同步）");
+            } else if (isVersion(confirmedWear)) {
+                if (wearHasUpdate) {
+                    wearStatusLine = snap.liveConnected()
+                            ? (wearLabel + "：当前 v" + confirmedWear + " → 最新 v" + wear.version() + "（建议更新）")
+                            : (wearLabel + "：上次连接 v" + confirmedWear + " → 最新 v" + wear.version()
+                                    + "（如已安装，打开表端即可刷新）");
+                } else {
+                    wearStatusLine = wearLabel + "：当前 v" + confirmedWear + "（已是最新）";
+                }
+            } else if (blueOsMode && snap.blueOsLegacySeen()) {
+                wearStatusLine = wearLabel + "：已连接旧版表端 → 最新 v" + wear.version() + "（升级后可自动识别版本号）";
             } else {
                 wearStatusLine = wearLabel + "：最新可用 v" + wear.version() + "（" + wear.tag() + "）";
             }
@@ -367,14 +400,26 @@ final class AppUpdater {
                                          String installedWear,
                                          ReleaseInfo wear,
                                          boolean blueOsMode) {
+        return buildWearUpdateMessage(wearLabel, installedWear, true, wear, blueOsMode);
+    }
+
+    static String buildWearUpdateMessage(String wearLabel,
+                                         String installedWear,
+                                         boolean liveConnected,
+                                         ReleaseInfo wear,
+                                         boolean blueOsMode) {
         String label = (wearLabel == null || wearLabel.isBlank())
                 ? (blueOsMode ? "vivo / iQOO 蓝河手表" : "腕上车控")
                 : wearLabel.trim();
         StringBuilder content = new StringBuilder();
         content.append("发现新版").append(label).append(" ").append(wear.tag());
         if (isVersion(installedWear)) {
-            content.append("\n当前表端：v").append(installedWear)
+            content.append(liveConnected ? "\n当前表端：v" : "\n上次连接：v")
+                    .append(installedWear.trim())
                     .append("  →  最新版本：v").append(wear.version());
+            if (!liveConnected) {
+                content.append("\n（如您刚完成刷入，在穿戴端打开一次「腕上车控」即可自动刷新版本）");
+            }
         }
         if (!wear.body().isEmpty()) {
             content.append("\n\n").append(wear.body());

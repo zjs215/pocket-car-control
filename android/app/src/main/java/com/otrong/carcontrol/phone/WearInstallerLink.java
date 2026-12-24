@@ -1,14 +1,18 @@
 package com.otrong.carcontrol.phone;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
 
 import java.util.List;
 
 /**
- * Bidirectional deep-link contract, button label policy, and post-install handshake verification
- * state machine connecting the phone companion app ({@code 口袋车控}) with {@code 车控安装助手}.
+ * Bidirectional deep-link contract, silent {@code ContentProvider} wear-install status sync,
+ * button label policy, and post-install handshake verification state machine connecting the phone
+ * companion app ({@code 口袋车控}) with {@code 车控安装助手}.
  */
 final class WearInstallerLink {
     static final String EXTRA_TARGET_TAB = "com.otrong.carcontrol.installer.EXTRA_TARGET_TAB";
@@ -25,10 +29,28 @@ final class WearInstallerLink {
     static final String EXTRA_INSTALLED_WEAR_TARGET = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_TARGET";
     static final String EXTRA_INSTALLED_WEAR_VERSION = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_VERSION";
     static final String EXTRA_INSTALLED_WEAR_DEVICE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_DEVICE";
+    static final String EXTRA_INSTALLED_WEAR_LITE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_LITE";
+    static final String EXTRA_INSTALLED_WEAR_AT_MS = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_AT_MS";
+
+    static final String INSTALLER_WEAR_STATUS_AUTHORITY = AppUpdater.INSTALLER_PACKAGE + ".wearstatus";
+    static final String METHOD_GET_LAST_WEAR_INSTALL = "getLastWearInstall";
+    static final String KEY_STATUS_VERSION = "version";
+    static final String KEY_STATUS_TARGET = "target";
+    static final String KEY_STATUS_LITE = "lite";
+    static final String KEY_STATUS_DEVICE_LABEL = "deviceLabel";
+    static final String KEY_STATUS_INSTALLED_AT_MS = "installedAtMs";
 
     record HandshakeSession(String targetHint, String expectedVersion, String deviceLabel) {}
 
     record HandshakeBanner(boolean confirmed, String message) {}
+
+    record InstallerWearStatus(
+            ModuleRegistry.Wear transport,
+            String targetHint,
+            String version,
+            boolean lite,
+            String deviceLabel,
+            long installedAtMs) {}
 
     private WearInstallerLink() {}
 
@@ -41,6 +63,13 @@ final class WearInstallerLink {
         if (mode == WearDeviceMode.ANDROID_WATCH) return HINT_ANDROID_WATCH;
         if (mode == WearDeviceMode.XIAOMI_VELA) return HINT_VELA;
         return HINT_AUTO;
+    }
+
+    static ModuleRegistry.Wear transportForTargetHint(String targetHint) {
+        if (HINT_ANDROID_WATCH.equals(targetHint == null ? "" : targetHint.trim())) {
+            return ModuleRegistry.Wear.SPP;
+        }
+        return ModuleRegistry.Wear.VELA;
     }
 
     static boolean hasWearUpdate(String installedWearVersion, String latestWearVersion) {
@@ -60,6 +89,65 @@ final class WearInstallerLink {
         return installerInstalled
                 ? "打开安装助手 · 安装手表 / 手环端"
                 : "安装手表 / 手环端 · 一键下载安装助手";
+    }
+
+    static String buttonLabel(boolean installerInstalled,
+                              WearVersionTracker.Snapshot wearSnap,
+                              String latestWearVersion) {
+        if (wearSnap == null) {
+            return buttonLabel(installerInstalled, "", latestWearVersion);
+        }
+        String effective = wearSnap.effectiveVersion();
+        if (hasWearUpdate(effective, latestWearVersion)) {
+            return buttonLabel(installerInstalled, effective, latestWearVersion);
+        }
+        if (wearSnap.hasPendingInstall() && effective.equals(wearSnap.pendingInstalledVersion())) {
+            return "已刷入 v" + effective + "（打开表端即可同步） · 重装";
+        }
+        return buttonLabel(installerInstalled, wearSnap.version(), latestWearVersion);
+    }
+
+    static InstallerWearStatus parseInstallerWearStatus(
+            String rawVersion,
+            String rawTarget,
+            boolean lite,
+            String rawDeviceLabel,
+            long installedAtMs) {
+        String version = rawVersion == null ? "" : rawVersion.trim();
+        if (!AppUpdater.isVersion(version)) return null;
+        String cleanTarget = HINT_ANDROID_WATCH.equals(rawTarget == null ? "" : rawTarget.trim())
+                ? HINT_ANDROID_WATCH
+                : HINT_VELA;
+        ModuleRegistry.Wear transport = transportForTargetHint(cleanTarget);
+        String deviceLabel = rawDeviceLabel == null ? "" : rawDeviceLabel.trim();
+        return new InstallerWearStatus(
+                transport,
+                cleanTarget,
+                version,
+                transport == ModuleRegistry.Wear.VELA && lite,
+                deviceLabel,
+                Math.max(0L, installedAtMs));
+    }
+
+    static InstallerWearStatus queryInstallerWearStatus(Context context) {
+        if (context == null) return null;
+        try {
+            Bundle reply = context.getContentResolver().call(
+                    Uri.parse("content://" + INSTALLER_WEAR_STATUS_AUTHORITY),
+                    METHOD_GET_LAST_WEAR_INSTALL,
+                    null,
+                    null);
+            if (reply == null) return null;
+            return parseInstallerWearStatus(
+                    reply.getString(KEY_STATUS_VERSION, ""),
+                    reply.getString(KEY_STATUS_TARGET, ""),
+                    reply.getBoolean(KEY_STATUS_LITE, false),
+                    reply.getString(KEY_STATUS_DEVICE_LABEL, ""),
+                    reply.getLong(KEY_STATUS_INSTALLED_AT_MS, 0L));
+        } catch (RuntimeException unavailable) {
+            // Older installer without WearInstallStatusProvider or installer not installed.
+            return null;
+        }
     }
 
     static WearDeviceMode reconcileModeAfterInstall(WearDeviceMode currentMode, String installedTargetHint) {
@@ -98,7 +186,7 @@ final class WearInstallerLink {
                 ? "（刚刷入 v" + session.expectedVersion().trim() + "）" : "";
         if (!serviceRunning) {
             return new HandshakeBanner(false,
-                    "已从安装助手返回" + verNote + "：请点击下方「启动通信」，再在" + device + "上打开「腕上车控」核对首次握手。");
+                    "已记录刷入状态" + verNote + "：请点击下方「启动通信」，再在" + device + "上打开「腕上车控」完成首次握手。");
         }
         if (HINT_ANDROID_WATCH.equals(session.targetHint())) {
             return new HandshakeBanner(false,

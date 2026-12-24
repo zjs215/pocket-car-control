@@ -49,6 +49,14 @@ final class WearableCardModel {
         return !AppUpdater.isVersion(installedWearVersion) && !hasConnectedDevice;
     }
 
+    static boolean shouldShowTopLevelInstallerCta(WearDeviceMode mode,
+                                                  WearVersionTracker.Snapshot wearSnap,
+                                                  String latestWearVersion,
+                                                  boolean hasConnectedDevice) {
+        String effective = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        return shouldShowTopLevelInstallerCta(mode, effective, latestWearVersion, hasConnectedDevice);
+    }
+
     static boolean shouldShowTopLevelBlueOsCta(WearDeviceMode mode,
                                                boolean hasBlueOsTarget,
                                                boolean serviceRunning,
@@ -146,6 +154,32 @@ final class WearableCardModel {
         };
     }
 
+    static String deviceTileSummary(WearDeviceMode mode,
+                                    WearVersionTracker.Snapshot wearSnap,
+                                    String latestWearVersion,
+                                    boolean blueOsBound,
+                                    String blueOsSummary,
+                                    boolean zeppBound,
+                                    String zeppSummary) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        if (WearInstallerLink.supportsInstallerHelper(effective)
+                && wearSnap != null
+                && wearSnap.hasPendingInstall()
+                && effectiveVer.equals(wearSnap.pendingInstalledVersion())
+                && !WearInstallerLink.hasWearUpdate(effectiveVer, latestWearVersion)) {
+            return "已刷入 v" + effectiveVer + " · 待打开";
+        }
+        return deviceTileSummary(
+                effective,
+                effectiveVer,
+                latestWearVersion,
+                blueOsBound,
+                blueOsSummary,
+                zeppBound,
+                zeppSummary);
+    }
+
     static boolean isDeviceTileHighlighted(WearDeviceMode mode,
                                            String installedWearVersion,
                                            String latestWearVersion,
@@ -160,6 +194,17 @@ final class WearableCardModel {
         if (effective == WearDeviceMode.BLUEOS && !blueOsBound) return true;
         if (effective == WearDeviceMode.ZEPP_OS && (!zeppBound || zeppPendingPair)) return true;
         return false;
+    }
+
+    static boolean isDeviceTileHighlighted(WearDeviceMode mode,
+                                           WearVersionTracker.Snapshot wearSnap,
+                                           String latestWearVersion,
+                                           boolean blueOsBound,
+                                           boolean zeppBound,
+                                           boolean zeppPendingPair) {
+        String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        return isDeviceTileHighlighted(
+                mode, effectiveVer, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair);
     }
 
     static String blueOsChannelDescription(boolean bound, String targetSummary, String status) {

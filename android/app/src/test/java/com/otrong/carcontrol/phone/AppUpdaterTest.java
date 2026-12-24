@@ -384,4 +384,47 @@ public class AppUpdaterTest {
         assertEquals("wrist-car-control-vivo-0.7.6.rpk",
                 AppUpdater.parseVivoManifest(reversedJson, false).assetName());
     }
+
+    @Test
+    public void snapshotManualCheckSuppressesFalseAlarmOnPendingInstallAndSoftensOfflineCopy() {
+        AppUpdater.ReleaseInfo phone90 = new AppUpdater.ReleaseInfo(
+                "phone-v0.9.0", "0.9.0", "phone-v0.9.0",
+                "• 蓝牙阈值预设",
+                "pocket-car-control.apk", 2800000L, SAMPLE_SHA,
+                "https://car.otrong.com/phone-v0.9.0/pocket-car-control.apk", false);
+        AppUpdater.ReleaseInfo wear80 = new AppUpdater.ReleaseInfo(
+                "wear-v0.8.0", "0.8.0", "wear-v0.8.0",
+                "• 安装助手同屏布局",
+                "wrist-car-control-watch.apk", 1100000L, WEAR_SHA,
+                "https://car.otrong.com/wear-v0.8.0/wrist-car-control-watch.apk", false);
+        AppUpdater.CheckResult result = new AppUpdater.CheckResult(
+                phone90, wear80, null, List.of(phone90), List.of(wear80), null);
+
+        // Case 1: Installer already flashed v0.8.0 (last handshake was v0.7.8), wrist app not opened yet
+        WearVersionTracker.Snapshot flashedAwaitingOpen = new WearVersionTracker.Snapshot(
+                "0.7.8", WearVersionTracker.LABEL_VELA, false, "0.8.0", "小米手环 9", false);
+        assertFalse("auto-prompt must be suppressed when effectiveVersion matches latest",
+                AppUpdater.shouldPromptWearUpdate(
+                        flashedAwaitingOpen.effectiveVersion(), "0.8.0", "", false, true, false, false));
+
+        AppUpdater.ManualCheckDisplay pendingUpToDate = AppUpdater.buildManualCheckDisplay(
+                "0.9.1", flashedAwaitingOpen, WearDeviceMode.AUTO, result);
+        assertEquals("当前已是最新版本", pendingUpToDate.title());
+        assertEquals("穿戴端：已安装 v0.8.0（在穿戴端打开一次即可完成同步）", pendingUpToDate.wearStatusLine());
+        assertEquals("手机端最近更新 · v0.9.0", pendingUpToDate.sections().get(0).heading());
+
+        // Case 2: External install or disconnected watch with cached v0.7.8 and no installer record
+        WearVersionTracker.Snapshot disconnectedCached = new WearVersionTracker.Snapshot(
+                "0.7.8", WearVersionTracker.LABEL_VELA, false, "", "", false);
+        AppUpdater.ManualCheckDisplay softenedOffline = AppUpdater.buildManualCheckDisplay(
+                "0.9.1", disconnectedCached, WearDeviceMode.AUTO, result);
+        assertEquals("发现穿戴端新版本（待连接确认）", softenedOffline.title());
+        assertTrue(softenedOffline.wearStatusLine().contains("上次连接 v0.7.8 → 最新 v0.8.0"));
+        assertTrue(softenedOffline.wearStatusLine().contains("打开表端即可刷新"));
+
+        String offlinePromptBody = AppUpdater.buildWearUpdateMessage(
+                WearVersionTracker.LABEL_VELA, "0.7.8", false, wear80, false);
+        assertTrue(offlinePromptBody.contains("上次连接：v0.7.8  →  最新版本：v0.8.0"));
+        assertTrue(offlinePromptBody.contains("打开一次「腕上车控」即可自动刷新版本"));
+    }
 }

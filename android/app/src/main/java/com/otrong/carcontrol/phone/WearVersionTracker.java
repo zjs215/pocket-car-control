@@ -9,18 +9,30 @@ import java.util.Set;
 
 /**
  * Persists and resolves the last handshake-reported wearable app version ({@code hello.bandApp})
- * across Vela, Android Watch SPP, vivo BlueOS BLE, and Huami Zepp OS channels so update checks
- * work even when the wearable screen is off or disconnected.
+ * across Vela, Android Watch SPP, vivo BlueOS BLE, and Huami Zepp OS channels, alongside
+ * pending installer-flashed versions awaiting their first wrist open so update prompts never
+ * false-alarm right after installation.
  */
 final class WearVersionTracker {
     static final String KEY_VERSION_VELA = "wearHelloVersion_VELA";
     static final String KEY_VELA_LITE = "wearHelloLite_VELA";
+    static final String KEY_HELLO_AT_VELA = "wearHelloAt_VELA";
     static final String KEY_VERSION_SPP = "wearHelloVersion_SPP";
+    static final String KEY_HELLO_AT_SPP = "wearHelloAt_SPP";
     static final String KEY_VERSION_BLUEOS = "wearHelloVersion_BLUEOS_BLE";
     static final String KEY_BLUEOS_LITE = "wearHelloLite_BLUEOS_BLE";
     static final String KEY_VERSION_ZEPP = "wearHelloVersion_ZEPP_LOOPBACK";
     static final String KEY_LAST_TRANSPORT = "wearHelloLastTransport";
     static final String KEY_BLUEOS_LEGACY_SEEN = "wearBlueOsLegacyHelloSeen";
+
+    static final String KEY_PENDING_VERSION_VELA = "wearPendingInstallVersion_VELA";
+    static final String KEY_PENDING_AT_VELA = "wearPendingInstallAt_VELA";
+    static final String KEY_PENDING_DEVICE_VELA = "wearPendingInstallDevice_VELA";
+    static final String KEY_AUTO_LAUNCH_AT_VELA = "wearPendingAutoLaunchAt_VELA";
+    static final String KEY_PENDING_VERSION_SPP = "wearPendingInstallVersion_SPP";
+    static final String KEY_PENDING_AT_SPP = "wearPendingInstallAt_SPP";
+    static final String KEY_PENDING_DEVICE_SPP = "wearPendingInstallDevice_SPP";
+    static final String KEY_LAST_PENDING_TRANSPORT = "wearPendingLastTransport";
 
     static final String LABEL_BLUEOS = "vivo / iQOO 蓝河手表";
     static final String LABEL_ZEPP = "华米 Amazfit / Zepp 手表";
@@ -33,7 +45,32 @@ final class WearVersionTracker {
         void put(String key, String value);
     }
 
-    record Snapshot(String version, String channelLabel, boolean blueOsLegacySeen) {}
+    record Snapshot(
+            String version,
+            String channelLabel,
+            boolean blueOsLegacySeen,
+            String pendingInstalledVersion,
+            String pendingDeviceLabel,
+            boolean liveConnected) {
+        Snapshot(String version, String channelLabel, boolean blueOsLegacySeen) {
+            this(version, channelLabel, blueOsLegacySeen, "", "", false);
+        }
+
+        boolean hasPendingInstall() {
+            return AppUpdater.isVersion(pendingInstalledVersion)
+                    && (!AppUpdater.isVersion(version)
+                            || AppUpdater.compareVersions(pendingInstalledVersion, version) != 0);
+        }
+
+        String effectiveVersion() {
+            if (hasPendingInstall()
+                    && (!AppUpdater.isVersion(version)
+                            || AppUpdater.compareVersions(pendingInstalledVersion, version) > 0)) {
+                return pendingInstalledVersion.trim();
+            }
+            return version == null ? "" : version.trim();
+        }
+    }
 
     private WearVersionTracker() {}
 
@@ -73,6 +110,14 @@ final class WearVersionTracker {
     }
 
     static boolean recordHello(Store store, ModuleRegistry.Wear transport, String rawBandApp, boolean lite) {
+        return recordHello(store, transport, rawBandApp, lite, System.currentTimeMillis());
+    }
+
+    static boolean recordHello(Store store,
+                               ModuleRegistry.Wear transport,
+                               String rawBandApp,
+                               boolean lite,
+                               long nowMs) {
         if (store == null || transport == null) return false;
         String key = versionKey(transport);
         if (key.isEmpty()) return false;
@@ -103,6 +148,13 @@ final class WearVersionTracker {
                 store.put(key, normalized);
                 changed = true;
             }
+            String helloAtKey = helloAtKey(transport);
+            if (!helloAtKey.isEmpty() && nowMs > 0) {
+                store.put(helloAtKey, Long.toString(nowMs));
+            }
+            if (clearPendingForTransport(store, transport)) {
+                changed = true;
+            }
             if (transport == ModuleRegistry.Wear.BLUEOS_BLE
                     && !store.get(KEY_BLUEOS_LEGACY_SEEN).isEmpty()) {
                 store.put(KEY_BLUEOS_LEGACY_SEEN, "");
@@ -117,6 +169,94 @@ final class WearVersionTracker {
                 store.put(KEY_BLUEOS_LEGACY_SEEN, "1");
                 changed = true;
             }
+        }
+        return changed;
+    }
+
+    static boolean recordPendingInstall(Store store,
+                                        ModuleRegistry.Wear transport,
+                                        String rawVersion,
+                                        boolean lite,
+                                        String deviceLabel,
+                                        long installedAtMs) {
+        if (store == null || (transport != ModuleRegistry.Wear.VELA && transport != ModuleRegistry.Wear.SPP)) {
+            return false;
+        }
+        String normalized = validOrEmpty(rawVersion);
+        if (normalized.isEmpty()) return false;
+
+        long ts = installedAtMs > 0 ? installedAtMs : System.currentTimeMillis();
+        long lastHelloAt = parsePositiveLong(store.get(helloAtKey(transport)));
+        if (lastHelloAt > 0 && ts <= lastHelloAt) {
+            return false;
+        }
+
+        boolean changed = false;
+        if (transport == ModuleRegistry.Wear.VELA) {
+            changed |= markVelaLite(store, lite);
+        }
+
+        String confirmed = validOrEmpty(store.get(versionKey(transport)));
+        if (normalized.equals(confirmed)) {
+            changed |= clearPendingForTransport(store, transport);
+            return changed;
+        }
+
+        String pVerKey = pendingVersionKey(transport);
+        String pAtKey = pendingAtKey(transport);
+        String pDevKey = pendingDeviceKey(transport);
+        String cleanDev = deviceLabel == null ? "" : deviceLabel.trim();
+        String tsStr = Long.toString(ts);
+
+        if (!normalized.equals(store.get(pVerKey))) {
+            store.put(pVerKey, normalized);
+            changed = true;
+        }
+        if (!tsStr.equals(store.get(pAtKey))) {
+            store.put(pAtKey, tsStr);
+            changed = true;
+        }
+        if (!cleanDev.equals(store.get(pDevKey))) {
+            store.put(pDevKey, cleanDev);
+            changed = true;
+        }
+        if (!transport.name().equals(store.get(KEY_LAST_PENDING_TRANSPORT))) {
+            store.put(KEY_LAST_PENDING_TRANSPORT, transport.name());
+            changed = true;
+        }
+        return changed;
+    }
+
+    static boolean consumeAutoLaunchPendingVela(Store store) {
+        if (store == null) return false;
+        String pendingVer = validOrEmpty(store.get(KEY_PENDING_VERSION_VELA));
+        if (pendingVer.isEmpty()) return false;
+        long pendingAt = parsePositiveLong(store.get(KEY_PENDING_AT_VELA));
+        if (pendingAt <= 0) return false;
+        long attemptedAt = parsePositiveLong(store.get(KEY_AUTO_LAUNCH_AT_VELA));
+        if (attemptedAt >= pendingAt) return false;
+        store.put(KEY_AUTO_LAUNCH_AT_VELA, Long.toString(pendingAt));
+        return true;
+    }
+
+    private static boolean clearPendingForTransport(Store store, ModuleRegistry.Wear transport) {
+        String pVerKey = pendingVersionKey(transport);
+        if (pVerKey.isEmpty()) return false;
+        boolean changed = false;
+        if (!store.get(pVerKey).isEmpty()) {
+            store.put(pVerKey, "");
+            changed = true;
+        }
+        String pAtKey = pendingAtKey(transport);
+        if (!pAtKey.isEmpty() && !store.get(pAtKey).isEmpty()) {
+            store.put(pAtKey, "");
+        }
+        String pDevKey = pendingDeviceKey(transport);
+        if (!pDevKey.isEmpty() && !store.get(pDevKey).isEmpty()) {
+            store.put(pDevKey, "");
+        }
+        if (transport.name().equals(store.get(KEY_LAST_PENDING_TRANSPORT))) {
+            store.put(KEY_LAST_PENDING_TRANSPORT, "");
         }
         return changed;
     }
@@ -207,51 +347,91 @@ final class WearVersionTracker {
                             boolean hasZeppTarget,
                             boolean watchOnlyDetected) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        boolean sppLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.SPP);
+        boolean velaLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.VELA);
+        boolean blueLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.BLUEOS_BLE);
+        boolean zeppLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.ZEPP_LOOPBACK);
+
         if (effective == WearDeviceMode.BLUEOS) {
             if (!hasBlueOsTarget || store == null) {
-                return new Snapshot("", LABEL_BLUEOS, false);
+                return new Snapshot("", LABEL_BLUEOS, false, "", "", false);
             }
             String version = validOrEmpty(store.get(KEY_VERSION_BLUEOS));
             boolean legacy = version.isEmpty() && "1".equals(store.get(KEY_BLUEOS_LEGACY_SEEN));
-            return new Snapshot(version, LABEL_BLUEOS, legacy);
+            return new Snapshot(version, LABEL_BLUEOS, legacy, "", "", blueLive);
         }
         if (effective == WearDeviceMode.ZEPP_OS) {
             if (!hasZeppTarget || store == null) {
-                return new Snapshot("", LABEL_ZEPP, false);
+                return new Snapshot("", LABEL_ZEPP, false, "", "", false);
             }
             String version = validOrEmpty(store.get(KEY_VERSION_ZEPP));
-            return new Snapshot(version, LABEL_ZEPP, false);
+            return new Snapshot(version, LABEL_ZEPP, false, "", "", zeppLive);
         }
         if (effective == WearDeviceMode.XIAOMI_VELA) {
             String version = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_VELA));
-            return new Snapshot(version, LABEL_VELA, false);
+            String pending = (store == null || (velaLive && !version.isEmpty()))
+                    ? "" : validOrEmpty(store.get(KEY_PENDING_VERSION_VELA));
+            String pendingDev = pending.isEmpty() || store == null ? "" : store.get(KEY_PENDING_DEVICE_VELA);
+            return new Snapshot(version, LABEL_VELA, false, pending, pendingDev, velaLive);
         }
         if (effective == WearDeviceMode.ANDROID_WATCH) {
             String version = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_SPP));
-            return new Snapshot(version, LABEL_ANDROID_WATCH, false);
+            String pending = (store == null || (sppLive && !version.isEmpty()))
+                    ? "" : validOrEmpty(store.get(KEY_PENDING_VERSION_SPP));
+            String pendingDev = pending.isEmpty() || store == null ? "" : store.get(KEY_PENDING_DEVICE_SPP);
+            return new Snapshot(version, LABEL_ANDROID_WATCH, false, pending, pendingDev, sppLive);
         }
 
-        // AUTO mode: prioritize live session transport, then most recent hello transport, then saved history.
+        // AUTO mode: prioritize live session transport, then fresh pending installer flash,
+        // then most recent hello transport, then saved history.
         String velaVer = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_VELA));
         String sppVer = store == null ? "" : validOrEmpty(store.get(KEY_VERSION_SPP));
-        boolean sppLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.SPP);
-        boolean velaLive = liveTransports != null && liveTransports.contains(ModuleRegistry.Wear.VELA);
+        String velaPending = store == null ? "" : validOrEmpty(store.get(KEY_PENDING_VERSION_VELA));
+        String sppPending = store == null ? "" : validOrEmpty(store.get(KEY_PENDING_VERSION_SPP));
+        String velaPendingDev = (store == null || velaPending.isEmpty()) ? "" : store.get(KEY_PENDING_DEVICE_VELA);
+        String sppPendingDev = (store == null || sppPending.isEmpty()) ? "" : store.get(KEY_PENDING_DEVICE_SPP);
         String lastTransport = store == null ? "" : store.get(KEY_LAST_TRANSPORT);
+        String lastPendingTransport = store == null ? "" : store.get(KEY_LAST_PENDING_TRANSPORT);
 
-        if (sppLive && !sppVer.isEmpty()) return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false);
-        if (velaLive && !velaVer.isEmpty()) return new Snapshot(velaVer, LABEL_VELA, false);
-        if (ModuleRegistry.Wear.SPP.name().equals(lastTransport) && !sppVer.isEmpty()) {
-            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false);
+        if (sppLive && !sppVer.isEmpty()) {
+            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false, "", "", true);
         }
-        if (ModuleRegistry.Wear.VELA.name().equals(lastTransport) && !velaVer.isEmpty()) {
-            return new Snapshot(velaVer, LABEL_VELA, false);
+        if (velaLive && !velaVer.isEmpty()) {
+            return new Snapshot(velaVer, LABEL_VELA, false, "", "", true);
         }
-        if (watchOnlyDetected && !sppVer.isEmpty()) {
-            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false);
+
+        long velaHelloAt = store == null ? 0L : parsePositiveLong(store.get(KEY_HELLO_AT_VELA));
+        long sppHelloAt = store == null ? 0L : parsePositiveLong(store.get(KEY_HELLO_AT_SPP));
+        long velaPendingAt = store == null ? 0L : parsePositiveLong(store.get(KEY_PENDING_AT_VELA));
+        long sppPendingAt = store == null ? 0L : parsePositiveLong(store.get(KEY_PENDING_AT_SPP));
+
+        if (ModuleRegistry.Wear.SPP.name().equals(lastPendingTransport)
+                && !sppPending.isEmpty()
+                && sppPendingAt > velaHelloAt) {
+            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false, sppPending, sppPendingDev, false);
         }
-        if (!velaVer.isEmpty()) return new Snapshot(velaVer, LABEL_VELA, false);
-        if (!sppVer.isEmpty()) return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false);
-        return new Snapshot("", watchOnlyDetected ? LABEL_ANDROID_WATCH : LABEL_GENERIC, false);
+        if (ModuleRegistry.Wear.VELA.name().equals(lastPendingTransport)
+                && !velaPending.isEmpty()
+                && velaPendingAt > sppHelloAt) {
+            return new Snapshot(velaVer, LABEL_VELA, false, velaPending, velaPendingDev, false);
+        }
+
+        if (ModuleRegistry.Wear.SPP.name().equals(lastTransport) && (!sppVer.isEmpty() || !sppPending.isEmpty())) {
+            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false, sppPending, sppPendingDev, false);
+        }
+        if (ModuleRegistry.Wear.VELA.name().equals(lastTransport) && (!velaVer.isEmpty() || !velaPending.isEmpty())) {
+            return new Snapshot(velaVer, LABEL_VELA, false, velaPending, velaPendingDev, false);
+        }
+        if (watchOnlyDetected && (!sppVer.isEmpty() || !sppPending.isEmpty())) {
+            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false, sppPending, sppPendingDev, false);
+        }
+        if (!velaVer.isEmpty() || !velaPending.isEmpty()) {
+            return new Snapshot(velaVer, LABEL_VELA, false, velaPending, velaPendingDev, false);
+        }
+        if (!sppVer.isEmpty() || !sppPending.isEmpty()) {
+            return new Snapshot(sppVer, LABEL_ANDROID_WATCH, false, sppPending, sppPendingDev, false);
+        }
+        return new Snapshot("", watchOnlyDetected ? LABEL_ANDROID_WATCH : LABEL_GENERIC, false, "", "", false);
     }
 
     private static String versionKey(ModuleRegistry.Wear transport) {
@@ -263,10 +443,52 @@ final class WearVersionTracker {
         };
     }
 
+    private static String helloAtKey(ModuleRegistry.Wear transport) {
+        return switch (transport) {
+            case VELA -> KEY_HELLO_AT_VELA;
+            case SPP -> KEY_HELLO_AT_SPP;
+            default -> "";
+        };
+    }
+
+    private static String pendingVersionKey(ModuleRegistry.Wear transport) {
+        return switch (transport) {
+            case VELA -> KEY_PENDING_VERSION_VELA;
+            case SPP -> KEY_PENDING_VERSION_SPP;
+            default -> "";
+        };
+    }
+
+    private static String pendingAtKey(ModuleRegistry.Wear transport) {
+        return switch (transport) {
+            case VELA -> KEY_PENDING_AT_VELA;
+            case SPP -> KEY_PENDING_AT_SPP;
+            default -> "";
+        };
+    }
+
+    private static String pendingDeviceKey(ModuleRegistry.Wear transport) {
+        return switch (transport) {
+            case VELA -> KEY_PENDING_DEVICE_VELA;
+            case SPP -> KEY_PENDING_DEVICE_SPP;
+            default -> "";
+        };
+    }
+
     private static String validOrEmpty(String raw) {
         if (raw == null) return "";
         String trimmed = raw.trim();
         return AppUpdater.isVersion(trimmed) ? trimmed : "";
+    }
+
+    private static long parsePositiveLong(String raw) {
+        if (raw == null || raw.isBlank()) return 0L;
+        try {
+            long parsed = Long.parseLong(raw.trim());
+            return Math.max(0L, parsed);
+        } catch (NumberFormatException malformed) {
+            return 0L;
+        }
     }
 
     private static String normalizeAddress(String address) {

@@ -35,6 +35,8 @@ final class WatchAdb extends AbsAdbConnectionManager {
     private static final int CHUNK_SIZE = 32 * 1024;
     private static final int MAX_REPLY_SIZE = 64 * 1024;
     private static final String WATCH_PACKAGE = InstallTarget.WATCH.packageName;
+    static final String WATCH_LAUNCH_COMMAND = "am start -n "
+            + WATCH_PACKAGE + "/com.garage.watchcontrol.WatchActivity";
     private static final String LIST_APP = "pm list packages --show-versioncode " + WATCH_PACKAGE;
     private static final Pattern APP_LINE = Pattern.compile("^package:"
             + Pattern.quote(WATCH_PACKAGE) + "\\s+versionCode:(\\d+)\\s*$", Pattern.MULTILINE);
@@ -88,6 +90,12 @@ final class WatchAdb extends AbsAdbConnectionManager {
         }
         if (!Arrays.asList(response.replace("\r", "").split("\n")).contains("Success")) {
             throw new InstallFailure(describeInstallFailure(response));
+        }
+        try {
+            // Best-effort foreground launch so the watch immediately sends its SPP hello handshake
+            // to the paired phone without waiting for the user to manually tap the wrist icon.
+            command(WATCH_LAUNCH_COMMAND);
+        } catch (Exception ignored) {
         }
         if (versionCode == 0) return new Result(model, false);
         try {
