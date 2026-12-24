@@ -246,6 +246,8 @@ final class SettingsPageController {
                 host::checkForUpdates);
         ui.addSettingsRow(about, AppNotices.SUPPORT_ROW_TITLE, AppNotices.SUPPORT_ROW_SUBTITLE,
                 this::showSupportDialog);
+        ui.addSettingsRow(about, SocialFollowHub.SETTINGS_ROW_TITLE, SocialFollowHub.SETTINGS_ROW_SUBTITLE,
+                () -> SocialFollowHub.show(activity, dialogs));
         ui.addSettingsRow(about, "意见反馈与日志上报", "反馈控车异常（自动带当前组件快照）或申请新车适配",
                 this::showFeedbackDialog);
         ui.addSettingsRow(about, LegalDocuments.HUB_ROW_TITLE, LegalDocuments.HUB_ROW_SUBTITLE,

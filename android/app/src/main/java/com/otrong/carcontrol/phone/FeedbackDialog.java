@@ -603,8 +603,10 @@ final class FeedbackDialog {
         dialogs.builder()
                 .setTitle("反馈提交成功")
                 .setMessage("您的" + artifactLabel + "已同步至开发者看板。\n\n反馈单号：" + idText
-                        + "\n\n如需在微信/QQ 交流群跟进进度，直接发送该反馈单号即可快速定位。")
+                        + "\n\n如需跟进进度可保留该单号；也可关注微信公众号，第一时间获取新品牌上线与版本更新通知。")
                 .setNegativeButton("完成", null)
+                .setNeutralButton("关注公众号", (d, w) ->
+                        SocialFollowHub.show(activity, dialogs, SocialFollowHub.Channel.WECHAT))
                 .setPositiveButton("复制单号", (d, w) -> {
                     copyToClipboard(activity, "口袋车控反馈单号", idText);
                     Toast.makeText(activity, "已复制反馈单号 " + idText, Toast.LENGTH_SHORT).show();
