@@ -146,6 +146,9 @@ final class WatchProtocol {
     record WatchScale(boolean roundScreen, int diameterPx, float density) {
         static final float DESIGN_WIDTH = 336.0f;
 
+        record RoundControlMetrics(int sidePad336, int orb336, int icon336, int tileHeight336,
+                                   int label336, int hint336, float tileTextScale) {}
+
         int px(int design336, int rectDp) {
             if (!roundScreen) return Math.round(rectDp * density);
             int safeDial = diameterPx > 0 ? diameterPx : 466;
@@ -158,25 +161,69 @@ final class WatchProtocol {
         }
 
         int roundOrb336(int actionCount) {
-            return actionCount <= 1 ? 64 : actionCount == 2 ? 52 : actionCount == 3 ? 38 : 42;
+            return actionCount <= 1 ? 64 : actionCount == 2 ? 56 : actionCount == 3 ? 48 : actionCount == 4 ? 46 : 44;
         }
 
         int roundIcon336(int actionCount) {
-            return actionCount <= 1 ? 52 : actionCount == 2 ? 42 : actionCount == 3 ? 30 : 34;
+            return actionCount <= 1 ? 48 : actionCount == 2 ? 42 : actionCount == 3 ? 36 : actionCount == 4 ? 36 : 34;
         }
 
         int roundLabel336(int actionCount) {
-            return actionCount <= 1 ? 18 : actionCount == 2 ? 16 : actionCount == 3 ? 13 : 14;
+            return actionCount <= 1 ? 19 : actionCount == 2 ? 17 : actionCount == 3 ? 16 : actionCount == 4 ? 16 : 15;
+        }
+
+        int roundHint336(int actionCount) {
+            return actionCount <= 1 ? 14 : actionCount <= 4 ? 13 : 12;
+        }
+
+        int roundTileHeight336(int actionCount) {
+            return actionCount <= 1 ? 116 : actionCount == 2 ? 106 : actionCount == 3 ? 100 : actionCount == 4 ? 94 : 90;
+        }
+
+        static int roundControlsSidePadding336(int actionCount) {
+            return actionCount <= 3 ? 22 : 26;
+        }
+
+        RoundControlMetrics roundControlMetrics336(int actionCount, float rawScale) {
+            float clampedScale = Math.max(0.85f, Math.min(1.26f, rawScale));
+            boolean multiRow = actionCount >= 4;
+            float geomScale = multiRow
+                    ? 1.0f + (clampedScale - 1.0f) * 0.55f
+                    : 1.0f + (clampedScale - 1.0f) * 0.72f;
+            float tileTextScale = multiRow ? Math.min(clampedScale, 1.18f) : clampedScale;
+            int orb = Math.round(roundOrb336(actionCount) * geomScale);
+            int icon = Math.round(roundIcon336(actionCount) * geomScale);
+            int tileHeight = Math.round(roundTileHeight336(actionCount) * geomScale);
+            if (multiRow) {
+                orb = Math.min(49, orb);
+                icon = Math.min(39, icon);
+                tileHeight = Math.min(105, tileHeight);
+            }
+            return new RoundControlMetrics(
+                    roundControlsSidePadding336(actionCount),
+                    Math.max(24, orb),
+                    Math.max(18, icon),
+                    Math.max(64, tileHeight),
+                    roundLabel336(actionCount),
+                    roundHint336(actionCount),
+                    tileTextScale);
         }
 
         static int roundControlsEstimatedHeight336(int actionCount, boolean withHint) {
-            int orb = actionCount <= 1 ? 56 : actionCount == 2 ? 46 : actionCount == 3 ? 34 : 38;
-            int labelLine = actionCount <= 1 ? 21 : actionCount == 2 ? 19 : actionCount == 3 ? 16 : 17;
-            int rowHeight = orb + 10 + labelLine + (withHint ? 14 : 0);
+            return roundControlsEstimatedHeight336(actionCount, withHint, 1.0f);
+        }
+
+        static int roundControlsEstimatedHeight336(int actionCount, boolean withHint, float textScale) {
+            WatchScale probe = new WatchScale(true, 466, 2.0f);
+            RoundControlMetrics m = probe.roundControlMetrics336(actionCount, textScale);
+            int labelLine = Math.round((m.label336() + 3) * m.tileTextScale());
+            int hintLine = withHint ? Math.round((m.hint336() + 2) * m.tileTextScale()) : 0;
+            int contentHeight = m.orb336() + 10 + labelLine + hintLine;
+            int rowHeight = Math.max(m.tileHeight336(), contentHeight);
             int rows = actionCount <= 3 ? 1 : 2;
             int gridHeight = rows * rowHeight + (rows > 1 ? 8 : 0);
-            // top/bottom padding (14 + 14) + topPill (~26) + settingsPill (~36) + margins (~8)
-            return 90 + gridHeight;
+            // top/bottom padding (14 + 14) + topPill (~30) + settingsPill (~40) + margins (~8)
+            return 106 + gridHeight;
         }
     }
 
@@ -422,12 +469,63 @@ final class WatchProtocol {
         return !custom.isEmpty() ? custom : controlLabel(action, direction);
     }
 
+    static final String SCALE_AUTO = "AUTO";
+    static final String SCALE_SMALL = "S";
+    static final String SCALE_MEDIUM = "M";
+    static final String SCALE_LARGE = "L";
+    static final String SCALE_XL = "XL";
+
+    static String normalizeLocalTextScale(String raw) {
+        if (raw == null) return SCALE_AUTO;
+        return switch (raw.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case SCALE_SMALL -> SCALE_SMALL;
+            case SCALE_MEDIUM -> SCALE_MEDIUM;
+            case SCALE_LARGE -> SCALE_LARGE;
+            case SCALE_XL -> SCALE_XL;
+            default -> SCALE_AUTO;
+        };
+    }
+
+    static float scaleFactorForToken(String token) {
+        if (token == null) return 1.0f;
+        return switch (token.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case SCALE_SMALL -> 0.90f;
+            case SCALE_LARGE -> 1.14f;
+            case SCALE_XL -> 1.24f;
+            default -> 1.0f;
+        };
+    }
+
     static float textScaleFactor(JSONObject dial) {
         if (dial == null) return 1.0f;
-        return switch (dial.optString("scale", "M").trim().toUpperCase(java.util.Locale.ROOT)) {
-            case "S" -> 0.90f;
-            case "L" -> 1.14f;
-            default -> 1.0f;
+        return scaleFactorForToken(dial.optString("scale", SCALE_MEDIUM));
+    }
+
+    static float resolveEffectiveTextScale(JSONObject dial, String localOverride) {
+        String normalized = normalizeLocalTextScale(localOverride);
+        if (!SCALE_AUTO.equals(normalized)) {
+            return scaleFactorForToken(normalized);
+        }
+        return textScaleFactor(dial);
+    }
+
+    static String dialScaleShortLabel(JSONObject dial) {
+        String token = dial == null ? SCALE_MEDIUM : dial.optString("scale", SCALE_MEDIUM).trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (token) {
+            case SCALE_SMALL -> "紧凑 S";
+            case SCALE_LARGE -> "大字 L";
+            case SCALE_XL -> "特大 XL";
+            default -> "标准 M";
+        };
+    }
+
+    static String localTextScaleSummary(String localOverride, JSONObject dial) {
+        return switch (normalizeLocalTextScale(localOverride)) {
+            case SCALE_SMALL -> "紧凑 (S)";
+            case SCALE_MEDIUM -> "标准 (M)";
+            case SCALE_LARGE -> "大字 (L)";
+            case SCALE_XL -> "特大 (XL)";
+            default -> "跟随手机（" + dialScaleShortLabel(dial) + "）";
         };
     }
 
