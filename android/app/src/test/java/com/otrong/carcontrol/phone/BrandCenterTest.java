@@ -37,7 +37,7 @@ public final class BrandCenterTest {
                 "icar", "yipai", "arcfox", "aion", "trumpchi", "svw", "jiyue", "wuling", "jetour",
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea");
-        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 3, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -483,6 +483,9 @@ public final class BrandCenterTest {
         BrandPack nioV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("nio-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "尾门", "车窗", "寻车", "一键除雪", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(nioV1));
+        BrandPack nioV2 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("nio-v2.brandpack")));
+        assertEquals(List.of("车况", ForegroundLaunchPolicy.FEATURE_TAG, "车锁", "空调", "尾门", "车窗", "寻车", "一键除雪", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(nioV2));
 
         BrandPack onvoV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("onvo-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "后备箱", "车窗", "寻车", "车辆守卫", "语音", "快捷磁贴"),

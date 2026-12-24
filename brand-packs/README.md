@@ -6,7 +6,7 @@
 - [深蓝汽车 v4](deepal-v4.brandpack)
 - [长安引力域 v3](changan-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [长城汽车 v1](gwm-v1.brandpack)
-- [蔚来 v1](nio-v1.brandpack)
+- [蔚来 v2](nio-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [乐道 v1](onvo-v1.brandpack)
 - [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [岚图 v1](voyah-v1.brandpack)
@@ -65,7 +65,9 @@
 
 长城汽车官方 App 签名证书 SHA-256 为 `3f22fc746f95bb0eab0dec0fb49fe71b7f8a7dc9d7e19feab1e36e20adf99267`。APK 经加固，登录后的官方小组件真实回读、按钮可点击性与高亮态语义、穿戴通信及实车动作仍待车主在安全环境下验证。
 
-## 蔚来 v1
+## 蔚来 v2（需跳转官方 App 执行）
+
+> **使用条件标记（`foregroundLaunch: true`）**：蔚来官方小组件车控按钮（`RbAwActionChannelImpl`）均通过前台 Activity `PendingIntent` 拉起蔚来 App 执行（仅刷新为后台广播）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合穿戴、语音或系统快捷磁贴**即可顺畅完成控车。
 
 官方 App 6.11.1（61101，`cn.com.weilaihui3`），支持官方 4x2 中号小组件 `com.kcube.app.widget.AppWidgetProviderA`（布局 `appwidget_layout_a`）。请先在蔚来 App 登录并绑定车辆，再在口袋车控添加 4x2 中号小组件；不要绑定 2x2 小号（无车控按钮）或 4x4 大号小组件。
 
