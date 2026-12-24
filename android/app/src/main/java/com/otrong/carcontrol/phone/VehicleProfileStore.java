@@ -141,7 +141,8 @@ final class VehicleProfileStore {
             new PrefKey(GenericKeyAutomation.KEY_LOCK, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_NOTICE_DISMISSED, KeyType.BOOLEAN),
-            new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT));
+            new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT),
+            new PrefKey(GenericKeyAutomation.KEY_PROBE_SENSITIVITY, KeyType.STRING));
 
     record MigrationResult(boolean ranMigration, int migratedCount, String activeVehicleId) {}
 

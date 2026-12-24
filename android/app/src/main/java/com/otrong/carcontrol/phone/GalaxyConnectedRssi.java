@@ -20,6 +20,7 @@ final class GalaxyConnectedRssi {
     private static final long READ_TIMEOUT_MS = 2_500L;
     private static final long RETRY_MS = 2_500L;
     static final long PROBE_RETRY_MS = 900L;
+    static final long PROBE_PASSIVE_REARM_MS = 2_000L;
     private static final long BOND_CHECK_TIMEOUT_MS = 8_000L;
     private static final int MAX_CONSECUTIVE_READ_FAILURES = 4;
 
@@ -106,12 +107,14 @@ final class GalaxyConnectedRssi {
         }
         probeMode = enabled;
     }
+
     boolean probeMode() { return probeMode; }
 
     /**
-     * When enabled in probeMode, uses {@code autoConnect = true} so Android offloads the bonded
-     * key's identity/IRK to the Bluetooth controller whitelist with zero CPU wake polling.
-     * Switching modes while still connecting immediately re-opens GATT in the requested mode.
+     * When enabled in {@code probeMode}, uses {@code autoConnect = true} so Android offloads the
+     * bonded key's identity/IRK to the Bluetooth controller whitelist with zero CPU wake polling.
+     * Switching modes while still connecting immediately re-opens GATT in the requested mode
+     * without interrupting an already-established connection.
      */
     void setAutoConnect(boolean enabled) {
         boolean next = probeMode && enabled;
@@ -119,16 +122,27 @@ final class GalaxyConnectedRssi {
             autoConnect = next;
             if (gatt != null && !connected) {
                 close();
+            }
+            if (!next) {
                 nextAttemptAt = 0L;
             }
         }
     }
+
     boolean autoConnect() { return autoConnect; }
 
-    /** Exposes remaining backoff delay for DIRECT_FAST retries so service ticks align to 900ms. */
+    /**
+     * Exposes remaining delay for {@code DIRECT_FAST} retry or direct-connect timeout so service
+     * ticks align to {@link #PROBE_RETRY_MS} (900ms) / {@link #PROBE_CONNECT_TIMEOUT_MS} (2.5s).
+     * Always returns {@code -1L} in {@code PASSIVE_STANDBY} ({@code autoConnect = true}).
+     */
     long remainingRetryDelayMs(long nowElapsedMs) {
-        if (gatt != null || autoConnect || nextAttemptAt <= nowElapsedMs) return -1L;
-        return nextAttemptAt - nowElapsedMs;
+        if (!probeMode || autoConnect || connected) return -1L;
+        if (gatt == null) {
+            return nextAttemptAt > nowElapsedMs ? nextAttemptAt - nowElapsedMs : -1L;
+        }
+        long remainTimeout = (connectAt + PROBE_CONNECT_TIMEOUT_MS) - nowElapsedMs;
+        return Math.max(250L, remainTimeout);
     }
 
     boolean connected() { return connected; }
@@ -171,7 +185,8 @@ final class GalaxyConnectedRssi {
             long settleMs = probeMode ? 0L : READY_SETTLE_MS;
             if (now < nextAttemptAt || now - readySince < settleMs) return;
             boolean useAutoConnect = probeMode && autoConnect;
-            nextAttemptAt = now + (probeMode ? PROBE_RETRY_MS : RETRY_MS);
+            long retryMs = !probeMode ? RETRY_MS : (useAutoConnect ? PROBE_PASSIVE_REARM_MS : PROBE_RETRY_MS);
+            nextAttemptAt = now + retryMs;
             try {
                 BluetoothDevice enrolled = adapter.getRemoteDevice(address);
                 checkingOriginalBond = !probeMode && !stillSameConnectedVehicle.getAsBoolean();
@@ -236,7 +251,9 @@ final class GalaxyConnectedRssi {
     }
 
     private void retryLater(long now, String reason) {
-        nextAttemptAt = now + (probeMode ? PROBE_RETRY_MS : RETRY_MS);
+        boolean useAutoConnect = probeMode && autoConnect;
+        long retryMs = !probeMode ? RETRY_MS : (useAutoConnect ? PROBE_PASSIVE_REARM_MS : PROBE_RETRY_MS);
+        nextAttemptAt = now + retryMs;
         close();
         status = reason;
     }

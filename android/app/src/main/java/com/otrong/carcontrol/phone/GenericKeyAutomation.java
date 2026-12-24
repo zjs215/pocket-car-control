@@ -34,6 +34,7 @@ final class GenericKeyAutomation {
     static final String KEY_NEAR_QUICK_NOTICE = "genericKey.nearQuickNotice";
     static final String KEY_NOTICE_DISMISSED = "genericKey.noticeDismissed";
     static final String KEY_POCKET_UNLOCK = "genericKey.pocketUnlock";
+    static final String KEY_PROBE_SENSITIVITY = "genericKey.probeSensitivity";
     static final String KEY_MONITORING = "genericKey.monitoring";
     static final String PLAN_PREFS_NAME = "genericUnlockProfiles";
     static final String RUN_ID = "genericKeyRunId";
@@ -112,6 +113,19 @@ final class GenericKeyAutomation {
 
     Run run() { return run; }
     boolean unlock() { return prefs.getBoolean(KEY_UNLOCK, false); }
+
+    GenericKeyProbePolicy.Sensitivity probeSensitivity() {
+        return GenericKeyProbePolicy.Sensitivity.fromId(
+                prefs.getString(KEY_PROBE_SENSITIVITY, GenericKeyProbePolicy.Sensitivity.AUTO.id));
+    }
+
+    void setProbeSensitivity(GenericKeyProbePolicy.Sensitivity sensitivity) {
+        GenericKeyProbePolicy.Sensitivity target = sensitivity == null
+                ? GenericKeyProbePolicy.Sensitivity.AUTO : sensitivity;
+        if (probeSensitivity() == target) return;
+        prefs.edit().putString(KEY_PROBE_SENSITIVITY, target.id).apply();
+        recheckMonitoring();
+    }
     boolean lock() { return prefs.getBoolean(KEY_LOCK, false); }
 
     boolean nearQuickNoticeEnabled() {
@@ -375,6 +389,7 @@ final class GenericKeyAutomation {
         return "通用蓝牙钥匙(" + app.brand.name + "): 规则有效=" + current.isValid()
                 + " | 匹配模式=" + current.matchMode().id
                 + " | 息屏硬件过滤=" + current.hasScreenOffHardwareFilter()
+                + " | 探测灵敏度=" + probeSensitivity().id
                 + " | 关联车机蓝牙=" + current.hasCarAudio()
                 + " | GATT在线=" + isGattKeyConnected()
                 + " | 车卡核对=" + cardState().name()
