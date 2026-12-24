@@ -188,8 +188,22 @@ final class LiAuto {
                    Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
                    Map<String, WidgetIcons.Match> textMatches,
                    Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
-                   boolean foregroundLaunch, Set<CarAction> statelessTapActions,
+                   boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
+                   Set<CarAction> statelessTapActions,
                    ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<String, WidgetIcons.Match> textMatches,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> statelessTapActions,
+                ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    textMatches, actionLabels, loading, minutePrecision, foregroundLaunch, Set.of(),
+                    statelessTapActions, confirmOverlay, doubleTapConfirm);
+        }
         Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                 String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                 String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -226,6 +240,15 @@ final class LiAuto {
 
         boolean isStatelessTap(CarAction action) {
             return action != null && statelessTapActions != null && statelessTapActions.contains(action);
+        }
+
+        boolean hasActionLevelForegroundRules() {
+            return foregroundLaunchActions != null && !foregroundLaunchActions.isEmpty();
+        }
+
+        boolean requiresForegroundForAction(CarAction action) {
+            return foregroundLaunch
+                    || (action != null && foregroundLaunchActions != null && foregroundLaunchActions.contains(action));
         }
 
         WidgetIcons.Match matchTextLabel(String rawLabel) {
@@ -441,6 +464,8 @@ final class LiAuto {
                 throw new JSONException("无效的前台跳转配置");
             }
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
+            Set<CarAction> foregroundLaunchActions = parseForegroundLaunchActions(
+                    value, actionLabels.keySet(), vehicleType);
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
                     ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet(), vehicleType)
                     : null;
@@ -456,8 +481,34 @@ final class LiAuto {
                     Collections.unmodifiableMap(new LinkedHashMap<>(textMatches)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(actionLabels)),
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
-                    foregroundLaunch, Collections.unmodifiableSet(statelessTapActions),
+                    foregroundLaunch, foregroundLaunchActions, Collections.unmodifiableSet(statelessTapActions),
                     confirmOverlay, doubleTapConfirm);
+        }
+
+        private static Set<CarAction> parseForegroundLaunchActions(
+                JSONObject value,
+                Set<CarAction> declaredActions,
+                VehicleType vehicleType) throws JSONException {
+            if (!value.has("foregroundLaunchActions") || value.isNull("foregroundLaunchActions")) {
+                return Set.of();
+            }
+            Object raw = value.get("foregroundLaunchActions");
+            if (!(raw instanceof org.json.JSONArray arr)) {
+                throw new JSONException("无效的前台跳转动作配置");
+            }
+            Set<CarAction> parsed = java.util.EnumSet.noneOf(CarAction.class);
+            for (int i = 0; i < arr.length(); i++) {
+                Object item = arr.get(i);
+                if (!(item instanceof String actionId) || actionId.isBlank()) {
+                    throw new JSONException("无效的前台跳转动作配置");
+                }
+                CarAction action = CarAction.fromBrandPackActionId(actionId.trim(), vehicleType);
+                if (action == null || !declaredActions.contains(action)) {
+                    throw new JSONException("前台跳转动作未在 actions 中声明: " + actionId);
+                }
+                parsed.add(action);
+            }
+            return Collections.unmodifiableSet(parsed);
         }
 
         private static boolean supportsOpenClose(CarAction action) {

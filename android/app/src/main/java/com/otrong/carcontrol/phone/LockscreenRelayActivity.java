@@ -2,13 +2,15 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
 /**
  * Minimal translucent relay Activity used for {@code foregroundLaunch} vehicle commands triggered
- * while the phone keyguard is locked.
+ * while the phone keyguard is locked, plus an isolated {@code EXTRA_DRY_RUN} 15-second lockscreen
+ * self-test mode that never touches {@link ActionRouter} or {@link GalaxyWidgets}.
  *
  * <p>Uses modern {@link #setShowWhenLocked(boolean)} and {@link #setTurnScreenOn(boolean)} flags
  * together with {@link KeyguardManager#requestDismissKeyguard} so wearable Bluetooth Smart Lock
@@ -19,12 +21,18 @@ import android.os.Looper;
 public final class LockscreenRelayActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean settled;
+    private boolean dryRun;
+    private long dryRunSessionId;
     private final Runnable timeoutTask = () -> {
         if (!settled && !isFinishing() && !isDestroyed()) {
             settled = true;
-            GarageApp app = (GarageApp) getApplication();
-            if (app.actions != null) {
-                app.actions.onLockscreenRelayTimeout();
+            if (dryRun) {
+                LockscreenExpectationAndSelfTest.onDryRunRelayCancelledOrTimeout(dryRunSessionId);
+            } else {
+                GarageApp app = (GarageApp) getApplication();
+                if (app.actions != null) {
+                    app.actions.onLockscreenRelayTimeout();
+                }
             }
             finish();
             overridePendingTransition(0, 0);
@@ -34,8 +42,17 @@ public final class LockscreenRelayActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Intent incoming = getIntent();
+        dryRun = incoming != null && incoming.getBooleanExtra(LockscreenExpectationAndSelfTest.EXTRA_DRY_RUN, false);
+        dryRunSessionId = incoming == null
+                ? 0L : incoming.getLongExtra(LockscreenExpectationAndSelfTest.EXTRA_DRY_RUN_SESSION_ID, 0L);
+
         setShowWhenLocked(true);
         setTurnScreenOn(true);
+
+        if (dryRun) {
+            LockscreenExpectationAndSelfTest.onDryRunRelayCreated(dryRunSessionId);
+        }
 
         handler.postDelayed(timeoutTask, ForegroundLaunchPolicy.RELAY_TIMEOUT_MS);
 
@@ -67,6 +84,13 @@ public final class LockscreenRelayActivity extends Activity {
         if (settled || isFinishing() || isDestroyed()) return;
         settled = true;
         handler.removeCallbacks(timeoutTask);
+        if (dryRun) {
+            // Physical redline: Dry-Run self-test NEVER invokes ActionRouter or GalaxyWidgets.
+            LockscreenExpectationAndSelfTest.onDryRunRelayUnlocked(dryRunSessionId);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         boolean deferFinish = false;
         try {
             if (app.actions != null) {
@@ -91,6 +115,12 @@ public final class LockscreenRelayActivity extends Activity {
         if (settled || isFinishing() || isDestroyed()) return;
         settled = true;
         handler.removeCallbacks(timeoutTask);
+        if (dryRun) {
+            LockscreenExpectationAndSelfTest.onDryRunRelayCancelledOrTimeout(dryRunSessionId);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         if (app.actions != null) {
             app.actions.onLockscreenRelayCancelled(reason);
         }

@@ -2168,8 +2168,9 @@ final class BrandCenterUi {
         }
         addConfirmRow(details, "参考测试样本", officialTarget + "（不限制官方 App 版本）", colors);
 
-        if (pack.controls() != null && pack.controls().foregroundLaunch()) {
-            addConfirmRow(details, "使用条件", ForegroundLaunchPolicy.CONFIRM_CONDITION_COPY, colors);
+        String lockscreenCondition = LockscreenExpectationAndSelfTest.brandCenterConditionCopy(pack);
+        if (!lockscreenCondition.isEmpty()) {
+            addConfirmRow(details, "锁屏与使用条件", lockscreenCondition, colors);
         }
         if (features != null && !features.isEmpty()) {
             addConfirmRow(details, "支持功能", String.join("、", features), colors);

@@ -2084,9 +2084,11 @@ public final class MainActivity extends Activity {
             CarAction action = entry.getKey();
             BrandAdapter.Target target = entry.getValue().target();
             String label = confirmationLabel(action, entry.getValue());
+            String displayLabel = LockscreenExpectationAndSelfTest.decorateConfirmationActionLabel(
+                    app.brand, action, target, label, LockscreenExpectationAndSelfTest.isHarmonyNextContainer());
             ConfirmationCoordinator.Settings initial = app.actions.confirmations.confirmationSettings(action, target);
             LinearLayout line = row();
-            line.addView(text(label, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(text(displayLabel, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
             Switch wearable = addConfirmationSwitch(line, label + "穿戴确认", initial.wearable(), switchWidth);
             Switch voice = null;
             if (app.actions.hasVoiceCommand(action, target)) {
@@ -2151,6 +2153,11 @@ public final class MainActivity extends Activity {
             };
             syncOverlayRow.run();
             foregroundLaunch.setOnCheckedChangeListener((buttonView, isChecked) -> syncOverlayRow.run());
+            Button lockscreenSelfTestBtn = button("锁屏预期、双主体权限与 15 秒接力自测",
+                    () -> LockscreenExpectationAndSelfTest.showSelfTestAndGuideDialog(
+                            this, app, dialogs, ui,
+                            quickTilesSection == null ? null : quickTilesSection::openQuickTilesPicker));
+            add(fields, lockscreenSelfTestBtn, 6);
         }
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
