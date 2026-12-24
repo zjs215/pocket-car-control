@@ -2,14 +2,19 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -25,29 +30,28 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
- * Unified Multi-Vehicle Archive Manager & Quick-Switch UI Controller serving both the Phone
- * Cockpit (header title, capsule bar, unbound/official-card standalone fleet strip) and Settings.
+ * Unified "我的车库" (My Garage) bottom-sheet & quick-switch UI controller serving both the Phone
+ * Cockpit (top title tap, capsule bar, unbound/official-card standalone fleet strip) and Settings.
  *
- * <p>Covers the complete lifecycle across four-wheel cars ({@link VehicleType#CAR}) and two-wheel
- * electric vehicles ({@link VehicleType#TWO_WHEEL}):
+ * <p>Designed to Xiaomi HyperOS / MIUIX bottom-sheet standards:
  * <ul>
- *   <li>Add new vehicle (cross-brand / mixed 4W+2W via Brand Center or same-brand additional slot);</li>
- *   <li>Edit vehicle archive (nickname, default primary car, primary lock, custom car image, widget rebind,
- *       ordering, and {@link VehicleIdentityAnchor} recalibration);</li>
- *   <li>Delete vehicle archive (isolated widget &amp; per-vehicle custom image cleanup without disturbing
- *       other vehicles, plus safe single-vehicle reset);</li>
- *   <li>Set active vehicle ("设为当前车") and lock primary vehicle ("锁定主车");</li>
- *   <li>3-tier {@link VehicleIdentityAnchor} anti-crossover badges, post-switch confirmation dialog, and
- *       mismatched-vehicle circuit-breaker guidance.</li>
+ *   <li>True 28dp frosted-glass bottom-sheet presentation (always decorated via {@link ThemeDialogs});</li>
+ *   <li>Card-first direct interaction: tap an inactive vehicle card to switch immediately ("设为当前车"),
+ *       tap the active card or trailing settings chip to open its clean per-vehicle settings sheet;</li>
+ *   <li>Real brand logo squircle avatars paired with four-wheel / two-wheel category tags;</li>
+ *   <li>3-tier {@link VehicleIdentityAnchor} anti-crossover badges, switch confirmation, and mismatch fuse.</li>
  * </ul>
  */
 final class VehicleGarageController {
+
+    static final String GARAGE_TITLE = "我的车库";
 
     interface Host {
         void switchToVehicle(String vehicleId);
         void openBrandCenterForNewVehicle();
         void openCustomImageAndDialStudioForVehicle(String vehicleId);
         void bindOrRebindWidgetForVehicle(String vehicleId);
+        Drawable brandIcon(BrandConfig brand);
         void onGarageStateMutated(boolean brandChanged);
         void toast(String message);
     }
@@ -74,12 +78,51 @@ final class VehicleGarageController {
             boolean canMoveDown,
             boolean canDelete) {
 
+        /**
+         * Concise single-line subtitle for the main "我的车库" vehicle card (zero widget-ID jargon
+         * or orphan character wrapping).
+         */
+        String cardSubtitleText() {
+            String prefix = vehicleType.isTwoWheel()
+                    ? ("两轮 · " + brandDisplayName)
+                    : brandDisplayName;
+            if (!widgetBound) {
+                return prefix + " · 待绑定官方小组件";
+            }
+            if (!telemetrySummary.isEmpty() && !"车况待同步".equals(telemetrySummary)) {
+                return prefix + " · " + telemetrySummary;
+            }
+            return prefix + " · " + (armed ? "已授权车控" : "未开启车控");
+        }
+
+        /**
+         * Detailed per-vehicle isolation summary shown inside the secondary "车辆设置" sheet.
+         */
         String bindingSummaryText() {
             String widgetText = widgetBound
-                    ? ("小组件 #" + appWidgetId + (armed ? " · 已授权车控" : " · 未授权"))
-                    : "待绑定官方小组件";
+                    ? (armed ? "已授权车控" : "小组件已绑 · 未授权")
+                    : "待绑定小组件";
             String imgText = hasCustomImage ? " · 专属车图" : "";
-            return categoryLabel + " · " + brandDisplayName + "（" + packBadgeText + "） · " + widgetText + imgText;
+            return categoryLabel + " · " + brandDisplayName + " · " + widgetText + imgText;
+        }
+
+        /**
+         * Concise status badge for the main card header without redundant "当前车 · ★ 主车" on single-car garages.
+         */
+        String primaryBadgeForTotal(int totalCount) {
+            List<String> tags = new ArrayList<>(2);
+            if (totalCount <= 1) {
+                if (primaryLocked) tags.add("主车·已锁");
+                else if (active) tags.add("使用中");
+            } else {
+                if (active) tags.add("当前");
+                if (primaryLocked) tags.add("锁主车");
+                else if (primaryDefault) tags.add("主车");
+            }
+            if (protection != null && !protection.shortBadge().isEmpty()) {
+                tags.add(protection.shortBadge());
+            }
+            return String.join(" · ", tags);
         }
     }
 
@@ -170,7 +213,6 @@ final class VehicleGarageController {
         int twoWheelCount = 0;
         String activeName = "";
         String lockedName = "";
-        String primaryName = "";
         boolean allowLiveReading = activeAntiCrossover == null || activeAntiCrossover.allowCacheWrite();
 
         List<GarageVehicleCardModel> cards = new ArrayList<>(total);
@@ -183,7 +225,6 @@ final class VehicleGarageController {
             boolean isActive = v.vehicleId().equals(activeVehicleId) || (activeVehicleId.isEmpty() && i == 0);
             if (isActive) activeName = v.displayName();
             if (v.primaryLocked()) lockedName = v.displayName();
-            if (v.primaryDefault() && primaryName.isEmpty()) primaryName = v.displayName();
 
             BrandConfig b = brandLookup == null ? BrandConfig.fromId(v.brandId()) : brandLookup.apply(v.brandId());
             if (b == null) b = BrandConfig.GALAXY;
@@ -231,20 +272,20 @@ final class VehicleGarageController {
         String headerSub;
         String settingsSub;
         if (cards.isEmpty()) {
-            headerSub = "尚未绑定车辆 · 支持四轮汽车与两轮电动车混绑";
-            settingsSub = "未添加车辆 · 点击添加四轮汽车或两轮电动车";
+            headerSub = "支持同时添加四轮汽车与两轮电动车";
+            settingsSub = "未添加车辆 · 点击添加爱车";
         } else if (cards.size() == 1) {
             GarageVehicleCardModel only = cards.get(0);
-            String lockNote = only.primaryLocked() ? " · 已锁定主车" : "";
-            headerSub = "已绑定 1 辆（" + only.categoryLabel() + "）" + lockNote + " · 可继续混绑第二辆车";
-            settingsSub = "当前：" + only.displayName() + "（" + only.categoryLabel() + "）"
-                    + lockNote + " · 点击管理或添加新车";
+            String statePart = !only.widgetBound()
+                    ? "待绑小组件"
+                    : (only.armed() ? "已授权" : "未开启车控");
+            String lockNote = only.primaryLocked() ? " · 锁主车" : "";
+            headerSub = "支持混绑多辆汽车与两轮电动车 · 切车不撤防";
+            settingsSub = only.displayName() + " · " + only.brandDisplayName() + " · " + statePart + lockNote;
         } else {
-            String lockPart = !lockedName.isEmpty()
-                    ? (" · 锁主车：" + lockedName)
-                    : (!primaryName.isEmpty() ? (" · 主车：" + primaryName) : "");
-            headerSub = "共 " + cards.size() + " 辆（" + breakdown + "）" + lockPart + " · 切车不撤防";
-            settingsSub = "已绑 " + cards.size() + " 辆（" + breakdown + "）· 当前：" + activeName + lockPart;
+            String lockPart = !lockedName.isEmpty() ? (" · 锁主车：" + lockedName) : "";
+            headerSub = "共 " + cards.size() + " 辆（" + breakdown + "）· 点选即切，切车不撤防";
+            settingsSub = "当前：" + activeName + " · 共 " + cards.size() + " 辆（" + breakdown + "）" + lockPart;
         }
 
         return new GarageOverviewModel(
@@ -263,7 +304,7 @@ final class VehicleGarageController {
             return carCount + " 汽车 / " + twoWheelCount + " 两轮";
         }
         if (twoWheelCount > 0) {
-            return twoWheelCount + " 两轮电动车";
+            return twoWheelCount + " 两轮";
         }
         return carCount + " 汽车";
     }
@@ -275,13 +316,13 @@ final class VehicleGarageController {
             parts.add("电量 " + st.electricPercent() + "%");
         }
         if (st.electricKm() != null) {
-            parts.add("续航 " + st.electricKm() + " km");
+            parts.add(st.electricKm() + " km");
         } else if (st.totalKm() != null) {
-            parts.add("续航 " + st.totalKm() + " km");
+            parts.add(st.totalKm() + " km");
         } else if (!type.isTwoWheel() && st.fuelKm() != null) {
-            parts.add("油续航 " + st.fuelKm() + " km");
+            parts.add("油 " + st.fuelKm() + " km");
         }
-        if (st.motion() != null && !st.motion().trim().isEmpty()) {
+        if (parts.isEmpty() && st.motion() != null && !st.motion().trim().isEmpty()) {
             parts.add(st.motion().trim());
         }
         if (parts.isEmpty()) return "车况待同步";
@@ -324,12 +365,13 @@ final class VehicleGarageController {
         row.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1f));
 
         standaloneManageBtn = new TextView(activity);
-        standaloneManageBtn.setText("＋ 车库");
+        standaloneManageBtn.setText("车库");
         standaloneManageBtn.setTextSize(12f);
-        standaloneManageBtn.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        standaloneManageBtn.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+        standaloneManageBtn.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        standaloneManageBtn.setPadding(ui.dp(11), ui.dp(5), ui.dp(11), ui.dp(5));
         standaloneManageBtn.setFocusable(true);
-        standaloneManageBtn.setContentDescription("打开多车车库与档案管理");
+        standaloneManageBtn.setContentDescription("打开" + GARAGE_TITLE);
+        MiuixUiPrimitives.attachSpringPress(standaloneManageBtn);
         standaloneManageBtn.setOnClickListener(v -> showGarageManagerDialog());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
         btnLp.setMarginStart(ui.dp(8));
@@ -340,7 +382,7 @@ final class VehicleGarageController {
             this.activePalette = palette;
             ((TextView) view).setTextColor(PhoneUiKit.foreground(PhoneUiKit.MINT, palette));
             view.setBackground(ui.rounded(PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette), 12));
-            populateStandaloneCapsules(palette);
+            populateStandaloneCapsules(resolvedPalette());
         });
         return standaloneStripRoot;
     }
@@ -371,6 +413,7 @@ final class VehicleGarageController {
             int stroke = cap.active() ? ((mintFg & 0x00ffffff) | 0x42000000) : 0;
             pill.setBackground(ui.squircle(fill, stroke, 14));
             pill.setFocusable(true);
+            MiuixUiPrimitives.attachSpringPress(pill);
 
             int fg = cap.active() ? mintFg : inkFg;
             PhoneCockpitCard.CategoryGlyphView glyph =
@@ -384,8 +427,7 @@ final class VehicleGarageController {
             label.setText(cap.displayName() + cap.primarySuffixText() + badgeSuffix);
             label.setSingleLine(true);
             label.setTextSize(12f);
-            label.setTypeface(android.graphics.Typeface.DEFAULT,
-                    cap.active() ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            label.setTypeface(Typeface.DEFAULT, cap.active() ? Typeface.BOLD : Typeface.NORMAL);
             label.setTextColor(fg);
             pill.addView(label, new LinearLayout.LayoutParams(-2, -2));
 
@@ -404,170 +446,322 @@ final class VehicleGarageController {
         }
     }
 
-    // --- Main Multi-Vehicle Garage Manager Dialog ---
+    // --- Main "我的车库" HyperOS Bottom Sheet ---
 
     void showGarageManagerDialog() {
         dismissActiveGarageDialog();
         GarageOverviewModel overview = currentOverview();
+        ThemeStyles.Palette palette = resolvedPalette();
+        boolean day = dialogs.isDay();
 
-        ScrollView scroll = new ScrollView(dialogs.context());
-        LinearLayout root = ui.column();
-        root.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(8));
-        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout sheet = ui.column();
+        sheet.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(20));
 
-        TextView summaryView = ui.text(overview.headerSubtitle(), 12, PhoneUiKit.MUTED, false);
-        ui.add(root, summaryView, 0);
+        // 1. HyperOS Bottom-Sheet Drag Handle
+        View handle = new View(dialogs.context());
+        handle.setBackground(ui.rounded(day ? 0x2611141C : 0x40FFFFFF, 99));
+        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = ui.dp(14);
+        sheet.addView(handle, handleLp);
 
-        // Add-Vehicle quick actions row (cross-brand 4W/2W + same-brand additional vehicle)
-        LinearLayout addRow = ui.row();
-        Button addCrossBrandBtn = ui.button("＋ 添加新车（汽车/两轮）", () -> {
+        // 2. Clean Header Row: "我的车库" + single-line subtitle on left, sleek "＋ 添加" pill on right
+        LinearLayout headerRow = ui.row();
+        LinearLayout titleCol = ui.column();
+        TextView heading = ui.text(GARAGE_TITLE, 20, PhoneUiKit.INK, true);
+        heading.setAccessibilityHeading(true);
+        ui.add(titleCol, heading, 0);
+        TextView subHeading = ui.text(overview.headerSubtitle(), 12, PhoneUiKit.MUTED, false);
+        subHeading.setSingleLine(true);
+        subHeading.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(titleCol, subHeading, 2);
+        headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView addPill = buildAccentPill("＋ 添加", true, () -> {
             dismissActiveGarageDialog();
-            host.openBrandCenterForNewVehicle();
+            showAddVehicleEntryChoice();
         });
-        addCrossBrandBtn.setActivated(true);
-        addCrossBrandBtn.setTextSize(12.5f);
-        LinearLayout.LayoutParams addLp1 = new LinearLayout.LayoutParams(0, -2, 1.15f);
-        addRow.addView(addCrossBrandBtn, addLp1);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-2, ui.dp(36));
+        addLp.setMarginStart(ui.dp(12));
+        headerRow.addView(addPill, addLp);
+        sheet.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
 
-        if (!app.needsBrandSelection()) {
-            Button addSameBrandBtn = ui.button("＋ 同品牌再添一辆", () -> {
-                dismissActiveGarageDialog();
-                showAddVehicleDialog(app.brand);
-            });
-            addSameBrandBtn.setTextSize(12.5f);
-            LinearLayout.LayoutParams addLp2 = new LinearLayout.LayoutParams(0, -2, 0.95f);
-            addLp2.setMarginStart(ui.dp(8));
-            addRow.addView(addSameBrandBtn, addLp2);
+        // 3. Scrollable Vehicle Cards List (bounded to 54% screen height so 1-3 cars hug tightly and 4+ scroll)
+        int maxListHeightPx = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.54f);
+        ScrollView scroll = new ScrollView(dialogs.context()) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int cappedHeightSpec = MeasureSpec.makeMeasureSpec(maxListHeightPx, MeasureSpec.AT_MOST);
+                super.onMeasure(widthMeasureSpec, cappedHeightSpec);
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout listCol = ui.column();
+        listCol.setPadding(0, ui.dp(14), 0, ui.dp(2));
+        for (int i = 0; i < overview.vehicles().size(); i++) {
+            GarageVehicleCardModel item = overview.vehicles().get(i);
+            ui.add(listCol, buildVehicleRowCard(item, overview.totalCount(), palette), i == 0 ? 0 : 10);
         }
-        ui.add(root, addRow, 10);
+        scroll.addView(listCol, new ScrollView.LayoutParams(-1, -2));
+        sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
 
-        for (GarageVehicleCardModel item : overview.vehicles()) {
-            ui.add(root, buildVehicleArchiveCard(item), 10);
-        }
-
-        activeGarageDialog = dialogs.builder()
-                .setTitle("多车车库与档案管理")
-                .setView(scroll)
-                .setNegativeButton("关闭", null)
-                .create();
-        activeGarageDialog.setOnDismissListener(d -> {
+        AlertDialog dialog = dialogs.builder()
+                .setView(sheet)
+                .show();
+        dialog.setOnDismissListener(d -> {
             if (activeGarageDialog == d) activeGarageDialog = null;
         });
-        activeGarageDialog.show();
+        activeGarageDialog = dialog;
     }
 
-    private View buildVehicleArchiveCard(GarageVehicleCardModel item) {
-        LinearLayout card = ui.column();
-        card.setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11));
-        ui.bindSurface(card, item.active() ? PhoneUiKit.PRIMARY_CONTROL : PhoneUiKit.CONTROL, 16);
+    private View buildVehicleRowCard(GarageVehicleCardModel item, int totalCount, ThemeStyles.Palette palette) {
+        LinearLayout card = ui.row();
+        card.setPadding(ui.dp(13), ui.dp(13), ui.dp(13), ui.dp(13));
+        card.setFocusable(true);
 
-        // Top row: Category Glyph + Vehicle Name + Status Badges
-        LinearLayout header = ui.row();
-        int accentFg = PhoneUiKit.foreground(item.active() ? PhoneUiKit.MINT : PhoneUiKit.INK, resolvedPalette());
-        PhoneCockpitCard.CategoryGlyphView glyph =
-                new PhoneCockpitCard.CategoryGlyphView(activity, item.vehicleType(), accentFg);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20));
-        gLp.setMarginEnd(ui.dp(8));
-        header.addView(glyph, gLp);
+        ui.themeStyles().bind(card, (v, pal) -> {
+            int fill = PhoneUiKit.surfaceColor(
+                    item.active() ? PhoneUiKit.PRIMARY_CONTROL : PhoneUiKit.CONTROL, pal);
+            int mint = PhoneUiKit.foreground(PhoneUiKit.MINT, pal);
+            int stroke = item.active() ? ((mint & 0x00FFFFFF) | 0x45000000) : 0;
+            v.setBackground(ui.squircle(fill, stroke, 18));
+        });
+        MiuixUiPrimitives.attachSpringPress(card);
 
-        TextView title = ui.text(item.displayName(), 15, item.active() ? PhoneUiKit.MINT : PhoneUiKit.INK, true);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        // Left: Official Brand Icon inside a crisp 44dp squircle avatar
+        BrandConfig itemBrand = app.findBrandConfigById(item.brandId());
+        View avatar = buildBrandAvatar(itemBrand, item.vehicleType(), 44);
+        LinearLayout.LayoutParams avatarLp = new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44));
+        avatarLp.setMarginEnd(ui.dp(12));
+        card.addView(avatar, avatarLp);
 
-        List<String> tags = new ArrayList<>(3);
-        if (item.active()) tags.add("当前车");
-        if (item.primaryLocked()) tags.add("主车·已锁");
-        else if (item.primaryDefault()) tags.add("★ 主车");
-        if (!item.protection().shortBadge().isEmpty()) tags.add(item.protection().shortBadge());
+        // Center: Clean 2-line hierarchy (Title + badge pill on row 1, clean telemetry on row 2)
+        LinearLayout center = ui.column();
+        LinearLayout titleLine = ui.row();
+        TextView nameView = ui.text(item.displayName(), 16, PhoneUiKit.INK, true);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(-2, -2);
+        nameLp.weight = 0f;
+        titleLine.addView(nameView, nameLp);
 
-        if (!tags.isEmpty()) {
-            TextView tagView = ui.text(String.join(" · ", tags), 11,
-                    item.protection().warning() ? PhoneUiKit.INK : PhoneUiKit.MINT, true);
-            tagView.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
-            ui.themeStyles().bind(tagView, (v, palette) -> {
-                if (item.protection().warning()) {
-                    int bg = palette == ThemeStyles.DAY ? 0xffffe0b3 : 0xff492810;
-                    int fg = palette == ThemeStyles.DAY ? 0xff8d4b13 : 0xffffbd69;
-                    v.setBackground(ui.rounded(bg, 10));
-                    ((TextView) v).setTextColor(fg);
+        String badgeText = item.primaryBadgeForTotal(totalCount);
+        if (!badgeText.isEmpty()) {
+            TextView badge = new TextView(dialogs.context());
+            badge.setText(badgeText);
+            badge.setSingleLine(true);
+            badge.setTextSize(10.5f);
+            badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            badge.setPadding(ui.dp(7), ui.dp(2), ui.dp(7), ui.dp(2));
+            boolean warn = item.protection() != null && item.protection().warning();
+            ui.themeStyles().bind(badge, (v, pal) -> {
+                boolean isDay = pal == ThemeStyles.DAY;
+                if (warn) {
+                    v.setBackground(ui.rounded(isDay ? 0xFFFFE0B3 : 0xFF492810, 8));
+                    ((TextView) v).setTextColor(isDay ? 0xFF8D4B13 : 0xFFFFBD69);
                 } else {
-                    v.setBackground(ui.rounded(PhoneUiKit.surfaceColor(PhoneUiKit.PANEL, palette), 10));
+                    int mint = PhoneUiKit.foreground(PhoneUiKit.MINT, pal);
+                    int pillBg = isDay ? 0x1A256FF0 : 0x26599CFF;
+                    v.setBackground(ui.rounded(pillBg, 8));
+                    ((TextView) v).setTextColor(mint);
                 }
             });
-            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
-            tagLp.setMarginStart(ui.dp(6));
-            header.addView(tagView, tagLp);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.setMarginStart(ui.dp(7));
+            titleLine.addView(badge, badgeLp);
         }
-        ui.add(card, header, 0);
+        ui.add(center, titleLine, 0);
 
-        // Isolation metadata & telemetry
-        ui.add(card, ui.text(item.bindingSummaryText(), 12, PhoneUiKit.MUTED, false), 5);
-        ui.add(card, ui.text(item.telemetrySummary(), 12, PhoneUiKit.INK, false), 3);
-        if (item.protection().warning()
-                || item.protection().mode() != VehicleIdentityAnchor.ProtectionMode.CROSS_BRAND_ISOLATED) {
-            TextView protLine = ui.text(
-                    item.protection().statusTitle() + "：" + item.protection().guidanceText(),
-                    11, PhoneUiKit.MUTED, false);
-            ui.add(card, protLine, 3);
+        TextView subLine = ui.text(item.cardSubtitleText(), 12, PhoneUiKit.MUTED, false);
+        subLine.setSingleLine(true);
+        subLine.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(center, subLine, 3);
+
+        if (item.protection() != null && item.protection().warning()) {
+            TextView warnLine = ui.text(item.protection().statusTitle() + " · 点击处理", 11, PhoneUiKit.INK, true);
+            warnLine.setSingleLine(true);
+            warnLine.setEllipsize(TextUtils.TruncateAt.END);
+            ui.themeStyles().bind(warnLine, (v, pal) ->
+                    ((TextView) v).setTextColor(pal == ThemeStyles.DAY ? 0xFFB45309 : 0xFFFFBD69));
+            ui.add(center, warnLine, 2);
         }
 
-        // Action buttons: 设为当前车 | 锁定主车/解除锁主车 | 编辑 | 删除/重置
-        LinearLayout actionsRow = ui.row();
+        card.addView(center, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Right: Effortless trailing action chips
+        LinearLayout trailing = ui.row();
         if (!item.active()) {
-            Button setCurrentBtn = makeCompactActionButton("设为当前车", true, () -> {
+            TextView switchPill = buildAccentPill("切换", false, () -> {
                 dismissActiveGarageDialog();
                 host.switchToVehicle(item.vehicleId());
             });
-            actionsRow.addView(setCurrentBtn, makeActionParam(0));
+            trailing.addView(switchPill, new LinearLayout.LayoutParams(-2, ui.dp(32)));
+
+            TextView moreChip = buildNeutralChip("···", "编辑" + item.displayName(), () -> {
+                dismissActiveGarageDialog();
+                showEditVehicleDialog(item.vehicleId());
+            });
+            LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
+            moreLp.setMarginStart(ui.dp(6));
+            trailing.addView(moreChip, moreLp);
+
+            card.setOnClickListener(v -> {
+                dismissActiveGarageDialog();
+                host.switchToVehicle(item.vehicleId());
+            });
+        } else {
+            TextView editChip = buildNeutralChip("设置 ›", "设置" + item.displayName(), () -> {
+                dismissActiveGarageDialog();
+                showEditVehicleDialog(item.vehicleId());
+            });
+            editChip.setPadding(ui.dp(11), 0, ui.dp(10), 0);
+            trailing.addView(editChip, new LinearLayout.LayoutParams(-2, ui.dp(32)));
+
+            card.setOnClickListener(v -> {
+                dismissActiveGarageDialog();
+                if (item.protection() != null && item.protection().warning()) {
+                    showAntiCrossoverDialog(false);
+                } else {
+                    showEditVehicleDialog(item.vehicleId());
+                }
+            });
         }
 
-        String lockLabel = item.primaryLocked() ? "解除锁主车" : "锁定主车";
-        Button lockBtn = makeCompactActionButton(lockLabel, false, () -> {
-            boolean nextLocked = !item.primaryLocked();
-            app.setPrimaryLocked(item.vehicleId(), nextLocked);
-            host.toast(nextLocked
-                    ? ("已锁定「" + item.displayName() + "」为默认主车（抑制自动切车覆盖）")
-                    : ("已解除「" + item.displayName() + "」的主车锁定"));
-            host.onGarageStateMutated(false);
-            showGarageManagerDialog();
-        });
-        actionsRow.addView(lockBtn, makeActionParam(actionsRow.getChildCount() > 0 ? 6 : 0));
-
-        Button editBtn = makeCompactActionButton("编辑", false, () -> {
+        card.setOnLongClickListener(v -> {
             dismissActiveGarageDialog();
             showEditVehicleDialog(item.vehicleId());
+            return true;
         });
-        actionsRow.addView(editBtn, makeActionParam(6));
 
-        String deleteLabel = item.canDelete() ? "删除" : "重置";
-        Button deleteBtn = makeCompactActionButton(deleteLabel, false, () -> {
-            dismissActiveGarageDialog();
-            confirmDeleteOrResetVehicle(item);
-        });
-        actionsRow.addView(deleteBtn, makeActionParam(6));
-
-        ui.add(card, actionsRow, 9);
+        LinearLayout.LayoutParams trailLp = new LinearLayout.LayoutParams(-2, -2);
+        trailLp.setMarginStart(ui.dp(8));
+        card.addView(trailing, trailLp);
         return card;
     }
 
-    private Button makeCompactActionButton(String label, boolean primary, Runnable onClick) {
-        Button btn = ui.button(label, onClick, !primary);
-        btn.setActivated(primary);
-        btn.setTextSize(12f);
-        btn.setMinHeight(ui.dp(34));
-        btn.setMinimumHeight(ui.dp(34));
-        btn.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
-        return btn;
+    private View buildBrandAvatar(BrandConfig brand, VehicleType type, int boxSizeDp) {
+        FrameLayout frame = new FrameLayout(dialogs.context());
+        ui.themeStyles().bind(frame, (v, pal) -> {
+            boolean isDay = pal == ThemeStyles.DAY;
+            int bg = isDay ? 0xFFFFFFFF : 0x24FFFFFF;
+            v.setBackground(ui.squircle(bg, isDay ? 0x1211141C : 0x18FFFFFF, 13));
+        });
+        Drawable icon = brand == null ? null : host.brandIcon(brand);
+        if (icon != null) {
+            ImageView img = new ImageView(dialogs.context());
+            img.setImageDrawable(icon);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int iconPx = ui.dp(Math.round(boxSizeDp * 0.64f));
+            frame.addView(img, new FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER));
+        } else {
+            int fg = PhoneUiKit.foreground(PhoneUiKit.MINT, resolvedPalette());
+            PhoneCockpitCard.CategoryGlyphView glyph =
+                    new PhoneCockpitCard.CategoryGlyphView(activity, type, fg);
+            int gPx = ui.dp(Math.round(boxSizeDp * 0.52f));
+            frame.addView(glyph, new FrameLayout.LayoutParams(gPx, gPx, Gravity.CENTER));
+        }
+        return frame;
     }
 
-    private LinearLayout.LayoutParams makeActionParam(int startMarginDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        if (startMarginDp > 0) lp.setMarginStart(ui.dp(startMarginDp));
-        return lp;
+    private TextView buildAccentPill(String text, boolean solidAccent, Runnable onClick) {
+        TextView pill = new TextView(dialogs.context());
+        pill.setText(text);
+        pill.setSingleLine(true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setTextSize(12.5f);
+        pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pill.setPadding(ui.dp(13), 0, ui.dp(13), 0);
+        pill.setFocusable(true);
+        ui.themeStyles().bind(pill, (v, pal) -> {
+            int mint = PhoneUiKit.foreground(PhoneUiKit.MINT, pal);
+            if (solidAccent) {
+                v.setBackground(ui.rounded(mint, 18));
+                ((TextView) v).setTextColor(0xFFFFFFFF);
+            } else {
+                boolean isDay = pal == ThemeStyles.DAY;
+                v.setBackground(ui.rounded(isDay ? 0x1F256FF0 : 0x2E599CFF, 16));
+                ((TextView) v).setTextColor(mint);
+            }
+        });
+        MiuixUiPrimitives.attachSpringPress(pill);
+        pill.setOnClickListener(v -> onClick.run());
+        return pill;
     }
 
-    // --- Add New Vehicle Flow (Same-Brand or Cross-Brand / Online BrandPack) ---
+    private TextView buildNeutralChip(String text, String contentDesc, Runnable onClick) {
+        TextView chip = new TextView(dialogs.context());
+        chip.setText(text);
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(12f);
+        chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        chip.setContentDescription(contentDesc);
+        chip.setFocusable(true);
+        ui.themeStyles().bind(chip, (v, pal) -> {
+            boolean isDay = pal == ThemeStyles.DAY;
+            v.setBackground(ui.rounded(isDay ? 0x1411141C : 0x22FFFFFF, 16));
+            ((TextView) v).setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, pal));
+        });
+        MiuixUiPrimitives.attachSpringPress(chip);
+        chip.setOnClickListener(v -> onClick.run());
+        return chip;
+    }
+
+    // --- Add Vehicle Choice Sheet (Eliminates cramped 2-line top buttons!) ---
+
+    private void showAddVehicleEntryChoice() {
+        if (app.needsBrandSelection()) {
+            host.openBrandCenterForNewVehicle();
+            return;
+        }
+        LinearLayout box = ui.column();
+        box.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(18));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        ui.add(box, buildSheetActionRow(
+                "添加其他品牌车辆",
+                "从品牌中心选择四轮汽车或两轮电动车",
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    host.openBrandCenterForNewVehicle();
+                }), 0);
+
+        ui.add(box, buildSheetActionRow(
+                "再添一辆" + app.brand.name,
+                "同品牌第二辆车独立建档，自动开启防串车保护",
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    showAddVehicleDialog(app.brand);
+                }), 10);
+
+        holder[0] = dialogs.builder()
+                .setTitle("添加爱车")
+                .setView(box)
+                .show();
+    }
+
+    private View buildSheetActionRow(String title, String subtitle, Runnable onClick) {
+        LinearLayout row = ui.row();
+        row.setPadding(ui.dp(14), ui.dp(13), ui.dp(14), ui.dp(13));
+        row.setFocusable(true);
+        ui.bindSurface(row, PhoneUiKit.CONTROL, 16);
+        MiuixUiPrimitives.attachSpringPress(row);
+
+        LinearLayout copy = ui.column();
+        ui.add(copy, ui.text(title, 15, PhoneUiKit.INK, true), 0);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            ui.add(copy, ui.text(subtitle, 12, PhoneUiKit.MUTED, false), 2);
+        }
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView chevron = ui.text("›", 20, PhoneUiKit.MUTED, false);
+        chevron.setPaddingRelative(ui.dp(10), 0, 0, 0);
+        row.addView(chevron, new LinearLayout.LayoutParams(-2, -2));
+        row.setOnClickListener(v -> onClick.run());
+        return row;
+    }
+
+    // --- Add New Vehicle Details Sheet ---
 
     void showAddVehicleDialog(BrandConfig targetBrand) {
         if (targetBrand == null) return;
@@ -577,39 +771,33 @@ final class VehicleGarageController {
 
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout box = ui.column();
-        box.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(6));
+        box.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8));
         scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
-        LinearLayout badgeRow = ui.row();
-        int mintFg = PhoneUiKit.foreground(PhoneUiKit.MINT, resolvedPalette());
-        PhoneCockpitCard.CategoryGlyphView glyph =
-                new PhoneCockpitCard.CategoryGlyphView(activity, targetBrand.vehicleType(), mintFg);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20));
-        gLp.setMarginEnd(ui.dp(8));
-        badgeRow.addView(glyph, gLp);
+        LinearLayout brandCard = ui.row();
+        brandCard.setPadding(ui.dp(12), ui.dp(11), ui.dp(12), ui.dp(11));
+        ui.bindSurface(brandCard, PhoneUiKit.CONTROL, 16);
+        View avatar = buildBrandAvatar(targetBrand, targetBrand.vehicleType(), 40);
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40));
+        aLp.setMarginEnd(ui.dp(11));
+        brandCard.addView(avatar, aLp);
+
+        LinearLayout brandCopy = ui.column();
         String catText = targetBrand.isTwoWheel() ? "两轮电动车" : "四轮汽车";
-        String packText = (targetBrand.external() && targetBrand.pack != null)
-                ? ("在线适配包 v" + targetBrand.pack.version())
-                : "内置适配";
-        badgeRow.addView(ui.text(catText + " · " + targetBrand.name + "（" + packText + "）",
-                14, PhoneUiKit.INK, true), new LinearLayout.LayoutParams(-2, -2));
-        ui.add(box, badgeRow, 0);
+        ui.add(brandCopy, ui.text(targetBrand.name, 15, PhoneUiKit.INK, true), 0);
+        ui.add(brandCopy, ui.text(catText + (isAdditionalSameBrand
+                ? (" · 同品牌第 " + (existingSameBrand.size() + 1) + " 辆（独立档案与防串车保护）")
+                : " · 独立档案（切车不撤防）"), 12, PhoneUiKit.MUTED, false), 2);
+        brandCard.addView(brandCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        ui.add(box, brandCard, 0);
 
-        String isolationHint = isAdditionalSameBrand
-                ? ("当前车库已有 " + existingSameBrand.size() + " 辆" + targetBrand.name + "。"
-                        + "新增后将分配独立车辆档案、专属车图槽位与独立小组件绑定：\n"
-                        + "• 若官方小组件支持选车配置（Tier 1），可多卡独立并存秒切直控；\n"
-                        + "• 若为全局跟随小组件（Tier 2/3），将自动开启车型/车图特征锚点与切车防串车护栏。")
-                : ("将为「" + targetBrand.name + "」创建独立车辆档案（切车不撤防，原车小组件、品牌包授权与专属车图完整保留）。");
-        ui.add(box, ui.text(isolationHint, 12, PhoneUiKit.MUTED, false), 8);
-
-        ui.add(box, ui.text("座驾昵称", 13, PhoneUiKit.INK, true), 12);
+        ui.add(box, ui.text("爱车名称", 13, PhoneUiKit.MUTED, true), 14);
         EditText nameInput = createVehicleNameInput(suggestNewVehicleDisplayName(targetBrand, existingAll));
-        ui.add(box, nameInput, 4);
+        ui.add(box, nameInput, 6);
 
         CheckBox lockPrimaryCheck = new CheckBox(dialogs.context());
-        lockPrimaryCheck.setText("设为默认主车并锁定（防止自动切车覆盖）");
-        lockPrimaryCheck.setTextSize(13f);
+        lockPrimaryCheck.setText("设为默认主车并锁定");
+        lockPrimaryCheck.setTextSize(13.5f);
         lockPrimaryCheck.setChecked(existingAll.isEmpty());
         ui.themeStyles().bind(lockPrimaryCheck,
                 (v, palette) -> ((CheckBox) v).setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, palette)));
@@ -631,13 +819,13 @@ final class VehicleGarageController {
                 });
         if (isAdditionalSameBrand && !targetBrand.id.equals(app.brand.id)) {
             VehicleProfile firstExisting = existingSameBrand.get(0);
-            builder.setNeutralButton("切换到已有「" + firstExisting.displayName() + "」",
+            builder.setNeutralButton("切到已有「" + firstExisting.displayName() + "」",
                     (d, w) -> host.switchToVehicle(firstExisting.vehicleId()));
         }
         builder.show();
     }
 
-    // --- Edit Vehicle Archive Flow ---
+    // --- Secondary "车辆设置" HyperOS Bottom Sheet ---
 
     void showEditVehicleDialog(String vehicleId) {
         GarageOverviewModel overview = currentOverview();
@@ -650,55 +838,77 @@ final class VehicleGarageController {
         }
         if (item == null) return;
         final GarageVehicleCardModel target = item;
+        final BrandConfig targetBrand = app.findBrandConfigById(target.brandId());
+        final AlertDialog[] holder = new AlertDialog[1];
 
         ScrollView scroll = new ScrollView(dialogs.context());
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout box = ui.column();
-        box.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(6));
+        box.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(18));
         scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
-        // Category & isolation status readout
-        LinearLayout infoCard = ui.column();
-        infoCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
-        ui.bindSurface(infoCard, PhoneUiKit.CONTROL, 14);
-        LinearLayout catRow = ui.row();
-        int mintFg = PhoneUiKit.foreground(PhoneUiKit.MINT, resolvedPalette());
-        PhoneCockpitCard.CategoryGlyphView glyph =
-                new PhoneCockpitCard.CategoryGlyphView(activity, target.vehicleType(), mintFg);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
-        gLp.setMarginEnd(ui.dp(7));
-        catRow.addView(glyph, gLp);
-        catRow.addView(ui.text(target.categoryLabel() + " · " + target.brandDisplayName()
-                + "（" + target.packBadgeText() + "）", 13, PhoneUiKit.INK, true),
-                new LinearLayout.LayoutParams(-2, -2));
-        ui.add(infoCard, catRow, 0);
-        ui.add(infoCard, ui.text(
-                (target.widgetBound()
-                        ? ("独立小组件 #" + target.appWidgetId() + (target.armed() ? " · 已授权（切车不撤防）" : " · 未开启车控授权"))
-                        : "尚未绑定官方小组件")
-                        + (target.hasCustomImage() ? " · 已配置专属车图" : " · 默认官方车图"),
-                12, PhoneUiKit.MUTED, false), 4);
-        ui.add(infoCard, ui.text("防串车锚点：" + target.anchorSummary(), 12, PhoneUiKit.MUTED, false), 3);
-        ui.add(box, infoCard, 0);
+        // 1. Clean Identity Header Card
+        LinearLayout idCard = ui.row();
+        idCard.setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11));
+        ui.bindSurface(idCard, PhoneUiKit.CONTROL, 16);
+        View avatar = buildBrandAvatar(targetBrand, target.vehicleType(), 42);
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42));
+        avLp.setMarginEnd(ui.dp(12));
+        idCard.addView(avatar, avLp);
 
-        ui.add(box, ui.text("座驾名称", 13, PhoneUiKit.INK, true), 12);
-        EditText nameInput = createVehicleNameInput(target.displayName());
-        ui.add(box, nameInput, 4);
+        LinearLayout idCopy = ui.column();
+        ui.add(idCopy, ui.text(target.bindingSummaryText(), 13, PhoneUiKit.INK, true), 0);
+        ui.add(idCopy, ui.text(target.telemetrySummary(), 12, PhoneUiKit.MUTED, false), 2);
+        idCard.addView(idCopy, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        // Primary default & Primary lock switches
-        LinearLayout primaryRow = ui.row();
-        primaryRow.addView(ui.text("设为默认主车 ★", 14, PhoneUiKit.INK, false),
+        if (!target.active()) {
+            TextView useNowPill = buildAccentPill("设为当前", false, () -> {
+                if (holder[0] != null) holder[0].dismiss();
+                host.switchToVehicle(target.vehicleId());
+            });
+            idCard.addView(useNowPill, new LinearLayout.LayoutParams(-2, ui.dp(32)));
+        }
+        ui.add(box, idCard, 0);
+
+        // 2. Nickname Input with inline "恢复默认" link
+        LinearLayout nameLabelRow = ui.row();
+        nameLabelRow.addView(ui.text("车辆名称", 13, PhoneUiKit.MUTED, true),
                 new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView resetNameChip = ui.text("恢复默认名", 12, PhoneUiKit.MINT, true);
+        resetNameChip.setPadding(ui.dp(6), ui.dp(2), ui.dp(2), ui.dp(2));
+        resetNameChip.setFocusable(true);
+        nameLabelRow.addView(resetNameChip, new LinearLayout.LayoutParams(-2, -2));
+        ui.add(box, nameLabelRow, 14);
+
+        EditText nameInput = createVehicleNameInput(target.displayName());
+        resetNameChip.setOnClickListener(v -> {
+            nameInput.setText(target.brandDisplayName());
+            nameInput.setSelection(nameInput.getText().length());
+        });
+        ui.add(box, nameInput, 5);
+
+        // 3. Primary & Lock Switches Card
+        LinearLayout lockCard = ui.column();
+        lockCard.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        ui.bindSurface(lockCard, PhoneUiKit.CONTROL, 16);
+
         Switch primarySwitch = ui.styledSwitch("设为默认主车");
         primarySwitch.setChecked(target.primaryDefault());
-        primaryRow.addView(primarySwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(box, primaryRow, 10);
+
+        if (overview.totalCount() >= 2) {
+            LinearLayout primaryRow = ui.row();
+            primaryRow.addView(ui.text("设为默认主车", 14, PhoneUiKit.INK, false),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            primaryRow.addView(primarySwitch, new LinearLayout.LayoutParams(-2, -2));
+            ui.add(lockCard, primaryRow, 0);
+        }
 
         LinearLayout lockRow = ui.row();
         LinearLayout lockCopy = ui.column();
-        ui.add(lockCopy, ui.text("锁定主车", 14, PhoneUiKit.INK, false), 0);
-        ui.add(lockCopy, ui.text("开启后抑制蓝牙靠近等自动切车覆盖主车", 11, PhoneUiKit.MUTED, false), 2);
+        ui.add(lockCopy, ui.text("锁定为主车", 14, PhoneUiKit.INK, false), 0);
+        ui.add(lockCopy, ui.text("抑制蓝牙靠近等自动切车覆盖本车", 11, PhoneUiKit.MUTED, false), 2);
         lockRow.addView(lockCopy, new LinearLayout.LayoutParams(0, -2, 1f));
-        Switch lockSwitch = ui.styledSwitch("锁定主车");
+        Switch lockSwitch = ui.styledSwitch("锁定为主车");
         lockSwitch.setChecked(target.primaryLocked());
         lockSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (checked) primarySwitch.setChecked(true);
@@ -707,94 +917,126 @@ final class VehicleGarageController {
             if (!checked && lockSwitch.isChecked()) lockSwitch.setChecked(false);
         });
         lockRow.addView(lockSwitch, new LinearLayout.LayoutParams(-2, -2));
-        ui.add(box, lockRow, 8);
+        ui.add(lockCard, lockRow, overview.totalCount() >= 2 ? 8 : 0);
+        ui.add(box, lockCard, 12);
 
-        // Per-vehicle isolated asset & widget quick tools
-        LinearLayout toolsRow = ui.row();
-        Button dialStudioBtn = makeCompactActionButton("本车车图与表盘", false, () ->
-                host.openCustomImageAndDialStudioForVehicle(target.vehicleId()));
-        toolsRow.addView(dialStudioBtn, makeActionParam(0));
+        // 4. Per-Vehicle Appearance, Widget & Anti-Crossover Action Rows
+        ui.add(box, buildSheetActionRow(
+                "车图与表盘定制",
+                target.hasCustomImage() ? "已配置本车专属车图 · 点击修改" : "默认跟随官方卡片车图 · 点击定制",
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    host.openCustomImageAndDialStudioForVehicle(target.vehicleId());
+                }), 10);
 
-        Button widgetBtn = makeCompactActionButton(
-                target.widgetBound() ? "配置/重绑组件" : "绑定官方组件", false, () ->
-                host.bindOrRebindWidgetForVehicle(target.vehicleId()));
-        toolsRow.addView(widgetBtn, makeActionParam(6));
-        ui.add(box, toolsRow, 10);
+        ui.add(box, buildSheetActionRow(
+                "官方小组件绑定",
+                target.widgetBound()
+                        ? ("小组件 #" + target.appWidgetId() + " · 点击配置或重新绑定")
+                        : "尚未绑定 · 点击立即添加官方小组件",
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    host.bindOrRebindWidgetForVehicle(target.vehicleId());
+                }), 8);
+
+        if (target.active() && target.widgetBound()
+                && (app.boundVehiclesForBrand(target.brandId()).size() >= 2
+                        || (target.protection() != null && target.protection().warning()))) {
+            ui.add(box, buildSheetActionRow(
+                    "校准防串车特征锚点",
+                    target.anchorSummary(),
+                    () -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        confirmRecalibrateActiveAnchor();
+                    }), 8);
+        }
 
         if (target.canMoveUp() || target.canMoveDown()) {
             LinearLayout orderRow = ui.row();
             if (target.canMoveUp()) {
-                orderRow.addView(makeCompactActionButton("前移胶囊顺序", false, () -> {
+                Button upBtn = ui.button("前移显示顺序", () -> {
                     if (app.moveVehicleOrder(target.vehicleId(), -1)) {
                         host.onGarageStateMutated(false);
                         host.toast("已前移「" + target.displayName() + "」");
+                        if (holder[0] != null) holder[0].dismiss();
+                        showGarageManagerDialog();
                     }
-                }), makeActionParam(0));
+                });
+                upBtn.setTextSize(13f);
+                orderRow.addView(upBtn, makeActionParam(0, 1f));
             }
             if (target.canMoveDown()) {
-                orderRow.addView(makeCompactActionButton("后移胶囊顺序", false, () -> {
+                Button downBtn = ui.button("后移显示顺序", () -> {
                     if (app.moveVehicleOrder(target.vehicleId(), 1)) {
                         host.onGarageStateMutated(false);
                         host.toast("已后移「" + target.displayName() + "」");
+                        if (holder[0] != null) holder[0].dismiss();
+                        showGarageManagerDialog();
                     }
-                }), makeActionParam(orderRow.getChildCount() > 0 ? 6 : 0));
-            }
-            ui.add(box, orderRow, 6);
-        }
-
-        if (target.active() && target.widgetBound()) {
-            Button recalibrateBtn = makeCompactActionButton("重新校准本车防串车特征锚点", false,
-                    this::confirmRecalibrateActiveAnchor);
-            ui.add(box, recalibrateBtn, 6);
-        }
-
-        AlertDialog dialog = dialogs.builder()
-                .setTitle("编辑车辆档案 · " + target.displayName())
-                .setView(scroll)
-                .setNeutralButton("恢复默认名", null)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> {
-                    String nextName = nameInput.getText() == null ? "" : nameInput.getText().toString();
-                    app.renameVehicleById(target.vehicleId(), nextName);
-                    if (lockSwitch.isChecked()) {
-                        app.setPrimaryLocked(target.vehicleId(), true);
-                    } else {
-                        if (target.primaryLocked()) {
-                            app.setPrimaryLocked(target.vehicleId(), false);
-                        }
-                        if (primarySwitch.isChecked() && !target.primaryDefault()) {
-                            app.setPrimaryDefaultVehicle(target.vehicleId());
-                        }
-                    }
-                    host.onGarageStateMutated(false);
-                    host.toast("已保存「" + GarageApp.normalizeVehicleName(nextName) + "」档案");
-                })
-                .create();
-        dialog.setOnShowListener(shown -> {
-            Button resetNameBtn = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if (resetNameBtn != null) {
-                resetNameBtn.setOnClickListener(v -> {
-                    nameInput.setText(target.brandDisplayName());
-                    nameInput.setSelection(nameInput.getText().length());
                 });
+                downBtn.setTextSize(13f);
+                orderRow.addView(downBtn, makeActionParam(orderRow.getChildCount() > 0 ? 8 : 0, 1f));
             }
+            ui.add(box, orderRow, 10);
+        }
+
+        // 5. Clean Bottom Action Bar: Delete/Reset on left + Primary Save on right
+        LinearLayout bottomRow = ui.row();
+        String dangerLabel = target.canDelete() ? "删除车辆" : "重置绑定";
+        Button dangerBtn = ui.button(dangerLabel, () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            confirmDeleteOrResetVehicle(target);
         });
-        dialog.show();
+        dangerBtn.setTextSize(14f);
+        ui.themeStyles().bind(dangerBtn, (v, pal) ->
+                ((Button) v).setTextColor(pal == ThemeStyles.DAY ? 0xFFD93025 : 0xFFFF7B72));
+        bottomRow.addView(dangerBtn, makeActionParam(0, 1f));
+
+        Button saveBtn = ui.button("保存", () -> {
+            String nextName = nameInput.getText() == null ? "" : nameInput.getText().toString();
+            app.renameVehicleById(target.vehicleId(), nextName);
+            if (lockSwitch.isChecked()) {
+                app.setPrimaryLocked(target.vehicleId(), true);
+            } else {
+                if (target.primaryLocked()) {
+                    app.setPrimaryLocked(target.vehicleId(), false);
+                }
+                if (primarySwitch.isChecked() && !target.primaryDefault()) {
+                    app.setPrimaryDefaultVehicle(target.vehicleId());
+                }
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            host.onGarageStateMutated(false);
+            host.toast("已保存「" + GarageApp.normalizeVehicleName(nextName) + "」");
+        });
+        saveBtn.setActivated(true);
+        saveBtn.setTextSize(14f);
+        bottomRow.addView(saveBtn, makeActionParam(10, 1.45f));
+        ui.add(box, bottomRow, 16);
+
+        holder[0] = dialogs.builder()
+                .setTitle("车辆设置 · " + target.displayName())
+                .setView(scroll)
+                .show();
+    }
+
+    private LinearLayout.LayoutParams makeActionParam(int startMarginDp, float weight) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, weight);
+        if (startMarginDp > 0) lp.setMarginStart(ui.dp(startMarginDp));
+        return lp;
     }
 
     private void confirmDeleteOrResetVehicle(GarageVehicleCardModel item) {
         if (item == null) return;
         if (item.canDelete()) {
             dialogs.builder()
-                    .setTitle("删除「" + item.displayName() + "」档案？")
-                    .setMessage("将从多车车库移除「" + item.displayName() + "」（" + item.categoryLabel() + " · "
-                            + item.brandDisplayName() + "），同时清理其独立小组件槽位与本车专属车图。\n\n"
-                            + "车库内其余车辆的品牌包、小组件绑定与车控授权不受任何影响。")
+                    .setTitle("删除「" + item.displayName() + "」？")
+                    .setMessage("将从我的车库移除「" + item.displayName() + "」及其小组件绑定与专属车图，车库内其余车辆不受影响。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("确认删除", (d, w) -> {
                         String beforeBrand = app.brand.id;
                         if (app.removeVehicleFromGarage(item.vehicleId())) {
-                            host.toast("已删除「" + item.displayName() + "」");
+                            host.toast("已从车库移除「" + item.displayName() + "」");
                             host.onGarageStateMutated(!beforeBrand.equals(app.brand.id));
                         }
                     })
@@ -803,11 +1045,11 @@ final class VehicleGarageController {
         }
         dialogs.builder()
                 .setTitle("重置「" + item.displayName() + "」绑定？")
-                .setMessage("当前车库仅剩 1 辆车。重置后将关闭车控授权并移除本车小组件绑定与专属车图，您可重新绑定或更换其他车辆品牌。")
+                .setMessage("重置后将关闭车控授权并移除当前小组件卡片与专属车图，您可重新绑定或更换其他车辆品牌。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("确认重置", (d, w) -> {
                     if (app.resetSingleVehicleInGarage(item.vehicleId())) {
-                        host.toast("已重置当前车辆档案与小组件绑定");
+                        host.toast("已重置小组件绑定");
                         host.onGarageStateMutated(false);
                     }
                 })
@@ -832,24 +1074,22 @@ final class VehicleGarageController {
         String appName = app.brand.appName;
         String vehName = app.vehicleName();
         if (eval.verdict() == VehicleIdentityAnchor.VerdictKind.REQUIRE_SWITCH_CONFIRMATION) {
-            String lead = triggeredAfterSwitch
-                    ? ("已切换至「" + vehName + "」。\n\n")
-                    : "";
+            String lead = triggeredAfterSwitch ? ("已切换至「" + vehName + "」。\n\n") : "";
             dialogs.builder()
-                    .setTitle("同品牌双车防串车确认")
-                    .setMessage(lead + "当前同品牌多辆车共用全局跟随小组件且外观/车型特征一致（Tier 3）。\n\n"
-                            + "为防止误控另一辆车或混写车况缓存，请确认您已在「" + appName + "」切换至「" + vehName + "」。")
+                    .setTitle("同品牌双车切换确认")
+                    .setMessage(lead + "同品牌多辆车共用全局跟随小组件且外观特征一致。\n\n"
+                            + "为防止误控另一辆车，请确认已在「" + appName + "」切换至「" + vehName + "」。")
                     .setPositiveButton("已在" + appName + "切至该车", (d, w) -> {
                         app.confirmTwinSwitchForActiveVehicle();
-                        host.toast("已确认「" + vehName + "」，车控与车况同步已恢复");
+                        host.toast("已确认「" + vehName + "」，车控已恢复");
                         host.onGarageStateMutated(false);
                     })
-                    .setNeutralButton("一键打开" + appName, (d, w) -> {
+                    .setNeutralButton("打开" + appName, (d, w) -> {
                         if (!OfficialAppUpgradeDetector.launchOfficialApp(activity, app.brand.packageName)) {
                             host.toast("未找到可打开的" + appName);
                         }
                     })
-                    .setNegativeButton(triggeredAfterSwitch ? "稍后（只读保护）" : "取消", null)
+                    .setNegativeButton(triggeredAfterSwitch ? "稍后" : "取消", null)
                     .show();
             return;
         }
@@ -858,21 +1098,19 @@ final class VehicleGarageController {
         String expectedAnchor = active == null ? "已绑定特征锚点" : active.identityAnchor().anchorSummary();
         String liveVehicleText = app.widgets == null ? "" : app.widgets.officialCardVehicleName();
         String liveDetail = (liveVehicleText == null || liveVehicleText.isBlank())
-                ? "另一辆同品牌车辆特征"
+                ? "另一辆同品牌车"
                 : ("「" + liveVehicleText.trim() + "」");
         dialogs.builder()
-                .setTitle("防串车异车熔断保护")
+                .setTitle("防串车保护已开启")
                 .setMessage("检测到" + appName + "小组件当前停留在" + liveDetail
-                        + "，与当前座驾「" + vehName + "」（" + expectedAnchor + "）不一致（Tier 2）。\n\n"
-                        + "• 已自动冻结本车续航与车图缓存写入，保留上次真实车况；\n"
-                        + "• 已自动熔断全部远控按键，防止误操作另一辆车；\n"
-                        + "• 前往「" + appName + "」切回「" + vehName + "」后将自动恢复。")
-                .setPositiveButton("一键打开" + appName + "切车", (d, w) -> {
+                        + "，与「" + vehName + "」（" + expectedAnchor + "）不一致。\n\n"
+                        + "已暂停本车车况覆盖与远控按键；在「" + appName + "」切回「" + vehName + "」后自动恢复。")
+                .setPositiveButton("打开" + appName + "切车", (d, w) -> {
                     if (!OfficialAppUpgradeDetector.launchOfficialApp(activity, app.brand.packageName)) {
                         host.toast("未找到可打开的" + appName);
                     }
                 })
-                .setNeutralButton("本车已换涂装/改名？校准锚点", (d, w) -> confirmRecalibrateActiveAnchor())
+                .setNeutralButton("本车已换涂装/改名", (d, w) -> confirmRecalibrateActiveAnchor())
                 .setNegativeButton("知道了", null)
                 .show();
     }
@@ -881,14 +1119,13 @@ final class VehicleGarageController {
         String appName = app.brand.appName;
         String vehName = app.vehicleName();
         dialogs.builder()
-                .setTitle("重新校准「" + vehName + "」特征锚点？")
-                .setMessage("仅当您在「" + appName + "」中确认当前显示的就是「" + vehName
-                        + "」本人（例如刚更换了官方车牌展示或车身涂装）时才可执行校准。\n\n"
-                        + "若官方 App 当前仍停留在另一辆车，切勿校准，否则将覆盖防串车特征。")
+                .setTitle("重新校准「" + vehName + "」特征？")
+                .setMessage("仅当「" + appName + "」当前显示的就是「" + vehName
+                        + "」本人（如刚更换了官方车身涂装或车牌展示）时才可执行校准。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("确认当前即为本车，立即校准", (d, w) -> {
+                .setPositiveButton("确认校准", (d, w) -> {
                     if (app.recalibrateActiveIdentityAnchor()) {
-                        host.toast("已更新「" + vehName + "」防串车锚点，远控已恢复");
+                        host.toast("已校准「" + vehName + "」特征，远控已恢复");
                         host.onGarageStateMutated(false);
                     }
                 })

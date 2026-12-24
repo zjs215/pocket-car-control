@@ -16,7 +16,7 @@ public final class LockscreenRelayPhase1Test {
     }
 
     @Test public void suppressesRedundantLauncherIntentOnlyWhenPendingIntentIsTrulyActivity() {
-        // Broadcast/service PendingIntents (e.g. Changan UNI CarWidget4x2, Chery, Leapmotor)
+        // Broadcast/service PendingIntents (e.g. Chery, Exeed, Leapmotor)
         // also go through RemoteViews -> Context.startIntentSender, so isActivityPendingIntent
         // MUST return false and keep the 180ms MAIN/LAUNCHER foreground supplement active.
         assertFalse(ForegroundLaunchPolicy.isActivityPendingIntent(null));

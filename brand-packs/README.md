@@ -4,7 +4,7 @@
 
 - [理想汽车 v3](lixiang-v3.brandpack)
 - [深蓝汽车 v4](deepal-v4.brandpack)
-- [长安引力域 v3](changan-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [长安引力域 v4](changan-v4.brandpack)
 - [长城汽车 v1](gwm-v1.brandpack)
 - [蔚来 v1](nio-v1.brandpack)
 - [乐道 v1](onvo-v1.brandpack)
@@ -49,9 +49,9 @@
 
 官方 App 1.10.7（1919，`deepal.com.cn.app`），4×2 中号小组件（`CarAppWidgetMedium`）。v4 在 v3 基础上补齐中号卡片「后备箱」（开/关状态图标）、纯闪灯「寻车」（`icon_widget_car_light*`）与「哨兵模式」（开/关状态图标）识别，修复槽位配置后备箱时显示「待识别」的问题（天窗因 48×48 矢量轮廓与后备箱高度重合且穿戴端未映射，以及无钥匙驾驶/快捷跳转入口，均保持排除以防误判）；同时采用预乘 Alpha 像素距离优化深色模式半透明圆底图标的近似匹配分离度。深蓝卡片无车辆名称，车控目标按卡片 revision 与图标方向签名防串卡，每次确认后只点击一次官方按钮。支持米家语音（`DEEPAL_EXTERNAL`：连接测试、切换车锁、上锁、解锁、空调、后备箱、寻车、切换车窗、哨兵模式）、OPPO 小布确认页以及带手机弹窗确认的系统控制中心快捷磁贴（车锁、空调、后备箱、寻车、哨兵模式）。从 v2/v3 升级到 v4 会保留原小组件绑定，但控制规则变化后需重新开启车控授权。
 
-## 长安（引力域）v3
+## 长安（引力域）v4
 
-> **使用条件标记（`foregroundLaunch: true`）**：长安引力域官方 4x2 小组件点击车控按钮需跳转官方 App 前台执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅完成控车。
+> **后台静默直控（`foregroundLaunch: false`）**：官方 4x2 小组件通过应用内广播 `WidgetCarControlReceiver` 拉起 `WidgetCarControlService` 在后台静默控车，无需跳转官方 App 前台，支持息屏/锁屏穿戴、语音与通用蓝牙钥匙直控。请在系统应用设置中允许「长安引力域」自启动与无限制省电，避免后台进程被系统清理后广播无法响应。
 
 官方 App 3.3.0（321），仅支持官方 4x2 小组件 `com.changan.uni.widget.CarWidget4x2`（布局 `widget_trad_car_4x2`）。请先在官方 App 打开并登录，再在口袋车控绑定该小组件；不要绑定 2x2（无车控）或 4x4（无更新时间字段）。v2 继续使用 `icon_buttons` 配置，按官方图标资源名识别按钮：闭锁、解锁、空调、寻车/鸣笛；变灰 `_dis` 图标不映射为可点动作，不支持车窗或文字标签按钮，也没有理想式「再次点击」。支持同步纯电续航、燃油续航、电量、车辆名称和分钟精度更新时间。v2 补充语音指令：连接测试、闭锁、解锁、空调、寻车/鸣笛；空调为切换命令，外部品牌指令需在手机确认。
 
@@ -328,6 +328,12 @@
 - 对应官方 App：`雅迪智行` `8.8.10`（`versionCode=88100`，`com.yadea.smartmoto`，开发者：雅迪科技集团有限公司，`苏ICP备12080415号-8A`；与 `8.8.15` `versionCode=88150` 实机快照交叉核验同证书兼容），签名证书 SHA-256：`206e7adc86319fd50e540ee6bb312aa575d49737fcd3983badeded76a78958ed`。
 - 目标组件：`com.yadea.smartmoto.main.appwidget.VehicleAppWidgetProvider`（4×2 布局 `widget_vehicle_new`，兼容 2×2 车控布局 `widget_vehicle_action`）。
 - 试装适配（未真机验证，`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，不跳官方 App 前台）：结合官方 APK 资源表与 `8.8.15` 真机脱敏快照（`6RPQ`，`redirectedToOfficialApp: false`）构建；支持无百分号纯数字电量与三色进度条（`widget_vehicle_battery` + `widget_vehicle_progress` / `widget_vehicle_progress_orange` / `widget_vehicle_progress_red`，严禁空文本假电量兜底）、锁车与开机状态（`widget_vehicle_power` / `widget_vehicle_mode_text`）、车辆图（`widget_vehicle_image`）及分钟级刷新同步（`widget_vehicle_refresh` / `widget_vehicle_refresh_layout` / `widget_vehicle_updated`，加载态 `widget_vehicle_refresh_loading`），空态与离线/到期提示层（`widget_vehicle_empty` / `widget_vehicle_offline` / `widget_vehicle_expired` / `widget_vehicle_expired_header`）可见时自动拦截。底部三宽幅操作槽（`widget_vehicle_power_action`、`widget_vehicle_lock_action`、`widget_vehicle_find_action`，前缀 `widget_ic_`）支持电源启停（`power_on` -> `ENGINE` 显式文案「电源」，官方 `mipmap/widget_ic_lock` 为深藏青关机态、`mipmap/widget_ic_unlock` 为亮蓝开机态）、双向车锁（官方 `mipmap/widget_ic_close` 为闭合锁、`mipmap/widget_ic_open` 为打开锁；两轮电动车通用蓝牙钥匙保持 `LockMode.NONE` 禁用）与寻车鸣笛（`mipmap/widget_ic_find`），严格隔离空调/车窗/燃油等四轮专属字段，接入米家语音（`YADEA_EXTERNAL`）与系统快捷磁贴。
+
+## 宝骏汽车+ v1（`baojun-v1.brandpack`）
+
+- 对应官方 App：`宝骏汽车+` `1.2.15`（`versionCode=720`，`com.sgmw.baojunplus`，开发者/运营者：上汽通用五菱汽车股份有限公司，备案号 `桂ICP备05006817号-77A`），签名证书 SHA-256：`1fcbb1295ae1575f1463dfd3d35d14e52b8556265a95eab90f9b297aa0ef5b3f`（与五菱汽车 `com.cloudy.linglingbang` 同源）。
+- 目标组件：`com.sgmw.baojunplus.common.widget.provider.CarWidgetControl4x2`（4×2 车控布局 `layout_car_widget_control_4x2`，兼容 4×5 `layout_car_widget_control_4x5`、`layout_car_widget_control_phev_4x5` 与 2×2 `layout_car_widget_control_2x2`）；请勿绑定无远控按钮槽位的纯车况组件 `CarWidget4x2`、`CarWidget4x5` 或 `CarWidget2x2`（如快照 `24MZ` 中仅含电量/续航/行驶里程/昨日里程与 `im_refresh` 手动刷新的纯车况卡）。
+- 试装适配（官方 APK 字节码核实车控槽位经 `createMainActivityPendingIntent` 拉起 `MainActivity` 并通过 `CardWidgetPlugin.sendCarControlClickToFlutter` 转发 `com.sgmw.flutter/card` 执行，按规则显式标记 `"foregroundLaunch": true`，蓝牙靠近钥匙保持禁用）：支持车辆名称（`tv_car_name`）、电量百分比与进度条（`tv_battery` + `bar_battery`）、4×5 纯电与混动续航（`tv_mileage` / `tv_hybrid_mileage`）、车型图（`iv_image`）及分钟级更新时间兼刷新触发（`layout_refresh` / `im_refresh` / `tv_time`），无数据层（`ly_control_no_data`）或 `--` 占位可见时自动拦截。底部四动态槽位（`ly_control_item_0..3` / `iv_control_icon_0..3` / `tv_control_name_0..3`）支持车锁、空调、后备箱、车窗、天窗、远程启动、热车、清凉模式（快速降温）与双闪鸣笛九项车控文本识别，接入米家语音（`BAOJUN_EXTERNAL` 共 20 条指令）、OPPO 小布确认页与系统快捷磁贴。
 
 ## 本田智导互联 v1（`hondaconnect-v1.brandpack`）
 

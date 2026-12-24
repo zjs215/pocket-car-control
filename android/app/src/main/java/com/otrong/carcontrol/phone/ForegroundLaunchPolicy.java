@@ -22,7 +22,7 @@ import java.util.function.Consumer;
  *
  * <p>Foreground launch is always opt-in via user settings so pure background-broadcast brands are
  * completely unaffected. When enabled, widget clicks inject Android 14+ BAL opt-in options and
- * follow up with an active launcher handoff so queued commands (e.g. Changan / Chery)
+ * follow up with an active launcher handoff so queued commands (e.g. Chery / Exeed)
  * execute immediately without requiring the user to manually tap the official app icon.
  */
 final class ForegroundLaunchPolicy {

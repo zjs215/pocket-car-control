@@ -160,7 +160,7 @@ final class SettingsPageController {
         ui.add(fields, ui.text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 13, PhoneUiKit.MUTED, false), 0);
         LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
-        garageManageSetting = ui.addSettingsRow(vehicle, "多车车库与档案管理",
+        garageManageSetting = ui.addSettingsRow(vehicle, VehicleGarageController.GARAGE_TITLE,
                 host.garageSettingsSubtitle(), host::openVehicleGarage);
         brandSetting = ui.addSettingsRow(vehicle, "车辆品牌", app.brand.name, host::chooseBrand);
         vehicleNameSetting = ui.addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
@@ -221,6 +221,9 @@ final class SettingsPageController {
         LinearLayout background = ui.addSettingsGroup(fields, "后台运行", 12);
         ui.addSettingsRow(background, "新手激活与保活体检", "在首页展开 4 步快速激活与权限自检向导",
                 host::reopenOnboardingChecklist);
+        ui.addSettingsRow(background, "应用权限与系统信息", "打开系统应用详情页，核对附近设备（蓝牙）、位置与通知权限",
+                () -> VendorKeepAlive.openApplicationDetails(
+                        activity, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()));
         ui.add(background, buildHideFromRecentsSetting(), 8);
         batteryStatus = ui.addSettingsRow(background, "省电策略与自启动", "", host::showBatteryGuide);
         lockGuideStatus = ui.addSettingsRow(background, "应用锁定引导", "", host::showLockGuide);

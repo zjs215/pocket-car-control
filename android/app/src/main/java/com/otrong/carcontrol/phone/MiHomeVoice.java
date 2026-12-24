@@ -229,7 +229,8 @@ final class MiHomeVoice implements VoiceAdapter {
                     FIND -> true;
             default -> false;
         };
-        if (BrandConfig.WULING_NAMESPACE.equals(namespace)) return switch (command) {
+        if (BrandConfig.WULING_NAMESPACE.equals(namespace)
+                || BrandConfig.BAOJUN_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
                     CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
                     TRUNK, TRUNK_OPEN, TRUNK_CLOSE,

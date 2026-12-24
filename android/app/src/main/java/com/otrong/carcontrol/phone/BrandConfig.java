@@ -354,6 +354,7 @@ final class BrandConfig {
     static final String QIANKUN_NAMESPACE = "QIANKUN_EXTERNAL";
     static final String NINEBOT_NAMESPACE = "NINEBOT_EXTERNAL";
     static final String YADEA_NAMESPACE = "YADEA_EXTERNAL";
+    static final String BAOJUN_NAMESPACE = "BAOJUN_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

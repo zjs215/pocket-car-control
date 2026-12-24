@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
     private boolean resumed;
     private Button addWidget;
     private Button switchSiblingBrand;
+    private Button setupPermissionHelp;
     private BrandConfig pendingSiblingSwitchTarget;
     private Button configureWidget;
     private Button rebindWidget;
@@ -329,6 +330,9 @@ public final class MainActivity extends Activity {
                 } else {
                     MainActivity.this.confirmRebindWidget();
                 }
+            }
+            @Override public Drawable brandIcon(BrandConfig brand) {
+                return MainActivity.this.brandIcon(brand);
             }
             @Override public void onGarageStateMutated(boolean brandChanged) {
                 if (brandChanged) {
@@ -847,7 +851,7 @@ public final class MainActivity extends Activity {
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         vehicleNameText.setFocusable(true);
-        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开多车车库管理");
+        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开我的车库");
         vehicleNameText.setOnClickListener(v -> {
             if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
         });
@@ -1059,6 +1063,11 @@ public final class MainActivity extends Activity {
         switchSiblingBrand.setActivated(true);
         switchSiblingBrand.setVisibility(View.GONE);
         add(setupPanel, switchSiblingBrand, 8);
+        setupPermissionHelp = button(
+                WidgetConfigurationPolicy.missingProviderActionLabel(VendorKeepAlive.currentRomFamily()),
+                this::openSetupPermissionOrHarmonyGuide);
+        setupPermissionHelp.setVisibility(View.GONE);
+        add(setupPanel, setupPermissionHelp, 8);
         demoCockpit = new DemoCockpitController(
                 this,
                 app,
@@ -1626,7 +1635,7 @@ public final class MainActivity extends Activity {
         String resolvedHeaderTitle = PhoneCockpitCard.resolveCockpitTitle(
                 app.brand, app.vehicleName(), officialVehicleName);
         vehicleNameText.setText(resolvedHeaderTitle);
-        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开多车车库管理");
+        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开我的车库");
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -1684,12 +1693,16 @@ public final class MainActivity extends Activity {
                 boolean siblingVisible = sibling != null
                         && (GalaxyWidgets.isOfficialPackageVisible(getPackageManager(), sibling.packageName)
                                 || GalaxyWidgets.hasInstalledWidgetProvider(this, sibling));
+                VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
                 WidgetConfigurationPolicy.MissingProviderGuidance guidance =
                         WidgetConfigurationPolicy.resolveMissingProviderGuidance(
-                                app.brand, extStatus, currentPkgVisible, siblingVisible);
+                                app.brand, extStatus, currentPkgVisible, siblingVisible, rom);
                 missingProviderHint = guidance.statusHint();
                 siblingSwitchTarget = guidance.switchTarget();
                 siblingSwitchLabel = guidance.switchButtonLabel();
+                if (setupPermissionHelp != null) {
+                    setupPermissionHelp.setText(WidgetConfigurationPolicy.missingProviderActionLabel(rom));
+                }
             }
             pendingSiblingSwitchTarget = siblingSwitchTarget;
             if (switchSiblingBrand != null) {
@@ -1699,6 +1712,10 @@ public final class MainActivity extends Activity {
                 } else {
                     switchSiblingBrand.setVisibility(View.GONE);
                 }
+            }
+            if (setupPermissionHelp != null) {
+                setupPermissionHelp.setVisibility(
+                        !hasProvider && !app.needsBrandSelection() ? View.VISIBLE : View.GONE);
             }
             setupStatus.setText(app.needsBrandSelection() ? "请先选择车辆品牌"
                     : app.brand.readOnly() ? (hasProvider ? "添加后读取官方卡片车况。" : missingProviderHint)
@@ -2341,8 +2358,34 @@ public final class MainActivity extends Activity {
             }
             updateScreen();
         } catch (RuntimeException unavailable) {
-            toast("当前系统未能打开小组件授权页面");
+            VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
+            if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
+                dialogs.builder()
+                        .setTitle("未能打开小组件授权页面")
+                        .setMessage(VendorKeepAlive.widgetBindUnavailableGuideMessage(app.brand.appName, rom))
+                        .setPositiveButton("打开应用信息",
+                                (dialog, which) -> VendorKeepAlive.openApplicationDetails(this, this::toast))
+                        .setNegativeButton("知道了", null)
+                        .show();
+            } else {
+                toast("当前系统未能打开小组件授权页面");
+            }
         }
+    }
+
+    private void openSetupPermissionOrHarmonyGuide() {
+        VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
+        if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
+            dialogs.builder()
+                    .setTitle("鸿蒙权限与小组件兼容说明")
+                    .setMessage(WidgetConfigurationPolicy.harmonyMissingWidgetGuideMessage(app.brand.appName))
+                    .setPositiveButton("打开应用信息",
+                            (dialog, which) -> VendorKeepAlive.openApplicationDetails(this, this::toast))
+                    .setNegativeButton("关闭", null)
+                    .show();
+            return;
+        }
+        VendorKeepAlive.openApplicationDetails(this, this::toast);
     }
 
     private void openWidgetConfiguration() {
@@ -2610,7 +2653,7 @@ public final class MainActivity extends Activity {
             pendingAddNewVehicleFromGarage = true;
             chooseBrand();
         });
-        labels.add("打开多车车库总管理");
+        labels.add("打开我的车库");
         handlers.add(() -> {
             if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
         });

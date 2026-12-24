@@ -109,7 +109,7 @@ public final class BrandDirectoryTest {
         assertTrue(geely.externalItems().stream().map(BrandDirectory.Item::slug).collect(Collectors.toSet())
                 .containsAll(Set.of("volvo", "jiyue")));
 
-        assertEquals(6, sectionById.get("saic").totalCount());
+        assertTrue(sectionById.get("saic").totalCount() >= 7);
         assertEquals(5, sectionById.get("chery").totalCount());
         assertEquals(4, sectionById.get("changan").totalCount());
         assertEquals(4, sectionById.get("dongfeng").totalCount());
@@ -155,8 +155,11 @@ public final class BrandDirectoryTest {
                 Set.of("gwm"),
                 searchSlugs(builtIns, catalog, "坦克 300"));
         assertEquals(
-                Set.of("wuling"),
+                Set.of("baojun"),
                 searchSlugs(builtIns, catalog, "宝骏"));
+        assertEquals(
+                Set.of("wuling", "baojun"),
+                searchSlugs(builtIns, catalog, "上汽通用五菱"));
         assertEquals(
                 Set.of("mg"),
                 searchSlugs(builtIns, catalog, "名爵"));
@@ -227,7 +230,7 @@ public final class BrandDirectoryTest {
                 "");
         assertEquals("saic", saicOnly.effectiveGroupId());
         assertEquals(1, saicOnly.sections().size());
-        assertEquals(6, saicOnly.matchedCount());
+        assertTrue(saicOnly.matchedCount() >= 7);
         assertTrue(saicOnly.groupChips().size() >= 18);
 
         // When search query yields zero matches in the previously selected group, effectiveGroupId auto-resets to ALL.

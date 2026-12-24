@@ -74,7 +74,13 @@ public final class MultiVehicleUiAndIsolationTest {
         assertEquals(1, singleOverview.carCount());
         assertEquals(0, singleOverview.twoWheelCount());
         assertFalse(singleOverview.vehicles().get(0).canDelete());
-        assertTrue(singleOverview.settingsRowSubtitle().contains("银河E5（四轮汽车）"));
+        assertEquals("我的车库", VehicleGarageController.GARAGE_TITLE);
+        assertTrue(singleOverview.settingsRowSubtitle().contains("银河E5 · 银河 · 已授权"));
+        assertEquals("使用中", singleOverview.vehicles().get(0).primaryBadgeForTotal(1));
+        assertFalse("Single-car badge must not redundantly repeat 当前车 and ★ 主车",
+                singleOverview.vehicles().get(0).primaryBadgeForTotal(1).contains("主车"));
+        assertFalse("Main card subtitle must stay clean without raw widget ID jargon",
+                singleOverview.vehicles().get(0).cardSubtitleText().contains("#101"));
 
         // 2. Add 2nd online car (BYD) & 3rd two-wheeler (NINEBOT) -> mixed 4W + 2W overview & standalone strip rules
         assertEquals("比亚迪", VehicleGarageController.suggestNewVehicleDisplayName(byd, store.listVehicles()));
@@ -142,6 +148,8 @@ public final class MultiVehicleUiAndIsolationTest {
         assertTrue(mixedOverview.settingsRowSubtitle().contains("2 汽车 / 1 两轮"));
         assertTrue(mixedOverview.settingsRowSubtitle().contains("当前：九号F90M"));
         assertTrue(mixedOverview.settingsRowSubtitle().contains("锁主车：我的海豹DM-i"));
+        assertTrue(mixedOverview.vehicles().get(0).cardSubtitleText().startsWith("两轮 · 九号出行"));
+        assertEquals("锁主车", mixedOverview.vehicles().get(2).primaryBadgeForTotal(3));
 
         VehicleGarageController.GarageVehicleCardModel scooterCard = mixedOverview.vehicles().get(0);
         assertEquals(VehicleType.TWO_WHEEL, scooterCard.vehicleType());
