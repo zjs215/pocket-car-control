@@ -463,6 +463,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 || noCars.stream().anyMatch(visible) || UNAVAILABLE.matcher(status).find()) {
             return VehicleStatus.EMPTY;
         }
+        boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible);
         String distance = firstText(text, electrics);
         String percent = firstText(text, batteries);
         if (owner == null && percent.isEmpty() && units(distance, "").percent() != null) {
@@ -472,7 +473,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         String label = firstText(text, times);
         boolean usedHostTime = false;
         NormalizedStamp normalized;
-        if (label.trim().isEmpty() && hostObservedTime) {
+        if (label.trim().isEmpty() && (hostObservedTime || svwIngeekControlOnly)) {
             if (now <= 0L) return VehicleStatus.EMPTY;
             var local = Instant.ofEpochMilli(now).atZone(zone);
             String hostStamp = local.toLocalDate() + " " + local.getHour() + ":"
@@ -634,6 +635,20 @@ record BrandPack(String id, String name, int version, String packageName, String
             fuelDistance = units("", "");
             fuelPercent = null;
         }
+        if (svwIngeekControlOnly
+                && totalDistance.kilometers() == null
+                && electricDistance.kilometers() == null
+                && fuelDistance.kilometers() == null
+                && electricPercent == null
+                && fuelPercent == null) {
+            long parsedStamp = usedHostTime ? now : WidgetReadings.parseTimestamp(stamp, now, zone);
+            if (parsedStamp == 0L) return VehicleStatus.EMPTY;
+            long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
+            if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
+            if (updated > now) updated = now;
+            String ingeekDetail = detail.isEmpty() ? "数字钥匙车控" : detail;
+            return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
+        }
         var reading = WidgetReadings.parse(totalDistance,
                 new WidgetReadings.Energy(electricDistance, electricPercent),
                 new WidgetReadings.Energy(fuelDistance, fuelPercent), detail, stamp, now, zone);
@@ -649,6 +664,18 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private boolean isSvwIngeekControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
+        if (!"SVW".equals(id)) return false;
+        if (controls != null && controls.loading().stream().anyMatch(visible)) return false;
+        if (visible.test("layout_car") || visible.test("layout_car_f")) return false;
+        if (!visible.test("ll_img_non_mos") || !visible.test("layout_widget_bottom_ingeek")) return false;
+        boolean hasIngeekControlSlot = visible.test("fl_lock")
+                || visible.test("fl_air")
+                || visible.test("fl_star")
+                || visible.test("fl_horn");
+        return hasIngeekControlSlot && !isPlaceholderTelemetryText(text.apply("tv_widget_name"));
     }
 
     private static boolean isPlaceholderTelemetryText(String raw) {

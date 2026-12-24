@@ -1173,7 +1173,9 @@ class GalaxyWidgets implements BrandAdapter {
         long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
         VehicleStatus update = normal ? tree.read(card.view, readingAt, ZoneId.systemDefault())
                 : VehicleStatus.EMPTY;
-        if (dismissedConfirmOverlay && config.pack != null && config.pack.hostObservedTime()
+        boolean usesHostObservedStamp = (config.pack != null && config.pack.hostObservedTime())
+                || (update.updatedLabel() != null && update.updatedLabel().startsWith("同步于 "));
+        if (dismissedConfirmOverlay && usesHostObservedStamp
                 && refresh == null && card.validReading && card.latest.updatedAt() > 0L
                 && update.updatedAt() > 0L && sameTelemetryPayload(card.latest, update)) {
             update = new VehicleStatus(update.totalKm(), update.electricKm(), update.fuelKm(),
@@ -1237,7 +1239,8 @@ class GalaxyWidgets implements BrandAdapter {
         if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO || genericKeyCard) {
             card.plug.observe(tree.plugObservation(card.view), SystemClock.elapsedRealtime());
         }
-        boolean hostObservedRefresh = config.pack != null && config.pack.hostObservedTime();
+        boolean hostObservedRefresh = (config.pack != null && config.pack.hostObservedTime())
+                || (update.updatedLabel() != null && update.updatedLabel().startsWith("同步于 "));
         boolean canLogPush = primaryKeyCard && receivedAt > 0L && update.updatedAt() <= receivedAt;
         if (!responding) {
             if (confirmedLiveLockEvent(previousTime, update.updatedAt(), readingAt, lockStateFlipped, hostObservedRefresh)) {

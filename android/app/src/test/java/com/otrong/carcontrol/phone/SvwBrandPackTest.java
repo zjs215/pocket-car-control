@@ -246,6 +246,61 @@ public final class SvwBrandPackTest {
     }
 
     @Test
+    public void acceptsSvwIngeekControlOnlyPanelWithoutTelemetryWhileRejectingUnboundOrMosEmptyFrames() throws Exception {
+        BrandPack pack = BrandPack.parse(loadSvwJson());
+        long now = LocalDateTime.of(2026, 12, 24, 17, 36, 10).atZone(SHANGHAI).toInstant().toEpochMilli();
+
+        // FB-261224-TKTF real snapshot: mos_layout_widget2x4_new with ll_img_non_mos + layout_widget_bottom_ingeek,
+        // both layout_car and layout_car_f GONE, and tv_widget_time empty.
+        Map<String, String> ingeekTexts = Map.of(
+                "tv_widget_name", "朗逸新锐 123456",
+                "tv_widget_not_sign_in", "未签到",
+                "tv_widget_time", ""
+        );
+        Set<String> ingeekVisible = Set.of(
+                "widget_layout", "widget_refresh", "tv_widget_name", "tv_widget_not_sign_in", "tv_widget_time",
+                "ll_img_non_mos", "img_non_mos",
+                "layout_widget_bottom_ingeek", "fl_lock", "iv_lock", "fl_air", "iv_air", "fl_star", "iv_star", "fl_horn", "iv_horn"
+        );
+        VehicleStatus ingeekStatus = pack.read(
+                k -> ingeekTexts.getOrDefault(k, ""), ingeekVisible::contains, bars -> null, now, SHANGHAI, true);
+        assertEquals(now, ingeekStatus.updatedAt());
+        assertEquals("同步于 17:36", ingeekStatus.updatedLabel());
+        assertEquals("数字钥匙车控", ingeekStatus.motion());
+        assertNull(ingeekStatus.totalKm());
+        assertNull(ingeekStatus.electricKm());
+        assertNull(ingeekStatus.fuelKm());
+        assertNull(ingeekStatus.electricPercent());
+        assertNull(ingeekStatus.fuelPercent());
+        assertEquals("", pack.diagnoseEmpty(
+                k -> ingeekTexts.getOrDefault(k, ""), ingeekVisible::contains, bars -> null, now, SHANGHAI, true));
+
+        // Unlogged overlay must still block Ingeek panel
+        Set<String> unloggedIngeek = new HashSet<>(ingeekVisible);
+        unloggedIngeek.add("tv_widget_not_login");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> ingeekTexts.getOrDefault(k, ""), unloggedIngeek::contains, bars -> null, now, SHANGHAI, true));
+
+        // Loading progress overlay must still block Ingeek panel
+        Set<String> loadingIngeek = new HashSet<>(ingeekVisible);
+        loadingIngeek.add("tv_widget_data_loading_progress");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> ingeekTexts.getOrDefault(k, ""), loadingIngeek::contains, bars -> null, now, SHANGHAI, true));
+
+        // Blank tv_widget_name skeleton must still block
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> "", ingeekVisible::contains, bars -> null, now, SHANGHAI, true));
+
+        // MOS panel (layout_car visible) with empty tv_widget_time must still return EMPTY ("time_empty")
+        Set<String> mosWithEmptyTime = new HashSet<>(ingeekVisible);
+        mosWithEmptyTime.add("layout_car");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> ingeekTexts.getOrDefault(k, ""), mosWithEmptyTime::contains, bars -> null, now, SHANGHAI, true));
+        assertEquals("time_empty", pack.diagnoseEmpty(
+                k -> ingeekTexts.getOrDefault(k, ""), mosWithEmptyTime::contains, bars -> null, now, SHANGHAI, true));
+    }
+
+    @Test
     public void opaqueCardButtonGlyphsDisambiguateAcrossMultipleCardIconsAndRejectUnmappedRpa() {
         var unlockMatch = new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK);
         var lockMatch = new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK);
