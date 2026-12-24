@@ -3292,7 +3292,7 @@ export function createGaragePage(options = {}) {
     this.fuelUnit = fuel.unit
     const motion = typeof data.motion === 'string' ? data.motion.trim() : ''
     const minMeta = !!(this.dial && this.dial.meta === 'min')
-    if (minMeta && !ALERT_MOTION_RE.test(motion)) {
+    if (minMeta && !ALERT_MOTION_RE.test(String(motion || '').replace(/未充电|未插枪|已充满|充电完成|充电结束|补能完成/g, ''))) {
       this.motion = ''
     } else {
       this.motion = !BUILTIN_REQUIRED_STATUS.includes(this.brand) && ['', '状态未知', '未知', '--', '—'].includes(motion)

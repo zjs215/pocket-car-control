@@ -788,8 +788,13 @@ final class WearDialConfig {
         return out;
     }
 
+    private static final Pattern NON_ALERT_CHARGING_DONE = Pattern.compile(
+            "未充电|未插枪|已充满|充电完成|充电结束|补能完成");
+
     static boolean isAlertMotion(String motion) {
-        return motion != null && ALERT_MOTION_PATTERN.matcher(motion.trim()).find();
+        if (motion == null) return false;
+        String cleaned = NON_ALERT_CHARGING_DONE.matcher(motion.trim()).replaceAll("");
+        return !cleaned.isEmpty() && ALERT_MOTION_PATTERN.matcher(cleaned).find();
     }
 
     private static boolean isVerifiedLynkSlot(JSONObject labels, JSONObject states, String actionId) {

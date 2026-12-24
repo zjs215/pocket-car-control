@@ -548,8 +548,13 @@ final class WatchProtocol {
     private static final Pattern ALERT_MOTION = Pattern.compile(
             "未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告");
 
+    private static final Pattern NON_ALERT_CHARGING_DONE = Pattern.compile(
+            "未充电|未插枪|已充满|充电完成|充电结束|补能完成");
+
     static boolean isAlertMotion(String motion) {
-        return motion != null && ALERT_MOTION.matcher(motion.trim()).find();
+        if (motion == null) return false;
+        String cleaned = NON_ALERT_CHARGING_DONE.matcher(motion.trim()).replaceAll("");
+        return !cleaned.isEmpty() && ALERT_MOTION.matcher(cleaned).find();
     }
 
     static boolean blocksControl(JSONObject labels, JSONObject states, String action) {
