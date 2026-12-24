@@ -700,7 +700,7 @@ public final class MainActivity extends Activity {
         });
 
         seamlessTabScroll = new ScrollView(this);
-        seamlessTabScroll.setFillViewport(true);
+        seamlessTabScroll.setFillViewport(false);
         seamlessTabScroll.setClipToPadding(false);
         seamlessTabScroll.setVerticalScrollBarEnabled(false);
         seamlessTabScroll.setVisibility(View.GONE);
@@ -712,7 +712,7 @@ public final class MainActivity extends Activity {
         seamlessTabScroll.addView(seamlessTabScreen, new ScrollView.LayoutParams(-1, -2));
 
         wearableTabScroll = new ScrollView(this);
-        wearableTabScroll.setFillViewport(true);
+        wearableTabScroll.setFillViewport(false);
         wearableTabScroll.setClipToPadding(false);
         wearableTabScroll.setVerticalScrollBarEnabled(false);
         wearableTabScroll.setVisibility(View.GONE);
