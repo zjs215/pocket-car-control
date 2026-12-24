@@ -185,4 +185,22 @@ public final class VendorKeepAliveTest {
         assertTrue(ActionRouter.officialControlFailureHint("长安启源", false, false)
                 .contains("核对网络与车辆连接状态"));
     }
+
+    @Test public void harmonyOsAndDroiTongContainerDetectionAndGuidanceCoverNextAnd4x() {
+        assertEquals(VendorKeepAlive.RomFamily.HUAWEI_EMUI,
+                VendorKeepAlive.detectRomFamily("HUAWEI", "HUAWEI", "HarmonyOS 4.2.0"));
+        assertEquals(VendorKeepAlive.RomFamily.HUAWEI_EMUI,
+                VendorKeepAlive.detectRomFamily("unknown", "DroiTong", "ALN-AL00"));
+        assertEquals(VendorKeepAlive.RomFamily.HUAWEI_EMUI,
+                VendorKeepAlive.detectRomFamily("Generic", "Generic", "HarmonyOS-NEXT-ZhuoYiTong"));
+        assertEquals("华为鸿蒙 / EMUI",
+                VendorKeepAlive.vendorDisplayName(VendorKeepAlive.RomFamily.HUAWEI_EMUI));
+        assertTrue(VendorKeepAlive.HUAWEI_AUTO_START_FALLBACK_TOAST.contains("卓易通"));
+        assertTrue(VendorKeepAlive.officialAppKeepAliveGuideMessage(
+                "吉利银河", VendorKeepAlive.RomFamily.HUAWEI_EMUI).contains("卓易通"));
+        String bindGuide = VendorKeepAlive.widgetBindUnavailableGuideMessage(
+                "吉利银河", VendorKeepAlive.RomFamily.HUAWEI_EMUI);
+        assertTrue(bindGuide.contains("HarmonyOS NEXT"));
+        assertTrue(bindGuide.contains("纯净模式"));
+    }
 }
