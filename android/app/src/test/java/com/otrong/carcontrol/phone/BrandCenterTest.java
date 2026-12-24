@@ -36,8 +36,8 @@ public final class BrandCenterTest {
                 "chery", "avatr", "xpeng", "mg", "xiaomi", "qiyuan", "volvo", "roewe", "firefly", "zhiji", "hongqi",
                 "icar", "yipai", "arcfox", "aion", "trumpchi", "svw", "jiyue", "wuling", "jetour",
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
-                "forthing", "bestune", "qiankun", "ninebot", "yadea");
-        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+                "forthing", "bestune", "qiankun", "ninebot", "yadea", "hondaconnect");
+        int[] versions = {3, 4, 3, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");

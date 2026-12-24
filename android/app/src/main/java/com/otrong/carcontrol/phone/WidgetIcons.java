@@ -82,6 +82,15 @@ final class WidgetIcons {
             new Match(CarAction.CLIMATE, ""),
             "0000038007980f8c7fa6ffb6ff9aff9bff9bff9affb67fa60f8c079803900000:0a191a1a1a1a190a",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> HONDACONNECT_MIDDLE_DIGEST16 = Map.of(
+            "000001c001e001b03f90239067f07ffc3ffe0ffe0ffc0ff80f80078003000000:040a4a97131b1808",
+            new Match(CarAction.CLIMATE, "", ControlDirection.OPEN),
+            "000001c011e039b03f903f906ff07ffc3ffe0ffe0ffc0ff80fb8079003000000:042a3a871b131b08",
+            new Match(CarAction.CLIMATE, "", ControlDirection.CLOSE),
+            "0000000000001cfc3c840084009c38bc78fc00fc00fc3cfc3cfc000000000000:0021296963272700",
+            new Match(CarAction.FIND, "", null, "闪灯"),
+            "00000000002003103f183148276c2f2c3f2c3f6c3f483f180310002000000000:000b6d1d1d1d0b00",
+            new Match(CarAction.FIND, "", null, "鸣笛"));
     private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
             "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -176,6 +185,9 @@ final class WidgetIcons {
             if ("FORTHING".equals(config.id)) {
                 return matchRenderedDigest16(drawable, FORTHING_4X2_DIGEST16);
             }
+            if ("HONDACONNECT".equals(config.id)) {
+                return matchRenderedDigest16(drawable, HONDACONNECT_MIDDLE_DIGEST16, true);
+            }
             if ("QIANKUN".equals(config.id)) {
                 return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
             }
@@ -195,11 +207,16 @@ final class WidgetIcons {
     }
 
     private static Match matchRenderedDigest16(Drawable drawable, Map<String, Match> table) {
+        return matchRenderedDigest16(drawable, table, false);
+    }
+
+    private static Match matchRenderedDigest16(Drawable drawable, Map<String, Match> table, boolean allowDirectionalPair) {
         Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
         try {
             int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
             bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
-            return matchDigest16(SnapshotRedactor.computeIconDigest16(pixels), table);
+            String d = SnapshotRedactor.computeIconDigest16(pixels);
+            return allowDirectionalPair ? matchDigest16AllowingDirectionalPair(d, table) : matchDigest16(d, table);
         } finally {
             bitmap.recycle();
         }
@@ -211,6 +228,10 @@ final class WidgetIcons {
 
     static Match matchForthing4x2Digest16(String digest16) {
         return matchDigest16(digest16, FORTHING_4X2_DIGEST16);
+    }
+
+    static Match matchHondaConnectMiddleDigest16(String digest16) {
+        return matchDigest16AllowingDirectionalPair(digest16, HONDACONNECT_MIDDLE_DIGEST16);
     }
 
     static Match matchQiankun4x4Digest16(String digest16) {
@@ -257,6 +278,52 @@ final class WidgetIcons {
         if (bestMatch == null) return null;
         if (bestAlpha > DIGEST_ALPHA_MAX_DISTANCE || bestDhash > DIGEST_DHASH_MAX_DISTANCE) return null;
         if (secondAlpha != Integer.MAX_VALUE && secondAlpha - bestAlpha < DIGEST_ALPHA_MIN_MARGIN) return null;
+        return bestMatch;
+    }
+
+    private static Match matchDigest16AllowingDirectionalPair(String digest16, Map<String, Match> table) {
+        Match strict = matchDigest16(digest16, table);
+        if (strict != null) return strict;
+        if (digest16 == null || table == null || table.isEmpty()) return null;
+        int sep = digest16.indexOf(':');
+        if (sep != 64 || digest16.length() != 81) return null;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        Match bestMatch = null;
+        int bestAlpha = Integer.MAX_VALUE;
+        int bestDhash = Integer.MAX_VALUE;
+        int secondOtherActionAlpha = Integer.MAX_VALUE;
+        int secondSameActionAlpha = Integer.MAX_VALUE;
+        int secondSameActionDhash = Integer.MAX_VALUE;
+        for (Map.Entry<String, Match> entry : table.entrySet()) {
+            String key = entry.getKey();
+            if (key.indexOf(':') != 64 || key.length() != 81) continue;
+            int aDist = hexHammingDistance(alphaHex, key.substring(0, 64));
+            int dDist = hexHammingDistance(dhashHex, key.substring(65));
+            if (aDist < 0 || dDist < 0) continue;
+            if (aDist < bestAlpha || (aDist == bestAlpha && dDist < bestDhash)) {
+                if (bestMatch != null) {
+                    if (bestMatch.action() == entry.getValue().action()) {
+                        secondSameActionAlpha = Math.min(secondSameActionAlpha, bestAlpha);
+                        secondSameActionDhash = Math.min(secondSameActionDhash, bestDhash);
+                    } else {
+                        secondOtherActionAlpha = Math.min(secondOtherActionAlpha, bestAlpha);
+                    }
+                }
+                bestAlpha = aDist;
+                bestDhash = dDist;
+                bestMatch = entry.getValue();
+            } else if (bestMatch != null && entry.getValue().action() == bestMatch.action()) {
+                secondSameActionAlpha = Math.min(secondSameActionAlpha, aDist);
+                secondSameActionDhash = Math.min(secondSameActionDhash, dDist);
+            } else {
+                secondOtherActionAlpha = Math.min(secondOtherActionAlpha, aDist);
+            }
+        }
+        if (bestMatch == null || bestAlpha > DIGEST_ALPHA_MAX_DISTANCE || bestDhash > DIGEST_DHASH_MAX_DISTANCE) return null;
+        if (secondOtherActionAlpha != Integer.MAX_VALUE && secondOtherActionAlpha - bestAlpha < DIGEST_ALPHA_MIN_MARGIN) return null;
+        if (secondSameActionAlpha != Integer.MAX_VALUE
+                && (secondSameActionAlpha - bestAlpha < 6 || secondSameActionDhash - bestDhash < 4)) return null;
         return bestMatch;
     }
 
