@@ -7,7 +7,6 @@ import android.content.ClipboardManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -23,9 +22,6 @@ import android.widget.Toast;
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -38,11 +34,11 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@link FeedbackUploader.Category#CONTROL}: automatically captures and pre-checks the
- *       currently bound official widget snapshot, with plain-text preview and optional multi-frame
- *       interaction sampling.</li>
+ *       currently bound official widget snapshot, with visual layout + JSON preview and optional
+ *       multi-frame interaction sampling.</li>
  *   <li>{@link FeedbackUploader.Category#BRAND_ADAPT}: embeds the guided unlisted-brand probe
- *       sandbox workflow (bind read-only widget -> auto-capture frames -> return with snapshot &
- *       draft preserved).</li>
+ *       sandbox workflow with pre-bind candidate preview, inline desensitized layout preview,
+ *       readiness audit badges, and 1-tap remediation for {@code 2×2} or unlogged snapshots.</li>
  * </ul>
  */
 final class FeedbackDialog {
@@ -61,6 +57,18 @@ final class FeedbackDialog {
         }
 
         default void onExistingBrandRedirect(BrandDirectory.ExistingBrandMatch match, boolean openQuark) {}
+
+        default UnlistedWidgetAdvisor.SnapshotAudit auditUnlistedSnapshot(String snapshotJson) {
+            return null;
+        }
+
+        default void launchRecommendedSiblingForPackage(String packageName,
+                                                        String draftSummary,
+                                                        String draftContact) {}
+
+        default boolean openTargetOfficialApp(String packageName) {
+            return false;
+        }
     }
 
     static void show(Activity activity,
@@ -86,6 +94,7 @@ final class FeedbackDialog {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
         ThemeStyles.Palette palette = dialogs.palette();
+        boolean dayMode = MiuixUiPrimitives.isDayPalette(palette);
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout body = new LinearLayout(dialogs.context());
         body.setOrientation(LinearLayout.VERTICAL);
@@ -120,7 +129,6 @@ final class FeedbackDialog {
             }
             targetRow.addView(chip, lp);
         }
-        // Keep second row balanced with an invisible spacer for the 3rd slot
         View spacer = new View(dialogs.context());
         LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(0, 1, 1f);
         spacerLp.setMarginStart(dp(activity, 6));
@@ -194,6 +202,8 @@ final class FeedbackDialog {
                 new EnumMap<>(FeedbackUploader.Category.class);
         final CheckBox[] activeSnapCheckRef = new CheckBox[]{null};
         final String[] currentResolvedSnapRef = new String[]{""};
+        final UnlistedWidgetAdvisor.SnapshotAudit[] currentAuditRef =
+                new UnlistedWidgetAdvisor.SnapshotAudit[]{null};
         final List<View> dynamicInteractiveViews = new ArrayList<>();
 
         Runnable renderSnapshotSection = () -> {
@@ -203,6 +213,7 @@ final class FeedbackDialog {
             dynamicInteractiveViews.clear();
             activeSnapCheckRef[0] = null;
             currentResolvedSnapRef[0] = "";
+            currentAuditRef[0] = null;
 
             FeedbackUploader.CategorySnapshotPlan plan = FeedbackUploader.resolveCategorySnapshot(
                     cat,
@@ -215,6 +226,17 @@ final class FeedbackDialog {
             if (cat == FeedbackUploader.Category.BRAND_ADAPT) {
                 if (plan.hasSnapshot()) {
                     currentResolvedSnapRef[0] = plan.snapshotJson();
+                    float density = activity.getResources().getDisplayMetrics().density;
+                    UnlistedWidgetAdvisor.SnapshotAudit audit = host != null
+                            ? host.auditUnlistedSnapshot(plan.snapshotJson())
+                            : null;
+                    if (audit == null) {
+                        audit = UnlistedWidgetAdvisor.auditSnapshot(
+                                plan.snapshotJson(), density, null, null);
+                    }
+                    currentAuditRef[0] = audit;
+                    final UnlistedWidgetAdvisor.SnapshotAudit resolvedAudit = audit;
+
                     String existingText = textOf(summaryInput);
                     if (existingText.isBlank()) {
                         String prefill = FeedbackUploader.buildUnlistedAdaptPrefill(plan.brief(), "");
@@ -229,8 +251,10 @@ final class FeedbackDialog {
                     LinearLayout card = makeInfoCard(activity, palette, true);
                     String title = existingMatch != null
                             ? "提示：「" + existingMatch.displayName() + "」已有现成适配支持"
-                            : "已就绪未收录品牌快照：" + plan.brief().displayTargetName();
+                            : "已选未收录品牌组件：" + plan.brief().displayTargetName()
+                                    + " (" + resolvedAudit.grid().gridBadge() + ")";
                     card.addView(makeText(activity, title, 13f, palette.accent(), true));
+
                     if (existingMatch != null) {
                         TextView guideTip = makeText(activity,
                                 existingMatch.isReadyOnDevice()
@@ -264,10 +288,74 @@ final class FeedbackDialog {
                         addWithTopMargin(card, guideLinks, dp(activity, 2));
                     }
 
-                    String metaLine = buildSnapshotMetaSubtitle(plan.brief());
+                    String metaLine = buildSnapshotMetaSubtitle(plan.brief(), resolvedAudit);
                     if (!metaLine.isEmpty()) {
-                        addWithTopMargin(card, makeText(activity, metaLine, 12f, palette.muted(), false),
+                        addWithTopMargin(card, makeText(activity, metaLine, 11.8f, palette.muted(), false),
                                 dp(activity, 3));
+                    }
+
+                    // Inline visual wireframe mini-preview right inside the feedback form
+                    List<UnlistedWidgetAdvisor.WireframeFrame> wireframes =
+                            UnlistedWidgetAdvisor.compileWireframeFrames(plan.snapshotJson());
+                    if (!wireframes.isEmpty()) {
+                        SnapshotPreviewView inlinePreview =
+                                new SnapshotPreviewView(dialogs.context(), palette);
+                        inlinePreview.setFrame(wireframes.get(wireframes.size() - 1));
+                        inlinePreview.setOnClickListener(v ->
+                                SnapshotPreviewView.showVisualAndJsonPreviewDialog(
+                                        activity, dialogs, plan.snapshotJson(), resolvedAudit));
+                        dynamicInteractiveViews.add(inlinePreview);
+                        addWithTopMargin(card, inlinePreview, dp(activity, 6));
+                    }
+
+                    // Audit status badge & 1-tap remediation if unlogged or 2x2 suboptimal
+                    int auditColor = switch (resolvedAudit.level()) {
+                        case READY -> SnapshotPreviewView.passColor(dayMode);
+                        case CAUTION -> SnapshotPreviewView.warnColor(dayMode);
+                        case NEEDS_ATTENTION -> SnapshotPreviewView.dangerColor(dayMode);
+                    };
+                    String auditPrefix = switch (resolvedAudit.level()) {
+                        case READY -> "✓ ";
+                        case CAUTION -> "提示 · ";
+                        case NEEDS_ATTENTION -> "需留意 · ";
+                    };
+                    TextView auditLine = makeText(activity,
+                            auditPrefix + resolvedAudit.headline(), 12f, auditColor, true);
+                    addWithTopMargin(card, auditLine, dp(activity, 5));
+
+                    if (resolvedAudit.level() != UnlistedWidgetAdvisor.AuditLevel.READY
+                            && !resolvedAudit.actionSuggestion().isEmpty()) {
+                        TextView auditAdvice = makeText(activity,
+                                resolvedAudit.actionSuggestion(), 11.5f, palette.ink(), false);
+                        auditAdvice.setLineSpacing(dp(activity, 2), 1f);
+                        addWithTopMargin(card, auditAdvice, dp(activity, 2));
+                    }
+
+                    if (host != null && (resolvedAudit.unloggedOrUnavailableGate() || resolvedAudit.hasBetterSibling())) {
+                        LinearLayout quickFixRow = makeRow(activity);
+                        quickFixRow.setGravity(Gravity.CENTER_VERTICAL);
+                        if (resolvedAudit.unloggedOrUnavailableGate() && !plan.brief().packageName().isEmpty()) {
+                            TextView loginBtn = makeActionLink(activity, "打开官方 App 登录", auditColor);
+                            loginBtn.setPadding(0, dp(activity, 4), dp(activity, 12), dp(activity, 2));
+                            loginBtn.setOnClickListener(v ->
+                                    host.openTargetOfficialApp(plan.brief().packageName()));
+                            quickFixRow.addView(loginBtn);
+                            dynamicInteractiveViews.add(loginBtn);
+                        }
+                        if (resolvedAudit.hasBetterSibling() && !plan.brief().packageName().isEmpty()) {
+                            TextView swapBigBtn = makeActionLink(activity, "一键换绑推荐大卡", palette.accent());
+                            swapBigBtn.setPadding(0, dp(activity, 4), dp(activity, 8), dp(activity, 2));
+                            swapBigBtn.setOnClickListener(v -> {
+                                String draftSummary = textOf(summaryInput);
+                                String draftContact = textOf(contactInput);
+                                dialog.dismiss();
+                                host.launchRecommendedSiblingForPackage(
+                                        plan.brief().packageName(), draftSummary, draftContact);
+                            });
+                            quickFixRow.addView(swapBigBtn);
+                            dynamicInteractiveViews.add(swapBigBtn);
+                        }
+                        addWithTopMargin(card, quickFixRow, dp(activity, 2));
                     }
 
                     boolean checked = manualSnapChoice.getOrDefault(cat, plan.defaultChecked());
@@ -279,10 +367,11 @@ final class FeedbackDialog {
 
                     LinearLayout actions = makeRow(activity);
                     actions.setGravity(Gravity.CENTER_VERTICAL);
-                    TextView previewSnapBtn = makeActionLink(activity, "预览快照", palette.accent());
+                    TextView previewSnapBtn = makeActionLink(activity, "预览布局/JSON", palette.accent());
                     previewSnapBtn.setPadding(0, dp(activity, 6), dp(activity, 12), dp(activity, 4));
                     previewSnapBtn.setOnClickListener(v ->
-                            showSnapshotPreview(activity, dialogs, plan.snapshotJson()));
+                            SnapshotPreviewView.showVisualAndJsonPreviewDialog(
+                                    activity, dialogs, plan.snapshotJson(), resolvedAudit));
                     actions.addView(previewSnapBtn);
                     dynamicInteractiveViews.add(previewSnapBtn);
 
@@ -313,18 +402,18 @@ final class FeedbackDialog {
                     snapshotContainer.addView(card);
                 } else {
                     LinearLayout card = makeInfoCard(activity, palette, true);
-                    card.addView(makeText(activity, "未收录品牌快照流程（免提取 APK · 零隐私）",
+                    card.addView(makeText(activity, "新品牌适配 · 3 步选对官方车控组件（支持预览）",
                             13f, palette.accent(), true));
                     TextView steps = makeText(activity,
-                            "① 先在车企官方 App 登录账号并确认已绑定车辆\n"
-                                    + "② 点击下方打开探测沙盒，选择该品牌的官方车控小组件\n"
-                                    + "③ 点一下组件刷新/控车自动抓帧，带快照返回即可提交",
+                            "① 先在车企官方 App 登录账号并确认已绑定爱车\n"
+                                    + "② 打开选择器（可点「预览」先看卡片外观），优先选同时显示「续航/电量 + 车锁/空调按钮」的 4×2 或 4×4 大卡，避开 2×2 快捷小图标与电站/资讯卡\n"
+                                    + "③ 在只读沙盒查看实时预览与四项体检，带快照返回即可提交",
                             12f, palette.ink(), false);
                     steps.setLineSpacing(dp(activity, 3), 1f);
                     addWithTopMargin(card, steps, dp(activity, 6));
 
                     if (host != null) {
-                        Button probeBtn = makeFilledActionButton(activity, "采集未收录品牌快照", palette);
+                        Button probeBtn = makeFilledActionButton(activity, "预览并选择未收录品牌组件", palette);
                         probeBtn.setOnClickListener(v -> {
                             String draftSummary = textOf(summaryInput);
                             String draftContact = textOf(contactInput);
@@ -526,21 +615,65 @@ final class FeedbackDialog {
                     String draftContact = textOf(contactInput);
                     dialogs.builder()
                             .setTitle("建议附带未收录组件快照")
-                            .setMessage("采集一份零隐私 .pccsnap.json 小组件结构快照后，开发者无需索取庞大官方 APK 即可直接生成适配包，适配速度会快很多。\n\n是否现在花 10 秒采集组件快照？")
+                            .setMessage("选择并预览一份零隐私 .pccsnap.json 小组件结构快照后，开发者无需索取庞大官方 APK 即可直接生成适配包，适配速度会快很多。\n\n是否现在花 10 秒预览并采集组件快照？")
                             .setNegativeButton("仅提交文字", (d, w) -> executeSubmit.run())
-                            .setPositiveButton("去采集快照", (d, w) -> {
+                            .setPositiveButton("去预览选组件", (d, w) -> {
                                 dialog.dismiss();
                                 host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
                             })
                             .show();
                     return;
                 }
+
+                if (selectedCategory[0] == FeedbackUploader.Category.BRAND_ADAPT
+                        && hasAttachedSnap
+                        && host != null
+                        && currentAuditRef[0] != null
+                        && currentAuditRef[0].shouldPromptBeforeSubmit()) {
+                    UnlistedWidgetAdvisor.SnapshotAudit audit = currentAuditRef[0];
+                    FeedbackUploader.SnapshotBrief brief =
+                            FeedbackUploader.inspectSnapshot(currentResolvedSnapRef[0]);
+                    String targetPkg = brief == null ? "" : brief.packageName();
+                    String draftContact = textOf(contactInput);
+
+                    AlertDialog.Builder auditDialog = dialogs.builder()
+                            .setTitle(audit.headline())
+                            .setMessage(audit.actionSuggestion() + "\n\n是否先调整组件或登录状态后再提交？")
+                            .setNegativeButton("仍直接提交", (d, w) -> executeSubmit.run());
+
+                    if (audit.unloggedOrUnavailableGate() && !targetPkg.isEmpty()) {
+                        auditDialog.setPositiveButton("去官方 App 登录", (d, w) ->
+                                host.openTargetOfficialApp(targetPkg));
+                        auditDialog.setNeutralButton("回沙盒刷新", (d, w) -> {
+                            dialog.dismiss();
+                            host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
+                        });
+                    } else if (audit.hasBetterSibling() && !targetPkg.isEmpty()) {
+                        auditDialog.setPositiveButton("换绑推荐大卡", (d, w) -> {
+                            dialog.dismiss();
+                            host.launchRecommendedSiblingForPackage(targetPkg, rawSummary, draftContact);
+                        });
+                        auditDialog.setNeutralButton("重新选择组件", (d, w) -> {
+                            dialog.dismiss();
+                            host.launchUnlistedProbeFlow(rawSummary, draftContact, true);
+                        });
+                    } else {
+                        auditDialog.setPositiveButton("去沙盒刷新/换卡", (d, w) -> {
+                            dialog.dismiss();
+                            host.launchUnlistedProbeFlow(rawSummary, draftContact, false);
+                        });
+                    }
+                    auditDialog.show();
+                    return;
+                }
+
                 executeSubmit.run();
             });
         }
     }
 
-    private static String buildSnapshotMetaSubtitle(FeedbackUploader.SnapshotBrief brief) {
+    private static String buildSnapshotMetaSubtitle(FeedbackUploader.SnapshotBrief brief,
+                                                    UnlistedWidgetAdvisor.SnapshotAudit audit) {
         if (brief == null) return "";
         StringBuilder sb = new StringBuilder();
         if (!brief.packageName().isEmpty()) {
@@ -550,9 +683,14 @@ final class FeedbackDialog {
             if (sb.length() > 0) sb.append(" · ");
             sb.append('v').append(brief.officialVersionName());
         }
+        if (audit != null) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(audit.childClickableCount()).append("键/")
+                    .append(audit.iconCount()).append("图标");
+        }
         if (brief.frameCount() > 0) {
             if (sb.length() > 0) sb.append(" · ");
-            sb.append("已采 ").append(brief.frameCount()).append(" 帧");
+            sb.append(brief.frameCount()).append("帧");
         }
         return sb.toString();
     }
@@ -564,16 +702,7 @@ final class FeedbackDialog {
     }
 
     private static void showSnapshotPreview(Activity activity, ThemeDialogs dialogs, String snapshotJson) {
-        String pretty = snapshotJson == null ? "" : snapshotJson;
-        if (!pretty.isEmpty()) {
-            try {
-                pretty = new JSONObject(pretty).toString(2);
-            } catch (JSONException ignored) {
-                // Keep raw text as fallback.
-            }
-        }
-        showMonospacePreview(activity, dialogs, "脱敏组件快照预览 (.pccsnap.json)",
-                pretty.isEmpty() ? "暂无组件快照" : pretty);
+        SnapshotPreviewView.showVisualAndJsonPreviewDialog(activity, dialogs, snapshotJson, null);
     }
 
     private static void showMonospacePreview(Activity activity,
