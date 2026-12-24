@@ -14,7 +14,7 @@
     "path": "hondaconnect/v2/icon.webp",
     "sha256": "51c40ee3a8518992ac2b6809dc4460964281ea101293cd3528abec56975eebf7"
   },
-  "changeNotes": "更新本田智导互联（Honda CONNECT）1.53.0.11001 中型车控小组件适配包 v2（不跳前台）：修正最低手机版本要求为 0.9.8（构建号 228），防止旧版手机端在未包含 GridView 图标指纹识别代码时提前下载导致无法识别按钮与开启授权；支持车名、续航里程、油电百分比与进度条、锁态、实车图及更新时间回读，支持空调开/关与闪灯/鸣笛寻车后台车控。",
+  "changeNotes": "更新本田智导互联（Honda CONNECT）1.53.0.11001 适配包 v2（不跳前台）：修正最低手机端构建号为 228（0.9.8+），支持车况回读及 GridView 四槽空调与闪灯/鸣笛寻车后台车控。",
   "fields": {
     "vehicleName": "tv_widget_car_name",
     "vehicleImage": "iv_widget_bound_car",
