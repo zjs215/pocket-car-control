@@ -407,6 +407,8 @@ final class KeySetupAdvisor {
             case "bestune" -> List.of("bestune", "benteng", "yomi", "faw");
             case "hondaconnect" -> List.of("honda", "dongfenghonda", "gachonda");
             case "qiankun" -> List.of("qiankun", "yinwang", "aito", "luxeed", "stelato", "maextro");
+            case "bluelink", "kia" -> List.of("hyundai", "bluelink", "kia", "genesis", "elantra", "sonata", "tucson", "ev5", "ev6");
+            case "mazda" -> List.of("mazda", "ez-6", "ez6", "ez-60", "ez60", "changan");
             default -> List.of();
         };
     }

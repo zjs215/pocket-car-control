@@ -1,0 +1,272 @@
+{
+  "schema": 2,
+  "id": "KIA",
+  "name": "起亚 Kia Connect",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "5.06",
+  "packageName": "com.ubivelox.uvo_c",
+  "provider": "com.ubivelox.bluelink_c.widget.WidgetProvider",
+  "officialVersion": 425,
+  "certificate": "2ec98f9676d6c609aa11897065fcbdb7d6c4d7ec3568683ff6d6995fbb358f08",
+  "layout": "bluelink_widget",
+  "icon": {
+    "path": "kia/v1/icon.webp",
+    "sha256": "6f7f25c9038c563b64721a65a7785e26f85dc6c5c59fc9f26768f9f7bb79e257"
+  },
+  "changeNotes": "新增起亚 Kia Connect 5.06 4x2 车控小组件试装适配（后台广播直控，无需跳官方 App）：支持车名、综合/插混续航、油电百分比、充电剩余时间与更新时间同步，支持独立解闭锁、空调、引擎、前后备厢、车窗/通风、天窗、充电口与闪灯鸣笛。",
+  "fields": {
+    "vehicleName": "widget_title",
+    "vehicleImage": "none",
+    "login": "widget_empty",
+    "total": "widget_distance_value",
+    "electric": "widget_erev_plug_distance_value",
+    "battery": "widget_ev_fuel_value",
+    "fuel": "widget_fuel_value",
+    "charge": "widget_charging_value",
+    "motion": "tv_widget_empty",
+    "time": "widget_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "widget_content",
+    "settings": "widget_config_btn",
+    "refresh": [
+      "widget_refresh_btn",
+      "widget_update_time"
+    ],
+    "iconPrefix": "_icon_",
+    "timePrecision": "minute",
+    "loading": [
+      "loading",
+      "loading_img"
+    ],
+    "slots": [
+      {
+        "container": "btn_Instruction_1",
+        "icon": "img_Instruction_1",
+        "label": "txt_Instruction_1"
+      },
+      {
+        "container": "btn_Instruction_2",
+        "icon": "img_Instruction_2",
+        "label": "txt_Instruction_2"
+      },
+      {
+        "container": "btn_Instruction_3",
+        "icon": "img_Instruction_3",
+        "label": "txt_Instruction_3"
+      }
+    ],
+    "actions": [
+      {
+        "id": "unlock",
+        "label": "解锁",
+        "tap": [
+          "door_unlock"
+        ],
+        "tapLabels": [
+          "车门解锁",
+          "解锁",
+          "开锁"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "上锁",
+        "direction": "lock",
+        "tap": [
+          "door_lock"
+        ],
+        "tapLabels": [
+          "车门上锁",
+          "上锁",
+          "闭锁",
+          "锁车"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "climate_on",
+          "climate_fast_cooling"
+        ],
+        "close": [
+          "climate_off"
+        ],
+        "openLabels": [
+          "开启空调",
+          "空调控制",
+          "开空调",
+          "打开空调",
+          "快速降温",
+          "极速降温"
+        ],
+        "closeLabels": [
+          "关闭空调",
+          "关空调"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "电池调节/升温",
+        "open": [
+          "climate_fast_heating",
+          "battery_precondition_on"
+        ],
+        "close": [
+          "battery_precondition_off"
+        ],
+        "openLabels": [
+          "快速升温",
+          "极速升温",
+          "开始电池调节"
+        ],
+        "closeLabels": [
+          "停止电池调节"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "引擎",
+        "open": [
+          "engine_start"
+        ],
+        "close": [
+          "engine_stop"
+        ],
+        "openLabels": [
+          "启动引擎",
+          "启动发动机",
+          "远程启动"
+        ],
+        "closeLabels": [
+          "关闭引擎",
+          "关闭发动机",
+          "熄火"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_open"
+        ],
+        "openLabels": [
+          "解锁后备箱",
+          "打开后备箱",
+          "开启后备箱"
+        ],
+        "tap": [
+          "power_tail_trunke"
+        ],
+        "tapLabels": [
+          "电动尾门",
+          "电动尾门动作"
+        ]
+      },
+      {
+        "id": "li_frunk",
+        "label": "前备厢",
+        "open": [
+          "front_open"
+        ],
+        "openLabels": [
+          "解锁前备箱",
+          "打开前备箱",
+          "前备箱"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_open"
+        ],
+        "close": [
+          "window_close"
+        ],
+        "openLabels": [
+          "窗户打开",
+          "打开车窗",
+          "开启车窗",
+          "开窗"
+        ],
+        "closeLabels": [
+          "窗户关闭",
+          "关闭车窗",
+          "关窗"
+        ]
+      },
+      {
+        "id": "window_vent",
+        "label": "车窗通风",
+        "direction": "open",
+        "tap": [
+          "window_ventilation"
+        ],
+        "tapLabels": [
+          "通风",
+          "车窗通风"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "sunroof_open"
+        ],
+        "close": [
+          "sunroof_close"
+        ],
+        "openLabels": [
+          "天窗打开",
+          "打开天窗",
+          "开启天窗"
+        ],
+        "closeLabels": [
+          "天窗关闭",
+          "关闭天窗"
+        ]
+      },
+      {
+        "id": "charge_port",
+        "label": "充电口盖",
+        "open": [
+          "charging_door_open"
+        ],
+        "close": [
+          "charging_door_close"
+        ],
+        "openLabels": [
+          "开充电口",
+          "打开充电口",
+          "开启充电口"
+        ],
+        "closeLabels": [
+          "关充电口",
+          "关闭充电口"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "horn_light",
+          "light",
+          "find_my_car"
+        ],
+        "tapLabels": [
+          "闪灯&鸣笛",
+          "车灯&鸣笛",
+          "双闪+鸣笛",
+          "双闪灯+鸣笛",
+          "闪灯",
+          "双闪灯",
+          "寻车"
+        ]
+      }
+    ]
+  }
+}

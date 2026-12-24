@@ -1,0 +1,131 @@
+{
+  "schema": 2,
+  "id": "MAZDA",
+  "name": "长安马自达",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "v1.0.75",
+  "packageName": "com.cma.yuemaxk",
+  "provider": "com.cma.yuemaxk.desktopwidget.NewAppWidgetMedium",
+  "officialVersion": 105,
+  "certificate": "4ac7934612c13176f9a0c5379d0079239b3206b7399cb74dcc2e03039612d526",
+  "layout": "new_app_widget2",
+  "icon": {
+    "path": "mazda/v1/icon.webp",
+    "sha256": "1ec2b01269185ee2bf7e286fe31632184c3b33c912481d95dce7e8b518a2b4e7"
+  },
+  "changeNotes": "新增长安马自达（悦马星空 v1.0.75）4x2/4x4 新能源车控小组件试装适配（后台广播直控，支持 EZ-6 / EZ-60 纯电与增程）：支持车名、综合/纯电/燃油续航、实车图与更新时间同步，支持车锁、空调、后备箱、车窗留缝、一键备车与寻车。",
+  "fields": {
+    "vehicleName": "txtMyCarName",
+    "vehicleImage": "imgCar",
+    "login": "noLoginLayout",
+    "noCar": [
+      "noBindLayout",
+      "oilCarTypeLayout",
+      "carNoDataLayout"
+    ],
+    "total": "txtEndurance",
+    "electric": "textRemainedPowerMile",
+    "fuel": "textFuelLevel",
+    "motion": "carNoDataLayout",
+    "time": "txtUpdateTime"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "energyCarTypeLayout",
+    "alternateLayout": [
+      "new_app_widget3"
+    ],
+    "settings": "imgSetting",
+    "refresh": [
+      "imgReFresh",
+      "txtUpdateTime"
+    ],
+    "iconPrefix": "widget_car_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "imgCarFunction1",
+        "icon": "imgCarFunction1"
+      },
+      {
+        "container": "imgCarFunction2",
+        "icon": "imgCarFunction2"
+      },
+      {
+        "container": "imgCarFunction3",
+        "icon": "imgCarFunction3"
+      },
+      {
+        "container": "imgCarFunction4",
+        "icon": "imgCarFunction4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock",
+          "lock_big"
+        ],
+        "lock": [
+          "unlock",
+          "unlock_big"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_conditioner",
+          "air_conditioner_big"
+        ],
+        "close": [
+          "air_conditioner_open",
+          "air_conditioner_open_big"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "trunk_close",
+          "trunk_close_big"
+        ],
+        "close": [
+          "trunk_open",
+          "trunk_open_big"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_close",
+          "window_close_big"
+        ],
+        "close": [
+          "window_open_seams",
+          "window_open_seams_big"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "一键备车",
+        "tap": [
+          "prepare",
+          "prepare_big"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "search",
+          "search_big"
+        ]
+      }
+    ]
+  }
+}
