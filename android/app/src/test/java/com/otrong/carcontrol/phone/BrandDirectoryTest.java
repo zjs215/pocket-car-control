@@ -200,6 +200,7 @@ public final class BrandDirectoryTest {
         JSONObject customLocalJson = new JSONObject(
                 new String(Files.readAllBytes(brandPacksDir().resolve("nio.json")), StandardCharsets.UTF_8));
         customLocalJson.put("id", "DENZA");
+        customLocalJson.put("version", 1);
         customLocalJson.put("name", "腾势汽车");
         customLocalJson.put("package", "com.byd.denza");
         customLocalJson.getJSONObject("icon").put("path", "denza/v1/icon.webp");

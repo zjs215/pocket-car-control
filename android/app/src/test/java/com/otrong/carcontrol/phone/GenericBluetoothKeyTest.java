@@ -63,7 +63,7 @@ public final class GenericBluetoothKeyTest {
         }
 
         // Foreground-launch external brandpacks cannot execute screen-off background proximity control
-        for (String packFile : List.of("changan-v3.brandpack", "chery-v2.brandpack", "exeed-v1.brandpack", "jetour-v2.brandpack", "leapmotor-v2.brandpack", "mercedes-v1.brandpack", "nissan-v1.brandpack", "roewe-v2.brandpack", "wuling-v1.brandpack")) {
+        for (String packFile : List.of("changan-v3.brandpack", "chery-v2.brandpack", "exeed-v1.brandpack", "jetour-v2.brandpack", "leapmotor-v2.brandpack", "mercedes-v1.brandpack", "nio-v2.brandpack", "nissan-v1.brandpack", "roewe-v2.brandpack", "wuling-v1.brandpack")) {
             BrandConfig cfg = loadPackConfig(dir, packFile);
             assertEquals(packFile, GenericKeyEligibility.LockMode.NONE, GenericKeyEligibility.lockMode(cfg));
             assertFalse(packFile, GenericKeyEligibility.supportsBrand(cfg));
