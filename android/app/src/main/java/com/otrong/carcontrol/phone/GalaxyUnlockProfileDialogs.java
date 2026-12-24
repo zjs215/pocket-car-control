@@ -695,7 +695,7 @@ final class GalaxyUnlockProfileDialogs {
     private void openSettings(Intent intent) {
         try {
             activity.startActivity(intent);
-        } catch (ActivityNotFoundException unavailable) {
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
             message("请在系统设置中打开定位或检查口袋车控的位置权限");
         }
     }

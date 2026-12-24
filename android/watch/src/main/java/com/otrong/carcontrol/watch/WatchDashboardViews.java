@@ -80,6 +80,8 @@ final class WatchDashboardViews {
         List<BluetoothPhoneClient.PairedDevice> bondedDevices();
         String preferredPhoneAddress();
         void onNoBondedDevices();
+        default String localTextScaleOverride() { return WatchProtocol.SCALE_AUTO; }
+        default void onLocalTextScaleChanged(String scaleToken) {}
     }
 
     record ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
@@ -152,6 +154,8 @@ final class WatchDashboardViews {
     private boolean showTitle = true;
     private boolean showSettings = true;
     private boolean lastHasCarBitmap;
+    private JSONObject lastDialConfig;
+    private GridState lastGridState;
 
     private FrameLayout watchRoot;
     private Drawable classicRootBackground;
@@ -214,7 +218,11 @@ final class WatchDashboardViews {
     private View vehicleMotionDot;
     private TextView vehicleMotionView;
     private ImageView carImageView;
+    private LinearLayout controlsPageView;
     private TextView controlsRefreshView;
+    private TextView controlsSettingsLabel;
+    private TextView singleSettingsLabel;
+    private TextView scaleSettingView;
     private TextView emptyView;
     private LinearLayout gridContainer;
     private View controlsSettingsPill;
@@ -321,13 +329,15 @@ final class WatchDashboardViews {
     }
 
     void applyDial(JSONObject dial) {
-        float nextScale = WatchProtocol.textScaleFactor(dial);
+        lastDialConfig = dial;
+        float nextScale = WatchProtocol.resolveEffectiveTextScale(dial, host.localTextScaleOverride());
         boolean nextTitle = WatchProtocol.dialShowsTitle(dial);
         boolean nextSettings = WatchProtocol.dialShowsSettings(dial);
         boolean scaleChanged = Math.abs(nextScale - textScale) > 0.001f;
         textScale = nextScale;
         showTitle = nextTitle;
         showSettings = nextSettings;
+        updateScaleSettingLabel();
         if (controlsSettingsPill != null) {
             controlsSettingsPill.setVisibility(showSettings ? View.VISIBLE : View.GONE);
         }
@@ -348,7 +358,18 @@ final class WatchDashboardViews {
             if (totalHeroGhostView != null) applyTextSize(totalHeroGhostView, 17, 17);
             if (electricText != null) applyTextSize(electricText, 17, narrowScreen ? 12 : 15);
             if (fuelText != null) applyTextSize(fuelText, 17, narrowScreen ? 12 : 15);
+            if (connectionLabel != null) applyTextSize(connectionLabel, 16, 15);
+            if (vehicleMotionView != null) applyTextSize(vehicleMotionView, 16, 15);
+            if (controlsRefreshView != null) applyTextSize(controlsRefreshView, 15, 12);
+            if (controlsSettingsLabel != null) applyTextSize(controlsSettingsLabel, 16, 12);
+            if (emptyView != null) applyTextSize(emptyView, 15, 13);
+            if (singleRefreshView != null) applyTextSize(singleRefreshView, 15, 13);
             if (singleRangeView != null) applyTextSize(singleRangeView, lastHasCarBitmap ? 13 : 16, lastHasCarBitmap ? 12 : 14);
+            if (singleSettingsLabel != null) applyTextSize(singleSettingsLabel, 15, 12);
+            if (singleEmptyView != null) applyTextSize(singleEmptyView, 14, 12);
+            if (lastGridState != null) {
+                renderGrid(lastGridState);
+            }
         }
     }
 
@@ -559,6 +580,7 @@ final class WatchDashboardViews {
             clearToast.run();
         } else if (state.settingsOpen()) {
             renderDiagnostics(recentEvents);
+            updateScaleSettingLabel();
             updatePhoneTargetLabel();
             settingsScroll.requestFocus();
         } else if (!showStartup) {
@@ -599,6 +621,7 @@ final class WatchDashboardViews {
     }
 
     void renderGrid(GridState state) {
+        lastGridState = state;
         cancelActiveHold();
         if (gridContainer != null) renderControlRows(gridContainer, emptyView, false, state);
         if (singleGridContainer != null) renderControlRows(singleGridContainer, singleEmptyView, true, state);
@@ -630,33 +653,57 @@ final class WatchDashboardViews {
         }
         targetEmpty.setVisibility(View.GONE);
         int count = mapped.size();
+        if (!compactSingleScreen && controlsPageView != null && roundScreen) {
+            int sidePad = u(WatchProtocol.WatchScale.roundControlsSidePadding336(count), 12);
+            if (controlsPageView.getPaddingLeft() != sidePad || controlsPageView.getPaddingRight() != sidePad) {
+                controlsPageView.setPadding(sidePad, controlsPageView.getPaddingTop(),
+                        sidePad, controlsPageView.getPaddingBottom());
+            }
+        }
         int rowColumns = WatchProtocol.controlRowColumns(controlColumns, count);
         boolean single = rowColumns == 1;
         int orbSize;
         int iconSize;
         int label336;
+        int hint336;
         int labelRectSp;
         int tileHeight;
+        float tileTextScale = textScale;
+        float rectGeomScale = 1.0f + (Math.max(0.85f, Math.min(1.26f, textScale)) - 1.0f) * 0.55f;
         if (compactSingleScreen) {
+            float compactScale = 1.0f + (Math.max(0.85f, Math.min(1.20f, textScale)) - 1.0f) * 0.45f;
+            tileTextScale = Math.min(textScale, 1.16f);
             if (count >= 4) {
-                orbSize = u(34, 32);
-                iconSize = u(26, 24);
-                label336 = 13;
+                orbSize = Math.round(u(38, 32) * compactScale);
+                iconSize = Math.round(u(30, 24) * compactScale);
+                label336 = 14;
+                hint336 = 12;
                 labelRectSp = 12;
-                tileHeight = r(60);
+                tileHeight = Math.round(u(68, 60) * compactScale);
             } else {
-                orbSize = u(count <= 1 ? 52 : count == 2 ? 44 : 36, count <= 1 ? 46 : count == 2 ? 40 : 34);
-                iconSize = u(count <= 1 ? 38 : count == 2 ? 34 : 28, count <= 1 ? 34 : count == 2 ? 30 : 25);
-                label336 = count <= 1 ? 16 : count == 2 ? 14 : 13;
+                orbSize = Math.round(u(count <= 1 ? 54 : count == 2 ? 48 : 42,
+                        count <= 1 ? 46 : count == 2 ? 40 : 34) * compactScale);
+                iconSize = Math.round(u(count <= 1 ? 40 : count == 2 ? 36 : 32,
+                        count <= 1 ? 34 : count == 2 ? 30 : 25) * compactScale);
+                label336 = count <= 1 ? 17 : count == 2 ? 16 : 15;
+                hint336 = 12;
                 labelRectSp = 13;
-                tileHeight = u(count <= 2 ? 76 : 70, 68);
+                tileHeight = Math.round(u(count <= 2 ? 84 : 78, 68) * compactScale);
             }
         } else {
-            orbSize = single ? r(34) : u(uiScale.roundOrb336(count), count <= 1 ? 56 : count == 2 ? 48 : count == 3 ? 36 : 38);
-            iconSize = single ? r(24) : u(uiScale.roundIcon336(count), count <= 1 ? 42 : count == 2 ? 36 : count == 3 ? 26 : 28);
-            label336 = uiScale.roundLabel336(count);
-            labelRectSp = count <= 1 ? 16 : count == 2 ? 15 : count == 3 ? 12 : 13;
-            tileHeight = single ? r(52) : count <= 1 ? r(98) : count == 2 ? r(88) : count == 3 ? r(74) : r(80);
+            WatchProtocol.WatchScale.RoundControlMetrics metrics = uiScale.roundControlMetrics336(count, textScale);
+            int rectOrbDp = Math.round((count <= 1 ? 56 : count == 2 ? 48 : count == 3 ? 38 : 40) * rectGeomScale);
+            int rectIconDp = Math.round((count <= 1 ? 42 : count == 2 ? 36 : count == 3 ? 28 : 30) * rectGeomScale);
+            int rectTileDp = Math.round((count <= 1 ? 98 : count == 2 ? 88 : count == 3 ? 78 : 82) * rectGeomScale);
+            orbSize = single ? Math.round(r(34) * rectGeomScale) : u(metrics.orb336(), rectOrbDp);
+            iconSize = single ? Math.round(r(24) * rectGeomScale) : u(metrics.icon336(), rectIconDp);
+            label336 = metrics.label336();
+            hint336 = metrics.hint336();
+            labelRectSp = count <= 1 ? 16 : count == 2 ? 15 : count == 3 ? 13 : 13;
+            tileHeight = single ? Math.round(r(54) * rectGeomScale) : u(metrics.tileHeight336(), rectTileDp);
+            if (roundScreen) {
+                tileTextScale = metrics.tileTextScale();
+            }
         }
         int rowGap = compactSingleScreen ? r(6) : r(8);
         int colGap = rowColumns == 3 ? r(6) : r(8);
@@ -669,14 +716,15 @@ final class WatchDashboardViews {
             for (int col = 0; col < rowColumns && i + col < count; col++) {
                 LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, tileHeight, 1);
                 if (col > 0) tileParams.setMarginStart(colGap);
-                row.addView(buildOrbTile(mapped.get(i + col), orbSize, iconSize, label336, labelRectSp,
-                        single, compactSingleScreen, state), tileParams);
+                row.addView(buildOrbTile(mapped.get(i + col), orbSize, iconSize, label336, hint336,
+                        labelRectSp, tileTextScale, single, compactSingleScreen, state), tileParams);
             }
             targetGrid.addView(row, rowParams);
         }
     }
 
-    private View buildOrbTile(String action, int orbSize, int iconSize, int label336, int labelRectSp,
+    private View buildOrbTile(String action, int orbSize, int iconSize, int label336, int hint336,
+                              int labelRectSp, float tileTextScale,
                               boolean single, boolean compactSingleScreen, GridState state) {
         boolean isAvailable = state.available().contains(action);
         String direction = state.controlDirections().get(action);
@@ -729,11 +777,12 @@ final class WatchDashboardViews {
         }
         icon.setAlpha(isAvailable ? 1f : 0.62f);
         orb.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
-        int compactOrb = single ? orbSize : Math.min(orbSize, iconSize + r(4));
+        int compactOrb = Math.max(iconSize, orbSize);
         cell.addView(orb, new LinearLayout.LayoutParams(compactOrb, compactOrb));
 
         boolean isLoading = "加载中".equals(slotHint);
-        TextView labelView = text(isLoading ? "加载中" : label, label336, labelRectSp, isLoading ? MUTED : INK, !isLoading);
+        TextView labelView = textWithScale(
+                isLoading ? "加载中" : label, label336, labelRectSp, isLoading ? MUTED : INK, !isLoading, tileTextScale);
         labelView.setSingleLine(true);
         labelView.setEllipsize(TextUtils.TruncateAt.END);
         labelView.setGravity(Gravity.CENTER);
@@ -752,7 +801,7 @@ final class WatchDashboardViews {
 
         TextView createdHintView = null;
         if (!hint.isEmpty() && !isLoading) {
-            createdHintView = text(hint, 11, 10, MUTED, false);
+            createdHintView = textWithScale(hint, hint336, 10, MUTED, false, tileTextScale);
             createdHintView.setSingleLine(true);
             createdHintView.setEllipsize(TextUtils.TruncateAt.END);
             createdHintView.setGravity(Gravity.CENTER);
@@ -881,6 +930,40 @@ final class WatchDashboardViews {
             row.setPadding(0, r(4), 0, 0);
             diagnosticsBox.addView(row);
         }
+    }
+
+    private void updateScaleSettingLabel() {
+        if (scaleSettingView != null) {
+            scaleSettingView.setText(
+                    WatchProtocol.localTextScaleSummary(host.localTextScaleOverride(), lastDialConfig));
+        }
+    }
+
+    private void chooseTextScale() {
+        String[] tokens = {
+                WatchProtocol.SCALE_AUTO,
+                WatchProtocol.SCALE_SMALL,
+                WatchProtocol.SCALE_MEDIUM,
+                WatchProtocol.SCALE_LARGE,
+                WatchProtocol.SCALE_XL
+        };
+        String[] labels = {
+                "跟随手机表盘设置（" + WatchProtocol.dialScaleShortLabel(lastDialConfig) + "）",
+                "紧凑 (S)",
+                "标准 (M)",
+                "大字 (L)",
+                "特大 (XL)"
+        };
+        AlertDialog dialog = new AlertDialog.Builder(themeStyles.dialogContext(activity))
+                .setTitle("界面字号与控件大小")
+                .setItems(labels, (d, index) -> {
+                    String selected = tokens[Math.max(0, Math.min(tokens.length - 1, index))];
+                    host.onLocalTextScaleChanged(selected);
+                    applyDial(lastDialConfig);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        ThemeDialogs.bindRotaryScroll(dialog, null);
     }
 
     private void updatePhoneTargetLabel() {
@@ -1095,6 +1178,20 @@ final class WatchDashboardViews {
             tpParams.topMargin = r(8);
             settingsContent.addView(twoPageBox, tpParams);
         }
+
+        LinearLayout scaleBox = new LinearLayout(activity);
+        scaleBox.setOrientation(LinearLayout.VERTICAL);
+        bindSurface(scaleBox, META, 12);
+        scaleBox.setPadding(r(10), r(8), r(10), r(8));
+        scaleBox.addView(text("界面字号", 14, 13, INK, true));
+        scaleSettingView = text(
+                WatchProtocol.localTextScaleSummary(host.localTextScaleOverride(), lastDialConfig),
+                12, 11, MUTED, false);
+        scaleBox.addView(scaleSettingView);
+        scaleBox.setOnClickListener(view -> chooseTextScale());
+        LinearLayout.LayoutParams scParams = new LinearLayout.LayoutParams(-1, -2);
+        scParams.topMargin = r(8);
+        settingsContent.addView(scaleBox, scParams);
 
         LinearLayout phoneBox = new LinearLayout(activity);
         phoneBox.setOrientation(LinearLayout.VERTICAL);
@@ -1348,20 +1445,23 @@ final class WatchDashboardViews {
 
     private View buildControlsPage() {
         LinearLayout page = new LinearLayout(activity);
+        controlsPageView = page;
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setPadding(u(34, 12), u(14, narrowScreen ? 28 : 14), u(34, 12), u(14, narrowScreen ? 28 : 14));
+        int initialSidePad = u(WatchProtocol.WatchScale.roundControlsSidePadding336(3), 12);
+        page.setPadding(initialSidePad, u(14, narrowScreen ? 28 : 14), initialSidePad, u(14, narrowScreen ? 28 : 14));
 
         LinearLayout topPill = new LinearLayout(activity);
         topPill.setOrientation(LinearLayout.HORIZONTAL);
         topPill.setGravity(Gravity.CENTER_VERTICAL);
-        topPill.setPadding(u(12, 10), r(4), u(12, 10), r(4));
-        bindSurface(topPill, META, 14);
+        topPill.setPadding(u(14, 10), r(5), u(14, 10), r(5));
+        bindSurface(topPill, META, 15);
         ImageView refreshIcon = new ImageView(activity);
         refreshIcon.setImageBitmap(assetCache.assetBitmap("refresh.png"));
         tintIcon(refreshIcon);
-        topPill.addView(refreshIcon, new LinearLayout.LayoutParams(r(13), r(13)));
-        controlsRefreshView = text("等待车况", 13, 12, INK, false);
+        int refreshIconSize = u(15, 13);
+        topPill.addView(refreshIcon, new LinearLayout.LayoutParams(refreshIconSize, refreshIconSize));
+        controlsRefreshView = text("等待车况", 15, 12, INK, false);
         controlsRefreshView.setSingleLine(true);
         LinearLayout.LayoutParams crParams = new LinearLayout.LayoutParams(-2, -2);
         crParams.setMarginStart(u(5, 4));
@@ -1395,18 +1495,18 @@ final class WatchDashboardViews {
         controlsSettingsPill = settingsPill;
         settingsPill.setOrientation(LinearLayout.HORIZONTAL);
         settingsPill.setGravity(Gravity.CENTER);
-        bindSurface(settingsPill, META, 18);
+        bindSurface(settingsPill, META, 20);
         ImageView gear = new ImageView(activity);
         gear.setImageBitmap(assetCache.assetBitmap("settings.png"));
         tintIcon(gear);
-        int gearSize = u(16, 14);
+        int gearSize = u(17, 14);
         settingsPill.addView(gear, new LinearLayout.LayoutParams(gearSize, gearSize));
-        TextView settingsLabel = text("设置", 14, 12, SUB_INK, false);
+        controlsSettingsLabel = text("设置", 16, 12, SUB_INK, false);
         LinearLayout.LayoutParams slParams = new LinearLayout.LayoutParams(-2, -2);
         slParams.setMarginStart(u(5, 4));
-        settingsPill.addView(settingsLabel, slParams);
+        settingsPill.addView(controlsSettingsLabel, slParams);
         settingsPill.setOnClickListener(v -> host.onSettingsOpenRequested());
-        page.addView(settingsPill, new LinearLayout.LayoutParams(u(112, 110), u(36, 38)));
+        page.addView(settingsPill, new LinearLayout.LayoutParams(u(122, 110), u(40, 38)));
 
         return page;
     }
@@ -1429,7 +1529,7 @@ final class WatchDashboardViews {
         ImageView refreshIcon = new ImageView(activity);
         refreshIcon.setImageBitmap(assetCache.assetBitmap("refresh.png"));
         topPill.addView(refreshIcon, new LinearLayout.LayoutParams(r(13), r(13)));
-        singleRefreshView = photoText("等待车况", 14, 13, INK, false);
+        singleRefreshView = photoText("等待车况", 15, 13, INK, false);
         singleRefreshView.setSingleLine(true);
         singleRefreshView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams srParams = new LinearLayout.LayoutParams(-2, -2);
@@ -1489,12 +1589,12 @@ final class WatchDashboardViews {
         tintIcon(gear);
         int gearSize = u(15, 13);
         singleSettings.addView(gear, new LinearLayout.LayoutParams(gearSize, gearSize));
-        TextView settingsLabel = text("设置", 13, 12, SUB_INK, false);
+        singleSettingsLabel = text("设置", 15, 12, SUB_INK, false);
         LinearLayout.LayoutParams slParams = new LinearLayout.LayoutParams(-2, -2);
         slParams.setMarginStart(r(4));
-        singleSettings.addView(settingsLabel, slParams);
+        singleSettings.addView(singleSettingsLabel, slParams);
         singleSettings.setOnClickListener(v -> host.onSettingsOpenRequested());
-        page.addView(singleSettings, new LinearLayout.LayoutParams(u(104, 102), u(32, 34)));
+        page.addView(singleSettings, new LinearLayout.LayoutParams(u(112, 102), u(36, 34)));
 
         return page;
     }
@@ -1549,17 +1649,25 @@ final class WatchDashboardViews {
     }
 
     private void applyTextSize(TextView view, int round336, int rectSp) {
+        applyTextSize(view, round336, rectSp, textScale);
+    }
+
+    private void applyTextSize(TextView view, int round336, int rectSp, float scaleFactor) {
         if (roundScreen && uiScale != null) {
-            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336) * textScale);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, uiScale.textPx(round336) * scaleFactor);
         } else {
-            view.setTextSize(rectSp * textScale);
+            view.setTextSize(rectSp * scaleFactor);
         }
     }
 
     private TextView text(String value, int round336, int rectSp, int color, boolean bold) {
+        return textWithScale(value, round336, rectSp, color, bold, textScale);
+    }
+
+    private TextView textWithScale(String value, int round336, int rectSp, int color, boolean bold, float scaleFactor) {
         TextView view = new TextView(activity);
         view.setText(value);
-        applyTextSize(view, round336, rectSp);
+        applyTextSize(view, round336, rectSp, scaleFactor);
         if (roundScreen && uiScale != null) {
             view.setIncludeFontPadding(false);
         }

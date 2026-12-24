@@ -301,17 +301,33 @@ public final class WatchProtocolTest {
         for (int diameterPx : new int[]{396, 454, 466, 480}) {
             WatchProtocol.WatchScale scale = new WatchProtocol.WatchScale(true, diameterPx, 2.0f);
             assertEquals(diameterPx, scale.px(336, 233));
-            assertEquals(Math.round(diameterPx * (38 / 336.0f)), scale.px(scale.roundOrb336(3), 36));
-            assertEquals(Math.round(diameterPx * (30 / 336.0f)), scale.px(scale.roundIcon336(3), 26));
-            assertEquals(diameterPx * (13 / 336.0f), scale.textPx(scale.roundLabel336(3)), 0.05f);
-            assertEquals(Math.round(diameterPx * (42 / 336.0f)), scale.px(scale.roundOrb336(4), 38));
-            assertEquals(Math.round(diameterPx * (34 / 336.0f)), scale.px(scale.roundIcon336(4), 28));
-            assertEquals(diameterPx * (14 / 336.0f), scale.textPx(scale.roundLabel336(4)), 0.05f);
-            assertTrue(WatchProtocol.WatchScale.roundControlsEstimatedHeight336(1, true) <= 336);
-            assertTrue(WatchProtocol.WatchScale.roundControlsEstimatedHeight336(2, true) <= 336);
-            assertTrue(WatchProtocol.WatchScale.roundControlsEstimatedHeight336(3, true) <= 336);
-            assertTrue(WatchProtocol.WatchScale.roundControlsEstimatedHeight336(4, true) <= 336);
+            assertEquals(Math.round(diameterPx * (48 / 336.0f)), scale.px(scale.roundOrb336(3), 38));
+            assertEquals(Math.round(diameterPx * (36 / 336.0f)), scale.px(scale.roundIcon336(3), 28));
+            assertEquals(diameterPx * (16 / 336.0f), scale.textPx(scale.roundLabel336(3)), 0.05f);
+            assertEquals(diameterPx * (13 / 336.0f), scale.textPx(scale.roundHint336(3)), 0.05f);
+            assertEquals(Math.round(diameterPx * (46 / 336.0f)), scale.px(scale.roundOrb336(4), 40));
+            assertEquals(Math.round(diameterPx * (36 / 336.0f)), scale.px(scale.roundIcon336(4), 30));
+            assertEquals(diameterPx * (16 / 336.0f), scale.textPx(scale.roundLabel336(4)), 0.05f);
+            for (float factor : new float[]{0.90f, 1.00f, 1.14f, 1.24f}) {
+                for (int count = 1; count <= 5; count++) {
+                    assertTrue("overflow at count=" + count + " scale=" + factor,
+                            WatchProtocol.WatchScale.roundControlsEstimatedHeight336(count, true, factor) <= 336);
+                }
+            }
         }
+        // Verify OPPO Watch X2 (466x466, 320dpi) 3-action controls legibility & L/XL scaling
+        WatchProtocol.WatchScale oppoX2 = new WatchProtocol.WatchScale(true, 466, 2.0f);
+        WatchProtocol.WatchScale.RoundControlMetrics m3 = oppoX2.roundControlMetrics336(3, 1.0f);
+        WatchProtocol.WatchScale.RoundControlMetrics l3 = oppoX2.roundControlMetrics336(3, 1.14f);
+        WatchProtocol.WatchScale.RoundControlMetrics xl3 = oppoX2.roundControlMetrics336(3, 1.24f);
+        assertEquals(22, m3.sidePad336());
+        assertEquals(26, WatchProtocol.WatchScale.roundControlsSidePadding336(4));
+        assertTrue(oppoX2.px(m3.orb336(), 38) >= 66);
+        assertTrue(oppoX2.px(m3.icon336(), 28) >= 49);
+        assertTrue(oppoX2.textPx(m3.label336()) >= 22.0f);
+        assertTrue(oppoX2.textPx(m3.hint336()) >= 18.0f);
+        assertTrue(l3.orb336() > m3.orb336() && xl3.orb336() > l3.orb336());
+        assertTrue(l3.tileHeight336() > m3.tileHeight336() && xl3.tileHeight336() > l3.tileHeight336());
         WatchProtocol.WatchScale rect = new WatchProtocol.WatchScale(false, 400, 2.0f);
         assertEquals(28, rect.px(36, 14));
         assertTrue(WatchProtocol.shouldInterceptBack(true, false, false, 0));
@@ -460,5 +476,25 @@ public final class WatchProtocolTest {
                 new JSONObject().put("v", 1).put("id", "cfg_plain").put("type", "config"), "ZEEKR"));
         assertEquals("DEEPAL", WatchProtocol.normalizeBrand("DEEPAL"));
         assertEquals("GALAXY", WatchProtocol.normalizeBrand("invalid-brand"));
+    }
+
+    @Test public void watchLocalTextScaleOverrideFollowsPhoneByDefaultAndSupportsDirectWristOverride() throws Exception {
+        JSONObject phoneLarge = new JSONObject().put("scale", "L");
+        assertEquals(WatchProtocol.SCALE_AUTO, WatchProtocol.normalizeLocalTextScale(null));
+        assertEquals(WatchProtocol.SCALE_AUTO, WatchProtocol.normalizeLocalTextScale(""));
+        assertEquals(WatchProtocol.SCALE_AUTO, WatchProtocol.normalizeLocalTextScale("unknown"));
+        assertEquals(WatchProtocol.SCALE_LARGE, WatchProtocol.normalizeLocalTextScale("l"));
+        assertEquals(WatchProtocol.SCALE_XL, WatchProtocol.normalizeLocalTextScale("xl"));
+
+        // Default AUTO inherits phone dial scale (M=1.00 when absent, L=1.14 when configured in phone Dial Studio)
+        assertEquals(1.00f, WatchProtocol.resolveEffectiveTextScale(null, WatchProtocol.SCALE_AUTO), 0.001f);
+        assertEquals(1.14f, WatchProtocol.resolveEffectiveTextScale(phoneLarge, WatchProtocol.SCALE_AUTO), 0.001f);
+        assertEquals("跟随手机（大字 L）", WatchProtocol.localTextScaleSummary(WatchProtocol.SCALE_AUTO, phoneLarge));
+        assertEquals("跟随手机（标准 M）", WatchProtocol.localTextScaleSummary(null, null));
+
+        // Explicit watch-side override takes precedence over phone scale without mutating phone config
+        assertEquals(1.24f, WatchProtocol.resolveEffectiveTextScale(null, "XL"), 0.001f);
+        assertEquals(0.90f, WatchProtocol.resolveEffectiveTextScale(phoneLarge, "S"), 0.001f);
+        assertEquals("特大 (XL)", WatchProtocol.localTextScaleSummary("XL", phoneLarge));
     }
 }

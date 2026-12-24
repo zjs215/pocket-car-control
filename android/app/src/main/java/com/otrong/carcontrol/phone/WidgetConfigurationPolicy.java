@@ -163,8 +163,23 @@ final class WidgetConfigurationPolicy {
             BrandPack.OfficialStatus externalOfficialStatus,
             boolean currentPackageVisible,
             boolean siblingAppOrWidgetVisible) {
+        return resolveMissingProviderGuidance(
+                brand,
+                externalOfficialStatus,
+                currentPackageVisible,
+                siblingAppOrWidgetVisible,
+                VendorKeepAlive.RomFamily.GENERIC);
+    }
+
+    static MissingProviderGuidance resolveMissingProviderGuidance(
+            BrandConfig brand,
+            BrandPack.OfficialStatus externalOfficialStatus,
+            boolean currentPackageVisible,
+            boolean siblingAppOrWidgetVisible,
+            VendorKeepAlive.RomFamily rom) {
         String appName = (brand == null || brand.appName == null || brand.appName.isEmpty())
                 ? "官方" : brand.appName;
+        boolean huawei = rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI;
         if (brand != null && brand.external()
                 && externalOfficialStatus == BrandPack.OfficialStatus.UNRECOGNIZED) {
             return new MissingProviderGuidance(
@@ -190,15 +205,28 @@ final class WidgetConfigurationPolicy {
                 && (externalOfficialStatus == BrandPack.OfficialStatus.MATCHED
                         || externalOfficialStatus == BrandPack.OfficialStatus.VERSION_MISMATCH);
         if (trustedExternal) {
+            String suffix = huawei ? "；若运行在纯血鸿蒙卓易通/出境易容器内未返回小组件，属兼容层系统限制。" : "。";
             return new MissingProviderGuidance(
-                    "未在当前" + appName + " App 中发现对应桌面小组件（请确认已在主空间打开过一次该官方 App，且未置于应用分身/隐私空间或冻结状态）。",
+                    "未在当前" + appName + " App 中发现对应桌面小组件（请确认已在主空间打开过一次该官方 App，且未置于应用分身/隐私空间或冻结状态）"
+                            + suffix,
                     null,
                     "");
         }
         if (currentPackageVisible) {
+            String suffix = huawei
+                    ? "（若运行在纯血鸿蒙卓易通/出境易容器内未返回小组件，属兼容层系统限制）。"
+                    : "。";
             return new MissingProviderGuidance(
                     "已检测到" + appName + " App，但系统未返回其桌面小组件：请先在主空间打开并登录一次"
-                            + appName + " App，确认未置于应用分身/隐私空间或冻结状态。",
+                            + appName + " App，确认未置于应用分身/隐私空间或冻结状态" + suffix,
+                    null,
+                    "");
+        }
+        if (huawei) {
+            return new MissingProviderGuidance(
+                    "请先安装并登录安卓版" + appName
+                            + " App（口袋车控未申请「读取应用列表」权限，系统设置中无此开关；纯血鸿蒙 HarmonyOS NEXT 宿主原生版 App 与卓易通/出境易容器隔离且服务卡片不互通，需在同一容器内安装安卓版"
+                            + appName + "；HarmonyOS 4.x 请确认未置于隐私空间/应用分身）。",
                     null,
                     "");
         }
@@ -207,6 +235,20 @@ final class WidgetConfigurationPolicy {
                         + " App（若已安装仍置灰，请检查是否放在应用分身/隐私空间，或在系统权限管理中允许口袋车控「读取应用列表」）。",
                 null,
                 "");
+    }
+
+    static String missingProviderActionLabel(VendorKeepAlive.RomFamily rom) {
+        return rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI
+                ? "鸿蒙权限与小组件兼容说明"
+                : "打开应用权限设置";
+    }
+
+    static String harmonyMissingWidgetGuideMessage(String appName) {
+        String safeName = (appName == null || appName.trim().isEmpty()) ? "官方车控" : appName.trim();
+        return "在华为鸿蒙设备上遇到无法添加小组件或找不到权限入口时，请按系统版本核对：\n\n"
+                + "1. 为何没有「读取应用列表」权限开关：口袋车控采用 Android 标准定向包查询（<queries>），无需也未申请敏感的「读取已安装应用列表」权限，因此系统权限页中不会出现该入口；蓝牙（附近设备）、位置与通知权限可点下方「打开应用信息」直达。\n\n"
+                + "2. HarmonyOS NEXT（5.0 / 6.0 纯血鸿蒙 + 卓易通 / 出境易）：从华为应用市场直接安装的鸿蒙原生版「" + safeName + "」采用鸿蒙服务卡片，与卓易通安卓容器完全隔离；需在同一容器内安装安卓 .apk 版「" + safeName + "」。注意部分容器版本未开放跨应用 Android 桌面小组件绑定授权页（ACTION_APPWIDGET_BIND）与通知使用权，属兼容层系统限制。\n\n"
+                + "3. HarmonyOS 3.x / 4.x（兼容安卓层）：请确认安卓版「" + safeName + "」与口袋车控均安装在主空间（非隐私空间/应用分身），先打开并登录一次「" + safeName + "」；若侧载权限受拦截，请在「设置 → 系统和更新 → 纯净模式」关闭「增强防护」。";
     }
 
     static List<String> providerCustomRefreshActions(String packageName) {
