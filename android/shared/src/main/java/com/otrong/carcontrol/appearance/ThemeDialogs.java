@@ -8,12 +8,14 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.Button;
@@ -37,12 +39,13 @@ public final class ThemeDialogs {
             0xff11141c, 0xff646e80, 0xff256ff0, 0xffdce2ec);
 
     private static final ThemeStyles.Palette MIUIX_NIGHT = new ThemeStyles.Palette(
-            0xff0a0f1c, 0xff171d2b, 0xff222b40, 0xff1d3661,
+            0xff09101e, 0xff161f33, 0xff222e47, 0xff1d3b6e,
             0xfff4f7fc, 0xff9ba8be, 0xff599cff, 0xff303c54);
 
     private final Context owner;
     private final ThemeStyles styles;
     private boolean miuixBottomSheetEnabled;
+    private boolean miuixGlassBlurEnabled = true;
 
     public ThemeDialogs(Context owner, ThemeStyles styles) {
         this.owner = owner;
@@ -59,6 +62,36 @@ public final class ThemeDialogs {
 
     public boolean isMiuixBottomSheetEnabled() {
         return miuixBottomSheetEnabled;
+    }
+
+    /**
+     * Controls hardware window frosted-glass blur (API 31+) and translucent glass sheet surface
+     * on phone bottom-sheet drawers.
+     */
+    public void setMiuixGlassBlurEnabled(boolean enabled) {
+        this.miuixGlassBlurEnabled = enabled;
+    }
+
+    public boolean isMiuixGlassBlurEnabled() {
+        return miuixGlassBlurEnabled;
+    }
+
+    public static int resolveSheetSurfaceColor(
+            int baseSurfaceRgb,
+            boolean dayPalette,
+            boolean glassEnabled,
+            boolean crossWindowBlurSupported) {
+        int rgb = baseSurfaceRgb & 0x00FFFFFF;
+        if (!glassEnabled) {
+            return rgb | 0xFF000000;
+        }
+        int alpha;
+        if (crossWindowBlurSupported) {
+            alpha = dayPalette ? 0xD6 : 0xBD;
+        } else {
+            alpha = dayPalette ? 0xF0 : 0xE8;
+        }
+        return rgb | (alpha << 24);
     }
 
     public boolean isDay() {
@@ -98,7 +131,7 @@ public final class ThemeDialogs {
         container.setPadding(dp(22), dp(10), dp(22), dp(10));
 
         View handle = new View(context);
-        handle.setBackground(rounded(isDayPalette(colors) ? 0x2611141C : 0x38FFFFFF, 99));
+        handle.setBackground(rounded(isDayPalette(colors) ? 0x2811141C : 0x42FFFFFF, 99));
         handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -129,19 +162,25 @@ public final class ThemeDialogs {
 
     public void decorate(AlertDialog dialog) {
         ThemeStyles.Palette colors = palette();
-        int surface = miuixBottomSheetEnabled
+        boolean dayPalette = isDayPalette(colors);
+        int baseSurface = miuixBottomSheetEnabled
                 ? colors.surface()
                 : (colors == ThemeStyles.DAY ? 0xfff6fafd
                         : colors == ThemeStyles.NIGHT ? 0xff1e2c40 : colors.surface());
-        var window = dialog.getWindow();
+        Window window = dialog.getWindow();
         if (window != null) {
             int screenWidth = owner.getResources().getConfiguration().screenWidthDp;
             if (miuixBottomSheetEnabled) {
-                GradientDrawable sheetBg = rounded(surface, 28);
-                sheetBg.setStroke(Math.max(1, dp(1)),
-                        isDayPalette(colors) ? 0x1411141C : 0x20FFFFFF);
+                boolean crossBlur = applyWindowGlassBlur(window, miuixGlassBlurEnabled);
+                int sheetFill = resolveSheetSurfaceColor(
+                        baseSurface, dayPalette, miuixGlassBlurEnabled, crossBlur);
+                GradientDrawable sheetBg = rounded(sheetFill, 28);
+                int strokeColor = miuixGlassBlurEnabled
+                        ? (dayPalette ? 0x2211141C : 0x33FFFFFF)
+                        : (dayPalette ? 0x1411141C : 0x20FFFFFF);
+                sheetBg.setStroke(Math.max(1, dp(1)), strokeColor);
                 window.setBackgroundDrawable(sheetBg);
-                window.setDimAmount(0.48f);
+                window.setDimAmount(crossBlur ? 0.36f : 0.48f);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
                 if (screenWidth > 0 && screenWidth < 600) {
                     window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -155,7 +194,7 @@ public final class ThemeDialogs {
                             ViewGroup.LayoutParams.WRAP_CONTENT);
                 }
             } else {
-                window.setBackgroundDrawable(rounded(surface, 24));
+                window.setBackgroundDrawable(rounded(baseSurface, 24));
                 window.setDimAmount(0.55f);
                 window.setLayout(dp(Math.min(420, Math.max(1, screenWidth - 36))),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -176,6 +215,30 @@ public final class ThemeDialogs {
         styleAction(dialog.getButton(AlertDialog.BUTTON_NEGATIVE), false, false);
         styleAction(dialog.getButton(AlertDialog.BUTTON_NEUTRAL), false, true);
         bindRotaryScroll(dialog, list);
+    }
+
+    private boolean applyWindowGlassBlur(Window window, boolean enabled) {
+        if (Build.VERSION.SDK_INT < 31) return false;
+        try {
+            WindowManager wm = window.getWindowManager();
+            boolean supported = enabled && wm != null && wm.isCrossWindowBlurEnabled();
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            if (supported) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                attrs.setBlurBehindRadius(dp(18));
+                window.setAttributes(attrs);
+                window.setBackgroundBlurRadius(dp(32));
+                return true;
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                attrs.setBlurBehindRadius(0);
+                window.setAttributes(attrs);
+                window.setBackgroundBlurRadius(0);
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static void bindRotaryScroll(AlertDialog dialog, View scrollTarget) {

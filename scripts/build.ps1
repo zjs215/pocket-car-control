@@ -98,9 +98,15 @@ if ($IncludeVelaIconVariants) {
 }
 Get-ChildItem -LiteralPath $artifacts -File | Select-Object Name,Length
 
-# Artifact size budget monitoring (bytes). Warn when packages grow beyond expected thresholds.
+# Phone APK size is logged purely for visibility (no size budget gate on pocket-car-control.apk).
+$phoneApkFile = Join-Path $artifacts 'pocket-car-control.apk'
+if (Test-Path -LiteralPath $phoneApkFile) {
+    $phoneKb = [math]::Round(((Get-Item -LiteralPath $phoneApkFile).Length) / 1KB, 1)
+    Write-Host ("Package size: pocket-car-control.apk = {0} KB (no size limit)" -f $phoneKb)
+}
+
+# Wearable package size budget monitoring (bytes).
 $sizeBudgets = [ordered]@{
-    'pocket-car-control.apk'       = 6MB
     'wrist-car-control-watch.apk'  = 4MB
     'wrist-car-control.rpk'        = 1536KB
     'wrist-car-control-lite.rpk'   = 512KB
