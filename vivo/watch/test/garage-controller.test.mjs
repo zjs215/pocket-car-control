@@ -915,3 +915,98 @@ test('wear-session-core skips redundant savePrefs when incoming remote theme mat
   })
   assert.equal(savePrefsCalls, 2, 'changed phoneTheme persists once')
 })
+
+test('BlueOS controller distinguishes first-open setup card, connected unconfigured open_phone action, and cached offline reading', () => {
+  const outbound = []
+  const renders = []
+  const store = new Map()
+  const ctrl = createGarageController({
+    appVersion: '0.7.8',
+    appVersionCode: 10,
+    deviceType: 'watch-square',
+    transport: {
+      sendJson(obj) { outbound.push(JSON.parse(JSON.stringify(obj))) },
+      resumeForeground() { return true },
+      prepareExit() {},
+      close() {},
+      isServiceReady() { return true },
+      lastError() { return '' }
+    },
+    storage: {
+      get(k, cb) { cb(store.get(k) || '') },
+      set(k, v) { store.set(k, String(v)) }
+    },
+    onRender(s) { renders.push(s) }
+  })
+
+  ctrl.onShow()
+  let cur = renders.at(-1)
+  assert.equal(cur.needsSetupCard, true)
+  assert.equal(cur.setupTitle, '待连接手机端')
+
+  ctrl.onConnectionChange(true)
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: outbound.at(-1).id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.9.3',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    features: ['confirm', 'cancel', 'refresh', 'band_display', 'compact_execute_ack', 'open_phone']
+  })
+  // Status reply with no bound car widget / reading yet
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: outbound.at(-1).id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    mapped: [],
+    available: [],
+    vehicle: {}
+  })
+  cur = renders.at(-1)
+  assert.equal(cur.needsSetupCard, true)
+  assert.equal(cur.canOpenPhoneSetup, true)
+  assert.equal(cur.setupTitle, '手机已连接 · 待绑车')
+  assert.equal(cur.setupActionLabel, '在手机上打开')
+
+  ctrl.tapEmptySetup()
+  assert.equal(outbound.at(-1).type, 'open_phone')
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: outbound.at(-1).id,
+    type: 'reply',
+    status: 'notified',
+    message: '已向手机发送通知，点开即可绑定极氪组件',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    mapped: [],
+    available: [],
+    vehicle: {}
+  })
+  assert.equal(renders.at(-1).toastText, '已向手机发送通知，点开即可绑定极氪组件')
+
+  // Once real vehicle reading arrives and watch later disconnects, cached dashboard stays visible (needsSetupCard=false)
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: 'status_later',
+    type: 'reply',
+    status: 'ready',
+    brand: 'ZEEKR',
+    brandName: '极氪',
+    vehicleName: '极氪 007',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 486, updatedAt: 1700001200000, updatedLabel: '14:00' }
+  })
+  ctrl.onConnectionChange(false)
+  cur = renders.at(-1)
+  assert.equal(cur.needsSetupCard, false)
+  assert.equal(cur.heroValue, '486')
+  assert.equal(cur.connectionText, '离线缓存')
+  ctrl.onDestroy()
+})

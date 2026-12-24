@@ -57,6 +57,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String THEME_ASSET_FEATURE = "theme_asset";
+    static final String OPEN_PHONE_FEATURE = "open_phone";
     static final String TRIGGER_DIALOG = "dialog";
     static final String TRIGGER_LONG_PRESS = "long_press";
 
@@ -130,7 +131,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 boolean isLite = Boolean.TRUE.equals(input.opt("lite"));
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null, null, null,
                         validBandApp, isLite);
-            case "refresh": return new BandMessage(id, type, null, "", null);
+            case "refresh", OPEN_PHONE_FEATURE: return new BandMessage(id, type, null, "", null);
             case "status": return new BandMessage(id, type, null, "", null, "", -1, "",
                     BandDisplay.parse(input.optJSONObject("bandDisplay")), false,
                     input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null, null,
@@ -203,7 +204,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static JSONObject helloReply(String id, String phoneApp) throws JSONException {
         return envelope(id, "hello-reply").put("phoneApp", phoneApp).put("protocol", VERSION)
                 .put("features", new JSONArray().put("confirm").put("cancel").put("refresh").put("car_image")
-                        .put(ThemeConfig.FEATURE).put(BandDisplay.FEATURE).put(CONTROL_ICONS_FEATURE).put(THEME_ASSET_FEATURE));
+                        .put(ThemeConfig.FEATURE).put(BandDisplay.FEATURE).put(CONTROL_ICONS_FEATURE).put(THEME_ASSET_FEATURE).put(OPEN_PHONE_FEATURE));
     }
 
     static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {

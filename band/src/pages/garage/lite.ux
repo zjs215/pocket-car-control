@@ -2,10 +2,10 @@
   <stack class="page">
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" @click="toggleRange">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + dialScrollModelScale }}">{{ vehicleName }}</text>
-            <text class="{{ ui.motion }}" if="{{ motion }}">{{ motion }}</text>
+            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : ' model-wide')) + dialScrollModelScale }}">{{ vehicleName }}</text>
+            <text class="{{ ui.motion }}" if="{{ hasDisplayMotion }}">{{ motion }}</text>
           </div>
           <div class="range-summary" if="{{ !showTotalRange }}">
             <text class="{{ ui.distance + ' range-total' + dialScrollTotalScale }}"><span class="{{ ui.totalLabel }}">总续航: </span>{{ total }}<span class="{{ ui.unit }}">{{ totalUnit }}</span></text>
@@ -45,7 +45,7 @@
         <div class="{{ ui.vehicleMeta }}">
           <div class="{{ ui.refresh }}" @click="refresh">
             <image class="{{ ui.refreshIcon }}" src="/common/images/refresh.png"></image>
-            <text class="{{ ui.updated }}">{{ refreshText }}</text>
+            <text class="{{ ui.updated }}">{{ needsLiteSetupCard && !refreshing ? '点击同步' : refreshText }}</text>
           </div>
           <div class="{{ ui.metaDivider }}"></div>
           <div class="{{ ui.connection }}" @click="refresh">
@@ -56,7 +56,15 @@
           </div>
         </div>
         <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
-        <div class="{{ ui.grid }}" if="{{ !compatibilityNotice }}">
+        <div class="{{ 'setup-card' + (layoutProfile === 'capsule' ? ' setup-card-capsule' : '') }}" if="{{ needsLiteSetupCard }}">
+          <text class="{{ 'setup-card-title' + (layoutProfile === 'capsule' ? ' setup-card-title-capsule' : '') }}">{{ homeStatusMessage }}</text>
+          <text class="{{ 'setup-card-hint' + (layoutProfile === 'capsule' ? ' setup-card-hint-capsule' : '') }}">{{ emptyLabel }}</text>
+          <div class="{{ 'setup-card-actions' + (layoutProfile === 'capsule' ? ' setup-card-actions-capsule' : '') }}">
+            <text class="{{ 'setup-btn-primary' + (layoutProfile === 'capsule' ? ' setup-btn-capsule' : '') }}" @click="onSetupPrimaryClick">{{ setupPrimaryText }}</text>
+            <text class="{{ 'setup-btn-secondary' + (layoutProfile === 'capsule' ? ' setup-btn-capsule setup-btn-gap-capsule' : '') }}" @click="onSetupSecondaryClick">{{ linked ? '刷新同步' : '设置指引' }}</text>
+          </div>
+        </div>
+        <div class="{{ ui.grid }}" if="{{ !compatibilityNotice && !needsLiteSetupCard }}">
           <div class="{{ ui.controlRow }}" for="{{ displayRows }}" tid="id">
             <div class="{{ $item.first.style + $item.first.tileStateStyle + (holdingAction === $item.first.id ? ' tile-holding' : '') }}" @click="onTileClick($item.first.id)" @touchstart="onTileTouchStart($item.first.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <div class="{{ $item.first.symbolStyle }}">
@@ -83,7 +91,7 @@
               </div>
             </div>
           </div>
-          <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+          <text class="{{ ui.empty }}" if="{{ displayRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
         </div>
       </div>
     </scroll>
@@ -120,7 +128,7 @@
             <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           </div>
           <div class="watch-home-footer">
-            <div class="watch-motion-group" if="{{ motion }}">
+            <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <image class="watch-motion-icon" if="{{ motion === '已驻车' }}" src="/common/images/parking-status.png"></image>
               <div class="{{ 'vehicle-motion-dot ' + motionDotClass }}" if="{{ motion !== '已驻车' }}"></div>
               <text class="watch-motion">{{ motion }}</text>
@@ -169,7 +177,7 @@
                 </div>
               </div>
             </div>
-            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+            <text class="{{ watchControlsUi.empty }}" if="{{ displayRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
           </div>
         </div>
       </swiper>
@@ -178,6 +186,18 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <div class="guide-overlay" if="{{ setupGuideOpen && !confirmTitle }}">
+      <div class="guide-card">
+        <text class="guide-title">手机端设置指引</text>
+        <text class="guide-step">① 手机访问 otrong.com 安装「口袋车控」</text>
+        <text class="guide-step">② 选择车辆品牌并添加官方车控小组件</text>
+        <text class="guide-step">③ 开启穿戴通信，允许手机后台运行</text>
+        <div class="guide-actions">
+          <text class="guide-btn-primary" @click="retryFromSetupGuide">立即检测</text>
+          <text class="guide-btn-close" @click="closeSetupGuide">关闭</text>
+        </div>
+      </div>
+    </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull">
       <div class="{{ ui.confirmation }}">
         <div class="{{ ui.confirmAction }}">

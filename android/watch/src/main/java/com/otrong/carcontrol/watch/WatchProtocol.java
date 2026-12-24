@@ -28,6 +28,7 @@ final class WatchProtocol {
     static final int PROTOCOL = 1;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
+    static final String OPEN_PHONE_FEATURE = "open_phone";
     static final String TRIGGER_DIALOG = "dialog";
     static final String TRIGGER_LONG_PRESS = "long_press";
     static final long HOLD_DURATION_MS = 700L;

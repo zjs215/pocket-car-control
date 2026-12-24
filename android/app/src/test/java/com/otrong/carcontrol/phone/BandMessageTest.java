@@ -45,7 +45,7 @@ public final class BandMessageTest {
         assertEquals("test-123", reply.getString("id"));
         assertEquals(BuildConfig.VERSION_NAME, reply.getString("phoneApp"));
         assertEquals(1, reply.getInt("protocol"));
-        assertEquals("[\"confirm\",\"cancel\",\"refresh\",\"car_image\",\"theme_v1\",\"band_display\",\"control_icons\",\"theme_asset\"]", reply.getJSONArray("features").toString());
+        assertEquals("[\"confirm\",\"cancel\",\"refresh\",\"car_image\",\"theme_v1\",\"band_display\",\"control_icons\",\"theme_asset\",\"open_phone\"]", reply.getJSONArray("features").toString());
     }
 
     @Test public void bandDisplayAcceptsOnlyTheCurrentRevisionAndIgnoresMalformedUpdates() throws Exception {

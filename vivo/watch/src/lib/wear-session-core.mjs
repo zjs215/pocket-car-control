@@ -281,7 +281,7 @@ export function createWearGarageSession(options) {
   const statusPollMs = typeof cfg.statusPollMs === 'number' ? cfg.statusPollMs : 30000
   const postExecuteSyncMs = typeof cfg.postExecuteSyncMs === 'number' ? cfg.postExecuteSyncMs : 1500
   const toastDurationMs = typeof cfg.toastDurationMs === 'number' ? cfg.toastDurationMs : 2800
-  const offlineEmptyText = cfg.offlineEmptyText || '连接手机端后自动加载车控按钮'
+  const offlineEmptyText = cfg.offlineEmptyText || '在手机打开「口袋车控」绑定车辆后即可抬腕控车'
   const notConnectedToast = cfg.notConnectedToast || '请先连接手机端口袋车控'
   const disconnectedConfirmToast = cfg.disconnectedConfirmToast || '连接已断开，操作已取消'
 
@@ -322,6 +322,7 @@ export function createWearGarageSession(options) {
   let controlPending = false
   let controlNotice = ''
   let compatibilityError = ''
+  let hasVehicleReading = false
 
   function nextId(prefix) {
     const id = prefix + '_' + String(seq) + '_' + String(clock() % 1000000)
@@ -411,6 +412,7 @@ export function createWearGarageSession(options) {
     }
     const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig)
     if (!formatted.hasReading) return false
+    hasVehicleReading = true
     view.heroValue = formatted.heroValue
     view.heroUnit = formatted.heroUnit
     view.energyItems = formatted.energyItems
@@ -556,14 +558,37 @@ export function createWearGarageSession(options) {
       )
     }
 
+    const readOnlyNotice = controlNotice === '当前品牌仅支持读取车况'
+    const canOpenPhone = online && !compatibilityError && !readOnlyNotice && features.indexOf('open_phone') !== -1
+    const targetBrand = brandName || '官方'
+    view.hasVehicleData = hasVehicleReading
+    view.canOpenPhoneSetup = canOpenPhone
+    view.needsSetupCard = !hasVehicleReading && rows.length === 0
+
     if (compatibilityError) {
       view.emptyText = compatibilityError
+      view.emptySubText = '请将手机与穿戴端更新至配套版本'
+      view.setupTitle = '版本需更新'
+      view.setupHint = compatibilityError
+      view.setupActionLabel = '重新检测'
     } else if (controlNotice) {
       view.emptyText = controlNotice
+      view.emptySubText = readOnlyNotice ? '点此刷新车况' : (canOpenPhone ? '点此在手机打开口袋车控' : '点此重新同步手机车况')
+      view.setupTitle = online ? (readOnlyNotice ? '暂无官方车况' : '正在同步车况') : '待连接手机端'
+      view.setupHint = controlNotice
+      view.setupActionLabel = canOpenPhone ? '在手机上打开' : '刷新同步'
     } else if (!online) {
       view.emptyText = offlineEmptyText
+      view.emptySubText = '打开手机「口袋车控」后点此刷新（下载：otrong.com）'
+      view.setupTitle = '待连接手机端'
+      view.setupHint = offlineEmptyText + '（手机端下载：otrong.com）'
+      view.setupActionLabel = '刷新连接状态'
     } else {
-      view.emptyText = '请在手机绑定官方车控小组件'
+      view.emptyText = '请在手机「口袋车控」添加' + targetBrand + '组件'
+      view.emptySubText = canOpenPhone ? '点此在手机弹出绑定通知或直达配置' : '添加组件后点此重新同步'
+      view.setupTitle = '手机已连接 · 待绑车'
+      view.setupHint = '请在手机「口袋车控」添加' + targetBrand + '车控小组件，完成后车况将自动同步'
+      view.setupActionLabel = canOpenPhone ? '在手机上打开' : '刷新同步'
     }
   }
 
@@ -700,6 +725,7 @@ export function createWearGarageSession(options) {
     let vehicleToPersist = null
     if (msg.vehicle && typeof msg.vehicle === 'object') {
       const formatted = formatVehicleDisplay(msg.vehicle, brand, dialConfig)
+      if (formatted.hasReading) hasVehicleReading = true
       view.heroValue = formatted.heroValue
       view.heroUnit = formatted.heroUnit
       view.energyItems = formatted.energyItems
@@ -806,6 +832,7 @@ export function createWearGarageSession(options) {
         phoneConfirmation = false
         controlPending = false
         controlNotice = '正在同步' + (brandName || '车辆') + '车况…'
+        hasVehicleReading = false
         dialConfig = null
         view.vehicleName = brandName || '我的座驾'
         view.heroValue = '--'
@@ -924,6 +951,9 @@ export function createWearGarageSession(options) {
       if (active && active.type === 'prepare' && status !== 'confirm') {
         pulseFailure()
         showToast(msg.message || '当前不可执行该操作')
+      } else if (active && active.type === 'open_phone') {
+        pulseShort()
+        showToast(msg.message || '已向手机发送设置提示，请在手机查看')
       } else if (active && active.type === 'refresh') {
         if (status === 'refreshed' || status === 'ready') {
           pulseShort()
@@ -988,6 +1018,21 @@ export function createWearGarageSession(options) {
     } else {
       requestStatus()
     }
+  }
+
+  function requestOpenPhone() {
+    renewKeepScreenOn()
+    if (!isTransportOnline() || !handshakeDone) {
+      showToast(notConnectedToast)
+      return false
+    }
+    if (pendingReq || view.executing || view.confirmVisible) return false
+    if (features.indexOf('open_phone') !== -1) {
+      return sendRequest({ v: PROTOCOL_VERSION, id: nextId('open'), type: 'open_phone' }, REQUEST_TIMEOUT_MS)
+    }
+    showToast('请在手机打开「口袋车控」完成车辆组件绑定')
+    triggerAuthenticatedRefresh()
+    return true
   }
 
   function dispatchPrepare(actionId, autoExec) {
@@ -1216,6 +1261,7 @@ export function createWearGarageSession(options) {
     leaveForeground: leaveForeground,
     clearToastTimer: clearToastTimer,
     triggerAuthenticatedRefresh: triggerAuthenticatedRefresh,
+    requestOpenPhone: requestOpenPhone,
     tapSlot: tapSlot,
     holdStart: holdStart,
     holdCancel: holdCancel,
