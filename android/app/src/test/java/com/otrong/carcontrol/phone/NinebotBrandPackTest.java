@@ -35,30 +35,53 @@ public final class NinebotBrandPackTest {
                 .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
     }
 
-    @Test public void ninebotRulesParseUnitlessTelemetrySeatLabelDigestIconsAndNoFourWheelBleOrAc() throws Exception {
+    @Test public void ninebotRulesParseUnitlessTelemetryBidirectionalLockSeatLabelDigestIconsAndNoFourWheelBleOrAc() throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/ninebot/v1/icon.webp"));
+        // Legacy v1 signed pack remains readable & verified for existing installed devices
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("ninebot-v1.brandpack")));
+        assertEquals(1, legacyV1.version());
+
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/ninebot/v2/icon.webp"));
         assertEquals(256, BrandIcons.header(icon).width());
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/ninebot/v1/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/ninebot/v2/preview.webp"));
         assertEquals(512, BrandIcons.header(preview).width());
 
         byte[] rawJson = Files.readAllBytes(dir.resolve("ninebot.json"));
-        byte[] signedBytes = Files.readAllBytes(dir.resolve("ninebot-v1.brandpack"));
+        byte[] signedBytes = Files.readAllBytes(dir.resolve("ninebot-v2.brandpack"));
         BrandPack pack = BrandPackStore.verified(signedBytes);
         assertEquals(BrandPack.parse(new JSONObject(new String(rawJson, StandardCharsets.UTF_8)), pack.payloadSha256()),
                 pack);
 
         assertEquals("NINEBOT", pack.id());
         assertEquals("九号出行", pack.name());
+        assertEquals(2, pack.version());
         assertEquals(VehicleType.TWO_WHEEL, pack.vehicleType());
         assertTrue(pack.isTwoWheel());
         assertEquals(223, pack.minPhoneVersionCode());
         assertEquals("cn.ninebot.ninebot", pack.packageName());
         assertEquals(610144568L, pack.officialVersion());
         assertFalse(pack.controls().foregroundLaunch());
+        assertTrue(pack.matchesLayout("middle_device_app_widget"));
+        assertTrue(pack.matchesLayout("middle_device_trans_app_widget"));
+        assertTrue(pack.matchesLayout("mini_device_app_widget"));
+        assertTrue(pack.matchesLayout("mini_device_trans_app_widget"));
         assertEquals("开座桶", pack.controls().actionLabels().get(CarAction.TRUNK));
         assertFalse(pack.controls().actionLabels().containsKey(CarAction.CLIMATE));
         assertFalse(pack.controls().actionLabels().containsKey(CarAction.WINDOW_OPEN));
+
+        // Official 6.10.14 APK bidirectional lock & grey disabled *_g candidates
+        Map<String, WidgetIcons.Match> iconMap = pack.controls().icons();
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                iconMap.get("btn_lock"));
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
+                iconMap.get("btn_lock_open"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, ""), iconMap.get("btn_seat"));
+        assertEquals(new WidgetIcons.Match(CarAction.TRUNK, ""), iconMap.get("btn_seat_open"));
+        assertEquals(new WidgetIcons.Match(CarAction.FIND, ""), iconMap.get("btn_light"));
+        assertTrue(WidgetIcons.disabledCandidates("btn_lock").contains("btn_lock_g"));
+        assertTrue(WidgetIcons.disabledCandidates("btn_lock_open").contains("btn_lock_g"));
+        assertTrue(WidgetIcons.disabledCandidates("btn_seat").contains("btn_seat_g"));
+        assertTrue(WidgetIcons.disabledCandidates("btn_light").contains("btn_light_g"));
 
         BrandConfig brand = new BrandConfig(pack);
         assertEquals(BrandConfig.NINEBOT_NAMESPACE, brand.namespace);
@@ -88,6 +111,13 @@ public final class NinebotBrandPackTest {
         assertNull(reading.fuelKm());
         assertNull(reading.fuelPercent());
         assertEquals("已设防(蓝牙未连接)", reading.motion());
+
+        // Unplugged battery view yields EMPTY
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> texts.getOrDefault(k, ""),
+                Set.of("rlDevice", "tvBatteryUnplugged")::contains,
+                bars -> 99,
+                now, zone, true));
 
         WidgetIcons.Match lock = WidgetIcons.matchNinebotMiddleDigest16(LOCK_CLOSED_DIGEST);
         assertNotNull(lock);

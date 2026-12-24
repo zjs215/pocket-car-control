@@ -433,10 +433,19 @@ final class WidgetIcons {
                 break;
             }
         }
-        List<String> candidates = new ArrayList<>(4);
+        List<String> candidates = new ArrayList<>(10);
         for (String base : bases) {
             candidates.add(base + "_dis");
             candidates.add(base + "_disable");
+            candidates.add(base + "_g");
+            candidates.add(base + "_error");
+        }
+        if ("close".equals(key) || "open".equals(key)) {
+            candidates.add("off_elect");
+        } else if ("def_close".equals(key) || "def_open".equals(key)) {
+            candidates.add("off_def");
+        } else if ("find".equals(key)) {
+            candidates.add("off_find");
         }
         return candidates;
     }

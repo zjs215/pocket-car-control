@@ -1,0 +1,90 @@
+{
+  "schema": 2,
+  "id": "TAILG",
+  "name": "台铃智能",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 223,
+  "officialVersionName": "3.6.3",
+  "packageName": "com.tailg.run.intelligence",
+  "provider": "com.tailg.run.intelligence.widget.MulAppWidgetProvider2",
+  "officialVersion": 1081,
+  "certificate": "ef7e4b6a4e0f56ad0f6bc37297e8076d2f18e3d16088088c9709cd57740198c0",
+  "layout": "new_app_widget",
+  "icon": {
+    "path": "tailg/v1/icon.webp",
+    "sha256": "d6cf0c37cd85cae2b2dacd49945384bc9ae1a513a8e17c057305b36102ba1987"
+  },
+  "changeNotes": "新增台铃智能 3.6.3 4x2 车控小组件（两轮电动车官方 App，需跳官方 App 确认弹窗执行）：支持车辆名称、电量百分比、预估续航、设防锁态与分钟级刷新同步，支持电源启停、车锁设防解防与寻车鸣笛。",
+  "fields": {
+    "vehicleName": "widget_name",
+    "vehicleImage": "none",
+    "login": "ll_nocar",
+    "noCar": [
+      "ll_fllow",
+      "offline"
+    ],
+    "electric": "widget_trip",
+    "battery": "widget_battery",
+    "motion": "widget_des",
+    "time": "widget_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_online",
+    "alternateLayout": [
+      "new_app_widget_small"
+    ],
+    "refresh": [
+      "weight_refresh",
+      "widget_time",
+      "weight_refresh_null"
+    ],
+    "iconPrefix": "widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "widget_search",
+        "icon": "widget_search"
+      },
+      {
+        "container": "widget_defence",
+        "icon": "widget_defence"
+      },
+      {
+        "container": "widget_find",
+        "icon": "widget_find"
+      }
+    ],
+    "actions": [
+      {
+        "id": "power_on",
+        "label": "电源",
+        "open": [
+          "close"
+        ],
+        "close": [
+          "open"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "def_close"
+        ],
+        "lock": [
+          "def_open"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find"
+        ]
+      }
+    ],
+    "foregroundLaunch": true
+  }
+}

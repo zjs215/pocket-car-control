@@ -136,7 +136,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_TESLA = new AutomakerGroup(
             "tesla", "特斯拉", "特斯拉", "Tesla Model 3 / Y / S / X", 220);
     static final AutomakerGroup GROUP_TWO_WHEEL = new AutomakerGroup(
-            "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行", 230);
+            "two-wheel", "两轮电动车车企", "两轮车企", "九号出行 · 雅迪智行 · 台铃智能 · 小牛电动", 230);
     static final AutomakerGroup GROUP_OTHER = new AutomakerGroup(
             "other", "其他车企", "其他车企", "其他已验签车控品牌", 999);
 
@@ -328,6 +328,18 @@ final class BrandDirectory {
                 "九号 九号出行 九号电动车 ninebot segway jiuhao 两轮 电动车 电摩", 1);
         register(map, "yadea", GROUP_TWO_WHEEL, "雅迪科技两轮电动车",
                 "雅迪 雅迪智行 雅迪电动车 yadea yadi 两轮 电动车 电摩", 2);
+        register(map, "tailg", GROUP_TWO_WHEEL, "台铃科技两轮电动车",
+                "台铃 台铃智能 台铃电动车 tailg tailing 赤兔 超能 两轮 电动车 电摩", 3);
+        register(map, "niu", GROUP_TWO_WHEEL, "牛电科技两轮电动车",
+                "小牛 小牛电动 牛电科技 niu niucloud xiaoniu nqi uqi mqi fqi 两轮 电动车 电摩", 4);
+        register(map, "aima", GROUP_TWO_WHEEL, "爱玛科技两轮电动车",
+                "爱玛 爱玛出行 aima 两轮 电动车 电摩", 5);
+        register(map, "luyuan", GROUP_TWO_WHEEL, "绿源两轮电动车",
+                "绿源 绿源智能 luyuan 两轮 电动车 电摩", 6);
+        register(map, "sunra", GROUP_TWO_WHEEL, "新日两轮电动车",
+                "新日 新日出行 锂享出行 sunra lixfz xinri 两轮 电动车 电摩", 7);
+        register(map, "xiaodao", GROUP_TWO_WHEEL, "小刀新能源两轮电动车",
+                "小刀 小刀智行 xiaodao xdaoebike 两轮 电动车 电摩", 8);
 
         return Map.copyOf(map);
     }
@@ -367,7 +379,7 @@ final class BrandDirectory {
     }
 
     private static AutomakerGroup inferGroup(String combined) {
-        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "aima", "九号", "雅迪", "小牛", "台铃", "爱玛")) {
+        if (containsAny(combined, "ninebot", "yadea", "niu", "tailg", "aima", "luyuan", "sunra", "xiaodao", "xdaoebike", "lixfz", "九号", "雅迪", "小牛", "台铃", "爱玛", "绿源", "新日", "小刀")) {
             return GROUP_TWO_WHEEL;
         }
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {

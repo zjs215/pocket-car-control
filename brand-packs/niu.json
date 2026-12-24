@@ -1,0 +1,107 @@
+{
+  "schema": 2,
+  "id": "NIU",
+  "name": "小牛电动",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 223,
+  "officialVersionName": "5.22.0",
+  "packageName": "com.niu.cloud",
+  "provider": "com.niu.appwidget.widget.AppWidgetInfoLargeComm",
+  "officialVersion": 51052200,
+  "certificate": "8148bfc27a7e15a36ab137da007f870e7e0e60489f9eb3e756b16f7061a4e9ac",
+  "layout": "app_widget_info_comm_4x2",
+  "icon": {
+    "path": "niu/v1/icon.webp",
+    "sha256": "ddfef187072b8ce1facefd938c08e5dece1fda6a01f724537bdf7181a8d9d6ae"
+  },
+  "changeNotes": "新增小牛电动 5.22.0 4x2/4x4 桌面车控小组件（两轮电动车官方 App，需跳官方 App 执行）：支持车辆昵称、电量百分比、预估续航、实车图与更新时间同步，支持车锁、电源启停、开座桶与寻车。",
+  "fields": {
+    "vehicleName": "tvNickName",
+    "vehicleImage": "ivCar",
+    "login": "llNoLogin",
+    "electric": "tvMileage",
+    "battery": "tvBatteryCount",
+    "motion": "tvHint",
+    "timePolicy": "host_observed",
+    "time": [
+      "tvBottomHint",
+      "tvUpdateTime"
+    ]
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "llInfo",
+    "alternateLayout": [
+      "app_widget_info_comm_4x3",
+      "app_widget_info_comm_4x4",
+      "app_widget_info_comm_4x6",
+      "app_widget_info_map_comm_4x4",
+      "app_widget_info_map_comm_4x6",
+      "app_widget_info_large",
+      "app_widget_info_and_map"
+    ],
+    "refresh": [
+      "tvBottomHint",
+      "tvUpdateTime"
+    ],
+    "iconPrefix": "icon_app_widget_opt_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "rlLock",
+        "icon": "ivLock"
+      },
+      {
+        "container": "rlPower",
+        "icon": "ivPower"
+      },
+      {
+        "container": "rlCall",
+        "icon": "ivCall"
+      },
+      {
+        "container": "rlCushion",
+        "icon": "ivCushion"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_close"
+        ],
+        "lock": [
+          "lock_open"
+        ]
+      },
+      {
+        "id": "power_on",
+        "label": "电源",
+        "open": [
+          "power_close"
+        ],
+        "close": [
+          "power_open"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "call_close"
+        ]
+      },
+      {
+        "id": "seat_open",
+        "label": "开座桶",
+        "tap": [
+          "cons_close",
+          "cons_open"
+        ]
+      }
+    ],
+    "foregroundLaunch": true
+  }
+}
