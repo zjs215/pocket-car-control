@@ -3,7 +3,7 @@
   "id": "NINEBOT",
   "name": "九号出行",
   "vehicle_type": "two_wheel",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 223,
   "officialVersionName": "6.10.14",
   "packageName": "cn.ninebot.ninebot",
@@ -12,14 +12,17 @@
   "certificate": "1e37782b5deb53a0f1ba6ff2f30a51f76a052ab20598a55e8776c9bfd74847dc",
   "layout": "middle_device_app_widget",
   "icon": {
-    "path": "ninebot/v1/icon.webp",
+    "path": "ninebot/v2/icon.webp",
     "sha256": "06f1fcc411150a6445cb289c0b35090f5f4c2ec780606f90cc79149daf6cfb63"
   },
-  "changeNotes": "新增九号出行 6.10.14 中型车辆小组件（两轮电动车官方 App）试装适配（未真机验证，不跳前台）：支持车辆名、电量百分比与进度条、预估续航、锁态、车辆图与刷新同步，支持车锁、开座桶与寻车后台车控。",
+  "changeNotes": "升级九号出行 6.10.14 两轮电动车小组件（不跳前台）：基于官方原包补齐开锁态图标（支持双向车锁解闭）、电池拔出态拦截、灰态禁用图标隔离及透明/迷你同构布局兼容，支持车锁、开座桶与寻车。",
   "fields": {
     "vehicleName": "tvBleName",
     "vehicleImage": "deviceImg",
     "login": "rlEmpty",
+    "noCar": [
+      "tvBatteryUnplugged"
+    ],
     "electric": [
       "tvMileage",
       "tvMileageCharging"
@@ -39,6 +42,11 @@
   "controls": {
     "profile": "icon_buttons",
     "vehicleContainer": "rlDevice",
+    "alternateLayout": [
+      "middle_device_trans_app_widget",
+      "mini_device_app_widget",
+      "mini_device_trans_app_widget"
+    ],
     "refresh": [
       "rlRefresh",
       "imgRefresh",
@@ -61,7 +69,8 @@
       {
         "container": "rlSeat",
         "icon": "imgSeat",
-        "progress": "openSeatPb"
+        "progress": "openSeatPb",
+        "activeIcon": "imgSeatOpen"
       },
       {
         "container": "imgBell",
@@ -74,16 +83,25 @@
         "id": "lock",
         "label": "车锁",
         "unlock": [
+          "btn_lock",
           "lock",
           "lock_close",
           "img_lock",
           "device_lock"
+        ],
+        "lock": [
+          "btn_lock_open",
+          "lock_open",
+          "unlock",
+          "img_unlock"
         ]
       },
       {
         "id": "seat_open",
         "label": "开座桶",
         "tap": [
+          "btn_seat",
+          "btn_seat_open",
           "seat",
           "seat_close",
           "seat_open",
@@ -95,6 +113,7 @@
         "id": "find",
         "label": "寻车",
         "tap": [
+          "btn_light",
           "bell",
           "find",
           "light",

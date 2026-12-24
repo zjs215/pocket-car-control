@@ -44,10 +44,12 @@
 - [东风风行 v1](forthing-v1.brandpack)
 - [奔腾 v1](bestune-v1.brandpack)
 - [华为乾崑 v1](qiankun-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [九号出行 v1](ninebot-v1.brandpack)（两轮电动车）
+- [九号出行 v2](ninebot-v2.brandpack)（两轮电动车）
 - [雅迪智行 v1](yadea-v1.brandpack)（两轮电动车）
 - [宝骏汽车+ v1](baojun-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [智导互联 v1](hondaconnect-v1.brandpack)
+- [台铃智能 v1](tailg-v1.brandpack)（两轮电动车 · 需跳官方App确认弹窗执行）
+- [小牛电动 v1](niu-v1.brandpack)（两轮电动车 · 需跳官方App执行）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -335,11 +337,11 @@
 - 目标组件：`com.yinwang.qiankun.appwidget.provider.VehicleWidgetProvider4x4`（4×4 布局 `appwidget_vehicle_4x4`）。
 - 试装适配（未真机验证，需跳官方 App 前台执行）：基于真机脱敏快照（`QW8N`，`redirectedToOfficialApp: true`）构建，按规则自动标记 `"foregroundLaunch": true`（蓝牙靠近钥匙保持禁用）；支持车辆名称（`appwidget_vehicle_4x4_vehicle_name`）、综合续航（`appwidget_vehicle_4x4_total_mileage_value` + `appwidget_vehicle_4x4_total_mileage_unit`）、油电百分比与多色进度条（`appwidget_vehicle_4x4_electric_range` / `appwidget_vehicle_4x4_fuel_range` + 对应进度条）、行车状态（`appwidget_vehicle_4x4_vehicle_move_status`）、实车图（`appwidget_vehicle_4x4_vehicle_image_url`）及分钟级更新时间兼刷新触发（`appwidget_btn_refresh_view` / `appwidget_last_update_time`），无车层（`appwidget_vehicle_4x4_no_vehicle`）可见时自动拦截。底部四槽（`btn_lock` / `btn_ac` / `btn_secondary` / `btn_flash_honk`）支持文本标签与 `digest16` 像素指纹双重识别车锁、空调、车窗/透气/尾门与闪灯鸣笛寻车，接入米家语音（`QIANKUN_EXTERNAL`）、OPPO 小布确认页与快捷磁贴。
 
-## 九号出行 v1（`ninebot-v1.brandpack`，两轮电动车）
+## 九号出行 v2（`ninebot-v2.brandpack`，两轮电动车，保留 `ninebot-v1.brandpack` 兼容）
 
 - 对应官方 App：`九号出行` `6.10.14`（`versionCode=610144568`，`cn.ninebot.ninebot`，开发者：纳恩博（北京）科技有限公司），签名证书 SHA-256：`1e37782b5deb53a0f1ba6ff2f30a51f76a052ab20598a55e8776c9bfd74847dc`。
 - 目标组件：`cn.ninebot.device.appWidget.widget.MiddleDeviceAppWidget`（布局 `middle_device_app_widget`）。
-- 试装适配（未真机验证，`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，不跳官方 App 前台）：基于真机脱敏快照（`U8WV`，`redirectedToOfficialApp: false`）与主干两轮电动车底座（PR #331）构建；支持车辆名称（`tvBleName`）、电量百分比与进度条（`tvBattery` / `tvBatteryCharging` + `pbBattery` / `pbBatteryCharging`，严禁空文本假 50% 电量兜底）、预估续航里程（`tvMileage` / `tvMileageCharging`）、锁态与充电状态（`tvLockState` / `tvChargeState`）、车辆图（`deviceImg`）及分钟级刷新同步（`rlRefresh` / `imgRefresh` / `tvRefresh`，加载态 `pbRefresh`），空态（`rlEmpty`）可见时自动拦截。底部操作槽（`imgLock`、`imgUnlock`、`rlSeat`/`imgSeat`、`imgBell`）结合 `digest16` 像素指纹识别车锁（当前仅采到闭锁态 `ic_3`，两轮电动车通用蓝牙钥匙保持禁用）、开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」，严格隔离空调/车窗/燃油等四轮字段）与寻车，接入米家语音（`NINEBOT_EXTERNAL`）与系统快捷磁贴。
+- 试装适配（未真机验证，`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，不跳官方 App 前台）：基于真机脱敏快照（`U8WV`，`redirectedToOfficialApp: false`）与主干两轮电动车底座（PR #331）构建；支持车辆名称（`tvBleName`）、电量百分比与进度条（`tvBattery` / `tvBatteryCharging` + `pbBattery` / `pbBatteryCharging`，严禁空文本假 50% 电量兜底）、预估续航里程（`tvMileage` / `tvMileageCharging`）、锁态与充电状态（`tvLockState` / `tvChargeState`）、车辆图（`deviceImg`）及分钟级刷新同步（`rlRefresh` / `imgRefresh` / `tvRefresh`，加载态 `pbRefresh`），空态（`rlEmpty`）可见时自动拦截。底部操作槽（`imgLock`、`imgUnlock`、`rlSeat`/`imgSeat`、`imgBell`）结合 `digest16` 像素指纹识别双向车锁（官方原包核实 `ic_widget_btn_lock` 闭锁态与 `ic_widget_btn_lock_open` 开锁态，并隔离 `*_g` 灰态图标及 `tvBatteryUnplugged` 电池拔出态，兼容透明/迷你同构布局 `middle_device_trans_app_widget` / `mini_device_app_widget`；两轮电动车通用蓝牙钥匙保持禁用）、开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」，严格隔离空调/车窗/燃油等四轮字段）与寻车，接入米家语音（`NINEBOT_EXTERNAL`）与系统快捷磁贴。
 
 ## 雅迪智行 v1（`yadea-v1.brandpack`，两轮电动车）
 
@@ -358,3 +360,15 @@
 - 对应官方 App：`智导互联` `1.53.0.11001`（`versionCode=91`，`com.honda.vspAppAndroid`，开发者：海纳新思智行服务有限公司，系本田技研工业（中国）投资有限公司 51% + 东软睿驰 49% 官方 Honda CONNECT 合资主体，覆盖广汽本田/东风本田支持 Honda CONNECT 车型），签名证书 SHA-256：`464e86b91b5bdd7203e8a064e152c3ccbe359191fb46396b0a04c3e54f76819a`。
 - 目标组件：`com.nsr.module_widget.MiddleAppWidget`（布局 `middle_app_widget`，兼容预览布局 `middle_app_widget_priview`）。
 - 试装适配（未真机验证）：基于真机脱敏快照（`ZZEM`，`redirectedToOfficialApp: false`，不跳官方 App 前台）构建；支持车型名称（`tv_widget_car_name`）、续航里程（`tv_widget_mileage` + `tv_widget_mileage_desc`）、混动/纯电油电百分比与进度条（`tv_evn_hybrid` / `tv_oil_hybrid` + 明暗双进度条，自动识别 `- -` 空格横杠占位防零值进度泄漏）、车锁与充电状态（`tv_widget_car_lock` / `tv_widget_charge_status`）、实车图（`iv_widget_bound_car`）及分钟级更新时间（`tv_widget_car_update_time`），未授权横幅（`dynamic_banner`）或服务到期层（`tv_service_expired_time`）可见时自动拦截。底部 `GridView` 四集合槽位（`gridview_widget` `index 0..3`，项容器 `ll_widget_item`，图标 `img_icon`，加载进度 `progress`）结合 `digest16` 像素指纹识别空调开启（`ic_2`）、空调关闭（`ic_3`）、闪灯寻车（`ic_4`）与鸣笛寻车（`ic_5`），接入米家语音（`HONDACONNECT_EXTERNAL`）、OPPO 小布确认页与快捷磁贴（单帧未采到车锁图标指纹，通用蓝牙钥匙保持禁用）。
+
+## 台铃智能 v1（`tailg-v1.brandpack`，两轮电动车）
+
+- 对应官方 App：`台铃智能` `3.6.3`（`versionCode=1081`，`com.tailg.run.intelligence`，开发者：台铃科技股份有限公司，备案号 `苏ICP备2022019491号-12A`），签名证书 SHA-256：`ef7e4b6a4e0f56ad0f6bc37297e8076d2f18e3d16088088c9709cd57740198c0`。
+- 目标组件：`com.tailg.run.intelligence.widget.MulAppWidgetProvider2`（4×2 布局 `new_app_widget`，兼容紧凑布局 `new_app_widget_small`；请勿绑定思骑导航快捷组件 `shortcut_appwidget_info`）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，需跳官方 App 确认弹窗执行）：官方 APK 字节码核实 `MulAppWidgetProvider2.updateIntent` 为三个车控槽位统一绑定 `PendingIntent.getActivity` 拉起 `TransparentDialogActivity` 确认弹窗后广播控车，按规则显式标记 `"foregroundLaunch": true`（两轮电动车通用蓝牙钥匙保持 `LockMode.NONE` 禁用）；支持车辆名称（`widget_name`）、电量百分比（`widget_battery`）、预估续航里程（`widget_trip`）、开机与设防状态（`widget_des`）及分钟级更新时间兼刷新触发（`weight_refresh` / `widget_time` / `weight_refresh_null`），未绑车层（`ll_nocar`）、服务到期层（`ll_fllow`）或离线标识（`offline`）可见时自动拦截。底部三操作槽（`widget_search`、`widget_defence`、`widget_find`，前缀 `widget_`）支持电源启停（`power_on` -> `ENGINE` 显式文案「电源」：`widget_close` 关机态、`widget_open` 开机态）、双向车锁设防解防（`widget_def_close` 闭锁设防态、`widget_def_open` 开锁解防态）与寻车鸣笛（`widget_find`），并自动隔离离线灰态图标（`widget_off_elect` / `widget_off_def` / `widget_off_find`）与空调/车窗/燃油等四轮专属字段，接入米家语音（`TAILG_EXTERNAL`）与系统快捷磁贴。
+
+## 小牛电动 v1（`niu-v1.brandpack`，两轮电动车）
+
+- 对应官方 App：`小牛电动` `5.22.0`（`versionCode=51052200`，`com.niu.cloud`，开发者：北京牛电科技有限责任公司，备案号 `京ICP备15010724号-3A`），签名证书 SHA-256：`8148bfc27a7e15a36ab137da007f870e7e0e60489f9eb3e756b16f7061a4e9ac`。
+- 目标组件：`com.niu.appwidget.widget.AppWidgetInfoLargeComm`（4×2 可拉伸车控布局 `app_widget_info_comm_4x2`，兼容 `4x3` / `4x4` / `4x6`、车控+地图布局 `app_widget_info_map_comm_4x4` / `4x6` 及荣耀桌面同构布局 `app_widget_info_large` / `app_widget_info_and_map`；请勿绑定无车控栏的 2×2 纯车况小卡 `AppWidgetInfoSmallComm` 或纯地图卡）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 223`，需跳官方 App 执行）：官方 `AndroidManifest.xml` 核实小组件 Receiver 仅处理刷新广播，车控点击统一通过透明导出页 `AppWidgetEmptyActivity`（`com.niu.cloud.WIDGET_CLICK`）跳前台执行，按规则显式标记 `"foregroundLaunch": true`（两轮电动车通用蓝牙钥匙保持 `LockMode.NONE` 禁用）；支持车辆昵称（`tvNickName`）、纯数字电量与预估续航（`tvBatteryCount` / `tvMileage`）、状态提示（`tvHint`）、实车图（`ivCar`）及相对/时钟更新时间同步（`tvBottomHint` / `tvUpdateTime` + `host_observed` 兜底），未登录层（`llNoLogin`）可见时自动拦截。底部操作栏（`rlLock`、`rlPower`、`rlCall`、`rlCushion`，前缀 `icon_app_widget_opt_`）支持双向车锁（`lock_close` / `lock_open`）、电源启停（`power_on` -> `ENGINE` 显式文案「电源」：`power_close` / `power_open`，自动隔离异常态 `power_error`）、寻车鸣笛（`call_close`）与开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」：`cons_close` / `cons_open`），严格隔离空调/车窗/燃油等四轮专属字段，接入米家语音（`NIU_EXTERNAL`）与系统快捷磁贴。
