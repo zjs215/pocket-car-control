@@ -174,8 +174,12 @@ export function formatVehicleDisplay(rawVehicle, brand, dial) {
     heroUnit = '%'
   } else if (totalKm !== null) {
     heroValue = String(totalKm)
+  } else if (rawElectricKm !== null && fuelKm !== null) {
+    heroValue = String(rawElectricKm + fuelKm)
   } else if (rawElectricKm !== null && fuelKm === null) {
     heroValue = String(rawElectricKm)
+  } else if (rawElectricKm === null && electricPercent === null && fuelKm !== null) {
+    heroValue = String(fuelKm)
   } else if (electricPercent !== null && fuelPercent === null && fuelKm === null) {
     heroValue = String(electricPercent)
     heroUnit = '%'

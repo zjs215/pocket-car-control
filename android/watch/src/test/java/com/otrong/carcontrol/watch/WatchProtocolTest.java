@@ -268,6 +268,14 @@ public final class WatchProtocolTest {
         assertFalse(unknown.showsBreakdown());
         assertEquals("", WatchProtocol.singleScreenRangeSummary(null));
         assertEquals("643 km · 电 97% · 油 517 km", WatchProtocol.singleScreenRangeSummary(hybrid));
+        JSONObject deepalErev = new JSONObject()
+                .put("electricKm", 85)
+                .put("electricPercent", 27)
+                .put("fuelKm", 620);
+        assertEquals("705 km", WatchProtocol.heroDisplay(deepalErev));
+        assertEquals("705 km · 电 85 km · 油 620 km", WatchProtocol.singleScreenRangeSummary(deepalErev));
+        assertEquals("540 km", WatchProtocol.heroDisplay(new JSONObject().put("fuelKm", 540)));
+
         assertEquals("84% · 电 84%", WatchProtocol.singleScreenRangeSummary(ev));
     }
 
