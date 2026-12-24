@@ -104,6 +104,15 @@ final class NetworkProximityArbiter {
         }
     }
 
+    void lockFailed() {
+        if (!enabled) return;
+        lockSentWall = lockDeadline = 0;
+        timedOut = false;
+        if (state == State.DEPARTURE) {
+            state = State.CHECKING;
+        }
+    }
+
     void observeLocked(long observedWall) {
         if (lockSentWall > 0 && observedWall > lockSentWall) locked();
     }

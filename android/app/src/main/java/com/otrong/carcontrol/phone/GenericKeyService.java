@@ -50,6 +50,7 @@ public final class GenericKeyService extends Service {
     private final KeyRangingWindow window = new KeyRangingWindow();
     private final KeyLockRefreshCoordinator refreshCoordinator = new KeyLockRefreshCoordinator();
     private final GenericKeyProbePolicy probePolicy = new GenericKeyProbePolicy();
+    private final SeparateButtonLockGuard separateLockGuard = new SeparateButtonLockGuard();
 
     private PendingIntent windowAlarm;
     private Instant scheduledWake;
@@ -230,6 +231,7 @@ public final class GenericKeyService extends Service {
         broadcast = new GenericKeyBroadcast(this, scanBudget, app.genericKey, selected, this::scheduleNow);
         lastBroadcastSampleAt = -1L;
         probePolicy.reset();
+        separateLockGuard.reset();
         runtime.resetSessionCarAudioState();
         lastUiPublishAt = -1L;
         activeSampleSource = SOURCE_BLE_SCAN;
@@ -264,6 +266,7 @@ public final class GenericKeyService extends Service {
 
             runtime.startEnvironmentObservers(this, main, this::tick, () -> main.post(this::scheduleNow));
             app.genericKey.setMonitorObserver(this::scheduleNow);
+            app.genericKey.setOfficialFailureObserver(this::onOfficialControlFailure);
             syncAuxiliaryMonitors(now);
         } catch (SecurityException | IllegalStateException unavailable) {
             stop("请检查附近设备权限后重新启动监测");
@@ -806,11 +809,14 @@ public final class GenericKeyService extends Service {
             if (manualDir == ControlDirection.LOCK) {
                 runtime.arbiter.locked();
                 engine.onLocalLockTriggered();
+                separateLockGuard.onManualControl(ControlDirection.LOCK);
             } else if (manualDir == ControlDirection.UNLOCK) {
-                engine.onFreshUnlockedObserved();
+                engine.markUnlocked();
+                separateLockGuard.onManualControl(ControlDirection.UNLOCK);
             }
             pocket.reset();
         }
+        separateLockGuard.observeConfirmedAbsence(engine.isInferredLocked());
 
         boolean statefulLockMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
         if (statefulLockMode && app.genericKey.cardState() == GenericKeyAutomation.CardState.READY) {
@@ -911,6 +917,30 @@ public final class GenericKeyService extends Service {
         }
 
         boolean stateful = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
+        if (!stateful && direction == ControlDirection.UNLOCK) {
+            SeparateButtonLockGuard.UnlockGate gate = separateLockGuard.evaluateUnlock(
+                    engine.isInferredLocked(),
+                    runtime.carAudioConnected(),
+                    run.lock() && lockChoiceStillMatches(),
+                    proposal.quickRelock(),
+                    dispatchWall);
+            if (gate == SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED_IN_CABIN) {
+                refreshCoordinator.resetAll();
+                engine.recordUnlockEnd(proposal, "车载蓝牙已连接且车辆已解锁，已跳过重复解锁");
+                engine.consumeProposal(proposal);
+                return;
+            }
+            if (gate == SeparateButtonLockGuard.UnlockGate.SKIP_ALREADY_UNLOCKED) {
+                refreshCoordinator.resetAll();
+                engine.recordUnlockEnd(proposal, "本轮解锁后尚未闭锁，已跳过重复解锁");
+                engine.consumeProposal(proposal);
+                return;
+            }
+            if (gate == SeparateButtonLockGuard.UnlockGate.WAIT_POST_LOCK_STABILIZE) {
+                engine.setWaitingReason("刚完成离开上锁，等待离车信号稳定");
+                return;
+            }
+        }
         ProximityMonitorRuntime.WidgetSnapshot snapshot = stateful
                 ? observeCurrentWidgetSnapshot(dispatchWall)
                 : ProximityMonitorRuntime.WidgetSnapshot.UNKNOWN;
@@ -1005,23 +1035,29 @@ public final class GenericKeyService extends Service {
             long unlockedAt = SystemClock.elapsedRealtime();
             engine.markPocketUnlocked(proposal, unlockedAt, dispatchWall, stateful);
             engine.onUnlockCompleted();
+            if (!stateful) separateLockGuard.onAutoUnlockDispatched();
             if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
                 probePolicy.requestPostUnlockYield(unlockedAt);
             }
         } else {
             engine.consumeProposal(proposal);
-            if (delivered && direction == ControlDirection.UNLOCK) {
-                engine.markUnlocked();
-                engine.onUnlockCompleted();
-                if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
-                    probePolicy.requestPostUnlockYield(SystemClock.elapsedRealtime());
+            if (direction == ControlDirection.UNLOCK && (delivered || "satisfied".equals(result.state()))) {
+                if (delivered) {
+                    engine.markUnlocked();
+                    engine.onUnlockCompleted();
+                    if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
+                        probePolicy.requestPostUnlockYield(SystemClock.elapsedRealtime());
+                    }
                 }
+                if (!stateful) separateLockGuard.onAutoUnlockDispatched();
             }
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
+            long lockWall = System.currentTimeMillis();
             engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, SystemClock.elapsedRealtime());
             engine.onLocalLockTriggered();
+            if (!stateful) separateLockGuard.onAutoLockDispatched(lockWall, delivered);
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);
@@ -1175,9 +1211,13 @@ public final class GenericKeyService extends Service {
         }
         clearGattDisconnectLockGrace();
         if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
+            long lockWall = System.currentTimeMillis();
             engine.suppressPocketVisit(SystemClock.elapsedRealtime());
-            runtime.arbiter.lockResult("satisfied".equals(result.state()), System.currentTimeMillis(), SystemClock.elapsedRealtime());
+            runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, SystemClock.elapsedRealtime());
             engine.onLocalLockTriggered();
+            if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                separateLockGuard.onAutoLockDispatched(lockWall, "dispatched".equals(result.state()));
+            }
             runtime.clearCarAudioDeparture();
         }
         reportAction("离车断连上锁", result);
@@ -1240,10 +1280,14 @@ public final class GenericKeyService extends Service {
                 }
                 runtime.clearCarAudioDeparture();
                 if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
+                    long lockWall = System.currentTimeMillis();
                     engine.suppressPocketVisit(SystemClock.elapsedRealtime());
                     runtime.arbiter.lockResult("satisfied".equals(result.state()),
-                            System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                            lockWall, SystemClock.elapsedRealtime());
                     engine.onLocalLockTriggered();
+                    if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                        separateLockGuard.onAutoLockDispatched(lockWall, "dispatched".equals(result.state()));
+                    }
                 }
                 reportAction("车机蓝牙断连上锁", result);
             }
@@ -1629,11 +1673,28 @@ public final class GenericKeyService extends Service {
         stopSelf();
     }
 
+    private void onOfficialControlFailure(GenericKeyAutomation.Run targetRun,
+                                          ControlDirection direction,
+                                          String failureToken) {
+        if (!app.genericKey.current(targetRun) || run != targetRun || engine == null) return;
+        manualDispatchSeq = app.actions.nonProximityDispatchSeq();
+        if (direction == ControlDirection.LOCK) {
+            engine.onLocalLockFailed();
+            runtime.arbiter.lockFailed();
+        }
+        separateLockGuard.onOfficialControlFailure(direction);
+        scheduleNow();
+    }
+
     private void endRanging() {
         runtime.stopEnvironmentObservers(this);
         main.removeCallbacks(tick);
         if (pocket != null) pocket.reset();
-        if (app != null && app.genericKey != null) app.genericKey.setMonitorObserver(null);
+        if (app != null && app.genericKey != null) {
+            app.genericKey.setMonitorObserver(null);
+            app.genericKey.setOfficialFailureObserver(null);
+        }
+        separateLockGuard.reset();
         windowAlarm = ProximityMonitorRuntime.cancelWindowAlarm(this, windowAlarm);
         scheduledWake = null;
         if (observingClock) {
