@@ -181,7 +181,7 @@ final class LedgerUi {
             int activeFill = category != null ? withAlpha(accent, day ? 0x1A : 0x28) : colors.primary();
             int activeStroke = category != null ? withAlpha(accent, day ? 0x88 : 0xAA) : withAlpha(accent, day ? 0x7A : 0x9E);
             int idleFill = day ? 0xB8FFFFFF : colors.control();
-            int idleStroke = day ? 0x18111827 : 0x1EFFFFFF;
+            int idleStroke = 0;
 
             StateListDrawable bg = new StateListDrawable();
             bg.addState(new int[]{android.R.attr.state_activated}, pillDrawable(activeFill, activeStroke));
@@ -261,12 +261,10 @@ final class LedgerUi {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             ThemeStyles.Palette colors = colors(palette);
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(colors.ink()));
-            int fill = day ? 0xCCFFFFFF : 0x72223049;
-            int stroke = day ? 0x1C111827 : 0x2EFFFFFF;
+            int fill = colors.control();
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
             circle.setColor(fill);
-            circle.setStroke(Math.max(1, dp(1f)), stroke);
             GradientDrawable mask = new GradientDrawable();
             mask.setShape(GradientDrawable.OVAL);
             mask.setColor(Color.WHITE);
@@ -376,7 +374,7 @@ final class LedgerUi {
             int activeFill = withAlpha(tint, day ? 0x1D : 0x2A);
             int activeStroke = withAlpha(tint, day ? 0x99 : 0xCC);
             int normalFill = colors.control();
-            int normalStroke = day ? 0x12111827 : 0x16FFFFFF;
+            int normalStroke = 0;
 
             StateListDrawable states = new StateListDrawable();
             states.addState(new int[]{android.R.attr.state_activated}, squircle(activeFill, 17, activeStroke));
@@ -640,7 +638,7 @@ final class LedgerUi {
     }
 
     Drawable squircle(int fill, int radiusDp, int stroke) {
-        float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density);
+        float strokePx = ((stroke >>> 24) & 0xFF) == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
         return new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
     }
 

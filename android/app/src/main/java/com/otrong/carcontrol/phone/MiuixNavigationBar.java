@@ -5,10 +5,12 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Outline;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -58,12 +60,27 @@ final class MiuixNavigationBar extends FrameLayout {
         this.cellGapPx = ui.dp(4);
         this.cellHeightPx = ui.dp(48);
 
-        setElevation(ui.dp(10));
+        int capsuleRadiusPx = ui.dp(25);
+        setElevation(ui.dp(12));
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                int w = view.getWidth();
+                int h = view.getHeight();
+                if (w <= 0 || h <= 0) {
+                    outline.setRect(0, 0, 0, 0);
+                    return;
+                }
+                float cr = MiuixUiPrimitives.clampedCornerRadius(w, h, capsuleRadiusPx);
+                outline.setRoundRect(0, 0, w, h, cr);
+            }
+        });
+        setClipToOutline(false);
         setClipChildren(false);
         setClipToPadding(false);
 
         backdropBlurView = new MiuixUiPrimitives.BackdropBlurView(
-                context, ui.dp(22), ui.dp(25));
+                context, ui.dp(14), capsuleRadiusPx);
         addView(backdropBlurView, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -207,17 +224,21 @@ final class MiuixNavigationBar extends FrameLayout {
         boolean liveBlur = glass && backdropBlurView.isLiveBlurActive();
         backdropBlurView.setFallbackBaseColor(PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette));
         backdropBlurView.setVisibility(liveBlur ? View.VISIBLE : View.INVISIBLE);
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        setOutlineAmbientShadowColor(day ? 0x220F172A : 0x58000000);
+        setOutlineSpotShadowColor(day ? 0x2C1E293B : 0x6B000000);
+
         int fill = MiuixUiPrimitives.glassChromeFill(palette, glass, liveBlur);
         int stroke = MiuixUiPrimitives.glassChromeStroke(palette, glass);
-        float strokePx = Math.max(1f, getResources().getDisplayMetrics().density);
+        float strokePx = ((stroke >>> 24) & 0xFF) == 0
+                ? 0f
+                : Math.max(1f, getResources().getDisplayMetrics().density * 0.7f);
         chromeOverlayView.setBackground(
                 new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(25), strokePx));
 
-        boolean day = MiuixUiPrimitives.isDayPalette(palette);
-        int activePillFill = day ? 0x26256FF0 : 0x36599CFF;
-        int activePillStroke = glass ? (day ? 0x24256FF0 : 0x38599CFF) : 0;
+        int activePillFill = day ? 0x22256FF0 : 0x33599CFF;
         slidingPillView.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                activePillFill, activePillStroke, ui.dp(20), activePillStroke == 0 ? 0f : strokePx));
+                activePillFill, 0, ui.dp(20), 0f));
         updateSlidingPillBounds();
     }
 

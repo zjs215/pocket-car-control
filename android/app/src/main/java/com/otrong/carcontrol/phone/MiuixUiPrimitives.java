@@ -54,7 +54,7 @@ final class MiuixUiPrimitives {
     static final int DARK_PRIMARY_TILE = 0xFF1B3057;
     static final int DARK_INK = 0xFFF3F5F9;
     static final int DARK_MUTED = 0xFF8F98A8;
-    static final int DARK_STROKE = 0x18FFFFFF;
+    static final int DARK_STROKE = 0x00000000;
     static final int DARK_BORDER = 0xFF2D3344;
     static final int DARK_SWITCH_OFF = 0xFF363C4A;
 
@@ -69,8 +69,8 @@ final class MiuixUiPrimitives {
     static final int LIGHT_PRIMARY_TILE_SOLID = 0xFFDCE9FF;
     static final int LIGHT_INK = 0xFF11141C;
     static final int LIGHT_MUTED = 0xFF5B6577;
-    static final int LIGHT_STROKE = 0x20111827;
-    static final int LIGHT_GLASS_STROKE = 0x26111827;
+    static final int LIGHT_STROKE = 0x00000000;
+    static final int LIGHT_GLASS_STROKE = 0x6EFFFFFF;
     static final int LIGHT_BORDER = 0xFFDCE2EC;
     static final int LIGHT_SWITCH_OFF = 0xFFCFD7E4;
 
@@ -82,7 +82,7 @@ final class MiuixUiPrimitives {
     static final int NIGHT_GLASS_PRIMARY_TILE = 0xB31E3C70;
     static final int NIGHT_GLASS_INK = 0xFFF4F7FC;
     static final int NIGHT_GLASS_MUTED = 0xFFA2B0C6;
-    static final int NIGHT_GLASS_STROKE = 0x30FFFFFF;
+    static final int NIGHT_GLASS_STROKE = 0x16FFFFFF;
     static final int NIGHT_GLASS_BORDER = 0xFF32405A;
 
     static final ThemeStyles.Palette PALETTE_DARK = new ThemeStyles.Palette(
@@ -123,6 +123,9 @@ final class MiuixUiPrimitives {
     }
 
     static int cardStrokeFor(ThemeStyles.Palette themePalette) {
+        if (!PhoneUiKit.isGlobalGlassEffectEnabled()) {
+            return 0;
+        }
         if (isDayPalette(themePalette)) return LIGHT_GLASS_STROKE;
         if (themePalette == ThemeStyles.NIGHT
                 || themePalette == PALETTE_NIGHT_GLASS
@@ -164,20 +167,24 @@ final class MiuixUiPrimitives {
             return day ? 0xF5F6F8FC : 0xF2151922;
         }
         if (day) {
-            return liveBlurActive ? 0x9EF5F8FE : 0xD9F5F8FE;
+            return liveBlurActive ? 0x63F5F8FE : 0xDCF5F8FE;
         }
         if (palette == null) {
-            return liveBlurActive ? 0x96141924 : 0xD6141924;
+            return liveBlurActive ? 0x68141924 : 0xD6141924;
         }
-        return liveBlurActive ? 0x8F111A2C : 0xD4121B2E;
+        return liveBlurActive ? 0x6110192B : 0xD4121B2E;
     }
 
     static int glassChromeStroke(ThemeStyles.Palette palette, boolean glassEnabled) {
-        boolean day = isDayPalette(palette);
         if (!glassEnabled) {
-            return day ? LIGHT_STROKE : DARK_STROKE;
+            return 0;
         }
-        return day ? 0x26111827 : 0x38FFFFFF;
+        boolean day = isDayPalette(palette);
+        return day ? 0x82FFFFFF : 0x1EFFFFFF;
+    }
+
+    static int headerHairlineDividerColor(ThemeStyles.Palette palette) {
+        return isDayPalette(palette) ? 0x10111827 : 0x14FFFFFF;
     }
 
     static int blendArgb(int from, int to, float fraction) {
@@ -257,18 +264,15 @@ final class MiuixUiPrimitives {
             boolean glassEnabled,
             float collapseFraction) {
         if (photoScrimActive && palette != null) {
-            if (isDayPalette(palette)) {
-                return blendArgb(0x30FFFFFF, 0x24111827, collapseFraction);
+            if (!glassEnabled) {
+                return 0;
             }
-            return 0x30FFFFFF;
+            if (isDayPalette(palette)) {
+                return blendArgb(0x36FFFFFF, 0x00FFFFFF, collapseFraction);
+            }
+            return 0x22FFFFFF;
         }
-        if (isDayPalette(palette)) {
-            return glassEnabled ? LIGHT_GLASS_STROKE : LIGHT_STROKE;
-        }
-        if (palette == ThemeStyles.NIGHT) {
-            return glassEnabled ? NIGHT_GLASS_STROKE : DARK_STROKE;
-        }
-        return DARK_STROKE;
+        return 0;
     }
 
     static boolean shouldUseLightStatusBarIcons(

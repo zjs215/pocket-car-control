@@ -749,7 +749,7 @@ public final class MainActivity extends Activity {
 
         // Overlapping Pinned MIUIX Frosted-Glass Header Bar strictly anchored to headerColumn height
         headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
-        headerBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(22), 0f);
+        headerBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(16), 0f);
         headerBlurView.setSourceView(sceneLayer);
         headerBlurView.setBlurEnabled(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplay));
         headerBlurView.setAlpha(0f);
@@ -803,7 +803,7 @@ public final class MainActivity extends Activity {
         vehicleHeaderDivider.setAlpha(0f);
         vehicleHeaderDivider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         themeStyles.bind(vehicleHeaderDivider, (target, palette) ->
-                target.setBackgroundColor(MiuixUiPrimitives.glassChromeStroke(palette, ui.isGlassEffectEnabled())));
+                target.setBackgroundColor(MiuixUiPrimitives.headerHairlineDividerColor(palette)));
         headerColumn.addView(vehicleHeaderDivider, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(-1, -2));
         headerGlassHost.setAnchorContentView(headerColumn);
@@ -1293,7 +1293,9 @@ public final class MainActivity extends Activity {
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
             circle.setColor(pillFill);
-            circle.setStroke(Math.max(1, dp(1)), pillStroke);
+            if (((pillStroke >>> 24) & 0xFF) > 0) {
+                circle.setStroke(1, pillStroke);
+            }
             GradientDrawable mask = new GradientDrawable();
             mask.setShape(GradientDrawable.OVAL);
             mask.setColor(Color.WHITE);

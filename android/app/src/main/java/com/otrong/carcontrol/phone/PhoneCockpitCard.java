@@ -1921,8 +1921,8 @@ final class PhoneCockpitCard extends LinearLayout {
                     ? PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette)
                     : PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
             int stroke = cap.active()
-                    ? ((mintFg & 0x00ffffff) | 0x99000000)
-                    : (day ? 0x1c10283c : 0x26ffffff);
+                    ? ((mintFg & 0x00ffffff) | 0x42000000)
+                    : 0;
             pill.setBackground(ui.squircle(fill, stroke, 14));
             pill.setFocusable(true);
 
@@ -2157,10 +2157,10 @@ final class PhoneCockpitCard extends LinearLayout {
         int strokeColor;
         if (tile.active()) {
             fillColor = PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette);
-            strokeColor = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00ffffff) | 0x88000000;
+            strokeColor = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00ffffff) | 0x38000000;
         } else {
             fillColor = PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
-            strokeColor = day ? 0x1c10283c : 0x26ffffff;
+            strokeColor = 0;
         }
         android.graphics.drawable.Drawable bg = ui.squircle(fillColor, strokeColor, 16);
         android.graphics.drawable.Drawable mask = ui.squircle(Color.WHITE, 0, 16);
