@@ -3,18 +3,23 @@
     <stack class="theme-layer">
       <image class="{{ 'theme-background' + (layoutProfile === 'circle' && !useTwoPageShell ? ' theme-background-single-dial' : '') }}" if="{{ themeArt }}" src="{{ themeArt }}" @error="onThemeImageError"></image>
     </stack>
-    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" focusable="true" if="{{ !settingsOpen && !confirmTitle && homePhase !== 'ready' }}">
+    <div id="startupScreen" class="{{ 'startup-screen' + themeStage }}" focusable="true" if="{{ !settingsOpen && !setupGuideOpen && !confirmTitle && homePhase !== 'ready' }}">
       <image if="{{ homePhase === 'loading' }}" class="startup-logo" src="/common/icon.png"></image>
       <text class="{{ 'startup-text' + themeInk }}">{{ homePhase === 'loading' ? '腕上车控' : homeStatusMessage }}</text>
-      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
-      <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ homePhase === 'unavailable' }}" @click="openSettings">设置</text>
+      <text class="{{ 'startup-subtext' + themeMuted }}" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}">{{ homeStatusDetail }}</text>
+      <text class="startup-button startup-button-primary" if="{{ homePhase === 'unavailable' && !compatibilityNotice && canOpenPhoneSetup }}" @click="requestOpenPhone">在手机上打开</text>
+      <div class="startup-actions-row" if="{{ homePhase === 'unavailable' }}">
+        <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ !compatibilityNotice }}" @click="retryVehicle">重试</text>
+        <text class="{{ 'startup-button' + themeInk + themeControl }}" if="{{ !compatibilityNotice && !linked }}" @click="openSetupGuide">设置指引</text>
+        <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
+      </div>
     </div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + dialScrollModelScale + themeInk }}">{{ vehicleName }}</text>
-            <div class="vehicle-motion-tag" if="{{ motion }}">
+            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}">{{ vehicleName }}</text>
+            <div class="vehicle-motion-tag" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ ui.motion + themeMuted }}">{{ motion }}</text>
             </div>
@@ -96,7 +101,7 @@
               </div>
             </div>
           </div>
-          <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+          <text class="{{ ui.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
         </div>
       </div>
     </scroll>
@@ -106,7 +111,7 @@
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
           <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
-          <div class="round-motion-group" if="{{ motion }}">
+          <div class="round-motion-group" if="{{ hasDisplayMotion }}">
             <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
             <text class="round-motion">{{ motion }}</text>
           </div>
@@ -140,7 +145,7 @@
               </div>
             </div>
           </div>
-          <text class="round-empty" if="{{ !compatibilityNotice && singleControlRows.length === 0 }}">{{ emptyLabel }}</text>
+          <text class="round-empty" if="{{ !compatibilityNotice && singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
         </div>
         <div class="{{ 'watch-settings-pill round-settings' + (themeDay ? ' round-surface-day' : '') }}" if="{{ showSettings }}" @click="openSettings">
           <image class="watch-settings-icon" src="{{ themeIconPath + 'settings.png' }}"></image>
@@ -231,7 +236,7 @@
             </div>
           </div>
         </div>
-        <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}">{{ compatibilityNotice || emptyLabel }}</text>
+        <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
       </div>
     </div>
     <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
@@ -265,7 +270,7 @@
           </div>
           <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="watch-home-footer">
-            <div class="watch-motion-group" if="{{ motion }}">
+            <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
               <text class="watch-motion">{{ motion }}</text>
             </div>
@@ -323,7 +328,7 @@
                 </div>
               </div>
             </div>
-            <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}">{{ emptyLabel }}</text>
+            <text class="{{ watchControlsUi.empty + themeMuted + themeControl }}" if="{{ displayRows.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
           </div>
           <div class="{{ watchControlsUi.settingsPill + (themeDay ? ' round-surface-day' : themeTileClass) }}" if="{{ showSettings }}" @click="openSettings">
             <image class="{{ watchControlsUi.settingsIcon }}" src="{{ themeIconPath + 'settings.png' }}"></image>
@@ -337,6 +342,18 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <div class="{{ 'guide-overlay' + themeStage }}" if="{{ setupGuideOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
+      <div class="{{ 'guide-card' + themeControl }}">
+        <text class="{{ 'guide-title' + themeInk }}">手机端设置指引</text>
+        <text class="{{ 'guide-step' + themeMuted }}">① 手机访问 otrong.com 安装「口袋车控」</text>
+        <text class="{{ 'guide-step' + themeMuted }}">② 选择车辆品牌并添加官方车控小组件</text>
+        <text class="{{ 'guide-step' + themeMuted }}">③ 开启穿戴通信，允许手机后台运行</text>
+        <div class="guide-actions">
+          <text class="guide-btn-primary" @click="retryFromSetupGuide">立即检测</text>
+          <text class="{{ 'guide-btn-close' + themeInk + themeControl }}" @click="closeSetupGuide">关闭</text>
+        </div>
+      </div>
+    </div>
     <div class="confirm-overlay" if="{{ confirmTitle }}" @touchstart="clearControlsPull" @swipe="onOverlaySwipe">
       <div class="{{ ui.confirmation + (themeDay ? ' theme-confirmation-day' : '') }}">
         <div class="{{ ui.confirmAction }}">
@@ -445,19 +462,47 @@ export default createGaragePage({ lite: false })
 
   .startup-text {
   color: #ebf2fc;
-  font-size: 20px;
+  font-size: 21px;
+  font-weight: bold;
   text-align: center;
+}
+
+  .startup-subtext {
+  max-width: 264px;
+  margin-top: 6px;
+  color: #b7c8d8;
+  font-size: 15px;
+  line-height: 20px;
+  text-align: center;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+  .startup-actions-row {
+  margin-top: 6px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
 }
 
   .startup-button {
   color: #ebf2fc;
   font-size: 16px;
-  min-height: 32px;
-  margin-top: 6px;
-  padding: 4px 14px;
-  border-radius: 12px;
+  min-height: 34px;
+  margin: 4px 4px 0;
+  padding: 5px 14px;
+  border-radius: 13px;
   background-color: #293744;
   text-align: center;
+}
+
+  .startup-button-primary {
+  margin-top: 10px;
+  padding: 6px 20px;
+  border-radius: 15px;
+  background-color: #236e5c;
+  color: #f4faf8;
+  font-weight: bold;
 }
 
   .refresh {
@@ -724,7 +769,12 @@ export default createGaragePage({ lite: false })
 }
 
   .model-circle {
+  width: 140px;
   font-size: 13px;
+}
+
+  .model-wide-circle {
+  width: 212px;
 }
 
   .motion-circle {

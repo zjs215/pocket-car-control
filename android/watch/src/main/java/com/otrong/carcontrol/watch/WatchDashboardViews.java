@@ -59,6 +59,7 @@ final class WatchDashboardViews {
     interface Host {
         void onRetryVehicle();
         void onTriggerRefresh();
+        void onRequestOpenPhone();
         void onSelectAction(String action, boolean fromLongPress);
         default void onSelectAction(String action) { onSelectAction(action, false); }
         boolean isInteractionBlocked();
@@ -82,7 +83,8 @@ final class WatchDashboardViews {
     }
 
     record ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
-                       boolean vehicleWaitExpired, boolean linked, String compatibilityNotice,
+                       boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
+                       String brandName, String compatibilityNotice,
                        String connectionError, String confirmTitle, String confirmAction,
                        String confirmIconAsset, ThemeConfig.Variant themeVariant) {}
 
@@ -91,7 +93,7 @@ final class WatchDashboardViews {
                      String modeLabel, String motionLabel, String singleRangeSummary, boolean daylight) {}
 
     record GridState(String brand, String brandName, boolean externalBrand, boolean brandControls,
-                     boolean linked, boolean phoneConfirmation, boolean controlPending,
+                     boolean linked, boolean canOpenPhoneSetup, boolean phoneConfirmation, boolean controlPending,
                      boolean lockUnlocked, String compatibilityNotice, List<String> mapped,
                      List<String> available, Map<String, String> controlDirections,
                      JSONObject lynkControlLabels, JSONObject controlStates, boolean longPressMode) {}
@@ -172,8 +174,12 @@ final class WatchDashboardViews {
 
     private LinearLayout startupScreen;
     private TextView startupMessage;
+    private TextView startupSubtitle;
     private ImageView startupLogo;
+    private TextView startupOpenPhone;
+    private LinearLayout startupActionRow;
     private TextView startupRetry;
+    private TextView startupGuide;
     private TextView startupSettings;
 
     private ScrollView settingsScroll;
@@ -482,7 +488,7 @@ final class WatchDashboardViews {
 
     private static boolean blankMotion(String motion) {
         return motion.isEmpty() || "状态未知".equals(motion) || "未知".equals(motion)
-                || "--".equals(motion) || "—".equals(motion);
+                || "等待车况".equals(motion) || "--".equals(motion) || "—".equals(motion);
     }
 
     private static void updateBar(View fill, int percent) {
@@ -515,12 +521,26 @@ final class WatchDashboardViews {
         }
         if (showStartup) {
             boolean unavailable = state.vehicleReceived() || state.vehicleWaitExpired();
-            startupMessage.setText(!state.compatibilityNotice().isEmpty() ? state.compatibilityNotice()
+            boolean hasCompatNotice = !state.compatibilityNotice().isEmpty();
+            String brandLabel = state.brandName() == null || state.brandName().isEmpty() ? "车辆" : state.brandName();
+            startupMessage.setText(hasCompatNotice ? state.compatibilityNotice()
                     : !unavailable ? "腕上车控"
-                    : state.linked() ? "暂无车况"
-                    : !state.connectionError().isEmpty() ? state.connectionError() : "未收到手机车况");
-            startupRetry.setVisibility(unavailable && state.compatibilityNotice().isEmpty() ? View.VISIBLE : View.GONE);
-            startupSettings.setVisibility(unavailable || !state.compatibilityNotice().isEmpty() ? View.VISIBLE : View.GONE);
+                    : state.linked() ? "手机已连接 · 待绑车"
+                    : !state.connectionError().isEmpty() ? state.connectionError() : "未连上手机端");
+            if (unavailable && !hasCompatNotice) {
+                startupSubtitle.setText(state.linked()
+                        ? ("请在手机「口袋车控」添加" + brandLabel + "组件")
+                        : "在手机打开「口袋车控」绑定车辆后即可抬腕控车");
+                startupSubtitle.setVisibility(View.VISIBLE);
+            } else {
+                startupSubtitle.setVisibility(View.GONE);
+            }
+            startupOpenPhone.setVisibility(unavailable && !hasCompatNotice && state.canOpenPhoneSetup()
+                    ? View.VISIBLE : View.GONE);
+            startupActionRow.setVisibility(unavailable || hasCompatNotice ? View.VISIBLE : View.GONE);
+            startupRetry.setVisibility(unavailable && !hasCompatNotice ? View.VISIBLE : View.GONE);
+            startupGuide.setVisibility(unavailable && !hasCompatNotice && !state.linked() ? View.VISIBLE : View.GONE);
+            startupSettings.setVisibility(unavailable || hasCompatNotice ? View.VISIBLE : View.GONE);
         }
         if (showConfirm) {
             confirmTitleView.setText(state.confirmTitle());
@@ -594,8 +614,17 @@ final class WatchDashboardViews {
         }
         List<String> mapped = state.mapped();
         if (mapped.isEmpty()) {
-            targetEmpty.setText(state.externalBrand() && !state.brandControls() ? "当前品牌仅支持读取车况"
-                    : state.linked() ? "请在手机配置" + state.brandName() + "卡片" : "连接手机后显示已映射车控");
+            boolean readOnly = state.externalBrand() && !state.brandControls();
+            targetEmpty.setText(readOnly ? "当前品牌仅支持读取车况"
+                    : state.linked()
+                    ? ("请在手机添加" + state.brandName() + "组件" + (state.canOpenPhoneSetup() ? "\n点此在手机打开" : ""))
+                    : "在手机打开「口袋车控」绑定车辆后即可抬腕控车\n点此查看指引");
+            targetEmpty.setOnClickListener(v -> {
+                if (readOnly) host.onTriggerRefresh();
+                else if (state.canOpenPhoneSetup()) host.onRequestOpenPhone();
+                else if (state.linked()) host.onTriggerRefresh();
+                else showSetupGuideDialog();
+            });
             targetEmpty.setVisibility(View.VISIBLE);
             return;
         }
@@ -883,6 +912,18 @@ final class WatchDashboardViews {
         ThemeDialogs.bindRotaryScroll(dialog, null);
     }
 
+    void showSetupGuideDialog() {
+        AlertDialog dialog = new AlertDialog.Builder(themeStyles.dialogContext(activity))
+                .setTitle("手机端设置指引")
+                .setMessage("① 手机浏览器访问 otrong.com 下载「口袋车控」\n"
+                        + "② 选择车辆品牌并在首页添加官方车控小组件\n"
+                        + "③ 开启穿戴通信，允许手机端自启动与后台无限制省电")
+                .setPositiveButton("重新检测", (d, which) -> host.onRetryVehicle())
+                .setNegativeButton("关闭", null)
+                .show();
+        ThemeDialogs.bindRotaryScroll(dialog, null);
+    }
+
     private void updatePagerDots(int page) {
         updateDot(pagerDot0, page == 0);
         updateDot(pagerDot1, page == 1);
@@ -1124,19 +1165,46 @@ final class WatchDashboardViews {
         logoParams.bottomMargin = r(10);
         startupScreen.addView(startupLogo, logoParams);
 
-        startupMessage = text("腕上车控", 22, 18, INK, true);
+        startupMessage = text("腕上车控", 20, 17, INK, true);
         startupMessage.setGravity(Gravity.CENTER);
         startupMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         startupScreen.addView(startupMessage, new LinearLayout.LayoutParams(-1, -2));
 
+        startupSubtitle = text("", 13, 12, MUTED, false);
+        startupSubtitle.setGravity(Gravity.CENTER);
+        startupSubtitle.setMaxLines(2);
+        startupSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        startupSubtitle.setVisibility(View.GONE);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
+        subParams.topMargin = r(4);
+        startupScreen.addView(startupSubtitle, subParams);
+
+        startupOpenPhone = actionButton("在手机上打开", Color.rgb(35, 110, 92), Color.rgb(244, 250, 248), true,
+                view -> host.onRequestOpenPhone());
+        startupOpenPhone.setVisibility(View.GONE);
+        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(u(142, 134), u(36, 38));
+        openParams.topMargin = r(8);
+        startupScreen.addView(startupOpenPhone, openParams);
+
+        startupActionRow = new LinearLayout(activity);
+        startupActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        startupActionRow.setGravity(Gravity.CENTER);
+        startupActionRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-2, -2);
+        rowParams.topMargin = r(6);
+
         startupRetry = actionButton("重试", META, INK, false, view -> host.onRetryVehicle());
+        startupGuide = actionButton("指引", META, INK, false, view -> showSetupGuideDialog());
         startupSettings = actionButton("设置", META, INK, false, view -> host.onSettingsOpenRequested());
-        for (TextView button : List.of(startupRetry, startupSettings)) {
+        List<TextView> rowButtons = List.of(startupRetry, startupGuide, startupSettings);
+        for (int i = 0; i < rowButtons.size(); i++) {
+            TextView button = rowButtons.get(i);
             button.setVisibility(View.GONE);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(u(112, 104), u(38, 40));
-            params.topMargin = r(8);
-            startupScreen.addView(button, params);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(u(56, 54), u(34, 36));
+            if (i > 0) params.setMarginStart(r(5));
+            startupActionRow.addView(button, params);
         }
+        startupScreen.addView(startupActionRow, rowParams);
         return startupScreen;
     }
 
@@ -1302,7 +1370,7 @@ final class WatchDashboardViews {
         page.addView(topPill, new LinearLayout.LayoutParams(-2, -2));
 
         FrameLayout centerArea = new FrameLayout(activity);
-        emptyView = text("连接手机后显示已映射车控", 15, 13, MUTED, false);
+        emptyView = text("在手机打开「口袋车控」绑定车辆后即可抬腕控车", 15, 13, MUTED, false);
         emptyView.setGravity(Gravity.CENTER);
         bindSurface(emptyView, ORB_UNASSIGNED, 14);
         emptyView.setPadding(u(10, 12), u(14, 16), u(10, 12), u(14, 16));
@@ -1398,7 +1466,7 @@ final class WatchDashboardViews {
 
         FrameLayout controlsArea = new FrameLayout(activity);
         singleControlsArea = controlsArea;
-        singleEmptyView = text("连接手机后显示已映射车控", 14, 12, MUTED, false);
+        singleEmptyView = text("在手机打开「口袋车控」绑定车辆后即可抬腕控车", 14, 12, MUTED, false);
         singleEmptyView.setGravity(Gravity.CENTER);
         bindSurface(singleEmptyView, ORB_UNASSIGNED, 14);
         singleEmptyView.setPadding(r(10), r(10), r(10), r(10));

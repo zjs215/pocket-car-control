@@ -322,3 +322,92 @@ test('Zepp controller honors dial.settings toggle and auto-closes settings when 
   assert.equal(ctrl.getState().settingsOpen, false)
   ctrl.onDestroy()
 })
+
+test('Zepp controller shows phone setup card when paired without vehicle widget and sends open_phone request', async () => {
+  const sentBandPayloads = []
+  const ctrl = createZeppGarageController({
+    isRound: false,
+    appVersion: '0.1.0',
+    appVersionCode: 1,
+    deviceName: 'Amazfit Active',
+    deviceSource: 8519936,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') {
+          return { ok: true, state: 'paired', node: 'zepp:8519936' }
+        }
+        if (req.method === 'BAND_MESSAGE') {
+          const msg = JSON.parse(req.payload)
+          sentBandPayloads.push(msg)
+          if (msg.type === 'hello') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'hello-reply',
+                protocol: 1,
+                phoneApp: '0.9.3',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                features: ['confirm', 'cancel', 'refresh', 'band_display', 'compact_execute_ack', 'open_phone']
+              })]
+            }
+          }
+          if (msg.type === 'status') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                mapped: [],
+                available: [],
+                vehicle: {}
+              })]
+            }
+          }
+          if (msg.type === 'open_phone') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'notified',
+                message: '已向手机发送通知，点开即可绑定吉利银河组件',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                mapped: [],
+                available: [],
+                vehicle: {}
+              })]
+            }
+          }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 30))
+
+  const st = ctrl.getState()
+  assert.equal(st.needsPairingCard, false)
+  assert.equal(st.needsSetupCard, true)
+  assert.equal(st.setupTitle, '手机已连接 · 待绑车')
+  assert.equal(st.setupActionLabel, '在手机上打开')
+
+  ctrl.tapOpenPhone()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(sentBandPayloads.at(-1).type, 'open_phone')
+  assert.equal(ctrl.getState().toastText, '已向手机发送通知，点开即可绑定吉利银河组件')
+  ctrl.onDestroy()
+})

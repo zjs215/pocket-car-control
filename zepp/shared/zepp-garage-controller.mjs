@@ -110,7 +110,14 @@ export function createZeppGarageController(options) {
     refreshing: false,
     slots: [],
     slotRows: [],
-    emptyText: '请在手机绑定官方车控小组件',
+    hasVehicleData: false,
+    canOpenPhoneSetup: false,
+    needsSetupCard: true,
+    emptyText: '请在手机「口袋车控」添加官方组件',
+    emptySubText: '点此在手机弹出绑定通知或直达配置',
+    setupTitle: '手机已连接 · 待绑车',
+    setupHint: '请在手机「口袋车控」添加官方车控小组件，完成后车况将自动同步',
+    setupActionLabel: '在手机上打开',
     holdingAction: '',
     holdProgress: 0,
     confirmVisible: false,
@@ -159,7 +166,7 @@ export function createZeppGarageController(options) {
     } else {
       view.needsPairingCard = !hasCachedHero
       view.pairingTitle = '未连上手机端'
-      view.pairingHint = '请保持 Zepp 在后台运行，并在手机「口袋车控」选择华米手表后点击「启动通信」'
+      view.pairingHint = '请保持 Zepp 在后台运行，并在手机「口袋车控」(otrong.com) 选择华米手表后点击「启动通信」'
       view.pairingActionLabel = '重试连接'
     }
   }
@@ -206,7 +213,7 @@ export function createZeppGarageController(options) {
     statusPollMs: STATUS_POLL_MS,
     postExecuteSyncMs: POST_EXECUTE_SYNC_MS,
     toastDurationMs: TOAST_DURATION_MS,
-    offlineEmptyText: '连接手机端后自动加载车控按钮',
+    offlineEmptyText: '在手机打开「口袋车控」绑定车辆后即可抬腕控车',
     notConnectedToast: '请先连接手机端口袋车控',
     disconnectedConfirmToast: '连接已断开，操作已取消',
     confirmDefaultBody: function (bName, actionLabel) {
@@ -446,6 +453,18 @@ export function createZeppGarageController(options) {
     session.triggerAuthenticatedRefresh()
   }
 
+  function tapOpenPhone() {
+    session.renewKeepScreenOn()
+    if (bridgeState !== 'paired' || !session.isHandshakeDone()) {
+      tapRefresh()
+      return
+    }
+    if (view.canOpenPhoneSetup && session.requestOpenPhone()) {
+      return
+    }
+    session.triggerAuthenticatedRefresh()
+  }
+
   function unpairFromPhone() {
     session.renewKeepScreenOn()
     view.settingsOpen = false
@@ -472,6 +491,7 @@ export function createZeppGarageController(options) {
     onSidePush: onSidePush,
     tapPairingAction: tapPairingAction,
     tapRefresh: tapRefresh,
+    tapOpenPhone: tapOpenPhone,
     tapSlot: session.tapSlot,
     holdStart: session.holdStart,
     holdCancel: session.holdCancel,

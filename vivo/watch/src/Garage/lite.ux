@@ -22,7 +22,7 @@
         </div>
       </div>
 
-      <div class="square-summary">
+      <div class="square-summary" if="{{!needsSetupCard}}">
         <div class="square-total">
           <text class="{{(heroCompact ? 'square-range-compact' : 'square-range') + (textScale === 'S' ? (heroCompact ? ' scale-sq-range-compact-s' : ' scale-sq-range-s') : (textScale === 'L' ? (heroCompact ? ' scale-sq-range-compact-l' : ' scale-sq-range-l') : ''))}}">{{heroValue}}</text>
           <text class="square-unit" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -46,7 +46,7 @@
         </div>
       </div>
 
-      <div class="square-divider"></div>
+      <div class="square-divider" if="{{!needsSetupCard}}"></div>
 
       <div class="square-grid" if="{{slotRows.length > 0}}">
         <div
@@ -78,9 +78,17 @@
         </div>
       </div>
 
-      <div class="square-empty" if="{{slotRows.length === 0}}" onclick="onTapRefresh">
+      <div class="square-setup-card" if="{{needsSetupCard}}" onclick="onTapEmptySetup">
+        <text class="square-setup-title">{{setupTitle}}</text>
+        <text class="square-setup-hint">{{setupHint}}</text>
+        <div class="square-setup-cta">
+          <text class="square-setup-cta-text">{{setupActionLabel}}</text>
+        </div>
+      </div>
+
+      <div class="square-empty" if="{{!needsSetupCard && slotRows.length === 0}}" onclick="onTapEmptySetup">
         <text class="square-empty-text">{{emptyText}}</text>
-        <text class="square-empty-sub">{{connectionOnline ? '点此重新同步手机车况' : '打开手机「口袋车控」后点此刷新'}}</text>
+        <text class="square-empty-sub">{{emptySubText}}</text>
       </div>
     </div>
 
@@ -88,7 +96,7 @@
     <div class="round-shell" if="{{!useTwoPage && isRound}}">
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
 
-      <div class="round-summary">
+      <div class="round-summary" if="{{!needsSetupCard}}">
         <text class="{{'round-total' + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
         <div class="round-motion-group" if="{{motion}}">
           <div class="status-dot" style="background-color: {{motionDotColor}};"></div>
@@ -147,7 +155,15 @@
         </div>
       </div>
 
-      <div class="round-empty" if="{{slotRows.length === 0}}" onclick="onTapRefresh">
+      <div class="round-setup-card" if="{{needsSetupCard}}" onclick="onTapEmptySetup">
+        <text class="round-setup-title">{{setupTitle}}</text>
+        <text class="round-setup-hint">{{setupHint}}</text>
+        <div class="round-setup-cta">
+          <text class="round-setup-cta-text">{{setupActionLabel}}</text>
+        </div>
+      </div>
+
+      <div class="round-empty" if="{{!needsSetupCard && slotRows.length === 0}}" onclick="onTapEmptySetup">
         <text class="round-empty-text">{{emptyText}}</text>
       </div>
     </div>
@@ -230,8 +246,9 @@
             </div>
           </div>
 
-          <div class="square-empty" if="{{slotRows.length === 0}}" onclick="onTapRefresh">
+          <div class="square-empty" if="{{slotRows.length === 0}}" onclick="onTapEmptySetup">
             <text class="square-empty-text">{{emptyText}}</text>
+            <text class="square-empty-sub">{{emptySubText}}</text>
           </div>
         </div>
       </swiper>
@@ -287,7 +304,12 @@ export default {
     updatedText: '点此连接刷新',
     refreshing: false,
     slotRows: [],
+    needsSetupCard: true,
     emptyText: '请在手机「穿戴设备」连接蓝河手表',
+    emptySubText: '打开手机「口袋车控」后点此刷新（下载：otrong.com）',
+    setupTitle: '待连接手机端',
+    setupHint: '请在手机「口袋车控」连接蓝河手表并添加车辆组件（手机端下载：otrong.com）',
+    setupActionLabel: '刷新连接状态',
     holdingAction: '',
     holdProgress: 0,
     confirmVisible: false,
@@ -341,7 +363,12 @@ export default {
         if (page.updatedText !== state.updatedText) page.updatedText = state.updatedText
         if (page.refreshing !== state.refreshing) page.refreshing = state.refreshing
         syncArray('slotRows', state.slotRows)
+        if (page.needsSetupCard !== state.needsSetupCard) page.needsSetupCard = state.needsSetupCard
         if (page.emptyText !== state.emptyText) page.emptyText = state.emptyText
+        if (page.emptySubText !== state.emptySubText) page.emptySubText = state.emptySubText
+        if (page.setupTitle !== state.setupTitle) page.setupTitle = state.setupTitle
+        if (page.setupHint !== state.setupHint) page.setupHint = state.setupHint
+        if (page.setupActionLabel !== state.setupActionLabel) page.setupActionLabel = state.setupActionLabel
         if (page.holdingAction !== state.holdingAction) page.holdingAction = state.holdingAction
         if (page.holdProgress !== state.holdProgress) page.holdProgress = state.holdProgress
         if (page.confirmVisible !== state.confirmVisible) page.confirmVisible = state.confirmVisible
@@ -384,6 +411,10 @@ export default {
 
   onTapRefresh() {
     if (this._session) this._session.tapRefresh()
+  },
+
+  onTapEmptySetup() {
+    if (this._session) this._session.tapEmptySetup()
   },
 
   onTapSlot(actionId) {
@@ -805,6 +836,103 @@ export default {
   text-align: center;
   lines: 2;
   text-overflow: ellipsis;
+}
+
+.square-setup-card {
+  width: 424px;
+  height: 292px;
+  margin-top: 8px;
+  padding: 20px 22px;
+  border-radius: 22px;
+  border-width: 1px;
+  border-color: #263846;
+  background-color: #15222d;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.square-setup-title {
+  width: 380px;
+  color: #f0f6fa;
+  font-size: 24px;
+  font-weight: bold;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.square-setup-hint {
+  width: 380px;
+  color: #a9becb;
+  font-size: 18px;
+  text-align: center;
+  lines: 3;
+  text-overflow: ellipsis;
+}
+
+.square-setup-cta {
+  width: 248px;
+  height: 54px;
+  border-radius: 27px;
+  background-color: #236e5c;
+  align-items: center;
+  justify-content: center;
+}
+
+.square-setup-cta-text {
+  color: #f4fbf9;
+  font-size: 20px;
+  font-weight: bold;
+  lines: 1;
+}
+
+.round-setup-card {
+  width: 332px;
+  height: 196px;
+  padding: 14px 18px;
+  border-radius: 22px;
+  border-width: 1px;
+  border-color: #263846;
+  background-color: #15222d;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.round-setup-title {
+  width: 296px;
+  color: #f0f6fa;
+  font-size: 21px;
+  font-weight: bold;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.round-setup-hint {
+  width: 296px;
+  color: #a9becb;
+  font-size: 16px;
+  text-align: center;
+  lines: 3;
+  text-overflow: ellipsis;
+}
+
+.round-setup-cta {
+  width: 204px;
+  height: 44px;
+  border-radius: 22px;
+  background-color: #236e5c;
+  align-items: center;
+  justify-content: center;
+}
+
+.round-setup-cta-text {
+  color: #f4fbf9;
+  font-size: 18px;
+  font-weight: bold;
+  lines: 1;
 }
 
 .square-empty-sub {

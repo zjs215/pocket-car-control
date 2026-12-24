@@ -4,35 +4,193 @@
     "maxFrameBytes": 2048,
     "minPhoneApp": "0.1.14",
     "confirmTokenLength": 36,
-    "triggerModes": ["dialog", "long_press"]
+    "triggerModes": [
+      "dialog",
+      "long_press"
+    ]
   },
   "actions": [
-    { "id": "lock", "wearLabel": "车锁", "prepareDirections": ["lock", "unlock"] },
-    { "id": "climate", "wearLabel": "空调", "prepareDirections": ["open", "close"] },
-    { "id": "window_vent", "wearLabel": "窗微开", "prepareDirections": ["open", "close"] },
-    { "id": "trunk", "wearLabel": "后备箱", "prepareDirections": [] },
-    { "id": "find", "wearLabel": "寻车", "prepareDirections": [] },
-    { "id": "window_open", "wearLabel": "窗全开", "prepareDirections": ["open", "close"] },
-    { "id": "window_toggle", "wearLabel": "切换车窗", "prepareDirections": [] },
-    { "id": "heat", "wearLabel": "快升温", "prepareDirections": ["open", "close"] },
-    { "id": "cool", "wearLabel": "快降温", "prepareDirections": ["open", "close"] },
-    { "id": "purify", "wearLabel": "净化", "prepareDirections": ["open", "close"] },
-    { "id": "defrost", "wearLabel": "除霜", "prepareDirections": ["open", "close"] },
-    { "id": "engine", "wearLabel": "发动机", "prepareDirections": ["open", "close"] },
-    { "id": "charge_port", "wearLabel": "充电口盖", "prepareDirections": ["open", "close"] },
-    { "id": "sunroof", "wearLabel": "天窗", "prepareDirections": ["open", "close"] },
-    { "id": "li_remote", "wearLabel": "授权驾驶", "prepareDirections": ["open", "close"] },
-    { "id": "li_frunk", "wearLabel": "前备厢", "prepareDirections": ["open", "close"] },
-    { "id": "li_left", "wearLabel": "左侧滑门", "prepareDirections": ["open", "close"] },
-    { "id": "li_right", "wearLabel": "右侧滑门", "prepareDirections": ["open", "close"] },
-    { "id": "li_wheel", "wearLabel": "方向盘加热", "prepareDirections": ["open", "close"] },
-    { "id": "sentry", "wearLabel": "哨兵", "prepareDirections": ["open", "close"] },
-    { "id": "unlock", "wearLabel": "解锁", "prepareDirections": [] },
-    { "id": "climate_toggle", "wearLabel": "空调", "prepareDirections": [] },
-    { "id": "lynk_unlock", "wearLabel": "功能1", "prepareDirections": [] },
-    { "id": "lynk_window", "wearLabel": "功能2", "prepareDirections": [] },
-    { "id": "lynk_kjck", "wearLabel": "功能3", "prepareDirections": [] },
-    { "id": "lynk_ccqk", "wearLabel": "功能4", "prepareDirections": [] }
+    {
+      "id": "lock",
+      "wearLabel": "车锁",
+      "prepareDirections": [
+        "lock",
+        "unlock"
+      ]
+    },
+    {
+      "id": "climate",
+      "wearLabel": "空调",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "window_vent",
+      "wearLabel": "窗微开",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "trunk",
+      "wearLabel": "后备箱",
+      "prepareDirections": []
+    },
+    {
+      "id": "find",
+      "wearLabel": "寻车",
+      "prepareDirections": []
+    },
+    {
+      "id": "window_open",
+      "wearLabel": "窗全开",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "window_toggle",
+      "wearLabel": "切换车窗",
+      "prepareDirections": []
+    },
+    {
+      "id": "heat",
+      "wearLabel": "快升温",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "cool",
+      "wearLabel": "快降温",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "purify",
+      "wearLabel": "净化",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "defrost",
+      "wearLabel": "除霜",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "engine",
+      "wearLabel": "发动机",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "charge_port",
+      "wearLabel": "充电口盖",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "sunroof",
+      "wearLabel": "天窗",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "li_remote",
+      "wearLabel": "授权驾驶",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "li_frunk",
+      "wearLabel": "前备厢",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "li_left",
+      "wearLabel": "左侧滑门",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "li_right",
+      "wearLabel": "右侧滑门",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "li_wheel",
+      "wearLabel": "方向盘加热",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "sentry",
+      "wearLabel": "哨兵",
+      "prepareDirections": [
+        "open",
+        "close"
+      ]
+    },
+    {
+      "id": "unlock",
+      "wearLabel": "解锁",
+      "prepareDirections": []
+    },
+    {
+      "id": "climate_toggle",
+      "wearLabel": "空调",
+      "prepareDirections": []
+    },
+    {
+      "id": "lynk_unlock",
+      "wearLabel": "功能1",
+      "prepareDirections": []
+    },
+    {
+      "id": "lynk_window",
+      "wearLabel": "功能2",
+      "prepareDirections": []
+    },
+    {
+      "id": "lynk_kjck",
+      "wearLabel": "功能3",
+      "prepareDirections": []
+    },
+    {
+      "id": "lynk_ccqk",
+      "wearLabel": "功能4",
+      "prepareDirections": []
+    }
   ],
   "watchRequests": {
     "hello": {
@@ -105,25 +263,56 @@
     "invalid": [
       {
         "name": "unsupported_protocol_version",
-        "payload": { "v": 2, "id": "hello_1_100001", "type": "hello" }
+        "payload": {
+          "v": 2,
+          "id": "hello_1_100001",
+          "type": "hello"
+        }
       },
       {
         "name": "short_message_id",
-        "payload": { "v": 1, "id": "bad", "type": "refresh" }
+        "payload": {
+          "v": 1,
+          "id": "bad",
+          "type": "refresh"
+        }
       },
       {
         "name": "execute_without_36_char_token",
-        "payload": { "v": 1, "id": "exec_bad_01", "type": "execute", "action": "lock", "token": "short-token" }
+        "payload": {
+          "v": 1,
+          "id": "exec_bad_01",
+          "type": "execute",
+          "action": "lock",
+          "token": "short-token"
+        }
       },
       {
         "name": "prepare_unknown_direction",
-        "payload": { "v": 1, "id": "prep_bad_02", "type": "prepare", "action": "climate", "controlDirection": "toggle" }
+        "payload": {
+          "v": 1,
+          "id": "prep_bad_02",
+          "type": "prepare",
+          "action": "climate",
+          "controlDirection": "toggle"
+        }
       },
       {
         "name": "prepare_direction_on_stateless_action",
-        "payload": { "v": 1, "id": "prep_bad_03", "type": "prepare", "action": "find", "controlDirection": "open" }
+        "payload": {
+          "v": 1,
+          "id": "prep_bad_03",
+          "type": "prepare",
+          "action": "find",
+          "controlDirection": "open"
+        }
       }
-    ]
+    ],
+    "openPhone": {
+      "v": 1,
+      "id": "open_9_100010",
+      "type": "open_phone"
+    }
   },
   "phoneMessages": {
     "helloReply": {
@@ -136,7 +325,15 @@
       "brandName": "吉利银河",
       "haptics": true,
       "trigger": "dialog",
-      "features": ["confirm", "cancel", "refresh", "theme_v1", "band_display", "compact_execute_ack"],
+      "features": [
+        "confirm",
+        "cancel",
+        "refresh",
+        "theme_v1",
+        "band_display",
+        "compact_execute_ack",
+        "open_phone"
+      ],
       "theme": {
         "themeId": "coast",
         "mode": "fixed",
@@ -160,8 +357,18 @@
         "brandName": "吉利银河",
         "vehicleName": "银河星耀 8",
         "lockState": "locked",
-        "mapped": ["lock", "climate", "window_vent", "trunk"],
-        "available": ["lock", "climate", "window_vent", "trunk"],
+        "mapped": [
+          "lock",
+          "climate",
+          "window_vent",
+          "trunk"
+        ],
+        "available": [
+          "lock",
+          "climate",
+          "window_vent",
+          "trunk"
+        ],
         "controlDirections": {
           "lock": "unlock",
           "climate": "open",
@@ -188,8 +395,18 @@
         "motion": "已驻车",
         "electricKm": "114",
         "fuelKm": "568",
-        "slotIds": ["lock", "climate", "window_vent", "trunk"],
-        "slotLabels": ["解锁", "开空调", "关窗", "后备箱"]
+        "slotIds": [
+          "lock",
+          "climate",
+          "window_vent",
+          "trunk"
+        ],
+        "slotLabels": [
+          "解锁",
+          "开空调",
+          "关窗",
+          "后备箱"
+        ]
       }
     },
     "statusReadyDialPct": {
@@ -214,9 +431,23 @@
           "meta": "min",
           "slots": 5
         },
-        "mapped": ["lock", "climate", "trunk", "find", "sentry"],
-        "available": ["lock", "climate", "trunk", "find", "sentry"],
-        "tapActions": ["sentry"],
+        "mapped": [
+          "lock",
+          "climate",
+          "trunk",
+          "find",
+          "sentry"
+        ],
+        "available": [
+          "lock",
+          "climate",
+          "trunk",
+          "find",
+          "sentry"
+        ],
+        "tapActions": [
+          "sentry"
+        ],
         "controlDirections": {
           "lock": "lock",
           "climate": "close"
@@ -242,8 +473,20 @@
         "showTitle": false,
         "textScale": "L",
         "motion": "",
-        "slotIds": ["lock", "climate", "trunk", "find", "sentry"],
-        "slotLabels": ["上锁", "关空调", "电动尾门", "寻车", "哨兵"]
+        "slotIds": [
+          "lock",
+          "climate",
+          "trunk",
+          "find",
+          "sentry"
+        ],
+        "slotLabels": [
+          "上锁",
+          "关空调",
+          "电动尾门",
+          "寻车",
+          "哨兵"
+        ]
       }
     },
     "prepareConfirmReply": {
@@ -259,8 +502,18 @@
       "token": "123e4567-e89b-12d3-a456-426614174000",
       "message": "确认解锁车辆？",
       "lockState": "locked",
-      "mapped": ["lock", "climate", "window_vent", "trunk"],
-      "available": ["lock", "climate", "window_vent", "trunk"],
+      "mapped": [
+        "lock",
+        "climate",
+        "window_vent",
+        "trunk"
+      ],
+      "available": [
+        "lock",
+        "climate",
+        "window_vent",
+        "trunk"
+      ],
       "controlDirections": {
         "lock": "unlock",
         "climate": "open",

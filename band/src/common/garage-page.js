@@ -92,7 +92,7 @@ function assetRequest(type) {
 
 const REQUEST_FEATURES = {
   refresh: 'refresh', prepare: 'confirm', execute: 'confirm', cancel: 'cancel', car_image: 'car_image',
-  control_icon: 'control_icons'
+  control_icon: 'control_icons', open_phone: 'open_phone'
 }
 const WINDOW_ACTIONS = ['window_vent', 'window_open']
 const SWITCH_LABELS = { li_remote: '授权驾驶', li_frunk: '前备厢', li_left: '左侧滑门', li_right: '右侧滑门', li_wheel: '方向盘加热', climate: '空调', heat: '升温', cool: '降温', purify: '净化', defrost: '除霜', engine: '发动机', charge_port: '充电口', sunroof: '天窗', sentry: '哨兵' }
@@ -394,8 +394,9 @@ export function createGaragePage(options = {}) {
     fuelPercent: null,
     motion: '等待车况',
     updated: '等待车况',
-    emptyLabel: '连接手机后显示已映射车控',
+    emptyLabel: '在手机打开「口袋车控」绑定车辆后即可抬腕控车',
     compatibilityNotice: '',
+    setupGuideOpen: false,
     settingsOpen: false,
     themeEditorOpen: false,
     themeEditorError: '',
@@ -462,9 +463,35 @@ export function createGaragePage(options = {}) {
       }
       return this.vehicleReceived || this.vehicleWaitExpired ? 'unavailable' : 'loading'
     },
+    hasDisplayMotion() {
+      return !!(this.motion && this.motion !== '等待车况')
+    },
+    isReadOnlyNotice() {
+      return this.controlNotice === '当前品牌仅支持读取车况' || this.emptyLabel === '当前品牌仅支持读取车况'
+    },
+    canOpenPhoneSetup() {
+      return this.linked && !this.compatibilityNotice && !this.isReadOnlyNotice && this.supportsRequest('open_phone')
+    },
+    needsLiteSetupCard() {
+      return !this.vehicleReady && this.displayRows.length === 0 && !this.compatibilityNotice
+    },
     homeStatusMessage() {
       if (this.compatibilityNotice) return this.compatibilityNotice
-      return this.modeLabel === '已连接' || this.modeLabel === '演示' ? '暂无车况' : '未收到手机车况'
+      if (this.modeLabel === '已连接' || this.modeLabel === '演示') return '手机已连接 · 待绑车'
+      if (this.modeLabel === '待连接') return '正在连接手机…'
+      return '未连上手机端'
+    },
+    homeStatusDetail() {
+      if (this.compatibilityNotice) return '请将手机与穿戴端升级至配套版本'
+      if (this.modeLabel === '已连接' || this.modeLabel === '演示') {
+        return this.controlNotice || ('请在手机「口袋车控」添加' + this.brandName() + '组件后同步')
+      }
+      return '在手机打开「口袋车控」绑定车辆后即可抬腕控车'
+    },
+    setupPrimaryText() {
+      if (this.canOpenPhoneSetup) return '在手机上打开'
+      if (this.modeLabel === '已连接' || this.modeLabel === '演示') return '刷新同步'
+      return '立即连接'
     },
     hasRealCarImage() {
       return !!this.carImageSrc
@@ -999,7 +1026,7 @@ export function createGaragePage(options = {}) {
 
   scheduleFocusActive() {
     if (!this.visible || this.destroyed) return
-    const targetId = this.confirmTitle ? ''
+    const targetId = (this.confirmTitle || this.setupGuideOpen) ? ''
       : LITE ? ''
         : this.settingsOpen ? (this.themeEditorOpen ? 'themeEditorScroll' : 'settingsScroll')
           : this.homePhase !== 'ready' ? 'startupScreen'
@@ -1219,6 +1246,76 @@ export function createGaragePage(options = {}) {
 
   onConnectionMetaClick() {
     if (this.showSettings) this.openSettings()
+    else this.refresh()
+  },
+
+  requestOpenPhone() {
+    if (this.busy || this.confirmTitle || this.compatibilityNotice) return
+    this.setupGuideOpen = false
+    if (!this.linked || !this.handshakeComplete) {
+      this.openSetupGuide()
+      return
+    }
+    if (!this.supportsRequest('open_phone')) {
+      this.showToast('请在手机打开「口袋车控」添加' + this.brandName() + '组件')
+      this.refresh()
+      return
+    }
+    this.vibrateShort()
+    this.request('open_phone')
+  },
+
+  onEmptyControlsClick() {
+    if (this.compatibilityNotice || this.isReadOnlyNotice) {
+      this.refresh()
+      return
+    }
+    if (this.canOpenPhoneSetup) {
+      this.requestOpenPhone()
+      return
+    }
+    if (this.linked) {
+      this.refresh()
+      return
+    }
+    this.openSetupGuide()
+  },
+
+  onSetupPrimaryClick() {
+    if (this.canOpenPhoneSetup) {
+      this.requestOpenPhone()
+      return
+    }
+    if (this.homePhase === 'unavailable') {
+      this.retryVehicle()
+      return
+    }
+    this.refresh()
+  },
+
+  onSetupSecondaryClick() {
+    if (this.linked) {
+      this.refresh()
+      return
+    }
+    this.openSetupGuide()
+  },
+
+  openSetupGuide() {
+    if (this.confirmTitle) return
+    this.setupGuideOpen = true
+    this.scheduleFocusActive()
+  },
+
+  closeSetupGuide() {
+    if (!this.setupGuideOpen) return
+    this.setupGuideOpen = false
+    this.scheduleFocusActive()
+  },
+
+  retryFromSetupGuide() {
+    this.setupGuideOpen = false
+    if (this.homePhase === 'unavailable') this.retryVehicle()
     else this.refresh()
   },
 
@@ -1959,6 +2056,10 @@ export function createGaragePage(options = {}) {
   onBackPress() {
     if (this.confirmTitle) {
       this.cancel()
+      return true
+    }
+    if (this.setupGuideOpen) {
+      this.closeSetupGuide()
       return true
     }
     if (this.settingsOpen) {
@@ -2857,7 +2958,7 @@ export function createGaragePage(options = {}) {
       ? Object.assign({}, this.controlDirections, directions) : directions
     const vehicle = reply.vehicle || {}
     this.lockUnlocked = !cachedVehicle && isVehicleUnlocked(reply.lockState, vehicle.motion)
-    this.emptyLabel = externalBrand && reply.brandControls !== true ? '当前品牌仅支持读取车况' : '请在手机配置' + this.brandName() + '卡片'
+    this.emptyLabel = externalBrand && reply.brandControls !== true ? '当前品牌仅支持读取车况' : '请在手机「口袋车控」添加' + this.brandName() + '组件'
     this.syncActionIconMetadata(reply.actionIcons)
     this.updateRows()
     if (this.dial && this.dial.title === false) {
@@ -2869,6 +2970,7 @@ export function createGaragePage(options = {}) {
     this.showVehicle(vehicle)
     this.vehicleReceived = true
     this.finishStartupDisplay()
+    if (this.homePhase === 'ready' || this.mapped.length > 0) this.setupGuideOpen = false
     if (this.homePhase === 'ready') this.clearVehicleWait()
     if (this.homePhase !== previousHomePhase) this.scheduleFocusActive()
     if (this.mode === 'live') {
@@ -2917,7 +3019,8 @@ export function createGaragePage(options = {}) {
     } else if (request.type === 'execute' && this.mode === 'live') {
       this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
     } else if (request.type !== 'status') {
-      const dispatched = request.type === 'execute' && reply.status === 'dispatched'
+      const dispatched = (request.type === 'execute' && reply.status === 'dispatched')
+        || (request.type === 'open_phone' && (reply.status === 'opened' || reply.status === 'notified'))
       let message = reply.message
       if (this.controlPending && (this.phoneConfirmation || reply.status !== 'dispatched')) {
         message = this.controlNotice || '正在同步车况'
@@ -3282,7 +3385,7 @@ export function createGaragePage(options = {}) {
     this.controlDirections = {}
     this.tapActions = []
     this.modeLabel = this.mode === 'demo' ? '演示离线' : '离线'
-    this.emptyLabel = '连接手机后显示已映射车控'
+    this.emptyLabel = '在手机打开「口袋车控」绑定车辆后即可抬腕控车'
     this.available = []
     this.updateRows()
     if (!this.visible && waitingForControl) this.interruptedExecution = true

@@ -277,6 +277,14 @@ Page({
       return
     }
 
+    // Paired & connected to phone, but no vehicle data or mapped controls configured yet
+    if (v.needsSetupCard) {
+      cursorY = this.renderSetupCard(v, sidePad, contentW, cursorY, isRound, p, ctrl)
+      this.addBottomSpacer(cursorY, W, isRound, p)
+      this.renderToast(v, W, isRound, p)
+      return
+    }
+
     // Two-page switcher pill (`车况` / `车控`)
     if (v.useTwoPage) {
       const tabGap = px(10)
@@ -374,6 +382,79 @@ Page({
       normal_color: p.accent,
       press_color: p.cardActive,
       click_func: function () { ctrl.tapPairingAction() }
+    }))
+
+    return startY + cardH + px(14)
+  },
+
+  renderSetupCard(v, sidePad, contentW, startY, isRound, p, ctrl) {
+    const cardH = isRound ? px(266) : px(278)
+    this.track(createWidget(widget.FILL_RECT, {
+      x: sidePad,
+      y: startY,
+      w: contentW,
+      h: cardH,
+      radius: px(24),
+      color: p.heroBg
+    }))
+
+    this.track(createWidget(widget.TEXT, {
+      x: sidePad + px(18),
+      y: startY + px(16),
+      w: contentW - px(36),
+      h: px(36),
+      text: v.setupTitle || '手机已连接 · 待绑车',
+      text_size: px(24),
+      color: p.ink,
+      align_h: align.CENTER_H,
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
+    }))
+
+    this.track(createWidget(widget.TEXT, {
+      x: sidePad + px(18),
+      y: startY + px(56),
+      w: contentW - px(36),
+      h: px(108),
+      text: v.setupHint || v.emptyText,
+      text_size: px(19),
+      color: p.muted,
+      align_h: align.CENTER_H,
+      align_v: align.CENTER_V,
+      text_style: text_style.WRAP
+    }))
+
+    const gap = px(10)
+    const innerW = contentW - px(36)
+    const primaryW = Math.floor(innerW * 0.62)
+    const secondaryW = innerW - primaryW - gap
+
+    this.track(createWidget(widget.BUTTON, {
+      x: sidePad + px(18),
+      y: startY + cardH - px(68),
+      w: primaryW,
+      h: px(50),
+      radius: px(25),
+      text: v.setupActionLabel || '在手机上打开',
+      text_size: px(20),
+      color: 0xffffff,
+      normal_color: p.accent,
+      press_color: p.cardActive,
+      click_func: function () { ctrl.tapOpenPhone() }
+    }))
+
+    this.track(createWidget(widget.BUTTON, {
+      x: sidePad + px(18) + primaryW + gap,
+      y: startY + cardH - px(68),
+      w: secondaryW,
+      h: px(50),
+      radius: px(25),
+      text: '刷新',
+      text_size: px(20),
+      color: p.ink,
+      normal_color: p.cardBg,
+      press_color: p.cardActive,
+      click_func: function () { ctrl.tapRefresh() }
     }))
 
     return startY + cardH + px(14)
@@ -494,27 +575,43 @@ Page({
 
   renderControlGrid(v, sidePad, contentW, startY, p, ctrl) {
     if (!v.slotRows || v.slotRows.length === 0) {
-      this.track(createWidget(widget.FILL_RECT, {
+      const emptyBg = this.track(createWidget(widget.FILL_RECT, {
         x: sidePad,
         y: startY,
         w: contentW,
-        h: px(88),
+        h: px(108),
         radius: px(20),
         color: p.cardBg
       }))
-      this.track(createWidget(widget.TEXT, {
+      const emptyLabel = this.track(createWidget(widget.TEXT, {
         x: sidePad + px(16),
-        y: startY + px(14),
+        y: startY + px(12),
         w: contentW - px(32),
-        h: px(60),
+        h: px(54),
         text: v.emptyText,
         text_size: px(20),
-        color: p.muted,
+        color: p.ink,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
         text_style: text_style.WRAP
       }))
-      return startY + px(100)
+      const emptySub = this.track(createWidget(widget.TEXT, {
+        x: sidePad + px(16),
+        y: startY + px(68),
+        w: contentW - px(32),
+        h: px(26),
+        text: v.emptySubText || '点此在手机打开或刷新',
+        text_size: px(17),
+        color: p.accent,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      const onTapEmpty = function () { ctrl.tapOpenPhone() }
+      emptyBg.addEventListener(event.CLICK_UP, onTapEmpty)
+      emptyLabel.addEventListener(event.CLICK_UP, onTapEmpty)
+      emptySub.addEventListener(event.CLICK_UP, onTapEmpty)
+      return startY + px(120)
     }
 
     let y = startY

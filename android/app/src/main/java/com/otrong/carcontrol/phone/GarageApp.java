@@ -2094,10 +2094,30 @@ public final class GarageApp extends Application {
                 case "car_image" -> sendCarImageChunk(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
                 case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
+                case BandMessage.OPEN_PHONE_FEATURE -> handleWearOpenPhoneRequest(session, request);
             }
         } catch (JSONException invalid) {
             Log.w(TAG, "Invalid band message");
         }
+    }
+
+    private void handleWearOpenPhoneRequest(WearTransport.Session session, BandMessage request) {
+        GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
+        boolean hasBoundCard = card != null;
+        boolean cardNeedsConfig = hasBoundCard
+                && (widgets.isConfiguring() || widgets.showsSetup(card) || widgets.needsConfiguration(card));
+        boolean readOnlyNoData = brand.readOnly() && widgets.read().updatedAt() == 0;
+        WearSetupGuide.Prompt prompt = WearSetupGuide.resolvePrompt(
+                needsBrandSelection(),
+                brand.name,
+                hasBoundCard,
+                cardNeedsConfig,
+                readOnlyNoData,
+                screenVisible,
+                WearSetupGuide.areNotificationsEnabled(this));
+        WearSetupGuide.deliverToPhone(this, screenVisible, prompt);
+        appendEvent("穿戴端请求手机设置", prompt.notificationTitle() + " · " + prompt.wearReplyMessage(), false);
+        reply(session, request, prompt.status(), prompt.wearReplyMessage());
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
@@ -2350,7 +2370,7 @@ public final class GarageApp extends Application {
         if (!liteSession) {
             features.put(ThemeConfig.FEATURE);
         }
-        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK);
+        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE);
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");

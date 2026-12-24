@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     static final String SHOW_CONFIRMATION = "com.garage.bandcontrol.SHOW_CONFIRMATION";
     static final String SHOW_VOICE_CONFIRMATION = "com.garage.bandcontrol.SHOW_VOICE_CONFIRMATION";
     static final String SHOW_OPPO_CONFIRMATION = "com.otrong.carcontrol.phone.SHOW_OPPO_CONFIRMATION";
+    static final String SHOW_WEAR_SETUP = "com.otrong.carcontrol.phone.SHOW_WEAR_SETUP";
     private static final int INK = PhoneUiKit.INK;
     private static final int MUTED = PhoneUiKit.MUTED;
     private static final int MINT = PhoneUiKit.MINT;
@@ -2043,6 +2044,21 @@ public final class MainActivity extends Activity {
         } else if (SHOW_VOICE_CONFIRMATION.equals(intent.getAction())) {
             intent.setAction(null);
             if (intent.getData() != null) showVoiceConfirmation(intent.getData().getSchemeSpecificPart());
+        } else if (SHOW_WEAR_SETUP.equals(intent.getAction())) {
+            String guideToast = intent.getStringExtra(WearSetupGuide.EXTRA_IN_APP_TOAST);
+            intent.setAction(null);
+            WearSetupGuide.cancelNotification(this);
+            if (ledger.pageOpen()) setLedgerOpen(false);
+            setSettingsOpen(false);
+            if (app.needsBrandSelection()) {
+                if (brandCenter != null && !brandCenter.pageOpen()) brandCenter.show();
+            } else {
+                if (brandCenter != null && brandCenter.pageOpen()) brandCenter.close();
+                if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                    selectHomeTab(HomeLayoutMode.tabForDeepLink(HomeLayoutMode.DeepLinkTarget.COCKPIT_CONTROL), true);
+                }
+            }
+            if (guideToast != null && !guideToast.isEmpty()) toast(guideToast);
         } else if (LauncherShortcuts.ACTION_SHORTCUT_LEDGER.equals(intent.getAction())) {
             intent.setAction(null);
             if (brandCenter != null && brandCenter.pageOpen() && !app.needsBrandSelection()) {

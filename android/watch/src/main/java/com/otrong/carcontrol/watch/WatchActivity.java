@@ -148,6 +148,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private final WatchDashboardViews.Host dashboardHost = new WatchDashboardViews.Host() {
         @Override public void onRetryVehicle() { retryVehicle(); }
         @Override public void onTriggerRefresh() { triggerRefresh(); }
+        @Override public void onRequestOpenPhone() { requestOpenPhone(); }
         @Override public void onSelectAction(String action, boolean fromLongPress) { selectAction(action, fromLongPress); }
         @Override public boolean isInteractionBlocked() { return isBusy() || !confirmTitle.isEmpty(); }
         @Override public boolean canChargeAction(String action) { return WatchActivity.this.canChargeAction(action); }
@@ -563,6 +564,28 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         else ensureBluetoothAndConnect();
     }
 
+    private boolean canOpenPhoneSetup() {
+        return linked && handshakeComplete && client.isConnected()
+                && compatibilityNotice.isEmpty()
+                && !(externalBrand() && !brandControls)
+                && supportsRequest(WatchProtocol.OPEN_PHONE_FEATURE);
+    }
+
+    private void requestOpenPhone() {
+        if (isBusy() || !confirmTitle.isEmpty() || !compatibilityNotice.isEmpty()) return;
+        if (!linked || !handshakeComplete || !client.isConnected()) {
+            views.showSetupGuideDialog();
+            return;
+        }
+        if (!supportsRequest(WatchProtocol.OPEN_PHONE_FEATURE)) {
+            showToast("请在手机打开「口袋车控」添加" + brandName() + "组件");
+            triggerRefresh();
+            return;
+        }
+        vibrateShort();
+        sendRequest(WatchProtocol.OPEN_PHONE_FEATURE, null, null, null);
+    }
+
     private void triggerRefresh() {
         if (isBusy() || !confirmTitle.isEmpty()) return;
         if (controlPending) {
@@ -705,6 +728,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             case "prepare", "execute" -> "confirm";
             case "cancel" -> "cancel";
             case "control_icon" -> WatchProtocol.CONTROL_ICONS_FEATURE;
+            case WatchProtocol.OPEN_PHONE_FEATURE -> WatchProtocol.OPEN_PHONE_FEATURE;
             default -> type;
         };
         return features == null || features.contains(feature);
@@ -947,7 +971,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         } else if ("execute".equals(request.type()) && "live".equals(mode)) {
             showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
         } else if (!"status".equals(request.type())) {
-            boolean dispatched = "execute".equals(request.type()) && "dispatched".equals(status);
+            boolean dispatched = ("execute".equals(request.type()) && "dispatched".equals(status))
+                    || (WatchProtocol.OPEN_PHONE_FEATURE.equals(request.type())
+                    && ("opened".equals(status) || "notified".equals(status)));
             String toastMessage = message;
             if (controlPending && (phoneConfirmation || !"dispatched".equals(status))) {
                 toastMessage = controlNotice.isEmpty() ? "正在同步车况" : controlNotice;
@@ -1376,6 +1402,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void renderScreens() {
         views.renderScreens(brand, new WatchDashboardViews.ScreenState(
                 visible, settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
+                canOpenPhoneSetup(), brandName(),
                 compatibilityNotice, connectionError, confirmTitle, confirmAction, confirmIconAsset,
                 themeController.currentVariant()), events.recent(), this::clearToast);
     }
@@ -1392,7 +1419,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void renderGrid() {
         views.renderGrid(new WatchDashboardViews.GridState(
-                brand, brandName(), externalBrand(), brandControls, linked, phoneConfirmation,
+                brand, brandName(), externalBrand(), brandControls, linked, canOpenPhoneSetup(), phoneConfirmation,
                 controlPending, lockUnlocked, compatibilityNotice, mapped, available,
                 controlDirections, lynkControlLabels, controlStates,
                 WatchProtocol.isLongPressTrigger(triggerMode)));
