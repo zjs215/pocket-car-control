@@ -11,9 +11,11 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,10 +26,26 @@ final class LedgerStore extends SQLiteOpenHelper {
     private static final String NEWEST = "recorded_at DESC, rowid DESC";
     private static final DateTimeFormatter DB_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT);
 
-    record Summary(long cents, int count, long allCents, int allCount, List<LedgerEntry> recent) {}
+    record Summary(
+            long cents,
+            int count,
+            long allCents,
+            int allCount,
+            BigDecimal monthChargeKwh,
+            List<LedgerAnalytics.CategoryShare> monthShares,
+            List<LedgerEntry> recent) {}
+
     record Totals(long cents, int count) {}
-    record MonthSummary(List<LedgerEntry> entries, Totals all) {}
-    LedgerStore(Context context) { super(context.getApplicationContext(), "vehicle-ledger.db", null, 1); }
+
+    record MonthSummary(
+            List<LedgerEntry> entries,
+            Totals all,
+            long previousMonthCents,
+            List<LedgerAnalytics.MonthPoint> trend) {}
+
+    LedgerStore(Context context) {
+        super(context.getApplicationContext(), "vehicle-ledger.db", null, 1);
+    }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE expenses (id TEXT NOT NULL PRIMARY KEY, recorded_at TEXT NOT NULL, "
@@ -42,17 +60,46 @@ final class LedgerStore extends SQLiteOpenHelper {
 
     Summary summary(YearMonth month) {
         SQLiteDatabase db = getReadableDatabase();
-        try (Cursor cursor = db.query(TABLE, new String[]{"COALESCE(SUM(cents), 0)", "COUNT(*)"},
-                "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null, null, null)) {
-            cursor.moveToFirst();
-            Totals all = totals(db);
-            return new Summary(cursor.getLong(0), cursor.getInt(1), all.cents(), all.count(), query(db, null, null, "3"));
-        }
+        List<LedgerEntry> monthEntries = query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
+        LedgerAnalytics.MonthlyTelemetry telemetry = LedgerAnalytics.analyzeMonth(monthEntries, 0L);
+        Totals all = totals(db);
+        return new Summary(
+                telemetry.totalCents(),
+                telemetry.totalCount(),
+                all.cents(),
+                all.count(),
+                telemetry.chargeKwh(),
+                telemetry.shares(),
+                query(db, null, null, "3"));
     }
 
     MonthSummary monthSummary(YearMonth month) {
         SQLiteDatabase db = getReadableDatabase();
-        return new MonthSummary(query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null), totals(db));
+        List<LedgerEntry> entries = query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
+        Totals all = totals(db);
+
+        YearMonth startMonth = month.minusMonths(5);
+        String startBound = DB_TIME.format(startMonth.atDay(1).atStartOfDay());
+        String endBound = DB_TIME.format(month.atEndOfMonth().atTime(23, 59, 59));
+        Map<YearMonth, Totals> buckets = new HashMap<>();
+        try (Cursor cursor = db.rawQuery(
+                "SELECT substr(recorded_at, 1, 7), COALESCE(SUM(cents), 0), COUNT(*) "
+                        + "FROM expenses WHERE recorded_at >= ? AND recorded_at <= ? GROUP BY 1",
+                new String[]{startBound, endBound})) {
+            while (cursor.moveToNext()) {
+                YearMonth ym = YearMonth.parse(cursor.getString(0));
+                buckets.put(ym, new Totals(cursor.getLong(1), cursor.getInt(2)));
+            }
+        }
+        List<LedgerAnalytics.MonthPoint> trend = new ArrayList<>(6);
+        for (int i = 5; i >= 0; i--) {
+            YearMonth ym = month.minusMonths(i);
+            Totals t = buckets.get(ym);
+            trend.add(new LedgerAnalytics.MonthPoint(ym, t == null ? 0L : t.cents(), t == null ? 0 : t.count()));
+        }
+        Totals prev = buckets.get(month.minusMonths(1));
+        long prevCents = prev == null ? 0L : prev.cents();
+        return new MonthSummary(entries, all, prevCents, trend);
     }
 
     private static Totals totals(SQLiteDatabase db) {
@@ -62,6 +109,7 @@ final class LedgerStore extends SQLiteOpenHelper {
             return new Totals(cursor.getLong(0), cursor.getInt(1));
         }
     }
+
     List<YearMonth> months() {
         List<YearMonth> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
