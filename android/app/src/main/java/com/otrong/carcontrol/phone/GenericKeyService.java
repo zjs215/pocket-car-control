@@ -69,6 +69,7 @@ public final class GenericKeyService extends Service {
     private long lastUiPublishAt = -1L;
     private boolean screenOn = true;
     private long screenOffSinceMs;
+    private long screenOnSinceMs;
     private boolean gattConnected;
     private boolean lastCarAudioConnected;
     private boolean lastHomeSuppressed;
@@ -112,15 +113,25 @@ public final class GenericKeyService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
+                if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
                 screenOn = true;
+                screenOffSinceMs = 0L;
                 MiHomeNotificationListener.recoverIfNeeded(app);
                 if (pocket != null) pocket.reset();
                 if (engine != null) engine.updatePocketCover(-1L);
-                if (broadcast != null) broadcast.resetStaleRestarts();
+                if (broadcast != null) {
+                    broadcast.onScreenOn(
+                            eventNow,
+                            connectedRssi != null && connectedRssi.connected(),
+                            runtime.arbiter.home());
+                }
                 probePolicy.resetBackoff();
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
                 screenOn = false;
-                screenOffSinceMs = SystemClock.elapsedRealtime();
+                screenOnSinceMs = 0L;
+                if (screenOffSinceMs == 0L) screenOffSinceMs = eventNow;
             } else {
                 window.invalidate();
             }
@@ -242,6 +253,8 @@ public final class GenericKeyService extends Service {
         washSampleFloor = 0L;
         PowerManager power = getSystemService(PowerManager.class);
         if (power != null) screenOn = power.isInteractive();
+        screenOffSinceMs = screenOn ? 0L : now;
+        screenOnSinceMs = screenOn ? now : 0L;
         runtime.initWakeLock(this, "PocketCar:GenericKeyRanging");
         try {
             ProximityMonitorRuntime.registerClockAndScreenReceiver(this, clockChanged);
@@ -401,17 +414,42 @@ public final class GenericKeyService extends Service {
                 || pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()
                 || engine.sampleFresh(nowElapsed));
-        boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
-                screenOn,
-                gattConnected && connectedRssi != null && connectedRssi.connected(),
-                pendingGattDisconnectLock != null || runtime.hasPendingCarAudioDeparture(),
-                lastBroadcastSampleAt,
-                screenOffSinceMs,
-                nowElapsed);
-        long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayIdle, runtime.arbiter.home());
+        boolean awayIdle = isAwayIdle(nowElapsed);
+        boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
+        long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
+                activeRanging, awayIdle || interactiveAwayIdle, runtime.arbiter.home());
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
         delay = probePolicy.clampTickDelayMs(delay, probeConnected, nowElapsed);
         main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
+    }
+
+    private boolean hasPendingProximityProposal() {
+        return (engine != null && engine.observed() != null)
+                || pendingGattDisconnectLock != null
+                || runtime.hasPendingCarAudioDeparture();
+    }
+
+    private boolean isAwayIdle(long nowElapsed) {
+        return GalaxyKeyPowerSavePolicy.isAwayIdle(
+                screenOn,
+                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                lastBroadcastSampleAt,
+                screenOffSinceMs,
+                nowElapsed);
+    }
+
+    private boolean isInteractiveAwayIdle(long nowElapsed) {
+        boolean activeLink = gattConnected
+                || (connectedRssi != null && connectedRssi.connected())
+                || runtime.carAudioConnected();
+        return GalaxyKeyPowerSavePolicy.isInteractiveAwayIdle(
+                screenOn,
+                activeLink,
+                hasPendingProximityProposal(),
+                lastBroadcastSampleAt,
+                screenOnSinceMs,
+                nowElapsed);
     }
 
     @SuppressLint("MissingPermission")
@@ -438,7 +476,7 @@ public final class GenericKeyService extends Service {
             engine.clearPocketApproach();
             engine.cancelReconnectVisit();
             stopConnectedRssi();
-            broadcast.update(now, true, false, screenOn, this::recordBroadcast);
+            broadcast.update(now, true, runtime.arbiter.home(), isAwayIdle(now), screenOn, this::recordBroadcast);
             runtime.stopLocation();
             publishStatus(now);
             return;
@@ -481,9 +519,11 @@ public final class GenericKeyService extends Service {
             if (connectedRssiFresh) {
                 broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
             } else {
-                broadcast.update(now, home, home, screenOn, this::recordBroadcast);
+                boolean awayIdle = isAwayIdle(now);
+                boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
+                broadcast.update(now, home, home, awayIdle, screenOn, this::recordBroadcast);
                 broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
-                        home, screenOn, false);
+                        home, screenOn, false, interactiveAwayIdle);
             }
             updateConnectedRssi(btAdapter, now, liveGattAddress);
         }

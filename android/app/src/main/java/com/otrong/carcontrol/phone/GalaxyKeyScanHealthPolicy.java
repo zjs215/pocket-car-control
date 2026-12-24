@@ -9,6 +9,7 @@ final class GalaxyKeyScanHealthPolicy {
     enum Action { NONE, RESTART, HARD_RESET }
 
     static final long STALE_CALLBACK_MS = 30_000L;
+    static final long SCREEN_ON_RECOVERY_STALE_MS = 60_000L;
     static final long IDLE_BACKOFF_STALE_MS = 180_000L;
     static final long DEEP_IDLE_STALE_MS = 15 * 60_000L;
     static final long INTERACTIVE_STALE_CALLBACK_MS = 8_000L;
@@ -102,12 +103,23 @@ final class GalaxyKeyScanHealthPolicy {
         return requiresHardReset(errorCode) ? HARD_RESET_RETRY_MS : NORMAL_RETRY_MS;
     }
 
+    static boolean shouldRecoverOnScreenOn(boolean scanning,
+                                           long nowMs,
+                                           long scanStartedAtMs,
+                                           long lastCallbackAtMs) {
+        if (!scanning) return true;
+        long lastEvidenceAtMs = Math.max(scanStartedAtMs, lastCallbackAtMs);
+        return lastEvidenceAtMs <= 0L
+                || nowMs < lastEvidenceAtMs
+                || (nowMs - lastEvidenceAtMs) >= SCREEN_ON_RECOVERY_STALE_MS;
+    }
+
     static Action evaluate(boolean scanning, boolean connectedRssiActive,
                            boolean interactive, boolean forceInteractive,
                            long nowMs, long scanStartedAtMs,
                            long lastCallbackAtMs, long lastRestartAtMs,
                            int consecutiveStaleRestarts) {
-        return evaluate(scanning, connectedRssiActive, false, interactive, forceInteractive,
+        return evaluate(scanning, connectedRssiActive, false, interactive, forceInteractive, false,
                 nowMs, scanStartedAtMs, lastCallbackAtMs, lastRestartAtMs, consecutiveStaleRestarts);
     }
 
@@ -117,20 +129,31 @@ final class GalaxyKeyScanHealthPolicy {
                            long nowMs, long scanStartedAtMs,
                            long lastCallbackAtMs, long lastRestartAtMs,
                            int consecutiveStaleRestarts) {
+        return evaluate(scanning, connectedRssiActive, homeSuppressed, interactive, forceInteractive, false,
+                nowMs, scanStartedAtMs, lastCallbackAtMs, lastRestartAtMs, consecutiveStaleRestarts);
+    }
+
+    static Action evaluate(boolean scanning, boolean connectedRssiActive,
+                           boolean homeSuppressed,
+                           boolean interactive, boolean forceInteractive,
+                           boolean interactiveAwayBackoff,
+                           long nowMs, long scanStartedAtMs,
+                           long lastCallbackAtMs, long lastRestartAtMs,
+                           int consecutiveStaleRestarts) {
         if (!scanning || connectedRssiActive || (homeSuppressed && !forceInteractive)) return Action.NONE;
         long lastEvidenceAtMs = Math.max(scanStartedAtMs, lastCallbackAtMs);
         boolean deepIdle = consecutiveStaleRestarts >= DEEP_IDLE_AFTER_RESTARTS;
-        boolean idleBackedOff = consecutiveStaleRestarts >= HARD_RESET_AFTER_RESTARTS;
+        boolean idleBackedOff = interactiveAwayBackoff || consecutiveStaleRestarts >= HARD_RESET_AFTER_RESTARTS;
         long backoffWindowMs = deepIdle ? DEEP_IDLE_STALE_MS : IDLE_BACKOFF_STALE_MS;
         long staleMs;
         if (forceInteractive) {
             staleMs = INTERACTIVE_STALE_CALLBACK_MS;
         } else if (deepIdle) {
             staleMs = DEEP_IDLE_STALE_MS;
-        } else if (interactive) {
-            staleMs = INTERACTIVE_STALE_CALLBACK_MS;
         } else if (idleBackedOff) {
             staleMs = IDLE_BACKOFF_STALE_MS;
+        } else if (interactive) {
+            staleMs = INTERACTIVE_STALE_CALLBACK_MS;
         } else {
             staleMs = STALE_CALLBACK_MS;
         }

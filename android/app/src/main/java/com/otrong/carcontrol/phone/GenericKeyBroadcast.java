@@ -75,10 +75,35 @@ final class GenericKeyBroadcast {
         consecutiveStaleRestarts = 0;
     }
 
+    void onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
+        if (connectedRssiActive || homeSuppressed) return;
+        if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(
+                scanning(), now, scanStartedAt, lastCallbackAt)) {
+            return;
+        }
+        if (!scanning()) {
+            consecutiveStaleRestarts = 0;
+            return;
+        }
+        lastRestartAt = now;
+        consecutiveStaleRestarts++;
+        stopScanning();
+        state = GalaxyProximity.ScanState.RECOVERING;
+    }
+
+    void update(long now,
+                boolean preparingWindow,
+                boolean homeSuppressed,
+                boolean screenInteractive,
+                Consumer<CarTransport.Sample> samples) {
+        update(now, preparingWindow, homeSuppressed, false, screenInteractive, samples);
+    }
+
     @SuppressLint("MissingPermission")
     void update(long now,
                 boolean preparingWindow,
                 boolean homeSuppressed,
+                boolean awayIdle,
                 boolean screenInteractive,
                 Consumer<CarTransport.Sample> samples) {
         GenericKeyProfile currentProfile = key.profile();
@@ -96,7 +121,7 @@ final class GenericKeyBroadcast {
             return;
         }
         boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
-        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(wantFast, homeSuppressed);
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(wantFast, homeSuppressed, awayIdle);
         if (scanning()
                 && desiredMode == currentScanMode
                 && allowWideForeground == activeWideFallback
@@ -241,8 +266,14 @@ final class GenericKeyBroadcast {
 
     void checkHealth(long now, boolean connectedRssiActive, boolean homeSuppressed,
                      boolean interactive, boolean forceInteractive) {
+        checkHealth(now, connectedRssiActive, homeSuppressed, interactive, forceInteractive, false);
+    }
+
+    void checkHealth(long now, boolean connectedRssiActive, boolean homeSuppressed,
+                     boolean interactive, boolean forceInteractive, boolean interactiveAwayBackoff) {
         var action = GalaxyKeyScanHealthPolicy.evaluate(scanning(), connectedRssiActive,
-                homeSuppressed, interactive, forceInteractive, now, scanStartedAt, lastCallbackAt, lastRestartAt,
+                homeSuppressed, interactive, forceInteractive, interactiveAwayBackoff,
+                now, scanStartedAt, lastCallbackAt, lastRestartAt,
                 consecutiveStaleRestarts);
         if (action == GalaxyKeyScanHealthPolicy.Action.NONE) return;
         lastRestartAt = now;

@@ -4,11 +4,14 @@ import android.bluetooth.BluetoothGatt;
 
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class BlueOsReconnectPolicyTest {
@@ -322,5 +325,47 @@ public final class BlueOsReconnectPolicyTest {
         assertEquals("正在复用系统蓝牙连接蓝河手表…", BlueOsWatchLink.directConnectPrompt(true, 0));
         assertEquals("正在连接蓝河手表（请保持手表腕上车控在前台）", BlueOsWatchLink.directConnectPrompt(false, 0));
         assertEquals("等待蓝河手表打开腕上车控（打开表端后自动连接）", BlueOsWatchLink.directConnectPrompt(false, 1));
+    }
+
+    @Test public void screenOffActiveConnectScanUsesHardwareWakeFiltersAndForbidsEmptyWildcardFilter() {
+        String boundClassic = "C4:12:34:56:CD:03";
+        String cachedBleRpa = "6A:11:22:33:44:55";
+        String watchName = "vivo WATCH 6 C5F";
+
+        // Interactive screen allows unfiltered short active scan
+        assertNull(BlueOsWatchLink.resolveActiveConnectScanFilterSpecs(
+                true, boundClassic, cachedBleRpa, watchName));
+
+        // Screen-off active scan must use concrete hardware wake filters and NEVER an empty wildcard filter
+        List<BlueOsWatchLink.WakeFilterSpec> screenOffSpecs =
+                BlueOsWatchLink.resolveActiveConnectScanFilterSpecs(
+                        false, boundClassic, cachedBleRpa, watchName);
+        assertNotNull(screenOffSpecs);
+        assertEquals(5, screenOffSpecs.size());
+        assertTrue(screenOffSpecs.stream().noneMatch(BlueOsWatchLink.WakeFilterSpec::isWildcard));
+        assertTrue(screenOffSpecs.stream().anyMatch(s ->
+                s.kind() == BlueOsWatchLink.WakeFilterKind.SERVICE_UUID
+                        && BlueOsBleFrames.SERVICE_UUID.equals(s.serviceUuid())));
+        assertTrue(screenOffSpecs.stream().anyMatch(s ->
+                s.kind() == BlueOsWatchLink.WakeFilterKind.SERVICE_DATA
+                        && BlueOsBleFrames.SERVICE_UUID.equals(s.serviceUuid())
+                        && Arrays.equals(BlueOsBleFrames.ADVERTISE_FOREGROUND_DATA, s.serviceData())));
+        assertTrue(screenOffSpecs.stream().anyMatch(s ->
+                s.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_ADDRESS
+                        && boundClassic.equals(s.value())));
+        assertTrue(screenOffSpecs.stream().anyMatch(s ->
+                s.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_ADDRESS
+                        && cachedBleRpa.equals(s.value())));
+        assertTrue(screenOffSpecs.stream().anyMatch(s ->
+                s.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_NAME
+                        && watchName.equals(s.value())));
+
+        // Duplicate cachedBle == boundAddress is deduplicated cleanly
+        List<BlueOsWatchLink.WakeFilterSpec> deduped =
+                BlueOsWatchLink.resolveActiveConnectScanFilterSpecs(
+                        false, boundClassic, boundClassic.toLowerCase(), "");
+        assertNotNull(deduped);
+        assertEquals(3, deduped.size());
+        assertTrue(deduped.stream().noneMatch(BlueOsWatchLink.WakeFilterSpec::isWildcard));
     }
 }
