@@ -419,7 +419,9 @@ public final class GenericKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle, runtime.arbiter.home());
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
-        delay = probePolicy.clampTickDelayMs(delay, probeConnected, nowElapsed);
+        long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
+                ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
+        delay = probePolicy.clampTickDelayMs(delay, probeConnected, nowElapsed, rssiRetryDelayMs);
         main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
     }
 
@@ -573,6 +575,7 @@ public final class GenericKeyService extends Service {
         boolean bleRecentlySeen = lastBroadcastSampleAt >= 0L && (now - lastBroadcastSampleAt) <= BLE_PREFERRED_OVER_GATT_MS;
         boolean probing = externalGattAddress.isEmpty();
         String target = externalGattAddress;
+        boolean passiveAutoConnect = false;
         if (probing) {
             boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
             boolean transactionBusy = engine.observed() != null
@@ -603,6 +606,7 @@ public final class GenericKeyService extends Service {
                 return;
             }
             target = decision.targetAddress();
+            passiveAutoConnect = decision.passiveAutoConnect();
         } else {
             probePolicy.onExternalGattActive();
             if (bleRecentlySeen) {
@@ -621,7 +625,12 @@ public final class GenericKeyService extends Service {
             }, this::scheduleNow);
         }
         connectedRssi.setProbeMode(probing);
-        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(runtime.arbiter.home()));
+        connectedRssi.setAutoConnect(passiveAutoConnect);
+        boolean sustainedNearInCar = !runtime.arbiter.home()
+                && engine.unlockConsumedForVisit()
+                && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
+                        == GalaxyProximityPolicy.Band.NEAR;
+        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar));
         connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, activeTarget));
     }
 
@@ -987,13 +996,20 @@ public final class GenericKeyService extends Service {
         }
         if (!delivered) engine.recordUnlockEnd(proposal, result.note());
         if (delivered && proposal.pocketUnlock()) {
-            engine.markPocketUnlocked(proposal, SystemClock.elapsedRealtime(), dispatchWall, stateful);
+            long unlockedAt = SystemClock.elapsedRealtime();
+            engine.markPocketUnlocked(proposal, unlockedAt, dispatchWall, stateful);
             engine.onUnlockCompleted();
+            if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
+                probePolicy.requestPostUnlockYield(unlockedAt);
+            }
         } else {
             engine.consumeProposal(proposal);
             if (delivered && direction == ControlDirection.UNLOCK) {
                 engine.markUnlocked();
                 engine.onUnlockCompleted();
+                if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
+                    probePolicy.requestPostUnlockYield(SystemClock.elapsedRealtime());
+                }
             }
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
