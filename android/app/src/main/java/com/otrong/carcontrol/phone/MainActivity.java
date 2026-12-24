@@ -1089,7 +1089,9 @@ public final class MainActivity extends Activity {
                 ui,
                 this::refreshCockpitReading,
                 () -> wearableSection.openWearDialStudio(this::updateScreen),
-                this::toggleControl,
+                () -> {
+                    if (!app.isArmed()) toggleControl();
+                },
                 this::onCockpitTileClicked);
         cockpitCard.bindFleetCallbacks(
                 this::onFleetCapsuleTapped,
@@ -2413,7 +2415,13 @@ public final class MainActivity extends Activity {
 
     private void toggleControl() {
         if (app.isArmed()) {
-            app.disarm();
+            dialogs.builder()
+                    .setTitle(ControlPolicy.manualDisarmConfirmTitle())
+                    .setMessage(ControlPolicy.manualDisarmConfirmMessage(app.brand.name))
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("关闭车控",
+                            (dialog, which) -> app.disarm(ControlPolicy.MANUAL_DISARM_REASON))
+                    .show();
             return;
         }
         String intro = app.brand.ownerButtons != null
@@ -2436,7 +2444,7 @@ public final class MainActivity extends Activity {
 
     private void bindWidget() {
         try {
-            app.disarm();
+            app.disarm("绑定小组件");
             pendingBind = app.widgets.allocate(this);
             GalaxyWidgets.Card bound = pendingBind == NO_WIDGET && app.widgets != null
                     ? app.widgets.primary() : null;
@@ -2489,7 +2497,7 @@ public final class MainActivity extends Activity {
                     .setMessage("系统桌面上的小组件与口袋车控内绑定的小组件相互独立。重新配置此处卡片的车辆或按钮会先关闭当前车控授权，配置完成后请核对并重新开启。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("继续配置", (dialog, which) -> {
-                        app.disarm();
+                        app.disarm("重新配置小组件");
                         launchWidgetConfiguration();
                     })
                     .show();
@@ -2502,7 +2510,7 @@ public final class MainActivity extends Activity {
         if (app.widgets == null) return;
         GalaxyWidgets.Card card = app.widgets.primary();
         if (card == null) return;
-        app.disarm();
+        app.disarm("打开小组件配置页");
         if (!app.widgets.configure(this, card)) {
             toast("未能打开" + app.brand.appName + "小组件配置页");
         }
@@ -2522,7 +2530,7 @@ public final class MainActivity extends Activity {
                         + "移除当前小组件卡片并重新添加" + app.brand.name + "官方小组件。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重新绑定", (dialog, which) -> {
-                    app.disarm();
+                    app.disarm("重新绑定小组件");
                     app.widgets.remove(card.id);
                     bindWidget();
                 })

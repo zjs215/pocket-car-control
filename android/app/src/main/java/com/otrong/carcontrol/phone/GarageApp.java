@@ -340,7 +340,7 @@ public final class GarageApp extends Application {
         }
 
         try {
-            disarm();
+            disarm("更新当前品牌适配包");
         } finally {
             updatingCurrentBrandPack = false;
         }
@@ -387,7 +387,7 @@ public final class GarageApp extends Application {
         if (diskPack == null || !diskPack.hasVerifiedPayload() || brand.pack == null
                 || !diskPack.equals(brand.pack)
                 || !diskPack.payloadSha256().equals(brand.pack.payloadSha256())) {
-            disarm();
+            disarm("品牌适配包校验未完成");
             BrandConfig diskConfig = externalBrands.stream().filter(config -> config.id.equals(selectedId))
                     .findFirst().orElse(null);
             if (diskConfig != null && diskConfig != brand) {
@@ -408,7 +408,7 @@ public final class GarageApp extends Application {
         }
         if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 && !(isArmed() || hasDeferredControlAuthorization())) {
-            disarm();
+            disarm("品牌适配包写入异常");
             lastResult = "适配包写入失败，已关闭车控授权，请核对" + brand.name + "小组件后重新开启车控授权";
         }
         updateWidgetListening();
@@ -1453,7 +1453,7 @@ public final class GarageApp extends Application {
 
         // 1. Safely disarm and tear down active widget/key/voice sessions on this device.
         actions.revoke();
-        disarm();
+        disarm("从备份恢复配置");
         suspendCarKey();
         carKey = null;
         voiceIngress.stop();
@@ -2030,7 +2030,7 @@ public final class GarageApp extends Application {
         disarm("");
     }
 
-    private void disarm(String reason) {
+    void disarm(String reason) {
         actions.revoke();
         if (brand == BrandConfig.LYNKCO) lynkKey.pauseForUnauthorized();
         if (genericKey.supportedForCurrentBrand()) genericKey.pauseForUnauthorized();
@@ -2050,8 +2050,7 @@ public final class GarageApp extends Application {
                     brand, currentWidgetId, false, "", null, System.currentTimeMillis());
         }
         suspendCarKey();
-        String detail = "车控、语音直控与蓝牙钥匙监测已暂停"
-                + (reason == null || reason.isEmpty() ? "" : " · " + reason);
+        String detail = ControlPolicy.formatDisarmEventDetail(reason);
         appendEvent("车控授权已关闭", detail, false);
         updateWidgetListening();
         changed();

@@ -129,4 +129,20 @@ final class ControlPolicy {
                 || "加载中".equals(blockedReason)
                 || GalaxyWidgets.WAITING_FOR_WIDGET_REASON.equals(blockedReason);
     }
+
+    static final String MANUAL_DISARM_REASON = "手动关闭车控授权";
+
+    static String manualDisarmConfirmTitle() {
+        return "关闭车控授权";
+    }
+
+    static String manualDisarmConfirmMessage(String brandName) {
+        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前车辆" : brandName.trim();
+        return "关闭后将暂停" + safeBrand + "穿戴控车、米家语音直控与蓝牙钥匙自动解闭锁监测。后续可随时重新开启。";
+    }
+
+    static String formatDisarmEventDetail(String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        return "车控、语音直控与蓝牙钥匙监测已暂停" + (trimmed.isEmpty() ? "" : " · " + trimmed);
+    }
 }
