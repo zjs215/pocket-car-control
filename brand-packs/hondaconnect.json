@@ -1,0 +1,138 @@
+{
+  "schema": 2,
+  "id": "HONDACONNECT",
+  "name": "智导互联",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "1.53.0.11001",
+  "packageName": "com.honda.vspAppAndroid",
+  "provider": "com.nsr.module_widget.MiddleAppWidget",
+  "officialVersion": 91,
+  "certificate": "464e86b91b5bdd7203e8a064e152c3ccbe359191fb46396b0a04c3e54f76819a",
+  "layout": "middle_app_widget",
+  "icon": {
+    "path": "hondaconnect/v1/icon.webp",
+    "sha256": "51c40ee3a8518992ac2b6809dc4460964281ea101293cd3528abec56975eebf7"
+  },
+  "changeNotes": "新增本田智导互联（Honda CONNECT）1.53.0.11001 中型车控小组件试装适配（未真机验证，不跳前台）：支持车名、续航里程、油电百分比与进度条、锁态、实车图及更新时间回读，支持 GridView 四槽空调开/关与闪灯/鸣笛寻车后台车控。",
+  "fields": {
+    "vehicleName": "tv_widget_car_name",
+    "vehicleImage": "iv_widget_bound_car",
+    "login": "dynamic_banner",
+    "noCar": "tv_service_expired_time",
+    "total": "tv_widget_mileage",
+    "totalUnit": "tv_widget_mileage_desc",
+    "battery": "tv_evn_hybrid",
+    "electricBars": [
+      "pb_evn_hybrid_light",
+      "pb_evn_hybrid_dark"
+    ],
+    "fuelPercent": "tv_oil_hybrid",
+    "fuelBars": [
+      "pb_oil_hybrid_light",
+      "pb_oil_hybrid_dark"
+    ],
+    "charge": "tv_widget_charge_status",
+    "motion": "tv_widget_car_lock",
+    "time": "tv_widget_car_update_time"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "ll_remaining_endurance",
+    "alternateLayout": [
+      "middle_app_widget_priview"
+    ],
+    "settings": "iv_widget_setting",
+    "refresh": [
+      "tv_widget_car_update_time",
+      "tv_widget_update_time_description"
+    ],
+    "iconPrefix": "ic_widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "collection": "gridview_widget",
+        "index": 0,
+        "container": "ll_widget_item",
+        "icon": "img_icon",
+        "progress": "progress"
+      },
+      {
+        "collection": "gridview_widget",
+        "index": 1,
+        "container": "ll_widget_item",
+        "icon": "img_icon",
+        "progress": "progress"
+      },
+      {
+        "collection": "gridview_widget",
+        "index": 2,
+        "container": "ll_widget_item",
+        "icon": "img_icon",
+        "progress": "progress"
+      },
+      {
+        "collection": "gridview_widget",
+        "index": 3,
+        "container": "ll_widget_item",
+        "icon": "img_icon",
+        "progress": "progress"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "car_lock",
+          "lock_close",
+          "lock_off"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_open",
+          "ac_open",
+          "climate_open"
+        ],
+        "close": [
+          "air_close",
+          "ac_close",
+          "climate_close"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "window_open"
+        ],
+        "close": [
+          "window_close"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "tap": [
+          "trunk",
+          "trunk_open",
+          "trunk_close"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "flash",
+          "light",
+          "horn",
+          "whistle",
+          "find_car"
+        ]
+      }
+    ]
+  }
+}

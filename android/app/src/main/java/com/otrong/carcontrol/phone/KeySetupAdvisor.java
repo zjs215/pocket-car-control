@@ -405,6 +405,7 @@ final class KeySetupAdvisor {
             case "vw", "svw", "fawvw" -> List.of("vw", "volkswagen", "id.");
             case "baic" -> List.of("baic", "beijing", "bj30", "bj40", "bj60", "bj80");
             case "bestune" -> List.of("bestune", "benteng", "yomi", "faw");
+            case "hondaconnect" -> List.of("honda", "dongfenghonda", "gachonda");
             case "qiankun" -> List.of("qiankun", "yinwang", "aito", "luxeed", "stelato", "maextro");
             default -> List.of();
         };
