@@ -360,6 +360,7 @@ final class BrandConfig {
     static final String BLUELINK_NAMESPACE = "BLUELINK_EXTERNAL";
     static final String KIA_NAMESPACE = "KIA_EXTERNAL";
     static final String MAZDA_NAMESPACE = "MAZDA_EXTERNAL";
+    static final String JINJIAN_NAMESPACE = "JINJIAN_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null

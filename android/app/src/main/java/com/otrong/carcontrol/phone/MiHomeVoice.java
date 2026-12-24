@@ -387,6 +387,11 @@ final class MiHomeVoice implements VoiceAdapter {
                     TRUNK, FIND -> true;
             default -> false;
         };
+        if (BrandConfig.JINJIAN_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    ENGINE, TRUNK, FIND -> true;
+            default -> false;
+        };
         if (BrandConfig.BLUELINK_NAMESPACE.equals(namespace)
                 || BrandConfig.KIA_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK, UNLOCK,

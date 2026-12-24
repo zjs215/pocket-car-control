@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "GWM",
   "name": "长城汽车",
-  "version": 1,
-  "minPhoneVersionCode": 180,
+  "version": 2,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "2.2.5",
   "packageName": "com.gwm.fusion",
   "provider": "com.gwm.widgets.MiddleAppWidgetProvider",
@@ -11,10 +11,10 @@
   "certificate": "3f22fc746f95bb0eab0dec0fb49fe71b7f8a7dc9d7e19feab1e36e20adf99267",
   "layout": "widget_layout_layout_middle",
   "icon": {
-    "path": "gwm/v1/icon.webp",
+    "path": "gwm/v2/icon.webp",
     "sha256": "fd6b24cf604b8631bc1b51a525719d33f7b6d0d5d06db5db2b34861740d701cc"
   },
-  "changeNotes": "新增长城汽车 4x2 中号小组件试装适配：支持插混/纯电/燃油/双油箱车况同步，闭锁、解锁、空调、切换车窗、寻车、尾门六项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "长城汽车 v2：新增兼容官方 4x4 大号车控小组件（LargeAppWidgetProvider / widget_layout_layout_large）布局回读与四槽车控识别，与 4x2 中号组件无缝通用。",
   "fields": {
     "login": "appwidget_un_login_layout",
     "noCar": "appwidget_no_car_layout",
@@ -41,6 +41,9 @@
   "controls": {
     "profile": "icon_buttons",
     "vehicleContainer": "appwidget_car_layout",
+    "alternateLayout": [
+      "widget_layout_layout_large"
+    ],
     "settings": "appwidget_sort_config",
     "refresh": [
       "appwidget_refresh_layout",

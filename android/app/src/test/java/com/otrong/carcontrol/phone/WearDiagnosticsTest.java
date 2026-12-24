@@ -245,6 +245,11 @@ public final class WearDiagnosticsTest {
                 "",
                 false,
                 true));
+        assertEquals("等待穿戴连接（小米运动健康 / 蓝牙手表）", WearLink.combineStatus(
+                "等待手环连接",
+                "等待手表连接（蓝牙直连）",
+                false,
+                false));
         assertEquals("等待手表重连", WearDiagnostics.compactLinkStatus("等待手表重连（蓝牙直连）", true));
         assertFalse(WearDiagnostics.isWarningStatus("等待手表重连（蓝牙直连）"));
     }

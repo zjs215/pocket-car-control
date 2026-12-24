@@ -918,9 +918,11 @@ final class XiaomiLink implements WearTransport {
         if (verifiedAppsChanged) onChange.run();
         if (current.isEmpty()) {
             lastNodeSignature = "";
-            if (!emptyNodesLogged && deviceMode == WearDeviceMode.XIAOMI_VELA) {
+            if (!emptyNodesLogged
+                    && (deviceMode == WearDeviceMode.XIAOMI_VELA || deviceMode == WearDeviceMode.AUTO)) {
                 emptyNodesLogged = true;
-                diagnostics.log("小米运动健康暂未返回已连接设备", "请确认手表在小米运动健康内显示已连接", false);
+                diagnostics.log("小米运动健康暂未返回已连接设备",
+                        "请确认穿戴设备在小米运动健康内已连接，并关闭表盘自定义工具等占连应用", false);
             }
             setStatus("等待手环连接");
             return;

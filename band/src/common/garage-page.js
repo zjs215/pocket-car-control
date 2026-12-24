@@ -41,7 +41,7 @@ function homeActions(brand, dial) {
   if (brand === 'JIYUE') return 5
   return dial && typeof dial === 'object' && dial.slots >= 5 ? 5 : 4
 }
-const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|行驶|驾驶|移动|异常|故障|告警|警告/
+const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告/
 const gridColumns = count => count === 3 || count === 5 ? 3 : 2
 const STATUS_INTERVAL_MS = 12000
 const CONNECT_WAIT_INTERVAL_MS = 400
@@ -3292,7 +3292,7 @@ export function createGaragePage(options = {}) {
     this.fuelUnit = fuel.unit
     const motion = typeof data.motion === 'string' ? data.motion.trim() : ''
     const minMeta = !!(this.dial && this.dial.meta === 'min')
-    if (minMeta && !ALERT_MOTION_RE.test(motion)) {
+    if (minMeta && !ALERT_MOTION_RE.test(String(motion || '').replace(/未充电|未插枪|已充满|充电完成|充电结束|补能完成/g, ''))) {
       this.motion = ''
     } else {
       this.motion = !BUILTIN_REQUIRED_STATUS.includes(this.brand) && ['', '状态未知', '未知', '--', '—'].includes(motion)

@@ -1010,3 +1010,75 @@ test('BlueOS controller distinguishes first-open setup card, connected unconfigu
   assert.equal(cur.connectionText, '离线缓存')
   ctrl.onDestroy()
 })
+
+test('charging ETA phrases use purple motion dot and survive minimal dial meta while finished does not', () => {
+  const outbound = []
+  const renders = []
+  const store = new Map()
+  const ctrl = createGarageController({
+    appVersion: '0.9.0',
+    appVersionCode: 10,
+    deviceType: 'watch-round',
+    transport: {
+      sendJson(obj) { outbound.push(JSON.parse(JSON.stringify(obj))) },
+      resumeForeground() { return true },
+      prepareExit() {},
+      close() {},
+      isServiceReady() { return true },
+      lastError() { return '' }
+    },
+    storage: {
+      get(k, cb) { cb(store.get(k) || '') },
+      set(k, v) { store.set(k, String(v)) }
+    },
+    onRender(s) { renders.push(s) }
+  })
+  ctrl.onShow()
+  ctrl.onConnectionChange(true)
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: outbound.at(-1).id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '0.10.1',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    features: ['confirm', 'cancel', 'refresh', 'dial_v1']
+  })
+  ctrl.onPhoneMessage({
+    v: 1,
+    type: 'config',
+    confirmationMode: 'long_press',
+    switchStateCheck: true,
+    dial: { rev: 1, meta: 'min', car: 'auto', settings: true, slots: ['lock'] }
+  })
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: 'chg_eta',
+    type: 'reply',
+    status: 'ready',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    mapped: ['lock'],
+    available: ['lock'],
+    controlDirections: { lock: 'lock' },
+    vehicle: { totalKm: 410, electricPercent: 78, motion: '预计01小时25分钟充满', updatedAt: 1700001200000, updatedLabel: '20:10' }
+  })
+  assert.equal(renders.at(-1).motionDotColor, '#c7a7ff')
+  assert.equal(renders.at(-1).motion, '预计01小时25分钟充满')
+
+  ctrl.onPhoneMessage({
+    v: 1,
+    id: 'chg_done',
+    type: 'reply',
+    status: 'ready',
+    brand: 'BYD',
+    brandName: '比亚迪',
+    mapped: ['lock'],
+    available: ['lock'],
+    controlDirections: { lock: 'lock' },
+    vehicle: { totalKm: 510, electricPercent: 100, motion: '已充满', updatedAt: 1700001260000, updatedLabel: '20:11' }
+  })
+  assert.equal(renders.at(-1).motionDotColor, '#8999a6')
+  ctrl.onDestroy()
+})

@@ -756,10 +756,20 @@ final class PhoneCockpitCard extends LinearLayout {
         };
     }
 
+    private static final Pattern COCKPIT_FAULT_PATTERN = Pattern.compile("异常|故障|告警|警告");
+    private static final Pattern COCKPIT_CHARGING_INACTIVE = Pattern.compile("未充电|未插枪|已充满|充电完成|充电结束|补能完成");
+    private static final Pattern COCKPIT_CHARGING_FORCE_ACTIVE = Pattern.compile("正在充电|充电中|快充中|慢充中|超充中|充电剩余");
+    private static final Pattern COCKPIT_CHARGING_ACTIVE = Pattern.compile(
+            "正在充电|充电中|^充电$|充电剩余|(?:预计|剩余|还需|约|[0-9]).*充满|快充|慢充|超充|超级充电|补能中|正在补能|已插枪");
+
     static StatusTone classifyStatusTone(String motion) {
         if (motion == null || motion.trim().isEmpty()) return StatusTone.NORMAL;
         String m = motion.trim();
-        if (m.contains("充电")) return StatusTone.CHARGING;
+        if (!COCKPIT_FAULT_PATTERN.matcher(m).find()
+                && (!COCKPIT_CHARGING_INACTIVE.matcher(m).find() || COCKPIT_CHARGING_FORCE_ACTIVE.matcher(m).find())
+                && COCKPIT_CHARGING_ACTIVE.matcher(m).find()) {
+            return StatusTone.CHARGING;
+        }
         if (m.contains("行驶") || m.contains("驾驶") || m.contains("移动")) return StatusTone.DRIVING;
         if (WearDialConfig.isAlertMotion(m)) return StatusTone.ALERT;
         return StatusTone.NORMAL;

@@ -5,7 +5,7 @@
 - [理想汽车 v3](lixiang-v3.brandpack)
 - [深蓝汽车 v4](deepal-v4.brandpack)
 - [长安引力域 v4](changan-v4.brandpack)
-- [长城汽车 v1](gwm-v1.brandpack)
+- [长城汽车 v2](gwm-v2.brandpack)
 - [蔚来 v2](nio-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [乐道 v1](onvo-v1.brandpack)
 - [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
@@ -42,7 +42,7 @@
 - [一汽大众 v1](fawvw-v1.brandpack)
 - [北京越野 v1](baic-v1.brandpack)
 - [东风风行 v1](forthing-v1.brandpack)
-- [奔腾 v1](bestune-v1.brandpack)
+- [奔腾 v2](bestune-v2.brandpack)
 - [华为乾崑 v1](qiankun-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [九号出行 v2](ninebot-v2.brandpack)（两轮电动车）
 - [雅迪智行 v1](yadea-v1.brandpack)（两轮电动车）
@@ -53,6 +53,7 @@
 - [现代 Bluelink v1](bluelink-v1.brandpack)
 - [起亚 Kia Connect v1](kia-v1.brandpack)
 - [长安马自达 v1](mazda-v1.brandpack)
+- [金箭智行 v1](jinjian-v1.brandpack)（两轮电动车 · 待真车验证）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
@@ -393,3 +394,9 @@
 - 对应官方 App：`悦马星空` `v1.0.75`（`versionCode=105`，`com.cma.yuemaxk`，开发者：长安马自达汽车有限公司，备案号 `苏ICP备11081080号-3A`），签名证书 SHA-256：`4ac7934612c13176f9a0c5379d0079239b3206b7399cb74dcc2e03039612d526`。
 - 目标组件：`com.cma.yuemaxk.desktopwidget.NewAppWidgetMedium`（4×2 车控布局 `new_app_widget2`，同时兼容 4×4 大号车控组件 `NewAppWidgetBig` / `new_app_widget3`；请勿绑定无车控按钮槽位的 2×2 小号组件 `NewAppWidgetSmall` / `new_app_widget`）。
 - 试装适配（`minPhoneVersionCode: 203`，后台广播直控 `foregroundLaunch: false`）：官方组件仅在绑定新能源车型（如 MAZDA EZ-6 / EZ-60 纯电及增程版）时展示 `energyCarTypeLayout` 车况车控面板；纯燃油车型官方卡片仅展示 `oilCarTypeLayout`（预约维保/上门取车/维保信息/商城四项服务入口，无车况及远控按钮），将与未登录层（`noLoginLayout`）、未绑车层（`noBindLayout`）和无数据层（`carNoDataLayout`）一并自动拦截以避免误授权。支持车辆昵称（`txtMyCarName`）、实车图片（`imgCar`）、综合续航（`txtEndurance`）、增程纯电与燃油分项续航（`textRemainedPowerMile` / `textFuelLevel`，按父容器可见性自动适配纯电与增程）及分钟级更新时间（`txtUpdateTime`）兼刷新/设置区（`imgReFresh` / `imgSetting`）回读。底部四槽 `icon_buttons`（`imgCarFunction1..4`，前缀 `widget_car_`，兼容中号与 `_big` 大号两套图标）按长安/深蓝同源有状态图标语义识别六项后台车控：车锁（`lock` 已闭锁点击解锁 / `unlock` 已解锁点击上锁）、空调（`air_conditioner` 开启 / `air_conditioner_open` 关闭）、后备箱（`trunk_close` 开启 / `trunk_open` 关闭）、车窗（`window_close` 开窗留缝 / `window_open_seams` 关窗）、一键备车（`prepare`）与寻车（`search`），接入米家语音（`MAZDA_EXTERNAL` 共 16 条指令）、OPPO 小布确认页、系统快捷磁贴及 `STATEFUL_SINGLE` 通用蓝牙靠近钥匙联动。
+
+## 金箭智行 v1（`jinjian-v1.brandpack`，两轮电动车，待真车验证）
+
+- 对应官方 App：`金箭智行` `4.2.1`（`versionCode=2331`，`com.jinjiankjjt.jjzx`，开发者/备案主体：无锡金箭科技集团有限公司，备案号 `苏ICP备2022036473号-2A`），签名证书 SHA-256：`b3a2d88f8ba32db3bde12de929d2b6db748b35940f2f5f4c80c57f5a14f4759a`。
+- 目标组件：`com.jjcy.garow.ui.desktopwidget.AppWidget4x2Receiver`（Jetpack Glance 4×2 车控布局 `root_alias_*`，初始占位布局 `glance_app_widget_stub`）。
+- 试装适配（`vehicle_type: "two_wheel"`，`minPhoneVersionCode: 231`，`foregroundLaunch: false`，待真车验证）：基于真机脱敏快照（`FB-261224-NE82`，`redirectedToOfficialApp: false`）构建；支持车辆名称（`glance_view_id_006`）、纯数字电量百分比（`glance_view_id_010`）、连接与设防状态（`glance_view_id_012`）、车辆图（`glance_view_id_013`）及 `host_observed` 宿主观测同步时间回读，异常占位（`error_text_view`）可见时自动拦截。底部四圆形操作槽（`glance_view_id_016/017`、`020/021`、`024/025`、`028/029`）结合 `digest16` 圆形掩码 `dHash` 与 Glance 固定槽位兜底识别电源（`power_on` -> `ENGINE` 显式文案「电源」）、车锁、寻车与开座桶（`seat_open` -> `TRUNK` 显式文案「开座桶」），严格隔离空调/车窗/燃油等四轮专属字段，接入米家语音（`JINJIAN_EXTERNAL`）与系统快捷磁贴。

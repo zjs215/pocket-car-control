@@ -704,6 +704,9 @@ final class WearLink {
         if (preferBluetoothWatch && !x.equals("已收到手环消息") && !x.startsWith("手环已连接，等待打开")) {
             return x.equals("通信服务未启动") ? x : "等待手表重连（蓝牙直连）";
         }
+        if ("等待手环连接".equals(x) && "等待手表连接（蓝牙直连）".equals(b)) {
+            return "等待穿戴连接（小米运动健康 / 蓝牙手表）";
+        }
         if (!b.isEmpty() && (x.equals("通信服务未启动") || x.equals("正在连接小米运动健康")
                 || x.equals("等待小米运动健康连接") || x.equals("等待手环连接") || x.equals("无法启动小米通信 SDK"))) {
             return b;

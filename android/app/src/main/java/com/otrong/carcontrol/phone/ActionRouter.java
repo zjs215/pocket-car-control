@@ -844,10 +844,21 @@ final class ActionRouter {
 
     static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard, boolean minutePrecision,
                                           long previousTime, long updatedAt, long ageMs, long elapsedMs) {
+        return canAcceptRefreshResult(state, canUseCachedCard, false, minutePrecision,
+                previousTime, updatedAt, ageMs, elapsedMs);
+    }
+
+    static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard,
+                                          boolean bypassMissingRefreshButton, boolean minutePrecision,
+                                          long previousTime, long updatedAt, long ageMs, long elapsedMs) {
         if (elapsedMs < 0L || elapsedMs > REFRESH_CALLBACK_LIMIT_MS) return false;
-        if (ageMs < 0L || ageMs > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS) return false;
-        if (updatedAt <= 0L || updatedAt < previousTime) return false;
         boolean cachedFreshCard = "cached".equals(state) && canUseCachedCard;
+        boolean allowStaleWithoutRefreshButton = cachedFreshCard && bypassMissingRefreshButton;
+        if (ageMs < 0L || ageMs == Long.MAX_VALUE
+                || (!allowStaleWithoutRefreshButton && ageMs > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS)) {
+            return false;
+        }
+        if (updatedAt <= 0L || updatedAt < previousTime) return false;
         if (!"refreshed".equals(state) && !cachedFreshCard) return false;
         boolean sameTimeAllowed = minutePrecision || cachedFreshCard;
         return updatedAt > previousTime || sameTimeAllowed;
@@ -886,10 +897,11 @@ final class ActionRouter {
             long age = widgets.externalControlReadingAgeMs(System.currentTimeMillis());
             long elapsed = SystemClock.elapsedRealtime() - started;
             boolean canUseCached = app.brand.controls != null && widgets.canUseCachedControlReading();
+            boolean bypassMissingRefresh = app.brand.controls != null && widgets.canBypassMissingRefreshButton();
             boolean minutePrecision = app.brand.controls != null && app.brand.controls.minutePrecision();
             if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
                     || widgets != app.widgets || card != widgets.primary()
-                    || !canAcceptRefreshResult(state, canUseCached, minutePrecision,
+                    || !canAcceptRefreshResult(state, canUseCached, bypassMissingRefresh, minutePrecision,
                             previousTime, reading.updatedAt(), age, elapsed)) {
                 result.accept("blocked", refreshFailureMessage(brandName, state, elapsed, age));
                 return;
@@ -1003,7 +1015,11 @@ final class ActionRouter {
     private void dispatchLi(AuthorizedTarget authorized, String token, BooleanSupplier entryReady,
                             GalaxyWidgets.RefreshResult result) {
         long age = app.widgets.externalControlReadingAgeMs(System.currentTimeMillis());
-        if (!entryReady.getAsBoolean() || (confirmations.strictRefreshEnabled() && (age < 0 || age > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS))) {
+        boolean bypassMissingRefresh = app.brand.controls != null && app.widgets.canBypassMissingRefreshButton();
+        boolean staleStrictReading = confirmations.strictRefreshEnabled()
+                && (age < 0L || age == Long.MAX_VALUE
+                        || (!bypassMissingRefresh && age > GalaxyWidgets.EXTERNAL_CONTROL_MAX_AGE_MS));
+        if (!entryReady.getAsBoolean() || staleStrictReading) {
             result.accept("blocked", externalCarBrand() + "车况或确认已失效，请重新选择");
             return;
         }

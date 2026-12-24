@@ -426,4 +426,23 @@ public final class PhoneCockpitCardTest {
         assertEquals(480, PhoneCockpitCard.interpolateCardViewportHeight(540, 420, 0.5f));
         assertEquals(420, PhoneCockpitCard.interpolateCardViewportHeight(540, 420, 1f));
     }
+
+    @Test
+    public void chargingEtaAndPluggedStatesUseChargingToneAndSurviveMinimalMetaWhileFinishedDoesNot() {
+        assertEquals(PhoneCockpitCard.StatusTone.CHARGING,
+                PhoneCockpitCard.classifyStatusTone("预计01小时25分钟充满"));
+        assertEquals(PhoneCockpitCard.StatusTone.CHARGING,
+                PhoneCockpitCard.classifyStatusTone("剩余35分钟充满"));
+        assertEquals(PhoneCockpitCard.StatusTone.CHARGING,
+                PhoneCockpitCard.classifyStatusTone("充电剩余 1小时20分"));
+        assertEquals(PhoneCockpitCard.StatusTone.CHARGING,
+                PhoneCockpitCard.classifyStatusTone("直流快充"));
+        assertEquals(PhoneCockpitCard.StatusTone.CHARGING,
+                PhoneCockpitCard.classifyStatusTone("已插枪"));
+        assertEquals(PhoneCockpitCard.StatusTone.NORMAL,
+                PhoneCockpitCard.classifyStatusTone("已充满"));
+        assertEquals(PhoneCockpitCard.StatusTone.ALERT,
+                PhoneCockpitCard.classifyStatusTone("充电故障"));
+        assertTrue(WearDialConfig.isAlertMotion("预计01小时25分钟充满"));
+    }
 }

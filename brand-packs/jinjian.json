@@ -1,0 +1,91 @@
+{
+  "schema": 2,
+  "id": "JINJIAN",
+  "name": "金箭智行",
+  "vehicle_type": "two_wheel",
+  "version": 1,
+  "minPhoneVersionCode": 231,
+  "officialVersionName": "4.2.1",
+  "packageName": "com.jinjiankjjt.jjzx",
+  "provider": "com.jjcy.garow.ui.desktopwidget.AppWidget4x2Receiver",
+  "officialVersion": 2331,
+  "certificate": "b3a2d88f8ba32db3bde12de929d2b6db748b35940f2f5f4c80c57f5a14f4759a",
+  "layout": "root_alias_001",
+  "icon": {
+    "path": "jinjian/v1/icon.webp",
+    "sha256": "fdf738d420912a75fa8da423a32efaac72d1ce97e5442e7f8aebc4707692b30d"
+  },
+  "changeNotes": "新增金箭智行 4.2.1 4x2 桌面车控小组件（两轮电动车官方 App，Jetpack Glance 卡片，待真车验证）：支持车名、电量百分比、连接/锁态与车辆图同步，支持电源、车锁、寻车与开座桶后台车控。",
+  "fields": {
+    "vehicleName": "glance_view_id_006",
+    "vehicleImage": "glance_view_id_013",
+    "login": "error_text_view",
+    "battery": "glance_view_id_010",
+    "motion": "glance_view_id_012",
+    "timePolicy": "host_observed"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "glance_view_id_003",
+    "refresh": "iv_widget_refresh",
+    "iconPrefix": "ic_jinjian_widget_",
+    "timePrecision": "minute",
+    "slots": [
+      {
+        "container": "glance_view_id_016",
+        "icon": "glance_view_id_017"
+      },
+      {
+        "container": "glance_view_id_020",
+        "icon": "glance_view_id_021"
+      },
+      {
+        "container": "glance_view_id_024",
+        "icon": "glance_view_id_025"
+      },
+      {
+        "container": "glance_view_id_028",
+        "icon": "glance_view_id_029"
+      }
+    ],
+    "actions": [
+      {
+        "id": "power_on",
+        "label": "电源",
+        "tap": [
+          "power",
+          "power_on",
+          "power_off"
+        ]
+      },
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "lock_closed",
+          "lock"
+        ],
+        "lock": [
+          "lock_open",
+          "unlock"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "find",
+          "horn"
+        ]
+      },
+      {
+        "id": "seat_open",
+        "label": "开座桶",
+        "tap": [
+          "seat",
+          "seat_open"
+        ]
+      }
+    ]
+  }
+}

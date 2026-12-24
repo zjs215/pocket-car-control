@@ -1,3 +1,4 @@
+import { resolveMotionDotColor } from '../shared/appearance.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -425,4 +426,12 @@ test('Zepp controller shows phone setup card when paired without vehicle widget 
   assert.equal(sentBandPayloads.at(-1).type, 'open_phone')
   assert.equal(ctrl.getState().toastText, '已向手机发送通知，点开即可绑定吉利银河组件')
   ctrl.onDestroy()
+})
+
+test('charging ETA phrases resolve purple charging dot color while finished or unplugged do not', () => {
+  assert.equal(resolveMotionDotColor('预计01小时25分钟充满', false), 0xc7a7ff)
+  assert.equal(resolveMotionDotColor('剩余35分钟充满', true), 0x683bbc)
+  assert.equal(resolveMotionDotColor('已插枪', false), 0xc7a7ff)
+  assert.equal(resolveMotionDotColor('已充满', false), 0x8999a6)
+  assert.equal(resolveMotionDotColor('未充电', false), 0x8999a6)
 })
