@@ -56,7 +56,7 @@ public final class GenericBluetoothKeyTest {
 
         // Separate dual-button (CarAction.UNLOCK + CarAction.LOCK(direction=LOCK)) external brandpacks
         for (String packFile : List.of(
-                "buick-v1.brandpack", "byd-v1.brandpack", "changan-v2.brandpack", "gwm-v1.brandpack", "volvo-v1.brandpack")) {
+                "buick-v1.brandpack", "byd-v1.brandpack", "changan-v2.brandpack", "changan-v4.brandpack", "gwm-v1.brandpack", "volvo-v1.brandpack")) {
             BrandConfig cfg = loadPackConfig(dir, packFile);
             assertEquals(packFile, GenericKeyEligibility.LockMode.SEPARATE_BUTTONS, GenericKeyEligibility.lockMode(cfg));
             assertTrue(packFile, GenericKeyEligibility.supportsBrand(cfg));
@@ -426,6 +426,11 @@ public final class GenericBluetoothKeyTest {
         // Unselected brand on onboarding stays hidden
         assertFalse(GenericKeyEligibility.unavailableGuidance(
                 changanV3, true, false, "").shouldShowCard());
+
+        // Upgrading Changan v3 -> Changan v4 (foregroundLaunch=false) restores background Bluetooth key eligibility
+        BrandConfig changanV4 = loadPackConfig(dir, "changan-v4.brandpack");
+        assertFalse(GenericKeyEligibility.unavailableGuidance(
+                changanV4, false, true, "UNI-V 蓝牙钥匙").shouldShowCard());
 
         // Read-only legacy pack explains read-only widget limitation
         BrandConfig deepalReadOnly = loadPackConfig(dir, "deepal.brandpack");

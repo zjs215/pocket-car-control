@@ -53,10 +53,10 @@ public final class ChanganBrandPackTest {
         assertEquals("tv_update", pack.time());
         assertNull(pack.owner());
         var controls = pack.controls();
-        assertEquals(3, pack.version());
+        assertEquals(4, pack.version());
         assertEquals(203, pack.minPhoneVersionCode());
         assertEquals("icon_buttons", controls.profile());
-        assertTrue(controls.foregroundLaunch());
+        assertFalse(controls.foregroundLaunch());
         assertTrue(controls.isIconButtons());
         assertFalse(controls.isLiAuto());
         assertTrue(controls.minutePrecision());
@@ -276,7 +276,7 @@ public final class ChanganBrandPackTest {
         assertEquals("指令执行失败", status.motion());
     }
 
-    @Test public void foregroundLaunchFlagIsBackwardCompatibleWithV2AndDeclaredInV3() throws Exception {
+    @Test public void v4RestoresBackgroundSilentControlAndResetsStaleV3ForegroundToggle() throws Exception {
         Path dir = List.of("../../brand-packs", "../brand-packs", "brand-packs").stream()
                 .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
         BrandPack v2 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("changan-v2.brandpack")));
@@ -287,5 +287,16 @@ public final class ChanganBrandPackTest {
         assertEquals(3, v3.version());
         assertEquals(203, v3.minPhoneVersionCode());
         assertTrue(v3.controls().foregroundLaunch());
+
+        BrandPack v4 = BrandPackStore.verified(Files.readAllBytes(dir.resolve("changan-v4.brandpack")));
+        assertEquals(4, v4.version());
+        assertEquals(203, v4.minPhoneVersionCode());
+        assertFalse(v4.controls().foregroundLaunch());
+
+        assertTrue(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v3, v4));
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v2, v3));
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v2, v4));
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v3, v3));
+        assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(null, v4));
     }
 }

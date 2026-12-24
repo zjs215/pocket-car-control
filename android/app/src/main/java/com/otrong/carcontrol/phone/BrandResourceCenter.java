@@ -545,7 +545,12 @@ final class BrandResourceCenter {
             created = !existed;
         }
         try {
+            BrandPack previous = store.installed(prepared.pack().id());
             BrandPack installed = store.commit(prepared);
+            if (context != null) {
+                ConfirmationCoordinator.resetForegroundLaunchOnPackUpgrade(
+                        context.getSharedPreferences("garage", Context.MODE_PRIVATE), previous, installed);
+            }
             BrandIcons.cleanup(context, store.installed());
             return installed;
         } catch (IOException failure) {

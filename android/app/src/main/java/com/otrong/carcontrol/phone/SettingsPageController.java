@@ -160,7 +160,7 @@ final class SettingsPageController {
         ui.add(fields, ui.text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 13, PhoneUiKit.MUTED, false), 0);
         LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
-        garageManageSetting = ui.addSettingsRow(vehicle, "多车车库与档案管理",
+        garageManageSetting = ui.addSettingsRow(vehicle, VehicleGarageController.GARAGE_TITLE,
                 host.garageSettingsSubtitle(), host::openVehicleGarage);
         brandSetting = ui.addSettingsRow(vehicle, "车辆品牌", app.brand.name, host::chooseBrand);
         vehicleNameSetting = ui.addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
