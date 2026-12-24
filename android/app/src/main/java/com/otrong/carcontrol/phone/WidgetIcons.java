@@ -82,6 +82,15 @@ final class WidgetIcons {
             new Match(CarAction.CLIMATE, ""),
             "0000038007980f8c7fa6ffb6ff9aff9bff9bff9affb67fa60f8c079803900000:0a191a1a1a1a190a",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
+            "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "000000000ef01fd8330c230c23fc33f81ff83fcc30c430cc1be80e7000000000:0000000000000000",
+            new Match(CarAction.CLIMATE, ""),
+            "0000000007fc0c06185a30b260027ffe40024002400240027ffe3ffc00000000:0000000000000000",
+            new Match(CarAction.WINDOW_OPEN, ""),
+            "000000000008003c01e41f043c04240424043c041f8406e4023c020800000000:0000000000000000",
+            new Match(CarAction.FIND, ""));
 
     private final BrandConfig config;
     WidgetIcons(BrandConfig config) { this.config = config; }
@@ -153,6 +162,9 @@ final class WidgetIcons {
             if ("FORTHING".equals(config.id)) {
                 return matchRenderedDigest16(drawable, FORTHING_4X2_DIGEST16);
             }
+            if ("QIANKUN".equals(config.id)) {
+                return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
+            }
             return null;
         }
         return null;
@@ -179,6 +191,10 @@ final class WidgetIcons {
 
     static Match matchForthing4x2Digest16(String digest16) {
         return matchDigest16(digest16, FORTHING_4X2_DIGEST16);
+    }
+
+    static Match matchQiankun4x4Digest16(String digest16) {
+        return matchDigest16(digest16, QIANKUN_4X4_DIGEST16);
     }
 
     static Match matchDigest16(String digest16, Map<String, Match> table) {

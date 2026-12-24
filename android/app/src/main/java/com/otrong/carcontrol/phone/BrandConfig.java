@@ -341,6 +341,7 @@ final class BrandConfig {
     static final String BAIC_NAMESPACE = "BAIC_EXTERNAL";
     static final String FORTHING_NAMESPACE = "FORTHING_EXTERNAL";
     static final String BESTUNE_NAMESPACE = "BESTUNE_EXTERNAL";
+    static final String QIANKUN_NAMESPACE = "QIANKUN_EXTERNAL";
 
     static boolean knownVoiceNamespace(String namespace) {
         return namespace != null
