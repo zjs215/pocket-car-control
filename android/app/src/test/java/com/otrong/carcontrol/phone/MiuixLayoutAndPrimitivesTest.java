@@ -261,6 +261,25 @@ public final class MiuixLayoutAndPrimitivesTest {
     }
 
     @Test
+    public void wearableThemeAnchoredTileNeverInflatesUnderAtMostViewportSpecYetHonorsRowUniformHeight() {
+        int unspec = 0;
+        int exactly = 1 << 30;
+        int atMost = 2 << 30;
+
+        // Regression guard for connected-wearable 2-tile bug: when ScrollView / LinearLayout passes
+        // AT_MOST(1800px), themePreview must wrap its foreground copy height (~220px, >= minHeight 204px)
+        // instead of letting MATCH_PARENT themePreviewShade expand to 1800px and clip Bento Row 2 & Logs!
+        assertEquals(220, WearableSectionController.resolveAnchoredTileHeight(220, 204, atMost, 1800));
+        assertEquals(204, WearableSectionController.resolveAnchoredTileHeight(160, 204, atMost, 1800));
+        assertEquals(220, WearableSectionController.resolveAnchoredTileHeight(220, 204, unspec, 0));
+        assertEquals(150, WearableSectionController.resolveAnchoredTileHeight(220, 204, atMost, 150));
+
+        // When horizontal LinearLayout.forceUniformHeight equalizes Row 1 tiles to a taller sibling (248px),
+        // MeasureSpec.EXACTLY(248) is still honored 1:1 so side-by-side tiles align cleanly.
+        assertEquals(248, WearableSectionController.resolveAnchoredTileHeight(204, 204, exactly, 248));
+    }
+
+    @Test
     public void dayPhotoWallpaperHeaderTransitionsFromLightScrimInkToDarkGlassInkOnScroll() {
         // At scrollY = 0 over Day photo wallpaper scrim: crisp light text/icons & white status bar icons
         int topDayPhotoInk = MiuixUiPrimitives.headerForegroundColor(false, ThemeStyles.DAY, true, 0f);

@@ -268,8 +268,74 @@ final class WearableSectionController {
         return bandPanel;
     }
 
+    static int resolveAnchoredTileHeight(int contentHeight, int minHeight, int specMode, int specSize) {
+        int desired = Math.max(Math.max(0, minHeight), Math.max(0, contentHeight));
+        if (specMode == View.MeasureSpec.EXACTLY) {
+            return Math.max(0, specSize);
+        }
+        if (specMode == View.MeasureSpec.AT_MOST) {
+            return Math.min(desired, Math.max(0, specSize));
+        }
+        return desired;
+    }
+
+    /**
+     * Content-anchored bento tile FrameLayout whose intrinsic height is determined strictly by its
+     * foreground text column ({@code anchorContentView}) while keeping {@link android.view.ViewOutlineProvider#BACKGROUND}
+     * rounded-corner clipping intact. Prevents {@code MATCH_PARENT} backdrop views ({@code themePreviewShade}
+     * via {@link View#getDefaultSize} under {@code AT_MOST} or full-res wallpaper bitmaps) from inflating
+     * Row 1 to viewport height and pushing Row 2 / Runtime Logs out of bounds.
+     */
+    private static final class ContentAnchoredTileFrame extends FrameLayout {
+        private View anchorContentView;
+
+        ContentAnchoredTileFrame(Context context) {
+            super(context);
+        }
+
+        void setAnchorContentView(View anchorContentView) {
+            this.anchorContentView = anchorContentView;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            View anchor = anchorContentView;
+            if (anchor == null || anchor.getParent() != this || anchor.getVisibility() == GONE) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+            measureChildWithMargins(anchor, widthMeasureSpec, 0, heightMeasureSpec, 0);
+            LayoutParams anchorLp = (LayoutParams) anchor.getLayoutParams();
+            int contentW = Math.max(getSuggestedMinimumWidth(),
+                    anchor.getMeasuredWidth() + anchorLp.leftMargin + anchorLp.rightMargin
+                            + getPaddingLeft() + getPaddingRight());
+            int contentH = anchor.getMeasuredHeight() + anchorLp.topMargin + anchorLp.bottomMargin
+                    + getPaddingTop() + getPaddingBottom();
+
+            int resolvedW = resolveSize(contentW, widthMeasureSpec);
+            int resolvedH = resolveAnchoredTileHeight(
+                    contentH,
+                    getSuggestedMinimumHeight(),
+                    MeasureSpec.getMode(heightMeasureSpec),
+                    MeasureSpec.getSize(heightMeasureSpec));
+            int exactW = Math.max(0, resolvedW - getPaddingLeft() - getPaddingRight());
+            int exactH = Math.max(0, resolvedH - getPaddingTop() - getPaddingBottom());
+            int childWSpec = MeasureSpec.makeMeasureSpec(exactW, MeasureSpec.EXACTLY);
+            int childHSpec = MeasureSpec.makeMeasureSpec(exactH, MeasureSpec.EXACTLY);
+
+            for (int i = 0, count = getChildCount(); i < count; i++) {
+                View child = getChildAt(i);
+                if (child == anchor || child.getVisibility() == GONE) continue;
+                child.measure(childWSpec, childHSpec);
+            }
+            setMeasuredDimension(resolvedW, resolvedH);
+        }
+    }
+
     private View buildWearableThemeTile() {
-        themePreview = new FrameLayout(activity);
+        ContentAnchoredTileFrame frame = new ContentAnchoredTileFrame(activity);
+        themePreview = frame;
         themePreviewBackground = ui.rounded(PhoneUiKit.CONTROL, 14);
         themePreview.setBackground(themePreviewBackground);
         themePreview.setClipToOutline(true);
@@ -310,6 +376,7 @@ final class WearableSectionController {
 
         themePreview.addView(copy, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+        frame.setAnchorContentView(copy);
         themePreview.setOnClickListener(view -> openWearableTheme());
         return themePreview;
     }
