@@ -70,7 +70,7 @@ final class QuickTilesSectionController {
         return card;
     }
 
-    private void openQuickTilesPicker() {
+    void openQuickTilesPicker() {
         if (!app.quickTilesEnabled()) {
             Toast.makeText(activity, "请先启用控制中心快捷开关", Toast.LENGTH_SHORT).show();
             return;
