@@ -16,8 +16,10 @@ import java.util.function.BooleanSupplier;
 final class GalaxyConnectedRssi {
     private static final long READY_SETTLE_MS = 800L;
     private static final long CONNECT_TIMEOUT_MS = 3_500L;
+    static final long PROBE_CONNECT_TIMEOUT_MS = 2_500L;
     private static final long READ_TIMEOUT_MS = 2_500L;
     private static final long RETRY_MS = 2_500L;
+    static final long PROBE_RETRY_MS = 900L;
     private static final long BOND_CHECK_TIMEOUT_MS = 8_000L;
     private static final int MAX_CONSECUTIVE_READ_FAILURES = 4;
 
@@ -40,6 +42,7 @@ final class GalaxyConnectedRssi {
     private int consecutiveReadFailures;
     private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
     private boolean probeMode;
+    private boolean autoConnect;
     private String status = "尚未尝试连接态采样";
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
@@ -97,8 +100,36 @@ final class GalaxyConnectedRssi {
      * Proactive probing opens a bounded read-only LE link (HCI RSSI only; zero GATT service
      * discovery or characteristic reads) to a paired idle key when no external link exists.
      */
-    void setProbeMode(boolean enabled) { probeMode = enabled; }
+    void setProbeMode(boolean enabled) {
+        if (probeMode != enabled && !enabled) {
+            autoConnect = false;
+        }
+        probeMode = enabled;
+    }
     boolean probeMode() { return probeMode; }
+
+    /**
+     * When enabled in probeMode, uses {@code autoConnect = true} so Android offloads the bonded
+     * key's identity/IRK to the Bluetooth controller whitelist with zero CPU wake polling.
+     * Switching modes while still connecting immediately re-opens GATT in the requested mode.
+     */
+    void setAutoConnect(boolean enabled) {
+        boolean next = probeMode && enabled;
+        if (autoConnect != next) {
+            autoConnect = next;
+            if (gatt != null && !connected) {
+                close();
+                nextAttemptAt = 0L;
+            }
+        }
+    }
+    boolean autoConnect() { return autoConnect; }
+
+    /** Exposes remaining backoff delay for DIRECT_FAST retries so service ticks align to 900ms. */
+    long remainingRetryDelayMs(long nowElapsedMs) {
+        if (gatt != null || autoConnect || nextAttemptAt <= nowElapsedMs) return -1L;
+        return nextAttemptAt - nowElapsedMs;
+    }
 
     boolean connected() { return connected; }
     boolean measuring() { return gatt != null; }
@@ -139,7 +170,8 @@ final class GalaxyConnectedRssi {
         if (gatt == null) {
             long settleMs = probeMode ? 0L : READY_SETTLE_MS;
             if (now < nextAttemptAt || now - readySince < settleMs) return;
-            nextAttemptAt = now + RETRY_MS;
+            boolean useAutoConnect = probeMode && autoConnect;
+            nextAttemptAt = now + (probeMode ? PROBE_RETRY_MS : RETRY_MS);
             try {
                 BluetoothDevice enrolled = adapter.getRemoteDevice(address);
                 checkingOriginalBond = !probeMode && !stillSameConnectedVehicle.getAsBoolean();
@@ -150,14 +182,19 @@ final class GalaxyConnectedRssi {
                 }
                 bondProbe.encryptionChanged(false);
                 connectAt = now;
-                gatt = enrolled.connectGatt(context, false, callback,
+                gatt = enrolled.connectGatt(context, useAutoConnect, callback,
                         BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main);
-                status = gatt == null ? "系统未打开测距连接" : "正在打开连接态测距";
+                status = gatt == null
+                        ? "系统未打开测距连接"
+                        : (useAutoConnect ? "等待静默钥匙靠近（芯片被动守候）" : "正在打开连接态测距");
             } catch (SecurityException | IllegalArgumentException | IllegalStateException unavailable) {
                 retryLater(now, "系统拒绝打开测距连接");
             }
         } else if (!connected) {
-            if (now - connectAt > CONNECT_TIMEOUT_MS) retryLater(now, "等待测距连接超时");
+            if (!(probeMode && autoConnect)) {
+                long timeoutMs = probeMode ? PROBE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+                if (now - connectAt > timeoutMs) retryLater(now, "等待测距连接超时");
+            }
         } else if (checkingOriginalBond && !bondProbe.verified()) {
             if (now - connectAt >= BOND_CHECK_TIMEOUT_MS) retryLater(now, "原车机加密连接未获系统确认");
         } else if (requestedAt >= 0) {
@@ -199,7 +236,7 @@ final class GalaxyConnectedRssi {
     }
 
     private void retryLater(long now, String reason) {
-        nextAttemptAt = now + RETRY_MS;
+        nextAttemptAt = now + (probeMode ? PROBE_RETRY_MS : RETRY_MS);
         close();
         status = reason;
     }
