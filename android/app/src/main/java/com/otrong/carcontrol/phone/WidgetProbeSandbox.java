@@ -599,7 +599,10 @@ final class WidgetProbeSandbox {
 
         List<ProviderEntry> filtered = new ArrayList<>(allProviders);
         ListView listView = new ListView(ctx);
-        listView.setDividerHeight(dp(1));
+        listView.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        listView.setDividerHeight(dp(6));
+        listView.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        listView.setVerticalScrollBarEnabled(false);
         BaseAdapter adapter = new BaseAdapter() {
             @Override public int getCount() { return filtered.size(); }
             @Override public ProviderEntry getItem(int position) { return filtered.get(position); }
@@ -611,7 +614,11 @@ final class WidgetProbeSandbox {
                         ? existing : new LinearLayout(ctx);
                 row.removeAllViews();
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(6), dp(10), dp(6), dp(10));
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                int rowFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+                int rowStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+                float rowStrokePx = rowStroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+                row.setBackground(new MiuixUiPrimitives.SquircleDrawable(rowFill, rowStroke, dp(14), rowStrokePx));
 
                 TextView title = new TextView(ctx);
                 String tag = item.existingMatch() != null
@@ -958,8 +965,11 @@ final class WidgetProbeSandbox {
         liveStatusBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         liveStatusBar.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         liveStatusBar.setTextColor(palette.ink());
+        int glassFill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int glassStroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float glassStrokePx = glassStroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
         liveStatusBar.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                palette.control(), palette.border(), dp(14), Math.max(1f, dp(1))));
+                glassFill, glassStroke, dp(14), glassStrokePx));
         liveStatusBar.setPadding(dp(10), dp(8), dp(10), dp(8));
         body.addView(liveStatusBar);
 
@@ -1059,7 +1069,7 @@ final class WidgetProbeSandbox {
         jsonPreview.setTextColor(palette.ink());
         jsonPreview.setTextIsSelectable(true);
         jsonPreview.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                palette.control(), palette.border(), dp(15), Math.max(1f, dp(1))));
+                glassFill, glassStroke, dp(15), glassStrokePx));
         jsonPreview.setPadding(dp(10), dp(10), dp(10), dp(10));
         LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

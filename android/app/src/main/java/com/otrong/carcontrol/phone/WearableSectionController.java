@@ -1611,7 +1611,10 @@ final class WearableSectionController {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 var current = wearable ? app.wearableTheme() : app.phoneTheme();
                 boolean supportsOnline = !wearable || app.wearDeviceMode().supportsOnlineWearableThemes();
-                ThemeEditor.showOnPhone(activity, ui.themeStyles(), current,
+                ThemeEditor.showOnPhone(activity, ui.themeStyles(), dialogs,
+                        (pickerTitle, initialMin, onPicked) ->
+                                MiuixDateTimeSheet.showTimePicker(dialogs, pickerTitle, initialMin, onPicked),
+                        current,
                         supportsOnline ? downloaded : java.util.List.of(),
                         wearable ? "穿戴主题" : "手机主题", wearable,
                         supportsOnline ? () -> openOnlineThemes(wearable) : null, theme -> {

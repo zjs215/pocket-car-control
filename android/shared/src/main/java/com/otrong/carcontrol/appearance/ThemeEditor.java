@@ -5,15 +5,18 @@ import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.NumberPicker;
@@ -38,15 +41,22 @@ import static com.otrong.carcontrol.appearance.ThemeConfig.Scene;
 import static com.otrong.carcontrol.appearance.ThemeConfig.Variant;
 
 public final class ThemeEditor {
+    @FunctionalInterface
+    public interface CustomTimePicker {
+        void pickTime(String title, int initialMinuteOfDay, IntConsumer onPicked);
+    }
+
     private final Activity activity;
     private final Context context;
     private final boolean wearable;
     private final boolean syncToWearables;
     private final String[] modes;
     private final ThemeDialogs phoneDialogs;
+    private final CustomTimePicker customTimePicker;
     private final ThemeConfig initial;
     private final List<OnlineTheme> downloaded;
     private final Scene[] builtInScenes = Scene.values();
+    private final List<TextView> phoneSceneChips = new ArrayList<>();
     private Scene scene;
     private OnlineTheme online;
     private Mode mode;
@@ -73,10 +83,21 @@ public final class ThemeEditor {
     private record Preview(ImageView image, TextView label) {}
     private record PreviewArtwork(Bitmap day, Bitmap night) {}
 
-    private ThemeEditor(Activity activity, ThemeStyles styles, ThemeConfig initial, List<OnlineTheme> downloaded,
-                        boolean wearable, boolean followPhone, boolean syncToWearables) {
+    private ThemeEditor(Activity activity, ThemeStyles styles, ThemeDialogs hostDialogs,
+                        CustomTimePicker customTimePicker, ThemeConfig initial,
+                        List<OnlineTheme> downloaded, boolean wearable,
+                        boolean followPhone, boolean syncToWearables) {
         this.activity = activity;
-        this.phoneDialogs = wearable ? null : new ThemeDialogs(activity, styles);
+        if (wearable) {
+            this.phoneDialogs = null;
+        } else if (hostDialogs != null) {
+            this.phoneDialogs = hostDialogs;
+        } else {
+            ThemeDialogs fallback = new ThemeDialogs(activity, styles);
+            fallback.setMiuixBottomSheetEnabled(true);
+            this.phoneDialogs = fallback;
+        }
+        this.customTimePicker = wearable ? null : customTimePicker;
         this.context = phoneDialogs == null ? styles.dialogContext(activity) : phoneDialogs.context();
         this.wearable = wearable;
         this.syncToWearables = syncToWearables;
@@ -99,18 +120,28 @@ public final class ThemeEditor {
 
     public static void showOnWatch(Activity activity, ThemeStyles styles, ThemeConfig initial, List<OnlineTheme> downloaded, boolean followPhone,
                                    BiConsumer<ThemeConfig, Boolean> save) {
-        new ThemeEditor(activity, styles, initial, downloaded, true, followPhone, false).open("外观主题", save, null);
+        new ThemeEditor(activity, styles, null, null, initial, downloaded, true, followPhone, false)
+                .open("外观主题", save, null);
     }
 
     public static void showOnPhone(Activity activity, ThemeStyles styles, ThemeConfig initial, List<OnlineTheme> downloaded,
                                    String title, boolean syncToWearables, Runnable openOnline,
                                    Consumer<ThemeConfig> save) {
-        new ThemeEditor(activity, styles, initial, downloaded, false, false, syncToWearables)
+        showOnPhone(activity, styles, null, null, initial, downloaded, title, syncToWearables, openOnline, save);
+    }
+
+    public static void showOnPhone(Activity activity, ThemeStyles styles, ThemeDialogs hostDialogs,
+                                   CustomTimePicker customTimePicker, ThemeConfig initial,
+                                   List<OnlineTheme> downloaded, String title, boolean syncToWearables,
+                                   Runnable openOnline, Consumer<ThemeConfig> save) {
+        new ThemeEditor(activity, styles, hostDialogs, customTimePicker, initial, downloaded,
+                false, false, syncToWearables)
                 .open(title, (choice, ignored) -> save.accept(choice), openOnline);
     }
 
     private void open(String title, BiConsumer<ThemeConfig, Boolean> save, Runnable openOnline) {
         ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
         if (wearable) {
             scroll.setFocusable(true);
             scroll.setFocusableInTouchMode(true);
@@ -125,7 +156,11 @@ public final class ThemeEditor {
             dayPreview = addPreview(previews, Variant.DAY, 0);
             nightPreview = addPreview(previews, Variant.NIGHT, 8);
             fields.addView(previews);
-            addSceneWheel(fields);
+            if (!wearable && phoneDialogs != null && phoneDialogs.isMiuixBottomSheetEnabled()) {
+                addPhoneGlassSceneChips(fields);
+            } else {
+                addSceneWheel(fields);
+            }
         } else {
             sceneButton = addButton(fields, this::chooseScene);
         }
@@ -153,6 +188,78 @@ public final class ThemeEditor {
             save.accept(value, followPhone);
             dialog.dismiss();
         });
+    }
+
+    private void addPhoneGlassSceneChips(LinearLayout fields) {
+        phoneSceneChips.clear();
+        HorizontalScrollView chipScroll = new HorizontalScrollView(context);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        String[] sceneNames = sceneTitles();
+        for (int i = 0; i < sceneNames.length; i++) {
+            final int idx = i;
+            TextView chip = new TextView(context);
+            chip.setText(sceneNames[i]);
+            chip.setTextSize(13.5f);
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinHeight(dp(38));
+            chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> {
+                selectScene(idx);
+                refreshPhoneSceneChips();
+                updatePreviews();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.setMarginStart(dp(7));
+            row.addView(chip, lp);
+            phoneSceneChips.add(chip);
+        }
+        chipScroll.addView(row, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scrollLp.topMargin = dp(10);
+        scrollLp.bottomMargin = dp(3);
+        fields.addView(chipScroll, scrollLp);
+        refreshPhoneSceneChips();
+    }
+
+    private void refreshPhoneSceneChips() {
+        if (phoneSceneChips.isEmpty() || phoneDialogs == null) return;
+        ThemeStyles.Palette colors = phoneDialogs.palette();
+        boolean dayPalette = ThemeDialogs.isDayPalette(colors);
+        boolean glass = phoneDialogs.isMiuixGlassBlurEnabled();
+        int currentIdx = sceneIndex();
+        for (int i = 0; i < phoneSceneChips.size(); i++) {
+            TextView chip = phoneSceneChips.get(i);
+            boolean active = i == currentIdx;
+            chip.setTextColor(active ? Color.WHITE : colors.ink());
+            chip.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            if (active) {
+                bg.setColor(colors.accent());
+            } else {
+                int fill = glass
+                        ? (dayPalette ? 0x8CEFF3FA : 0x6B222E47)
+                        : colors.control();
+                bg.setColor(fill);
+                if (glass) {
+                    bg.setStroke(1, dayPalette ? 0x66FFFFFF : 0x1AFFFFFF);
+                }
+            }
+            GradientDrawable mask = new GradientDrawable();
+            mask.setCornerRadius(dp(14));
+            mask.setColor(Color.WHITE);
+            int rippleTint = (colors.accent() & 0x00FFFFFF) | 0x26000000;
+            chip.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleTint), bg, mask));
+        }
     }
 
     private void addSceneWheel(LinearLayout fields) {
@@ -226,6 +333,7 @@ public final class ThemeEditor {
 
     private void updateFields() {
         if (sceneButton != null) sceneButton.setText(followPhone ? "跟随手机" : online == null ? scene.title : online.title());
+        refreshPhoneSceneChips();
         modeButton.setText(modes[modeIndex()]);
         dayButton.setText("日景 " + ThemeConfig.timeLabel(day));
         nightButton.setText("夜景 " + ThemeConfig.timeLabel(night));
@@ -251,7 +359,7 @@ public final class ThemeEditor {
         FrameLayout frame = new FrameLayout(context);
         GradientDrawable background = new GradientDrawable();
         background.setColor(ThemeStyles.forVariant(variant).background());
-        background.setCornerRadius(dp(12));
+        background.setCornerRadius(dp(15));
         frame.setBackground(background);
         frame.setClipToOutline(true);
         ImageView image = new ImageView(context);
@@ -347,6 +455,10 @@ public final class ThemeEditor {
 
     private void pickTime(String title, int value, IntConsumer select) {
         if (!wearable) {
+            if (customTimePicker != null) {
+                customTimePicker.pickTime(title, value, select);
+                return;
+            }
             TimePickerDialog picker = new TimePickerDialog(context,
                     (view, hour, minute) -> select.accept(hour * 60 + minute), value / 60, value % 60, true);
             picker.setTitle(title);

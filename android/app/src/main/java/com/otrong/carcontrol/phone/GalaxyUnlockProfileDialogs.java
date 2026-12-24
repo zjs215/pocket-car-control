@@ -3,7 +3,6 @@ package com.otrong.carcontrol.phone;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -760,10 +759,11 @@ final class GalaxyUnlockProfileDialogs {
 
     private void addTime(LinearLayout fields, String name, int[] value) {
         Button button = button(name + " " + clock(value[0]), null);
-        button.setOnClickListener(view -> new TimePickerDialog(dialogs.context(), (picker, hour, minute) -> {
-            value[0] = hour * 60 + minute;
-            button.setText(name + " " + clock(value[0]));
-        }, value[0] / 60, value[0] % 60, true).show());
+        button.setOnClickListener(view -> MiuixDateTimeSheet.showTimePicker(
+                dialogs, name, value[0], picked -> {
+                    value[0] = picked;
+                    button.setText(name + " " + clock(value[0]));
+                }));
         add(fields, button, 7);
     }
 
@@ -1018,10 +1018,14 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     private void stylePresetButton(Button btn, boolean selected) {
-        int fill = selected ? dialogs.palette().primary() : dialogs.palette().surface();
-        int stroke = selected ? dialogs.palette().accent() : dialogs.palette().border();
-        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                fill, stroke, dp(13), Math.max(1f, dp(selected ? 2 : 1))));
+        boolean day = MiuixUiPrimitives.isDayPalette(dialogs.palette());
+        boolean glass = dialogs.isMiuixGlassBlurEnabled();
+        int fill = selected
+                ? MiuixUiPrimitives.glassTileFill(day, true, glass)
+                : MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, selected);
+        float strokePx = stroke == 0 ? 0f : (selected ? Math.max(1.5f, dp(2)) : Math.max(1f, dp(1) * 0.65f));
+        btn.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(13), strokePx));
         btn.setTextColor(selected ? dialogs.palette().accent() : dialogs.palette().ink());
         btn.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
@@ -1341,8 +1345,10 @@ final class GalaxyUnlockProfileDialogs {
 
     private LinearLayout surface() {
         LinearLayout panel = group();
-        panel.setBackground(new MiuixUiPrimitives.SquircleDrawable(
-                dialogs.palette().control(), dialogs.palette().border(), dp(16), Math.max(1f, dp(1))));
+        int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float strokePx = stroke == 0 ? 0f : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+        panel.setBackground(new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(16), strokePx));
         panel.setPadding(dp(13), dp(11), dp(13), dp(11));
         return panel;
     }

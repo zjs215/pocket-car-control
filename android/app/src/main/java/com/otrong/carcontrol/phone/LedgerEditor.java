@@ -1,8 +1,6 @@
 package com.otrong.carcontrol.phone;
 
-import android.app.DatePickerDialog;
 import android.app.Dialog;
-import android.app.TimePickerDialog;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -504,13 +502,11 @@ final class LedgerEditor {
     }
 
     private void pickWhen() {
-        new DatePickerDialog(ui.dialogs.context(), (picker, year, month, day) ->
-                new TimePickerDialog(ui.dialogs.context(), (time, hour, minute) -> {
-                    when = LocalDateTime.of(year, month + 1, day, hour, minute);
-                    dateChanged = true;
-                    updateDateChips();
-                }, when.getHour(), when.getMinute(), true).show(),
-                when.getYear(), when.getMonthValue() - 1, when.getDayOfMonth()).show();
+        MiuixDateTimeSheet.showDateTimePicker(ui.dialogs, "选择记账时间", when, picked -> {
+            when = picked;
+            dateChanged = true;
+            updateDateChips();
+        });
     }
 
     private void addKeypad(LinearLayout parent) {
