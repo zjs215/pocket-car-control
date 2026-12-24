@@ -90,6 +90,30 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name="com.garage.bandcontrol.LauncherIconScooterPurple"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_scooter_purple"
+            android:roundIcon="@mipmap/ic_launcher_scooter_purple"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.garage.bandcontrol.LauncherIconScooterMint"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_scooter_mint"
+            android:roundIcon="@mipmap/ic_launcher_scooter_mint"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name="com.garage.bandcontrol.LauncherIconMono"
             android:enabled="false"
             android:exported="true"

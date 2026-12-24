@@ -38,6 +38,17 @@ final class SettingsPageController {
     private static final String HOME_LEDGER_VISIBLE = "ledger";
     static final String DEFAULT_LAUNCHER_ALIAS = "com.garage.bandcontrol.MainActivity";
 
+    static List<LauncherIcons.Option> phoneLauncherIconOptions() {
+        return LauncherIcons.phoneOptions(
+                DEFAULT_LAUNCHER_ALIAS,
+                R.mipmap.ic_launcher,
+                R.mipmap.ic_launcher_scooter_purple,
+                R.mipmap.ic_launcher_scooter_mint,
+                R.mipmap.ic_launcher_mono,
+                R.mipmap.ic_launcher_coral,
+                R.mipmap.ic_launcher_cobalt);
+    }
+
     interface Host {
         void closeSettings();
         void openVehicleGarage();
@@ -418,7 +429,7 @@ final class SettingsPageController {
 
     void refreshLauncherIconTitle() {
         if (launcherIconSetting != null) {
-            launcherIconSetting.setText(LauncherIcons.currentTitle(activity, DEFAULT_LAUNCHER_ALIAS));
+            launcherIconSetting.setText(LauncherIcons.currentTitle(activity, phoneLauncherIconOptions()));
         }
     }
 
