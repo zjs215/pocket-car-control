@@ -30,6 +30,15 @@ public final class Batch1FoundationTest {
                 .contains("页面最底部"));
         assertTrue(RestrictedSettingsGuide.buildStepInstructions(VendorKeepAlive.RomFamily.COLOROS)
                 .contains("右上角「⋮」"));
+        String huaweiSteps = RestrictedSettingsGuide.buildStepInstructions(VendorKeepAlive.RomFamily.HUAWEI_EMUI);
+        assertTrue(huaweiSteps.contains("纯净模式"));
+        assertTrue(huaweiSteps.contains("卓易通"));
+        assertTrue(RestrictedSettingsGuide.notificationListenerFallbackMessage(VendorKeepAlive.RomFamily.HUAWEI_EMUI)
+                .contains("HarmonyOS NEXT"));
+        assertTrue(RestrictedSettingsGuide.notificationListenerFallbackToast(VendorKeepAlive.RomFamily.HUAWEI_EMUI)
+                .contains("卓易通"));
+        assertEquals("请在系统设置中搜索通知使用权",
+                RestrictedSettingsGuide.notificationListenerFallbackToast(VendorKeepAlive.RomFamily.GENERIC));
     }
 
     @Test public void processExitDiagnosticsClassifiesReclaimsDeduplicatesAndExpiresBanner() {

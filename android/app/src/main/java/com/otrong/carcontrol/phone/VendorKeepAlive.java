@@ -24,9 +24,9 @@ import java.util.function.Predicate;
 
 /**
  * Pure vendor detection across domestic Android ROM families (Xiaomi HyperOS/MIUI, ColorOS,
- * vivo OriginOS, Honor MagicOS, Huawei EMUI), background auto-start jump helpers with graceful
- * App Info fallbacks, one-tap battery optimization exemption requests, and foreground service
- * notification checks.
+ * vivo OriginOS, Honor MagicOS, Huawei HarmonyOS/EMUI), background auto-start jump helpers with
+ * graceful App Info fallbacks, one-tap battery optimization exemption requests, and foreground
+ * service notification checks.
  */
 final class VendorKeepAlive {
     enum RomFamily {
@@ -63,7 +63,7 @@ final class VendorKeepAlive {
     static final String HONOR_AUTO_START_FALLBACK_TOAST =
             "未直接打开应用启动管理，请在「系统管家 → 应用启动管理」关闭口袋车控自动管理并手动开启三项开关";
     static final String HUAWEI_AUTO_START_FALLBACK_TOAST =
-            "未直接打开应用启动管理，请在「手机管家 → 应用启动管理」关闭口袋车控自动管理并手动开启三项开关";
+            "未直接打开应用启动管理：HarmonyOS 4.x 请在「手机管家 → 应用启动管理」手动开启三项；纯血鸿蒙卓易通/出境易请在容器「我的 → 应用管理」开启权限与通知";
 
     static final String COLOROS_RECENTS_HIDE_WARNING_TOAST =
             "ColorOS 开启隐藏后无法在多任务锁定卡片，更容易被后台冻结清理";
@@ -119,10 +119,14 @@ final class VendorKeepAlive {
     private VendorKeepAlive() {}
 
     static RomFamily currentRomFamily() {
-        return detectRomFamily(Build.MANUFACTURER, Build.BRAND);
+        return detectRomFamily(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY);
     }
 
     static RomFamily detectRomFamily(String manufacturer, String brand) {
+        return detectRomFamily(manufacturer, brand, null);
+    }
+
+    static RomFamily detectRomFamily(String manufacturer, String brand, String display) {
         if (isColorOsFamily(manufacturer, brand)) return RomFamily.COLOROS;
         if (matchesAny(manufacturer, brand, "xiaomi", "redmi", "poco", "blackshark")) {
             return RomFamily.XIAOMI_HYPEROS;
@@ -133,10 +137,23 @@ final class VendorKeepAlive {
         if (matchesAny(manufacturer, brand, "honor")) {
             return RomFamily.HONOR_MAGICOS;
         }
-        if (matchesAny(manufacturer, brand, "huawei")) {
+        if (matchesAny(manufacturer, brand, "huawei", "harmony", "harmonyos", "droitong", "zhuoyitong")
+                || containsHarmonyHint(manufacturer)
+                || containsHarmonyHint(brand)
+                || containsHarmonyHint(display)) {
             return RomFamily.HUAWEI_EMUI;
         }
         return RomFamily.GENERIC;
+    }
+
+    private static boolean containsHarmonyHint(String raw) {
+        if (raw == null) return false;
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        if (lower.isEmpty()) return false;
+        return lower.contains("harmony")
+                || lower.contains("droitong")
+                || lower.contains("zhuoyitong")
+                || lower.contains("chujingyi");
     }
 
     static boolean isColorOsFamily() {
@@ -173,7 +190,7 @@ final class VendorKeepAlive {
             case COLOROS -> "ColorOS（OPPO / 一加 / 真我）";
             case VIVO_ORIGINOS -> "OriginOS（vivo / iQOO）";
             case HONOR_MAGICOS -> "荣耀 MagicOS";
-            case HUAWEI_EMUI -> "华为系统";
+            case HUAWEI_EMUI -> "华为鸿蒙 / EMUI";
             case GENERIC -> "Android 系统";
         };
     }
@@ -228,7 +245,8 @@ final class VendorKeepAlive {
             case XIAOMI_HYPEROS -> "开启「自启动」与权限管理中的「后台自启动」，并保持锁屏联网；";
             case COLOROS -> "开启「自启动」并在耗电管理中开启「完全允许后台行为」；";
             case VIVO_ORIGINOS -> "开启「自启动」与「允许后台高耗电」；";
-            case HONOR_MAGICOS, HUAWEI_EMUI -> "在「应用启动管理」关闭自动管理，手动开启允许自启动、关联启动与后台活动；";
+            case HONOR_MAGICOS -> "在「应用启动管理」关闭自动管理，手动开启允许自启动、关联启动与后台活动；";
+            case HUAWEI_EMUI -> "HarmonyOS 4.x 在「手机管家 → 应用启动管理」关闭自动管理并手动开启允许自启动、关联启动与后台活动（纯血鸿蒙卓易通/出境易请在容器「我的 → 应用管理」开启权限与通知）；";
             case GENERIC -> "开启「自启动 / 允许后台运行」及锁屏联网权限；";
         };
         return "手机锁屏时，Android 系统不会将前台窗口豁免传递给「" + safeName + "」小组件；"
@@ -238,6 +256,16 @@ final class VendorKeepAlive {
                 + "\n1. 省电策略 / 电池用量：设为「无限制」（Android 电池优化设为不优化）；"
                 + "\n2. 厂商后台权限：" + romStep
                 + "\n3. 若已多次锁屏控车失败，请亮屏打开一次「" + safeName + "」或在未锁屏下执行一次控车以恢复后台通道。";
+    }
+
+    static String widgetBindUnavailableGuideMessage(String appName, RomFamily rom) {
+        String safeName = (appName == null || appName.trim().isEmpty()) ? "官方车控" : appName.trim();
+        if (rom == RomFamily.HUAWEI_EMUI) {
+            return "系统未能打开 Android 桌面小组件绑定授权页（ACTION_APPWIDGET_BIND）："
+                    + "\n\n1. HarmonyOS NEXT（5.0 / 6.0 纯血鸿蒙 + 卓易通 / 出境易）：兼容层容器未实现完整的 Android 桌面小组件宿主授权界面，且宿主鸿蒙原生服务卡片与安卓容器不互通，属容器系统限制（蓝牙直连类功能仍可在容器「我的 → 应用管理 → 口袋车控」授予蓝牙、位置与通知权限后使用）。"
+                    + "\n2. HarmonyOS 3.x / 4.x：请确认口袋车控与安卓版「" + safeName + "」均安装在主空间（非隐私空间/应用分身），并在「设置 → 系统和更新 → 纯净模式」关闭「增强防护」后重试。";
+        }
+        return "当前系统未能打开桌面小组件授权页面，请确认口袋车控与「" + safeName + "」均安装在主空间且系统桌面支持第三方小组件托管。";
     }
 
     static String batterySettingsSubtitle(boolean batteryOptimizationExempt, boolean colorOsFamily) {
@@ -253,7 +281,8 @@ final class VendorKeepAlive {
             case COLOROS -> prefix + " · 还需核对自启动与完全允许后台行为";
             case XIAOMI_HYPEROS -> prefix + " · 还需核对自启动、后台自启动与锁屏显示";
             case VIVO_ORIGINOS -> prefix + " · 还需核对自启动与允许后台高耗电";
-            case HONOR_MAGICOS, HUAWEI_EMUI -> prefix + " · 还需核对应用启动管理手动三项";
+            case HONOR_MAGICOS -> prefix + " · 还需核对应用启动管理手动三项";
+            case HUAWEI_EMUI -> prefix + " · 还需核对应用启动管理或卓易通权限";
             case GENERIC -> batteryOptimizationExempt ? "Android 电池优化已豁免" : "Android 电池优化未豁免";
         };
     }
@@ -460,6 +489,8 @@ final class VendorKeepAlive {
                 // Fall back to system settings prompt.
             }
         }
-        toast.accept("请在系统设置中搜索" + safeName);
+        toast.accept(currentRomFamily() == RomFamily.HUAWEI_EMUI
+                ? "请在系统「设置 → 应用」或卓易通「我的 → 应用管理」中查找" + safeName
+                : "请在系统设置中搜索" + safeName);
     }
 }

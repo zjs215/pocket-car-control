@@ -25,7 +25,9 @@ import java.util.function.Consumer;
 /**
  * Detects Android 13+ (API 33+) sideloaded installations where {@code NotificationListenerService}
  * is initially greyed out by Enhanced Confirmation Mode ("Restricted settings / 受限设置"),
- * and presents a clear 3-step unlock wizard linking both Notification Access and App Info.
+ * presents a clear 3-step unlock wizard linking both Notification Access and App Info, and degrades
+ * gracefully on HarmonyOS NEXT (卓易通 / 出境易) containers where Android Notification Listener
+ * settings are absent or blocked.
  */
 final class RestrictedSettingsGuide {
     static final String PREFS_KEY_SKIP_GUIDE = "skipRestrictedNotificationGuide";
@@ -88,6 +90,12 @@ final class RestrictedSettingsGuide {
     }
 
     static String buildStepInstructions(VendorKeepAlive.RomFamily rom) {
+        if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
+            return "华为鸿蒙 / EMUI 对侧载安装应用的「通知使用权」有额外保护：\n\n"
+                    + "1. HarmonyOS 3.x / 4.x：若开关置灰或找不到入口，请先在「设置 → 系统和更新 → 纯净模式」关闭「增强防护」，"
+                    + "再通过下方按钮（或在系统设置顶部搜索「通知使用权」）找到口袋车控；若提示受限设置，请在应用信息右上角「⋮」点击「允许受限设置」。\n"
+                    + "2. HarmonyOS NEXT（5.0 / 6.0 纯血鸿蒙 + 卓易通 / 出境易）：兼容层容器暂未开放 Android「通知使用权」特殊权限入口（属系统限制，不影响手环/手表或车载蓝牙直连；常规蓝牙、位置与通知权限可在容器「我的 → 应用管理 → 口袋车控」开启）。";
+        }
         String allowMenuLocation = rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS
                 ? "滑到「应用信息」页面最底部（部分机型在右上角「⋮」菜单），点击「允许受限设置」并验证锁屏密码；"
                 : "在「应用信息」页面点击右上角「⋮」菜单（部分机型在页面底部），选择「允许受限设置」并验证锁屏密码；";
@@ -98,15 +106,31 @@ final class RestrictedSettingsGuide {
                 + "3. 开启权限：再次进入「通知使用权」，即可正常打开口袋车控开关。";
     }
 
+    static String notificationListenerFallbackMessage(VendorKeepAlive.RomFamily rom) {
+        if (rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI) {
+            return "当前系统未响应 Android「通知使用权」设置页：\n\n"
+                    + "• HarmonyOS NEXT（5.0 / 6.0 纯血鸿蒙 + 卓易通 / 出境易）：容器环境暂未提供 Android「通知使用权」特殊权限入口（属系统限制；常规蓝牙、定位与通知开关可在「卓易通 → 我的 → 应用管理 → 口袋车控」或下方「打开应用信息」中管理）。\n"
+                    + "• HarmonyOS 3.x / 4.x：请在系统「设置」顶部直接搜索「通知使用权」（路径：设置 → 隐私 / 安全 → 更多安全设置 → 通知使用权），若侧载被拦截请先关闭「纯净模式 → 增强防护」。";
+        }
+        return "当前系统未能直接打开「通知使用权」页面，请在系统设置顶部搜索「通知使用权」并允许口袋车控，或先打开应用信息检查特殊权限。";
+    }
+
+    static String notificationListenerFallbackToast(VendorKeepAlive.RomFamily rom) {
+        return rom == VendorKeepAlive.RomFamily.HUAWEI_EMUI
+                ? "未找到通知使用权入口：HarmonyOS 4.x 请在设置搜索「通知使用权」；纯血鸿蒙卓易通暂不支持该特殊权限"
+                : "请在系统设置中搜索通知使用权";
+    }
+
     static void openNotificationAccessOrGuide(Activity activity,
                                               ThemeDialogs dialogs,
                                               PhoneUiKit ui,
                                               SharedPreferences prefs,
                                               Consumer<String> toast) {
+        VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         boolean hasAccess = MiHomeNotificationListener.hasAccess(activity);
         boolean skipped = prefs != null && prefs.getBoolean(PREFS_KEY_SKIP_GUIDE, false);
         if (!shouldShowGuide(Build.VERSION.SDK_INT, hasAccess, isLikelySideloaded(activity), skipped)) {
-            launchNotificationListenerSettings(activity, toast);
+            launchNotificationListenerSettings(activity, dialogs, rom, toast);
             return;
         }
 
@@ -115,7 +139,7 @@ final class RestrictedSettingsGuide {
         body.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), ui.dp(8));
 
         TextView guideText = ui.text(
-                buildStepInstructions(VendorKeepAlive.currentRomFamily()),
+                buildStepInstructions(rom),
                 14, PhoneUiKit.MUTED, false);
         guideText.setLineSpacing(ui.dp(3), 1f);
         ui.add(body, guideText, 0);
@@ -123,7 +147,7 @@ final class RestrictedSettingsGuide {
         AlertDialog[] holder = new AlertDialog[1];
 
         ui.add(body, ui.button("第 1 / 3 步 · 去通知使用权", () -> {
-            launchNotificationListenerSettings(activity, toast);
+            launchNotificationListenerSettings(activity, dialogs, rom, toast);
         }), 12);
 
         ui.add(body, ui.button("第 2 步 · 去应用信息开启「允许受限设置」", () -> {
@@ -156,10 +180,29 @@ final class RestrictedSettingsGuide {
     }
 
     static void launchNotificationListenerSettings(Activity activity, Consumer<String> toast) {
+        launchNotificationListenerSettings(activity, null, VendorKeepAlive.currentRomFamily(), toast);
+    }
+
+    static void launchNotificationListenerSettings(Activity activity,
+                                                   ThemeDialogs dialogs,
+                                                   VendorKeepAlive.RomFamily rom,
+                                                   Consumer<String> toast) {
         try {
             activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-        } catch (ActivityNotFoundException unavailable) {
-            toast.accept("请在系统设置中搜索通知使用权");
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            if (dialogs != null) {
+                dialogs.builder()
+                        .setTitle("未打开「通知使用权」页面")
+                        .setMessage(notificationListenerFallbackMessage(rom))
+                        .setPositiveButton("打开应用信息",
+                                (dialog, which) -> VendorKeepAlive.openApplicationDetails(activity, toast))
+                        .setNegativeButton("知道了", null)
+                        .show();
+                return;
+            }
+            if (toast != null) {
+                toast.accept(notificationListenerFallbackToast(rom));
+            }
         }
     }
 }

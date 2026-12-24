@@ -302,4 +302,27 @@ public final class WidgetConfigurationPolicyTest {
         assertEquals("", WidgetConfigurationPolicy.unsupportedLegacyCardStatus("FAWVW", "mdk_mqb_widget_2x4"));
         assertEquals("", WidgetConfigurationPolicy.unsupportedLegacyCardHint("FAWVW", "mdk_mqb_widget_2x4", "一汽大众"));
     }
+
+    @Test public void huaweiHarmonyMissingProviderGuidanceAvoidsNonExistentAppListPermissionAndExplainsContainer() {
+        var huaweiMissing = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, false, false, VendorKeepAlive.RomFamily.HUAWEI_EMUI);
+        assertNull(huaweiMissing.switchTarget());
+        assertTrue(huaweiMissing.statusHint().contains("未申请「读取应用列表」权限"));
+        assertTrue(huaweiMissing.statusHint().contains("HarmonyOS NEXT"));
+        assertTrue(huaweiMissing.statusHint().contains("卓易通"));
+
+        var huaweiVisibleNoWidget = WidgetConfigurationPolicy.resolveMissingProviderGuidance(
+                BrandConfig.GALAXY, null, true, false, VendorKeepAlive.RomFamily.HUAWEI_EMUI);
+        assertTrue(huaweiVisibleNoWidget.statusHint().contains("卓易通"));
+
+        assertEquals("鸿蒙权限与小组件兼容说明",
+                WidgetConfigurationPolicy.missingProviderActionLabel(VendorKeepAlive.RomFamily.HUAWEI_EMUI));
+        assertEquals("打开应用权限设置",
+                WidgetConfigurationPolicy.missingProviderActionLabel(VendorKeepAlive.RomFamily.XIAOMI_HYPEROS));
+
+        String fullGuide = WidgetConfigurationPolicy.harmonyMissingWidgetGuideMessage("吉利银河");
+        assertTrue(fullGuide.contains("读取已安装应用列表"));
+        assertTrue(fullGuide.contains("ACTION_APPWIDGET_BIND"));
+        assertTrue(fullGuide.contains("纯净模式"));
+    }
 }
