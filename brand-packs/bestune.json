@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "BESTUNE",
   "name": "奔腾",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "5.4.2",
   "packageName": "com.qm.dms.mobile.jtclub",
@@ -11,10 +11,10 @@
   "certificate": "e5ddfa261990dda4ec094fe88d9470f7c48d9c307a1f0699d754ce444a6a6474",
   "layout": "d_life_2_widget_vehstate_4_2",
   "icon": {
-    "path": "bestune/v1/icon.webp",
+    "path": "bestune/v2/icon.webp",
     "sha256": "3845dafa0ebb7f06587e2fd5b5c9ffd1234d71a5fd0cfffc4fb2a581e19b2d7d"
   },
-  "changeNotes": "新增一汽奔腾（奔腾 YOMI）5.4.2 4x2/4x4 车控小组件试装适配（未真机验证，不跳前台）：支持车名、续航、电量/油量、实车图与时间同步，支持车锁、空调、制冷/升温、发动机、尾门、通风、天窗与寻车及蓝牙钥匙。",
+  "changeNotes": "奔腾 v2：修复官方 4x2/4x4 小组件车锁、后备箱、车窗通风与天窗图标方向反置问题（白底动作图标为待执行开锁/开启，深蓝高亮图标为已解锁/已开启待关闭），并补齐极速制冷/极速升温等车控图标别名。",
   "fields": {
     "vehicleName": "tv_series_name",
     "vehicleImage": [
@@ -64,10 +64,10 @@
         "id": "lock",
         "label": "车锁",
         "unlock": [
-          "ic_car_lock"
+          "ic_car_unlock"
         ],
         "lock": [
-          "ic_car_unlock"
+          "ic_car_lock"
         ]
       },
       {
@@ -75,31 +75,37 @@
         "label": "空调",
         "open": [
           "ic_air_conditioning",
-          "ic_air_power_normal"
+          "ic_air_power_normal",
+          "ic_air_condition_off"
         ],
         "close": [
           "ic_air_conditioning_open",
-          "ic_air_power_selected"
+          "ic_air_power_selected",
+          "ic_air_condition_on"
         ]
       },
       {
         "id": "cool",
         "label": "急速制冷",
         "open": [
-          "ic_rapid_cooling"
+          "ic_rapid_cooling",
+          "ic_extreme_cooling"
         ],
         "close": [
-          "ic_rapid_cooling_open"
+          "ic_rapid_cooling_open",
+          "ic_extreme_cooling_open"
         ]
       },
       {
         "id": "heat",
         "label": "急速升温",
         "open": [
-          "ic_rapid_hot"
+          "ic_rapid_hot",
+          "ic_extreme_hot"
         ],
         "close": [
-          "ic_rapid_hot_open"
+          "ic_rapid_hot_open",
+          "ic_extreme_hot_open"
         ]
       },
       {
@@ -116,30 +122,31 @@
         "id": "trunk",
         "label": "后备箱",
         "open": [
-          "ic_trunk_close"
+          "ic_trunk_open",
+          "ic_trunk_open_e311"
         ],
         "close": [
-          "ic_trunk_open"
+          "ic_trunk_close"
         ]
       },
       {
         "id": "window_vent",
         "label": "车窗通风",
         "open": [
-          "ic_window_close"
+          "ic_window_open"
         ],
         "close": [
-          "ic_window_open"
+          "ic_window_close"
         ]
       },
       {
         "id": "sunroof",
         "label": "天窗",
         "open": [
-          "ic_scuttle_close"
+          "ic_scuttle_open"
         ],
         "close": [
-          "ic_scuttle_open"
+          "ic_scuttle_close"
         ]
       },
       {
