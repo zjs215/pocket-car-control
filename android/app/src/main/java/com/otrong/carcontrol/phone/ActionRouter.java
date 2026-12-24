@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -1787,7 +1788,21 @@ if (app.brand.externalControl())
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(app.brand.packageName));
             enqueueLockedContinuation(app.brand.id, app.brand.packageName, externalCarApp(), action, launchIntent);
-            tryLaunchLockscreenRelay();
+            PowerManager.WakeLock relayWakeLock = acquireForegroundWakeLock();
+            try {
+                tryLaunchLockscreenRelay();
+            } finally {
+                if (relayWakeLock != null) {
+                    scheduleReleaseWakeLock(relayWakeLock);
+                }
+            }
+            if (!app.phoneVisible() && !ForegroundLaunchPolicy.canDrawOverlays(app)) {
+                String safeName = externalCarApp();
+                String resolvedName = (safeName == null || safeName.isEmpty()) ? "官方 App" : safeName;
+                app.appendEvent("建议开启悬浮窗以自动唤醒锁屏解锁",
+                        "开启悬浮窗与「后台弹出界面」（配合手表/手环蓝牙解锁）可锁屏自动接力；当前解锁手机或点锁屏通知即可续发" + resolvedName,
+                        false);
+            }
             confirmations.clearWearable();
             confirmations.clearMiHome();
             return new DispatchResult("dispatched", LockedActionQueue.queuedDispatchNote(externalCarApp(), action));
@@ -1906,7 +1921,7 @@ if (app.brand.externalControl())
             String safeName = (appName == null || appName.isEmpty()) ? "官方 App" : appName;
             app.appendEvent("需开启悬浮窗以自动拉起" + safeName,
                     "请在「授权确认」开启悬浮窗及后台弹出界面权限；本次可点通知横幅打开" + safeName, true);
-            postForegroundLaunchFallbackNotice(launchIntent, safeName, action, balOptions);
+            postForegroundLaunchFallbackNotice(launchIntent, safeName, action);
         }
     }
 
@@ -1945,7 +1960,7 @@ if (app.brand.externalControl())
                 if (LockedActionQueue.ACTION_CANCEL_QUEUED.equals(intent.getAction())) {
                     clearLockedContinuationQueue(true);
                 } else if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
-                    onUserUnlockedForQueuedAction();
+                    onUserUnlockedForQueuedAction(null);
                 }
             }
         };
@@ -1960,12 +1975,12 @@ if (app.brand.externalControl())
         lockedQueueReceiver = receiver;
     }
 
-    private void onUserUnlockedForQueuedAction() {
+    private boolean onUserUnlockedForQueuedAction(Activity relayCaller) {
         LockedActionQueue.PollOutcome outcome = lockedQueue.pollOnUnlock(
                 SystemClock.elapsedRealtime(), app.brand.id, app.isArmed());
         unregisterLockedQueueReceiverAndDismissNotice();
         if (outcome.status() != LockedActionQueue.PollStatus.READY_TO_RESUME || outcome.continuation() == null) {
-            return;
+            return false;
         }
         LockedActionQueue.QueuedContinuation slot = outcome.continuation();
         // Execute the official widget control exactly once on unlock (no prior lockscreen pre-tap).
@@ -1984,26 +1999,51 @@ if (app.brand.externalControl())
         if (sawActivity) {
             app.note("手机已解锁 · 已单次转交车控",
                     "已通过官方小组件打开" + slot.appName() + "执行「" + slot.action().label + "」", false);
-            return;
+            return false;
         }
         if (!clicked) {
             app.note("手机已解锁 · 待确认",
                     "未找到可点击的官方按钮，请在" + slot.appName() + "中核对「" + slot.action().label + "」", true);
-            return;
+            return false;
         }
         main.postDelayed(() -> {
-            Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
-                    app.getPackageManager().getLaunchIntentForPackage(slot.packageName()));
-            if (launchIntent == null) return;
-            Bundle balOptions = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
             try {
-                app.startActivity(launchIntent, balOptions);
-                app.note("手机已解锁 · 自动续发车控",
-                        "已自动拉起" + slot.appName() + "完成「" + slot.action().label + "」", false);
-            } catch (RuntimeException blocked) {
-                postForegroundLaunchFallbackNotice(launchIntent, slot.appName(), slot.action(), balOptions);
+                Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
+                        app.getPackageManager().getLaunchIntentForPackage(slot.packageName()));
+                if (launchIntent == null) return;
+                boolean liveRelay = relayCaller != null && !relayCaller.isFinishing() && !relayCaller.isDestroyed();
+                boolean appVisible = app.phoneVisible();
+                boolean overlayGranted = ForegroundLaunchPolicy.canDrawOverlays(app);
+                boolean launchThrew = false;
+                try {
+                    if (liveRelay) {
+                        relayCaller.startActivity(launchIntent);
+                        relayCaller.overridePendingTransition(0, 0);
+                    } else {
+                        app.startActivity(launchIntent, ForegroundLaunchPolicy.backgroundActivityLaunchOptions());
+                    }
+                } catch (RuntimeException blocked) {
+                    launchThrew = true;
+                    Log.w(TAG, "queued unlock official app launch rejected: " + blocked.getMessage());
+                }
+                if (ForegroundLaunchPolicy.shouldPostFallbackNoticeAfterLaunchAttempt(
+                        liveRelay, appVisible, overlayGranted, launchThrew)) {
+                    String safeName = (slot.appName() == null || slot.appName().isEmpty()) ? "官方 App" : slot.appName();
+                    app.appendEvent("需开启悬浮窗以自动拉起" + safeName,
+                            "请在「授权确认」开启悬浮窗及后台弹出界面权限；本次可点通知横幅打开" + safeName, true);
+                    postForegroundLaunchFallbackNotice(launchIntent, safeName, slot.action());
+                } else {
+                    app.note("手机已解锁 · 自动续发车控",
+                            "已自动拉起" + slot.appName() + "完成「" + slot.action().label + "」", false);
+                }
+            } finally {
+                if (relayCaller != null && !relayCaller.isFinishing() && !relayCaller.isDestroyed()) {
+                    relayCaller.finish();
+                    relayCaller.overridePendingTransition(0, 0);
+                }
             }
         }, ForegroundLaunchPolicy.POST_CLICK_LAUNCH_DELAY_MS);
+        return relayCaller != null;
     }
 
     private void clearLockedContinuationQueue(boolean logUserCancel) {
@@ -2029,62 +2069,77 @@ if (app.brand.externalControl())
     }
 
     private void postLockedContinuationNotice(LockedActionQueue.QueuedContinuation slot, Intent launchIntent) {
-        NotificationManager manager = app.getSystemService(NotificationManager.class);
-        if (manager == null || !manager.areNotificationsEnabled()) return;
-        manager.createNotificationChannel(new NotificationChannel(
-                FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
-        Bundle balOptions = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
-        PendingIntent openOfficial = PendingIntent.getActivity(
-                app,
-                LOCKED_QUEUE_NOTICE,
-                launchIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
-                balOptions);
-        Intent cancelIntent = new Intent(LockedActionQueue.ACTION_CANCEL_QUEUED)
-                .setPackage(app.getPackageName());
-        PendingIntent cancelPending = PendingIntent.getBroadcast(
-                app,
-                LOCKED_QUEUE_NOTICE + 100,
-                cancelIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        manager.notify(LOCKED_QUEUE_NOTICE, new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
-                .setSmallIcon(R.drawable.ic_garage)
-                .setContentTitle(LockedActionQueue.notificationTitle(slot.appName(), slot.action()))
-                .setContentText(LockedActionQueue.notificationBody(slot.appName()))
-                .setContentIntent(openOfficial)
-                .addAction(new Notification.Action.Builder(null, "取消续发", cancelPending).build())
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setAutoCancel(true)
-                .setTimeoutAfter(LockedActionQueue.TTL_MS)
-                .build());
+        try {
+            NotificationManager manager = app.getSystemService(NotificationManager.class);
+            if (manager == null || !manager.areNotificationsEnabled()) return;
+            manager.createNotificationChannel(new NotificationChannel(
+                    FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
+            Bundle creatorBalOptions = ForegroundLaunchPolicy.pendingIntentCreatorBackgroundActivityLaunchOptions();
+            PendingIntent openOfficial = launchIntent == null ? null : PendingIntent.getActivity(
+                    app,
+                    LOCKED_QUEUE_NOTICE,
+                    launchIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
+                    creatorBalOptions);
+            Intent cancelIntent = new Intent(LockedActionQueue.ACTION_CANCEL_QUEUED)
+                    .setPackage(app.getPackageName());
+            PendingIntent cancelPending = PendingIntent.getBroadcast(
+                    app,
+                    LOCKED_QUEUE_NOTICE + 100,
+                    cancelIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_garage)
+                    .setContentTitle(LockedActionQueue.notificationTitle(slot.appName(), slot.action()))
+                    .setContentText(LockedActionQueue.notificationBody(slot.appName()))
+                    .addAction(new Notification.Action.Builder(null, "取消续发", cancelPending).build())
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(LockedActionQueue.TTL_MS);
+            if (openOfficial != null) {
+                builder.setContentIntent(openOfficial);
+            }
+            manager.notify(LOCKED_QUEUE_NOTICE, builder.build());
+        } catch (RuntimeException failed) {
+            Log.w(TAG, "locked continuation notice failed: " + failed.getMessage());
+        }
     }
 
-    private void postForegroundLaunchFallbackNotice(Intent launchIntent, String appName,
-                                                    CarAction action, Bundle balOptions) {
-        NotificationManager manager = app.getSystemService(NotificationManager.class);
-        if (manager == null || !manager.areNotificationsEnabled()) return;
-        manager.createNotificationChannel(new NotificationChannel(
-                FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
-        PendingIntent openOfficial = PendingIntent.getActivity(
-                app,
-                FOREGROUND_LAUNCH_NOTICE,
-                launchIntent,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
-                balOptions);
-        String actionLabel = action == null ? "车控" : action.label;
-        manager.notify(FOREGROUND_LAUNCH_NOTICE, new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
-                .setSmallIcon(R.drawable.ic_garage)
-                .setContentTitle("点此打开" + appName + "完成「" + actionLabel + "」")
-                .setContentText("指令已送达小组件；授予悬浮窗与后台弹出界面权限后可全自动拉起")
-                .setContentIntent(openOfficial)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setAutoCancel(true)
-                .setTimeoutAfter(25_000L)
-                .build());
+    private void postForegroundLaunchFallbackNotice(Intent launchIntent, String appName, CarAction action) {
+        if (launchIntent == null) return;
+        try {
+            NotificationManager manager = app.getSystemService(NotificationManager.class);
+            if (manager == null || !manager.areNotificationsEnabled()) return;
+            manager.createNotificationChannel(new NotificationChannel(
+                    FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
+            Bundle creatorBalOptions = ForegroundLaunchPolicy.pendingIntentCreatorBackgroundActivityLaunchOptions();
+            PendingIntent openOfficial = PendingIntent.getActivity(
+                    app,
+                    FOREGROUND_LAUNCH_NOTICE,
+                    launchIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
+                    creatorBalOptions);
+            String actionLabel = action == null ? "车控" : action.label;
+            manager.notify(FOREGROUND_LAUNCH_NOTICE, new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_garage)
+                    .setContentTitle("点此打开" + appName + "完成「" + actionLabel + "」")
+                    .setContentText("指令已送达小组件；授予悬浮窗与后台弹出界面权限后可全自动拉起")
+                    .setContentIntent(openOfficial)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(25_000L)
+                    .build());
+        } catch (RuntimeException failed) {
+            Log.w(TAG, "foreground fallback notice failed: " + failed.getMessage());
+        }
     }
 
     void onLockscreenRelayUnlocked() {
-        onUserUnlockedForQueuedAction();
+        onUserUnlockedForQueuedAction(null);
+    }
+
+    boolean onLockscreenRelayUnlocked(Activity relayCaller) {
+        return onUserUnlockedForQueuedAction(relayCaller);
     }
 
     void onLockscreenRelayCancelled(String reason) {

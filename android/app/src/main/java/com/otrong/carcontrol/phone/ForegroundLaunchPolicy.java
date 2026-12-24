@@ -2,12 +2,15 @@ package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcel;
 import android.provider.Settings;
 
 import java.util.function.Consumer;
@@ -19,7 +22,7 @@ import java.util.function.Consumer;
  *
  * <p>Foreground launch is always opt-in via user settings so pure background-broadcast brands are
  * completely unaffected. When enabled, widget clicks inject Android 14+ BAL opt-in options and
- * follow up with an active launcher handoff so queued commands (e.g. Chery remote engine start)
+ * follow up with an active launcher handoff so queued commands (e.g. Changan / Chery)
  * execute immediately without requiring the user to manually tap the official app icon.
  */
 final class ForegroundLaunchPolicy {
@@ -118,6 +121,14 @@ final class ForegroundLaunchPolicy {
         return launchSettingChanged && foregroundLaunchEnabled && !overlayPermissionGranted;
     }
 
+    static boolean shouldPostFallbackNoticeAfterLaunchAttempt(boolean launchedViaForegroundRelay,
+                                                              boolean appVisible,
+                                                              boolean overlayGranted,
+                                                              boolean launchThrewException) {
+        if (launchThrewException) return true;
+        return !launchedViaForegroundRelay && !appVisible && !overlayGranted;
+    }
+
     static int requiredLaunchFlags() {
         return LAUNCH_INTENT_FLAGS;
     }
@@ -133,20 +144,48 @@ final class ForegroundLaunchPolicy {
     }
 
     @SuppressWarnings("deprecation")
+    static int backgroundActivityStartModeForSdk(int sdkInt) {
+        if (sdkInt >= 36) {
+            return ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS;
+        }
+        if (sdkInt >= 34) {
+            return ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+        }
+        return ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
+    }
+
+    /**
+     * Sender-side BAL opt-in bundle for sending an existing {@link PendingIntent} /
+     * {@link IntentSender} (e.g. {@code Context.startIntentSender} or widget configure launch).
+     *
+     * <p>Must NEVER be passed into {@code PendingIntent.getActivity(..., options)}, where Android
+     * {@code targetSdk >= 35} enforces {@code PENDING_INTENT_OPTIONS_CHECK} and throws
+     * {@code IllegalArgumentException}. Use
+     * {@link #pendingIntentCreatorBackgroundActivityLaunchOptions()} when creating a
+     * {@link PendingIntent}.
+     */
     static Bundle backgroundActivityLaunchOptions() {
-        if (Build.VERSION.SDK_INT >= 36) {
-            return ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS)
-                    .toBundle();
+        if (Build.VERSION.SDK_INT < 34) {
+            return null;
         }
-        if (Build.VERSION.SDK_INT >= 34) {
-            return ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                    .toBundle();
+        return ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                        backgroundActivityStartModeForSdk(Build.VERSION.SDK_INT))
+                .toBundle();
+    }
+
+    /**
+     * Creator-side BAL opt-in bundle for creating an Activity {@link PendingIntent} via
+     * {@code PendingIntent.getActivity(context, requestCode, intent, flags, options)}.
+     */
+    static Bundle pendingIntentCreatorBackgroundActivityLaunchOptions() {
+        if (Build.VERSION.SDK_INT < 34) {
+            return null;
         }
-        return null;
+        return ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(
+                        backgroundActivityStartModeForSdk(Build.VERSION.SDK_INT))
+                .toBundle();
     }
 
     static Bundle mergeBackgroundActivityLaunchOptions(Bundle existingOptions) {
@@ -156,6 +195,33 @@ final class ForegroundLaunchPolicy {
         Bundle merged = new Bundle(existingOptions);
         merged.putAll(bal);
         return merged;
+    }
+
+    static boolean isActivityPendingIntent(Boolean pendingIntentIsActivity) {
+        return Boolean.TRUE.equals(pendingIntentIsActivity);
+    }
+
+    /**
+     * Checks whether a widget {@link IntentSender} intercepted in {@code Context.startIntentSender}
+     * actually launches an {@link Activity} (vs. {@code PendingIntent.getBroadcast} /
+     * {@code getService}, which Android {@code RemoteViews} also dispatches via
+     * {@code Context.startIntentSender}).
+     */
+    static boolean isActivityIntentSender(IntentSender sender) {
+        if (sender == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return false;
+        }
+        Parcel parcel = Parcel.obtain();
+        try {
+            IntentSender.writeIntentSenderOrNullToParcel(sender, parcel);
+            parcel.setDataPosition(0);
+            PendingIntent pendingIntent = PendingIntent.readPendingIntentOrNullFromParcel(parcel);
+            return isActivityPendingIntent(pendingIntent != null ? pendingIntent.isActivity() : null);
+        } catch (RuntimeException ignored) {
+            return false;
+        } finally {
+            parcel.recycle();
+        }
     }
 
     static boolean canDrawOverlays(Context context) {
