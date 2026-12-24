@@ -21,6 +21,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -486,6 +487,90 @@ public final class MainActivity extends Activity {
             toast("当前系统无法打开文件选择器");
             return false;
         }
+    }
+
+    void openQuarkBrandPacks() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BrandCatalog.QUARK_SHARE_URL)));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", BrandCatalog.QUARK_SHARE_URL));
+            }
+            toast("未找到可用浏览器，已复制夸克网盘链接：" + BrandCatalog.QUARK_SHARE_URL);
+        }
+    }
+
+    private List<BrandConfig> installedExternalBrandConfigs() {
+        List<BrandConfig> externals = new ArrayList<>();
+        if (app != null) {
+            for (BrandConfig option : app.brandOptions()) {
+                if (option != null && option.external()) {
+                    externals.add(option);
+                }
+            }
+        }
+        return externals;
+    }
+
+    private List<BrandCatalog.Entry> availableCachedCatalogEntries() {
+        if (brandCenter != null) {
+            List<BrandCatalog.Entry> live = brandCenter.currentCatalogEntries();
+            if (live != null && !live.isEmpty()) return live;
+        }
+        return BrandCatalog.readCachedEntries(this);
+    }
+
+    BrandDirectory.ExistingBrandMatch findExistingBrandByPackage(String packageName) {
+        return BrandDirectory.findExistingBrandByPackage(
+                packageName,
+                BrandConfig.options(),
+                installedExternalBrandConfigs(),
+                availableCachedCatalogEntries());
+    }
+
+    BrandDirectory.ExistingBrandMatch findExistingBrandForUnlisted(String packageName, String summaryText) {
+        List<BrandConfig> builtIns = BrandConfig.options();
+        List<BrandConfig> externals = installedExternalBrandConfigs();
+        List<BrandCatalog.Entry> cached = availableCachedCatalogEntries();
+        BrandDirectory.ExistingBrandMatch byPkg = BrandDirectory.findExistingBrandByPackage(
+                packageName, builtIns, externals, cached);
+        if (byPkg != null) return byPkg;
+        return BrandDirectory.findExistingBrandInText(summaryText, builtIns, externals, cached);
+    }
+
+    void openBrandCenterForExistingMatch(BrandDirectory.ExistingBrandMatch match) {
+        setSettingsOpen(false);
+        if (ledger != null && ledger.pageOpen()) {
+            setLedgerOpen(false);
+        }
+        if (brandCenter != null) {
+            brandCenter.focusExistingBrand(match);
+        }
+    }
+
+    void showExistingBrandGuideDialog(BrandDirectory.ExistingBrandMatch match, Runnable onCancelBack) {
+        if (match == null || isFinishing() || isDestroyed()) return;
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle("「" + match.displayName() + "」已有适配支持")
+                .setMessage(BrandDirectory.buildExistingBrandGuidanceMessage(match))
+                .setNegativeButton("返回", (d, w) -> {
+                    if (onCancelBack != null) onCancelBack.run();
+                });
+        if (match.isReadyOnDevice()) {
+            builder.setPositiveButton("去品牌中心启用", (d, w) -> openBrandCenterForExistingMatch(match));
+        } else {
+            builder.setNeutralButton("去品牌中心下载/导入", (d, w) -> openBrandCenterForExistingMatch(match));
+            builder.setPositiveButton("去夸克网盘下载", (d, w) -> {
+                openBrandCenterForExistingMatch(match);
+                openQuarkBrandPacks();
+            });
+        }
+        AlertDialog shown = builder.create();
+        shown.setOnCancelListener(d -> {
+            if (onCancelBack != null) onCancelBack.run();
+        });
+        shown.show();
     }
 
     void confirmBrandChange(BrandConfig selected) {
