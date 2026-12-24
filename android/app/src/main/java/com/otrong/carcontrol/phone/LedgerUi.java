@@ -157,9 +157,9 @@ final class LedgerUi {
         chip.setAllCaps(false);
         chip.setMinWidth(0);
         chip.setMinimumWidth(0);
-        chip.setMinHeight(dp(35));
-        chip.setMinimumHeight(dp(35));
-        chip.setPadding(dp(category == null ? 13 : 11), dp(4), dp(13), dp(4));
+        chip.setMinHeight(dp(34));
+        chip.setMinimumHeight(dp(34));
+        chip.setPadding(dp(category == null ? 15 : 12), dp(4), dp(15), dp(4));
         chip.setTextSize(12.5f);
         chip.setStateListAnimator(null);
         chip.setCompoundDrawablePadding(dp(5));
@@ -179,15 +179,15 @@ final class LedgerUi {
             }
 
             int activeFill = category != null ? withAlpha(accent, day ? 0x1A : 0x28) : colors.primary();
-            int activeStroke = category != null ? withAlpha(accent, day ? 0x88 : 0xAA) : accent;
-            int idleFill = colors.control();
-            int idleStroke = day ? 0x14111827 : 0x1AFFFFFF;
+            int activeStroke = category != null ? withAlpha(accent, day ? 0x88 : 0xAA) : withAlpha(accent, day ? 0x7A : 0x9E);
+            int idleFill = day ? 0xB8FFFFFF : colors.control();
+            int idleStroke = day ? 0x18111827 : 0x1EFFFFFF;
 
             StateListDrawable bg = new StateListDrawable();
-            bg.addState(new int[]{android.R.attr.state_activated}, squircle(activeFill, 18, activeStroke));
-            bg.addState(new int[0], squircle(idleFill, 18, idleStroke));
+            bg.addState(new int[]{android.R.attr.state_activated}, pillDrawable(activeFill, activeStroke));
+            bg.addState(new int[0], pillDrawable(idleFill, idleStroke));
             target.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf(withAlpha(accent, 0x26)), bg, null));
+                    ColorStateList.valueOf(withAlpha(accent, 0x24)), bg, pillDrawable(Color.WHITE, 0)));
         });
         MiuixUiPrimitives.attachSpringPress(chip);
         chip.setOnClickListener(view -> click.run());
@@ -195,6 +195,10 @@ final class LedgerUi {
     }
 
     Button glowPillButton(String title, int iconRes, boolean chargeAccent, Runnable click) {
+        return glowPillButton(title, iconRes, chargeAccent, false, click);
+    }
+
+    Button glowPillButton(String title, int iconRes, boolean chargeAccent, boolean solidFill, Runnable click) {
         Button pill = new Button(activity);
         pill.setText(title);
         pill.setAllCaps(false);
@@ -202,28 +206,43 @@ final class LedgerUi {
         pill.setMinimumWidth(0);
         pill.setMinHeight(dp(34));
         pill.setMinimumHeight(dp(34));
-        pill.setPadding(dp(11), dp(3), dp(12), dp(3));
+        pill.setPadding(dp(12), dp(3), dp(13.5f), dp(3));
         pill.setTextSize(12.5f);
         pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         pill.setStateListAnimator(null);
-        pill.setCompoundDrawablePadding(dp(4));
+        pill.setCompoundDrawablePadding(dp(4.5f));
         theme.bind(pill, (target, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             ThemeStyles.Palette colors = colors(palette);
             int accent = chargeAccent ? LedgerEntry.Category.CHARGE.colorForDay(day) : colors.accent();
-            ((TextView) target).setTextColor(accent);
+            int fg = solidFill ? Color.WHITE : accent;
+            ((TextView) target).setTextColor(fg);
             if (iconRes != 0) {
                 Drawable icon = activity.getDrawable(iconRes).mutate();
-                icon.setBounds(0, 0, dp(15), dp(15));
-                icon.setTint(accent);
+                icon.setBounds(0, 0, dp(14.5f), dp(14.5f));
+                icon.setTint(fg);
                 ((Button) target).setCompoundDrawablesRelative(icon, null, null, null);
             }
-            int fill = withAlpha(accent, day ? 0x18 : 0x26);
-            int stroke = withAlpha(accent, day ? 0x55 : 0x72);
+            Drawable background;
+            if (solidFill) {
+                int startCol = day ? 0xFF10B981 : 0xFF14C68A;
+                int endCol = day ? 0xFF0C9463 : 0xFF2584FF;
+                GradientDrawable grad = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{startCol, endCol});
+                grad.setCornerRadius(dp(999));
+                grad.setStroke(Math.max(1, dp(1f)), 0x38FFFFFF);
+                background = grad;
+            } else {
+                int fill = withAlpha(accent, day ? 0x16 : 0x24);
+                int stroke = withAlpha(accent, day ? 0x48 : 0x6A);
+                background = pillDrawable(fill, stroke);
+            }
+            int ripple = solidFill ? 0x36FFFFFF : withAlpha(accent, 0x26);
             target.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf(withAlpha(accent, 0x2A)),
-                    squircle(fill, 99, stroke),
-                    squircle(Color.WHITE, 99, 0)));
+                    ColorStateList.valueOf(ripple),
+                    background,
+                    pillDrawable(Color.WHITE, 0)));
         });
         MiuixUiPrimitives.attachSpringPress(pill);
         pill.setOnClickListener(v -> click.run());
@@ -236,18 +255,25 @@ final class LedgerUi {
         button.setTooltipText(description);
         button.setImageResource(iconRes);
         button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        button.setPadding(dp(9), dp(9), dp(9), dp(9));
+        button.setPadding(dp(8.5f), dp(8.5f), dp(9.5f), dp(8.5f));
         button.setStateListAnimator(null);
         theme.bind(button, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             ThemeStyles.Palette colors = colors(palette);
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(colors.ink()));
-            int fill = day ? 0xB8E8EEF8 : 0x7A24314A;
-            int stroke = day ? 0x22111827 : 0x30FFFFFF;
+            int fill = day ? 0xCCFFFFFF : 0x72223049;
+            int stroke = day ? 0x1C111827 : 0x2EFFFFFF;
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(fill);
+            circle.setStroke(Math.max(1, dp(1f)), stroke);
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
             view.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)),
-                    squircle(fill, 20, stroke),
-                    squircle(Color.WHITE, 20, 0)));
+                    circle,
+                    mask));
         });
         MiuixUiPrimitives.attachSpringPress(button);
         button.setOnClickListener(v -> click.run());
@@ -368,12 +394,12 @@ final class LedgerUi {
         tag.setText(label);
         tag.setTextSize(10.2f);
         tag.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        tag.setPadding(dp(6.5f), dp(1.5f), dp(6.5f), dp(1.5f));
+        tag.setPadding(dp(7f), dp(1.8f), dp(7f), dp(1.8f));
         theme.bind(tag, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             int tint = category != null ? categoryTint(category, palette) : colors(palette).accent();
             ((TextView) view).setTextColor(tint);
-            view.setBackground(squircle(withAlpha(tint, day ? 0x18 : 0x26), 8, withAlpha(tint, day ? 0x36 : 0x48)));
+            view.setBackground(pillDrawable(withAlpha(tint, day ? 0x18 : 0x26), withAlpha(tint, day ? 0x36 : 0x48)));
         });
         return tag;
     }
@@ -383,7 +409,7 @@ final class LedgerUi {
         pill.setText(initialText);
         pill.setTextSize(11.5f);
         pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        pill.setPadding(dp(11), dp(5), dp(11), dp(5));
         theme.bind(pill, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             int tint = accentCategory != null ? categoryTint(accentCategory, palette) : colors(palette).accent();
@@ -460,8 +486,8 @@ final class LedgerUi {
             ThemeStyles.Palette colors = colors(palette);
             if (highlight) {
                 int chargeTint = LedgerEntry.Category.CHARGE.colorForDay(day);
-                int fill = day ? 0xD8F2F8FF : 0xB8142238;
-                int stroke = withAlpha(chargeTint, day ? 0x3A : 0x52);
+                int fill = day ? 0xDCF6FAFF : 0xB8142238;
+                int stroke = withAlpha(chargeTint, day ? 0x32 : 0x50);
                 view.setBackground(squircle(fill, 24, stroke));
             } else {
                 int stroke = MiuixUiPrimitives.cardStrokeFor(palette);
@@ -492,7 +518,7 @@ final class LedgerUi {
         pill.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         theme.bind(pill, (target, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
-            target.setBackground(squircle(day ? 0x2A11141C : 0x45FFFFFF, 99, 0));
+            target.setBackground(pillDrawable(day ? 0x2A11141C : 0x45FFFFFF, 0));
         });
         area.addView(pill, new LinearLayout.LayoutParams(dp(40), dp(4.5f)));
         if (onSwipeDismiss != null) {
@@ -600,6 +626,17 @@ final class LedgerUi {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.8f)));
         lp.setMarginStart(dp(46));
         parent.addView(divider, lp);
+    }
+
+    GradientDrawable pillDrawable(int fill, int stroke) {
+        GradientDrawable pill = new GradientDrawable();
+        pill.setShape(GradientDrawable.RECTANGLE);
+        pill.setCornerRadius(dp(999));
+        pill.setColor(fill);
+        if (stroke != 0) {
+            pill.setStroke(Math.max(1, dp(1f)), stroke);
+        }
+        return pill;
     }
 
     Drawable squircle(int fill, int radiusDp, int stroke) {

@@ -204,4 +204,18 @@ public class LedgerAnalyticsTest {
             }
         }
     }
+
+    @Test
+    public void ledgerHeaderRemainsTransparentAtTopAndUsesLightBaseInDayMode() {
+        assertEquals(0f, MiuixUiPrimitives.headerCollapseFraction(0, 144), 0.0001f);
+        assertEquals(0.5f, MiuixUiPrimitives.headerCollapseFraction(72, 144), 0.0001f);
+        assertEquals(1f, MiuixUiPrimitives.headerCollapseFraction(200, 144), 0.0001f);
+
+        int dayFallback = LedgerUi.colors(com.otrong.carcontrol.appearance.ThemeStyles.DAY).background();
+        int nightFallback = LedgerUi.colors(com.otrong.carcontrol.appearance.ThemeStyles.NIGHT).background();
+        assertEquals(MiuixUiPrimitives.LIGHT_BG, dayFallback);
+        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_BG, nightFallback);
+        assertTrue((MiuixUiPrimitives.glassChromeFill(
+                com.otrong.carcontrol.appearance.ThemeStyles.DAY, true, true) & 0x00FFFFFF) == 0x00F5F8FE);
+    }
 }
