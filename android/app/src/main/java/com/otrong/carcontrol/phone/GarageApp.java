@@ -1250,8 +1250,27 @@ public final class GarageApp extends Application {
         return WearDialConfig.candidateActions(brand, live, cachedMapped, wearDialSnapshot().brandProfile());
     }
 
+    List<CarAction> wearDialDefaultCandidateActions() {
+        Map<CarAction, BrandAdapter.Control> live = widgets == null ? Map.of() : widgets.resolve();
+        JSONObject saved = (!brand.external() && widgets != null) ? widgets.cachedWearReading(false) : null;
+        JSONArray cachedMapped = saved == null ? null : saved.optJSONArray("mapped");
+        return WearDialConfig.defaultCandidateActions(brand, live, cachedMapped);
+    }
+
     Map<CarAction, BrandAdapter.Control> resolveLiveControlsSnapshot() {
         return widgets == null ? Map.of() : widgets.resolve();
+    }
+
+    String officialCardVehicleName() {
+        return widgets == null ? "" : widgets.officialCardVehicleName();
+    }
+
+    List<String> connectedWearDevices() {
+        return link == null ? List.of() : link.connectedDevices();
+    }
+
+    boolean hasActiveWearSession() {
+        return link != null && link.hasActiveWearSessions();
     }
 
     VehicleStatus currentVehicleReading() {

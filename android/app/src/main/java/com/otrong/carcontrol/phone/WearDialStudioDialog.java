@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -10,14 +11,22 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -39,30 +48,21 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Interactive phone-side studio dialog for customizing wearable dial layout, car-image mode
- * (official widget, off, or custom album photo with automatic studio-backdrop cutout),
- * S/M/L typography scale, primary range metric, energy bars,
- * title/footer density, and per-brand control button ordering, visibility, and 1..4-character
- * custom short labels.
+ * Interactive Xiaomi HyperOS (MIUIX) bottom-sheet studio for customizing phone cockpit card &amp;
+ * wearable dial appearance, car-image mode (official widget, custom album cutout, or pure big-numeral),
+ * S/M/L typography scale, primary range metric, energy bars, status density, and per-vehicle control
+ * slot ordering, visibility, and 1..4-character custom short labels.
+ *
+ * <p>Architecture highlights:
+ * <ul>
+ *   <li>Pinned real-time preview stage (never scrolls out of view) with lightweight ghost viewport
+ *       chips ({@code 手机座舱 / 圆表 / 方表 / 手环 / 胶囊}) visually distinct from persisted settings;</li>
+ *   <li>Two-tab segmented body ({@code 画面与读数} | {@code 按键与车名}) eliminating nested single-choice
+ *       popup dialogs and keeping the sheet compact;</li>
+ *   <li>Draft-safe non-dismissing {@code 恢复默认} action and online/offline wearable sync receipts.</li>
+ * </ul>
  */
 final class WearDialStudioDialog {
-    private enum PreviewFrame {
-        ROUND("圆表"),
-        SQUARE("方表"),
-        RECT("手环直屏"),
-        CAPSULE("胶囊屏");
-
-        final String label;
-
-        PreviewFrame(String label) {
-            this.label = label;
-        }
-
-        static PreviewFrame defaultFor(WearDeviceMode mode) {
-            if (mode == WearDeviceMode.XIAOMI_VELA) return RECT;
-            return ROUND;
-        }
-    }
 
     private final Activity activity;
     private final GarageApp app;
@@ -72,7 +72,8 @@ final class WearDialStudioDialog {
     private final Runnable onChanged;
     private final Consumer<Consumer<Uri>> imagePickerLauncher;
 
-    private PreviewFrame previewFrame;
+    private WearDialStudioModel.PreviewFrame previewFrame;
+    private WearDialStudioModel.StudioTab activeTab = WearDialStudioModel.StudioTab.VISUAL;
     private WearDialConfig.CarMode draftCarMode;
     private WearDialConfig.TextScale draftScale;
     private WearDialConfig.HeroMetric draftHeroMetric;
@@ -89,25 +90,45 @@ final class WearDialStudioDialog {
     private boolean officialPreviewLoaded;
     private boolean dialogOpen;
 
+    private final List<CarAction> defaultOrder;
     private final List<CarAction> draftOrder = new ArrayList<>();
     private final Set<String> draftHidden = new LinkedHashSet<>();
     private final Map<String, String> draftLabels = new LinkedHashMap<>();
     private final Map<CarAction, BrandAdapter.Control> liveControls;
 
     private MiniDialPreviewView previewView;
-    private final List<Button> frameButtons = new ArrayList<>(4);
-    private final List<Button> scaleButtons = new ArrayList<>(3);
-    private Button carModeButton;
+    private TextView onlineSyncBadgeView;
+    private TextView viewportCaptionView;
+    private final List<Button> frameButtons = new ArrayList<>(5);
+    private Button visualTabButton;
+    private Button controlsTabButton;
+    private LinearLayout visualTabContainer;
+    private LinearLayout controlsTabContainer;
+    private MaxHeightScrollView bodyScroll;
+
+    private TextView presetStatusView;
+    private final List<Button> presetButtons = new ArrayList<>(3);
+    private final List<Button> carModeButtons = new ArrayList<>(3);
+    private LinearLayout customImageStrip;
+    private ImageView customImageThumbView;
+    private TextView customImageStatusView;
     private TextView carModeHintView;
-    private Button pickCarImageButton;
-    private Button clearCarImageButton;
-    private Button heroMetricButton;
+
+    private final List<Button> scaleButtons = new ArrayList<>(3);
+    private final List<WearDialConfig.HeroMetric> heroChoices;
+    private final List<Button> heroButtons = new ArrayList<>(5);
+
     private Switch energyBarsSwitch;
-    private Switch showTitleSwitch;
-    private Button vehicleNameButton;
     private Switch minimalMetaSwitch;
     private Switch showSettingsSwitch;
+
+    private Switch showTitleSwitch;
+    private LinearLayout vehicleNameEditorRow;
+    private EditText vehicleNameInput;
+    private Button resetVehicleNameButton;
+    private TextView slotsSummaryView;
     private ReorderableRows slotRowsView;
+    private Button neutralResetButton;
     private boolean syncingControls;
 
     private WearDialStudioDialog(
@@ -117,7 +138,8 @@ final class WearDialStudioDialog {
             PhoneUiKit ui,
             Consumer<String> toast,
             Runnable onChanged,
-            Consumer<Consumer<Uri>> imagePickerLauncher) {
+            Consumer<Consumer<Uri>> imagePickerLauncher,
+            WearDialStudioModel.EntrySource entrySource) {
         this.activity = activity;
         this.app = app;
         this.dialogs = dialogs;
@@ -128,20 +150,23 @@ final class WearDialStudioDialog {
 
         WearDialConfig.Snapshot snapshot = app.wearDialSnapshot();
         WearDialConfig.BrandProfile profile = snapshot.brandProfile();
-        this.previewFrame = PreviewFrame.defaultFor(app.wearDeviceMode());
+        this.previewFrame = WearDialStudioModel.PreviewFrame.defaultFor(entrySource, app.wearDeviceMode());
         this.draftCarMode = profile.carMode();
         if (this.draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
             this.draftCarMode = WearDialConfig.CarMode.AUTO;
         }
         this.draftScale = snapshot.textScale();
-        this.draftHeroMetric = profile.heroMetric();
+        this.draftHeroMetric = WearDialStudioModel.sanitizeHeroMetric(
+                profile.heroMetric(), app.brand.vehicleType());
         this.draftShowBars = profile.showEnergyBars();
         this.draftShowTitle = profile.showTitle();
         this.draftMinimalMeta = profile.minimalMeta();
         this.draftShowSettings = profile.showSettings();
         this.draftVehicleName = app.vehicleName();
         this.liveControls = app.resolveLiveControlsSnapshot();
+        this.heroChoices = WearDialStudioModel.availableHeroMetrics(app.brand.vehicleType());
 
+        this.defaultOrder = app.wearDialDefaultCandidateActions();
         List<CarAction> candidates = app.wearDialCandidateActions();
         this.draftOrder.addAll(candidates);
         for (CarAction candidate : candidates) {
@@ -163,75 +188,243 @@ final class WearDialStudioDialog {
             Consumer<String> toast,
             Runnable onChanged,
             Consumer<Consumer<Uri>> imagePickerLauncher) {
-        new WearDialStudioDialog(activity, app, dialogs, ui, toast, onChanged, imagePickerLauncher).open();
+        show(activity, app, dialogs, ui, toast, onChanged, imagePickerLauncher,
+                WearDialStudioModel.EntrySource.COCKPIT);
+    }
+
+    static void show(
+            Activity activity,
+            GarageApp app,
+            ThemeDialogs dialogs,
+            PhoneUiKit ui,
+            Consumer<String> toast,
+            Runnable onChanged,
+            Consumer<Consumer<Uri>> imagePickerLauncher,
+            WearDialStudioModel.EntrySource entrySource) {
+        new WearDialStudioDialog(
+                activity,
+                app,
+                dialogs,
+                ui,
+                toast,
+                onChanged,
+                imagePickerLauncher,
+                entrySource == null ? WearDialStudioModel.EntrySource.COCKPIT : entrySource).open();
     }
 
     private void open() {
         dialogOpen = true;
-        ScrollView scroll = new ScrollView(dialogs.context());
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout root = ui.column();
-        root.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(12));
-        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout outerRoot = ui.column();
+        outerRoot.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        outerRoot.setFocusableInTouchMode(true);
+        outerRoot.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4));
 
-        // 1. Form-factor preview switcher + live mini-dial preview canvas
-        LinearLayout frameTabs = ui.row();
-        for (int i = 0; i < PreviewFrame.values().length; i++) {
-            PreviewFrame frame = PreviewFrame.values()[i];
-            Button tab = compactPillButton(frame.label, () -> {
+        // 1. Pinned Top Preview Stage (never scrolls out of view)
+        LinearLayout stageCard = buildPinnedPreviewStage();
+        ui.add(outerRoot, stageCard, 0);
+
+        // 2. Pinned Two-Tab Segmented Switcher (画面与读数 | 按键与车名)
+        LinearLayout tabBar = buildSegmentedTabBar();
+        ui.add(outerRoot, tabBar, 8);
+
+        // 3. Clamped Scrollable Tab Body (keeps both top preview & bottom action buttons visible)
+        int screenHeightPx = activity.getResources().getDisplayMetrics().heightPixels;
+        int maxBodyHeightPx = Math.max(ui.dp(200), Math.min(ui.dp(340), (int) (screenHeightPx * 0.41f)));
+        bodyScroll = new MaxHeightScrollView(dialogs.context(), maxBodyHeightPx);
+        bodyScroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout scrollContent = ui.column();
+        scrollContent.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        bodyScroll.addView(scrollContent, new ScrollView.LayoutParams(-1, -2));
+
+        visualTabContainer = buildVisualAndMetricTab();
+        controlsTabContainer = buildControlsAndNameTab();
+        scrollContent.addView(visualTabContainer, new LinearLayout.LayoutParams(-1, -2));
+        scrollContent.addView(controlsTabContainer, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, -2);
+        scrollLp.topMargin = ui.dp(2);
+        outerRoot.addView(bodyScroll, scrollLp);
+
+        refreshUiState();
+
+        AlertDialog alertDialog = dialogs.builder()
+                .setTitle("自定义座舱与穿戴表盘")
+                .setView(outerRoot)
+                .setNeutralButton("恢复默认", null)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (d, w) -> commitChanges())
+                .show();
+
+        neutralResetButton = alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (neutralResetButton != null) {
+            neutralResetButton.setOnClickListener(v -> resetDraftToDefaults());
+            updateNeutralResetButtonState();
+        }
+
+        alertDialog.setOnDismissListener(d -> {
+            dialogOpen = false;
+            recyclePreviewBitmaps();
+        });
+    }
+
+    private LinearLayout buildPinnedPreviewStage() {
+        LinearLayout stage = ui.column();
+        stage.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9));
+        ui.bindSurface(stage, PhoneUiKit.CONTROL, 16);
+
+        LinearLayout metaRow = ui.row();
+        TextView stageTitle = ui.text("实时预览", 12, PhoneUiKit.INK, true);
+        metaRow.addView(stageTitle);
+        onlineSyncBadgeView = ui.text("", 11, PhoneUiKit.MINT, false);
+        onlineSyncBadgeView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        onlineSyncBadgeView.setSingleLine(true);
+        onlineSyncBadgeView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        badgeLp.setMarginStart(ui.dp(8));
+        metaRow.addView(onlineSyncBadgeView, badgeLp);
+        ui.add(stage, metaRow, 0);
+
+        // Lightweight ghost viewport chips (visually distinct from persisted config pills below)
+        LinearLayout frameRow = ui.row();
+        WearDialStudioModel.PreviewFrame[] frames = WearDialStudioModel.PreviewFrame.values();
+        for (int i = 0; i < frames.length; i++) {
+            WearDialStudioModel.PreviewFrame frame = frames[i];
+            Button chip = viewportGhostChip(frame.label, () -> {
                 previewFrame = frame;
                 refreshUiState();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
-            frameTabs.addView(tab, lp);
-            frameButtons.add(tab);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(28), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(4));
+            frameRow.addView(chip, lp);
+            frameButtons.add(chip);
         }
-        ui.add(root, frameTabs, 0);
+        ui.add(stage, frameRow, 6);
 
         previewView = new MiniDialPreviewView(dialogs.context());
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, ui.dp(184));
-        previewParams.topMargin = ui.dp(8);
-        root.addView(previewView, previewParams);
+        LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(-1, ui.dp(152));
+        previewLp.topMargin = ui.dp(6);
+        stage.addView(previewView, previewLp);
 
-        // 2. Quick Presets
-        ui.add(root, sectionHeading("一键预设"), 12);
+        viewportCaptionView = ui.text("", 11, PhoneUiKit.MUTED, false);
+        viewportCaptionView.setGravity(Gravity.CENTER_HORIZONTAL);
+        ui.add(stage, viewportCaptionView, 5);
+        return stage;
+    }
+
+    private LinearLayout buildSegmentedTabBar() {
+        LinearLayout bar = ui.row();
+        bar.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
+        ui.bindSurface(bar, PhoneUiKit.CONTROL, 14);
+
+        visualTabButton = compactSegmentButton(WearDialStudioModel.StudioTab.VISUAL.title, () -> {
+            selectStudioTab(WearDialStudioModel.StudioTab.VISUAL);
+        });
+        controlsTabButton = compactSegmentButton(WearDialStudioModel.StudioTab.CONTROLS.title, () -> {
+            selectStudioTab(WearDialStudioModel.StudioTab.CONTROLS);
+        });
+
+        bar.addView(visualTabButton, new LinearLayout.LayoutParams(0, ui.dp(36), 1f));
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
+        rightLp.setMarginStart(ui.dp(4));
+        bar.addView(controlsTabButton, rightLp);
+        return bar;
+    }
+
+    private void selectStudioTab(WearDialStudioModel.StudioTab nextTab) {
+        if (nextTab == null || activeTab == nextTab) return;
+        activeTab = nextTab;
+        if (bodyScroll != null) {
+            bodyScroll.scrollTo(0, 0);
+        }
+        refreshUiState();
+    }
+
+    private LinearLayout buildVisualAndMetricTab() {
+        LinearLayout tab = ui.column();
+
+        // 1. Quick Presets Card (with live active-state match highlight)
+        LinearLayout presetCard = settingCard();
+        LinearLayout presetHeader = ui.row();
+        presetHeader.addView(ui.text("一键预设", 13, PhoneUiKit.INK, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        presetStatusView = ui.text("", 11, PhoneUiKit.MINT, false);
+        presetHeader.addView(presetStatusView);
+        ui.add(presetCard, presetHeader, 0);
+
         LinearLayout presetRow = ui.row();
         WearDialConfig.Preset[] presets = WearDialConfig.Preset.values();
         for (int i = 0; i < presets.length; i++) {
             WearDialConfig.Preset preset = presets[i];
             Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(38), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
             if (i > 0) lp.setMarginStart(ui.dp(6));
             presetRow.addView(btn, lp);
+            presetButtons.add(btn);
         }
-        ui.add(root, presetRow, 6);
+        ui.add(presetCard, presetRow, 7);
+        ui.add(tab, presetCard, 0);
 
-        // 3. Visual, Car Silhouette / Album Cutout, Typography & Metric Options
-        ui.add(root, sectionHeading("画面与读数"), 14);
-
+        // 2. Flat 3-Segment Car Image Mode Card + Inline Custom Cutout Thumbnail Bar
         LinearLayout carCard = settingCard();
-        ui.add(carCard, ui.text("车辆图片模式", 14, PhoneUiKit.INK, true), 0);
-        carModeButton = compactPillButton("", this::chooseCarMode);
-        carModeButton.setTextSize(13);
-        ui.add(carCard, carModeButton, 6);
+        ui.add(carCard, ui.text("车辆图片", 13, PhoneUiKit.INK, true), 0);
+
+        LinearLayout carModeRow = ui.row();
+        WearDialConfig.CarMode[] carModes = {
+                WearDialConfig.CarMode.AUTO,
+                WearDialConfig.CarMode.CUSTOM,
+                WearDialConfig.CarMode.OFF
+        };
+        for (int i = 0; i < carModes.length; i++) {
+            WearDialConfig.CarMode mode = carModes[i];
+            Button pill = compactPillButton(WearDialStudioModel.carModeSegmentLabel(mode), () -> onCarModePillTapped(mode));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            carModeRow.addView(pill, lp);
+            carModeButtons.add(pill);
+        }
+        ui.add(carCard, carModeRow, 7);
 
         if (imagePickerLauncher != null) {
-            LinearLayout carActionsRow = ui.row();
-            pickCarImageButton = compactPillButton("相册选图（自动抠底）", this::requestAlbumCarImage);
-            carActionsRow.addView(pickCarImageButton, new LinearLayout.LayoutParams(0, ui.dp(36), 1f));
-            clearCarImageButton = compactPillButton("清除自定义图", this::clearDraftCustomImage);
-            LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(-2, ui.dp(36));
-            clearLp.setMarginStart(ui.dp(6));
-            carActionsRow.addView(clearCarImageButton, clearLp);
-            ui.add(carCard, carActionsRow, 6);
-        }
-        carModeHintView = ui.text("", 12, PhoneUiKit.MUTED, false);
-        ui.add(carCard, carModeHintView, 6);
-        ui.add(root, carCard, 6);
+            customImageStrip = ui.row();
+            customImageStrip.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+            ui.bindSurface(customImageStrip, PhoneUiKit.PANEL, 12);
 
-        LinearLayout scaleCard = settingCard();
-        ui.add(scaleCard, ui.text("表盘字号档位", 14, PhoneUiKit.INK, true), 0);
+            customImageThumbView = new ImageView(dialogs.context());
+            customImageThumbView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            customImageThumbView.setPadding(ui.dp(3), ui.dp(2), ui.dp(3), ui.dp(2));
+            ui.themeStyles().bind(customImageThumbView, (v, palette) ->
+                    v.setBackground(ui.rounded(palette == ThemeStyles.DAY ? 0xFFE3EAF6 : 0xFF101828, 8)));
+            LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(ui.dp(50), ui.dp(30));
+            customImageStrip.addView(customImageThumbView, thumbLp);
+
+            customImageStatusView = ui.text("", 12, PhoneUiKit.INK, false);
+            customImageStatusView.setSingleLine(true);
+            customImageStatusView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            statusLp.setMarginStart(ui.dp(8));
+            customImageStrip.addView(customImageStatusView, statusLp);
+
+            Button replaceBtn = miniActionButton("更换", this::requestAlbumCarImage);
+            LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(-2, ui.dp(30));
+            repLp.setMarginStart(ui.dp(6));
+            customImageStrip.addView(replaceBtn, repLp);
+
+            Button clearBtn = miniActionButton("清除", this::clearDraftCustomImage);
+            LinearLayout.LayoutParams clrLp = new LinearLayout.LayoutParams(-2, ui.dp(30));
+            clrLp.setMarginStart(ui.dp(4));
+            customImageStrip.addView(clearBtn, clrLp);
+
+            ui.add(carCard, customImageStrip, 7);
+        }
+
+        carModeHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
+        ui.add(carCard, carModeHintView, 6);
+        ui.add(tab, carCard, 8);
+
+        // 3. Typography Scale & Flat Hero Metric Card (zero popup dialogs)
+        LinearLayout metricCard = settingCard();
+        ui.add(metricCard, ui.text("字号档位", 13, PhoneUiKit.INK, true), 0);
         LinearLayout scaleRow = ui.row();
         WearDialConfig.TextScale[] scales = WearDialConfig.TextScale.values();
         for (int i = 0; i < scales.length; i++) {
@@ -240,106 +433,207 @@ final class WearDialStudioDialog {
                 draftScale = scale;
                 refreshUiState();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(38), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
             if (i > 0) lp.setMarginStart(ui.dp(6));
             scaleRow.addView(pill, lp);
             scaleButtons.add(pill);
         }
-        ui.add(scaleCard, scaleRow, 8);
-        ui.add(root, scaleCard, 8);
+        ui.add(metricCard, scaleRow, 6);
 
-        heroMetricButton = ui.button("", this::chooseHeroMetric);
-        ui.add(root, heroMetricButton, 8);
+        ui.add(metricCard, ui.text("主续航优先指标", 13, PhoneUiKit.INK, true), 10);
+        int firstRowCount = heroChoices.size() <= 4 ? 2 : 3;
+        LinearLayout heroRow1 = ui.row();
+        LinearLayout heroRow2 = ui.row();
+        for (int i = 0; i < heroChoices.size(); i++) {
+            WearDialConfig.HeroMetric metric = heroChoices.get(i);
+            Button pill = compactPillButton(WearDialStudioModel.heroMetricPillLabel(metric), () -> {
+                draftHeroMetric = metric;
+                refreshUiState();
+            });
+            LinearLayout targetRow = i < firstRowCount ? heroRow1 : heroRow2;
+            int colInRow = i < firstRowCount ? i : (i - firstRowCount);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
+            if (colInRow > 0) lp.setMarginStart(ui.dp(6));
+            targetRow.addView(pill, lp);
+            heroButtons.add(pill);
+        }
+        ui.add(metricCard, heroRow1, 6);
+        if (heroRow2.getChildCount() > 0) {
+            ui.add(metricCard, heroRow2, 6);
+        }
+        ui.add(tab, metricCard, 8);
+
+        // 4. Compact Display Details Switch Group
+        LinearLayout detailsCard = settingCard();
+        ui.add(detailsCard, ui.text("界面细节", 13, PhoneUiKit.INK, true), 0);
 
         energyBarsSwitch = ui.styledSwitch("显示分项能源进度条");
-        ui.add(root, buildSwitchCard(
-                "显示分项能源进度条",
-                "在主续航下方展示纯电 / 燃油分项里程与电量百分比条",
+        ui.add(detailsCard, buildInlineSwitchRow(
+                "分项能源进度条",
+                "主续航下方展示纯电 / 燃油分项里程与进度条",
                 energyBarsSwitch,
                 checked -> {
                     draftShowBars = checked;
                     refreshUiState();
-                }), 8);
+                }), 6);
 
-        showTitleSwitch = ui.styledSwitch("显示顶部车辆名称");
-        LinearLayout titleCard = settingCard();
-        LinearLayout titleTop = ui.row();
-        LinearLayout titleCopy = ui.column();
-        titleCopy.addView(ui.text("显示顶部车辆名称", 14, PhoneUiKit.INK, true));
-        vehicleNameButton = compactPillButton("", this::promptEditVehicleName);
-        LinearLayout.LayoutParams editNameLp = new LinearLayout.LayoutParams(-2, ui.dp(32));
-        editNameLp.topMargin = ui.dp(6);
-        titleCopy.addView(vehicleNameButton, editNameLp);
-        titleTop.addView(titleCopy, new LinearLayout.LayoutParams(0, -2, 1f));
-        showTitleSwitch.setOnCheckedChangeListener((btn, checked) -> {
-            if (syncingControls) return;
-            draftShowTitle = checked;
-            refreshUiState();
-        });
-        titleTop.addView(showTitleSwitch);
-        titleCard.addView(titleTop);
-        ui.add(root, titleCard, 8);
-
-        minimalMetaSwitch = ui.styledSwitch("极简状态底栏");
-        ui.add(root, buildSwitchCard(
-                "极简状态底栏",
-                "隐藏「已驻车」等常规提示，仅保留连接圆点与未锁/充电告警",
+        minimalMetaSwitch = ui.styledSwitch("极简状态提示");
+        ui.add(detailsCard, buildInlineSwitchRow(
+                "极简状态提示",
+                "隐藏「已驻车」等常规文案，仅保留连接圆点与未锁/充电告警",
                 minimalMetaSwitch,
                 checked -> {
                     draftMinimalMeta = checked;
                     refreshUiState();
                 }), 8);
 
-        showSettingsSwitch = ui.styledSwitch("显示穿戴端设置按钮");
-        ui.add(root, buildSwitchCard(
-                "显示穿戴端设置按钮",
-                "关闭后隐藏手表/手环首页的设置入口，防误触更简洁（未连接异常页仍保留兜底设置）",
+        showSettingsSwitch = ui.styledSwitch("显示穿戴端设置入口");
+        ui.add(detailsCard, buildInlineSwitchRow(
+                "表端设置入口（仅穿戴端）",
+                "关闭后隐藏手表/手环首页设置按钮，未连接异常页仍保留兜底入口",
                 showSettingsSwitch,
                 checked -> {
                     draftShowSettings = checked;
                     refreshUiState();
                 }), 8);
 
-        // 4. Per-Brand Control Slots (Order, Show/Hide, Short Name)
-        ui.add(root, sectionHeading("车控按钮排序与短名 · " + app.brand.name), 14);
+        ui.add(tab, detailsCard, 8);
+        return tab;
+    }
+
+    private LinearLayout buildControlsAndNameTab() {
+        LinearLayout tab = ui.column();
+
+        // 1. Vehicle Title Switch + Inline Live EditText (updates preview character-by-character)
+        LinearLayout titleCard = settingCard();
+        showTitleSwitch = ui.styledSwitch("显示顶部车辆名称");
+        ui.add(titleCard, buildInlineSwitchRow(
+                "显示顶部车辆名称",
+                "关闭后隐藏座舱与表盘顶部的车辆标题",
+                showTitleSwitch,
+                checked -> {
+                    draftShowTitle = checked;
+                    refreshUiState();
+                }), 0);
+
+        vehicleNameEditorRow = ui.row();
+        vehicleNameInput = new EditText(dialogs.context());
+        dialogs.styleInput(vehicleNameInput);
+        vehicleNameInput.setSingleLine(true);
+        vehicleNameInput.setTextSize(14);
+        vehicleNameInput.setMinHeight(ui.dp(40));
+        vehicleNameInput.setMinimumHeight(ui.dp(40));
+        vehicleNameInput.setPadding(ui.dp(11), ui.dp(7), ui.dp(11), ui.dp(7));
+        vehicleNameInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        String officialHint = app.officialCardVehicleName();
+        String fallbackHint = PhoneCockpitCard.isUsableOfficialVehicleName(officialHint)
+                ? officialHint.trim() : GarageApp.DEFAULT_VEHICLE_NAME;
+        vehicleNameInput.setHint("默认：" + fallbackHint + "（最多 " + GarageApp.MAX_VEHICLE_NAME_LENGTH + " 字）");
+        vehicleNameInput.setFilters(new InputFilter[]{codePointLengthFilter(GarageApp.MAX_VEHICLE_NAME_LENGTH)});
+        vehicleNameInput.setText(GarageApp.DEFAULT_VEHICLE_NAME.equals(draftVehicleName) ? "" : draftVehicleName);
+        ui.themeStyles().bind(vehicleNameInput, (v, palette) ->
+                v.setBackground(ui.squircle(PhoneUiKit.surfaceColor(PhoneUiKit.PANEL, palette), 0, 12)));
+        vehicleNameInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (syncingControls) return;
+                String raw = s == null ? "" : s.toString();
+                draftVehicleName = raw.trim().isEmpty()
+                        ? GarageApp.DEFAULT_VEHICLE_NAME
+                        : GarageApp.normalizeVehicleName(raw);
+                if (resetVehicleNameButton != null) {
+                    resetVehicleNameButton.setEnabled(!GarageApp.DEFAULT_VEHICLE_NAME.equals(draftVehicleName));
+                }
+                if (previewView != null) {
+                    previewView.invalidate();
+                }
+            }
+        });
+        vehicleNameEditorRow.addView(vehicleNameInput, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        resetVehicleNameButton = miniActionButton("默认", () -> {
+            draftVehicleName = GarageApp.DEFAULT_VEHICLE_NAME;
+            syncingControls = true;
+            try {
+                vehicleNameInput.setText("");
+            } finally {
+                syncingControls = false;
+            }
+            refreshUiState();
+        });
+        LinearLayout.LayoutParams resetNameLp = new LinearLayout.LayoutParams(-2, ui.dp(36));
+        resetNameLp.setMarginStart(ui.dp(6));
+        vehicleNameEditorRow.addView(resetVehicleNameButton, resetNameLp);
+        ui.add(titleCard, vehicleNameEditorRow, 8);
+        ui.add(tab, titleCard, 0);
+
+        // 2. Per-Vehicle Control Slots (Order, Show/Hide, Short Name)
+        LinearLayout slotsCard = settingCard();
+        LinearLayout slotsHeader = ui.row();
+        slotsHeader.addView(ui.text("车控按键 · " + app.brand.name, 13, PhoneUiKit.INK, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        slotsSummaryView = ui.text("", 11, PhoneUiKit.MINT, false);
+        slotsHeader.addView(slotsSummaryView);
+        ui.add(slotsCard, slotsHeader, 0);
+
         if (app.brand.readOnly()) {
-            TextView note = ui.text("当前品牌处于只读车况模式，暂不包含可点击车控槽位。", 13, PhoneUiKit.MUTED, false);
-            ui.add(root, note, 6);
+            TextView note = ui.text("当前品牌为只读车况模式，不包含可点击车控按键。", 12, PhoneUiKit.MUTED, false);
+            ui.add(slotsCard, note, 6);
         } else if (draftOrder.isEmpty()) {
-            TextView note = ui.text("尚未读取到小组件按钮映射，绑定并刷新" + app.brand.name + "小组件后可在此排序与改名。",
-                    13, PhoneUiKit.MUTED, false);
-            ui.add(root, note, 6);
-        } else {
-            TextView hint = ui.text("按住右侧把手拖动排序（表端最多展示前 5 项），点「改名」可设 1–4 字短名。",
+            TextView note = ui.text("尚未读取到小组件按钮映射，在首页绑定并刷新" + app.brand.name + "小组件后即可在此排序与改名。",
                     12, PhoneUiKit.MUTED, false);
-            ui.add(root, hint, 4);
-            slotRowsView = new ReorderableRows(dialogs.context(), scroll, this::moveSlotRow);
-            ui.add(root, slotRowsView, 6);
+            ui.add(slotsCard, note, 6);
+        } else {
+            TextView hint = ui.text("勾选控制显隐，按住右侧把手上下拖动排序（手机座舱全量显示，表端最多前 5 项）。",
+                    11, PhoneUiKit.MUTED, false);
+            ui.add(slotsCard, hint, 4);
+            slotRowsView = new ReorderableRows(dialogs.context(), bodyScroll, this::moveSlotRow);
+            ui.add(slotsCard, slotRowsView, 8);
             rebuildSlotRows();
         }
+        ui.add(tab, slotsCard, 8);
+        return tab;
+    }
 
+    private void onCarModePillTapped(WearDialConfig.CarMode chosen) {
+        if (chosen == WearDialConfig.CarMode.CUSTOM && !hasActiveCustomImage()) {
+            requestAlbumCarImage();
+            return;
+        }
+        draftCarMode = chosen;
         refreshUiState();
+    }
 
-        var alertDialog = dialogs.builder()
-                .setTitle("自定义座舱与穿戴表盘")
-                .setView(scroll)
-                .setNeutralButton("恢复默认", (d, w) -> {
-                    app.resetWearDialConfig();
-                    onChanged.run();
-                    toast.accept("已恢复默认座舱与表盘设置");
-                })
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> commitChanges())
-                .show();
-        alertDialog.setOnDismissListener(d -> {
-            dialogOpen = false;
-            recyclePreviewBitmaps();
-        });
+    private void resetDraftToDefaults() {
+        draftScale = WearDialConfig.TextScale.MEDIUM;
+        draftCarMode = WearDialConfig.CarMode.AUTO;
+        draftHeroMetric = WearDialConfig.HeroMetric.AUTO;
+        draftShowBars = true;
+        draftShowTitle = true;
+        draftMinimalMeta = false;
+        draftShowSettings = true;
+        draftHidden.clear();
+        draftLabels.clear();
+        draftOrder.clear();
+        draftOrder.addAll(defaultOrder);
+        if (draftCustomPng != null) {
+            draftCustomPng = null;
+            if (draftCustomBitmap != null && !draftCustomBitmap.isRecycled()) {
+                draftCustomBitmap.recycle();
+            }
+            draftCustomBitmap = null;
+        }
+        draftClearCustomImage = false;
+        rebuildSlotRows();
+        refreshUiState();
+        toast.accept("已重置为默认预览，点「保存」生效");
     }
 
     private void commitChanges() {
-        if (!draftVehicleName.equals(app.vehicleName())) {
-            app.setVehicleName(draftVehicleName);
+        String normalizedName = GarageApp.normalizeVehicleName(draftVehicleName);
+        if (!normalizedName.equals(app.vehicleName())) {
+            app.setVehicleName(normalizedName);
         }
         boolean customImageMutated = false;
         CustomCarImageStore store = app.customCarImages();
@@ -351,7 +645,7 @@ final class WearDialStudioDialog {
                     store.saveCustomPngBytes(saveKey, draftCustomPng);
                     customImageMutated = true;
                 } catch (IOException error) {
-                    toast.accept("保存自定义车图失败，已回退官方卡片模式");
+                    toast.accept("保存自定义车图失败，已回退官方车图模式");
                     if (draftCarMode == WearDialConfig.CarMode.CUSTOM) {
                         draftCarMode = WearDialConfig.CarMode.AUTO;
                     }
@@ -374,8 +668,10 @@ final class WearDialStudioDialog {
         }
 
         List<String> orderIds = new ArrayList<>(draftOrder.size());
-        for (CarAction action : draftOrder) {
-            orderIds.add(action.id);
+        if (!draftOrder.equals(defaultOrder) || !draftHidden.isEmpty() || !draftLabels.isEmpty()) {
+            for (CarAction action : draftOrder) {
+                orderIds.add(action.id);
+            }
         }
         WearDialConfig.BrandProfile nextProfile = new WearDialConfig.BrandProfile(
                 draftCarMode,
@@ -389,7 +685,8 @@ final class WearDialStudioDialog {
                 draftShowSettings);
         app.saveWearDialConfig(draftScale, nextProfile, customImageMutated);
         onChanged.run();
-        toast.accept("穿戴表盘设置已保存");
+        toast.accept(WearDialStudioModel.buildSaveReceipt(
+                app.connectedWearDevices(), app.hasActiveWearSession()));
     }
 
     private boolean hasSavedCustomImage() {
@@ -403,36 +700,6 @@ final class WearDialStudioDialog {
         return hasSavedCustomImage();
     }
 
-    private void chooseCarMode() {
-        WearDialConfig.CarMode[] modes = WearDialConfig.CarMode.values();
-        String[] labels = new String[modes.length];
-        int selected = 0;
-        boolean hasCustom = hasActiveCustomImage();
-        for (int i = 0; i < modes.length; i++) {
-            WearDialConfig.CarMode mode = modes[i];
-            labels[i] = switch (mode) {
-                case AUTO -> "自动（跟随官方卡片车图）";
-                case OFF -> "关闭车图（居中大字 · 免蓝牙传图）";
-                case CUSTOM -> hasCustom ? "自定义车图（已导入爱车照片）" : "自定义车图（从相册选择照片…）";
-            };
-            if (mode == draftCarMode) selected = i;
-        }
-        dialogs.builder()
-                .setTitle("选择座舱与表盘车辆图片")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
-                    WearDialConfig.CarMode chosen = modes[which];
-                    d.dismiss();
-                    if (chosen == WearDialConfig.CarMode.CUSTOM && !hasActiveCustomImage()) {
-                        requestAlbumCarImage();
-                        return;
-                    }
-                    draftCarMode = chosen;
-                    refreshUiState();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
     private void requestAlbumCarImage() {
         if (imagePickerLauncher == null) {
             toast.accept("当前入口暂不支持相册选图");
@@ -443,7 +710,7 @@ final class WearDialStudioDialog {
 
     private void handlePickedCarImageUri(Uri uri) {
         if (uri == null || !dialogOpen) return;
-        toast.accept("正在自动抠图与适配表盘尺寸…");
+        toast.accept("正在自动抠底与适配座舱尺寸…");
         app.ioExecutor().execute(() -> {
             CarImage.CustomImportResult imported;
             try {
@@ -455,7 +722,7 @@ final class WearDialStudioDialog {
             activity.runOnUiThread(() -> {
                 if (!dialogOpen || activity.isFinishing() || activity.isDestroyed()) return;
                 if (finalResult == null || finalResult.pngBytes() == null) {
-                    toast.accept("无法识别该图片，请换一张清晰的车辆照片或透明 PNG");
+                    toast.accept("无法识别该图片，请选择清晰的车辆照片或透明 PNG");
                     return;
                 }
                 Bitmap preview = BitmapFactory.decodeByteArray(
@@ -470,8 +737,8 @@ final class WearDialStudioDialog {
                 refreshUiState();
                 int chunks = finalResult.packaged().chunks().size();
                 toast.accept(finalResult.mattedBackdrop()
-                        ? ("已自动抠除背景（" + chunks + " 片），点「保存」同步到表端")
-                        : ("已裁切适配表盘车图（" + chunks + " 片），点「保存」同步到表端"));
+                        ? ("已自动抠除背景（" + chunks + " 片），上方可实时预览")
+                        : ("已裁切适配车图（" + chunks + " 片），上方可实时预览"));
             });
         });
     }
@@ -487,24 +754,28 @@ final class WearDialStudioDialog {
             draftCarMode = WearDialConfig.CarMode.AUTO;
         }
         refreshUiState();
-        toast.accept("已清除自定义车图（点「保存」生效）");
+        toast.accept("已移除自定义车图（点「保存」生效）");
+    }
+
+    private Bitmap resolveCustomCarBitmap() {
+        if (draftCustomBitmap != null && !draftCustomBitmap.isRecycled()) {
+            return draftCustomBitmap;
+        }
+        CustomCarImageStore store = app.customCarImages();
+        if (!draftClearCustomImage && store != null) {
+            byte[] savedBytes = store.readCustomPngBytesForVehicle(app.activeVehicleId(), app.brand.id);
+            if (savedBytes != null && savedBytes.length > 0) {
+                draftCustomBitmap = BitmapFactory.decodeByteArray(savedBytes, 0, savedBytes.length);
+                return draftCustomBitmap;
+            }
+        }
+        return null;
     }
 
     private Bitmap resolvePreviewCarBitmap() {
         if (draftCarMode.disablesCarImage()) return null;
-        CustomCarImageStore store = app.customCarImages();
         if (draftCarMode == WearDialConfig.CarMode.CUSTOM) {
-            if (draftCustomBitmap != null && !draftCustomBitmap.isRecycled()) {
-                return draftCustomBitmap;
-            }
-            if (!draftClearCustomImage && store != null) {
-                byte[] savedBytes = store.readCustomPngBytesForVehicle(app.activeVehicleId(), app.brand.id);
-                if (savedBytes != null && savedBytes.length > 0) {
-                    draftCustomBitmap = BitmapFactory.decodeByteArray(savedBytes, 0, savedBytes.length);
-                    return draftCustomBitmap;
-                }
-            }
-            return null;
+            return resolveCustomCarBitmap();
         }
         if (!officialPreviewLoaded) {
             officialPreviewLoaded = true;
@@ -535,7 +806,8 @@ final class WearDialStudioDialog {
                 new WearDialConfig.BrandProfile(
                         draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta,
                         List.of(), draftHidden, draftLabels, draftShowSettings));
-        WearDialConfig.Snapshot updated = current.applyPreset(preset);
+        WearDialConfig.Snapshot updated = WearDialStudioModel.applyPresetPreservingCustomCar(
+                current, preset, hasActiveCustomImage());
         draftScale = updated.textScale();
         draftCarMode = updated.brandProfile().carMode();
         draftHeroMetric = updated.brandProfile().heroMetric();
@@ -543,63 +815,17 @@ final class WearDialStudioDialog {
         draftShowTitle = updated.brandProfile().showTitle();
         draftMinimalMeta = updated.brandProfile().minimalMeta();
         refreshUiState();
-        toast.accept("已应用预设「" + preset.title + "」");
-    }
-
-    private void chooseHeroMetric() {
-        WearDialConfig.HeroMetric[] metrics = WearDialConfig.HeroMetric.values();
-        String[] labels = new String[metrics.length];
-        int selected = 0;
-        for (int i = 0; i < metrics.length; i++) {
-            labels[i] = metrics[i].label;
-            if (metrics[i] == draftHeroMetric) selected = i;
-        }
-        dialogs.builder()
-                .setTitle("选择主续航优先指标")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
-                    draftHeroMetric = metrics[which];
-                    d.dismiss();
-                    refreshUiState();
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void promptEditVehicleName() {
-        EditText input = new EditText(dialogs.context());
-        dialogs.styleInput(input);
-        input.setSingleLine(true);
-        input.setHint("最多 " + GarageApp.MAX_VEHICLE_NAME_LENGTH + " 个字符");
-        input.setFilters(new InputFilter[]{codePointLengthFilter(GarageApp.MAX_VEHICLE_NAME_LENGTH)});
-        input.setText(draftVehicleName);
-        input.setSelection(input.getText().length());
-        LinearLayout box = ui.column();
-        box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(4));
-        box.addView(input);
-        dialogs.builder()
-                .setTitle("自定义车辆名称")
-                .setView(box)
-                .setNeutralButton("恢复默认", (d, w) -> {
-                    draftVehicleName = GarageApp.DEFAULT_VEHICLE_NAME;
-                    refreshUiState();
-                })
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", (d, w) -> {
-                    draftVehicleName = GarageApp.normalizeVehicleName(input.getText().toString());
-                    refreshUiState();
-                })
-                .show();
     }
 
     private void promptEditSlotLabel(CarAction action) {
-        if (isUnverifiedLynkAction(action)) {
-            toast.accept("请先在手机刷新领克卡片完成槽位识别后再自定义名称");
+        if (WearDialStudioModel.isUnverifiedLynkAction(action, liveControls)) {
+            toast.accept("请先在首页座舱点击该按钮完成图标标记，再自定义短名");
             return;
         }
         EditText input = new EditText(dialogs.context());
         dialogs.styleInput(input);
         input.setSingleLine(true);
-        String defaultLabel = defaultActionLabel(action);
+        String defaultLabel = WearDialStudioModel.resolveBaseActionLabel(app.brand, action, liveControls);
         input.setHint("默认：" + defaultLabel + "（最多 " + WearDialConfig.MAX_CUSTOM_LABEL_CODE_POINTS + " 字）");
         input.setFilters(new InputFilter[]{codePointLengthFilter(WearDialConfig.MAX_CUSTOM_LABEL_CODE_POINTS)});
         String existing = draftLabels.getOrDefault(action.id, "");
@@ -614,7 +840,7 @@ final class WearDialStudioDialog {
         ui.add(box, tip, 8);
 
         dialogs.builder()
-                .setTitle("按钮短名 · " + defaultLabel)
+                .setTitle("按键短名 · " + defaultLabel)
                 .setView(box)
                 .setNeutralButton("恢复默认", (d, w) -> {
                     draftLabels.remove(action.id);
@@ -644,27 +870,27 @@ final class WearDialStudioDialog {
         for (int index = 0; index < draftOrder.size(); index++) {
             CarAction action = draftOrder.get(index);
             boolean enabled = !draftHidden.contains(action.id);
+            boolean unverifiedLynk = WearDialStudioModel.isUnverifiedLynkAction(action, liveControls);
             if (enabled) visibleRank++;
             boolean overLimit = enabled && visibleRank > WearDialConfig.MAX_HOME_SLOTS;
 
             LinearLayout row = ui.row();
-            row.setMinimumHeight(ui.dp(50));
-            row.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(4), ui.dp(4));
-            ui.bindSurface(row, PhoneUiKit.CONTROL, 12);
+            row.setMinimumHeight(ui.dp(46));
+            row.setPaddingRelative(ui.dp(8), ui.dp(3), ui.dp(4), ui.dp(3));
+            ui.bindSurface(row, PhoneUiKit.PANEL, 12);
 
             CheckBox check = new CheckBox(dialogs.context());
             check.setChecked(enabled);
-            String baseLabel = defaultActionLabel(action);
-            String custom = draftLabels.getOrDefault(action.id, "");
-            String title = custom.isEmpty() ? baseLabel : (baseLabel + " → 「" + custom + "」");
-            if (overLimit) title += "（超出 5 项上限）";
+            String title = WearDialStudioModel.formatSlotRowTitle(
+                    app.brand, action, liveControls, draftLabels, overLimit);
             check.setText(title);
-            check.setTextSize(14);
+            check.setTextSize(13.5f);
             check.setSingleLine(true);
             check.setEllipsize(TextUtils.TruncateAt.END);
+            boolean mutedRow = !enabled || unverifiedLynk;
             ui.themeStyles().bind(check, (view, palette) -> {
                 CheckBox cb = (CheckBox) view;
-                cb.setTextColor(PhoneUiKit.foreground(enabled ? PhoneUiKit.INK : PhoneUiKit.MUTED, palette));
+                cb.setTextColor(PhoneUiKit.foreground(mutedRow ? PhoneUiKit.MUTED : PhoneUiKit.INK, palette));
                 cb.setButtonTintList(new ColorStateList(
                         new int[][]{{android.R.attr.state_checked}, {}},
                         new int[]{PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
@@ -674,7 +900,7 @@ final class WearDialStudioDialog {
                 boolean wantChecked = check.isChecked();
                 if (!wantChecked && enabledSlotCount() <= 1) {
                     check.setChecked(true);
-                    toast.accept("请至少保留 1 个穿戴车控按钮");
+                    toast.accept("请至少保留 1 个车控按键");
                     return;
                 }
                 if (wantChecked) draftHidden.remove(action.id);
@@ -684,11 +910,18 @@ final class WearDialStudioDialog {
             });
             row.addView(check, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            Button renameBtn = compactPillButton(custom.isEmpty() ? "改名" : "改名*", () -> promptEditSlotLabel(action));
-            LinearLayout.LayoutParams renameLp = new LinearLayout.LayoutParams(-2, ui.dp(34));
+            String custom = draftLabels.getOrDefault(action.id, "");
+            String renameText = unverifiedLynk ? "待标记" : (custom.isEmpty() ? "改名" : "已改名");
+            Button renameBtn = miniActionButton(renameText, () -> promptEditSlotLabel(action));
+            renameBtn.setActivated(!unverifiedLynk && !custom.isEmpty());
+            if (unverifiedLynk) {
+                renameBtn.setAlpha(0.6f);
+            }
+            LinearLayout.LayoutParams renameLp = new LinearLayout.LayoutParams(-2, ui.dp(32));
             renameLp.setMarginStart(ui.dp(4));
             row.addView(renameBtn, renameLp);
 
+            String baseLabel = WearDialStudioModel.resolveBaseActionLabel(app.brand, action, liveControls);
             ImageButton handle = ui.addHeaderIcon(row, R.drawable.ic_drag_handle,
                     "调整" + baseLabel + "顺序", () -> chooseSlotPosition(action));
             ui.themeStyles().bind(handle, (view, palette) -> view.setBackground(null));
@@ -708,8 +941,9 @@ final class WearDialStudioDialog {
         for (int i = 0; i < positions.length; i++) {
             positions[i] = "第 " + (i + 1) + " 位";
         }
+        String label = WearDialStudioModel.resolveBaseActionLabel(app.brand, action, liveControls);
         dialogs.builder()
-                .setTitle("调整「" + defaultActionLabel(action) + "」顺序")
+                .setTitle("调整「" + label + "」顺序")
                 .setSingleChoiceItems(positions, from, (d, to) -> {
                     moveSlotRow(from, to);
                     d.dismiss();
@@ -734,74 +968,120 @@ final class WearDialStudioDialog {
         return count;
     }
 
-    private boolean isUnverifiedLynkAction(CarAction action) {
-        if (action == null || !action.id.startsWith("lynk_")) return false;
-        BrandAdapter.Control ctrl = liveControls.get(action);
-        if (ctrl == null || "unknown".equals(ctrl.slotState())) return true;
-        String slotLabel = ctrl.slotLabel().trim();
-        return slotLabel.isEmpty() || "待验证".equals(slotLabel) || slotLabel.matches("功能[1-4]");
+    private String resolvePreviewDisplayTitle() {
+        return PhoneCockpitCard.resolveCockpitTitle(
+                app.brand, draftVehicleName, app.officialCardVehicleName());
     }
 
-    private String defaultActionLabel(CarAction action) {
-        BrandAdapter.Control ctrl = liveControls.get(action);
-        if (ctrl != null && !ctrl.slotLabel().trim().isEmpty()) {
-            return ctrl.slotLabel().trim();
-        }
-        return switch (action) {
-            case WINDOW_VENT -> "窗微开";
-            case WINDOW_OPEN -> "窗全开";
-            case HEAT -> "快升温";
-            case COOL -> "快降温";
-            case SENTRY -> "哨兵";
-            default -> action.label;
-        };
-    }
-
-    private String describeCarModeHint() {
-        return switch (draftCarMode) {
-            case OFF -> "已关闭车图，座舱与表端切换居中大数字仪表布局，并免除蓝牙车图分片传输。";
-            case CUSTOM -> "已启用「" + app.brand.name + "」专属相册车图，支持透明 PNG 与纯色底官图自动抠底。";
-            case AUTO -> "自动提取官方小组件车辆图；若当前品牌卡片无车图，将自动展示大字数字仪表，也可从相册导入爱车图。";
-        };
+    private void updateNeutralResetButtonState() {
+        if (neutralResetButton == null) return;
+        boolean atDefault = WearDialStudioModel.isDraftAtDefault(
+                draftScale,
+                draftCarMode,
+                draftHeroMetric,
+                draftShowBars,
+                draftShowTitle,
+                draftMinimalMeta,
+                draftShowSettings,
+                draftOrder,
+                defaultOrder,
+                draftHidden,
+                draftLabels);
+        neutralResetButton.setEnabled(!atDefault);
+        neutralResetButton.setAlpha(atDefault ? 0.42f : 1.0f);
     }
 
     private void refreshUiState() {
         syncingControls = true;
         try {
-            PreviewFrame[] frames = PreviewFrame.values();
+            if (onlineSyncBadgeView != null) {
+                List<String> devices = app.connectedWearDevices();
+                boolean online = !devices.isEmpty() || app.hasActiveWearSession();
+                onlineSyncBadgeView.setText(WearDialStudioModel.formatOnlineSyncBadge(devices, online));
+                ui.themeStyles().bind(onlineSyncBadgeView, (v, palette) ->
+                        ((TextView) v).setTextColor(PhoneUiKit.foreground(
+                                online ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+            }
+
+            WearDialStudioModel.PreviewFrame[] frames = WearDialStudioModel.PreviewFrame.values();
             for (int i = 0; i < frameButtons.size() && i < frames.length; i++) {
                 frameButtons.get(i).setActivated(frames[i] == previewFrame);
             }
+            if (viewportCaptionView != null) {
+                viewportCaptionView.setText(previewFrame.viewportCaption());
+            }
+
+            int enabledSlots = enabledSlotCount();
+            if (visualTabButton != null && controlsTabButton != null) {
+                visualTabButton.setActivated(activeTab == WearDialStudioModel.StudioTab.VISUAL);
+                controlsTabButton.setActivated(activeTab == WearDialStudioModel.StudioTab.CONTROLS);
+                String controlsTitle = draftOrder.isEmpty()
+                        ? WearDialStudioModel.StudioTab.CONTROLS.title
+                        : (WearDialStudioModel.StudioTab.CONTROLS.title + " (" + enabledSlots + ")");
+                controlsTabButton.setText(controlsTitle);
+            }
+            if (visualTabContainer != null && controlsTabContainer != null) {
+                visualTabContainer.setVisibility(
+                        activeTab == WearDialStudioModel.StudioTab.VISUAL ? View.VISIBLE : View.GONE);
+                controlsTabContainer.setVisibility(
+                        activeTab == WearDialStudioModel.StudioTab.CONTROLS ? View.VISIBLE : View.GONE);
+            }
+
+            // Active preset calculation
+            WearDialConfig.Preset matchedPreset = WearDialStudioModel.matchingPreset(
+                    draftScale, draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta);
+            WearDialConfig.Preset[] presets = WearDialConfig.Preset.values();
+            for (int i = 0; i < presetButtons.size() && i < presets.length; i++) {
+                presetButtons.get(i).setActivated(presets[i] == matchedPreset);
+            }
+            if (presetStatusView != null) {
+                presetStatusView.setText(WearDialStudioModel.presetStatusText(matchedPreset));
+                boolean isMatched = matchedPreset != null;
+                ui.themeStyles().bind(presetStatusView, (v, palette) ->
+                        ((TextView) v).setTextColor(PhoneUiKit.foreground(
+                                isMatched ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+            }
+
+            // Car mode 3-segment pills + inline custom cutout strip
+            WearDialConfig.CarMode[] carModes = {
+                    WearDialConfig.CarMode.AUTO,
+                    WearDialConfig.CarMode.CUSTOM,
+                    WearDialConfig.CarMode.OFF
+            };
+            for (int i = 0; i < carModeButtons.size() && i < carModes.length; i++) {
+                carModeButtons.get(i).setActivated(carModes[i] == draftCarMode);
+            }
+            boolean hasCustom = hasActiveCustomImage();
+            if (customImageStrip != null) {
+                customImageStrip.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
+                if (hasCustom) {
+                    Bitmap thumb = resolveCustomCarBitmap();
+                    if (customImageThumbView != null) {
+                        customImageThumbView.setImageBitmap(thumb);
+                    }
+                    if (customImageStatusView != null) {
+                        customImageStatusView.setText(draftCarMode == WearDialConfig.CarMode.CUSTOM
+                                ? "已启用相册抠底车图"
+                                : "已存相册车图（点「相册爱车」启用）");
+                    }
+                }
+            }
+            if (carModeHintView != null) {
+                carModeHintView.setText(WearDialStudioModel.describeCarModeHint(
+                        draftCarMode, app.brand.name, hasCustom));
+            }
+
+            // Font scale & Hero metric pills
             WearDialConfig.TextScale[] scales = WearDialConfig.TextScale.values();
             for (int i = 0; i < scaleButtons.size() && i < scales.length; i++) {
                 scaleButtons.get(i).setActivated(scales[i] == draftScale);
             }
-            if (carModeButton != null) {
-                carModeButton.setText("当前模式 · " + draftCarMode.label + "（点此切换）");
-                carModeButton.setActivated(draftCarMode != WearDialConfig.CarMode.AUTO);
+            for (int i = 0; i < heroButtons.size() && i < heroChoices.size(); i++) {
+                heroButtons.get(i).setActivated(heroChoices.get(i) == draftHeroMetric);
             }
-            if (pickCarImageButton != null) {
-                pickCarImageButton.setText(draftCarMode == WearDialConfig.CarMode.CUSTOM
-                        ? "更换相册车图" : "相册选图（自动抠底）");
-                pickCarImageButton.setActivated(draftCarMode == WearDialConfig.CarMode.CUSTOM);
-            }
-            if (clearCarImageButton != null) {
-                clearCarImageButton.setVisibility(hasActiveCustomImage() ? View.VISIBLE : View.GONE);
-            }
-            if (carModeHintView != null) {
-                carModeHintView.setText(describeCarModeHint());
-            }
-            if (heroMetricButton != null) {
-                heroMetricButton.setText("主续航优先指标 · " + draftHeroMetric.label);
-            }
+
             if (energyBarsSwitch != null) {
                 energyBarsSwitch.setChecked(draftShowBars);
-            }
-            if (showTitleSwitch != null) {
-                showTitleSwitch.setChecked(draftShowTitle);
-            }
-            if (vehicleNameButton != null) {
-                vehicleNameButton.setText("当前车名：「" + draftVehicleName + "」· 点此修改");
             }
             if (minimalMetaSwitch != null) {
                 minimalMetaSwitch.setChecked(draftMinimalMeta);
@@ -809,6 +1089,26 @@ final class WearDialStudioDialog {
             if (showSettingsSwitch != null) {
                 showSettingsSwitch.setChecked(draftShowSettings);
             }
+            if (showTitleSwitch != null) {
+                showTitleSwitch.setChecked(draftShowTitle);
+            }
+            if (vehicleNameEditorRow != null) {
+                vehicleNameEditorRow.setAlpha(draftShowTitle ? 1.0f : 0.45f);
+            }
+            if (resetVehicleNameButton != null) {
+                resetVehicleNameButton.setEnabled(!GarageApp.DEFAULT_VEHICLE_NAME.equals(draftVehicleName));
+            }
+            if (slotsSummaryView != null) {
+                if (app.brand.readOnly()) {
+                    slotsSummaryView.setText("只读模式");
+                } else if (draftOrder.isEmpty()) {
+                    slotsSummaryView.setText("待绑定卡片");
+                } else {
+                    int wearShown = Math.min(WearDialConfig.MAX_HOME_SLOTS, enabledSlots);
+                    slotsSummaryView.setText("已启用 " + enabledSlots + " 项 · 表端前 " + wearShown + " 项");
+                }
+            }
+            updateNeutralResetButtonState();
             if (previewView != null) {
                 previewView.invalidate();
             }
@@ -817,28 +1117,23 @@ final class WearDialStudioDialog {
         }
     }
 
-    private TextView sectionHeading(String title) {
-        return ui.text(title, 13, PhoneUiKit.MINT, true);
-    }
-
     private LinearLayout settingCard() {
         LinearLayout card = ui.column();
-        card.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(10));
-        ui.bindSurface(card, PhoneUiKit.CONTROL, 12);
+        card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        ui.bindSurface(card, PhoneUiKit.CONTROL, 14);
         return card;
     }
 
-    private LinearLayout buildSwitchCard(
+    private LinearLayout buildInlineSwitchRow(
             String title,
             String subtitle,
             Switch toggle,
             Consumer<Boolean> onToggle) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(13), ui.dp(10), ui.dp(12), ui.dp(10));
-        ui.bindSurface(row, PhoneUiKit.CONTROL, 12);
+        row.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2));
         LinearLayout copy = ui.column();
-        copy.addView(ui.text(title, 14, PhoneUiKit.INK, true));
-        TextView sub = ui.text(subtitle, 12, PhoneUiKit.MUTED, false);
+        copy.addView(ui.text(title, 13, PhoneUiKit.INK, false));
+        TextView sub = ui.text(subtitle, 11, PhoneUiKit.MUTED, false);
         ui.add(copy, sub, 2);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
         toggle.setOnCheckedChangeListener((btn, checked) -> {
@@ -850,13 +1145,117 @@ final class WearDialStudioDialog {
         return row;
     }
 
+    /**
+     * Lightweight ghost/outline chip used exclusively for preview viewport switching so users
+     * immediately distinguish preview-bezel toggling from persisted settings pills.
+     */
+    private Button viewportGhostChip(String text, Runnable onClick) {
+        Button chip = new Button(dialogs.context());
+        chip.setText(text);
+        chip.setAllCaps(false);
+        chip.setTextSize(11f);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setMinHeight(ui.dp(28));
+        chip.setMinimumHeight(ui.dp(28));
+        chip.setMinWidth(0);
+        chip.setMinimumWidth(0);
+        chip.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(2));
+        chip.setStateListAnimator(null);
+        chip.setElevation(0f);
+        ui.themeStyles().bind(chip, (view, palette) -> {
+            Button b = (Button) view;
+            boolean day = palette == ThemeStyles.DAY;
+            int activeInk = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
+            int mutedInk = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+            b.setTextColor(new ColorStateList(PhoneUiKit.BUTTON_STATES,
+                    new int[]{mutedInk, activeInk, mutedInk}));
+
+            GradientDrawable activeBg = new GradientDrawable();
+            activeBg.setCornerRadius(ui.dp(9));
+            activeBg.setColor(day ? 0x1F256FF0 : 0x264D94FF);
+            activeBg.setStroke(Math.max(1, ui.dp(1)), day ? 0x66256FF0 : 0x73599CFF);
+
+            GradientDrawable idleBg = new GradientDrawable();
+            idleBg.setCornerRadius(ui.dp(9));
+            idleBg.setColor(Color.TRANSPARENT);
+            idleBg.setStroke(1, day ? 0x1F11141C : 0x22FFFFFF);
+
+            android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_activated}, activeBg);
+            states.addState(new int[]{}, idleBg);
+
+            GradientDrawable mask = new GradientDrawable();
+            mask.setCornerRadius(ui.dp(9));
+            mask.setColor(Color.WHITE);
+            b.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)), states, mask));
+        });
+        MiuixUiPrimitives.attachSpringPress(chip);
+        chip.setOnClickListener(v -> onClick.run());
+        return chip;
+    }
+
+    private Button compactSegmentButton(String text, Runnable onClick) {
+        Button button = ui.button(text, onClick);
+        button.setTextSize(12.5f);
+        button.setSingleLine(true);
+        button.setMinHeight(ui.dp(36));
+        button.setMinimumHeight(ui.dp(36));
+        button.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        ui.themeStyles().bind(button, (target, palette) -> {
+            int activeFill = PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette);
+            int idleFill = Color.TRANSPARENT;
+            ColorStateList fillList = new ColorStateList(
+                    PhoneUiKit.BUTTON_STATES, new int[]{idleFill, activeFill, idleFill});
+            MiuixUiPrimitives.SquircleDrawable surface =
+                    new MiuixUiPrimitives.SquircleDrawable(fillList, 0, ui.dp(11), 0f);
+            ((Button) target).setTextColor(new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
+                    PhoneUiKit.foreground(PhoneUiKit.MUTED, palette),
+                    PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
+                    PhoneUiKit.foreground(PhoneUiKit.MUTED, palette)}));
+            target.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)),
+                    surface,
+                    ui.squircle(Color.WHITE, 0, 11)));
+        });
+        return button;
+    }
+
     private Button compactPillButton(String text, Runnable onClick) {
         Button button = ui.button(text, onClick);
-        button.setTextSize(12);
-        button.setMinHeight(ui.dp(34));
-        button.setMinimumHeight(ui.dp(34));
+        button.setTextSize(12f);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        button.setMinHeight(ui.dp(35));
+        button.setMinimumHeight(ui.dp(35));
         button.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        ui.themeStyles().bind(button, (target, palette) -> {
+            int idleFill = PhoneUiKit.surfaceColor(PhoneUiKit.PANEL, palette);
+            int activeFill = PhoneUiKit.surfaceColor(PhoneUiKit.PRIMARY_CONTROL, palette);
+            ColorStateList fillList = new ColorStateList(
+                    PhoneUiKit.BUTTON_STATES, new int[]{idleFill, activeFill, idleFill});
+            MiuixUiPrimitives.SquircleDrawable surface =
+                    new MiuixUiPrimitives.SquircleDrawable(fillList, 0, ui.dp(12), 0f);
+            ((Button) target).setTextColor(new ColorStateList(PhoneUiKit.BUTTON_STATES, new int[]{
+                    PhoneUiKit.foreground(0xff81939a, palette),
+                    PhoneUiKit.foreground(PhoneUiKit.MINT, palette),
+                    PhoneUiKit.foreground(PhoneUiKit.INK, palette)}));
+            target.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)),
+                    surface,
+                    ui.squircle(Color.WHITE, 0, 12)));
+        });
         return button;
+    }
+
+    private Button miniActionButton(String text, Runnable onClick) {
+        Button btn = compactPillButton(text, onClick);
+        btn.setTextSize(11.5f);
+        btn.setMinHeight(ui.dp(30));
+        btn.setMinimumHeight(ui.dp(30));
+        btn.setPadding(ui.dp(9), ui.dp(2), ui.dp(9), ui.dp(2));
+        return btn;
     }
 
     private static InputFilter codePointLengthFilter(int maxCodePoints) {
@@ -872,28 +1271,36 @@ final class WearDialStudioDialog {
     }
 
     private List<String> previewButtonLabels() {
-        List<String> list = new ArrayList<>(WearDialConfig.MAX_HOME_SLOTS);
-        for (CarAction action : draftOrder) {
-            if (draftHidden.contains(action.id)) continue;
-            String custom = draftLabels.get(action.id);
-            list.add(custom != null && !custom.isEmpty() ? custom : defaultActionLabel(action));
-            if (list.size() >= WearDialConfig.MAX_HOME_SLOTS) break;
-        }
-        if (list.isEmpty()) {
-            list.addAll(List.of("车锁", "空调", "窗微开", "后备箱"));
-        }
-        return list;
+        return WearDialStudioModel.buildPreviewButtonLabels(
+                app.brand,
+                draftOrder,
+                draftHidden,
+                draftLabels,
+                liveControls,
+                previewFrame);
     }
 
     private PreviewReading computePreviewReading() {
         VehicleStatus live = app.currentVehicleReading();
+        boolean twoWheel = app.brand.isTwoWheel();
         boolean hasLive = live != null && (live.updatedAt() > 0
                 || live.totalKm() != null || live.electricKm() != null
-                || live.fuelKm() != null || live.electricPercent() != null);
+                || (!twoWheel && live.fuelKm() != null) || live.electricPercent() != null);
         JSONObject rawJson;
         try {
             if (hasLive) {
-                rawJson = live.json();
+                rawJson = new JSONObject(live.json().toString());
+                if (twoWheel) {
+                    rawJson.remove("fuelKm");
+                    rawJson.remove("fuelPercent");
+                }
+            } else if (twoWheel) {
+                rawJson = new JSONObject()
+                        .put("totalKm", 78)
+                        .put("electricKm", 78)
+                        .put("electricPercent", 86)
+                        .put("motion", "已驻车")
+                        .put("updatedAt", 1L);
             } else {
                 rawJson = new JSONObject()
                         .put("totalKm", 520)
@@ -906,11 +1313,12 @@ final class WearDialStudioDialog {
             }
             WearDialConfig.BrandProfile draftProfile = new WearDialConfig.BrandProfile(
                     draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta,
-                    List.of(), Set.of(), Map.of());
+                    List.of(), Set.of(), Map.of(), draftShowSettings);
             JSONObject compiled = WearDialConfig.compileVehicleJson(rawJson, draftProfile);
             String heroNum;
             String heroUnit;
-            if (draftHeroMetric == WearDialConfig.HeroMetric.ELEC_PCT
+            if ((draftHeroMetric == WearDialConfig.HeroMetric.ELEC_PCT
+                    || (twoWheel && draftHeroMetric == WearDialConfig.HeroMetric.AUTO))
                     && rawJson.has("electricPercent") && !rawJson.isNull("electricPercent")) {
                 heroNum = String.valueOf(rawJson.optInt("electricPercent"));
                 heroUnit = "%";
@@ -924,8 +1332,8 @@ final class WearDialStudioDialog {
                 heroNum = String.valueOf(compiled.optInt("electricPercent"));
                 heroUnit = "%";
             } else {
-                heroNum = "520";
-                heroUnit = " km";
+                heroNum = twoWheel ? "86" : "520";
+                heroUnit = twoWheel ? "%" : " km";
             }
             String evText = "";
             int evPct = 0;
@@ -938,18 +1346,20 @@ final class WearDialStudioDialog {
                     evText = rawJson.optInt("electricPercent") + "%";
                 }
                 evPct = rawJson.optInt("electricPercent", evText.isEmpty() ? 0 : 80);
-                if (rawJson.has("fuelKm") && !rawJson.isNull("fuelKm")) {
-                    fuelText = rawJson.optInt("fuelKm") + " km";
-                } else if (rawJson.has("fuelPercent") && !rawJson.isNull("fuelPercent")) {
-                    fuelText = rawJson.optInt("fuelPercent") + "%";
+                if (!twoWheel) {
+                    if (rawJson.has("fuelKm") && !rawJson.isNull("fuelKm")) {
+                        fuelText = rawJson.optInt("fuelKm") + " km";
+                    } else if (rawJson.has("fuelPercent") && !rawJson.isNull("fuelPercent")) {
+                        fuelText = rawJson.optInt("fuelPercent") + "%";
+                    }
+                    fuelPct = rawJson.optInt("fuelPercent", fuelText.isEmpty() ? 0 : 60);
                 }
-                fuelPct = rawJson.optInt("fuelPercent", fuelText.isEmpty() ? 0 : 60);
             }
             String motion = compiled.optString("motion", "").trim();
             return new PreviewReading(heroNum, heroUnit, evText, evPct, fuelText, fuelPct, motion);
         } catch (JSONException fallback) {
             return new PreviewReading("520", " km", draftShowBars ? "145 km" : "", 82,
-                    draftShowBars ? "375 km" : "", 64, draftMinimalMeta ? "" : "已驻车");
+                    draftShowBars && !twoWheel ? "375 km" : "", 64, draftMinimalMeta ? "" : "已驻车");
         }
     }
 
@@ -961,6 +1371,23 @@ final class WearDialStudioDialog {
             String fuelText,
             int fuelPct,
             String motion) {}
+
+    private static final class MaxHeightScrollView extends ScrollView {
+        private final int maxHeightPx;
+
+        MaxHeightScrollView(Context context, int maxHeightPx) {
+            super(context);
+            this.maxHeightPx = maxHeightPx;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int cappedHeightSpec = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY
+                    ? heightMeasureSpec
+                    : MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, cappedHeightSpec);
+        }
+    }
 
     private final class MiniDialPreviewView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -983,37 +1410,203 @@ final class WearDialStudioDialog {
 
             boolean dayBackdrop = dialogs.isDay();
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(dayBackdrop ? 0xFFE9EEF7 : 0xFF111622);
+            paint.setColor(dayBackdrop ? 0xFFE3EAF5 : 0xFF0E1422);
             rect.set(0, 0, w, h);
-            canvas.drawRoundRect(rect, 16 * d, 16 * d, paint);
+            canvas.drawRoundRect(rect, 14 * d, 14 * d, paint);
 
-            // Watch hardware bezel dimensions by form factor
+            PreviewReading reading = computePreviewReading();
+            Bitmap previewCarBmp = draftCarMode.disablesCarImage() ? null : resolvePreviewCarBitmap();
+            boolean showCar = previewCarBmp != null
+                    && !previewCarBmp.isRecycled()
+                    && previewCarBmp.getWidth() > 0
+                    && previewCarBmp.getHeight() > 0;
+
+            if (previewFrame == WearDialStudioModel.PreviewFrame.PHONE_COCKPIT) {
+                drawPhoneCockpitPreview(canvas, w, h, d, dayBackdrop, reading, previewCarBmp, showCar);
+                return;
+            }
+            drawWearableBezelPreview(canvas, w, h, d, reading, previewCarBmp, showCar);
+        }
+
+        private void drawPhoneCockpitPreview(
+                Canvas canvas,
+                float w,
+                float h,
+                float d,
+                boolean dayBackdrop,
+                PreviewReading reading,
+                Bitmap carBmp,
+                boolean showCar) {
+            float padX = 12 * d;
+            float padY = 8 * d;
+            float left = padX;
+            float top = padY;
+            float right = w - padX;
+            float bottom = h - padY;
+            float cardW = right - left;
+
+            // Cockpit squircle card surface
+            rect.set(left, top, right, bottom);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dayBackdrop ? 0xFFFDFEFF : 0xFF172033);
+            canvas.drawRoundRect(rect, 16 * d, 16 * d, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, 0.8f * d));
+            paint.setColor(dayBackdrop ? 0x2211141C : 0x24FFFFFF);
+            canvas.drawRoundRect(rect, 16 * d, 16 * d, paint);
+            paint.setStyle(Paint.Style.FILL);
+
+            int inkColor = dayBackdrop ? MiuixUiPrimitives.LIGHT_INK : MiuixUiPrimitives.NIGHT_GLASS_INK;
+            int mutedColor = dayBackdrop ? MiuixUiPrimitives.LIGHT_MUTED : MiuixUiPrimitives.NIGHT_GLASS_MUTED;
+            int accentColor = dayBackdrop ? MiuixUiPrimitives.HYPER_BLUE_DAY : MiuixUiPrimitives.HYPER_BLUE_DARK;
+            float scale = draftScale.factor;
+
+            float innerL = left + 12 * d;
+            float innerR = right - 12 * d;
+            float cursorY = top + 9 * d;
+
+            // 1. Header Row (Optional Vehicle Title + Status Dot / Motion Pill)
+            String displayTitle = resolvePreviewDisplayTitle();
+            if (draftShowTitle) {
+                textPaint.setColor(inkColor);
+                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                textPaint.setTextSize(10.5f * d * Math.min(1.08f, scale));
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                String clippedTitle = displayTitle.length() > 12
+                        ? displayTitle.substring(0, 11) + "…" : displayTitle;
+                canvas.drawText(clippedTitle, innerL, cursorY + 8.5f * d, textPaint);
+            }
+            String motion = reading.motion();
+            boolean showMotionText = !draftMinimalMeta && !motion.isEmpty();
+            float dotX = showMotionText ? (innerR - 32 * d) : (innerR - 4 * d);
+            paint.setColor(accentColor);
+            canvas.drawCircle(dotX, cursorY + 5 * d, 2.3f * d, paint);
+            if (showMotionText) {
+                textPaint.setColor(mutedColor);
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(8f * d);
+                textPaint.setTextAlign(Paint.Align.RIGHT);
+                String shortMotion = motion.length() > 4 ? motion.substring(0, 4) : motion;
+                canvas.drawText(shortMotion, innerR, cursorY + 7.8f * d, textPaint);
+            }
+            cursorY += draftShowTitle ? 15 * d : 8 * d;
+
+            // 2. Bottom Control Tiles Geometry (computed first so middle hero/car fits cleanly)
+            List<String> btns = previewButtonLabels();
+            int shownBtns = Math.min(6, btns.size());
+            int cols = (shownBtns == 3 || shownBtns >= 5) ? 3 : (shownBtns == 1 ? 1 : 2);
+            int rows = shownBtns == 0 ? 0 : ((shownBtns + cols - 1) / cols);
+            float btnH = rows >= 2 ? 17 * d : 20 * d;
+            float btnGap = 4 * d;
+            float gridH = rows == 0 ? 0 : (rows * btnH + (rows - 1) * btnGap);
+            float gridTop = bottom - 8 * d - gridH;
+
+            // 3. Middle Hero Numeral + Energy Bars + Real Car Bitmap
+            float midBottom = gridTop - 5 * d;
+            float midH = Math.max(24 * d, midBottom - cursorY);
+            if (showCar) {
+                float leftZoneW = (innerR - innerL) * 0.50f;
+                float heroSize = Math.min(22f * d * scale, midH * 0.56f);
+                textPaint.setColor(inkColor);
+                textPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+                textPaint.setTextSize(heroSize);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                float heroBaseY = cursorY + heroSize * 0.92f + 2 * d;
+                canvas.drawText(reading.heroNum() + reading.heroUnit(), innerL, heroBaseY, textPaint);
+
+                if (draftShowBars && (!reading.evText().isEmpty() || !reading.fuelText().isEmpty())) {
+                    float barY = heroBaseY + 5 * d;
+                    float barW = leftZoneW - 6 * d;
+                    boolean dual = !reading.evText().isEmpty() && !reading.fuelText().isEmpty();
+                    if (dual) {
+                        float halfW = (barW - 5 * d) / 2f;
+                        drawMiniBar(canvas, innerL, barY, halfW, reading.evPct(), 0xFF34C759, dayBackdrop, d);
+                        drawMiniBar(canvas, innerL + halfW + 5 * d, barY, halfW, reading.fuelPct(), accentColor, dayBackdrop, d);
+                    } else {
+                        int pct = !reading.evText().isEmpty() ? reading.evPct() : reading.fuelPct();
+                        int barCol = !reading.evText().isEmpty() ? 0xFF34C759 : accentColor;
+                        drawMiniBar(canvas, innerL, barY, barW, pct, barCol, dayBackdrop, d);
+                    }
+                }
+
+                float carBoxW = (innerR - innerL) * 0.48f;
+                float carBoxH = Math.max(22 * d, midH - 2 * d);
+                float fit = Math.min(carBoxW / carBmp.getWidth(), carBoxH / carBmp.getHeight());
+                float dw = carBmp.getWidth() * fit;
+                float dh = carBmp.getHeight() * fit;
+                float carCx = innerR - carBoxW / 2f;
+                float carCy = cursorY + midH / 2f;
+                rect.set(carCx - dw / 2f, carCy - dh / 2f, carCx + dw / 2f, carCy + dh / 2f);
+                canvas.drawBitmap(carBmp, null, rect, bitmapPaint);
+            } else {
+                float cx = (left + right) / 2f;
+                float heroSize = Math.min(26f * d * scale, midH * 0.62f);
+                textPaint.setColor(inkColor);
+                textPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+                textPaint.setTextSize(heroSize);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                float heroBaseY = cursorY + (midH - (draftShowBars ? 10 * d : 0)) * 0.64f;
+                canvas.drawText(reading.heroNum() + reading.heroUnit(), cx, heroBaseY, textPaint);
+
+                if (draftShowBars && (!reading.evText().isEmpty() || !reading.fuelText().isEmpty())) {
+                    float barW = cardW * 0.56f;
+                    float barY = heroBaseY + 5 * d;
+                    boolean dual = !reading.evText().isEmpty() && !reading.fuelText().isEmpty();
+                    if (dual) {
+                        float halfW = (barW - 6 * d) / 2f;
+                        drawMiniBar(canvas, cx - 3 * d - halfW, barY, halfW, reading.evPct(), 0xFF34C759, dayBackdrop, d);
+                        drawMiniBar(canvas, cx + 3 * d, barY, halfW, reading.fuelPct(), accentColor, dayBackdrop, d);
+                    } else {
+                        int pct = !reading.evText().isEmpty() ? reading.evPct() : reading.fuelPct();
+                        int barCol = !reading.evText().isEmpty() ? 0xFF34C759 : accentColor;
+                        drawMiniBar(canvas, cx - barW / 2f, barY, barW, pct, barCol, dayBackdrop, d);
+                    }
+                }
+            }
+
+            // 4. Bottom MIUIX Control Tiles Grid
+            float gridW = innerR - innerL;
+            for (int i = 0; i < shownBtns; i++) {
+                int rIdx = i / cols;
+                int cIdx = i % cols;
+                int itemsInRow = (rIdx == rows - 1 && shownBtns % cols != 0) ? (shownBtns % cols) : cols;
+                float cellW = (gridW - btnGap * (itemsInRow - 1)) / itemsInRow;
+                float bx = innerL + cIdx * (cellW + btnGap);
+                float by = gridTop + rIdx * (btnH + btnGap);
+                rect.set(bx, by, bx + cellW, by + btnH);
+                drawCockpitTile(canvas, rect, btns.get(i), i == 0, dayBackdrop, scale, d);
+            }
+        }
+
+        private void drawWearableBezelPreview(
+                Canvas canvas,
+                float w,
+                float h,
+                float d,
+                PreviewReading reading,
+                Bitmap previewCarBmp,
+                boolean showCar) {
             float bezelW;
             float bezelH;
             float bezelRadius;
             switch (previewFrame) {
-                case ROUND -> {
-                    bezelH = h - 16 * d;
-                    bezelW = bezelH;
-                    bezelRadius = bezelH / 2f;
-                }
                 case SQUARE -> {
-                    bezelH = h - 16 * d;
+                    bezelH = h - 12 * d;
                     bezelW = bezelH * 0.92f;
-                    bezelRadius = 28 * d;
+                    bezelRadius = 26 * d;
                 }
                 case RECT -> {
-                    bezelH = h - 14 * d;
+                    bezelH = h - 10 * d;
                     bezelW = bezelH * 0.68f;
-                    bezelRadius = 22 * d;
+                    bezelRadius = 20 * d;
                 }
                 case CAPSULE -> {
-                    bezelH = h - 12 * d;
+                    bezelH = h - 10 * d;
                     bezelW = bezelH * 0.46f;
                     bezelRadius = bezelW / 2f;
                 }
                 default -> {
-                    bezelH = h - 16 * d;
+                    bezelH = h - 12 * d;
                     bezelW = bezelH;
                     bezelRadius = bezelH / 2f;
                 }
@@ -1025,44 +1618,38 @@ final class WearDialStudioDialog {
             float bottom = top + bezelH;
             float cx = (left + right) / 2f;
 
-            // Bezel outer stroke + watch screen fill
             rect.set(left, top, right, bottom);
-            paint.setColor(0xff0b1320);
+            paint.setColor(0xFF0B1320);
             canvas.drawRoundRect(rect, bezelRadius, bezelRadius, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2.2f * d);
-            paint.setColor(0xff38506b);
+            paint.setStrokeWidth(2.0f * d);
+            paint.setColor(0xFF38506B);
             canvas.drawRoundRect(rect, bezelRadius, bezelRadius, paint);
             paint.setStyle(Paint.Style.FILL);
 
-            PreviewReading reading = computePreviewReading();
-            Bitmap previewCarBmp = draftCarMode.disablesCarImage() ? null : resolvePreviewCarBitmap();
-            boolean showCar = previewCarBmp != null
-                    && !previewCarBmp.isRecycled()
-                    && previewCarBmp.getWidth() > 0
-                    && previewCarBmp.getHeight() > 0;
-            boolean capsule = previewFrame == PreviewFrame.CAPSULE;
+            boolean round = previewFrame == WearDialStudioModel.PreviewFrame.ROUND;
+            boolean capsule = previewFrame == WearDialStudioModel.PreviewFrame.CAPSULE;
             float scale = draftScale.factor;
 
-            float cursorY = top + (previewFrame == PreviewFrame.ROUND ? 18 * d : 13 * d)
-                    + (showCar ? 0f : (capsule ? 10 * d : 12 * d));
+            float cursorY = top + (round ? 16 * d : 11 * d)
+                    + (showCar ? 0f : (capsule ? 8 * d : 10 * d));
 
-            // 1. Optional Vehicle Title
             if (draftShowTitle) {
-                textPaint.setColor(0xffe6f0fa);
+                textPaint.setColor(0xFFE6F0FA);
                 textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize((capsule ? 8.5f : 10f) * d * scale);
+                textPaint.setTextSize((capsule ? 7.8f : 9.2f) * d * scale);
                 textPaint.setTextAlign(Paint.Align.CENTER);
-                String title = draftVehicleName.length() > 7 && capsule
-                        ? draftVehicleName.substring(0, 6) + "…" : draftVehicleName;
-                canvas.drawText(title, cx, cursorY + 8 * d, textPaint);
-                cursorY += (capsule ? 13f : 15f) * d;
+                String displayTitle = resolvePreviewDisplayTitle();
+                int maxChars = capsule ? 6 : 9;
+                String title = displayTitle.length() > maxChars
+                        ? displayTitle.substring(0, maxChars - 1) + "…" : displayTitle;
+                canvas.drawText(title, cx, cursorY + 7.5f * d, textPaint);
+                cursorY += (capsule ? 11.5f : 13.5f) * d;
             } else {
-                cursorY += 4 * d;
+                cursorY += 3 * d;
             }
 
-            // 2. Hero Numeral
-            float baseHeroDp = showCar ? (capsule ? 17f : 22f) : (capsule ? 21f : 28f);
+            float baseHeroDp = showCar ? (capsule ? 15f : 19.5f) : (capsule ? 18.5f : 25f);
             textPaint.setColor(Color.WHITE);
             textPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             textPaint.setTextSize(baseHeroDp * d * scale);
@@ -1070,30 +1657,37 @@ final class WearDialStudioDialog {
             String heroFull = reading.heroNum() + reading.heroUnit();
             float heroBaseline = cursorY + baseHeroDp * 0.88f * d * scale;
             canvas.drawText(heroFull, cx, heroBaseline, textPaint);
-            cursorY = heroBaseline + 5 * d;
+            cursorY = heroBaseline + 4 * d;
 
-            // 3. Optional Energy Bars
             if (draftShowBars && (!reading.evText().isEmpty() || !reading.fuelText().isEmpty())) {
                 boolean dual = !reading.evText().isEmpty() && !reading.fuelText().isEmpty() && !capsule;
-                float barTotalW = bezelW - (previewFrame == PreviewFrame.ROUND ? 36 * d : 20 * d);
+                float barTotalW = bezelW - (round ? 34 * d : 18 * d);
                 if (dual) {
-                    float eachW = (barTotalW - 6 * d) / 2f;
-                    drawMiniBar(canvas, cx - 3 * d - eachW, cursorY, eachW, reading.evPct(), 0xff6fe7a5, d);
-                    drawMiniBar(canvas, cx + 3 * d, cursorY, eachW, reading.fuelPct(), 0xff74b7ff, d);
+                    float eachW = (barTotalW - 5 * d) / 2f;
+                    drawMiniBar(canvas, cx - 2.5f * d - eachW, cursorY, eachW, reading.evPct(), 0xFF6FE7A5, false, d);
+                    drawMiniBar(canvas, cx + 2.5f * d, cursorY, eachW, reading.fuelPct(), 0xFF74B7FF, false, d);
                 } else {
                     int pct = !reading.evText().isEmpty() ? reading.evPct() : reading.fuelPct();
-                    int color = !reading.evText().isEmpty() ? 0xff6fe7a5 : 0xff74b7ff;
-                    drawMiniBar(canvas, cx - barTotalW / 2f, cursorY, barTotalW, pct, color, d);
+                    int color = !reading.evText().isEmpty() ? 0xFF6FE7A5 : 0xFF74B7FF;
+                    drawMiniBar(canvas, cx - barTotalW / 2f, cursorY, barTotalW, pct, color, false, d);
                 }
-                cursorY += 9 * d;
+                cursorY += 7.5f * d;
             }
 
-            // 4. Real Car Bitmap (Custom Cutout / Official Widget); pure numeric layout when absent
-            float footerTop = bottom - (capsule ? 38 * d : 44 * d);
-            if (showCar && footerTop - cursorY >= 20 * d) {
-                float carW = Math.min(bezelW * 0.72f, 92 * d);
-                float carH = Math.min(footerTop - cursorY - 3 * d, 30 * d);
-                float carY = cursorY + (footerTop - cursorY - carH) / 2f;
+            List<String> btns = previewButtonLabels();
+            int shownBtns = capsule ? Math.min(2, btns.size()) : Math.min(5, btns.size());
+            float gridPad = round ? 20 * d : 9 * d;
+            float gridW = bezelW - gridPad * 2;
+            float btnH = capsule ? 12 * d : 13.5f * d;
+            float gap = 3f * d;
+            int rows = capsule ? shownBtns : (shownBtns <= 3 ? 1 : 2);
+            float bottomReserve = round ? 13.5f * d : 9 * d;
+            float startY = bottom - bottomReserve - rows * btnH - Math.max(0, rows - 1) * gap;
+
+            if (showCar && startY - cursorY >= 16 * d) {
+                float carW = Math.min(bezelW * 0.70f, 84 * d);
+                float carH = Math.min(startY - cursorY - 2 * d, 26 * d);
+                float carY = cursorY + (startY - cursorY - carH) / 2f;
                 float fit = Math.min(carW / previewCarBmp.getWidth(), carH / previewCarBmp.getHeight());
                 float dw = previewCarBmp.getWidth() * fit;
                 float dh = previewCarBmp.getHeight() * fit;
@@ -1101,26 +1695,29 @@ final class WearDialStudioDialog {
                 canvas.drawBitmap(previewCarBmp, null, rect, bitmapPaint);
             }
 
-            // 5. Mini Control Buttons Grid
-            List<String> btns = previewButtonLabels();
-            int shownBtns = capsule ? Math.min(2, btns.size()) : Math.min(4, btns.size());
-            float gridPad = previewFrame == PreviewFrame.ROUND ? 22 * d : 10 * d;
-            float gridW = bezelW - gridPad * 2;
-            float btnH = capsule ? 13 * d : 15 * d;
-            float gridTop = bottom - (previewFrame == PreviewFrame.ROUND ? 27 * d : 23 * d)
-                    - (shownBtns > 2 && !capsule ? (btnH + 3 * d) * 0.55f : 0);
             if (capsule) {
                 for (int i = 0; i < shownBtns; i++) {
-                    rect.set(left + gridPad, gridTop + i * (btnH + 2.5f * d), right - gridPad,
-                            gridTop + i * (btnH + 2.5f * d) + btnH);
+                    float by = startY + i * (btnH + 2.5f * d);
+                    rect.set(left + gridPad, by, right - gridPad, by + btnH);
                     drawMiniButton(canvas, rect, btns.get(i), i == 0, scale, d);
                 }
+            } else if (shownBtns == 5) {
+                // 2 on top row + 3 on bottom row (matches 5-slot wearable grid)
+                float topCellW = (gridW - gap) / 2f;
+                for (int i = 0; i < 2; i++) {
+                    float bx = left + gridPad + i * (topCellW + gap);
+                    rect.set(bx, startY, bx + topCellW, startY + btnH);
+                    drawMiniButton(canvas, rect, btns.get(i), i == 0, scale, d);
+                }
+                float botCellW = (gridW - gap * 2) / 3f;
+                float botY = startY + btnH + gap;
+                for (int i = 0; i < 3; i++) {
+                    float bx = left + gridPad + i * (botCellW + gap);
+                    rect.set(bx, botY, bx + botCellW, botY + btnH);
+                    drawMiniButton(canvas, rect, btns.get(i + 2), false, scale, d);
+                }
             } else {
-                int cols = shownBtns == 3 ? 3 : 2;
-                float gap = 3.5f * d;
-                int rows = (shownBtns + cols - 1) / cols;
-                float startY = bottom - (previewFrame == PreviewFrame.ROUND ? 15 * d : 10 * d)
-                        - rows * btnH - (rows - 1) * gap;
+                int cols = shownBtns == 3 ? 3 : (shownBtns == 1 ? 1 : 2);
                 for (int i = 0; i < shownBtns; i++) {
                     int rIdx = i / cols;
                     int cIdx = i % cols;
@@ -1132,58 +1729,90 @@ final class WearDialStudioDialog {
                 }
             }
 
-            // 6. Status dot / minimal meta indicator + optional settings badge preview
-            float statusY = top + (previewFrame == PreviewFrame.ROUND ? 11 * d : 8 * d);
+            float statusY = top + (round ? 10 * d : 7.5f * d);
             paint.setColor(MiuixUiPrimitives.HYPER_BLUE_DARK);
-            canvas.drawCircle(cx - (draftMinimalMeta || reading.motion().isEmpty() ? 0 : 14 * d),
-                    statusY, 2.2f * d, paint);
+            canvas.drawCircle(cx - (draftMinimalMeta || reading.motion().isEmpty() ? 0 : 13 * d),
+                    statusY, 2.0f * d, paint);
             if (!draftMinimalMeta && !reading.motion().isEmpty() && !capsule) {
-                textPaint.setColor(0xff9fb4c9);
+                textPaint.setColor(0xFF9FB4C9);
                 textPaint.setTypeface(Typeface.DEFAULT);
-                textPaint.setTextSize(7.5f * d);
+                textPaint.setTextSize(7f * d);
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 String shortMotion = reading.motion().length() > 4
                         ? reading.motion().substring(0, 4) : reading.motion();
-                canvas.drawText(shortMotion, cx - 9 * d, statusY + 2.6f * d, textPaint);
+                canvas.drawText(shortMotion, cx - 8.5f * d, statusY + 2.4f * d, textPaint);
             }
             if (draftShowSettings) {
-                if (previewFrame == PreviewFrame.ROUND) {
-                    rect.set(cx - 12 * d, bottom - 11.5f * d, cx + 12 * d, bottom - 4.5f * d);
-                    paint.setColor(0x8824364a);
-                    canvas.drawRoundRect(rect, 3.5f * d, 3.5f * d, paint);
-                    paint.setColor(0xffa7bdd4);
-                    canvas.drawCircle(cx, bottom - 8f * d, 1.4f * d, paint);
+                if (round) {
+                    rect.set(cx - 11 * d, bottom - 10.5f * d, cx + 11 * d, bottom - 4f * d);
+                    paint.setColor(0x8824364A);
+                    canvas.drawRoundRect(rect, 3.2f * d, 3.2f * d, paint);
+                    paint.setColor(0xFFA7BDD4);
+                    canvas.drawCircle(cx, bottom - 7.2f * d, 1.3f * d, paint);
                 } else {
-                    float gx = right - (capsule ? 9.5f : 12.5f) * d;
-                    float gy = top + (capsule ? 9.5f : 11f) * d;
-                    paint.setColor(0x9924364a);
-                    canvas.drawCircle(gx, gy, 4.5f * d, paint);
-                    paint.setColor(0xffb8cde0);
-                    canvas.drawCircle(gx, gy, 1.6f * d, paint);
+                    float gx = right - (capsule ? 9f : 11.5f) * d;
+                    float gy = top + (capsule ? 9f : 10.5f) * d;
+                    paint.setColor(0x9924364A);
+                    canvas.drawCircle(gx, gy, 4.2f * d, paint);
+                    paint.setColor(0xFFB8CDE0);
+                    canvas.drawCircle(gx, gy, 1.5f * d, paint);
                 }
             }
         }
 
-        private void drawMiniBar(Canvas canvas, float x, float y, float width, int pct, int fillColor, float d) {
-            rect.set(x, y, x + width, y + 3.5f * d);
-            paint.setColor(0x45d3deeb);
+        private void drawMiniBar(
+                Canvas canvas,
+                float x,
+                float y,
+                float width,
+                int pct,
+                int fillColor,
+                boolean dayCard,
+                float d) {
+            rect.set(x, y, x + width, y + 3.4f * d);
+            paint.setColor(dayCard ? 0x2211141C : 0x42D3DEEB);
             canvas.drawRoundRect(rect, 2 * d, 2 * d, paint);
             float filled = width * Math.max(0.08f, Math.min(1f, pct / 100f));
-            rect.set(x, y, x + filled, y + 3.5f * d);
+            rect.set(x, y, x + filled, y + 3.4f * d);
             paint.setColor(fillColor);
             canvas.drawRoundRect(rect, 2 * d, 2 * d, paint);
         }
 
-        private void drawMiniButton(Canvas canvas, RectF bounds, String label, boolean active, float scale, float d) {
-            paint.setColor(active ? 0xaa1d5fd6 : 0xb81d2c43);
-            canvas.drawRoundRect(bounds, 5 * d, 5 * d, paint);
-            textPaint.setColor(0xfff2f7fc);
+        private void drawCockpitTile(
+                Canvas canvas,
+                RectF bounds,
+                String label,
+                boolean active,
+                boolean dayCard,
+                float scale,
+                float d) {
+            if (active) {
+                paint.setColor(dayCard ? 0xFFDCE9FF : 0xFF1E3C70);
+            } else {
+                paint.setColor(dayCard ? 0xFFEFF3FA : 0xFF232E45);
+            }
+            canvas.drawRoundRect(bounds, 6 * d, 6 * d, paint);
+            textPaint.setColor(active
+                    ? (dayCard ? MiuixUiPrimitives.HYPER_BLUE_DAY : 0xFF8AB8FF)
+                    : (dayCard ? MiuixUiPrimitives.LIGHT_INK : 0xFFF2F7FC));
             textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            textPaint.setTextSize(Math.min(9.5f * d, 7.6f * d * scale));
+            textPaint.setTextSize(Math.min(10f * d, 8.2f * d * scale));
             textPaint.setTextAlign(Paint.Align.CENTER);
             String shortText = label.codePointCount(0, label.length()) > 4
                     ? label.substring(0, label.offsetByCodePoints(0, 4)) : label;
-            canvas.drawText(shortText, bounds.centerX(), bounds.centerY() + 2.8f * d, textPaint);
+            canvas.drawText(shortText, bounds.centerX(), bounds.centerY() + 3.0f * d, textPaint);
+        }
+
+        private void drawMiniButton(Canvas canvas, RectF bounds, String label, boolean active, float scale, float d) {
+            paint.setColor(active ? 0xB8256FF0 : 0xB81D2C43);
+            canvas.drawRoundRect(bounds, 4.8f * d, 4.8f * d, paint);
+            textPaint.setColor(0xFFF2F7FC);
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            textPaint.setTextSize(Math.min(9.0f * d, 7.2f * d * scale));
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            String shortText = label.codePointCount(0, label.length()) > 4
+                    ? label.substring(0, label.offsetByCodePoints(0, 4)) : label;
+            canvas.drawText(shortText, bounds.centerX(), bounds.centerY() + 2.6f * d, textPaint);
         }
     }
 }
