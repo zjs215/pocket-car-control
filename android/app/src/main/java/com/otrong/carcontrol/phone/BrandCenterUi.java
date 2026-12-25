@@ -2112,7 +2112,8 @@ final class BrandCenterUi {
                                   List<String> features, BrandResourceCenter.ImportOperation operation) {
         ThemeStyles.Palette colors = currentPalette();
         LinearLayout root = column();
-        root.setPadding(dp(22), dp(20), dp(22), dp(8));
+        int topPadDp = dialogs.isMiuixBottomSheetEnabled() ? 8 : 20;
+        root.setPadding(dp(22), dp(topPadDp), dp(22), dp(8));
 
         LinearLayout headerCard = column();
         headerCard.setPadding(dp(14), dp(12), dp(14), dp(12));

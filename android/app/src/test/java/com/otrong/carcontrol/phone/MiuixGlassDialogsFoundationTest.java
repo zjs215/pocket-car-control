@@ -1,15 +1,21 @@
 package com.otrong.carcontrol.phone;
 
 import android.view.View;
+import android.view.ViewGroup;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
 
 import org.junit.Test;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -51,6 +57,96 @@ public final class MiuixGlassDialogsFoundationTest {
         assertFalse(ThemeDialogs.shouldInjectHandleOnlyHeader(true, true));
         assertFalse(ThemeDialogs.shouldInjectHandleOnlyHeader(false, false));
         assertFalse(ThemeDialogs.shouldInjectHandleOnlyHeader(false, true));
+
+        assertTrue(ThemeDialogs.shouldInjectHandleOnlyHeader(true, false, false));
+        assertFalse("Custom view with embedded leading drag handle must suppress duplicate header handle",
+                ThemeDialogs.shouldInjectHandleOnlyHeader(true, false, true));
+        assertFalse(ThemeDialogs.shouldInjectHandleOnlyHeader(true, true, false));
+        assertFalse(ThemeDialogs.shouldInjectHandleOnlyHeader(false, false, false));
+    }
+
+    @Test
+    public void blankOrNullTitlesDoNotCountAsVisibleTitleAndEmbeddedHandleHeuristicsStayExact() {
+        assertFalse(ThemeDialogs.hasVisibleTitle(null));
+        assertFalse(ThemeDialogs.hasVisibleTitle(""));
+        assertFalse(ThemeDialogs.hasVisibleTitle("   \t\n "));
+        assertTrue(ThemeDialogs.hasVisibleTitle("我的车库"));
+        assertTrue(ThemeDialogs.hasVisibleTitle(" 添加爱车 "));
+
+        float density = 3.0f;
+        assertTrue("38dp x 4dp decorative pill is an embedded drag handle",
+                ThemeDialogs.isEmbeddedDragHandleCandidate(true, Math.round(38 * density), Math.round(4 * density), density));
+        assertTrue("40dp x 4.5dp decorative pill is an embedded drag handle",
+                ThemeDialogs.isEmbeddedDragHandleCandidate(true, Math.round(40 * density), Math.round(4.5f * density), density));
+        assertFalse("Accessible interactive control is never treated as a decorative drag handle",
+                ThemeDialogs.isEmbeddedDragHandleCandidate(false, Math.round(38 * density), Math.round(4 * density), density));
+        assertFalse("MATCH_PARENT divider is never treated as a drag handle",
+                ThemeDialogs.isEmbeddedDragHandleCandidate(true, ViewGroup.LayoutParams.MATCH_PARENT, Math.round(1 * density), density));
+        assertFalse("44dp x 44dp brand avatar is never treated as a drag handle",
+                ThemeDialogs.isEmbeddedDragHandleCandidate(true, Math.round(44 * density), Math.round(44 * density), density));
+    }
+
+    @Test
+    public void garageBottomSheetAndAllThemeDialogCustomViewsNeverEmbedDuplicateDragHandle() throws Exception {
+        assertEquals(4, VehicleGarageController.GARAGE_SHEET_TOP_PADDING_DP);
+
+        Path garagePath = resolveProjectFile(
+                "android/app/src/main/java/com/otrong/carcontrol/phone/VehicleGarageController.java",
+                "src/main/java/com/otrong/carcontrol/phone/VehicleGarageController.java");
+        String garageSource = new String(Files.readAllBytes(garagePath), StandardCharsets.UTF_8);
+
+        int methodStart = garageSource.indexOf("void showGarageManagerDialog()");
+        int methodEnd = garageSource.indexOf("private View buildVehicleRowCard(", methodStart);
+        assertTrue("showGarageManagerDialog must exist in VehicleGarageController", methodStart >= 0 && methodEnd > methodStart);
+        String garageSheetBody = garageSource.substring(methodStart, methodEnd);
+
+        assertFalse("showGarageManagerDialog must rely on ThemeDialogs handle injection without inner 38x4dp handle",
+                garageSheetBody.contains("dp(38)") || garageSheetBody.contains("rounded(day ?"));
+        assertTrue("showGarageManagerDialog must apply tightened top padding constant",
+                garageSheetBody.contains("GARAGE_SHEET_TOP_PADDING_DP"));
+
+        Path appSrcDir = resolveProjectDir("android/app/src/main/java", "src/main/java");
+        Path sharedSrcDir = resolveProjectDir("android/shared/src/main/java", "../shared/src/main/java");
+        Pattern inlinePillHandlePattern = Pattern.compile(
+                "LayoutParams\\(\\s*(?:\\w+\\.)?dp\\(\\s*(?:3[2-9]|4[0-8])\\s*\\)\\s*,\\s*(?:\\w+\\.)?dp\\(\\s*[3-6](?:\\.5f)?\\s*\\)\\s*\\)");
+
+        List<String> offendingFiles = new ArrayList<>();
+        for (Path dir : List.of(appSrcDir, sharedSrcDir)) {
+            try (Stream<Path> walk = Files.walk(dir)) {
+                walk.filter(p -> p.toString().endsWith(".java")).forEach(file -> {
+                    String name = file.getFileName().toString();
+                    if ("ThemeDialogs.java".equals(name)) {
+                        return;
+                    }
+                    try {
+                        String src = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+                        if ("LedgerUi.java".equals(name)) {
+                            // LedgerUi.dragHandleArea is exclusively for raw android.app.Dialog sheets (LedgerEditor / Receipt).
+                            if (src.contains("dialogs.builder().setView")) {
+                                offendingFiles.add(name + " (mixed dragHandleArea with ThemeDialogs.builder)");
+                            }
+                            return;
+                        }
+                        if (inlinePillHandlePattern.matcher(src).find()) {
+                            offendingFiles.add(name + " (inline 32..48x3..6dp drag handle pill)");
+                        }
+                        if (src.contains("dragHandleArea(") && src.contains(".setView(")) {
+                            // Ensure any caller of dragHandleArea uses raw Dialog rather than ThemeDialogs.builder().setView(...)
+                            if (src.contains("dialogs.builder()\n                .setView")
+                                    || src.contains("dialogs.builder().setView")
+                                    || src.contains("dialogBuilder().setView")
+                                    || src.contains("dialogBuilder()\n                .setView")) {
+                                offendingFiles.add(name + " (passed dragHandleArea sheet into ThemeDialogs.builder)");
+                            }
+                        }
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+            }
+        }
+        assertTrue("No custom ThemeDialogs bottom sheet may draw a duplicate inner drag handle: " + offendingFiles,
+                offendingFiles.isEmpty());
     }
 
     @Test
@@ -86,6 +182,14 @@ public final class MiuixGlassDialogsFoundationTest {
         if (Files.isRegularFile(p1)) return p1;
         Path p2 = Paths.get("app", fromModuleDir);
         if (Files.isRegularFile(p2)) return p2;
+        return Paths.get("..", fromRepoRoot);
+    }
+
+    private static Path resolveProjectDir(String fromRepoRoot, String fromModuleDir) {
+        Path p1 = Paths.get(fromModuleDir);
+        if (Files.isDirectory(p1)) return p1;
+        Path p2 = Paths.get("app", fromModuleDir);
+        if (Files.isDirectory(p2)) return p2;
         return Paths.get("..", fromRepoRoot);
     }
 }

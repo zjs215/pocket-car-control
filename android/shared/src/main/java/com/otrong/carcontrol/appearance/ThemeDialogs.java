@@ -47,6 +47,8 @@ import android.widget.TextView;
 import java.util.List;
 
 public final class ThemeDialogs {
+    public static final String DRAG_HANDLE_TAG = "miuix_sheet_drag_handle";
+
     private static final ThemeStyles.Palette CLASSIC = new ThemeStyles.Palette(
             0xff10161b, 0xff1c2930, 0xff2c3d46, 0xff203d38,
             0xffeff6f7, 0xffb8c9ce, 0xff9ae8ce, 0xff40515b);
@@ -147,8 +149,82 @@ public final class ThemeDialogs {
         return visibility == View.VISIBLE || (label != null && label.length() > 0);
     }
 
+    public static boolean hasVisibleTitle(CharSequence title) {
+        if (title == null) return false;
+        for (int i = 0; i < title.length(); i++) {
+            if (!Character.isWhitespace(title.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean shouldInjectHandleOnlyHeader(boolean bottomSheetEnabled, boolean hasCustomTitle) {
-        return bottomSheetEnabled && !hasCustomTitle;
+        return shouldInjectHandleOnlyHeader(bottomSheetEnabled, hasCustomTitle, false);
+    }
+
+    public static boolean shouldInjectHandleOnlyHeader(
+            boolean bottomSheetEnabled,
+            boolean hasCustomTitle,
+            boolean bodyHasEmbeddedHandle) {
+        return bottomSheetEnabled && !hasCustomTitle && !bodyHasEmbeddedHandle;
+    }
+
+    public static boolean isEmbeddedDragHandleCandidate(
+            boolean decorativeAccessibility,
+            int widthPx,
+            int heightPx,
+            float density) {
+        if (!decorativeAccessibility || widthPx <= 0 || heightPx <= 0) {
+            return false;
+        }
+        float d = density > 0f ? density : 1f;
+        int minWidthPx = Math.max(1, Math.round(24f * d));
+        int maxWidthPx = Math.round(64f * d);
+        int minHeightPx = Math.max(1, Math.round(2f * d));
+        int maxHeightPx = Math.round(8f * d);
+        return widthPx >= minWidthPx && widthPx <= maxWidthPx
+                && heightPx >= minHeightPx && heightPx <= maxHeightPx;
+    }
+
+    public static boolean hasLeadingEmbeddedDragHandle(View customView, float density) {
+        if (customView == null) return false;
+        if (DRAG_HANDLE_TAG.equals(customView.getTag())) return true;
+        View current = customView;
+        if (current instanceof ScrollView scroll && scroll.getChildCount() > 0) {
+            current = scroll.getChildAt(0);
+            if (DRAG_HANDLE_TAG.equals(current.getTag())) return true;
+        }
+        if (!(current instanceof LinearLayout layout) || layout.getOrientation() != LinearLayout.VERTICAL) {
+            return false;
+        }
+        for (int i = 0; i < layout.getChildCount(); i++) {
+            View child = layout.getChildAt(i);
+            if (child == null || child.getVisibility() == View.GONE) continue;
+            if (isSingleDragHandleView(child, density)) {
+                return true;
+            }
+            if (child instanceof ViewGroup wrapper && wrapper.getChildCount() == 1) {
+                View inner = wrapper.getChildAt(0);
+                if (inner != null && inner.getVisibility() != View.GONE && isSingleDragHandleView(inner, density)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean isSingleDragHandleView(View candidate, float density) {
+        if (DRAG_HANDLE_TAG.equals(candidate.getTag())) {
+            return true;
+        }
+        if (candidate.getClass() != View.class) {
+            return false;
+        }
+        ViewGroup.LayoutParams lp = candidate.getLayoutParams();
+        boolean decorative = candidate.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_NO;
+        return lp != null && isEmbeddedDragHandleCandidate(decorative, lp.width, lp.height, density);
     }
 
     public boolean isDay() {
@@ -170,12 +246,18 @@ public final class ThemeDialogs {
     public AlertDialog.Builder builder() {
         return new AlertDialog.Builder(context()) {
             private boolean hasCustomTitle;
+            private View customBodyView;
             private final AlertDialog[] createdDialogRef = new AlertDialog[1];
 
             @Override public AlertDialog.Builder setTitle(CharSequence title) {
-                hasCustomTitle = title != null && title.length() > 0;
+                if (!hasVisibleTitle(title)) {
+                    hasCustomTitle = false;
+                    super.setTitle(null);
+                    return super.setCustomTitle(null);
+                }
+                hasCustomTitle = true;
                 super.setTitle(title);
-                return setCustomTitle(buildTitleView(getContext(), title));
+                return super.setCustomTitle(buildTitleView(getContext(), title));
             }
 
             @Override public AlertDialog.Builder setTitle(int titleId) {
@@ -184,10 +266,18 @@ public final class ThemeDialogs {
             }
 
             @Override public AlertDialog.Builder setCustomTitle(View customTitleView) {
-                if (customTitleView != null) {
-                    hasCustomTitle = true;
-                }
+                hasCustomTitle = customTitleView != null;
                 return super.setCustomTitle(customTitleView);
+            }
+
+            @Override public AlertDialog.Builder setView(View view) {
+                customBodyView = view;
+                return super.setView(view);
+            }
+
+            @Override public AlertDialog.Builder setView(int layoutResId) {
+                customBodyView = null;
+                return super.setView(layoutResId);
             }
 
             @Override public AlertDialog.Builder setItems(
@@ -243,8 +333,12 @@ public final class ThemeDialogs {
             }
 
             @Override public AlertDialog create() {
-                if (shouldInjectHandleOnlyHeader(miuixBottomSheetEnabled, hasCustomTitle)) {
+                float density = getContext().getResources().getDisplayMetrics().density;
+                boolean embeddedHandle = hasLeadingEmbeddedDragHandle(customBodyView, density);
+                if (shouldInjectHandleOnlyHeader(miuixBottomSheetEnabled, hasCustomTitle, embeddedHandle)) {
                     super.setCustomTitle(buildHandleOnlyView(getContext()));
+                } else if (!hasCustomTitle) {
+                    super.setCustomTitle(null);
                 }
                 AlertDialog dialog = super.create();
                 createdDialogRef[0] = dialog;
@@ -277,6 +371,7 @@ public final class ThemeDialogs {
         container.setPadding(dp(22), dp(10), dp(22), dp(4));
 
         View handle = new View(context);
+        handle.setTag(DRAG_HANDLE_TAG);
         handle.setBackground(rounded(isDayPalette(colors) ? 0x2811141C : 0x42FFFFFF, 99));
         handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
@@ -295,6 +390,7 @@ public final class ThemeDialogs {
         container.setPadding(dp(22), dp(10), dp(22), dp(10));
 
         View handle = new View(context);
+        handle.setTag(DRAG_HANDLE_TAG);
         handle.setBackground(rounded(isDayPalette(colors) ? 0x2811141C : 0x42FFFFFF, 99));
         handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
