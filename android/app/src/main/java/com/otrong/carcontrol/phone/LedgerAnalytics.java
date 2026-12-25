@@ -18,6 +18,7 @@ import java.util.Map;
  * and lossless charge-tag codec for Car Ledger 2.0.
  */
 final class LedgerAnalytics {
+    static final String KEY_BACKSPACE = "BACKSPACE";
     private static final DateTimeFormatter DAY_HEADER_DATE = DateTimeFormatter.ofPattern("M月d日", Locale.ROOT);
     private static final DateTimeFormatter CROSS_YEAR_DAY_HEADER = DateTimeFormatter.ofPattern("uuuu年M月d日", Locale.ROOT);
     private static final String TAG_FAST_CHARGE = "[超充]";
@@ -332,7 +333,7 @@ final class LedgerAnalytics {
     static String applyKeypadKey(String current, String key, boolean threeDecimals) {
         String base = current == null ? "" : current;
         String next;
-        if ("⌫".equals(key)) {
+        if (KEY_BACKSPACE.equals(key) || "⌫".equals(key)) {
             next = base.substring(0, Math.max(0, base.length() - 1));
         } else if (".".equals(key)) {
             if (base.contains(".")) return null;

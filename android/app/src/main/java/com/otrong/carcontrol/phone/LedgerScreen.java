@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -20,6 +21,8 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -58,6 +61,7 @@ final class LedgerScreen {
     private final LedgerUi ui;
     private final LedgerStore store;
     private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
+    private final LinearLayout homeChargeInline;
     private final FrameLayout page, sceneLayer;
     private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
     private final LinearLayout headerColumn;
@@ -66,7 +70,7 @@ final class LedgerScreen {
     private final View topChromeOverlay, headerDivider;
     private final TextView pageTitleView;
 
-    private final TextView homeTotal, homeCount, homeAllTotal, homeEmpty;
+    private final TextView homeTotal, homeCount, homeChargeKwh, homeAllTotal, homeEmpty;
     private final LedgerCharts.EnergyBarView homeEnergyBar;
 
     private final TextView monthTotal, monthCount, momBadge, allTotal, monthStatus, distributionLabel;
@@ -106,7 +110,7 @@ final class LedgerScreen {
                 "快记充电", R.drawable.ic_ledger_charge, true,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
         header.addView(quickChargeBtn);
-        Button openBtn = ui.button("账本 ›", LedgerUi.Action.QUIET, open);
+        Button openBtn = ui.mutedButton("账本", R.drawable.ic_ledger_forward, open);
         openBtn.setMinHeight(ui.dp(34));
         openBtn.setMinimumHeight(ui.dp(34));
         openBtn.setPadding(ui.dp(8), ui.dp(2), ui.dp(4), ui.dp(2));
@@ -115,10 +119,32 @@ final class LedgerScreen {
 
         homeTotal = ui.text("—", 28f, LedgerUi.Tone.CHARGE, true);
         homeCount = ui.text("", 12f, LedgerUi.Tone.MUTED, false);
+
+        homeChargeInline = ui.row();
+        homeChargeInline.setVisibility(View.GONE);
+        TextView dotSep = ui.text(" · ", 12f, LedgerUi.Tone.MUTED, false);
+        homeChargeInline.addView(dotSep);
+        ImageView boltIcon = new ImageView(activity);
+        boltIcon.setImageResource(R.drawable.ic_ledger_bolt);
+        boltIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        boltIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        styles.bind(boltIcon, (v, palette) -> ((ImageView) v).setImageTintList(
+                ColorStateList.valueOf(LedgerEntry.Category.CHARGE.colorForDay(
+                        MiuixUiPrimitives.isDayPalette(palette)))));
+        LinearLayout.LayoutParams boltLp = new LinearLayout.LayoutParams(ui.dp(12.5f), ui.dp(12.5f));
+        boltLp.setMarginEnd(ui.dp(2.5f));
+        homeChargeInline.addView(boltIcon, boltLp);
+        homeChargeKwh = ui.text("", 12f, LedgerUi.Tone.CHARGE, true);
+        homeChargeInline.addView(homeChargeKwh);
+
+        LinearLayout homeMetaLine = ui.row();
+        homeMetaLine.addView(homeCount);
+        homeMetaLine.addView(homeChargeInline);
+
         LinearLayout overview = ui.row();
         LinearLayout overviewLabel = ui.column();
         ui.add(overviewLabel, ui.text("本月实付", 11.8f, LedgerUi.Tone.MUTED, false), 0);
-        ui.add(overviewLabel, homeCount, 2);
+        ui.add(overviewLabel, homeMetaLine, 2);
         ui.weight(overview, overviewLabel, 0);
         overview.addView(homeTotal);
 
@@ -215,16 +241,28 @@ final class LedgerScreen {
         attachMonthSwipeGesture(heroCard);
 
         LinearLayout monthRow = ui.row();
-        monthRow.addView(ui.compactButton("‹", "上个月", () -> shiftMonth(-1)));
+        ImageButton prevMonthBtn = ui.circleGlassButton(R.drawable.ic_ledger_back, "上个月", () -> shiftMonth(-1));
+        prevMonthBtn.setPadding(ui.dp(8f), ui.dp(8f), ui.dp(8.5f), ui.dp(8f));
+        monthRow.addView(prevMonthBtn, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+
+        LinearLayout selectorWrap = ui.row();
+        selectorWrap.setGravity(Gravity.CENTER);
         monthSelector = ui.button("", LedgerUi.Action.QUIET, this::chooseMonth);
-        monthSelector.setMinHeight(ui.dp(38));
-        monthSelector.setMinimumHeight(ui.dp(38));
+        monthSelector.setMinHeight(ui.dp(36));
+        monthSelector.setMinimumHeight(ui.dp(36));
+        monthSelector.setPadding(ui.dp(12), ui.dp(3), ui.dp(10), ui.dp(3));
         monthSelector.setTextSize(15f);
+        monthSelector.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         monthSelector.setGravity(Gravity.CENTER);
-        ui.weight(monthRow, monthSelector, 4);
-        LinearLayout.LayoutParams nextBounds = new LinearLayout.LayoutParams(-2, -2);
+        ui.attachTrailingIcon(monthSelector, R.drawable.ic_chevron_down, 13.5f, LedgerUi.Tone.ACCENT);
+        selectorWrap.addView(monthSelector);
+        ui.weight(monthRow, selectorWrap, 4);
+
+        ImageButton nextMonthBtn = ui.circleGlassButton(R.drawable.ic_ledger_forward, "下个月", () -> shiftMonth(1));
+        nextMonthBtn.setPadding(ui.dp(8.5f), ui.dp(8f), ui.dp(8f), ui.dp(8f));
+        LinearLayout.LayoutParams nextBounds = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
         nextBounds.setMarginStart(ui.dp(4));
-        monthRow.addView(ui.compactButton("›", "下个月", () -> shiftMonth(1)), nextBounds);
+        monthRow.addView(nextMonthBtn, nextBounds);
         ui.add(heroCard, monthRow, 0);
 
         LinearLayout totalMetaRow = ui.row();
@@ -241,7 +279,7 @@ final class LedgerScreen {
         figuresRow.addView(monthCount);
         ui.add(heroCard, figuresRow, 2);
 
-        // Energy & Discount Telemetry Capsules
+        // Energy & Discount Telemetry Capsules (Vector micro-icons, zero Emojis)
         telemetryContainer = ui.column();
         telemetryContainer.setVisibility(View.GONE);
         ui.add(heroCard, telemetryContainer, 8);
@@ -456,11 +494,13 @@ final class LedgerScreen {
         run(() -> store.summary(YearMonth.now()), summary -> {
             if (request != homeRequest || !enabled) return;
             homeTotal.setText(money(summary.cents()));
-            String countText = ui.activity.getString(R.string.ledger_display_count, summary.count());
+            homeCount.setText(ui.activity.getString(R.string.ledger_display_count, summary.count()));
             if (summary.monthChargeKwh() != null && summary.monthChargeKwh().compareTo(BigDecimal.ZERO) > 0) {
-                countText += " · ⚡ " + summary.monthChargeKwh().toPlainString() + " kWh";
+                homeChargeKwh.setText(summary.monthChargeKwh().toPlainString() + " kWh");
+                homeChargeInline.setVisibility(View.VISIBLE);
+            } else {
+                homeChargeInline.setVisibility(View.GONE);
             }
-            homeCount.setText(countText);
             homeEnergyBar.setData(summary.monthShares(), null, false);
             homeAllTotal.setText(money(summary.allCents()) + " · "
                     + ui.activity.getString(R.string.ledger_display_count, summary.allCount()));
@@ -567,11 +607,11 @@ final class LedgerScreen {
         momBadge.setText(text);
         ui.theme.bind(momBadge, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
             int tint = toneCategory.colorForDay(day);
             ((TextView) view).setTextColor(tint);
-            view.setBackground(ui.pillDrawable(
-                    LedgerUi.withAlpha(tint, day ? 0x18 : 0x26),
-                    LedgerUi.withAlpha(tint, day ? 0x3A : 0x50)));
+            view.setBackground(LedgerUi.FrostedGlassPodDrawable.badge(
+                    tint, day, glass, ui.dp(99), ui.density()));
         });
         momBadge.setVisibility(View.VISIBLE);
     }
@@ -583,31 +623,34 @@ final class LedgerScreen {
         if (telemetry.chargeCount() > 0) {
             String chargeCopy;
             if (telemetry.chargeKwh().compareTo(BigDecimal.ZERO) > 0) {
-                chargeCopy = "⚡ 充电 " + telemetry.chargeKwh().toPlainString() + " kWh";
+                chargeCopy = "充电 " + telemetry.chargeKwh().toPlainString() + " kWh";
                 if (telemetry.avgChargePrice() != null) {
                     chargeCopy += " · 均价 " + telemetry.avgChargePrice();
                 }
             } else {
-                chargeCopy = "⚡ 本月充电 " + telemetry.chargeCount() + " 笔";
+                chargeCopy = "本月充电 " + telemetry.chargeCount() + " 笔";
             }
-            pills.add(ui.telemetryPill(chargeCopy, LedgerEntry.Category.CHARGE));
+            pills.add(ui.telemetryPill(chargeCopy, R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE));
         }
 
         if (telemetry.fuelCount() > 0) {
             String fuelCopy;
             if (telemetry.fuelLiters().compareTo(BigDecimal.ZERO) > 0) {
-                fuelCopy = "⛽ 加油 " + telemetry.fuelLiters().toPlainString() + " L";
+                fuelCopy = "加油 " + telemetry.fuelLiters().toPlainString() + " L";
                 if (telemetry.avgFuelPrice() != null) {
                     fuelCopy += " · 均价 " + telemetry.avgFuelPrice();
                 }
             } else {
-                fuelCopy = "⛽ 本月加油 " + telemetry.fuelCount() + " 笔";
+                fuelCopy = "本月加油 " + telemetry.fuelCount() + " 笔";
             }
-            pills.add(ui.telemetryPill(fuelCopy, LedgerEntry.Category.FUEL));
+            pills.add(ui.telemetryPill(fuelCopy, R.drawable.ic_ledger_fuel, LedgerEntry.Category.FUEL));
         }
 
         if (telemetry.totalDiscountCents() > 0L) {
-            pills.add(ui.telemetryPill("🏷️ 累计优惠省 " + money(telemetry.totalDiscountCents()), null));
+            pills.add(ui.telemetryPill(
+                    "累计优惠省 " + money(telemetry.totalDiscountCents()),
+                    R.drawable.ic_ledger_discount,
+                    null));
         }
 
         if (pills.isEmpty()) {
@@ -681,10 +724,11 @@ final class LedgerScreen {
 
         if (visible.size() > limit) {
             int remaining = visible.size() - limit;
-            Button expandMore = ui.button("展开剩余 " + remaining + " 笔账目 ▾", LedgerUi.Action.NORMAL, () -> {
+            Button expandMore = ui.button("展开剩余 " + remaining + " 笔账目", LedgerUi.Action.NORMAL, () -> {
                 showAllTimelineItems = true;
                 showFiltered();
             });
+            ui.attachTrailingIcon(expandMore, R.drawable.ic_chevron_down, 13.5f, LedgerUi.Tone.MUTED);
             ui.add(timelineContainer, expandMore, 10);
         }
     }
@@ -789,7 +833,8 @@ final class LedgerScreen {
     }
 
     /**
-     * Frosted-Glass Electronic Receipt Sheet replacing the legacy plain AlertDialog.
+     * De-wireframed Frosted-Glass Electronic Receipt Sheet with translucent specular detail card
+     * and category-coordinated jewel primary CTA.
      */
     private void showReceiptSheet(LedgerEntry entry) {
         if (receiptDialog != null && receiptDialog.isShowing()) {
@@ -828,13 +873,17 @@ final class LedgerScreen {
         hero.addView(heroMoney);
         ui.add(sheet, hero, 4);
 
-        // Telemetry Spec Grid
+        // Telemetry Spec Grid (translucent frosted drawer card + white top-lit specular rim, zero dark wireframe)
         LinearLayout specCard = ui.column();
         specCard.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
         ui.theme.bind(specCard, (v, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             ThemeStyles.Palette colors = LedgerUi.colors(palette);
-            v.setBackground(ui.squircle(colors.control(), 18, day ? 0x14111827 : 0x1CFFFFFF));
+            boolean glass = ui.isDrawerGlassEnabled();
+            v.setBackground(ui.squircle(
+                    LedgerUi.resolveDrawerFrostedFill(day, glass, colors.control()),
+                    18,
+                    LedgerUi.resolveDrawerFrostedStroke(day, glass, colors.border())));
         });
 
         int specRows = 0;
@@ -873,6 +922,7 @@ final class LedgerScreen {
             dialog.dismiss();
             openEditor(entry, entry.category());
         });
+        ui.theme.bind(editBtn, (v, palette) -> ui.styleCategoryPrimaryButton((Button) v, entry.category(), palette));
         LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0, -2, 0.36f);
         actions.addView(deleteBtn, delLp);
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, -2, 0.64f);
