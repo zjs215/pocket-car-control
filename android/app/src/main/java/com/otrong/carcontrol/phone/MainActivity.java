@@ -131,6 +131,9 @@ public final class MainActivity extends Activity {
     private PhoneCockpitCard.KeepAliveWidgetContainer widgetContainer;
     private PhoneCockpitCard.StageView cockpitStage;
     private PhoneCockpitCard cockpitCard;
+    private boolean viewingOfficialCardPage;
+    private boolean lastAutoRevealOfficial;
+    private boolean cockpitCalibrationAlertTone;
     private LinearLayout cockpitSwitcherBar;
     private Button cockpitConfigureBtn;
     private TextView cockpitAutoRevealTag;
@@ -1728,6 +1731,9 @@ public final class MainActivity extends Activity {
         vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开我的车库");
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
+        if (card == null || !prefersCockpit) {
+            viewingOfficialCardPage = false;
+        }
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
         refreshOnboardingChecklist(card, needsConfig);
         boolean showsSetup = card != null && app.widgets.showsSetup(card);
@@ -1735,7 +1741,11 @@ public final class MainActivity extends Activity {
         boolean hasOfficialConfirm = app.actions.phoneConfirmationCard() != null;
         boolean autoRevealOfficial = card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
                 prefersCockpit, needsConfig, showsSetup, showsUnavailable, hasOfficialConfirm);
-        boolean showCockpit = card != null && !autoRevealOfficial;
+        if (lastAutoRevealOfficial && !autoRevealOfficial) {
+            viewingOfficialCardPage = false;
+        }
+        lastAutoRevealOfficial = autoRevealOfficial;
+        boolean showCockpit = card != null && !autoRevealOfficial && !viewingOfficialCardPage;
         List<PhoneCockpitCard.FleetCapsuleModel> fleetCapsules = app.compileFleetCapsules();
         if (vehicleGarage != null) {
             vehicleGarage.renderStandaloneFleetStrip(
@@ -1751,9 +1761,19 @@ public final class MainActivity extends Activity {
                         VehicleGarageController.formatStandaloneAntiCrossoverBanner(antiCrossover));
             }
         }
+        Map<CarAction, BrandAdapter.Control> preResolvedControls = card == null ? Map.of() : app.widgets.resolve();
         boolean canConfigureCard = card != null && app.widgets.canConfigure(card);
-        updateCockpitSwitcherBar(
-                card != null, prefersCockpit, autoRevealOfficial, showCockpit, hasOfficialConfirm, canConfigureCard);
+        boolean hasMarkableLynk = card != null && hasMarkableLynkSlot();
+        boolean needsCockpitSlotSetup = card != null && !app.brand.readOnly() && preResolvedControls.isEmpty();
+        updateCockpitSwitcherBar(PhoneCockpitCard.resolveTopCalibrationBarState(
+                card != null,
+                prefersCockpit,
+                autoRevealOfficial,
+                showCockpit,
+                hasOfficialConfirm,
+                canConfigureCard,
+                hasMarkableLynk,
+                needsCockpitSlotSetup));
         showWidget(card, showCockpit);
         boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
@@ -1813,7 +1833,7 @@ public final class MainActivity extends Activity {
             addWidget.setEnabled(hasProvider && pendingBind == NO_WIDGET);
             return;
         }
-        Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
+        Map<CarAction, BrandAdapter.Control> controls = preResolvedControls;
         boolean cockpitBusy = externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE;
         PhoneCockpitCard.Model cockpitModel = PhoneCockpitCard.compileModel(
                 app.brand,
@@ -2596,21 +2616,38 @@ public final class MainActivity extends Activity {
         cockpitAutoRevealTag = text("", 11, 0xffffbd69, true);
         cockpitAutoRevealTag.setSingleLine(true);
         cockpitAutoRevealTag.setPadding(dp(8), dp(3), dp(8), dp(3));
-        themeStyles.bind(cockpitAutoRevealTag, (view, palette) -> {
-            boolean day = palette == ThemeStyles.DAY;
-            view.setBackground(rounded(day ? 0xffffe3bd : 0xff492810, 9));
-            ((TextView) view).setTextColor(day ? 0xff8d4b13 : 0xffffbd69);
-        });
+        themeStyles.bind(cockpitAutoRevealTag, (view, palette) -> styleCockpitCalibrationTag((TextView) view, palette));
         cockpitAutoRevealTag.setVisibility(View.GONE);
         bar.addView(cockpitAutoRevealTag, new LinearLayout.LayoutParams(-2, -2));
 
         View spacer = new View(this);
         bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        cockpitConfigureBtn = buildCockpitModePill("配置按钮", this::openWidgetConfiguration);
+        cockpitConfigureBtn = buildCockpitModePill("配置原卡槽位", this::onCockpitCalibrationButtonClicked);
         cockpitConfigureBtn.setVisibility(View.GONE);
         bar.addView(cockpitConfigureBtn, new LinearLayout.LayoutParams(-2, dp(32)));
         return bar;
+    }
+
+    private void styleCockpitCalibrationTag(TextView view, ThemeStyles.Palette palette) {
+        boolean day = palette == ThemeStyles.DAY;
+        if (cockpitCalibrationAlertTone) {
+            view.setBackground(rounded(day ? 0xffffe3bd : 0xff492810, 9));
+            view.setTextColor(day ? 0xff8d4b13 : 0xffffbd69);
+        } else {
+            view.setBackground(rounded(day ? 0x160f2538 : 0x24ffffff, 9));
+            view.setTextColor(PhoneUiKit.foreground(PhoneUiKit.MUTED, palette));
+        }
+    }
+
+    private void onCockpitCalibrationButtonClicked() {
+        if (hasMarkableLynkSlot() && (cockpitStage != null && cockpitStage.isShowingCockpit()
+                || app.widgets == null || app.widgets.primary() == null
+                || !app.widgets.canConfigure(app.widgets.primary()))) {
+            showLynkManualMarkDialog();
+            return;
+        }
+        openWidgetConfiguration();
     }
 
     private Button buildCockpitModePill(String title, Runnable clicked) {
@@ -2622,49 +2659,58 @@ public final class MainActivity extends Activity {
         return pill;
     }
 
-    private void updateCockpitSwitcherBar(
-            boolean hasCard,
-            boolean prefersCockpit,
-            boolean autoRevealOfficial,
-            boolean showingCockpit,
-            boolean hasOfficialConfirm,
-            boolean canConfigureCard) {
+    private void updateCockpitSwitcherBar(PhoneCockpitCard.TopCalibrationBarState state) {
         if (cockpitSwitcherBar == null) return;
-        boolean showAutoTag = hasCard && prefersCockpit && autoRevealOfficial;
-        boolean showConfigBtn = hasCard && !showingCockpit && canConfigureCard;
-        if (!showAutoTag && !showConfigBtn) {
+        PhoneCockpitCard.TopCalibrationBarState active =
+                state == null ? PhoneCockpitCard.TopCalibrationBarState.HIDDEN : state;
+        if (!active.visible()) {
             cockpitSwitcherBar.setVisibility(View.GONE);
             return;
         }
         cockpitSwitcherBar.setVisibility(View.VISIBLE);
         if (cockpitAutoRevealTag != null) {
-            if (showAutoTag) {
-                cockpitAutoRevealTag.setText(hasOfficialConfirm ? "待确认原卡" : "待配置原卡");
+            if (active.showTag() && !active.tagText().isEmpty()) {
+                cockpitCalibrationAlertTone = !"官方原厂卡片".equals(active.tagText());
+                cockpitAutoRevealTag.setText(active.tagText());
+                styleCockpitCalibrationTag(cockpitAutoRevealTag, activeHeaderPalette);
                 cockpitAutoRevealTag.setVisibility(View.VISIBLE);
             } else {
                 cockpitAutoRevealTag.setVisibility(View.GONE);
             }
         }
         if (cockpitConfigureBtn != null) {
-            cockpitConfigureBtn.setVisibility(showConfigBtn ? View.VISIBLE : View.GONE);
+            cockpitConfigureBtn.setVisibility(active.showConfigButton() ? View.VISIBLE : View.GONE);
+            if (!active.configButtonLabel().isEmpty()) {
+                cockpitConfigureBtn.setText(active.configButtonLabel());
+            }
             boolean idleForConfig = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
             cockpitConfigureBtn.setEnabled(idleForConfig);
         }
     }
 
     private void selectCockpitMode(boolean wantCockpit) {
-        PhoneCockpitCard.setNativeCockpitPreferred(homeDisplay, wantCockpit);
-        if (wantCockpit && app.widgets != null) {
-            GalaxyWidgets.Card card = app.widgets.primary();
-            if (card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
-                    true,
-                    app.widgets.needsConfiguration(card),
-                    app.widgets.showsSetup(card),
-                    app.widgets.showsUnavailable(card),
-                    app.actions.phoneConfirmationCard() != null)) {
-                toast(WidgetConfigurationPolicy.cockpitAutoRevealToast(
-                        app.widgets.showsUnavailable(card), app.brand.appName));
+        // Keep horizontal page peeking ephemeral in-session so swiping right to inspect the official
+        // widget never turns off the persistent Settings native-cockpit master switch.
+        if (wantCockpit) {
+            viewingOfficialCardPage = false;
+            if (!PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay)) {
+                PhoneCockpitCard.setNativeCockpitPreferred(homeDisplay, true);
+                if (settingsController != null) settingsController.updateSettingsSummary();
             }
+            if (app.widgets != null) {
+                GalaxyWidgets.Card card = app.widgets.primary();
+                if (card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
+                        true,
+                        app.widgets.needsConfiguration(card),
+                        app.widgets.showsSetup(card),
+                        app.widgets.showsUnavailable(card),
+                        app.actions.phoneConfirmationCard() != null)) {
+                    toast(WidgetConfigurationPolicy.cockpitAutoRevealToast(
+                            app.widgets.showsUnavailable(card), app.brand.appName));
+                }
+            }
+        } else {
+            viewingOfficialCardPage = true;
         }
         updateScreen();
     }
@@ -2689,6 +2735,7 @@ public final class MainActivity extends Activity {
             pendingBind = NO_WIDGET;
         }
         String previousBrandId = app.brand.id;
+        viewingOfficialCardPage = false;
         app.switchToVehicle(targetVehicleId);
         if (!previousBrandId.equals(app.brand.id)) {
             pendingPostRecreateSwitchPrompt = true;
@@ -2856,13 +2903,36 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshCockpitReading() {
+        if (cockpitCard != null && cockpitCard.isRefreshSpinning()) {
+            return;
+        }
         if (externalControlBusy || app.actions.controlPause() != ActionRouter.ControlPause.NONE) {
             toast("正在执行车控或等待确认，请稍候");
             return;
         }
+        if (cockpitCard != null && !cockpitCard.isManualRefreshSupported()) {
+            toast(PhoneCockpitCard.AUTO_PUSH_NO_REFRESH_HINT);
+            return;
+        }
+        PhoneCockpitCard.RefreshBaseline baseline = PhoneCockpitCard.captureRefreshBaseline(
+                PhoneCockpitCard.resolveVehicleScope(app),
+                app.currentVehicleReading(),
+                app.resolveLiveControlsSnapshot(),
+                PhoneCockpitCard.resolvePrimaryWidgetRevision(app));
+        if (cockpitCard != null) {
+            cockpitCard.beginRefreshCycle(baseline);
+        }
         app.actions.refresh((state, note) -> {
-            toast(note);
+            boolean officialFailure = "blocked".equals(state) || "phone_confirm".equals(state);
+            PhoneCockpitCard.RefreshState outcome = cockpitCard == null
+                    ? PhoneCockpitCard.RefreshState.IDLE
+                    : cockpitCard.completeRefreshCycle(app, state, officialFailure);
             updateScreen();
+            if ("phone_confirm".equals(state) || ("blocked".equals(state) && note != null && !note.isEmpty())) {
+                toast(note);
+            } else if (outcome == PhoneCockpitCard.RefreshState.UNCHANGED) {
+                toast(PhoneCockpitCard.REFRESH_UNCHANGED_TIMEOUT_HINT);
+            }
         });
     }
 

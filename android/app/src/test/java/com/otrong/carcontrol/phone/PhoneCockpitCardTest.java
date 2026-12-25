@@ -445,4 +445,117 @@ public final class PhoneCockpitCardTest {
                 PhoneCockpitCard.classifyStatusTone("充电故障"));
         assertTrue(WearDialConfig.isAlertMotion("预计01小时25分钟充满"));
     }
+
+    @Test
+    public void topCalibrationBarCollapsesOnCockpitWhenSlotsReadyAndShowsOnOfficialCardPage() {
+        // Page 0 (Native Cockpit) with recognized slots: completely hidden so users don't confuse it with Studio
+        PhoneCockpitCard.TopCalibrationBarState cockpitReady =
+                PhoneCockpitCard.resolveTopCalibrationBarState(
+                        true, true, false, true, false, true, false, false);
+        assertFalse(cockpitReady.visible());
+
+        // Page 0 (Native Cockpit) with unverified Lynk slot needing manual mark: shows gentle mark prompt
+        PhoneCockpitCard.TopCalibrationBarState cockpitLynkUnmarked =
+                PhoneCockpitCard.resolveTopCalibrationBarState(
+                        true, true, false, true, false, false, true, false);
+        assertTrue(cockpitLynkUnmarked.visible());
+        assertEquals("待标记原卡槽位", cockpitLynkUnmarked.tagText());
+        assertEquals("标记按钮", cockpitLynkUnmarked.configButtonLabel());
+
+        // Page 0 (Native Cockpit) with 0 mapped controls on configurable card: guides initial slot setup
+        PhoneCockpitCard.TopCalibrationBarState cockpitNeedsSlots =
+                PhoneCockpitCard.resolveTopCalibrationBarState(
+                        true, true, false, true, false, true, false, true);
+        assertTrue(cockpitNeedsSlots.visible());
+        assertEquals("配置原卡槽位", cockpitNeedsSlots.configButtonLabel());
+
+        // Page 1 (Official Widget Card): clearly exposes official widget calibration entry
+        PhoneCockpitCard.TopCalibrationBarState officialPage =
+                PhoneCockpitCard.resolveTopCalibrationBarState(
+                        true, true, false, false, false, true, false, false);
+        assertTrue(officialPage.visible());
+        assertEquals("官方原厂卡片", officialPage.tagText());
+        assertTrue(officialPage.showConfigButton());
+        assertEquals("配置原卡槽位", officialPage.configButtonLabel());
+    }
+
+    @Test
+    public void fourStateHonestRefreshCapsuleNeverFakesSuccessAndRespectsMissingRefreshButtonBrands() {
+        // 1. Brands without refresh button (#395 bypass) or read-only disable manual spin
+        assertFalse(PhoneCockpitCard.canManualRefreshOfficialCard(
+                BrandConfig.GALAXY, false, true, false, false));
+        assertTrue(PhoneCockpitCard.canManualRefreshOfficialCard(
+                BrandConfig.GALAXY, true, false, false, false));
+        assertTrue(PhoneCockpitCard.canManualRefreshOfficialCard(
+                BrandConfig.LYNKCO, false, false, true, false));
+
+        PhoneCockpitCard.RefreshCapsuleSpec autoPushIdle = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.IDLE, "更新于 12-25 06:51", false);
+        assertEquals("12-25 06:51", autoPushIdle.text());
+        assertEquals(PhoneCockpitCard.RefreshGlyphMode.NONE, autoPushIdle.glyphMode());
+
+        PhoneCockpitCard.RefreshCapsuleSpec manualIdle = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.IDLE, "更新于 12-25 06:51", true);
+        assertEquals("12-25 06:51", manualIdle.text());
+        assertEquals(PhoneCockpitCard.RefreshGlyphMode.REFRESH_STATIC, manualIdle.glyphMode());
+
+        PhoneCockpitCard.RefreshCapsuleSpec spinning = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.REFRESHING, "更新于 12-25 06:51", true);
+        assertEquals("刷新中…", spinning.text());
+        assertEquals(PhoneCockpitCard.RefreshGlyphMode.SPINNING, spinning.glyphMode());
+        assertTrue(spinning.accentHighlight());
+
+        PhoneCockpitCard.RefreshCapsuleSpec updatedSpec = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.UPDATED, "更新于 12-25 06:52", true);
+        assertEquals("已更新", updatedSpec.text());
+        assertEquals(PhoneCockpitCard.RefreshGlyphMode.CHECKMARK, updatedSpec.glyphMode());
+
+        PhoneCockpitCard.RefreshCapsuleSpec unchangedSpec = PhoneCockpitCard.formatRefreshCapsuleSpec(
+                PhoneCockpitCard.RefreshState.UNCHANGED, "更新于 12-25 06:51", true);
+        assertEquals("暂未更新", unchangedSpec.text());
+        assertTrue(unchangedSpec.warningHighlight());
+
+        // 2. Honest evaluation: unchanged cached/timeout/rollback returns UNCHANGED, never UPDATED
+        VehicleStatus beforeStatus = new VehicleStatus(
+                1308, 48, 1260, 56, 92, "已驻车", 1_735_080_660_000L, "12-25 06:51");
+        PhoneCockpitCard.RefreshBaseline baseline = PhoneCockpitCard.captureRefreshBaseline(
+                "GALAXY#v1", beforeStatus, Map.of(), 10L);
+
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UNCHANGED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v1", beforeStatus, Map.of(), 10L, "cached", false));
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UNCHANGED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v1", beforeStatus, Map.of(), 12L, "blocked", true));
+
+        // 3. Real timestamp advance -> UPDATED
+        VehicleStatus newerTime = new VehicleStatus(
+                1308, 48, 1260, 56, 92, "已驻车", 1_735_080_720_000L, "12-25 06:52");
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UPDATED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v1", newerTime, Map.of(), 11L, "cached", false));
+
+        // 4. Real telemetry field change even within same minute -> UPDATED
+        VehicleStatus changedSoc = new VehicleStatus(
+                1305, 45, 1260, 54, 92, "已驻车", 1_735_080_660_000L, "12-25 06:51");
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UPDATED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v1", changedSoc, Map.of(), 11L, "cached", false));
+
+        // 5. Confirmed refreshed snapshot revision advance (without rollback) -> UPDATED
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UPDATED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v1", beforeStatus, Map.of(), 11L, "refreshed", false));
+
+        // 6. Vehicle switch mid-refresh resets cleanly to IDLE without false UPDATED
+        assertEquals(
+                PhoneCockpitCard.RefreshState.IDLE,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#v2", newerTime, Map.of(), 12L, "refreshed", false));
+    }
 }
