@@ -49,6 +49,7 @@ final class WearLink {
     private String lastZeppStatus = "";
     private boolean lastZeppPendingPair;
     private boolean lastZeppQuickPairArmed;
+    private boolean lastZeppListening;
     private List<String> connectedDevices = List.of();
     private boolean lastCanAuthorize;
     private boolean lastAuthorizing;
@@ -115,7 +116,8 @@ final class WearLink {
                 blueOsStatus(),
                 hasZeppTarget(),
                 zeppTargetSummary(),
-                zeppStatus());
+                zeppStatus(),
+                zeppListenerShortSummary());
     }
 
     static String formatDiagnosticSummary(WearDeviceMode mode,
@@ -127,6 +129,21 @@ final class WearLink {
                                           boolean hasZeppTarget,
                                           String zeppTargetSummary,
                                           String zeppStatus) {
+        return formatDiagnosticSummary(mode, velaEnvironment, sppStatus,
+                hasBlueOsTarget, blueOsTargetSummary, blueOsStatus,
+                hasZeppTarget, zeppTargetSummary, zeppStatus, "");
+    }
+
+    static String formatDiagnosticSummary(WearDeviceMode mode,
+                                          String velaEnvironment,
+                                          String sppStatus,
+                                          boolean hasBlueOsTarget,
+                                          String blueOsTargetSummary,
+                                          String blueOsStatus,
+                                          boolean hasZeppTarget,
+                                          String zeppTargetSummary,
+                                          String zeppStatus,
+                                          String zeppListenerShort) {
         WearDeviceMode resolved = mode == null ? WearDeviceMode.AUTO : mode;
         StringBuilder base = new StringBuilder("模式=").append(resolved.id);
         if (resolved.runsVela()) {
@@ -147,6 +164,9 @@ final class WearLink {
             String state = zeppStatus == null ? "" : zeppStatus;
             base.append(" | 华米手表: ").append(target);
             if (!state.isEmpty()) base.append(" (").append(state).append(")");
+            if (zeppListenerShort != null && !zeppListenerShort.trim().isEmpty()) {
+                base.append(" | 回环监听: ").append(zeppListenerShort.trim());
+            }
         }
         return base.toString();
     }
@@ -235,12 +255,45 @@ final class WearLink {
         return zepp != null && zepp.isQuickPairArmed();
     }
 
+    boolean isZeppListenerHealthy() {
+        ZeppLoopbackLink zepp = zepp();
+        return zepp != null && zepp.isListening();
+    }
+
+    String zeppListenerShortSummary() {
+        ZeppLoopbackLink zepp = zepp();
+        return zepp == null ? "" : zepp.listenerShortSummary();
+    }
+
+    String zeppListenerDiagnostic() {
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp != null) return zepp.listenerDiagnosticSummary();
+        return discovery == null
+                ? ("通信服务未启动 (目标=" + ZeppLoopbackLink.LOOPBACK_IPV4_HOST + ":" + ZeppLoopbackLink.DEFAULT_PORT + ")")
+                : "";
+    }
+
     void armZeppQuickPairWindow() {
+        if (discovery != null && zepp() == null && deviceMode().runsZepp()) {
+            open(ModuleRegistry.Wear.ZEPP_LOOPBACK);
+        }
         ZeppLoopbackLink zepp = zepp();
         if (zepp != null) {
             zepp.armQuickPairWindow();
             refreshStatus();
         }
+    }
+
+    void recheckZeppLoopback() {
+        if (discovery == null || !deviceMode().runsZepp()) return;
+        ZeppLoopbackLink zepp = zepp();
+        if (zepp == null) {
+            open(ModuleRegistry.Wear.ZEPP_LOOPBACK);
+            refreshStatus();
+            return;
+        }
+        zepp.scheduleSelfCheck();
+        refreshStatus();
     }
 
     boolean approveZeppPair() {
@@ -645,6 +698,7 @@ final class WearLink {
         String zStatus = zepp == null ? "" : zepp.status();
         boolean zPending = zepp != null && zepp.hasPendingPair();
         boolean zQuick = zepp != null && zepp.isQuickPairArmed();
+        boolean zListening = zepp != null && zepp.isListening();
         List<String> devices = new ArrayList<>();
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
@@ -654,6 +708,7 @@ final class WearLink {
                 && zStatus.equals(lastZeppStatus)
                 && zPending == lastZeppPendingPair
                 && zQuick == lastZeppQuickPairArmed
+                && zListening == lastZeppListening
                 && devices.equals(connectedDevices)
                 && canAuthorize == lastCanAuthorize
                 && authorizing == lastAuthorizing) {
@@ -664,6 +719,7 @@ final class WearLink {
         lastZeppStatus = zStatus;
         lastZeppPendingPair = zPending;
         lastZeppQuickPairArmed = zQuick;
+        lastZeppListening = zListening;
         connectedDevices = List.copyOf(devices);
         lastCanAuthorize = canAuthorize;
         lastAuthorizing = authorizing;

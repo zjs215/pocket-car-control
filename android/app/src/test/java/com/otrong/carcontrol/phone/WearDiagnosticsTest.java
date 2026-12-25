@@ -440,5 +440,30 @@ public final class WearDiagnosticsTest {
                 "未配对",
                 "");
         assertEquals("模式=auto | 服务包 com.mi.health · 小米运动健康 3.35.0", autoSummary);
+
+        String zeppWithListener = WearLink.formatDiagnosticSummary(
+                WearDeviceMode.ZEPP_OS,
+                "未检查",
+                "",
+                false,
+                "未绑定",
+                "",
+                false,
+                "等待手表发起配对（免确认窗口已开启）",
+                "已开启 90 秒配对窗口，请在手表打开「口袋车控」",
+                "存活(127.0.0.1:45872)");
+        assertTrue(zeppWithListener.contains("回环监听: 存活(127.0.0.1:45872)"));
+
+        String peerSection = WearDiagnostics.formatWearablePeerSection(
+                WearDeviceMode.ZEPP_OS,
+                null,
+                java.util.Collections.<String>emptyList(),
+                "",
+                false,
+                "",
+                false,
+                "已开启 90 秒配对窗口，请在手表打开「口袋车控」",
+                "存活 (127.0.0.1:45872 | bound=true | closed=false | ipv4Loopback=true | acceptAlive=true)");
+        assertTrue(peerSection.contains("华米回环监听: 存活 (127.0.0.1:45872 | bound=true | closed=false | ipv4Loopback=true | acceptAlive=true)"));
     }
 }

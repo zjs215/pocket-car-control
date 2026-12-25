@@ -1399,7 +1399,8 @@ public final class GarageApp extends Application {
                 link.hasBlueOsTarget(),
                 link.blueOsStatus(),
                 link.hasZeppTarget(),
-                link.zeppStatus());
+                link.zeppStatus(),
+                link.zeppListenerDiagnostic());
         long nowMs = System.currentTimeMillis();
         String crashSection = crashRecovery == null
                 ? "" : crashRecovery.formatDiagnosticSection(nowMs);
@@ -1793,7 +1794,10 @@ public final class GarageApp extends Application {
         if (opening) phoneForegroundRevision++;
         screenVisible = visible;
         this.observer = observer;
-        if (opening) link.discoverVela();
+        if (opening) {
+            link.discoverVela();
+            link.recheckZeppLoopback();
+        }
         updateWidgetListening();
         if (visible && widgets != null && widgets.flushDirtyReadings()) {
             GalaxyWidgets.Card current = widgets.primary();
