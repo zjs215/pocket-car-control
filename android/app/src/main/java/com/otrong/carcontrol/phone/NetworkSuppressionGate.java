@@ -52,21 +52,38 @@ final class NetworkSuppressionGate {
         }
     }
 
+    /**
+     * Raw observation of a physical Wi-Fi network. {@code networkKey > 0} identifies a live
+     * OS {@link Network} handle; {@code 0L} indicates no active physical Wi-Fi network.
+     */
+    record NetworkObservation(long networkKey, String ssid, int rssiDbm, boolean validated) {
+        static final NetworkObservation DISCONNECTED = new NetworkObservation(0L, "", UNKNOWN_RSSI, false);
+    }
+
+    private record PhysicalWifi(Network network, NetworkCapabilities capabilities) {}
+
     static final int ACTIVE_DECISION_MIN_DBM = MIN_THRESHOLD_DBM - 1;
     static final int ACTIVE_DECISION_MAX_DBM = MAX_THRESHOLD_DBM + 11;
     static final int STRONG_SIGNAL_STEP_DBM = 6;
 
     private volatile WifiSnapshot snapshot = WifiSnapshot.EMPTY;
     private volatile WifiSnapshot lastNotifiedSnapshot = WifiSnapshot.EMPTY;
+    private volatile Network trackedWifiNetwork;
+    private volatile long activeWifiNetworkKey;
+    private volatile String retainedSsid = "";
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver rssiReceiver;
 
     void start(Context context, Runnable changed) {
         stop(context);
-        updateAndResetNotified(readCurrentSnapshot(context));
+        observeAndResetNotified(readCurrentObservation(context, null));
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager != null) {
+            PhysicalWifi initialWifi = findPhysicalWifi(manager, null);
+            if (initialWifi != null) {
+                trackedWifiNetwork = initialWifi.network();
+            }
             ConnectivityManager.NetworkCallback callback = createCallback(context, changed);
             try {
                 NetworkRequest request = new NetworkRequest.Builder()
@@ -82,12 +99,8 @@ final class NetworkSuppressionGate {
         }
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
-                WifiSnapshot current = readCurrentSnapshot(context);
                 int intentRssi = normalizeRssi(intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, UNKNOWN_RSSI));
-                if (current.hasSsid() && intentRssi != UNKNOWN_RSSI) {
-                    current = new WifiSnapshot(current.ssid(), intentRssi, current.validated());
-                }
-                if (updateSnapshotForCallback(current)) changed.run();
+                if (refreshForCallback(context, trackedWifiNetwork, null, intentRssi)) changed.run();
             }
         };
         IntentFilter filter = new IntentFilter(WifiManager.RSSI_CHANGED_ACTION);
@@ -121,63 +134,147 @@ final class NetworkSuppressionGate {
         }
         connectivityManager = null;
         networkCallback = null;
+        trackedWifiNetwork = null;
+        activeWifiNetworkKey = 0L;
+        retainedSsid = "";
         snapshot = WifiSnapshot.EMPTY;
         lastNotifiedSnapshot = WifiSnapshot.EMPTY;
+    }
+
+    /**
+     * Re-reads the underlying physical Wi-Fi state (bypassing VPN active-network overrides)
+     * so foreground visibility transitions or unresolved background SSIDs self-heal promptly.
+     */
+    boolean refresh(Context context) {
+        if (context == null) return false;
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        if (manager != null) {
+            PhysicalWifi wifi = findPhysicalWifi(manager, trackedWifiNetwork);
+            trackedWifiNetwork = wifi == null ? null : wifi.network();
+        }
+        WifiSnapshot next = reconcileObservation(readCurrentObservation(context, trackedWifiNetwork));
+        if (Objects.equals(next, snapshot)) return false;
+        snapshot = next;
+        if (shouldNotifyChange(lastNotifiedSnapshot, next)) {
+            lastNotifiedSnapshot = next;
+        }
+        return true;
     }
 
     private ConnectivityManager.NetworkCallback createCallback(Context context, Runnable changed) {
         if (Build.VERSION.SDK_INT >= 31) {
             return new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
                 @Override public void onAvailable(Network network) {
-                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                    trackedWifiNetwork = network;
+                    if (refreshForCallback(context, network, null, UNKNOWN_RSSI)) changed.run();
                 }
 
                 @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-                    WifiSnapshot next = snapshotFromCapabilities(context, capabilities);
-                    if (updateSnapshotForCallback(next)) changed.run();
+                    if (isNonVpnWifi(capabilities)) trackedWifiNetwork = network;
+                    if (refreshForCallback(context, network, capabilities, UNKNOWN_RSSI)) changed.run();
                 }
 
                 @Override public void onLost(Network network) {
-                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                    if (Objects.equals(network, trackedWifiNetwork)) trackedWifiNetwork = null;
+                    if (refreshForCallback(context, null, null, UNKNOWN_RSSI)) changed.run();
                 }
 
                 @Override public void onUnavailable() {
-                    if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                    trackedWifiNetwork = null;
+                    if (refreshForCallback(context, null, null, UNKNOWN_RSSI)) changed.run();
                 }
             };
         }
         return new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
-                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                trackedWifiNetwork = network;
+                if (refreshForCallback(context, network, null, UNKNOWN_RSSI)) changed.run();
             }
 
             @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-                WifiSnapshot next = snapshotFromCapabilities(context, capabilities);
-                if (updateSnapshotForCallback(next)) changed.run();
+                if (isNonVpnWifi(capabilities)) trackedWifiNetwork = network;
+                if (refreshForCallback(context, network, capabilities, UNKNOWN_RSSI)) changed.run();
             }
 
             @Override public void onLost(Network network) {
-                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                if (Objects.equals(network, trackedWifiNetwork)) trackedWifiNetwork = null;
+                if (refreshForCallback(context, null, null, UNKNOWN_RSSI)) changed.run();
             }
 
             @Override public void onUnavailable() {
-                if (updateSnapshotForCallback(readCurrentSnapshot(context))) changed.run();
+                trackedWifiNetwork = null;
+                if (refreshForCallback(context, null, null, UNKNOWN_RSSI)) changed.run();
             }
         };
+    }
+
+    private boolean refreshForCallback(Context context,
+                                       Network callbackNetwork,
+                                       NetworkCapabilities callbackCaps,
+                                       int overrideRssiDbm) {
+        NetworkObservation obs;
+        if (callbackNetwork != null && isNonVpnWifi(callbackCaps)) {
+            obs = observationFromCapabilities(context, callbackNetwork, callbackCaps);
+        } else {
+            obs = readCurrentObservation(context, callbackNetwork);
+        }
+        if (overrideRssiDbm != UNKNOWN_RSSI && (obs.networkKey() != 0L || !obs.ssid().isEmpty())) {
+            obs = new NetworkObservation(obs.networkKey(), obs.ssid(), overrideRssiDbm, obs.validated());
+        }
+        WifiSnapshot next = reconcileObservation(obs);
+        return applyCallbackSnapshot(next);
+    }
+
+    /**
+     * Reconciles a live physical Wi-Fi observation with the retained SSID for the same unbroken
+     * {@code networkKey}. When Android redacts {@code WifiInfo.getSSID()} to {@code <unknown ssid>}
+     * in the background while the phone stays continuously on the exact same Wi-Fi {@link Network}
+     * handle, the verified SSID is retained while live RSSI and validation updates still flow through.
+     * Disconnecting ({@code networkKey == 0}) or switching to a different {@link Network} handle
+     * immediately clears the retained SSID.
+     */
+    synchronized WifiSnapshot reconcileObservation(NetworkObservation raw) {
+        if (raw == null) {
+            activeWifiNetworkKey = 0L;
+            retainedSsid = "";
+            return WifiSnapshot.EMPTY;
+        }
+        String cleanSsid = normalizeSsid(raw.ssid());
+        int cleanRssi = normalizeRssi(raw.rssiDbm());
+        long key = raw.networkKey();
+        if (key <= 0L) {
+            activeWifiNetworkKey = 0L;
+            retainedSsid = "";
+            if (cleanSsid.isEmpty()) return WifiSnapshot.EMPTY;
+            return new WifiSnapshot(cleanSsid, cleanRssi, false);
+        }
+        if (!cleanSsid.isEmpty()) {
+            activeWifiNetworkKey = key;
+            retainedSsid = cleanSsid;
+            return new WifiSnapshot(cleanSsid, cleanRssi, raw.validated());
+        }
+        if (key == activeWifiNetworkKey && !retainedSsid.isEmpty()) {
+            return new WifiSnapshot(retainedSsid, cleanRssi, raw.validated());
+        }
+        activeWifiNetworkKey = key;
+        retainedSsid = "";
+        return new WifiSnapshot("", cleanRssi, raw.validated());
+    }
+
+    boolean observeForTest(NetworkObservation observation) {
+        return applyCallbackSnapshot(reconcileObservation(observation));
     }
 
     boolean updateSsid(String rawSsid) {
         return updateSnapshot(new WifiSnapshot(normalizeSsid(rawSsid), UNKNOWN_RSSI, true));
     }
 
-    private void updateAndResetNotified(WifiSnapshot raw) {
-        updateSnapshot(raw);
+    private void observeAndResetNotified(NetworkObservation observation) {
+        snapshot = reconcileObservation(observation);
         lastNotifiedSnapshot = snapshot;
     }
 
-    private boolean updateSnapshotForCallback(WifiSnapshot raw) {
-        WifiSnapshot next = raw == null ? WifiSnapshot.EMPTY
-                : new WifiSnapshot(normalizeSsid(raw.ssid()), normalizeRssi(raw.rssiDbm()), raw.validated());
+    private boolean applyCallbackSnapshot(WifiSnapshot next) {
         if (Objects.equals(next, snapshot)) return false;
         snapshot = next;
         if (!shouldNotifyChange(lastNotifiedSnapshot, next)) return false;
@@ -202,9 +299,15 @@ final class NetworkSuppressionGate {
         return Math.abs(prevRssi - nextRssi) >= STRONG_SIGNAL_STEP_DBM;
     }
 
-    boolean updateSnapshot(WifiSnapshot raw) {
+    synchronized boolean updateSnapshot(WifiSnapshot raw) {
         WifiSnapshot next = raw == null ? WifiSnapshot.EMPTY
                 : new WifiSnapshot(normalizeSsid(raw.ssid()), normalizeRssi(raw.rssiDbm()), raw.validated());
+        if (next.hasSsid()) {
+            retainedSsid = next.ssid();
+        } else {
+            activeWifiNetworkKey = 0L;
+            retainedSsid = "";
+        }
         if (Objects.equals(next, snapshot)) return false;
         snapshot = next;
         return true;
@@ -341,10 +444,9 @@ final class NetworkSuppressionGate {
         if (context == null) return "";
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         if (connectivity == null) return "";
-        Network active = connectivity.getActiveNetwork();
-        if (active == null) return "";
-        NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(active);
-        if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "";
+        PhysicalWifi wifi = findPhysicalWifi(connectivity, null);
+        if (wifi == null) return "";
+        NetworkCapabilities capabilities = wifi.capabilities();
         boolean validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         int rssi = readRssi(context, capabilities);
         if (!validated || (rssi != UNKNOWN_RSSI && rssi < clampThresholdDbm(minRssiDbm))) {
@@ -355,31 +457,122 @@ final class NetworkSuppressionGate {
 
     @SuppressLint("MissingPermission")
     static WifiSnapshot readCurrentSnapshot(Context context) {
-        if (context == null) return WifiSnapshot.EMPTY;
+        NetworkObservation obs = readCurrentObservation(context, null);
+        if (obs.networkKey() <= 0L) {
+            return obs.ssid().isEmpty() ? WifiSnapshot.EMPTY
+                    : new WifiSnapshot(obs.ssid(), obs.rssiDbm(), false);
+        }
+        return new WifiSnapshot(obs.ssid(), obs.rssiDbm(), obs.validated());
+    }
+
+    @SuppressLint("MissingPermission")
+    private static NetworkObservation readCurrentObservation(Context context, Network preferred) {
+        if (context == null) return NetworkObservation.DISCONNECTED;
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         if (connectivity != null) {
-            Network active = connectivity.getActiveNetwork();
-            if (active != null) {
-                NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(active);
-                if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    return snapshotFromCapabilities(context, capabilities);
-                }
+            PhysicalWifi wifi = findPhysicalWifi(connectivity, preferred);
+            if (wifi != null) {
+                return observationFromCapabilities(context, wifi.network(), wifi.capabilities());
             }
         }
         String ssid = readSsidFromWifiManager(context);
         int rssi = readRssiFromWifiManager(context);
-        if (ssid.isEmpty()) return WifiSnapshot.EMPTY;
+        if (ssid.isEmpty()) return NetworkObservation.DISCONNECTED;
         // The SSID is still useful to the picker, but a legacy reading cannot prove connectivity.
-        return new WifiSnapshot(ssid, rssi, false);
+        return new NetworkObservation(0L, ssid, rssi, false);
     }
 
     static String readCurrentSsid(Context context) {
         return readCurrentSnapshot(context).ssid();
     }
 
-    private static WifiSnapshot snapshotFromCapabilities(Context context, NetworkCapabilities capabilities) {
+    private static boolean isNonVpnWifi(NetworkCapabilities capabilities) {
+        return capabilities != null
+                && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+    }
+
+    /**
+     * Resolves the underlying physical Wi-Fi {@link Network} even when an active VPN tunnel
+     * overrides {@link ConnectivityManager#getActiveNetwork()} with a {@code TRANSPORT_VPN} network.
+     */
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private static PhysicalWifi findPhysicalWifi(ConnectivityManager connectivity, Network preferred) {
+        if (connectivity == null) return null;
+        Network active = connectivity.getActiveNetwork();
+        NetworkCapabilities activeCaps = safeCapabilities(connectivity, active);
+        if (active != null && isNonVpnWifi(activeCaps)) {
+            return new PhysicalWifi(active, activeCaps);
+        }
+        if (preferred != null) {
+            NetworkCapabilities preferredCaps = safeCapabilities(connectivity, preferred);
+            if (isNonVpnWifi(preferredCaps)) {
+                return new PhysicalWifi(preferred, preferredCaps);
+            }
+        }
+        Network bestNet = null;
+        NetworkCapabilities bestCaps = null;
+        int bestScore = Integer.MIN_VALUE;
+        try {
+            Network[] networks = connectivity.getAllNetworks();
+            if (networks != null) {
+                for (Network candidate : networks) {
+                    if (candidate == null) continue;
+                    NetworkCapabilities caps = safeCapabilities(connectivity, candidate);
+                    if (!isNonVpnWifi(caps)) continue;
+                    int score = scoreWifiCapabilities(caps);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestNet = candidate;
+                        bestCaps = caps;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to active network inspection below.
+        }
+        if (bestNet != null && bestCaps != null) {
+            return new PhysicalWifi(bestNet, bestCaps);
+        }
+        if (active != null && activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return new PhysicalWifi(active, activeCaps);
+        }
+        return null;
+    }
+
+    private static NetworkCapabilities safeCapabilities(ConnectivityManager connectivity, Network network) {
+        if (connectivity == null || network == null) return null;
+        try {
+            return connectivity.getNetworkCapabilities(network);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static int scoreWifiCapabilities(NetworkCapabilities caps) {
+        int score = 0;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) score += 1_000;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) score += 500;
+        if (Build.VERSION.SDK_INT >= 29) {
+            int rssi = normalizeRssi(caps.getSignalStrength());
+            if (rssi != UNKNOWN_RSSI) score += (130 + rssi);
+        }
+        return score;
+    }
+
+    private static long networkKey(Network network) {
+        if (network == null) return 0L;
+        long handle = network.getNetworkHandle();
+        return handle != 0L ? handle : Math.max(1L, Integer.toUnsignedLong(network.hashCode()));
+    }
+
+    private static NetworkObservation observationFromCapabilities(Context context,
+                                                                  Network network,
+                                                                  NetworkCapabilities capabilities) {
         if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-            return WifiSnapshot.EMPTY;
+            return NetworkObservation.DISCONNECTED;
         }
         boolean validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         String ssid = "";
@@ -388,7 +581,7 @@ final class NetworkSuppressionGate {
         }
         if (ssid.isEmpty()) ssid = readSsidFromWifiManager(context);
         int rssi = readRssi(context, capabilities);
-        return new WifiSnapshot(ssid, rssi, validated);
+        return new NetworkObservation(networkKey(network), ssid, rssi, validated);
     }
 
     private static int readRssi(Context context, NetworkCapabilities capabilities) {

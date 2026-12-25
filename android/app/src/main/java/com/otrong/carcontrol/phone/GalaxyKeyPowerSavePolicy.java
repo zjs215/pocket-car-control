@@ -41,6 +41,36 @@ final class GalaxyKeyPowerSavePolicy {
                         && nowMs - lastVehicleActivityAtMs >= INTERACTIVE_AWAY_IDLE_DELAY_MS);
     }
 
+    /**
+     * Returns {@code true} when the screen is off, no proximity action/lock verification is
+     * pending, and no automatic unlock/lock action can trigger (either because only the manual
+     * near-vehicle notification is enabled, or because all enabled automatic plans are currently
+     * paused while the vehicle charging gun is plugged in). Allows releasing the CPU wake lock and
+     * pausing 500ms connected-RSSI polling until the screen turns on or the vehicle is unplugged.
+     */
+    static boolean isScreenOffPassiveStandby(boolean screenOn,
+                                             boolean pendingProposal,
+                                             boolean hasActiveAutoAction,
+                                             boolean allAutoPlansPausedByPlug) {
+        return !screenOn && !pendingProposal && (!hasActiveAutoAction || allAutoPlansPausedByPlug);
+    }
+
+    /**
+     * Returns {@code true} when the phone remains BLE-connected to the vehicle while screen-off
+     * for at least {@link #DRIVING_NEAR_DWELL_MS} (60s) with no pending unlock/lock proposal
+     * (e.g. parked just outside a bedroom/office window at -80 to -90 dBm without Wi-Fi suppression),
+     * relaxing 500ms connected-RSSI and evaluation ticks to {@link #DRIVING_CONNECTED_RSSI_INTERVAL_MS}.
+     */
+    static boolean isScreenOffConnectedDwell(boolean screenOn,
+                                             boolean connectedRssiActive,
+                                             boolean pendingProposal,
+                                             long screenOffSinceMs,
+                                             long nowMs) {
+        if (screenOn || !connectedRssiActive || pendingProposal) return false;
+        return screenOffSinceMs > 0L && nowMs >= screenOffSinceMs
+                && nowMs - screenOffSinceMs >= DRIVING_NEAR_DWELL_MS;
+    }
+
     static int desiredScanMode(boolean fast, boolean homeSuppressed) {
         return desiredScanMode(fast, homeSuppressed, false);
     }
@@ -51,11 +81,17 @@ final class GalaxyKeyPowerSavePolicy {
     }
 
     static long tickIntervalMs(boolean activeRanging, boolean awayIdle) {
-        return tickIntervalMs(activeRanging, awayIdle, false);
+        return tickIntervalMs(activeRanging, awayIdle, false, false);
     }
 
     static long tickIntervalMs(boolean activeRanging, boolean awayIdle, boolean homeSuppressed) {
-        if (activeRanging) return ACTIVE_TICK_INTERVAL_MS;
+        return tickIntervalMs(activeRanging, awayIdle, homeSuppressed, false);
+    }
+
+    static long tickIntervalMs(boolean activeRanging, boolean awayIdle, boolean homeSuppressed, boolean connectedDwell) {
+        if (activeRanging) {
+            return connectedDwell ? DRIVING_CONNECTED_RSSI_INTERVAL_MS : ACTIVE_TICK_INTERVAL_MS;
+        }
         if (homeSuppressed) return HOME_TICK_INTERVAL_MS;
         return awayIdle ? AWAY_TICK_INTERVAL_MS : IDLE_TICK_INTERVAL_MS;
     }

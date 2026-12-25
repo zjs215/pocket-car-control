@@ -491,6 +491,7 @@ public final class GalaxyProximityService extends Service {
         if (!interactive) {
             screenOnSinceMs = 0L;
             if (screenOffSinceMs == 0L) screenOffSinceMs = now;
+            if (proximity != null && proximity.current(session)) requestEvaluation();
             return;
         }
         screenOffSinceMs = 0L;
@@ -518,6 +519,7 @@ public final class GalaxyProximityService extends Service {
                 && lastVehicleScanResult != null) {
             wakeOfficialKey(lastVehicleScanResult, now);
         }
+        requestEvaluation();
     }
 
     private void requestEvaluation() {
@@ -1387,6 +1389,7 @@ public final class GalaxyProximityService extends Service {
             }
             return;
         }
+        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
         var env = runtime.evaluateEnvironment(
                 app,
                 proximity.enabled(ControlDirection.LOCK),
@@ -1505,13 +1508,22 @@ public final class GalaxyProximityService extends Service {
             scanModePinnedUntilMs = 0L;
         }
         boolean homeSuppressed = runtime.arbiter.home();
-        boolean desiredFast = !homeSuppressed && (scanModePinned ? fastScan
-                : discoveryBoostActive || !awayIdle && lastEvaluatedAt < fastScanUntil);
-        String reconnectName = (nameRecoveryAllowed || rotatableNameDiscovery) && !keyAcl.recentlyConnected(lastEvaluatedAt)
+        boolean allPlansPausedByPlug = proximity.unlockProfiles().allEnabledPlansPausedByPlug(
+                unlock, lock, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), now.toLocalDateTime());
+        boolean passiveStandby = !homeSuppressed && GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
+                screenOn, pendingProximityWork, unlock || lock, allPlansPausedByPlug);
+        boolean connectedDwell = !homeSuppressed && !passiveStandby
+                && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                        screenOn, connectedRssi.connected(), pendingProximityWork, screenOffSinceMs, lastEvaluatedAt);
+        boolean lowPowerScan = awayIdle || passiveStandby || connectedDwell;
+        boolean desiredFast = !homeSuppressed && !passiveStandby && (scanModePinned ? fastScan
+                : discoveryBoostActive || !lowPowerScan && lastEvaluatedAt < fastScanUntil);
+        String reconnectName = !passiveStandby && (nameRecoveryAllowed || rotatableNameDiscovery)
+                && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
         long scanNow = SystemClock.elapsedRealtime();
-        if (scanNeedsStart(desiredFast, homeSuppressed, awayIdle, reconnectName) && nextScanStartAt(scanNow) <= scanNow) {
-            startScanMode(desiredFast, homeSuppressed, awayIdle, reconnectName, scanNow);
+        if (scanNeedsStart(desiredFast, homeSuppressed, lowPowerScan, reconnectName) && nextScanStartAt(scanNow) <= scanNow) {
+            startScanMode(desiredFast, homeSuppressed, lowPowerScan, reconnectName, scanNow);
         }
         if (!proximity.current(session)) return;
         if (adapter == null) {
@@ -1533,7 +1545,7 @@ public final class GalaxyProximityService extends Service {
             nextNoticeRefreshAt = lastEvaluatedAt + NOTICE_FALLBACK_MS;
             MiHomeNotificationListener.refreshGalaxyKeyNotifications();
         }
-        boolean maySampleConnection = allowsConnectedRssi();
+        boolean maySampleConnection = !passiveStandby && allowsConnectedRssi();
         if (sampleSource == SampleSource.CONNECTION && !maySampleConnection) {
             resetDistanceEvidence();
             lastConnectedSampleAtMs = 0L;
@@ -1547,8 +1559,10 @@ public final class GalaxyProximityService extends Service {
         }
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
-        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar || runtime.arbiter.home()));
-        boolean mayCheckBond = (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
+        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(
+                sustainedNearInCar || runtime.arbiter.home() || connectedDwell));
+        boolean mayCheckBond = !passiveStandby
+                && (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
                 && (bondFromAdvertisement || !notificationRequiredForRanging() || app.galaxyKeyNotifications.ready());
         boolean wasMeasuring = connectedRssi.measuring();
         connectedRssi.update(adapter, lastEvaluatedAt, maySampleConnection || mayCheckBond,
@@ -1563,6 +1577,17 @@ public final class GalaxyProximityService extends Service {
             updateScanNotice(runtime.arbiter.status());
             showStatus(runtime.arbiter.status());
             scheduleEvaluation(now, GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS);
+            return;
+        }
+        if (passiveStandby) {
+            runtime.cancelInFlightLocationOnly();
+            pocket.update(false, lastEvaluatedAt);
+            engine.clearPocketApproach();
+            if (proximity.enabled(ControlDirection.UNLOCK)) engine.selectUnlockProfile(this::chooseUnlockProfile);
+            engine.selectLockProfile(chooseLockProfile(now.toLocalDateTime()));
+            updateWakeLock(false, false, lastEvaluatedAt);
+            showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock));
+            scheduleEvaluation(now, GalaxyKeyPowerSavePolicy.AWAY_TICK_INTERVAL_MS);
             return;
         }
         updateLocation(lastEvaluatedAt);
@@ -1648,7 +1673,7 @@ public final class GalaxyProximityService extends Service {
             boolean awayBackedOff = awayIdle || interactiveAwayIdle;
             long delay = (pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture())
                     ? Math.min(TICK_MS, 500L)
-                    : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayBackedOff);
+                    : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayBackedOff, false, connectedDwell);
             if (!sampleFresh(lastEvaluatedAt)
                     && nextWaitingLinkCheckAt > lastEvaluatedAt
                     && (!awayBackedOff || waitingLinkImmediateRecheck)) {
@@ -1657,7 +1682,7 @@ public final class GalaxyProximityService extends Service {
             if (discoveryBoostActive) {
                 delay = Math.min(delay, Math.max(1L, discoveryBoost.boostUntilMs() - lastEvaluatedAt));
             }
-            if (scanNeedsStart(desiredFast, homeSuppressed, awayIdle, reconnectName)) {
+            if (scanNeedsStart(desiredFast, homeSuppressed, lowPowerScan, reconnectName)) {
                 scanNow = SystemClock.elapsedRealtime();
                 delay = Math.min(delay, Math.max(1L, nextScanStartAt(scanNow) - scanNow));
             }

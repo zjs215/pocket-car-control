@@ -377,6 +377,63 @@ final class GalaxyUnlockProfiles {
         return pausedByPlug(matchedPlan(direction, location, time));
     }
 
+    boolean allEnabledPlansPausedByPlug(boolean unlockMonitorActive,
+                                        boolean lockMonitorActive,
+                                        Point location,
+                                        LocalDateTime time) {
+        return allEnabledPlansPausedByPlug(
+                defaults, profiles.values(), vehiclePlugged.getAsBoolean(),
+                unlockMonitorActive, lockMonitorActive, location, time);
+    }
+
+    static boolean allEnabledPlansPausedByPlug(Actions defaults,
+                                               Iterable<Profile> profiles,
+                                               boolean vehiclePlugged,
+                                               boolean unlockMonitorActive,
+                                               boolean lockMonitorActive,
+                                               Point location,
+                                               LocalDateTime time) {
+        if (!unlockMonitorActive && !lockMonitorActive) return false;
+        if (!vehiclePlugged) return false;
+        boolean unlockPaused = !unlockMonitorActive
+                || directionPausedByPlug(defaults, profiles, ControlDirection.UNLOCK, location, time);
+        boolean lockPaused = !lockMonitorActive
+                || directionPausedByPlug(defaults, profiles, ControlDirection.LOCK, location, time);
+        return unlockPaused && lockPaused;
+    }
+
+    private static boolean directionPausedByPlug(Actions defaults,
+                                                 Iterable<Profile> profiles,
+                                                 ControlDirection direction,
+                                                 Point location,
+                                                 LocalDateTime time) {
+        if (!hasUnpausedPlanAtTime(defaults, profiles, direction, time)) return true;
+        Choice fallback = defaults.enabled(direction) ? defaults.choice("", "其他地点", List.of(), direction) : null;
+        Choice matched = choose(profiles, fallback, location, time, direction);
+        if (matched == null) return false;
+        if (matched.fallback()) return defaults.pauseWhenPlugged();
+        for (Profile profile : profiles) {
+            if (profile.id().equals(matched.planId())) {
+                return profile.actions().pauseWhenPlugged();
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasUnpausedPlanAtTime(Actions defaults,
+                                                 Iterable<Profile> profiles,
+                                                 ControlDirection direction,
+                                                 LocalDateTime time) {
+        if (defaults.enabled(direction) && !defaults.pauseWhenPlugged()) return true;
+        for (Profile profile : profiles) {
+            if (!profile.enabled(direction)) continue;
+            if (profile.choice(direction).activeAt(time) && !profile.actions().pauseWhenPlugged()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean pausedByPlug(Choice selected) {
         if (selected == null) return false;
         Actions actions = defaults;

@@ -69,4 +69,34 @@ public final class GalaxyKeyPowerSavePolicyTest {
         assertEquals(GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS,
                 GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(true));
     }
+
+    @Test public void screenOffPassiveStandbyActivatesWhenAllAutoPlansPausedByPlugOrOnlyQuickNoticeOn() {
+        // Screen off + no pending work + all auto plans paused by vehicle plug -> true (release wake lock)
+        assertTrue(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(false, false, true, true));
+        // Screen off + no pending work + no active auto action (only manual near quick notice on) -> true
+        assertTrue(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(false, false, false, false));
+
+        // Screen on, pending proximity work, or active unpaused auto action -> false
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(true, false, true, true));
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(true, false, false, false));
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(false, true, true, true));
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(false, false, true, false));
+    }
+
+    @Test public void screenOffConnectedDwellRelaxesNearVehicleConnectedPollingAfterSixtySeconds() {
+        // Screen off < 60s -> false (500ms tick)
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(false, true, false, 10_000L, 69_999L));
+        assertEquals(GalaxyKeyPowerSavePolicy.ACTIVE_TICK_INTERVAL_MS,
+                GalaxyKeyPowerSavePolicy.tickIntervalMs(true, false, false, false));
+
+        // Screen off >= 60s while BLE connected without pending work -> true (relaxes tick & RSSI poll to 2000ms)
+        assertTrue(GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(false, true, false, 10_000L, 70_000L));
+        assertEquals(GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS,
+                GalaxyKeyPowerSavePolicy.tickIntervalMs(true, false, false, true));
+
+        // Screen on, disconnected, or pending proposal -> false (immediately snaps back to 500ms)
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(true, true, false, 10_000L, 90_000L));
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(false, false, false, 10_000L, 90_000L));
+        assertFalse(GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(false, true, true, 10_000L, 90_000L));
+    }
 }

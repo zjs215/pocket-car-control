@@ -115,4 +115,58 @@ public final class NetworkSuppressionGateTest {
         assertTrue(NetworkSuppressionGate.shouldNotifyChange(strongA,
                 new NetworkSuppressionGate.WifiSnapshot("Office", -46, true)));
     }
+
+    @Test public void retainsVerifiedSsidAcrossBackgroundUnknownSsidOnSameNetworkHandleOnly() {
+        NetworkSuppressionGate gate = new NetworkSuppressionGate();
+        List<String> configured = java.util.Arrays.asList("why so serious", "Office");
+
+        // 1. Foreground or initial connection on physical Wi-Fi network handle 101 resolves SSID.
+        assertTrue(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(101L, "\"why so serious\"", -41, true)));
+        assertEquals("why so serious", gate.connectedSsid());
+        assertTrue(gate.blocksAutomation(true, configured, -75));
+
+        // 2. Screen-off background RSSI/capabilities callback redacts SSID to <unknown ssid> on the SAME handle 101:
+        //    must retain "why so serious" while still applying live RSSI updates!
+        assertFalse(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(101L, "<unknown ssid>", -44, true)));
+        assertEquals("why so serious", gate.connectedSsid());
+        assertEquals(-44, gate.snapshot().rssiDbm());
+        assertTrue(gate.blocksAutomation(true, configured, -75));
+
+        // 3. Walking into underground garage (RSSI drops to -80 dBm with redacted SSID) must immediately release suppression!
+        assertTrue(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(101L, "<unknown ssid>", -80, true)));
+        assertEquals("why so serious", gate.connectedSsid());
+        assertFalse(gate.blocksAutomation(true, configured, -75));
+
+        // 4. Losing internet validation on handle 101 also immediately releases suppression.
+        assertTrue(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(101L, "", -45, false)));
+        assertEquals("why so serious", gate.connectedSsid());
+        assertFalse(gate.blocksAutomation(true, configured, -75));
+
+        // 5. Re-validating at strong RSSI on handle 101 restores suppression.
+        assertTrue(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(101L, "", -45, true)));
+        assertTrue(gate.blocksAutomation(true, configured, -75));
+
+        // 6. Switching to a DIFFERENT Wi-Fi network handle (202) whose SSID is unknown must NOT inherit "why so serious".
+        assertTrue(gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(202L, "<unknown ssid>", -50, true)));
+        assertEquals("", gate.connectedSsid());
+        assertFalse(gate.blocksAutomation(true, configured, -75));
+
+        // 7. Disconnecting physical Wi-Fi (networkKey == 0) clears retained state cleanly.
+        gate.observeForTest(new NetworkSuppressionGate.NetworkObservation(202L, "why so serious", -42, true));
+        assertTrue(gate.blocksAutomation(true, configured, -75));
+        assertTrue(gate.observeForTest(NetworkSuppressionGate.NetworkObservation.DISCONNECTED));
+        assertEquals("", gate.connectedSsid());
+        assertFalse(gate.blocksAutomation(true, configured, -75));
+    }
+
+    @Test public void physicalWifiLookupBypassesVpnOverrideInSourceGuard() throws Exception {
+        java.io.File src = new java.io.File("src/main/java/com/otrong/carcontrol/phone/NetworkSuppressionGate.java");
+        if (!src.isFile()) {
+            src = new java.io.File("android/app/src/main/java/com/otrong/carcontrol/phone/NetworkSuppressionGate.java");
+        }
+        String code = new String(java.nio.file.Files.readAllBytes(src.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(code.contains("NET_CAPABILITY_NOT_VPN"));
+        assertTrue(code.contains("!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)"));
+        assertTrue(code.contains("connectivity.getAllNetworks()"));
+    }
 }

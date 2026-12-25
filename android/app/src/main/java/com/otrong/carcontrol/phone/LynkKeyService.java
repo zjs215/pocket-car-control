@@ -356,6 +356,7 @@ public final class LynkKeyService extends Service {
             evaluateWash(nowCheck, card);
             return;
         }
+        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
         var env = runtime.evaluateEnvironment(
                 app,
                 run.lock(),
@@ -389,7 +390,14 @@ public final class LynkKeyService extends Service {
         main.removeCallbacks(tick);
         if (!app.lynkKey.current(run)) return;
         long nowElapsed = SystemClock.elapsedRealtime();
-        boolean activeRanging = !runtime.arbiter.home() && (sameVehicle
+        boolean passiveStandby = isPassiveStandby(time.toLocalDateTime());
+        boolean connectedDwell = !passiveStandby && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                screenOn,
+                sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                screenOffSinceMs,
+                nowElapsed);
+        boolean activeRanging = !runtime.arbiter.home() && !passiveStandby && (sameVehicle
                 || runtime.carAudioConnected()
                 || pendingDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()
@@ -397,7 +405,7 @@ public final class LynkKeyService extends Service {
         boolean awayIdle = isAwayIdle(nowElapsed);
         boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
-                activeRanging, awayIdle || interactiveAwayIdle, runtime.arbiter.home());
+                activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         main.postDelayed(tick, window.nextDelay(time.toInstant(), delay));
     }
 
@@ -405,6 +413,16 @@ public final class LynkKeyService extends Service {
         return (engine != null && engine.observed() != null)
                 || pendingDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture();
+    }
+
+    private boolean isPassiveStandby(LocalDateTime localTime) {
+        if (runtime.arbiter.home() || profiles == null || run == null) return false;
+        boolean unlockActive = run.unlock() && profiles.canUnlockAt(localTime);
+        boolean lockActive = run.lock();
+        boolean allPausedByPlug = profiles.allEnabledPlansPausedByPlug(
+                unlockActive, lockActive, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), localTime);
+        return GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
+                screenOn, hasPendingProximityProposal(), unlockActive || lockActive, allPausedByPlug);
     }
 
     private boolean isAwayIdle(long nowElapsed) {
@@ -643,18 +661,19 @@ public final class LynkKeyService extends Service {
                     && liveUnlock.equals(broadcastDistance.activePolicy(ControlDirection.UNLOCK).sensitivity())) {
                 engine.armUnlockFromConfirmedFar(liveUnlock);
             }
-            keepAwakeForRanging(now);
+            if (!isPassiveStandby(LocalDateTime.now())) keepAwakeForRanging(now);
         }
         sameVehicle = verified;
-        boolean discoverByName = !verified && (allowWake || app.lynkKey.canDiscoverBySavedName());
+        boolean passiveStandby = isPassiveStandby(LocalDateTime.now());
+        boolean discoverByName = !passiveStandby && !verified && (allowWake || app.lynkKey.canDiscoverBySavedName());
         if (!discoverByName) reconnectDiscovery.clear();
         if (verified && engine.sampleFresh(now)) broadcast.pause(GalaxyProximity.ScanState.CONNECTED);
         else if (snapshot.state() == CarKeyConnections.State.BLUETOOTH_OFF) broadcast.pause(GalaxyProximity.ScanState.PAUSED);
         else if (discoverByName || app.lynkKey.verifiedAddress(run.address())) {
             boolean home = runtime.arbiter.home();
-            boolean awayIdle = isAwayIdle(now);
+            boolean awayIdle = isAwayIdle(now) || passiveStandby;
             boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
-            broadcast.update(now, home, home, awayIdle, discoverByName,
+            broadcast.update(now, home || passiveStandby, home, awayIdle, discoverByName,
                     this::recordBroadcast, this::recordReconnectBroadcast);
             broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
                     home, screenOn, false, interactiveAwayIdle);
@@ -678,16 +697,24 @@ public final class LynkKeyService extends Service {
             quickNoticeSource = "";
             hideQuickControlNotice();
         }
-        updateLocation();
+        if (passiveStandby) runtime.cancelInFlightLocationOnly();
+        else updateLocation();
         engine.syncUnlockSelection(profiles.selectionRevision());
-        updateConnectedRssi(now, verified);
+        updateConnectedRssi(now, verified && !passiveStandby);
         evaluate(now);
     }
 
     @SuppressLint("MissingPermission")
     private void updateConnectedRssi(long now, boolean verified) {
         BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
-        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(runtime.arbiter.home()));
+        boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                screenOn,
+                sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                screenOffSinceMs,
+                now);
+        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(
+                runtime.arbiter.home() || connectedDwell));
         connectedRssi.update(bluetooth == null ? null : bluetooth.getAdapter(), now, verified,
                 this::boundPeerConnected);
     }
@@ -784,9 +811,10 @@ public final class LynkKeyService extends Service {
             evaluateCarAudioDepartureAssist(now);
             if (!app.lynkKey.current(run)) return;
         }
-        if ((sameVehicle && (connectedRssi.measuring() || engine.sampleFresh(now) || engine.observed() != null))
-                || pendingDisconnectLock != null
-                || runtime.hasPendingCarAudioDeparture()) {
+        if (!isPassiveStandby(time)
+                && ((sameVehicle && (connectedRssi.measuring() || engine.sampleFresh(now) || engine.observed() != null))
+                        || pendingDisconnectLock != null
+                        || runtime.hasPendingCarAudioDeparture())) {
             keepAwakeForRanging(now);
         } else {
             releaseWake();
