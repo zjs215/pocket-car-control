@@ -905,7 +905,7 @@ final class BluetoothKeyPanelController {
                 return "提示：点选上方扫描到的爱车即可自动填入 MAC 地址与车机名称。";
             }
             @Override public String audioSectionSummary() {
-                return "手机连上车载蓝牙音乐/通话时自动抑制车内误锁，下车熄火断连后辅助离车上锁。";
+                return GenericKeyCarAudioMonitor.bindingSectionNotice();
             }
             @Override public boolean hasScreenOffHardwareNote() { return false; }
             @Override public String saveAndBind(GenericKeyProfile draft, boolean keepExisting) {
@@ -947,7 +947,7 @@ final class BluetoothKeyPanelController {
                 return "提示：点选上方扫描到的爱车即可自动填入 MAC 地址与车机名称。";
             }
             @Override public String audioSectionSummary() {
-                return "手机连上车载蓝牙音乐/通话时自动抑制车内误锁，下车熄火断连后辅助离车上锁。";
+                return GenericKeyCarAudioMonitor.bindingSectionNotice();
             }
             @Override public boolean hasScreenOffHardwareNote() { return false; }
             @Override public String saveAndBind(GenericKeyProfile draft, boolean keepExisting) {
