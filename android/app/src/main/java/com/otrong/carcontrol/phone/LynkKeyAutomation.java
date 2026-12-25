@@ -703,6 +703,15 @@ final class LynkKeyAutomation {
     void report(Run selected, String message, GalaxyProximity.ScanState scan, GalaxyProximity.Signal reading,
                 List<CarProximityEngine.TransitionEntry> control, List<CarProximityEngine.TransitionEntry> broadcast) {
         if (!current(selected)) return;
+        if (reading != null && app != null) {
+            app.diagnosticProbes.bleRssiRing().recordSample(
+                    System.currentTimeMillis(),
+                    "LYNK",
+                    scan == null ? "" : scan.label,
+                    reading.connected(),
+                    reading.dbm(),
+                    reading.band() == null ? "" : reading.band().label);
+        }
         connectedTransitions = control;
         broadcastTransitions = broadcast;
         if (status.equals(message) && Objects.equals(signal, reading) && scanState == scan) return;

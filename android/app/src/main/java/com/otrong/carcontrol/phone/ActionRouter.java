@@ -177,6 +177,7 @@ final class ActionRouter {
         final LynkKeyAutomation.Run lynkRun;
         final GenericKeyAutomation.Run genericRun;
         final long manualSequence;
+        final long diagTraceId;
         boolean sharedConfirmation;
         boolean confirmationSubmitted;
         boolean sawNonFailureDetail;
@@ -191,6 +192,7 @@ final class ActionRouter {
             this.exclusive = exclusive;
             this.clicked = clicked;
             this.sawNonFailureDetail = extractOfficialControlFailure(dispatch.initialDetail()).isEmpty();
+            this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
         }
     }
     record DispatchResult(String state, String note) {}
@@ -1996,6 +1998,8 @@ if (app.brand.externalControl())
             clicked = app.widgets.clickAuthorizedControl(
                     action, target, authorized.allowStaleLock(), foregroundLaunch || perActionOfficialConfirm);
             if (!clicked) {
+                recordImmediateBlockedMicroTrace(authorized.entry(), action, target == null ? "" : target.slot(),
+                        foregroundLaunch, "官方按钮当前不可点击");
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
             }
         } catch (RuntimeException unavailable) {
@@ -2654,6 +2658,101 @@ if (app.brand.externalControl())
                 && authorized.target().equals(check.target());
     }
 
+    private long beginControlMicroTrace(Dispatch dispatch, boolean clicked) {
+        if (app == null || app.diagnosticProbes == null || dispatch == null) return 0L;
+        boolean interactive = app.widgets != null && app.widgets.isScreenInteractive();
+        boolean locked = app.widgets != null && app.widgets.isKeyguardLocked();
+        long preUpdatedAt = app.widgets == null ? 0L : app.widgets.read().updatedAt();
+        String preSlotState = currentSlotStateFor(dispatch.action());
+        if (!clicked) {
+            app.diagnosticProbes.controlTraces().recordImmediateBlocked(
+                    dispatch.dispatchedWall(),
+                    dispatch.entry() == null ? "" : dispatch.entry().name(),
+                    dispatch.action() == null ? "" : dispatch.action().id,
+                    dispatch.slot(),
+                    dispatch.foregroundLaunch(),
+                    interactive,
+                    locked,
+                    "PendingIntent 派发异常");
+            return 0L;
+        }
+        return app.diagnosticProbes.controlTraces().beginTrace(
+                dispatch.dispatchedWall(),
+                dispatch.entry() == null ? "" : dispatch.entry().name(),
+                dispatch.action() == null ? "" : dispatch.action().id,
+                dispatch.slot(),
+                dispatch.foregroundLaunch(),
+                interactive,
+                locked,
+                dispatch.widgetRevision(),
+                preUpdatedAt,
+                dispatch.initialDetail(),
+                preSlotState);
+    }
+
+    private void recordImmediateBlockedMicroTrace(LegacyEntry entry,
+                                                  CarAction action,
+                                                  String slot,
+                                                  boolean foregroundLaunch,
+                                                  String reason) {
+        if (app == null || app.diagnosticProbes == null) return;
+        boolean interactive = app.widgets != null && app.widgets.isScreenInteractive();
+        boolean locked = app.widgets != null && app.widgets.isKeyguardLocked();
+        app.diagnosticProbes.controlTraces().recordImmediateBlocked(
+                System.currentTimeMillis(),
+                entry == null ? "" : entry.name(),
+                action == null ? "" : action.id,
+                slot,
+                foregroundLaunch,
+                interactive,
+                locked,
+                reason);
+    }
+
+    private void completeControlMicroTrace(PendingControl pending,
+                                           boolean confirming,
+                                           boolean widgetUpdated,
+                                           boolean timedOut) {
+        if (app == null || app.diagnosticProbes == null || pending == null || pending.diagTraceId <= 0L) return;
+        FeedbackDiagnosticProbes.ControlTraceOutcome outcome;
+        if (!pending.observedOfficialFailure.isEmpty()) {
+            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.OFFICIAL_FAILURE;
+        } else if (confirming) {
+            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.CONFIRM_OVERLAY;
+        } else if (widgetUpdated && !timedOut) {
+            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.WIDGET_UPDATED;
+        } else if (timedOut) {
+            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.TIMEOUT_NO_FRAME;
+        } else {
+            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.CANCELLED;
+        }
+        long postRev = app.widgets == null ? pending.dispatch.widgetRevision() : app.widgets.primaryRevision();
+        VehicleStatus postReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+        String postSlotState = currentSlotStateFor(pending.dispatch.action());
+        app.diagnosticProbes.controlTraces().finishTrace(
+                pending.diagTraceId,
+                System.currentTimeMillis(),
+                outcome,
+                postRev,
+                postReading.updatedAt(),
+                postReading.motion(),
+                postSlotState,
+                pending.observedOfficialFailure,
+                "");
+    }
+
+    private String currentSlotStateFor(CarAction action) {
+        if (app == null || app.widgets == null || action == null) return "";
+        try {
+            BrandAdapter.Control ctrl = app.widgets.resolve().get(action);
+            if (ctrl == null) return "unmapped";
+            if (!ctrl.blockedReason().isEmpty()) return "blocked";
+            return ctrl.slotState().isEmpty() ? "ready" : ctrl.slotState();
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
         if (dispatch.entry() == LegacyEntry.LYNK_PROXIMITY) lastLynkAutoDispatch = dispatch;
         if (dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY) lastGenericAutoDispatch = dispatch;
@@ -2741,6 +2840,7 @@ if (app.brand.externalControl())
         if (confirming) confirmationCandidates(finished.cardId());
         if (!inFlight.remove(pending.function, pending)) return;
         main.removeCallbacks(pending.timeout);
+        completeControlMicroTrace(pending, confirming, widgetUpdated, timedOut);
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {

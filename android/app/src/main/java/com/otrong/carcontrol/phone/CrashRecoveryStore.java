@@ -3,6 +3,7 @@ package com.otrong.carcontrol.phone;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -12,7 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
@@ -20,16 +23,17 @@ import java.util.regex.Pattern;
 
 /**
  * Installs a chained {@link Thread.UncaughtExceptionHandler} that persists a zero-PII sanitized
- * crash summary (capped at 25 stack frames per cause, 7-day automatic expiry) to internal storage
- * before handing off to Android's default handler.
+ * crash ring buffer (up to {@link #MAX_CRASH_HISTORY} recent crashes, 25 stack frames per cause,
+ * 7-day automatic expiry) to internal storage before handing off to Android's default handler.
  *
- * <p>On the next launch, logs a deduplicated notice into the runtime log and attaches the sanitized
- * tombstone to {@code WearDiagnostics} bundles so intermittent crashes never lose their stack trace.
+ * <p>On the next launch, logs a deduplicated notice into the runtime log and attaches all retained
+ * tombstones to {@code WearDiagnostics} bundles so intermittent crashes never lose their stack trace.
  */
 final class CrashRecoveryStore {
     static final String FILE_NAME = "last_crash_sanitized.json";
     static final String KEY_LAST_NOTIFIED_CRASH_TS = "crashDiag.lastNotifiedTs";
     static final long RETENTION_MS = 7L * 24L * 60L * 60L * 1_000L;
+    static final int MAX_CRASH_HISTORY = 3;
     static final int MAX_FRAMES_PER_CAUSE = 25;
     static final int MAX_CAUSE_DEPTH = 4;
     static final int MAX_MESSAGE_CHARS = 240;
@@ -89,16 +93,30 @@ final class CrashRecoveryStore {
         if (throwable == null || crashFile == null) return;
         String trace = formatSanitizedStackTrace(throwable);
         String exType = throwable.getClass().getName();
+        StoredCrash newest = new StoredCrash(
+                timestampMs,
+                safeString(appVersion),
+                sdkInt,
+                safeString(brandId),
+                sanitizeCrashLine(threadName),
+                exType,
+                trace);
         try {
-            JSONObject json = new JSONObject()
-                    .put("timestampMs", timestampMs)
-                    .put("appVersion", safeString(appVersion))
-                    .put("sdkInt", sdkInt)
-                    .put("brandId", safeString(brandId))
-                    .put("threadName", sanitizeCrashLine(threadName))
-                    .put("exceptionType", exType)
-                    .put("sanitizedTrace", trace);
-            byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+            List<StoredCrash> prior = readActiveCrashes(timestampMs);
+            List<StoredCrash> merged = new ArrayList<>();
+            merged.add(newest);
+            for (StoredCrash item : prior) {
+                if (merged.size() >= MAX_CRASH_HISTORY) break;
+                merged.add(item);
+            }
+            JSONObject root = encodeStoredCrash(newest);
+            JSONArray historyArr = new JSONArray();
+            for (StoredCrash item : merged) {
+                historyArr.put(encodeStoredCrash(item));
+            }
+            root.put("history", historyArr);
+
+            byte[] bytes = root.toString().getBytes(StandardCharsets.UTF_8);
             File parent = crashFile.getParentFile();
             if (parent != null && !parent.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -113,28 +131,63 @@ final class CrashRecoveryStore {
         }
     }
 
-    StoredCrash readActiveCrash(long nowMs) {
-        if (crashFile == null || !crashFile.isFile()) return null;
+    private static JSONObject encodeStoredCrash(StoredCrash c) throws JSONException {
+        return new JSONObject()
+                .put("timestampMs", c.timestampMs())
+                .put("appVersion", c.appVersion())
+                .put("sdkInt", c.sdkInt())
+                .put("brandId", c.brandId())
+                .put("threadName", c.threadName())
+                .put("exceptionType", c.exceptionType())
+                .put("sanitizedTrace", c.sanitizedTrace());
+    }
+
+    private static StoredCrash decodeStoredCrash(JSONObject json, long nowMs) {
+        if (json == null) return null;
+        long ts = json.optLong("timestampMs", 0L);
+        if (ts <= 0L || (nowMs > ts && nowMs - ts > RETENTION_MS)) {
+            return null;
+        }
+        return new StoredCrash(
+                ts,
+                json.optString("appVersion", ""),
+                json.optInt("sdkInt", 0),
+                json.optString("brandId", ""),
+                json.optString("threadName", ""),
+                json.optString("exceptionType", ""),
+                json.optString("sanitizedTrace", ""));
+    }
+
+    List<StoredCrash> readActiveCrashes(long nowMs) {
+        if (crashFile == null || !crashFile.isFile()) return List.of();
         try {
             String raw = new String(Files.readAllBytes(crashFile.toPath()), StandardCharsets.UTF_8);
             JSONObject json = new JSONObject(raw);
-            long ts = json.optLong("timestampMs", 0L);
-            if (ts <= 0L || (nowMs > ts && nowMs - ts > RETENTION_MS)) {
+            List<StoredCrash> result = new ArrayList<>();
+            JSONArray history = json.optJSONArray("history");
+            if (history != null && history.length() > 0) {
+                for (int i = 0; i < history.length() && result.size() < MAX_CRASH_HISTORY; i++) {
+                    StoredCrash item = decodeStoredCrash(history.optJSONObject(i), nowMs);
+                    if (item != null) result.add(item);
+                }
+            } else {
+                StoredCrash legacy = decodeStoredCrash(json, nowMs);
+                if (legacy != null) result.add(legacy);
+            }
+            if (result.isEmpty()) {
                 //noinspection ResultOfMethodCallIgnored
                 crashFile.delete();
-                return null;
+                return List.of();
             }
-            return new StoredCrash(
-                    ts,
-                    json.optString("appVersion", ""),
-                    json.optInt("sdkInt", 0),
-                    json.optString("brandId", ""),
-                    json.optString("threadName", ""),
-                    json.optString("exceptionType", ""),
-                    json.optString("sanitizedTrace", ""));
+            return List.copyOf(result);
         } catch (IOException | JSONException corrupt) {
-            return null;
+            return List.of();
         }
+    }
+
+    StoredCrash readActiveCrash(long nowMs) {
+        List<StoredCrash> list = readActiveCrashes(nowMs);
+        return list.isEmpty() ? null : list.get(0);
     }
 
     void consumePendingStartupNotice(SharedPreferences prefs,
@@ -151,23 +204,28 @@ final class CrashRecoveryStore {
             String shortType = simpleExceptionName(crash.exceptionType());
             warningLogger.accept(
                     "检测到上次异常闪退（已留存诊断）",
-                    timeText + " · " + shortType + "，点击运行日志「导出」或「复制」可附带脱敏堆栈排查");
+                    timeText + " · " + shortType + "，点击运行日志「反馈」或「导出」可附带脱敏堆栈排查");
         }
     }
 
     String formatDiagnosticSection(long nowMs) {
-        StoredCrash crash = readActiveCrash(nowMs);
-        if (crash == null) return "无近 7 天闪退记录\n";
-        String timeText = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-                .format(new Date(crash.timestampMs()));
+        List<StoredCrash> crashes = readActiveCrashes(nowMs);
+        if (crashes.isEmpty()) return "无近 7 天闪退记录\n";
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         StringBuilder sb = new StringBuilder();
-        sb.append("时间: ").append(timeText)
-                .append(" | 版本: ").append(crash.appVersion())
-                .append(" | API: ").append(crash.sdkInt())
-                .append(" | 品牌: ").append(crash.brandId().isEmpty() ? "-" : crash.brandId())
-                .append(" | 线程: ").append(crash.threadName()).append('\n');
-        sb.append(crash.sanitizedTrace());
-        if (!crash.sanitizedTrace().endsWith("\n")) sb.append('\n');
+        for (int i = 0; i < crashes.size(); i++) {
+            StoredCrash crash = crashes.get(i);
+            if (crashes.size() > 1) {
+                sb.append("[闪退 #").append(i + 1).append('/').append(crashes.size()).append("] ");
+            }
+            sb.append("时间: ").append(fmt.format(new Date(crash.timestampMs())))
+                    .append(" | 版本: ").append(crash.appVersion())
+                    .append(" | API: ").append(crash.sdkInt())
+                    .append(" | 品牌: ").append(crash.brandId().isEmpty() ? "-" : crash.brandId())
+                    .append(" | 线程: ").append(crash.threadName()).append('\n');
+            sb.append(crash.sanitizedTrace());
+            if (!crash.sanitizedTrace().endsWith("\n")) sb.append('\n');
+        }
         return sb.toString();
     }
 

@@ -18,6 +18,17 @@ final class WearDiagnostics {
     private static final Pattern VIN_PATTERN = Pattern.compile("\\b[A-HJ-NPR-Z0-9]{17}\\b");
     private static final int MAX_UNWRAP_DEPTH = 16;
 
+    record ExtendedProbeSections(
+            String keepAliveSection,
+            String activeConfigSection,
+            String targetProviderCatalogSection,
+            String controlMicroTraceSection,
+            String bleBlackboxSection,
+            String wearWireMiniLogSection
+    ) {
+        static final ExtendedProbeSections EMPTY = new ExtendedProbeSections("", "", "", "", "", "");
+    }
+
     private WearDiagnostics() {}
 
     static Throwable unwrap(Throwable error) {
@@ -359,6 +370,41 @@ final class WearDiagnostics {
             List<CarProximityEngine.TransitionEntry> transitions,
             List<GarageApp.UiEvent> events,
             String crashSection) {
+        return formatSanitizedDiagnosticBundle(
+                appVersion,
+                sdkInt,
+                deviceModel,
+                environmentSummary,
+                serviceRunning,
+                linkStatus,
+                canAuthorize,
+                authorizing,
+                wearPeerSection,
+                widgetSnapshot,
+                ExtendedProbeSections.EMPTY,
+                dispatches,
+                transitions,
+                events,
+                crashSection);
+    }
+
+    static String formatSanitizedDiagnosticBundle(
+            String appVersion,
+            int sdkInt,
+            String deviceModel,
+            String environmentSummary,
+            boolean serviceRunning,
+            String linkStatus,
+            boolean canAuthorize,
+            boolean authorizing,
+            String wearPeerSection,
+            String widgetSnapshot,
+            ExtendedProbeSections probes,
+            List<ActionRouter.DispatchHistoryEntry> dispatches,
+            List<CarProximityEngine.TransitionEntry> transitions,
+            List<GarageApp.UiEvent> events,
+            String crashSection) {
+        ExtendedProbeSections ext = probes == null ? ExtendedProbeSections.EMPTY : probes;
         StringBuilder out = new StringBuilder();
         out.append("口袋车控脱敏诊断包\n");
         out.append("伴侣版本: ").append(appVersion).append('\n');
@@ -371,13 +417,20 @@ final class WearDiagnostics {
                 .append(" | 可授权: ").append(canAuthorize)
                 .append(" | 授权等待中: ").append(authorizing).append('\n');
 
+        appendSectionIfPresent(out, "--- 双端保活、权限与退出死因断面 ---", ext.keepAliveSection());
+        appendSectionIfPresent(out, "--- 生效规则与多车/策略配置指纹 ---", ext.activeConfigSection());
+
         if (wearPeerSection != null && !wearPeerSection.isEmpty()) {
             out.append("--- 穿戴跨端连接与版本明细 ---\n");
             out.append(wearPeerSection);
         }
+        appendSectionIfPresent(out, "--- 穿戴跨端最近报文黑匣子（最多 30 条） ---", ext.wearWireMiniLogSection());
 
         out.append("--- 品牌与小组件脱敏快照 ---\n");
         out.append(widgetSnapshot == null || widgetSnapshot.isEmpty() ? "暂无\n" : widgetSnapshot);
+        appendSectionIfPresent(out, "--- 目标车企包桌面组件与广播权限全量清单 ---", ext.targetProviderCatalogSection());
+        appendSectionIfPresent(out, "--- 控车微窗口前后帧变化黑匣子（最多 10 条） ---", ext.controlMicroTraceSection());
+        appendSectionIfPresent(out, "--- 蓝牙钥匙近 3 分钟 RSSI 与标定黑匣子 ---", ext.bleBlackboxSection());
 
         if (crashSection != null && !crashSection.isEmpty()) {
             out.append("--- 最近 7 天脱敏闪退留存 ---\n");
@@ -433,5 +486,12 @@ final class WearDiagnostics {
             }
         }
         return out.toString();
+    }
+
+    private static void appendSectionIfPresent(StringBuilder out, String heading, String content) {
+        if (content == null || content.isBlank()) return;
+        out.append(heading).append('\n');
+        out.append(content);
+        if (!content.endsWith("\n")) out.append('\n');
     }
 }

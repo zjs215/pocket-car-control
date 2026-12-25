@@ -1003,6 +1003,15 @@ final class GalaxyProximity {
     }
 
     void showStatus(long id, String value, String details, ScanState scan, String profile, Signal sample) {
+        if (current(id) && sample != null && app != null) {
+            app.diagnosticProbes.bleRssiRing().recordSample(
+                    System.currentTimeMillis(),
+                    "GALAXY",
+                    scan == null ? "" : scan.label,
+                    sample.connected(),
+                    sample.dbm(),
+                    sample.band() == null ? "" : sample.band().label);
+        }
         Signal visibleSignal = scan.scanning() ? sample : null;
         if (current(id) && (!status.equals(value) || !monitoringDetails.equals(details)
                 || scanState != scan || !matchingProfile.equals(profile) || !Objects.equals(signal, visibleSignal))) {
