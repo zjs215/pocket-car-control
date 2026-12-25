@@ -144,7 +144,7 @@ final class GenericKeyBindDialog {
             @Override public boolean requiresMacAddress() { return false; }
             @Override public String ruleNote() { return ""; }
             @Override public String audioSectionSummary() {
-                return "手机连上车载蓝牙音乐/通话时自动抑制车内误锁；熄火断连离车后若蓝牙钥匙停发广播可辅助补锁。";
+                return GenericKeyCarAudioMonitor.bindingSectionNotice();
             }
             @Override public String saveAndBind(GenericKeyProfile draft, boolean keepExisting) {
                 GenericKeyAutomation.ReviewedWidget topCard = app.genericKey.topCard();
@@ -297,7 +297,7 @@ final class GenericKeyBindDialog {
             } else {
                 String tail = selectedCarAudioAddress.substring(selectedCarAudioAddress.length() - 5);
                 String title = selectedCarAudioName.isEmpty() ? "车载蓝牙" : selectedCarAudioName;
-                audioSummary.setText("当前关联：" + title + "（尾号 " + tail + "）");
+                audioSummary.setText("当前关联：" + title + "（尾号 " + tail + " · 熄火断连约 " + (GenericKeyCarAudioMonitor.DEPARTURE_DELAY_MS / 1000L) + " 秒辅助锁车）");
                 clearAudioButton.setVisibility(View.VISIBLE);
             }
         };
@@ -704,7 +704,9 @@ final class GenericKeyBindDialog {
         List<GenericKeyCarAudioMonitor.BondedCandidate> bonded =
                 GenericKeyCarAudioMonitor.listBondedCarAudioCandidates(activity);
         LinearLayout box = column();
-        add(box, summary("选择手机系统设置里已配对的车载蓝牙（多媒体/电话音频）。如果列表未出现，也可在下方直接输入车机蓝牙 MAC。"), 0);
+        long depSec = GenericKeyCarAudioMonitor.DEPARTURE_DELAY_MS / 1000L;
+        add(box, summary("选择手机系统设置里已配对的车载蓝牙（多媒体/电话音频）。如果列表未出现，也可在下方直接输入车机蓝牙 MAC。\n熄火断连约 "
+                + depSec + " 秒会辅助锁车；若下车拿物品关门常超 " + depSec + " 秒，建议点「清除」仅靠走远锁车。"), 0);
 
         EditText manualMac = styledInput(selectedCarAudioAddress, "车机蓝牙 MAC（如 11:22:33:44:55:66）", 17);
         EditText manualName = styledInput(selectedCarAudioName, "车机蓝牙名称（可选，仅用于展示）", 32);

@@ -65,6 +65,26 @@ final class GenericKeyCarAudioMonitor {
     private boolean aclActive;
     private long disconnectedAtElapsedMs = -1L;
 
+    static String bindingSectionNotice() {
+        long sec = DEPARTURE_DELAY_MS / 1000L;
+        return "手机连上车载蓝牙音乐/通话时自动抑制车内误锁；熄火断连约 " + sec
+                + " 秒后（若钥匙信号已减弱或停发）会辅助触发自动锁车。提示：若平时熄火后下车拿东西、关好车门常超过 "
+                + sec + " 秒，建议保持不关联（仅靠走远测距锁车），避免车门未关严时提前锁车报错。";
+    }
+
+    static String wizardStep2Notice() {
+        long sec = DEPARTURE_DELAY_MS / 1000L;
+        return "可选防误锁与断连补锁：连着车载音响时判定人在车内、绝不误锁；熄火断开车载蓝牙约 " + sec
+                + " 秒后（若钥匙信号已减弱或停发）会辅助触发自动锁车。\n提示：若平时熄火后下车拿东西、关好车门常超过 "
+                + sec + " 秒，建议点下方「暂不关联」（仅靠走远测距锁车），避免车门未关严时提前锁车报错。";
+    }
+
+    static String wizardStep3ActiveHint() {
+        long sec = DEPARTURE_DELAY_MS / 1000L;
+        return "已关联车载蓝牙：熄火断连约 " + sec + " 秒辅助锁车；若平时下车关门常超 " + sec
+                + " 秒，建议取消关联以避免门未关拒锁。";
+    }
+
     static boolean suppressesAutoLock(boolean carAudioConnected) {
         return carAudioConnected;
     }

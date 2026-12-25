@@ -422,7 +422,7 @@ final class KeySetupWizardDialog {
         LinearLayout infoBox = surface(false);
         String chosenTitle = !selectedKeyName.isEmpty() ? selectedKeyName : ("钥匙尾号 " + tailOf(selectedKeyAddress));
         add(infoBox, heading("已选测距钥匙：" + chosenTitle), 0);
-        add(infoBox, summary("可选防误锁保护：选择平时上车听歌/打电话的车载蓝牙。只要手机连着车载音响，系统就判定人在车内，绝不自动锁车。"), 4);
+        add(infoBox, summary(GenericKeyCarAudioMonitor.wizardStep2Notice()), 4);
         add(stepBodyContainer, infoBox, 0);
 
         List<GenericKeyCarAudioMonitor.BondedCandidate> bonded =
@@ -489,6 +489,9 @@ final class KeySetupWizardDialog {
         add(summaryBox, heading("即将绑定的配置"), 0);
         add(summaryBox, summary(draft.summaryLabel()
                 + (draft.hasCarAudio() ? "" : " · 未关联车载音频（仅按距离控锁）")), 4);
+        if (draft.hasCarAudio()) {
+            add(summaryBox, summary(GenericKeyCarAudioMonitor.wizardStep3ActiveHint()), 4);
+        }
         add(stepBodyContainer, summaryBox, 0);
 
         add(stepBodyContainer, heading("选择您希望生效的自动车锁方式"), 12);

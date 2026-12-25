@@ -191,5 +191,21 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         assertEquals(title, log.snapshot().get(0).title());
         assertEquals(lockFailureHint, log.snapshot().get(0).detail());
         assertTrue(log.snapshot().get(0).warning());
+
+        // 5. Car audio 10s departure-lock notices clearly warn slow-exit drivers across all setup & bind UIs
+        String bindNotice = GenericKeyCarAudioMonitor.bindingSectionNotice();
+        assertTrue(bindNotice.contains("10 秒"));
+        assertTrue(bindNotice.contains("车门"));
+        assertTrue(bindNotice.contains("不关联"));
+
+        String step2Notice = GenericKeyCarAudioMonitor.wizardStep2Notice();
+        assertTrue(step2Notice.contains("10 秒"));
+        assertTrue(step2Notice.contains("车门"));
+        assertTrue(step2Notice.contains("暂不关联"));
+
+        String step3Hint = GenericKeyCarAudioMonitor.wizardStep3ActiveHint();
+        assertTrue(step3Hint.contains("10 秒"));
+        assertTrue(step3Hint.contains("门未关"));
+        assertTrue(step3Hint.contains("取消关联"));
     }
 }
