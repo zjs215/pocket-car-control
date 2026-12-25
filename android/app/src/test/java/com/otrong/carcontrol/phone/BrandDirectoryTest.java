@@ -169,7 +169,7 @@ public final class BrandDirectoryTest {
                 Set.of("aion"),
                 searchSlugs(builtIns, catalog, "昊铂"));
         assertEquals(
-                Set.of("svw", "fawvw"),
+                Set.of("svw", "fawvw", "vwanhui"),
                 searchSlugs(builtIns, catalog, "大众"));
         assertEquals(
                 Set.of("fawvw"),
@@ -195,6 +195,8 @@ public final class BrandDirectoryTest {
         assertEquals(Set.of("bluelink", "kia"), searchSlugs(builtIns, catalog, "现代起亚"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "悦马星空"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "EZ-6"));
+        assertEquals(Set.of("vwanhui"), searchSlugs(builtIns, catalog, "大众安徽"));
+        assertEquals(Set.of("vwanhui"), searchSlugs(builtIns, catalog, "与众"));
     }
 
     @Test

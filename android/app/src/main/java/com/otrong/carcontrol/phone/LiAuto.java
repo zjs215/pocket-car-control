@@ -434,7 +434,7 @@ final class LiAuto {
                     if (direction == null) throw new JSONException("无效的车控方向");
                 }
                 if (action == CarAction.LOCK) {
-                    if (direction == null) throw new JSONException("车锁动作需要方向");
+                    if (direction == null && !entry.has("tapLabels")) throw new JSONException("车锁动作需要方向");
                 } else if (direction != null && !action.acceptsDirection(direction)
                         && !(vehicleType == VehicleType.TWO_WHEEL && action == CarAction.TRUNK
                                 && (direction == ControlDirection.OPEN || direction == ControlDirection.CLOSE))) {

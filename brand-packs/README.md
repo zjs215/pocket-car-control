@@ -405,3 +405,10 @@
 ## 安吉星 v1
 
 官方 App 11.2.2（110202，`com.shanghaionstar`，上海安吉星信息服务有限公司，`沪ICP备11047918号-6A`），证书 SHA-256 为 `2fa96b1d42fc6fa729c2e5abd13d357c5f068612af4dc50e7370749537183284`。推荐绑定 4×2 车况车控小组件（`com.shanghaionstar.appwidgets.r2l4.R2L4AppWidget`，布局 `app_widget_r2l4_vehicle`），同时兼容 4×4 胎压车控布局（`app_widget_r4l4_vehicle`）；请勿绑定 2×2 仅车况或仅双键远控小组件（无完整遥测与按钮组合）。APK 经梆梆加固（`com.secneo.apkwrapper`），当前快照 `D2GG` 中 `redirectedToOfficialApp: false`，保持 `foregroundLaunch: false`。支持综合续航、电量、油量与更新时间同步，以及上锁、解锁、寻车（闪灯鸣笛）、远程启动、后备箱、车窗与天窗控车（具体可用按钮取决于车型与官方小组件槽位配置，待登录后真车验证）。
+
+## 大众安徽 v1（`vwanhui-v1.brandpack`，待真车验证）
+
+- 主体核验：大众汽车（安徽）数字化销售服务有限公司（大众汽车（中国）投资有限公司全资子公司），备案号 `皖ICP备2023007520号-4A`。
+- 官方 App：`com.dssomobile.oneApp`（`1.27.0` / `342014160` 及 `1.28.0` / `353020240`，签名证书 SHA-256 `1be5a57a9fddcc0edef663feaa27f8043e4ffcaee84cb888f3fe603d12736a89`）。
+- 小组件与执行路径：`OneAppWidgetBigProvider`（5×5 `ids_widget_layout_big`，兼容 5×3 `ids_widget_layout_mid`）。字节码确认点击走 `ACTION_FUN_CLICK` 广播 + `CommandWorkManager` / `FlutterBackgroundService` 后台执行，快照 `redirectedToOfficialApp: false`，因此保持 `foregroundLaunch: false`。
+- 纯车控卡片（无电量/续航/时间戳文本），`minPhoneVersionCode: 232`，通过 `timePolicy: "host_observed"` 与 `BrandPack.isVwAnhuiControlOnlyPanel` 放行；支持车锁、寻车、空调 3 项远程控车（槽位 4「充电中心」不映射为充电口盖开关）；未登录（`ll_status_no_login`）或无网络（`ll_status_no_net`）可见时自动拦截。
