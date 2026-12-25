@@ -20,11 +20,11 @@ import java.util.List;
 
 /**
  * Wearable device catalog grouped by package type and install method (A/B/C/D):
- * A. Android / HarmonyOS 2-4 dual-framework smart watches (Watch APK via wireless ADB)
+ * A. Android / Wear OS / HarmonyOS 2-4 dual-framework smart watches (Watch APK via USB OTG or wireless ADB)
  * B. Vela full RPK default (with one-tap switch to Lite without re-selecting device)
  * C. Vela Lite RPK default (with optional manual switch to full RPK)
  * D. Unsupported wearables (collapsed at bottom, no package offered)
- * plus a separate collapsed section for Huawei notes, vivo/iQOO BlueOS, and Huami Zepp OS.
+ * plus a separate collapsed section for OPPO/Huawei notes, vivo/iQOO BlueOS, and Huami Zepp OS.
  */
 final class WearableCatalog {
     record ModelChoice(WearableProfile profile, int titleRes, int subtitleRes) {}
@@ -93,9 +93,10 @@ final class WearableCatalog {
 
     private WearableCatalog() {}
 
-    /** Category A: Android / HarmonyOS 2-4 smart watches installed with Watch APK via wireless ADB. */
+    /** Category A: Android / Wear OS / HarmonyOS 2-4 smart watches installed with Watch APK via USB OTG or wireless ADB. */
     static List<ModelChoice> categoryAModels() {
         return List.of(
+                new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.catalog_badge_oppo_watch_adb),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
                 new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb)
         );
@@ -135,6 +136,7 @@ final class WearableCatalog {
 
     static List<ModelChoice> watchModels() {
         return List.of(
+                new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.catalog_badge_oppo_watch_adb),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
                 new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb),
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
@@ -163,6 +165,7 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.watch_s5, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.choose_oppo_watch_help),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.manual_watch, R.string.choose_watch_help),
                 new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.choose_huawei_watch_help)
         );
@@ -273,7 +276,7 @@ final class WearableCatalog {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        // 4. Category A: Android Watch APK (wireless ADB)
+        // 4. Category A: Android Watch APK (USB OTG or wireless ADB)
         add(container, sectionHeader(activity, R.string.catalog_section_cat_a, host), 16, host);
         for (ModelChoice item : categoryAModels()) {
             add(container, modelCard(activity, item, host, () -> host.onSelectCatalogProfile(item.profile())), 8, host);
@@ -295,7 +298,7 @@ final class WearableCatalog {
             add(container, modelCard(activity, item, host, () -> host.onSelectCatalogProfile(item.profile())), 8, host);
         }
 
-        // 7. Category D: Unsupported Xiaomi models (collapsed at bottom, explicitly no package offered)
+        // 7. Category D: Unsupported wearables (collapsed at bottom, explicitly no package offered)
         LinearLayout unsupportedSection = vertical(activity);
         unsupportedSection.setVisibility(View.GONE);
         Button unsupportedToggle = outlineButton(activity,
@@ -316,7 +319,7 @@ final class WearableCatalog {
         add(unsupportedSection, unsupportedBox, 6, host);
         add(container, unsupportedSection, 0, host);
 
-        // 8. Other ecosystems (Huawei notes, vivo/iQOO BlueOS, Huami Zepp OS) kept separate & collapsed
+        // 8. Other ecosystems (OPPO/Huawei notes, vivo/iQOO BlueOS, Huami Zepp OS) kept separate & collapsed
         LinearLayout otherSection = vertical(activity);
         otherSection.setVisibility(View.GONE);
         Button otherToggle = outlineButton(activity,

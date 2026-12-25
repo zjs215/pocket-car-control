@@ -1,12 +1,16 @@
 package com.otrong.carcontrol.installer;
 
 import android.content.Context;
+import android.hardware.usb.UsbDevice;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.security.cert.Certificate;
@@ -27,22 +31,46 @@ final class WatchAdb extends AbsAdbConnectionManager {
     private static final Pattern KNOWN_WATCH_MODEL = Pattern.compile(
             "^(?:m2501w1"
                     + "|xiaomi\\s*watch\\s*[256](?:\\s*(?:pro|esim))?"
+                    + "|oppo\\s*watch\\s*(?:[123](?:\\s*pro)?|4\\s*pro|se|x(?:[23](?:\\s*mini)?)?)(?:[-_\\s][0-9a-z]+)?"
+                    + "|oneplus\\s*watch\\s*[23]r?(?:[-_\\s][0-9a-z]+)?"
+                    + "|ow(?:19|20)w[1-9]"
+                    + "|oww(?:e)?2[0-9][0-9a-z]*"
+                    + "|opww(?:e)?2[3-9][0-9a-z]*"
                     + "|huawei\\s*watch\\s*[34](?:\\s*pro(?:\\s*new|\\s*space\\s*edition)?)?(?:[-_\\s][0-9a-z]+)?"
                     + "|(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+"
                     + "|mds-al(?:00|10)"
                     + "|wds-al00)$",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXCLUDED_NON_APK_WATCH = Pattern.compile(
+            "^(?:oppo\\s*watch\\s*(?:free.*|s)|oneplus\\s*watch(?:\\s*1)?|huawei\\s*watch\\s*(?:gt.*|fit.*|[5-9].*))$",
+            Pattern.CASE_INSENSITIVE);
     private static final int CHUNK_SIZE = 32 * 1024;
-    private static final int MAX_REPLY_SIZE = 64 * 1024;
+    private static final int MAX_REPLY_SIZE = 128 * 1024;
     private static final String WATCH_PACKAGE = InstallTarget.WATCH.packageName;
+    private static final String REMOTE_TMP_APK = "/data/local/tmp/pcc_watch_install.apk";
     static final String WATCH_LAUNCH_COMMAND = "am start -n "
             + WATCH_PACKAGE + "/com.garage.watchcontrol.WatchActivity";
+    private static final String RESOLVE_LAUNCHER_COMMAND =
+            "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + WATCH_PACKAGE;
+    private static final String MONKEY_LAUNCH_COMMAND =
+            "monkey -p " + WATCH_PACKAGE + " -c android.intent.category.LAUNCHER 1";
     private static final String LIST_APP = "pm list packages --show-versioncode " + WATCH_PACKAGE;
+    private static final String DUMPSYS_APP = "dumpsys package " + WATCH_PACKAGE;
     private static final Pattern APP_LINE = Pattern.compile("^package:"
             + Pattern.quote(WATCH_PACKAGE) + "\\s+versionCode:(\\d+)\\s*$", Pattern.MULTILINE);
+    private static final Pattern DUMPSYS_VERSION_CODE = Pattern.compile(
+            "\\bversionCode=(\\d+)\\b");
+    private static final Pattern DUMPSYS_VERSION_NAME = Pattern.compile(
+            "^\\s*versionName=([^\\s\\r\\n]+)", Pattern.MULTILINE);
+    private static final Pattern RESOLVED_COMPONENT = Pattern.compile(
+            "^(" + Pattern.quote(WATCH_PACKAGE) + "/[A-Za-z0-9_.$]+)\\s*$");
+    private static final Pattern WLAN_IPV4 = Pattern.compile(
+            "\\binet\\s+((?:10|172\\.(?:1[6-9]|2[0-9]|3[01])|192\\.168)(?:\\.[0-9]{1,3}){2})/");
     private final WatchIdentity identity;
 
     record Result(String model, boolean versionChecked) {}
+
+    record UsbResult(String model, boolean versionChecked, boolean tcpip5555Enabled, String watchWifiIp) {}
 
     WatchAdb(Context context) throws Exception {
         identity = WatchIdentity.load(context);
@@ -57,25 +85,73 @@ final class WatchAdb extends AbsAdbConnectionManager {
 
     Result install(String ip, int port, byte[] apk, int versionCode, BandProtocol.Progress progress)
             throws Exception {
-        return install(ip, port, port == LEGACY_ADB_PORT, apk, versionCode, progress);
+        return install(ip, port, port == LEGACY_ADB_PORT, false, apk, versionCode, progress);
     }
 
     Result install(String ip, int port, boolean allowScreenAuthorization, byte[] apk, int versionCode,
                    BandProtocol.Progress progress) throws Exception {
+        return install(ip, port, allowScreenAuthorization, false, apk, versionCode, progress);
+    }
+
+    Result install(String ip, int port, boolean allowScreenAuthorization, boolean uninstallExistingFirst,
+                   byte[] apk, int versionCode, BandProtocol.Progress progress) throws Exception {
         boolean legacyPrompt = allowScreenAuthorization || port == LEGACY_ADB_PORT;
         if (legacyPrompt) {
             setThrowOnUnauthorised(false);
             setTimeout(35, TimeUnit.SECONDS);
-            progress.report("正在连接手表无线调试（首次连接请在手表屏幕点击允许调试）", -1);
+            progress.report("正在连接手表无线调试（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
         } else {
             setThrowOnUnauthorised(true);
             setTimeout(20, TimeUnit.SECONDS);
             progress.report("正在连接手表的无线调试端口", -1);
         }
         String model = connectWatch(ip, port, legacyPrompt);
+        boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
+        return new Result(model, verified);
+    }
 
+    UsbResult installViaUsb(Context context, UsbDevice device, boolean uninstallExistingFirst,
+                            byte[] apk, int versionCode, BandProtocol.Progress progress) throws Exception {
+        setThrowOnUnauthorised(false);
+        setTimeout(35, TimeUnit.SECONDS);
+        progress.report("正在通过 USB 底座连接手表（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
+        String model = connectUsbWatch(context, device);
+        boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
+
+        String wifiIp = "";
+        try {
+            wifiIp = extractWlanIpv4(command("ip -4 -o addr show wlan0"));
+        } catch (Exception ignored) {
+        }
+        boolean tcpipEnabled = false;
+        try (AdbStream tcpip = openStream("tcpip:" + LEGACY_ADB_PORT)) {
+            String reply = readReply(tcpip);
+            tcpipEnabled = reply.toLowerCase(Locale.ROOT).contains("restarting") || reply.trim().isEmpty();
+        } catch (Exception ignored) {
+        }
+        return new UsbResult(model, verified, tcpipEnabled, wifiIp);
+    }
+
+    private boolean pushInstallAndLaunch(byte[] apk, int versionCode, boolean uninstallExistingFirst,
+                                         BandProtocol.Progress progress) throws Exception {
+        if (uninstallExistingFirst) {
+            progress.report("正在卸载手表旧签名版本…", -1);
+            try {
+                command("pm uninstall " + WATCH_PACKAGE);
+            } catch (Exception ignored) {
+            }
+        }
         progress.report("正在发送手表 APK", 0);
-        String response;
+        String response = streamInstallWithSyncFallback(apk, progress);
+        if (!containsInstallSuccess(response)) {
+            throw toInstallFailure(response);
+        }
+        launchWatchAppBestEffort();
+        if (versionCode == 0) return false;
+        return verifyInstalledVersionCode(versionCode);
+    }
+
+    private String streamInstallWithSyncFallback(byte[] apk, BandProtocol.Progress progress) throws Exception {
         try (AdbStream stream = openStream("exec:cmd package install -r -S " + apk.length)) {
             OutputStream output = stream.openOutputStream();
             for (int offset = 0; offset < apk.length;) {
@@ -86,22 +162,108 @@ final class WatchAdb extends AbsAdbConnectionManager {
             }
             output.flush();
             progress.report("等待手表确认安装", -1);
-            response = readReply(stream);
+            String response = readReply(stream);
+            if (containsInstallSuccess(response) || response.contains("Failure [")) {
+                return response;
+            }
+        } catch (IOException streamUnsupported) {
+            // Older Android 8.1 / customized ColorOS Watch adbd may reject exec:cmd package install -S;
+            // fall through to universal ADB SYNC push + pm install -r.
         }
-        if (!Arrays.asList(response.replace("\r", "").split("\n")).contains("Success")) {
-            throw new InstallFailure(describeInstallFailure(response));
+        return installViaSyncPush(apk, progress);
+    }
+
+    private String installViaSyncPush(byte[] apk, BandProtocol.Progress progress) throws Exception {
+        progress.report("正在通过兼容模式传输手表 APK", 0);
+        String spec = REMOTE_TMP_APK + ",0644";
+        byte[] specBytes = spec.getBytes(StandardCharsets.UTF_8);
+        try (AdbStream sync = openStream("sync:")) {
+            OutputStream out = sync.openOutputStream();
+            InputStream in = sync.openInputStream();
+            writeSyncHeader(out, "SEND", specBytes.length);
+            out.write(specBytes);
+            for (int offset = 0; offset < apk.length;) {
+                int length = Math.min(CHUNK_SIZE, apk.length - offset);
+                writeSyncHeader(out, "DATA", length);
+                out.write(apk, offset, length);
+                offset += length;
+                progress.report("正在通过兼容模式传输手表 APK", offset * 100 / apk.length);
+            }
+            int mtimeSec = (int) (System.currentTimeMillis() / 1000L);
+            writeSyncHeader(out, "DONE", mtimeSec);
+            out.flush();
+
+            byte[] status = readExact(in, 8);
+            String tag = new String(status, 0, 4, StandardCharsets.US_ASCII);
+            int msgLen = ByteBuffer.wrap(status, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if ("FAIL".equals(tag)) {
+                String reason = msgLen > 0 && msgLen <= 4096
+                        ? new String(readExact(in, msgLen), StandardCharsets.UTF_8)
+                        : "传输被拒绝";
+                throw new InstallFailure("向手表写入临时安装包失败：" + reason);
+            }
+            if (!"OKAY".equals(tag)) {
+                throw new InstallFailure("手表文件同步响应异常");
+            }
         }
         try {
-            // Best-effort foreground launch so the watch immediately sends its SPP hello handshake
-            // to the paired phone without waiting for the user to manually tap the wrist icon.
-            command(WATCH_LAUNCH_COMMAND);
+            progress.report("等待手表确认安装", -1);
+            return command("pm install -r " + REMOTE_TMP_APK);
+        } finally {
+            try {
+                command("rm -f " + REMOTE_TMP_APK);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void writeSyncHeader(OutputStream out, String id, int arg) throws IOException {
+        byte[] header = new byte[8];
+        byte[] idBytes = id.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(idBytes, 0, header, 0, 4);
+        ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(arg);
+        out.write(header);
+    }
+
+    private static byte[] readExact(InputStream in, int length) throws IOException {
+        byte[] buf = new byte[length];
+        int read = 0;
+        while (read < length) {
+            int n = in.read(buf, read, length - read);
+            if (n < 0) throw new IOException("手表同步流提前关闭");
+            read += n;
+        }
+        return buf;
+    }
+
+    private void launchWatchAppBestEffort() {
+        try {
+            String resolved = "";
+            try {
+                resolved = command(RESOLVE_LAUNCHER_COMMAND);
+            } catch (Exception ignored) {
+            }
+            String cmd = resolveLaunchCommand(resolved);
+            String out = command(cmd);
+            if (out.contains("Error") || out.contains("does not exist")) {
+                command(MONKEY_LAUNCH_COMMAND);
+            }
         } catch (Exception ignored) {
         }
-        if (versionCode == 0) return new Result(model, false);
+    }
+
+    private boolean verifyInstalledVersionCode(int expectedCode) {
         try {
-            return new Result(model, installedCode(command(LIST_APP)) == versionCode);
-        } catch (IOException readbackUnavailable) {
-            return new Result(model, false);
+            AppUpdate.Installed viaDumpsys = parseDumpsysInstalled(command(DUMPSYS_APP));
+            if (viaDumpsys != null && viaDumpsys.code() == expectedCode) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            return installedCode(command(LIST_APP)) == expectedCode;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 
@@ -109,13 +271,27 @@ final class WatchAdb extends AbsAdbConnectionManager {
         setThrowOnUnauthorised(true);
         setTimeout(5, TimeUnit.SECONDS);
         connectWatch(ip, port, false);
-        long code = installedCode(command(LIST_APP));
-        if (code == 0) return null;
-        String name = command("dumpsys package " + WATCH_PACKAGE
-                + " | grep -m 1 '^[[:space:]]*versionName='").trim();
-        String version = name.startsWith("versionName=") ? name.substring("versionName=".length()).trim() : "";
-        if (!version.matches("[0-9a-zA-Z.+_-]{1,64}")) version = "";
-        return new AppUpdate.Installed(version, code);
+        return readConnectedInstalled();
+    }
+
+    AppUpdate.Installed readInstalledViaUsb(Context context, UsbDevice device) throws Exception {
+        setThrowOnUnauthorised(false);
+        setTimeout(25, TimeUnit.SECONDS);
+        connectUsbWatch(context, device);
+        return readConnectedInstalled();
+    }
+
+    private AppUpdate.Installed readConnectedInstalled() throws Exception {
+        AppUpdate.Installed dumpsys = parseDumpsysInstalled(command(DUMPSYS_APP));
+        if (dumpsys != null) return dumpsys;
+        try {
+            long code = installedCode(command(LIST_APP));
+            if (code > 0) return new AppUpdate.Installed("", code);
+        } catch (IOException ignored) {
+            // API < 29 (e.g. OPPO Watch 1 on Android 8.1) does not support --show-versioncode;
+            // null dumpsys above already confirmed the package is absent.
+        }
+        return null;
     }
 
     private String connectWatch(String ip, int port, boolean legacyPrompt) throws Exception {
@@ -123,7 +299,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
             if (!connect(ip, port)) {
                 throw new InstallFailure(legacyPrompt
                         ? "等待手表授权超时，请在手表屏幕勾选「始终允许」并点确定后重试"
-                        : "连接手表超时，请核对无线调试连接端口");
+                        : "连接手表超时，请确认手表亮屏且无线调试未断开（必要时临时关闭手表蓝牙以激活 Wi-Fi）");
             }
         } catch (AdbPairingRequiredException pairing) {
             throw new InstallFailure("请先在手表上完成无线调试配对", pairing);
@@ -132,13 +308,87 @@ final class WatchAdb extends AbsAdbConnectionManager {
                     ? "手表未通过调试授权，请在手表屏幕点击允许调试后重试"
                     : "手表尚未授权本手机，请先在「1. 首次配对」完成 6 位码配对", unauthorised);
         }
+        return verifyConnectedDeviceIsWatch();
+    }
+
+    private String connectUsbWatch(Context context, UsbDevice device) throws Exception {
+        try {
+            if (!connectUsb(context, device)) {
+                throw new InstallFailure("等待手表 USB 调试授权超时：请在手表屏幕勾选「始终允许」并点确定，同时确认手表下拉/上滑 USB 用途已选为「传输文件」");
+            }
+        } catch (AdbAuthenticationFailedException unauthorised) {
+            throw new InstallFailure("手表拒绝了 USB 调试授权，请重新插拔充电底座并在手表屏幕勾选「始终允许」后点确定", unauthorised);
+        } catch (IOException usbFailure) {
+            throw new InstallFailure("无法打开手表 USB 调试连接：请确认手表已开启「开发者选项 → USB 调试」且 USB 用途设为「传输文件」", usbFailure);
+        }
+        return verifyConnectedDeviceIsWatch();
+    }
+
+    private String verifyConnectedDeviceIsWatch() throws Exception {
         String model = command("getprop ro.product.model").trim();
         String characteristics = command("getprop ro.build.characteristics").trim();
         String features = command("pm list features");
         if (!isWatch(model, characteristics, features)) {
-            throw new InstallFailure("连接的设备未被识别为支持安装 APK 的智能手表");
+            throw new InstallFailure("连接的设备未被识别为支持安装 APK 的智能手表（若本手机自身开启了无线调试，请先关闭手机自身的无线调试后重试）");
         }
         return model;
+    }
+
+    static boolean containsInstallSuccess(String response) {
+        if (response == null) return false;
+        for (String line : response.replace("\r", "").split("\n")) {
+            if ("Success".equals(line.trim())) return true;
+        }
+        return false;
+    }
+
+    static String resolveLaunchCommand(String resolveActivityOutput) {
+        if (resolveActivityOutput != null && !resolveActivityOutput.isEmpty()) {
+            String[] lines = resolveActivityOutput.replace("\r", "").split("\n");
+            for (int i = lines.length - 1; i >= 0; i--) {
+                String line = lines[i].trim();
+                if (RESOLVED_COMPONENT.matcher(line).matches()) {
+                    return "am start -n " + line;
+                }
+            }
+        }
+        return WATCH_LAUNCH_COMMAND;
+    }
+
+    static AppUpdate.Installed parseDumpsysInstalled(String dumpsysOutput) {
+        if (dumpsysOutput == null || dumpsysOutput.isEmpty()) return null;
+        String activeSection = dumpsysOutput;
+        int hiddenIdx = activeSection.indexOf("Hidden system packages:");
+        if (hiddenIdx >= 0) {
+            activeSection = activeSection.substring(0, hiddenIdx);
+        }
+        if (!activeSection.contains("Package [" + WATCH_PACKAGE + "]")) {
+            return null;
+        }
+        Matcher codeMatcher = DUMPSYS_VERSION_CODE.matcher(activeSection);
+        if (!codeMatcher.find()) return null;
+        long code;
+        try {
+            code = Long.parseLong(codeMatcher.group(1));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+        if (code <= 0) return null;
+        String version = "";
+        Matcher nameMatcher = DUMPSYS_VERSION_NAME.matcher(activeSection);
+        if (nameMatcher.find()) {
+            String candidate = nameMatcher.group(1).trim();
+            if (candidate.matches("[0-9a-zA-Z.+_-]{1,64}")) {
+                version = candidate;
+            }
+        }
+        return new AppUpdate.Installed(version, code);
+    }
+
+    static String extractWlanIpv4(String ipAddrOutput) {
+        if (ipAddrOutput == null || ipAddrOutput.isEmpty()) return "";
+        Matcher matcher = WLAN_IPV4.matcher(ipAddrOutput);
+        return matcher.find() ? matcher.group(1) : "";
     }
 
     static long installedCode(String packages) throws IOException {
@@ -169,6 +419,9 @@ final class WatchAdb extends AbsAdbConnectionManager {
 
     static boolean isWatch(String model, String characteristics, String featureList) {
         String cleanModel = model == null ? "" : model.trim();
+        if (!cleanModel.isEmpty() && EXCLUDED_NON_APK_WATCH.matcher(cleanModel).matches()) {
+            return false;
+        }
         if (!cleanModel.isEmpty() && KNOWN_WATCH_MODEL.matcher(cleanModel).matches()) {
             return true;
         }
@@ -194,12 +447,29 @@ final class WatchAdb extends AbsAdbConnectionManager {
         return new String(reply.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    static InstallFailure toInstallFailure(String response) {
+        String lower = response == null ? "" : response.toUpperCase(Locale.ROOT);
+        boolean sigConflict = lower.contains("UPDATE_INCOMPATIBLE") || lower.contains("SHARED_USER_INCOMPATIBLE");
+        return new InstallFailure(describeInstallFailure(response), sigConflict);
+    }
+
     static String describeInstallFailure(String response) {
         String lower = response == null ? "" : response.toUpperCase(Locale.ROOT);
-        if (lower.contains("UPDATE_INCOMPATIBLE")) return "安装失败，手表上已有不同签名的同名应用";
-        if (lower.contains("VERSION_DOWNGRADE")) return "安装失败，手表上已装应用的版本更高";
-        if (lower.contains("INSUFFICIENT_STORAGE")) return "安装失败，手表存储空间不足";
-        if (lower.contains("USER_RESTRICTED")) return "安装失败，请查看手表上的系统安装限制";
+        if (lower.contains("UPDATE_INCOMPATIBLE")) {
+            return "安装失败，手表上已有不同签名的旧版应用（可点击「卸载旧版并立即重装」一键解决）";
+        }
+        if (lower.contains("VERSION_DOWNGRADE")) {
+            return "安装失败，手表上已装应用的构建号更高（如需降级请先在手表卸载旧版）";
+        }
+        if (lower.contains("INSUFFICIENT_STORAGE")) {
+            return "安装失败，手表存储空间不足，请先清理手表多余应用或表盘";
+        }
+        if (lower.contains("USER_RESTRICTED")) {
+            return "安装被手表系统安全策略拦截：请在手表屏幕点击「允许/继续安装」，或在手表开发者选项中关闭「监控 ADB 安装应用」后重试";
+        }
+        if (lower.contains("NO_CERTIFICATES") || lower.contains("PARSE_FAILED")) {
+            return "安装包校验失败，请恢复自动选包或重新下载完整的手表 APK";
+        }
         return "手表未确认安装成功，请在手表上检查应用的安装状态";
     }
 
@@ -228,7 +498,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
         byte[] bytes = address.getAddress();
         boolean uniqueLocalV6 = bytes.length == 16 && (bytes[0] & 0xfe) == 0xfc;
         if (!address.isSiteLocalAddress() && !address.isLinkLocalAddress() && !uniqueLocalV6) {
-            throw new InstallFailure("请使用同一可信 Wi-Fi 下手表的局域网 IP");
+            throw new InstallFailure("请使用同一热点或可信 Wi-Fi 下手表的局域网 IP");
         }
         return address.getHostAddress();
     }

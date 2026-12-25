@@ -320,6 +320,9 @@ public final class InstallerActivity extends Activity {
                         useFeedbackSection(FeedbackSection.WEARABLE);
                         if (selectedWearable != null && selectedWearable.usesLegacyDirectAdbPort()) {
                             setStatus(getString(R.string.watch_detected_huawei_notice));
+                        } else if (selectedWearable != null && selectedWearable.isOppoOnePlusWatch()) {
+                            setStatus(getString(R.string.watch_detected_oppo_notice,
+                                    getString(selectedWearable.label)));
                         } else {
                             String label = selectedWearable != null
                                     ? getString(selectedWearable.label)
@@ -862,6 +865,27 @@ public final class InstallerActivity extends Activity {
         add(hotspotTip, watchTipText, 0);
         add(watchPanel, hotspotTip, 10);
 
+        LinearLayout usbCard = inset();
+        GradientDrawable usbBg = rounded(COLOR_INSET, 12);
+        usbBg.setStroke(dp(1), COLOR_ACCENT);
+        usbCard.setBackground(usbBg);
+        TextView usbTitle = text(getString(R.string.watch_usb_card_title), 14, COLOR_ACCENT);
+        usbTitle.setTypeface(null, Typeface.BOLD);
+        add(usbCard, usbTitle, 0);
+        TextView usbStatusText = text(getString(R.string.watch_usb_status_idle), 13, COLOR_SECONDARY);
+        add(usbCard, usbStatusText, 4);
+        Button usbInstallButton = button(R.string.watch_usb_install_action, true, () -> {
+            useFeedbackSection(FeedbackSection.WEARABLE);
+            watchController.installWatchViaUsb();
+        });
+        usbInstallButton.setEnabled(packages != null);
+        add(usbCard, usbInstallButton, 8);
+        add(watchPanel, usbCard, 10);
+
+        TextView wirelessDivider = text(getString(R.string.watch_usb_wireless_divider), 13, COLOR_SECONDARY);
+        wirelessDivider.setTypeface(null, Typeface.BOLD);
+        add(watchPanel, wirelessDivider, 12);
+
         RadioGroup watchStages = new RadioGroup(this);
         watchStages.setOrientation(RadioGroup.HORIZONTAL);
         watchStages.setBackground(rounded(COLOR_INSET, 13));
@@ -918,7 +942,8 @@ public final class InstallerActivity extends Activity {
         TextView watchCompleteTitle = text(getString(R.string.watch_complete_box_title), 14, COLOR_ACCENT);
         watchCompleteTitle.setTypeface(null, Typeface.BOLD);
         add(watchCompleteBox, watchCompleteTitle, 0);
-        add(watchCompleteBox, text(getString(R.string.watch_complete_box_body), 13, COLOR_SECONDARY), 4);
+        TextView watchCompleteBody = text(getString(R.string.watch_complete_box_body), 13, COLOR_SECONDARY);
+        add(watchCompleteBox, watchCompleteBody, 4);
         Button verifyWatchInCompanion = button(R.string.verify_in_companion, false,
                 () -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion));
         GradientDrawable verifyWatchOutline = rounded(COLOR_SURFACE, 10);
@@ -974,6 +999,8 @@ public final class InstallerActivity extends Activity {
         watchManualSection.setVisibility(View.GONE);
 
         watchController.bindViews(watchTitle, watchTipText,
+                usbCard, usbStatusText, usbInstallButton,
+                wirelessDivider, watchCompleteBody,
                 watchStages, pairStageTab, connectStageTab,
                 pairStagePanel, connectStagePanel, watchConnectGuide,
                 watchScanStatus, watchEndpointSummary,
@@ -1020,7 +1047,7 @@ public final class InstallerActivity extends Activity {
         }
         releaseController.refreshUpdates();
         if (watch) {
-            if (visible && !selectedWearable.usesLegacyDirectAdbPort()) {
+            if (visible) {
                 watchController.startDiscovery();
             } else {
                 watchController.stopDiscovery();
@@ -1523,9 +1550,7 @@ public final class InstallerActivity extends Activity {
         if (!showingCatalog
                 && selectedWearable != null
                 && selectedWearable.isAndroidWatchApk()) {
-            if (!selectedWearable.usesLegacyDirectAdbPort()) {
-                watchController.startDiscovery();
-            }
+            watchController.startDiscovery();
         } else {
             diagnosticsController.checkLatestLogFolderOnResume();
         }
