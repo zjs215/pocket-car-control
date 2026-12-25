@@ -85,6 +85,12 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
   assert.notEqual(manifest.package, 'com.otrong.carcontrol.phone', 'BlueOS package must differ from native phone package')
   assert.ok(Array.from(manifest.name).length <= 6, 'BlueOS app name must be <= 6 Chinese chars')
   assert.equal(manifest.config.designWidth, 466)
+  assert.ok(
+    manifest.config.background &&
+      Array.isArray(manifest.config.background.features) &&
+      manifest.config.background.features.includes('blueos.bluetooth.ble'),
+    'manifest.json must declare blueos.bluetooth.ble in config.background.features for wrist-down background survival'
+  )
   assert.ok(manifest.permissions.some(p => p.name === 'blueos.permission.BLUETOOTH'))
   assert.ok(manifest.features.some(f => f.name === 'blueos.bluetooth.ble'))
   assert.ok(manifest.features.some(f => f.name === 'blueos.app.app'))

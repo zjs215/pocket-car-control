@@ -36,7 +36,12 @@
     }
   ],
   "config": {
-    "designWidth": 466
+    "designWidth": 466,
+    "background": {
+      "features": [
+        "blueos.bluetooth.ble"
+      ]
+    }
   },
   "router": {
     "entry": "Garage",

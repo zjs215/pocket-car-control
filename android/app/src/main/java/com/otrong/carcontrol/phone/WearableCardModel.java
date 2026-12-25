@@ -61,10 +61,42 @@ final class WearableCardModel {
                                                boolean hasBlueOsTarget,
                                                boolean serviceRunning,
                                                boolean hasConnectedDevice) {
+        return shouldShowTopLevelBlueOsCta(mode, hasBlueOsTarget, serviceRunning, hasConnectedDevice, "");
+    }
+
+    static boolean shouldShowTopLevelBlueOsCta(WearDeviceMode mode,
+                                               boolean hasBlueOsTarget,
+                                               boolean serviceRunning,
+                                               boolean hasConnectedDevice,
+                                               String detectedUnboundBlueOsSummary) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.AUTO) {
+            return !hasBlueOsTarget
+                    && !hasConnectedDevice
+                    && detectedUnboundBlueOsSummary != null
+                    && !detectedUnboundBlueOsSummary.trim().isEmpty();
+        }
         if (!effective.showsBlueOsControls()) return false;
         if (!hasBlueOsTarget) return true;
         return serviceRunning && !hasConnectedDevice;
+    }
+
+    static String topLevelBlueOsButtonText(WearDeviceMode mode,
+                                           boolean hasBlueOsTarget,
+                                           String boundTargetSummary,
+                                           String detectedUnboundBlueOsSummary) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.AUTO
+                && !hasBlueOsTarget
+                && detectedUnboundBlueOsSummary != null
+                && !detectedUnboundBlueOsSummary.trim().isEmpty()) {
+            return "检测到 " + detectedUnboundBlueOsSummary.trim() + " · 一键切换蓝河直连";
+        }
+        if (hasBlueOsTarget) {
+            String summary = boundTargetSummary == null ? "" : boundTargetSummary.trim();
+            return "蓝河手表 · " + (summary.isEmpty() ? "已绑定" : summary);
+        }
+        return "选择要连接的蓝河手表";
     }
 
     static boolean shouldShowTopLevelZeppCta(WearDeviceMode mode,
@@ -160,6 +192,26 @@ final class WearableCardModel {
                                     boolean blueOsBound,
                                     String blueOsSummary,
                                     boolean zeppBound,
+                                    String zeppSummary,
+                                    boolean hasDetectedUnboundBlueOs) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        if (effective == WearDeviceMode.AUTO
+                && !blueOsBound
+                && hasDetectedUnboundBlueOs
+                && !AppUpdater.isVersion(effectiveVer)) {
+            return "检测到蓝河手表 · 待绑定";
+        }
+        return deviceTileSummary(
+                effective, wearSnap, latestWearVersion, blueOsBound, blueOsSummary, zeppBound, zeppSummary);
+    }
+
+    static String deviceTileSummary(WearDeviceMode mode,
+                                    WearVersionTracker.Snapshot wearSnap,
+                                    String latestWearVersion,
+                                    boolean blueOsBound,
+                                    String blueOsSummary,
+                                    boolean zeppBound,
                                     String zeppSummary) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
@@ -202,7 +254,25 @@ final class WearableCardModel {
                                            boolean blueOsBound,
                                            boolean zeppBound,
                                            boolean zeppPendingPair) {
+        return isDeviceTileHighlighted(
+                mode, wearSnap, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair, false);
+    }
+
+    static boolean isDeviceTileHighlighted(WearDeviceMode mode,
+                                           WearVersionTracker.Snapshot wearSnap,
+                                           String latestWearVersion,
+                                           boolean blueOsBound,
+                                           boolean zeppBound,
+                                           boolean zeppPendingPair,
+                                           boolean hasDetectedUnboundBlueOs) {
         String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (effective == WearDeviceMode.AUTO
+                && !blueOsBound
+                && hasDetectedUnboundBlueOs
+                && !AppUpdater.isVersion(effectiveVer)) {
+            return true;
+        }
         return isDeviceTileHighlighted(
                 mode, effectiveVer, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair);
     }

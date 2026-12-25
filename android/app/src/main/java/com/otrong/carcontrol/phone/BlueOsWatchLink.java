@@ -209,6 +209,7 @@ final class BlueOsWatchLink implements WearTransport {
     private ScanCallback activeScanCallback;
     private String status = "";
     private int consecutiveServiceMissing;
+    private boolean loggedUnnamedCoexistPeer;
 
     BlueOsWatchLink(Context context, Handler main, Receiver receiver,
                     Consumer<String> onDisconnect, Runnable onChange, DiagnosticSink diagnostics) {
@@ -593,6 +594,38 @@ final class BlueOsWatchLink implements WearTransport {
         return List.copyOf(out);
     }
 
+    static List<Candidate> filterLikelyBlueOsCandidates(List<Candidate> candidates) {
+        if (candidates == null || candidates.isEmpty()) return List.of();
+        List<Candidate> out = new ArrayList<>();
+        for (Candidate item : candidates) {
+            if (item != null && item.likelyBlueOs() && item.address() != null && !item.address().trim().isEmpty()) {
+                out.add(item);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    static List<Candidate> likelyBondedBlueOsCandidates(Context context) {
+        return filterLikelyBlueOsCandidates(bondedCandidates(context));
+    }
+
+    static String shortenedBleAdvWatchName(String boundName) {
+        if (boundName == null) return "";
+        String trimmed = boundName.trim();
+        if (trimmed.length() < 12) return "";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)^(.{10,}?)[\\s_-]+[0-9a-f]{2,6}$")
+                .matcher(trimmed);
+        if (!matcher.matches()) return "";
+        String base = matcher.group(1).trim();
+        if (base.length() >= 10
+                && !base.equalsIgnoreCase(trimmed)
+                && BlueOsBleFrames.isLikelyBlueOsWatchName(base)) {
+            return base;
+        }
+        return "";
+    }
+
     String targetAddress() {
         return prefs.getString(PREF_ADDRESS, "").trim();
     }
@@ -641,6 +674,8 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveServiceMissing = 0;
+        loggedUnnamedCoexistPeer = false;
         consecutiveAttFailures = 0;
         wakeCooldownUntilMs = 0L;
         if (active) {
@@ -667,6 +702,8 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveServiceMissing = 0;
+        loggedUnnamedCoexistPeer = false;
         consecutiveAttFailures = 0;
         wakeCooldownUntilMs = 0L;
         if (!active) return;
@@ -710,6 +747,8 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveServiceMissing = 0;
+        loggedUnnamedCoexistPeer = false;
         consecutiveAttFailures = 0;
         if (!hasTarget()) {
             setStatus("");
@@ -819,6 +858,8 @@ final class BlueOsWatchLink implements WearTransport {
                 int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
                 if (state == BluetoothAdapter.STATE_ON && hasTarget() && !connected && gatt == null) {
                     consecutiveConnectFailures = 0;
+                    consecutiveServiceMissing = 0;
+                    loggedUnnamedCoexistPeer = false;
                     lastGattCacheRefreshMs = 0L;
                     lastActiveScanEndMs = 0L;
                     recentScanStartsMs.clear();
@@ -857,6 +898,8 @@ final class BlueOsWatchLink implements WearTransport {
                     prefs.edit().putString(PREF_BLE_ADDRESS, addr).apply();
                 }
                 consecutiveConnectFailures = 0;
+                consecutiveServiceMissing = 0;
+                loggedUnnamedCoexistPeer = false;
                 lastGattCacheRefreshMs = 0L;
                 lastActiveScanEndMs = 0L;
                 requireServiceSignalForPassiveWake = false;
@@ -886,6 +929,7 @@ final class BlueOsWatchLink implements WearTransport {
         if (shouldResetRetryOnInteractiveWake(
                 wasInteractive, gatt == null, activeConnectScanRunning, passiveWakeRunning)) {
             consecutiveConnectFailures = 0;
+            consecutiveServiceMissing = 0;
             lastGattCacheRefreshMs = 0L;
             lastActiveScanEndMs = 0L;
             requireServiceSignalForPassiveWake = false;
@@ -970,7 +1014,21 @@ final class BlueOsWatchLink implements WearTransport {
             }
             peers.add(new BlueOsCoexistencePolicy.ConnectedBlePeer(device.getAddress(), peerName, lowEnergy));
         }
-        return BlueOsCoexistencePolicy.resolveConnectedBlePeerAddress(bound, cachedBle, targetName(), peers);
+        String resolved = BlueOsCoexistencePolicy.resolveConnectedBlePeerAddress(bound, cachedBle, targetName(), peers);
+        if (resolved.isEmpty() && !loggedUnnamedCoexistPeer) {
+            boolean hasUnnamedLePeer = false;
+            for (BlueOsCoexistencePolicy.ConnectedBlePeer peer : peers) {
+                if (peer.lowEnergy() && (peer.name() == null || peer.name().isEmpty())) {
+                    hasUnnamedLePeer = true;
+                    break;
+                }
+            }
+            if (hasUnnamedLePeer) {
+                loggedUnnamedCoexistPeer = true;
+                logEvent("coexist_le_peer_unnamed", false);
+            }
+        }
+        return resolved;
     }
 
     @SuppressLint("MissingPermission")
@@ -1291,7 +1349,8 @@ final class BlueOsWatchLink implements WearTransport {
                         boolean refreshBlocked = !BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(
                                 gattCacheRefreshed,
                                 consecutiveServiceMissing,
-                                isGattRefreshOnCooldown(now, lastGattCacheRefreshMs, recentSession, screenInteractive));
+                                isGattRefreshOnCooldown(now, lastGattCacheRefreshMs, recentSession, screenInteractive),
+                                screenInteractive);
                         if (decideMissingServiceAction(refreshBlocked, client)
                                 == MissingServiceAction.REFRESH_AND_REDISCOVER) {
                             gattCacheRefreshed = true;
@@ -1328,6 +1387,7 @@ final class BlueOsWatchLink implements WearTransport {
                     } catch (RuntimeException ignored) {
                     }
                     consecutiveServiceMissing = 0;
+                    loggedUnnamedCoexistPeer = false;
                     rxAssembler.reset();
                     markTraffic();
                     setStatus("蓝河手表已连接");
@@ -1677,8 +1737,20 @@ final class BlueOsWatchLink implements WearTransport {
         return buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
     }
 
+    static List<WakeFilterSpec> buildExtendedWakeScanFilterSpecs(String boundAddress,
+                                                                 String cachedBleAddress,
+                                                                 String boundName) {
+        List<WakeFilterSpec> base = buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
+        String shortened = shortenedBleAdvWatchName(boundName);
+        if (shortened.isEmpty()) return base;
+        List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 1);
+        extended.addAll(base);
+        extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, shortened));
+        return List.copyOf(extended);
+    }
+
     private List<ScanFilter> buildWakeScanFilters(String boundAddress, String boundName) {
-        List<WakeFilterSpec> specs = buildWakeScanFilterSpecs(
+        List<WakeFilterSpec> specs = buildExtendedWakeScanFilterSpecs(
                 boundAddress, effectiveCachedBleAddress(), boundName);
         List<ScanFilter> filters = new ArrayList<>(specs.size());
         for (WakeFilterSpec spec : specs) {

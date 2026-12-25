@@ -73,7 +73,21 @@ final class BlueOsCoexistencePolicy {
     static boolean shouldAllowGattRefreshOnMissingService(boolean alreadyRefreshedInAttempt,
                                                           int consecutiveServiceMissing,
                                                           boolean refreshOnCooldown) {
-        return !alreadyRefreshedInAttempt && consecutiveServiceMissing <= 0 && !refreshOnCooldown;
+        return shouldAllowGattRefreshOnMissingService(
+                alreadyRefreshedInAttempt, consecutiveServiceMissing, refreshOnCooldown, false);
+    }
+
+    static boolean shouldAllowGattRefreshOnMissingService(boolean alreadyRefreshedInAttempt,
+                                                          int consecutiveServiceMissing,
+                                                          boolean refreshOnCooldown,
+                                                          boolean screenInteractive) {
+        if (alreadyRefreshedInAttempt || refreshOnCooldown) return false;
+        if (consecutiveServiceMissing <= 0) return true;
+        // When the phone screen is interactive (user actively waiting with unlocked phone after
+        // opening 腕上车控 on the watch), allow one cooldown-gated GATT cache refresh every 2nd
+        // interactive retry (>= 12s apart) to break stale empty-service cache deadlocks over
+        // vivo Health's shared LE ACL without ever wiping cache while the phone is asleep.
+        return screenInteractive && (consecutiveServiceMissing % 2 == 0);
     }
 
     /**

@@ -496,3 +496,95 @@ export function createBleMailboxServer(options) {
     lastError: function () { return lastError }
   }
 }
+
+export function createAppBleHost(options) {
+  const cfg = options || {}
+  const serverFactory = typeof cfg.createServer === 'function' ? cfg.createServer : createBleMailboxServer
+  let activeHooks = null
+  let sharedServer = null
+
+  function ensureServer() {
+    if (!sharedServer) {
+      sharedServer = serverFactory({
+        ble: cfg.ble,
+        schedule: cfg.schedule,
+        cancelSchedule: cfg.cancelSchedule,
+        now: cfg.now,
+        maxQueue: cfg.maxQueue,
+        hooks: {
+          onMessage: function (text) {
+            if (activeHooks && typeof activeHooks.onMessage === 'function') {
+              activeHooks.onMessage(text)
+            }
+          },
+          onConnectionChange: function (isOnline) {
+            if (activeHooks && typeof activeHooks.onConnectionChange === 'function') {
+              activeHooks.onConnectionChange(isOnline)
+            }
+          },
+          onSessionReset: function () {
+            if (activeHooks && typeof activeHooks.onSessionReset === 'function') {
+              activeHooks.onSessionReset()
+            }
+          },
+          onState: function (state) {
+            if (activeHooks && typeof activeHooks.onState === 'function') {
+              activeHooks.onState(state)
+            }
+          },
+          onProtocolError: function (reason) {
+            if (activeHooks && typeof activeHooks.onProtocolError === 'function') {
+              activeHooks.onProtocolError(reason)
+            }
+          }
+        }
+      })
+    }
+    return sharedServer
+  }
+
+  function boot() {
+    return ensureServer().start()
+  }
+
+  function attachPageSession(pageHooks) {
+    const server = ensureServer()
+    activeHooks = pageHooks || null
+    server.start()
+    return {
+      start: function () { return server.start() },
+      sendJson: function (obj) { return server.sendJson(obj) },
+      prepareExit: function () { return server.prepareExit() },
+      resumeForeground: function () { return server.resumeForeground() },
+      notifyRequestTimeout: function (ms) { return server.notifyRequestTimeout(ms) },
+      // Page unmount detaches UI callbacks and shifts GATT mailbox into background standby
+      // without tearing down the app-level GattServer declared under config.background.features.
+      close: function () {
+        if (activeHooks === pageHooks) {
+          activeHooks = null
+        }
+        server.prepareExit()
+      },
+      isConnected: function () { return server.isConnected() },
+      isServiceReady: function () { return server.isServiceReady() },
+      isInBackground: function () { return server.isInBackground() },
+      stage: function () { return server.stage() },
+      lastError: function () { return server.lastError() }
+    }
+  }
+
+  function shutdown() {
+    activeHooks = null
+    if (sharedServer) {
+      sharedServer.close()
+      sharedServer = null
+    }
+  }
+
+  return {
+    boot: boot,
+    attachPageSession: attachPageSession,
+    shutdown: shutdown,
+    hasServer: function () { return sharedServer !== null }
+  }
+}

@@ -25,6 +25,7 @@ import {
   RESUME_STALE_SESSION_MS,
   READVERTISE_AFTER_MS,
   REOPEN_AFTER_MS,
+  createAppBleHost,
   createBleMailboxServer,
   isMailboxGattRequest
 } from '../src/lib/ble-server-core.mjs'
@@ -475,4 +476,49 @@ test('resumeForeground drops zombie connected state when vivo Health holds ACL o
   assert.equal(server.isConnected(), false)
   assert.equal(env.getAdvertiseCount(), advBeforeTimeout + 1)
   server.close()
+})
+
+test('app-level BLE host preserves active GattServer across page unmount and tears down cleanly on app shutdown', () => {
+  const env = createFakeBleEnvironment()
+  const host = createAppBleHost({
+    ble: env.ble,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+
+  assert.equal(host.boot(), true)
+  assert.equal(host.hasServer(), true)
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  const page1Messages = []
+  const page1Conn = []
+  const page1 = host.attachPageSession({
+    onMessage(t) { page1Messages.push(t) },
+    onConnectionChange(online) { page1Conn.push(online) }
+  })
+  assert.equal(env.getAdvertiseCount(), 1, 'attaching page session must not duplicate startAdvertising')
+
+  env.phoneWrite(buildPhoneResetFrame(), 1, true)
+  assert.equal(page1.isConnected(), true)
+  assert.deepEqual(page1Conn, [true])
+
+  // Simulate Garage page unmount (onDestroy -> pageTransport.close()): keeps GattServer open in standby
+  page1.close()
+  assert.equal(host.hasServer(), true)
+  assert.equal(env.events.some(e => e[0] === 'close'), false, 'page unmount must not close app-level GattServer')
+
+  // Re-mounting page attaches seamlessly to existing connected session
+  const page2Messages = []
+  const page2 = host.attachPageSession({
+    onMessage(t) { page2Messages.push(t) }
+  })
+  assert.equal(page2.isConnected(), true)
+  page2.resumeForeground()
+  assert.equal(page2.isInBackground(), false)
+
+  // App-level shutdown (app.ux onDestroy) closes GattServer cleanly
+  host.shutdown()
+  assert.equal(host.hasServer(), false)
+  assert.equal(env.events.some(e => e[0] === 'close'), true)
 })
