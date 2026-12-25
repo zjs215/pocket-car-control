@@ -558,4 +558,132 @@ public final class PhoneCockpitCardTest {
                 PhoneCockpitCard.evaluateRefreshCompletion(
                         baseline, "GALAXY#v2", newerTime, Map.of(), 12L, "refreshed", false));
     }
+
+    @Test
+    public void armStripDistinguishesUnreadyZeroControlsFromArmableControls() throws Exception {
+        java.nio.file.Path dir = List.of("../../brand-packs", "../brand-packs", "brand-packs").stream()
+                .map(java.nio.file.Path::of)
+                .filter(java.nio.file.Files::isDirectory)
+                .findFirst()
+                .orElseThrow();
+        BrandPack changanPack = BrandPackStore.verified(
+                java.nio.file.Files.readAllBytes(dir.resolve("changan-v4.brandpack")));
+        BrandConfig changan = new BrandConfig(changanPack);
+
+        // 1. 0/4 unready controls (e.g. Changan waiting for first valid reading, liveControls empty):
+        // must NOT tell user to tap disabled「允许车控」; instead guides refresh / official-card check.
+        PhoneCockpitCard.Model unreadyModel = PhoneCockpitCard.compileModel(
+                changan,
+                "",
+                VehicleStatus.EMPTY,
+                WearDialConfig.Snapshot.DEFAULT,
+                Map.of(),
+                false,
+                false,
+                true);
+        assertEquals(4, unreadyModel.tiles().size());
+        assertTrue(unreadyModel.tiles().stream().noneMatch(PhoneCockpitCard.TileModel::ready));
+
+        PhoneCockpitCard.ArmStripState unreadyIdle = PhoneCockpitCard.resolveArmStripState(
+                unreadyModel, Map.of(), true, PhoneCockpitCard.RefreshState.IDLE);
+        assertTrue(unreadyIdle.visible());
+        assertEquals(PhoneCockpitCard.UNREADY_REFRESH_PROMPT_TEXT, unreadyIdle.text());
+        assertFalse(unreadyIdle.text().contains("允许车控"));
+        assertEquals(PhoneCockpitCard.ArmStripAction.REFRESH_READING, unreadyIdle.action());
+
+        // 2. While refresh is spinning on an unready card, tapping reveals the official widget card
+        PhoneCockpitCard.ArmStripState unreadySpinning = PhoneCockpitCard.resolveArmStripState(
+                unreadyModel, Map.of(), true, PhoneCockpitCard.RefreshState.REFRESHING);
+        assertTrue(unreadySpinning.visible());
+        assertEquals(PhoneCockpitCard.UNREADY_REFRESHING_PROMPT_TEXT, unreadySpinning.text());
+        assertEquals(PhoneCockpitCard.ArmStripAction.REVEAL_OFFICIAL_CARD, unreadySpinning.action());
+
+        // 3. Auto-push brand without manual refresh button guides directly to official card
+        PhoneCockpitCard.ArmStripState unreadyAutoPush = PhoneCockpitCard.resolveArmStripState(
+                unreadyModel, Map.of(), false, PhoneCockpitCard.RefreshState.IDLE);
+        assertTrue(unreadyAutoPush.visible());
+        assertEquals(PhoneCockpitCard.UNREADY_SWIPE_CHECK_PROMPT_TEXT, unreadyAutoPush.text());
+        assertEquals(PhoneCockpitCard.ArmStripAction.REVEAL_OFFICIAL_CARD, unreadyAutoPush.action());
+
+        // 4. Switch control blocked by unknown direction (ready == false in liveControls) stays unready
+        // even if switchStateCheck is disabled for tile display, matching GarageApp.arm() & liveControl button
+        Map<CarAction, BrandAdapter.Control> blockedControls = Map.of(
+                CarAction.CLIMATE,
+                new BrandAdapter.Control(
+                        new BrandAdapter.Target(BrandConfig.Brand.GALAXY, 5, 1L, "s1", "fp1",
+                                "空调", "", null, null, 0L),
+                        "请在手机核对空调开关状态", "unknown", "", null));
+        PhoneCockpitCard.Model bypassedTileModel = PhoneCockpitCard.compileModel(
+                BrandConfig.GALAXY,
+                "银河",
+                new VehicleStatus(500, 100, 400, 80, 70, "已驻车", 1_735_080_660_000L, "06:51"),
+                WearDialConfig.Snapshot.DEFAULT,
+                blockedControls,
+                false,
+                false,
+                false);
+        PhoneCockpitCard.ArmStripState blockedState = PhoneCockpitCard.resolveArmStripState(
+                bypassedTileModel, blockedControls, true, PhoneCockpitCard.RefreshState.IDLE);
+        assertEquals(PhoneCockpitCard.ArmStripAction.REFRESH_READING, blockedState.action());
+        assertFalse(blockedState.text().contains("允许车控"));
+
+        // 5. Lynk & Co unverified slots (0 ready controls, markable slots) guides manual slot marking
+        Map<CarAction, BrandAdapter.Control> lynkUnmarked = Map.of(
+                CarAction.LYNK_KJCK,
+                new BrandAdapter.Control(null, "请手动标记领克按钮", "unknown", "待验证", null));
+        PhoneCockpitCard.Model lynkModel = PhoneCockpitCard.compileModel(
+                BrandConfig.LYNKCO,
+                "领克 08",
+                new VehicleStatus(800, 120, 680, 75, 80, "已驻车", 1_735_080_660_000L, "06:51"),
+                WearDialConfig.Snapshot.DEFAULT,
+                lynkUnmarked,
+                false,
+                false,
+                true);
+        PhoneCockpitCard.ArmStripState lynkState = PhoneCockpitCard.resolveArmStripState(
+                lynkModel, lynkUnmarked, true, PhoneCockpitCard.RefreshState.IDLE);
+        assertTrue(lynkState.visible());
+        assertEquals(PhoneCockpitCard.UNREADY_LYNK_MARK_PROMPT_TEXT, lynkState.text());
+        assertEquals(PhoneCockpitCard.ArmStripAction.REVEAL_OFFICIAL_CARD, lynkState.action());
+
+        // 6. Once >= 1 control is ready in liveControls and unarmed -> prompts「允许车控」and triggers REQUEST_ARM
+        Map<CarAction, BrandAdapter.Control> readyControls = Map.of(
+                CarAction.LOCK,
+                new BrandAdapter.Control(
+                        new BrandAdapter.Target(BrandConfig.Brand.EXTERNAL, 11, 2L,
+                                "widget_bt1_container", "fp_lock", "闭锁", "", ControlDirection.LOCK, null, 0L),
+                        "", "off", "闭锁", ControlDirection.LOCK));
+        VehicleStatus validReading = new VehicleStatus(
+                845, 115, 730, null, null, "车门已上锁", 1_735_080_660_000L, "04:01");
+        PhoneCockpitCard.Model armableModel = PhoneCockpitCard.compileModel(
+                changan,
+                "我的CS75",
+                validReading,
+                WearDialConfig.Snapshot.DEFAULT,
+                readyControls,
+                false,
+                false,
+                true);
+        PhoneCockpitCard.ArmStripState armableState = PhoneCockpitCard.resolveArmStripState(
+                armableModel, readyControls, true, PhoneCockpitCard.RefreshState.IDLE);
+        assertTrue(armableState.visible());
+        assertEquals(PhoneCockpitCard.ARM_READY_PROMPT_TEXT, armableState.text());
+        assertEquals(PhoneCockpitCard.ArmStripAction.REQUEST_ARM, armableState.action());
+
+        // 7. Armed or anti-crossover blocked -> hidden
+        PhoneCockpitCard.Model armedModel = PhoneCockpitCard.compileModel(
+                changan, "我的CS75", validReading, WearDialConfig.Snapshot.DEFAULT,
+                readyControls, true, false, true);
+        assertFalse(PhoneCockpitCard.resolveArmStripState(
+                armedModel, readyControls, true, PhoneCockpitCard.RefreshState.IDLE).visible());
+
+        VehicleIdentityAnchor anchorA = VehicleIdentityAnchor.capture("银河 L7", "hashA", false);
+        VehicleIdentityAnchor.Evaluation fused = anchorA.evaluate(
+                2, true, "银河 E5", "hashB", Set.of("hashB"), false, false, "吉利银河");
+        PhoneCockpitCard.Model fusedModel = PhoneCockpitCard.compileModel(
+                BrandConfig.GALAXY, "银河 L7", "银河 E5", validReading,
+                WearDialConfig.Snapshot.DEFAULT, readyControls, false, false, true, List.of(), fused);
+        assertFalse(PhoneCockpitCard.resolveArmStripState(
+                fusedModel, readyControls, true, PhoneCockpitCard.RefreshState.IDLE).visible());
+    }
 }
