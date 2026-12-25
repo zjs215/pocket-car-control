@@ -51,7 +51,7 @@ public final class MiuixLiquidGlassNavBarTest {
     }
 
     @Test
-    public void stoppedCapsuleAndDraggedLensShareIdenticalFullStadiumCornerRatioWhileLiftedLensProtrudes() {
+    public void stoppedCapsuleTapGlideAndDraggedLensPreserveFullStadiumCornerRatio() {
         int barW = 1080;
         int barH = 174;  // 58dp @ 3x
         int pad = 15;    // 5dp @ 3x
@@ -65,6 +65,17 @@ public final class MiuixLiquidGlassNavBarTest {
         assertEquals(342f, rest[2] - rest[0], 0.01f);
         // Stopped resting capsule uses full semi-circular stadium radius (height * 0.5 == 72px == 24dp)
         assertEquals((rest[3] - rest[1]) * 0.5f, rest[4], 0.01f);
+
+        // Tap glide (lift == 0, stretch > 0) stays inside bar without waking clear droplet lens while stretching horizontally
+        float tapStretch = MiuixNavigationBar.computeTapGlideStretch(0.5f, 1f);
+        assertTrue(tapStretch > 0.06f && tapStretch < 0.14f);
+        float[] tapGliding = new float[5];
+        MiuixNavigationBar.computeLensBounds(tapGliding, barW, barH, pad, gap, restH, 0.5f, 0f, tapStretch, false);
+        assertTrue("Tap glide should horizontally stretch translucent blue capsule",
+                (tapGliding[2] - tapGliding[0]) > (rest[2] - rest[0]) + 20f);
+        assertTrue("Tap glide applies subtle volume-conserving height dip while staying inside bar",
+                (tapGliding[3] - tapGliding[1]) < (rest[3] - rest[1]) && tapGliding[1] > 0f && tapGliding[3] < barH);
+        assertEquals((tapGliding[3] - tapGliding[1]) * 0.5f, tapGliding[4], 0.01f);
 
         // Lifted state expands wider, protrudes past [0, barH], and preserves exact 0.5*height stadium corner ratio
         float[] lifted = new float[5];
@@ -90,7 +101,7 @@ public final class MiuixLiquidGlassNavBarTest {
     }
 
     @Test
-    public void gestureClassifierHapticDetentsAndLiveDeckSyncEchoGuardBehaveDeterministically() {
+    public void gestureClassifierHapticDetentsAndTapVsScrubModalitySeparationHold() {
         int slop = 24;
         assertFalse(MiuixNavigationBar.shouldEnterBarScrub(5f, 2f, slop));
         assertFalse(MiuixNavigationBar.shouldEnterBarScrub(15f, 32f, slop));
@@ -116,10 +127,60 @@ public final class MiuixLiquidGlassNavBarTest {
         assertFalse(MiuixNavigationBar.shouldIgnoreDeckPositionEcho(false, false, true, 2, 1.55f));
         assertFalse(MiuixNavigationBar.shouldIgnoreDeckPositionEcho(false, false, false, -1, 1.25f));
 
+        // Direct tap & upper page swipe never lift into clear droplet overlay (lift stays 0), preventing transparent flash
         assertEquals(0f, MiuixNavigationBar.computeDeckMotionLift(0f), 0.0001f);
+        assertEquals(0f, MiuixNavigationBar.computeDeckMotionLift(0.5f), 0.0001f);
         assertEquals(0f, MiuixNavigationBar.computeDeckMotionLift(1f), 0.0001f);
-        assertEquals(0f, MiuixNavigationBar.computeDeckMotionLift(2f), 0.0001f);
-        assertTrue(MiuixNavigationBar.computeDeckMotionLift(0.5f) > 0.60f);
+        assertEquals(0f, MiuixNavigationBar.computeDeckMotionLift(1.5f), 0.0001f);
+
+        // Instead, page swipe & tap transitions apply horizontal jelly stretch on the translucent-blue frosted pill
+        assertEquals(0f, MiuixNavigationBar.computeDeckMotionStretch(0f), 0.0001f);
+        assertEquals(0f, MiuixNavigationBar.computeDeckMotionStretch(1f), 0.0001f);
+        assertEquals(0f, MiuixNavigationBar.computeDeckMotionStretch(2f), 0.0001f);
+        assertTrue(MiuixNavigationBar.computeDeckMotionStretch(0.5f) > 0.06f);
+
+        assertEquals(0f, MiuixNavigationBar.computeTapGlideStretch(0f, 1f), 0.0001f);
+        assertEquals(0f, MiuixNavigationBar.computeTapGlideStretch(1f, 2f), 0.0001f);
+        assertTrue(MiuixNavigationBar.computeTapGlideStretch(0.5f, 2f)
+                > MiuixNavigationBar.computeTapGlideStretch(0.5f, 1f));
+    }
+
+    @Test
+    public void lensCrossfadeAndIceBlueDropletTintEliminateSettleSnap() {
+        // At resting / tap-glide lift == 0, overlay alpha is 0 and resting blue pill underlay is active
+        assertEquals(0f, MiuixNavigationBar.computeLensOverlayAlpha(0f), 0.0001f);
+        assertEquals(0f, MiuixNavigationBar.computeLensOverlayAlpha(0.004f), 0.0001f);
+        assertTrue(MiuixNavigationBar.shouldDrawRestingUnderlay(0f));
+
+        // Just above 0.004 threshold, overlay alpha eases in smoothly without a 100% opaque jump
+        float nearZeroAlpha = MiuixNavigationBar.computeLensOverlayAlpha(0.01f);
+        assertTrue("Crossfade alpha right above threshold must be tiny, not abrupt 1.0",
+                nearZeroAlpha > 0f && nearZeroAlpha < 0.02f);
+        assertTrue(MiuixNavigationBar.shouldDrawRestingUnderlay(0.15f));
+
+        float midAlpha = MiuixNavigationBar.computeLensOverlayAlpha(0.15f);
+        assertEquals(0.5f, midAlpha, 0.02f);
+
+        // Above LENS_CROSSFADE_LIFT_SPAN (0.30), droplet overlay reaches 1.0 and underlay skips redundant draw
+        assertEquals(1f, MiuixNavigationBar.computeLensOverlayAlpha(0.30f), 0.0001f);
+        assertEquals(1f, MiuixNavigationBar.computeLensOverlayAlpha(1f), 0.0001f);
+        assertFalse(MiuixNavigationBar.shouldDrawRestingUnderlay(0.30f));
+        assertFalse(MiuixNavigationBar.shouldDrawRestingUnderlay(1f));
+
+        // Lifted droplet veil retains a subtle cool ice-blue tint (B > G >= R) in both Day and Night palettes
+        int dayDroplet = MiuixNavigationBar.resolveDropletClarityVeilColor(ThemeStyles.DAY, true);
+        int dayR = (dayDroplet >>> 16) & 0xFF;
+        int dayG = (dayDroplet >>> 8) & 0xFF;
+        int dayB = dayDroplet & 0xFF;
+        assertTrue("Day droplet veil should retain ice-blue hue instead of neutral white",
+                dayB > dayG && dayG >= dayR && dayB > dayR + 20);
+
+        int nightDroplet = MiuixNavigationBar.resolveDropletClarityVeilColor(ThemeStyles.NIGHT, true);
+        int nightR = (nightDroplet >>> 16) & 0xFF;
+        int nightG = (nightDroplet >>> 8) & 0xFF;
+        int nightB = nightDroplet & 0xFF;
+        assertTrue("Night droplet veil should retain sapphire-blue hue",
+                nightB > nightG && nightG > nightR && nightB > nightR + 30);
     }
 
     @Test
@@ -165,6 +226,7 @@ public final class MiuixLiquidGlassNavBarTest {
         assertTrue(mainSrc.contains("tabDeck.syncFromNavigationBarScrub(lensPosition)"));
         assertTrue(mainSrc.contains("this::onNavBarScrubPositionChanged"));
         assertFalse("Resting pill must not switch to squircle path", navSrc.contains("buildSquirclePath"));
+        assertFalse("Tap must not trigger droplet lift pulse", navSrc.contains("triggerTapPulse"));
     }
 
     private static Path resolveProjectFile(String fromRepoRoot, String fromModuleDir) {

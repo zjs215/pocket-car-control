@@ -78,6 +78,10 @@ final class MiuixNavigationBar extends FrameLayout {
     static final float MAX_SCRUB_OVERSCROLL = 0.14f;
     static final float SCRUB_OVERSCROLL_DAMPING = 0.22f;
     static final float MAX_VELOCITY_STRETCH = 0.22f;
+    static final float TAP_GLIDE_BASE_STRETCH = 0.085f;
+    static final float DECK_SWIPE_MAX_STRETCH = 0.085f;
+    static final float LENS_CROSSFADE_LIFT_SPAN = 0.30f;
+    static final long TAP_GLIDE_DURATION_MS = 235L;
     static final long PRESS_HOLD_SCRUB_DELAY_MS = 95L;
 
     /**
@@ -162,7 +166,7 @@ final class MiuixNavigationBar extends FrameLayout {
             + "    rgb = rgb + float3(spec * mix(0.68, 0.94, uDayMode));\n"
             + "\n"
             + "    float meniscusContour = rimBand * mix(0.26, 0.15, uDayMode) * uLift;\n"
-            + "    float3 contourColor = mix(float3(0.84, 0.91, 1.0), float3(0.09, 0.14, 0.23), uDayMode);\n"
+            + "    float3 contourColor = mix(float3(0.76, 0.88, 1.0), float3(0.16, 0.42, 0.90), uDayMode);\n"
             + "    rgb = clamp(mix(rgb, contourColor, meniscusContour), float3(0.0), float3(1.0));\n"
             + "\n"
             + "    float3 outPremul = rgb * edgeCoverage + shadowPremul * (1.0 - edgeCoverage);\n"
@@ -202,7 +206,7 @@ final class MiuixNavigationBar extends FrameLayout {
     private float scrollPosition = 0f;
     private float lensPosition = 0f;
     private float touchLiftProgress = 0f;
-    private float tapPulseLiftProgress = 0f;
+    private float tapGlideStretchFactor = 0f;
     private float velocityStretchFactor = 0f;
     private ThemeStyles.Palette activePalette;
     private View backdropSourceView;
@@ -221,7 +225,7 @@ final class MiuixNavigationBar extends FrameLayout {
     private ValueAnimator liftAnimator;
     private ValueAnimator holdGlideAnimator;
     private ValueAnimator scrubSettleAnimator;
-    private ValueAnimator tapPulseAnimator;
+    private ValueAnimator tapGlideAnimator;
     private boolean stretchDecayPosted;
 
     private final Runnable pressHoldScrubRunnable = () -> {
@@ -440,9 +444,10 @@ final class MiuixNavigationBar extends FrameLayout {
             public boolean performAccessibilityAction(View host, int action, Bundle args) {
                 if (action == AccessibilityNodeInfo.ACTION_CLICK) {
                     if (selectedTab != tab) {
+                        float span = Math.abs(HomeLayoutMode.tabIndex(tab) - lensPosition);
                         selectedTab = tab;
                         refreshAccessibilitySelection();
-                        triggerTapPulse();
+                        triggerTapGlideStretch(span);
                         onTabTapped.accept(tab);
                     }
                     return true;
@@ -545,6 +550,10 @@ final class MiuixNavigationBar extends FrameLayout {
                 if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
                     holdGlideAnimator.cancel();
                 }
+                if (tapGlideAnimator != null && tapGlideAnimator.isRunning()) {
+                    tapGlideAnimator.cancel();
+                    tapGlideStretchFactor = 0f;
+                }
                 removeCallbacks(pressHoldScrubRunnable);
                 recycleVelocityTracker();
                 velocityTracker = VelocityTracker.obtain();
@@ -556,12 +565,7 @@ final class MiuixNavigationBar extends FrameLayout {
                 downY = event.getY();
                 lastMoveUptimeMs = event.getEventTime();
 
-                float touchedPos = mapTouchXToLensPosition(
-                        downX, getWidth(), innerPadPx, cellGapPx, isRtl());
                 activeHapticDetentIndex = HomeLayoutMode.tabIndex(selectedTab);
-                if (Math.abs(touchedPos - lensPosition) <= 0.62f) {
-                    animateTouchLiftTo(1f, 150L);
-                }
                 postDelayed(pressHoldScrubRunnable, PRESS_HOLD_SCRUB_DELAY_MS);
                 return true;
             }
@@ -627,11 +631,14 @@ final class MiuixNavigationBar extends FrameLayout {
                 if (!isScrubbing) {
                     HomeLayoutMode.Tab tapped = resolveTappedTab(
                             event.getX(), getWidth(), innerPadPx, cellGapPx, isRtl());
-                    animateTouchLiftTo(0f, 190L);
+                    if (touchLiftProgress > 0.004f) {
+                        animateTouchLiftTo(0f, 180L);
+                    }
                     if (tapped != selectedTab) {
+                        float span = Math.abs(HomeLayoutMode.tabIndex(tapped) - lensPosition);
                         selectedTab = tapped;
                         refreshAccessibilitySelection();
-                        triggerTapPulse();
+                        triggerTapGlideStretch(span);
                         fireTickHaptic();
                         onTabTapped.accept(tapped);
                     }
@@ -648,6 +655,7 @@ final class MiuixNavigationBar extends FrameLayout {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL -> {
+                boolean wasScrubbing = isScrubbing;
                 touchDownActive = false;
                 isScrubbing = false;
                 removeCallbacks(pressHoldScrubRunnable);
@@ -655,11 +663,13 @@ final class MiuixNavigationBar extends FrameLayout {
                     holdGlideAnimator.cancel();
                 }
                 recycleVelocityTracker();
-                int targetIndex = Math.max(0, Math.min(2, Math.round(lensPosition)));
-                HomeLayoutMode.Tab settledTab = HomeLayoutMode.tabAt(targetIndex);
-                selectedTab = settledTab;
-                refreshAccessibilitySelection();
-                startScrubSettleAnimation(targetIndex, settledTab);
+                if (wasScrubbing || touchLiftProgress > 0.004f) {
+                    int targetIndex = Math.max(0, Math.min(2, Math.round(lensPosition)));
+                    HomeLayoutMode.Tab settledTab = HomeLayoutMode.tabAt(targetIndex);
+                    selectedTab = settledTab;
+                    refreshAccessibilitySelection();
+                    startScrubSettleAnimation(targetIndex, settledTab);
+                }
                 return true;
             }
             default -> {
@@ -739,25 +749,31 @@ final class MiuixNavigationBar extends FrameLayout {
         liftAnimator.start();
     }
 
-    private void triggerTapPulse() {
-        if (tapPulseAnimator != null) {
-            tapPulseAnimator.cancel();
+    private void triggerTapGlideStretch(float tabDistance) {
+        if (tapGlideAnimator != null) {
+            tapGlideAnimator.cancel();
         }
-        tapPulseAnimator = ValueAnimator.ofFloat(0f, 1f);
-        tapPulseAnimator.setDuration(260L);
-        tapPulseAnimator.addUpdateListener(anim -> {
+        float clampedSpan = Math.max(1f, Math.min(2f, tabDistance));
+        tapGlideAnimator = ValueAnimator.ofFloat(0f, 1f);
+        tapGlideAnimator.setDuration(TAP_GLIDE_DURATION_MS);
+        tapGlideAnimator.addUpdateListener(anim -> {
             float t = (float) anim.getAnimatedValue();
-            tapPulseLiftProgress = (float) Math.sin(Math.PI * t) * 0.72f;
+            tapGlideStretchFactor = computeTapGlideStretch(t, clampedSpan);
             syncLensVisuals();
         });
-        tapPulseAnimator.addListener(new AnimatorListenerAdapter() {
+        tapGlideAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                tapGlideStretchFactor = 0f;
+            }
+
             @Override
             public void onAnimationEnd(Animator animation) {
-                tapPulseLiftProgress = 0f;
+                tapGlideStretchFactor = 0f;
                 syncLensVisuals();
             }
         });
-        tapPulseAnimator.start();
+        tapGlideAnimator.start();
     }
 
     private void startScrubSettleAnimation(int targetTabIndex, HomeLayoutMode.Tab settledTab) {
@@ -833,10 +849,11 @@ final class MiuixNavigationBar extends FrameLayout {
             scrubSettleAnimator.cancel();
             scrubSettleAnimator = null;
         }
-        if (tapPulseAnimator != null) {
-            tapPulseAnimator.cancel();
-            tapPulseAnimator = null;
+        if (tapGlideAnimator != null) {
+            tapGlideAnimator.cancel();
+            tapGlideAnimator = null;
         }
+        tapGlideStretchFactor = 0f;
     }
 
     private void recycleVelocityTracker() {
@@ -859,11 +876,17 @@ final class MiuixNavigationBar extends FrameLayout {
     }
 
     private float effectiveLiftProgress() {
-        float deckMotionLift = (isScrubbing || (scrubSettleAnimator != null && scrubSettleAnimator.isRunning()))
-                ? 0f
-                : computeDeckMotionLift(scrollPosition);
-        return Math.max(0f, Math.min(1f,
-                Math.max(touchLiftProgress, Math.max(tapPulseLiftProgress, deckMotionLift))));
+        return Math.max(0f, Math.min(1f, touchLiftProgress));
+    }
+
+    private float effectiveStretchFactor() {
+        if (isScrubbing || (scrubSettleAnimator != null && scrubSettleAnimator.isRunning())) {
+            return velocityStretchFactor;
+        }
+        if (tapGlideAnimator != null && tapGlideAnimator.isRunning()) {
+            return Math.max(velocityStretchFactor, tapGlideStretchFactor);
+        }
+        return Math.max(velocityStretchFactor, computeDeckMotionStretch(scrollPosition));
     }
 
     private void applyBarChrome(ThemeStyles.Palette palette) {
@@ -900,6 +923,7 @@ final class MiuixNavigationBar extends FrameLayout {
         int w = getWidth();
         int h = getHeight();
         float lift = effectiveLiftProgress();
+        float stretch = effectiveStretchFactor();
         if (w > 0 && h > 0) {
             computeLensBounds(
                     lensGeometry,
@@ -910,18 +934,21 @@ final class MiuixNavigationBar extends FrameLayout {
                     cellHeightPx,
                     lensPosition,
                     lift,
-                    velocityStretchFactor,
+                    stretch,
                     isRtl());
         }
-        boolean lensOverlayActive = lift > 0.004f && w > 0 && h > 0;
+        float overlayAlpha = computeLensOverlayAlpha(lift);
+        boolean lensOverlayActive = overlayAlpha > 0.004f && w > 0 && h > 0;
         if (lensOverlayActive) {
             if (liquidGlassLensView.getVisibility() != View.VISIBLE) {
                 liquidGlassLensView.setVisibility(View.VISIBLE);
             }
+            liquidGlassLensView.setAlpha(overlayAlpha);
             liquidGlassLensView.syncShaderAndInvalidate(lift);
         } else {
             if (liquidGlassLensView.getVisibility() == View.VISIBLE) {
                 liquidGlassLensView.clearShaderEffect();
+                liquidGlassLensView.setAlpha(1f);
                 liquidGlassLensView.setVisibility(View.INVISIBLE);
             }
         }
@@ -1019,13 +1046,45 @@ final class MiuixNavigationBar extends FrameLayout {
     }
 
     static float computeDeckMotionLift(float scrollPosition) {
+        // Direct tab taps and upper page swipes remain on the frosted translucent-blue resting pill
+        // layer (lift == 0f) so the capsule never flashes transparent before turning back to blue.
+        return 0f;
+    }
+
+    static float computeDeckMotionStretch(float scrollPosition) {
         float nearest = Math.round(scrollPosition);
         float dist = Math.abs(scrollPosition - nearest);
         if (dist <= 0.008f) {
             return 0f;
         }
         float norm = Math.min(1f, dist * 2f);
-        return (float) Math.sin(norm * (Math.PI * 0.5)) * 0.68f;
+        return (float) Math.sin(norm * (Math.PI * 0.5)) * DECK_SWIPE_MAX_STRETCH;
+    }
+
+    static float computeTapGlideStretch(float animProgress, float tabDistance) {
+        float t = Math.max(0f, Math.min(1f, animProgress));
+        if (t <= 0.001f || t >= 0.999f) {
+            return 0f;
+        }
+        float span = Math.max(1f, Math.min(2f, tabDistance));
+        float peak = TAP_GLIDE_BASE_STRETCH + (span - 1f) * 0.03f;
+        return (float) Math.sin(Math.PI * t) * Math.min(MAX_VELOCITY_STRETCH, peak);
+    }
+
+    static float computeLensOverlayAlpha(float liftProgress) {
+        float lift = Math.max(0f, Math.min(1f, liftProgress));
+        if (lift <= 0.004f) {
+            return 0f;
+        }
+        if (lift >= LENS_CROSSFADE_LIFT_SPAN) {
+            return 1f;
+        }
+        float t = lift / LENS_CROSSFADE_LIFT_SPAN;
+        return t * t * (3f - 2f * t);
+    }
+
+    static boolean shouldDrawRestingUnderlay(float liftProgress) {
+        return computeLensOverlayAlpha(liftProgress) < 0.996f;
     }
 
     /**
@@ -1046,7 +1105,7 @@ final class MiuixNavigationBar extends FrameLayout {
             boolean rtl) {
         if (outBounds5 == null || outBounds5.length < 5) return;
         float lift = Math.max(0f, Math.min(1f, liftProgress));
-        float stretch = Math.max(0f, Math.min(MAX_VELOCITY_STRETCH, velocityStretchFactor)) * lift;
+        float stretch = Math.max(0f, Math.min(MAX_VELOCITY_STRETCH, velocityStretchFactor));
         float cellW = computeCellWidthPx(barWidthPx, innerPadPx, cellGapPx);
         float step = cellW + cellGapPx;
 
@@ -1055,9 +1114,10 @@ final class MiuixNavigationBar extends FrameLayout {
         float cy = barHeightPx * 0.5f;
 
         float width = cellW * (1f + 0.10f * lift + stretch);
+        float restingHeight = Math.max(1f, restingCellHeightPx - (cellW * stretch * 0.08f));
         float extraVerticalPop = Math.max(4f, (barHeightPx - restingCellHeightPx) * 0.74f);
         float liftedHeight = barHeightPx + extraVerticalPop - (cellW * stretch * 0.16f);
-        float height = restingCellHeightPx + (liftedHeight - restingCellHeightPx) * lift;
+        float height = restingHeight + (liftedHeight - restingHeight) * lift;
 
         // Identical 100% full semi-circular stadium capsule corner ratio in both stopped & dragged states
         float radius = Math.min(width, height) * 0.5f;
@@ -1093,9 +1153,9 @@ final class MiuixNavigationBar extends FrameLayout {
     static int resolveDropletClarityVeilColor(ThemeStyles.Palette palette, boolean liveBackdropSampled) {
         boolean day = MiuixUiPrimitives.isDayPalette(palette);
         if (liveBackdropSampled) {
-            return day ? 0x72FFFFFF : 0x78131E33;
+            return day ? 0x6CDCE9FF : 0x74182C4F;
         }
-        return day ? 0xEBF6F9FF : 0xE61A2842;
+        return day ? 0xEAE8F1FF : 0xE6192B4D;
     }
 
     static int resolveActiveLensVeilColor(
@@ -1393,12 +1453,13 @@ final class MiuixNavigationBar extends FrameLayout {
             float bottom = lensGeometry[3];
             float radius = lensGeometry[4];
             float lift = effectiveLiftProgress();
-            boolean lensOverlayActive = lift > 0.004f && liquidGlassLensView.getVisibility() == View.VISIBLE;
+            boolean lensFullyOpaque = liquidGlassLensView.getVisibility() == View.VISIBLE
+                    && !shouldDrawRestingUnderlay(lift);
 
             clipCapsulePath.reset();
             clipCapsulePath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW);
 
-            if (!lensOverlayActive) {
+            if (!lensFullyOpaque) {
                 pillPaint.setColor(resolveRestingPillFill(activePalette));
                 canvas.drawPath(clipCapsulePath, pillPaint);
             }
@@ -1411,8 +1472,8 @@ final class MiuixNavigationBar extends FrameLayout {
                     iconPaint, cutoutPaint, textPaint, scratchRect, scratchPath);
             canvas.restoreToCount(outerSave);
 
-            // 2. When resting (LiquidGlassLensView asleep at 0 idle GPU cost), draw clipped active tabs here
-            if (!lensOverlayActive) {
+            // 2. When resting or cross-fading (lift < LENS_CROSSFADE_LIFT_SPAN), keep clipped active tabs underneath
+            if (!lensFullyOpaque) {
                 int innerSave = canvas.save();
                 canvas.clipPath(clipCapsulePath);
                 drawTabsContent(
