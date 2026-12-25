@@ -56,6 +56,7 @@
 - [长安马自达 v1](mazda-v1.brandpack)
 - [金箭智行 v1](jinjian-v1.brandpack)（两轮电动车 · 待真车验证）
 - [安吉星 v1](onstar-v1.brandpack)（待真车验证）
+- [大众安徽 v1](vwanhui-v1.brandpack)（待真车验证）
 
 旧的 `lixiang.brandpack`、`deepal-v2.brandpack`、`deepal-v3.brandpack`、`changan.brandpack` 仅用于旧版兼容和升级测试，不再进入官网推荐目录。页面和手机品牌资源中心均将上述外置适配包标注为「试用」：模拟卡片验证不能替代登录后的官方回读、实体穿戴通信和车主在安全环境下的实车确认。
 
