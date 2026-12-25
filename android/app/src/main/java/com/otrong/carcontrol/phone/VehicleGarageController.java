@@ -45,6 +45,7 @@ import java.util.function.Predicate;
 final class VehicleGarageController {
 
     static final String GARAGE_TITLE = "我的车库";
+    static final int GARAGE_SHEET_TOP_PADDING_DP = 4;
 
     interface Host {
         void switchToVehicle(String vehicleId);
@@ -499,21 +500,13 @@ final class VehicleGarageController {
         dismissActiveGarageDialog();
         GarageOverviewModel overview = currentOverview();
         ThemeStyles.Palette palette = resolvedPalette();
-        boolean day = dialogs.isDay();
 
+        // Top drag handle is injected by ThemeDialogs.buildHandleOnlyView() for titleless bottom sheets.
         LinearLayout sheet = ui.column();
-        sheet.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(20));
+        int topPaddingDp = dialogs.isMiuixBottomSheetEnabled() ? GARAGE_SHEET_TOP_PADDING_DP : 16;
+        sheet.setPadding(ui.dp(20), ui.dp(topPaddingDp), ui.dp(20), ui.dp(20));
 
-        // 1. HyperOS Bottom-Sheet Drag Handle
-        View handle = new View(dialogs.context());
-        handle.setBackground(ui.rounded(day ? 0x2611141C : 0x40FFFFFF, 99));
-        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(4));
-        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = ui.dp(14);
-        sheet.addView(handle, handleLp);
-
-        // 2. Clean Header Row: "我的车库" + single-line subtitle on left, sleek "＋ 添加" pill on right
+        // 1. Clean Header Row: "我的车库" + single-line subtitle on left, sleek "＋ 添加" pill on right
         LinearLayout headerRow = ui.row();
         LinearLayout titleCol = ui.column();
         TextView heading = ui.text(GARAGE_TITLE, 20, PhoneUiKit.INK, true);
@@ -534,7 +527,7 @@ final class VehicleGarageController {
         headerRow.addView(addPill, addLp);
         sheet.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
 
-        // 3. Scrollable Vehicle Cards List (bounded to 54% screen height so 1-3 cars hug tightly and 4+ scroll)
+        // 2. Scrollable Vehicle Cards List (bounded to 54% screen height so 1-3 cars hug tightly and 4+ scroll)
         int maxListHeightPx = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.54f);
         ScrollView scroll = new ScrollView(dialogs.context()) {
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
