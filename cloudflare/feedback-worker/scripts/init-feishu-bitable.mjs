@@ -87,7 +87,7 @@ async function main() {
       type: 3,
       property: {
         options: [
-          { name: "待排查" },
+          { name: "待处理" },
           { name: "跟进中" },
           { name: "已提PR" },
           { name: "已发布" },
@@ -95,6 +95,7 @@ async function main() {
         ],
       },
     },
+    { field_name: "标准回复", type: 1 },
     { field_name: "回复内容", type: 1 },
   ];
 
