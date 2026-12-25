@@ -4,16 +4,16 @@
 
 | 项目 | 当前依据 | 验证范围 |
 | --- | --- | --- |
-| 车辆 | 吉利银河星耀 8，2025 款尊贵版 | 项目车主反馈，具体功能以官方卡片为准 |
-| 手环 / Vela 穿戴（B/C 类） | **B 类默认普通 RPK**：手环 10 Pro（无上限）、Watch S3（含 eSIM）/ S4 / S4 Sport / S4 41mm / S5 41mm & 46mm（无上限）、Watch H1 / H1 E（旧 SPP V1）、REDMI Watch 4（旧 SPP V1）/ 5 / 5 eSIM / 6；**C 类默认 Lite RPK**：手环 8 Pro（含原神定制版，旧 SPP V1）/ 9 Pro / 9·10·11 标准版及 NFC | 10 Pro / 8 Pro 已有安装与真机反馈；Watch S4 默认普通 RPK（普通包遇代码 3 空间不足可一键切 Lite 重试）；已补录 S4 41mm（`miwear.watch.o63`）、S5（`miwear.watch.p62*`/`q63`）与 Watch H1（`mijia.watch.n60*`）内部型号代码。D 类（Watch Color / Color 2、S1/S1 Pro/S2、手环 8 标准版、7/7 Pro 及更早、REDMI Watch 2/3、REDMI 手环、Active/Lite/活力版/青春版入门款）明确不支持 |
-| 小米安卓手表（A 类） | 小米 Watch 5 / 6（现行支持）、Watch 2 / 2 Pro（Wear OS，待验证，不默认推荐）；2019 老款小米手表不支持 | 通过无线 ADB 侧载 `wrist-car-control-watch.apk`；Watch 2 / 2 Pro 真机渠道与固件反馈待补录 |
-| 手机 | Android，最低 API 28 | 已有用户反馈和 Android 模拟器验证，具体机型待补录 |
+| **纯手机独立模式（无穿戴设备）** | Android 9+（最低 API 28）及未升纯血鸿蒙 NEXT 的华为 HarmonyOS 2–4 手机 | **无需任何智能手表或手环即可 100% 独立运行**：支持跨品牌原生座舱、我的车库多车（四轮汽车 + 两轮电动车）切换、Android 系统下拉控制中心快捷磁贴、小爱/米家与小布语音车控、NFC 碰一碰车控贴纸、近场蓝牙钥匙与纯本地澎湃能量账本 2.0 |
+| 车辆 | 4 个内置品牌（吉利银河、吉利汽车、中国版领克、极氪）+ 品牌资源中心在线签名适配包 | 吉利银河星耀 8 等多品牌车主真机反馈，具体功能以对应品牌官方桌面卡片为准 |
+| **REDMI（红米）手表（B 类）** | **REDMI Watch 6**（`miwear.watch.p65`）、**REDMI Watch 5 / 5 eSIM**（`miwear.watch.o65` / `o65m`）、**REDMI Watch 4**（`lchz.watch.n65`，一代 SPP V1） | 全系默认使用 **Vela 完整版 RPK**（蓝牙版与 eSIM 版同包），支持方屏单/双屏切换、表盘车图定制、多车切换与 16 套日夜在线主题。其中 REDMI Watch 4 由车控安装助手内置 SPP V1 免解绑直装（无需 AstroBox）；REDMI Watch 5 eSIM 若遇预装小游戏占满 20 个快应用槽位，卸载 2～3 个预装快应用即可。**注**：REDMI 手环 1–3（含搭载轻量 Vela 但无快应用引擎的 REDMI 手环 3）、REDMI Watch 1–3 / 青春版、REDMI Watch Move 及带 Active / Lite 后缀的入门款不支持表端（可直接使用纯手机独立模式） |
+| **小米 Vela 手环与手表（B/C 类）** | **B 类默认完整版 RPK**：小米手环 10 Pro（`miwear.watch.p67*`，无 20 个上限）、小米 Watch S3（`mijia.watch.n62*`，含 eSIM）/ Watch S4 全系（标准 `o62` / eSIM `o62lte` / Sport `n62s` / 41mm `o63` / 15周年）/ Watch S5（`p62*` / `q63`，41mm & 46mm，待验证，无上限）、小米 Watch H1 / H1 E（`mijia.watch.n60*`，SPP V1）；**C 类默认 Lite RPK**：小米手环 8 Pro（`lchz.watch.m67*`，含原神版，SPP V1）/ 9 Pro（`n67`）/ 手环 9（`n66`）· 10（`o66`）· 11（`q66`）全系（含标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版） | 手环 10 Pro / 8 Pro / 9 Pro / 10 等已有安装与真机反馈；Watch S4 默认完整版 RPK（遇空间不足或卡顿可一键切 Lite 重试）。D 类（Watch Color / Color 2、S1 / S1 Pro / S2、2019 老款小米手表、手环 8 标准版、7 / 7 Pro 及更早、手环 8 / 9 Active 活力版）不支持表端 |
+| **安卓 / 鸿蒙双框架智能手表（A 类）** | 小米 Watch 5 / 6（`m2501w1` 等）、华为 WATCH 3 / 3 Pro / 4 / 4 Pro 数字系列（HarmonyOS 2–4 双框架）、OPPO Watch 全智能 / 一加手表 2·3 | 使用 `wrist-car-control-watch.apk`，经经典蓝牙 SPP 直连手机端；小米 Watch 5 / 6 走无线调试 6 位码配对，华为 WATCH 3 / 4 走 `5555` 端口免配对码直连（华为 GT / FIT / 手环轻鸿蒙与 WATCH 5 / 纯血鸿蒙 NEXT 5.0+ 不支持） |
+| **蓝河与 Zepp OS 手表** | vivo WATCH 3 / 5 / 6 / GT / GT 2 · iQOO WATCH / GT（蓝河系统标准版 + Lite 双包 RPK）；华米 / Amazfit（Zepp OS 2.0–5.0 `.zab` 包） | 蓝河手表通过 OrbitV 免 UDID 蓝牙安装并经 BLE 直连手机端；华米手表经官方 Zepp App 本机回环伴生通道免 ADB 连接 |
 | 银河 App | 1.59.0 | 资源名称和布局解析的适配依据 |
 | 吉利汽车 App | 3.58.0（`com.geely.consumer`） | 官方中号小组件的 APK 资源核对，车型与动作需实车验证 |
 | 极氪 App | 5.1.0（`com.zeekrlife.mobile`） | 官方大卡的 APK 资源核对，车型与动作需实车验证 |
-| 伴侣应用（口袋车控） | 0.3.2 | 手机与穿戴独立主题，两处都可跟随手机系统，支持手环单双屏同步、实时图标同步与四套桌面图标切换 |
-| 穿戴应用（腕上车控） | RPK 0.3.2 / Watch APK 0.3.2 | Watch 5 本机主题可跟随系统，支持四套桌面图标切换。双屏首页直接显示总续航、油电进度及连接和车辆状态。支持圆屏/方盘默认双屏并可切换单屏、3 按钮横向排版与设置页侧滑返回。手环双屏车控页上拉松手刷新，确认操作使用浮层。长方形和跑道屏手环为单列。断线后立即重连，连续失败后退避 |
-| 米家通知直控 | 米家手机通知、Android 通知使用权 | 默认关闭，命令解析有单元测试，实际语音场景按设备验证 |
+| 米家与小布语音直控 | 米家手机通知、小布指令通知、Android 通知使用权 | 默认关闭，命令解析有单元测试，实际语音场景按设备验证 |
 
 ## 功能条件
 

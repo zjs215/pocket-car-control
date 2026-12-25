@@ -1,6 +1,13 @@
 # pocket-car-control（口袋车控 / 腕上车控）
 
-Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌**（**吉利银河、吉利汽车、中国版领克、极氪**）及**品牌资源中心 52 个在线品牌适配包**（含 **47 个汽车品牌**与 **5 个两轮电动车品牌：九号出行、雅迪智行、台铃智能、小牛电动、金箭智行**）官方桌面小组件的车况与车控能力，并在手机端提供**米家语音直控**、**OPPO 小布语音试点**、**系统控制中心快捷磁贴**、**多车档案与车库抽屉**、**蓝牙钥匙近场自动控锁**与**澎湃能量账本**。搭配穿戴端「**腕上车控**」，可在小米手环 10 Pro / 9 Pro / 8 Pro、小米手环 10、小米 Watch S4、小米 Watch 5 / 6 及支持 Vela RPK 的圆形或方形手表上查看车况并执行控车操作，并已提供 **vivo 蓝河手表**与 **Zepp OS** 预发布试用包；配合「**车控安装助手**」可在手机端一键安装或更新各端应用。
+Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口袋车控**」支持托管读取 **4 个内置品牌**（**吉利银河、吉利汽车、中国版领克、极氪**）及**品牌资源中心 52 个在线品牌适配包**（含 **47 个汽车品牌**与 **5 个两轮电动车品牌：九号出行、雅迪智行、台铃智能、小牛电动、金箭智行**）官方桌面小组件的车况与车控能力。**即使没有任何智能手表或手环，仅安装手机端亦可 100% 独立运行**，提供**跨品牌原生座舱**、**多车档案与车库抽屉**、**系统下拉控制中心快捷磁贴**、**米家语音直控**、**OPPO 小布语音试点**、**NFC 碰一碰车控贴纸**、**蓝牙钥匙近场自动控锁**与**纯本地澎湃能量账本 2.0**。搭配穿戴端「**腕上车控**」，支持在 **REDMI Watch 6、REDMI Watch 5 / 5 eSIM、REDMI Watch 4**、**小米 Watch S3 / S4 全系 / S5**、**小米手环 8 Pro–11 全系**、**小米 Watch 5 / 6**、**华为 WATCH 3 / 4 系列（鸿蒙 2–4）**、**OPPO / 一加全智能手表**上查看车况并执行控车，同时提供 **vivo / iQOO 蓝河手表**与 **华米 Zepp OS** 试用包；配合「**车控安装助手**」可在手机端一键安装或更新各端应用。
+
+> [!TIP]
+> **没有穿戴设备同样完整可用（纯手机独立模式）**
+> 无需佩戴或绑定任何手表/手环，仅在手机安装 `pocket-car-control.apk` 即可独立享受：
+> - **纯净多车原生座舱**：免点开慢启臃肿的车企官方 App，在一个无广告界面同管四轮汽车与两轮电动车，支持实车抠图与 16 套日夜在线主题；
+> - **系统下拉快捷磁贴 & 语音备车**：把车锁、空调、后备箱、车窗通风、寻车加入 Android 下拉控制中心，或用小爱同学 / 米家音箱、小布指令一句话备车；
+> - **NFC 碰一碰贴纸、近场蓝牙钥匙 & 本地能量账本**：玄关或车载支架一碰即控、靠近解锁离开落锁，纯本地记录充电/加油账单并支持 CSV 备份。
 
 口袋车控 / 腕上车控由独立开发者维护，为非官方开源辅助工具，与所涉及的各汽车/两轮品牌、小米 / 米家、vivo、Zepp 及 OPPO / 小布无官方或授权关联。车主在手机端授权托管对应品牌官方小组件，通过本地界面识别与点击转交完成控车；实际车况、车控能力与校验策略均由官方 App、车型配置和车辆实时状态决定。
 
@@ -19,10 +26,10 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 
 | 设备 | 当前版本 | 安装包（GitHub Release） |
 | --- | --- | --- |
-| Android 手机（Android 9 / API 28+） | `v0.9.8`（228） | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.9.8/pocket-car-control.apk) |
-| **B 类（普通 RPK 默认）**：小米手环 10 Pro（无上限）、Watch S3 / S4 / S4 Sport / S4 41mm（待验证）/ S5 41mm & 46mm（待验证，无上限）、REDMI Watch 5 / 5 eSIM / 6、REDMI Watch 4（旧 SPP V1） | `v0.9.2`（156） | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control.rpk) |
-| **C 类（Lite RPK 默认）**：小米手环 8 Pro（旧 SPP V1）、手环 9 Pro、手环 9 / 10 / 11 标准版及 NFC（B 类卡顿时亦可切换 Lite） | `v0.9.2`（156） | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control-lite.rpk) |
-| **A 类（Watch APK）**：小米 Watch 5 / 6（现行支持）、Watch 2 / 2 Pro（Wear OS，待验证）；2019 老款小米手表不支持 | `v0.9.2`（156） | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control-watch.apk) |
+| Android / 鸿蒙 2–4 手机（API 28+，**无穿戴亦可独立完整使用**） | `v0.9.8`（228） | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v0.9.8/pocket-car-control.apk) |
+| **B 类（普通 RPK 默认）**：**REDMI Watch 6**、**REDMI Watch 5 / 5 eSIM**、**REDMI Watch 4**（内置 SPP V1 免解绑直装）、小米 Watch S3 / S4 全系（含 Sport / 41mm / eSIM / 15周年）/ S5（41mm & 46mm，待验证，无上限）、小米手环 10 Pro（无上限） | `v0.9.2`（156） | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control.rpk) |
+| **C 类（Lite RPK 默认）**：小米手环 8 Pro（内置 SPP V1 免解绑直装）、手环 9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版；B 类卡顿亦可切 Lite） | `v0.9.2`（156） | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control-lite.rpk) |
+| **A 类（Watch APK）**：小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4 双框架）、OPPO / 一加全智能手表；2019 老款小米手表不支持 | `v0.9.2`（156） | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v0.9.2/wrist-car-control-watch.apk) |
 | Android 车控安装助手（支持在线检查更新与刷入版本静默同步） | `v0.9.1`（95） | [安装助手 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.9.1/wrist-car-control-installer.apk) |
 | vivo 蓝河手表（预发布试用：标准版 / Lite） | `v0.9.0`（10） | [标准版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v0.9.0/wrist-car-control-vivo-0.9.0.rpk) · [Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v0.9.0/wrist-car-control-vivo-lite-0.9.0.rpk) |
 | Zepp OS 手表（预发布试用） | `v0.1.0` | [Zepp ZAB 包](https://github.com/zjs215/pocket-car-control/releases/download/zepp-v0.1.0/wrist-car-control-zepp-0.1.0.zab) |
@@ -33,10 +40,10 @@ Android 手机应用「**口袋车控**」支持托管读取 **4 个内置品牌
 
 ## 安装与首次验证
 
-1. 在 Android 手机上安装手机 APK（或通过安装助手安装）。打开「口袋车控」，点击首页顶栏品牌入口选择内置品牌，或进入「品牌资源中心」一键下载所需在线品牌适配包，随后[绑定对应品牌的官方小组件](#绑定真实车况)。
-2. 使用穿戴端时，先将穿戴设备与手机配对，再按设备选择安装包或使用[车控安装助手](docs/wear-installer.md)：
-   - **Vela 手环或手表**：手机与 Vela 通信要求同包名（`com.otrong.carcontrol.phone`）、同签名，完整版与 Lite 按设备选用。可用安装助手通过经典蓝牙直装（按指引从小米运动健康导出日志提取 AuthKey），也可通过小米运动健康「我的 → 关于 → Debug → 第三方应用」或 AstroBox 安装对应 RPK。[小米设备通信文档](https://iot.mi.com/vela/quickapp/zh/features/network/interconnect.html) · [小米真机安装说明](https://iot.mi.com/vela/quickapp/zh/guide/other/faq.html) · [AstroBox RPK 安装说明](https://astrobox.usea.quest/docs/quick-app-installation.html)
-   - **小米 Watch 5 / 6**：在手表上开启开发者选项与无线调试，通过安装助手无线 ADB 安装或手动侧载 Watch APK；也可使用支持 Vela RPK 的版本。Watch APK 通过已配对手机的经典蓝牙 SPP 直连伴侣 App（切后台保留连接最多 90 秒，返回前台自动重新握手同步）。
+1. 在 Android（或鸿蒙 2–4）手机上安装手机 APK（或通过安装助手安装）。打开「口袋车控」，点击首页顶栏品牌入口选择内置品牌，或进入「品牌资源中心」一键下载所需在线品牌适配包，随后[绑定对应品牌的官方小组件](#绑定真实车况)。**仅使用手机控车的车友完成此步并开启「允许车控」即可直接使用座舱、下拉快捷磁贴、语音、NFC 贴纸与能量账本，无需执行下方穿戴步骤。**
+2. 需要搭配穿戴端时，先将手表/手环与手机配对，再按型号使用[车控安装助手](docs/wear-installer.md)刷入：
+   - **小米手环与小米 / REDMI（红米）Vela 手表**：手机与 Vela 通信要求同包名（`com.otrong.carcontrol.phone`）、同签名。REDMI Watch 4 / 5（含 eSIM）/ 6、小米 Watch S3–S5 与手环 10 Pro 使用完整版 RPK，手环 8 Pro–11 其余型号使用 Lite RPK（其中手环 8 Pro 与 REDMI Watch 4 由车控安装助手原生内置 SPP V1 免解绑直装，无需 AstroBox；REDMI 手环 1–3 及带 Active / Lite / 青春版后缀的入门款无快应用引擎不支持表端）。[小米设备通信文档](https://iot.mi.com/vela/quickapp/zh/features/network/interconnect.html) · [小米真机安装说明](https://iot.mi.com/vela/quickapp/zh/guide/other/faq.html) · [AstroBox RPK 安装说明](https://astrobox.usea.quest/docs/quick-app-installation.html)
+   - **小米 Watch 5 / 6 · 华为 WATCH 3 / 4（鸿蒙 2–4）· OPPO / 一加圆表**：开启手表开发者选项与无线调试，通过安装助手无线 ADB 安装（小米 Watch 5 / 6 走 6 位配对码，华为 WATCH 3 / 4 走 `5555` 端口免配对码直连）或手动侧载 Watch APK，日常经系统经典蓝牙 SPP 直连伴侣 App。
    - **vivo 蓝河 / Zepp OS**：目前提供预发布试用包，可从上方对应 Release 下载侧载验证。
 3. 在手机首页「穿戴设备」卡片点击「启动通信」，授予「附近设备」权限，再在穿戴端打开腕上车控。手机会自动探测识别小米运动健康（Vela）或 Watch 蓝牙直连；首次使用 Vela 时按提示完成「授权小米设备通信」。
 4. 在手环或手表打开「腕上车控」，核对续航、电量/油量与更新时间。点击更新时间可触发刷新（穿戴刷新超时会自动回退展示手机端最近有效缓存），双屏车控页也支持上拉松手刷新。全平台穿戴端支持首次配置引导、圆表车控页字号缩放与标题防截断。
