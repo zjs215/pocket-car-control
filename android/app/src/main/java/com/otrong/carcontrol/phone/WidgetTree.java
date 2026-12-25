@@ -130,16 +130,21 @@ final class WidgetTree {
 
     VehicleStatus read(View root, long now, ZoneId zone) {
         if (loading(root) || showsGuest(root)) return VehicleStatus.EMPTY;
-        if (config.external()) return config.pack.read(name -> packFieldText(root, name, now, zone),
-                name -> named(root, name) != null,
-                names -> firstProgressPercent(root, names), now, zone,
-                android.text.format.DateFormat.is24HourFormat(root.getContext()));
+        if (config.external()) return readExternalIgnoringHeaderLoading(root, now, zone);
         View mileage = named(root, config.mileage);
         View motion = motionView(named(root, config.alarm));
         return WidgetReadings.parse(config, distance(mileage, config.mileageValue, config.mileageUnit),
                 energy(root, config.electric, config.electricBar),
                 energy(root, config.oil, config.oilBar),
                 text(motion), text(named(root, config.time)), now, zone);
+    }
+
+    VehicleStatus readExternalIgnoringHeaderLoading(View root, long now, ZoneId zone) {
+        if (!config.external() || root == null || showsGuest(root)) return VehicleStatus.EMPTY;
+        return config.pack.read(name -> packFieldText(root, name, now, zone),
+                name -> named(root, name) != null,
+                names -> firstProgressPercent(root, names), now, zone,
+                android.text.format.DateFormat.is24HourFormat(root.getContext()));
     }
 
     String diagnoseInvalidReading(View root, long now, ZoneId zone, long previousTime) {
@@ -974,7 +979,7 @@ final class WidgetTree {
         return named(root, config.confirm) != null;
     }
 
-    private boolean anyControlSlotLoading(View root) {
+    boolean anyControlSlotLoading(View root) {
         if (root == null) return false;
         for (BrandConfig.Slot model : config.slotModels) {
             ResolvedSlot resolved = resolveSlot(root, model);
