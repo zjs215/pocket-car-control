@@ -187,6 +187,17 @@ final class MiuixThreeTabDeck extends FrameLayout {
         }
     }
 
+    /**
+     * Synchronizes the 3-tab deck continuously 1:1 with horizontal finger scrubbing on
+     * {@link MiuixNavigationBar}, preserving Architecture Redline 1 cockpit ghost keep-alive.
+     */
+    void syncFromNavigationBarScrub(float navLensPosition) {
+        if (!swipeEnabled) return;
+        cancelSettleAnimator();
+        draggingHorizontal = false;
+        applyPosition(HomeLayoutMode.clampDeckPosition(navLensPosition));
+    }
+
     void setTab(HomeLayoutMode.Tab tab, boolean animate) {
         int targetIndex = HomeLayoutMode.tabIndex(tab);
         float targetPos = (float) targetIndex;

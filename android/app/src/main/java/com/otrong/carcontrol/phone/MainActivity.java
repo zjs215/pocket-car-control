@@ -848,6 +848,8 @@ public final class MainActivity extends Activity {
 
     private View buildScreen() {
         homeRoot = new FrameLayout(this);
+        homeRoot.setClipChildren(false);
+        homeRoot.setClipToPadding(false);
 
         // Scene layer holds backdrop + 3-tab swipe deck (excluded from chrome overlays to enable zero-recursion live blur)
         sceneLayer = new FrameLayout(this);
@@ -989,7 +991,12 @@ public final class MainActivity extends Activity {
         navigationShade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         homeRoot.addView(navigationShade, new FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM));
 
-        miuixNavBar = new MiuixNavigationBar(this, ui, tab -> selectHomeTab(tab, false, true));
+        miuixNavBar = new MiuixNavigationBar(
+                this,
+                ui,
+                tab -> selectHomeTab(tab, false, true),
+                this::onNavBarScrubPositionChanged,
+                this::onNavBarScrubSettled);
         miuixNavBar.setBackdropBlurSource(sceneLayer);
         FrameLayout.LayoutParams navBarBounds = new FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM);
         navBarBounds.setMarginStart(horizontal);
@@ -1257,6 +1264,31 @@ public final class MainActivity extends Activity {
         }
         applyHomeLayoutAndTab(resetScroll, animate);
         updatePageBackCallback();
+    }
+
+    private void onNavBarScrubPositionChanged(float lensPosition) {
+        if (homeLayoutMode != HomeLayoutMode.Mode.THREE_TAB) return;
+        if (tabDeck != null) {
+            tabDeck.syncFromNavigationBarScrub(lensPosition);
+        }
+        HomeLayoutMode.Tab liveNearest = HomeLayoutMode.tabAt(
+                Math.round(Math.max(0f, Math.min(2f, lensPosition))));
+        if (this.activeHomeTab != liveNearest) {
+            this.activeHomeTab = liveNearest;
+            HomeLayoutMode.saveActiveTab(homeDisplay, liveNearest);
+            if (liveNearest != HomeLayoutMode.Tab.SEAMLESS) {
+                bluetoothKeySection.setVisitingFromNotification(false);
+            }
+            updatePageBackCallback();
+        }
+    }
+
+    private void onNavBarScrubSettled(HomeLayoutMode.Tab settledTab) {
+        HomeLayoutMode.Tab target = settledTab == null ? HomeLayoutMode.Tab.COCKPIT : settledTab;
+        if (tabDeck != null && homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+            tabDeck.setTab(target, false);
+        }
+        onUserSwipedToHomeTab(target);
     }
 
     private void onUserSwipedToHomeTab(HomeLayoutMode.Tab settledTab) {
