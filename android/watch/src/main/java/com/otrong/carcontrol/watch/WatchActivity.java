@@ -96,6 +96,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private String mode = "";
     private String vehicleName = DEFAULT_VEHICLE_NAME;
+    private String vehicleId = "";
+    private String vehicleType = "car";
+    private String vehicleGuard = "";
+    private List<WatchProtocol.VehicleOption> vehicles = List.of();
+    private String switchingVehicleId = "";
     private String brand = "GALAXY";
     private boolean brandControls;
     private boolean refreshBeforePrepare;
@@ -199,6 +204,20 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         @Override public String preferredPhoneAddress() { return client.preferredAddress(); }
         @Override public void onNoBondedDevices() { showToast("暂无已配对蓝牙设备"); }
         @Override public String localTextScaleOverride() { return localTextScale; }
+        @Override public List<WatchProtocol.VehicleOption> availableVehicles() { return vehicles; }
+        @Override public String activeVehicleId() { return vehicleId; }
+        @Override public boolean canSwitchVehicles() {
+            return linked && vehicles.size() >= 2 && supportsRequest(WatchProtocol.SWITCH_VEHICLE_FEATURE);
+        }
+        @Override public void onSwitchVehicleRequested(String targetVehicleId, String targetName) {
+            requestSwitchVehicle(targetVehicleId, targetName);
+        }
+        @Override public void onCycleNextVehicleRequested() {
+            WatchProtocol.VehicleOption next = WatchProtocol.nextCycleVehicle(vehicles, vehicleId);
+            if (next != null) {
+                requestSwitchVehicle(next.id(), next.name());
+            }
+        }
         @Override public void onLocalTextScaleChanged(String scaleToken) {
             localTextScale = WatchProtocol.normalizeLocalTextScale(scaleToken);
             prefs.edit().putString(TEXT_SCALE_KEY, localTextScale).apply();
@@ -235,7 +254,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         loadSnapshot();
         views.applyDial(dialConfig);
         assetCache.loadCachedControlIcons(brand);
-        views.showCarBitmap(assetCache.loadCachedCarImage(brand));
+        views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
         renderAll();
     }
 
@@ -456,16 +475,19 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             JSONObject reply = new JSONObject(new String(data, StandardCharsets.UTF_8));
             if (WatchProtocol.isConfigPush(reply)) {
                 String pushedBrand = reply.optString("brand");
-                boolean brandChanged = WatchProtocol.isBrandSwitchPush(reply, brand);
-                if (brandChanged) {
+                String pushedVid = reply.optString("vehicleId", "").trim();
+                boolean vehicleSwitched = WatchProtocol.isVehicleSwitchPush(reply, brand, vehicleId);
+                if (vehicleSwitched) {
                     if (views != null) views.cancelActiveHold();
                     if (pending != null && !"hello".equals(pending.type())) {
                         if ("control_icon".equals(pending.type())) assetCache.resetIconSync();
                         clearPending();
                     }
-                    applyBrand(pushedBrand, reply.optString("brandName"));
-                } else if (!pushedBrand.isEmpty()) {
-                    applyBrand(pushedBrand, reply.optString("brandName"));
+                    if (!pushedVid.isEmpty()) vehicleId = pushedVid;
+                    applyVehicleSwitchReset(pushedBrand, reply.optString("brandName"));
+                } else {
+                    if (!pushedVid.isEmpty()) vehicleId = pushedVid;
+                    if (!pushedBrand.isEmpty()) applyBrand(pushedBrand, reply.optString("brandName"));
                 }
                 boolean prevDay = themeController.isDay();
                 WearThemeSync.Report prevThemeReport = themeController.themeSyncReport();
@@ -482,7 +504,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     receiveDial(nextDial);
                     dialChanged = nextDial.optLong("rev", -1L) != prevRev;
                 }
-                if (brandChanged) {
+                if (vehicleSwitched) {
                     renderAll();
                     if (handshakeComplete) syncStatus();
                 } else if ((dialChanged || themeSyncChanged) && linked && !isBusy() && confirmTitle.isEmpty()) {
@@ -647,6 +669,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     : "control_icon".equals(type)
                     ? WatchProtocol.buildControlIconRequest(id, assetCache.iconSyncHash(), assetCache.iconSyncChunkCount())
                     : THEME_ASSET.equals(type) ? themeController.buildAssetRequest(id)
+                    : (WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(type) || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(type))
+                    ? WatchProtocol.buildVehicleSwitchRequest(id, type, token)
                     : WatchProtocol.buildRequest(id, type, action, token, direction, BuildConfig.VERSION_NAME);
             if ("status".equals(type) && supportsRequest("control_icon")) {
                 request.put("themeDay", themeController.isDay());
@@ -687,6 +711,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             retryThemeChunk();
         } else if (assetRequest(req.type())) {
             failAssetSync(req.type());
+        } else if (WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(req.type())
+                || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(req.type())) {
+            switchingVehicleId = "";
+            clearPending();
+            vibrateFailure();
+            showToast("连接超时，未切换车辆");
+            renderAll();
+            schedulePoll();
         } else if (recovery.retryTimeout(req.type())) {
             clearPending();
             modeLabel = "同步中";
@@ -748,6 +780,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             case "cancel" -> "cancel";
             case "control_icon" -> WatchProtocol.CONTROL_ICONS_FEATURE;
             case WatchProtocol.OPEN_PHONE_FEATURE -> WatchProtocol.OPEN_PHONE_FEATURE;
+            case WatchProtocol.SWITCH_VEHICLE_FEATURE, WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE ->
+                    WatchProtocol.SWITCH_VEHICLE_FEATURE;
             default -> type;
         };
         return features == null || features.contains(feature);
@@ -779,6 +813,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if ("hello".equals(request.type())) {
             if ("hello-reply".equals(reply.optString("type")) && reply.has("v") && reply.has("protocol")) {
                 recordEvent("recv", request, "hello-reply");
+                String helloVid = reply.optString("vehicleId", "").trim();
+                if (!helloVid.isEmpty()) vehicleId = helloVid;
+                if (reply.has("vehicleType")) {
+                    vehicleType = "two_wheel".equals(reply.optString("vehicleType")) ? "two_wheel" : "car";
+                }
                 applyBrand(reply.optString("brand"), reply.optString("brandName"));
                 finishHello(reply);
             }
@@ -816,7 +855,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 sendRequest("car_image", null, null, null);
                 return;
             }
-            WatchAssetCache.CompletedCarImage result = assetCache.finishCarImageSync(brand);
+            WatchAssetCache.CompletedCarImage result = assetCache.finishCarImageSync(brand, vehicleId);
             if (result.bitmap() != null) {
                 views.showCarBitmap(result.bitmap());
                 recordEvent("car_img_ok", null, result.hash());
@@ -854,7 +893,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         String receipt = "execute".equals(request.type()) ? "execute_ack:" + reply.optString("status") : "";
         recordEvent("recv", request, receipt);
         reconnectAttempt = 0;
-        applyBrand(reply.optString("brand"), reply.optString("brandName"));
+        String replyVid = reply.optString("vehicleId", "").trim();
+        boolean sameBrandVidChanged = !replyVid.isEmpty() && !vehicleId.isEmpty() && !replyVid.equals(vehicleId);
+        if (!replyVid.isEmpty()) vehicleId = replyVid;
+        vehicleType = "two_wheel".equals(reply.optString("vehicleType")) ? "two_wheel" : "car";
+        vehicleGuard = reply.optString("vehicleGuard", "").trim();
+        vehicles = WatchProtocol.parseVehicles(reply.optJSONArray("vehicles"));
+        switchingVehicleId = "";
+        if (sameBrandVidChanged) {
+            applyVehicleSwitchReset(reply.optString("brand"), reply.optString("brandName"));
+        } else {
+            applyBrand(reply.optString("brand"), reply.optString("brandName"));
+        }
         WearThemeSync.Report previousThemeReport = themeController.themeSyncReport();
         themeController.receiveTheme(reply, () -> themeClock.refresh());
         receiveTriggerMode(reply);
@@ -936,7 +986,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if ("live".equals(mode) && vehicle != null && vehicle.optLong("updatedAt") > 0) {
             try {
                 JSONObject snapshot = new JSONObject(vehicle.toString());
-                snapshot.put("brand", brand).put("brandName", externalBrandName);
+                snapshot.put("brand", brand).put("brandName", externalBrandName)
+                        .put("vehicleId", vehicleId).put("vehicleType", vehicleType);
                 snapshot.put("mapped", new JSONArray(mapped));
                 if (lynkControlLabels != null && lynkControlLabels.length() > 0) {
                     snapshot.put("controlLabels", lynkControlLabels);
@@ -997,7 +1048,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         } else if (!"status".equals(request.type())) {
             boolean dispatched = ("execute".equals(request.type()) && "dispatched".equals(status))
                     || (WatchProtocol.OPEN_PHONE_FEATURE.equals(request.type())
-                    && ("opened".equals(status) || "notified".equals(status)));
+                    && ("opened".equals(status) || "notified".equals(status)))
+                    || ((WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(request.type())
+                    || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(request.type()))
+                    && "ready".equals(status));
             String toastMessage = message;
             if (controlPending && (phoneConfirmation || !"dispatched".equals(status))) {
                 toastMessage = controlNotice.isEmpty() ? "正在同步车况" : controlNotice;
@@ -1016,7 +1070,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if (assetCache.syncActionIconMetadata(brand, mapped, reply.optJSONObject("actionIcons"))) {
             renderGrid();
         }
-        boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type());
+        boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type())
+                || WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(request.type())
+                || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(request.type());
         if (statusReply && !controlPending && confirmTitle.isEmpty()) {
             var report = themeController.themeSyncReport();
             if (features != null && features.contains(WearThemeSync.FEATURE)
@@ -1028,7 +1084,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             String imgHash = reply.optString("carImageHash");
             int imgChunks = reply.optInt("carImageChunks", 0);
             if (reply.optBoolean("noCarImage") && imgHash.isEmpty()) {
-                assetCache.clearCachedCarImageForBrand(brand);
+                assetCache.clearCachedCarImageForVehicle(brand, vehicleId);
                 views.showCarBitmap(null);
             } else if (supportsRequest("car_image")) {
                 if (assetCache.offerCarImageSync(imgHash, imgChunks)) {
@@ -1050,7 +1106,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private boolean canChargeAction(String action) {
-        if (action == null || action.isEmpty() || isBusy() || !confirmTitle.isEmpty()) return false;
+        if (action == null || action.isEmpty() || isBusy() || !switchingVehicleId.isEmpty()
+                || WatchProtocol.GUARD_TIER3_CONFIRM.equals(vehicleGuard) || !confirmTitle.isEmpty()) return false;
         if (!linked || controlPending || !mapped.contains(action)) return false;
         if (WatchProtocol.blocksControl(lynkControlLabels, controlStates, action)) return false;
         if ("live".equals(mode) && !available.contains(action)
@@ -1066,11 +1123,59 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         selectAction(action, false);
     }
 
+    private void requestSwitchVehicle(String targetVehicleId, String targetName) {
+        if (targetVehicleId == null || targetVehicleId.isEmpty() || isBusy() || !confirmTitle.isEmpty()) return;
+        if (settingsOpen) {
+            settingsOpen = false;
+            renderScreens();
+        }
+        if (!linked || !handshakeComplete) {
+            showToast("请先连接手机后切换车辆");
+            vibrateFailure();
+            return;
+        }
+        if (targetVehicleId.equals(vehicleId)) {
+            showToast("当前已是「" + (targetName == null || targetName.isEmpty() ? vehicleName : targetName) + "」");
+            return;
+        }
+        if (views != null) views.cancelActiveHold();
+        switchingVehicleId = targetVehicleId;
+        available.clear();
+        renderGrid();
+        vibrateShort();
+        String label = (targetName == null || targetName.isEmpty()) ? "目标车辆" : targetName;
+        showToast("正在切换至「" + label + "」…");
+        sendRequest(WatchProtocol.SWITCH_VEHICLE_FEATURE, null, targetVehicleId, null);
+        if (pending == null || !WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(pending.type())) {
+            switchingVehicleId = "";
+        }
+    }
+
+    private static final String TIER3_CONFIRM_TOKEN = "__confirm_vehicle_switch__";
+
+    private void promptTier3SwitchConfirmation() {
+        if (vehicleId.isEmpty() || isBusy()) return;
+        clearToast();
+        confirmAction = "lock";
+        confirmToken = TIER3_CONFIRM_TOKEN;
+        confirmIconAsset = "lock.png";
+        confirmTitle = "确认官方App已切至「" + vehicleName + "」？";
+        renderScreens();
+    }
+
     private void selectAction(String action, boolean fromLongPress) {
+        if (!switchingVehicleId.isEmpty()) {
+            showToast("正在切换车辆，请稍候…");
+            return;
+        }
         if (isBusy() || !confirmTitle.isEmpty()) return;
         if (!linked) {
             showToast("请先连接手机");
             vibrateFailure();
+            return;
+        }
+        if (WatchProtocol.GUARD_TIER3_CONFIRM.equals(vehicleGuard) && !vehicleId.isEmpty()) {
+            promptTier3SwitchConfirmation();
             return;
         }
         if (controlPending) {
@@ -1115,6 +1220,17 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void executeConfirmation(String command, boolean skipPulse) {
         if (confirmToken.isEmpty()) return;
+        if (TIER3_CONFIRM_TOKEN.equals(confirmToken)) {
+            String targetVid = vehicleId;
+            clearConfirmationState();
+            if (!skipPulse) vibrateShort();
+            renderScreens();
+            if (!targetVid.isEmpty()) {
+                showToast("正在确认切车…");
+                sendRequest(WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE, null, targetVid, null);
+            }
+            return;
+        }
         String action = confirmAction;
         String token = confirmToken;
         clearConfirmationState();
@@ -1127,6 +1243,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void cancelConfirmation() {
         String token = confirmToken;
         clearConfirmationState();
+        if (TIER3_CONFIRM_TOKEN.equals(token)) {
+            renderScreens();
+            return;
+        }
         if (!token.isEmpty()) {
             showToast("已取消操作");
             if (visible && linked && client.isConnected() && supportsRequest("cancel")) {
@@ -1175,6 +1295,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         statusOnly = true;
         switchStateCheck = true;
         controlDirectionsSupported = false;
+        switchingVehicleId = "";
         controlDirections.clear();
         tapActions = Set.of();
         modeLabel = "demo".equals(mode) ? "演示离线" : "离线";
@@ -1195,7 +1316,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             renderScreens();
         }
         if ("off".equals(nextDial.optString("car"))) {
-            assetCache.clearCachedCarImageForBrand(brand);
+            assetCache.clearCachedCarImageForVehicle(brand, vehicleId);
             if (views != null) views.showCarBitmap(null);
         }
         if (views != null) {
@@ -1206,7 +1327,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void applyVehicle(JSONObject vehicle, boolean cached) {
         boolean optionalStatusBrand = !"GALAXY".equals(brand) && !"GEELY".equals(brand);
-        WatchDashboardViews.VehicleDisplayResult result = views.applyVehicle(vehicle, cached, optionalStatusBrand, dialConfig);
+        boolean twoWheel = "two_wheel".equals(vehicleType);
+        WatchDashboardViews.VehicleDisplayResult result = views.applyVehicle(
+                vehicle, cached, optionalStatusBrand, dialConfig, twoWheel);
         vehicleReady = result.vehicleReady();
         motionLabel = result.motionLabel();
         updatedLabel = result.updatedLabel();
@@ -1281,11 +1404,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         };
     }
 
-    private void applyBrand(String value, String name) {
-        String next = normalizeBrand(value);
+    private void applyVehicleSwitchReset(String value, String name) {
+        brand = normalizeBrand(value);
         externalBrandName = displayBrandName(name);
-        if (brand.equals(next)) return;
-        brand = next;
         clearConfirmationState();
         mapped = new ArrayList<>();
         available = new ArrayList<>();
@@ -1297,11 +1418,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         controlStates = null;
         dialConfig = null;
         assetCache.resetForBrandSwitch();
-        views.showCarBitmap(assetCache.loadCachedCarImage(brand));
+        views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
         vehicleName = DEFAULT_VEHICLE_NAME;
         applyVehicle(null, true);
+    }
+
+    private void applyBrand(String value, String name) {
+        String next = normalizeBrand(value);
+        externalBrandName = displayBrandName(name);
+        if (brand.equals(next)) return;
+        applyVehicleSwitchReset(next, name);
     }
 
     private void loadSnapshot() {
@@ -1311,6 +1439,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             JSONObject snapshot = new JSONObject(raw);
             if (snapshot.optLong("updatedAt") <= 0) return;
             brand = normalizeBrand(snapshot.optString("brand"));
+            vehicleId = snapshot.optString("vehicleId", "").trim();
+            vehicleType = "two_wheel".equals(snapshot.optString("vehicleType")) ? "two_wheel" : "car";
             externalBrandName = displayBrandName(snapshot.optString("brandName"));
             dialConfig = snapshot.optJSONObject("dial");
             if ("LYNKCO".equals(brand)) {

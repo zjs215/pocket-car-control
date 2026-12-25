@@ -2,7 +2,7 @@
   <stack class="page">
     <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}">
       <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
-        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}">{{ vehicleName }}</text>
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
           <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
@@ -55,7 +55,7 @@
               </div>
             </div>
             <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-              <text class="{{ watchHomeUi.model + dialWatchModelScale }}">{{ vehicleName }}</text>
+              <text class="{{ watchHomeUi.model + dialWatchModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
               <div class="watch-hero-num-row">
                 <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || ' km' }}</text>
                 <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car') + dialWatchHeroScale }}">{{ total }}</text>
@@ -147,6 +147,19 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <scroll class="vehicle-picker-overlay" scroll-y="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
+      <div class="vehicle-picker-sheet vehicle-picker-sheet-dial">
+        <text class="vehicle-picker-title">切换车辆</text>
+        <div class="{{ 'vehicle-picker-row' + ($item.active ? ' vehicle-picker-row-active' : '') }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+          <div class="vehicle-picker-copy">
+            <text class="vehicle-picker-name">{{ $item.name }}</text>
+            <text class="vehicle-picker-sub">{{ $item.subtitle }}</text>
+          </div>
+          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : '') }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
+        </div>
+        <text class="vehicle-picker-close" @click="closeVehiclePicker">返回</text>
+      </div>
+    </scroll>
     <div class="guide-overlay" if="{{ setupGuideOpen && !confirmTitle }}">
       <div class="guide-card">
         <text class="guide-title">手机端设置指引</text>

@@ -31,6 +31,77 @@ final class WatchProtocol {
     static final String LOCKED_QUEUE_CANCEL_TOKEN = "00000000-0000-4000-8000-6c6f636b6564";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String OPEN_PHONE_FEATURE = "open_phone";
+    static final String SWITCH_VEHICLE_FEATURE = "switch_vehicle";
+    static final String CONFIRM_VEHICLE_SWITCH_FEATURE = "confirm_vehicle_switch";
+    static final String GUARD_TIER2_FUSED = "tier2_fused";
+    static final String GUARD_TIER3_CONFIRM = "tier3_confirm";
+    private static final Pattern VEHICLE_ID_PATTERN = Pattern.compile("[A-Za-z0-9_-]{3,48}");
+
+    record VehicleOption(String id, String name, String type, String metric, String guard) {
+        boolean isTwoWheel() {
+            return "two_wheel".equals(type);
+        }
+
+        String pickerLabel(String activeVehicleId) {
+            boolean active = activeVehicleId != null && !activeVehicleId.isEmpty() && activeVehicleId.equals(id);
+            StringBuilder line1 = new StringBuilder();
+            if (isTwoWheel()) line1.append("[两轮] ");
+            line1.append(name == null || name.isEmpty() ? "我的座驾" : name);
+            if (active) line1.append(" · 当前");
+            if (GUARD_TIER2_FUSED.equals(guard)) line1.append(" · 异车熔断");
+            else if (GUARD_TIER3_CONFIRM.equals(guard)) line1.append(" · 待确认");
+            if (metric != null && !metric.isEmpty()) {
+                line1.append("\n").append(metric);
+            }
+            return line1.toString();
+        }
+    }
+
+    static List<VehicleOption> parseVehicles(JSONArray raw) {
+        if (raw == null || raw.length() < 2) return List.of();
+        List<VehicleOption> out = new ArrayList<>(raw.length());
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject obj = raw.optJSONObject(i);
+            if (obj == null) continue;
+            String id = obj.optString("id", "").trim();
+            if (!VEHICLE_ID_PATTERN.matcher(id).matches() || !seen.add(id)) continue;
+            String name = obj.optString("name", "").trim();
+            if (name.isEmpty()) name = "我的座驾";
+            String type = "two_wheel".equals(obj.optString("type")) ? "two_wheel" : "car";
+            String metric = obj.optString("metric", "").trim();
+            String guard = obj.optString("guard", "").trim();
+            out.add(new VehicleOption(id, name, type, metric, guard));
+        }
+        return out.size() >= 2 ? List.copyOf(out) : List.of();
+    }
+
+    static VehicleOption nextCycleVehicle(List<VehicleOption> options, String currentVehicleId) {
+        if (options == null || options.size() < 2) return null;
+        int currentIdx = 0;
+        if (currentVehicleId != null && !currentVehicleId.isEmpty()) {
+            for (int i = 0; i < options.size(); i++) {
+                if (currentVehicleId.equals(options.get(i).id())) {
+                    currentIdx = i;
+                    break;
+                }
+            }
+        }
+        return options.get((currentIdx + 1) % options.size());
+    }
+
+    static String formatDisplayTitle(String vehicleName, boolean canSwitch) {
+        if (vehicleName == null || vehicleName.isEmpty()) return "";
+        return canSwitch ? (vehicleName + " ▾") : vehicleName;
+    }
+
+    static JSONObject buildVehicleSwitchRequest(String id, String type, String vehicleId) throws JSONException {
+        return new JSONObject()
+                .put("v", PROTOCOL)
+                .put("id", id)
+                .put("type", type)
+                .put("vehicleId", vehicleId == null ? "" : vehicleId.trim());
+    }
     static final String TRIGGER_DIALOG = "dialog";
     static final String TRIGGER_LONG_PRESS = "long_press";
     static final long HOLD_DURATION_MS = 700L;
@@ -75,6 +146,14 @@ final class WatchProtocol {
         if (!isConfigPush(message)) return false;
         String raw = message.optString("brand");
         return !raw.isEmpty() && !normalizeBrand(raw).equals(normalizeBrand(currentBrand));
+    }
+
+    static boolean isVehicleSwitchPush(JSONObject message, String currentBrand, String currentVehicleId) {
+        if (isBrandSwitchPush(message, currentBrand)) return true;
+        if (!isConfigPush(message)) return false;
+        String pushedId = message.optString("vehicleId", "").trim();
+        return !pushedId.isEmpty() && currentVehicleId != null && !currentVehicleId.isEmpty()
+                && !pushedId.equals(currentVehicleId);
     }
     static int homeActions(String brand) {
         return "JIYUE".equals(brand) ? 5 : 4;
@@ -668,6 +747,10 @@ final class WatchProtocol {
     }
 
     static EnergyBreakdown energyBreakdown(JSONObject vehicle, JSONObject dial) {
+        return energyBreakdown(vehicle, dial, false);
+    }
+
+    static EnergyBreakdown energyBreakdown(JSONObject vehicle, JSONObject dial, boolean twoWheel) {
         if (!dialShowsBars(dial)) {
             return new EnergyBreakdown(MISSING_ENERGY, MISSING_ENERGY);
         }
@@ -676,7 +759,8 @@ final class WatchProtocol {
             int evKm = dial.optInt("evKm", -1);
             if (evKm >= 0) ev = evKm + " km";
         }
-        return new EnergyBreakdown(ev, energyDisplay(vehicle, "fuelKm", "fuelPercent"));
+        String fuel = twoWheel ? MISSING_ENERGY : energyDisplay(vehicle, "fuelKm", "fuelPercent");
+        return new EnergyBreakdown(ev, fuel);
     }
 
     private static String energyDisplay(JSONObject vehicle, String kmKey, String percentKey) {
@@ -733,6 +817,10 @@ final class WatchProtocol {
     }
 
     static String singleScreenRangeSummary(JSONObject vehicle, JSONObject dial) {
+        return singleScreenRangeSummary(vehicle, dial, false);
+    }
+
+    static String singleScreenRangeSummary(JSONObject vehicle, JSONObject dial, boolean twoWheel) {
         if (vehicle == null) return "";
         String hero = heroDisplay(vehicle, dial);
         if (!dialShowsBars(dial)) {
@@ -740,8 +828,8 @@ final class WatchProtocol {
         }
         String electricKm = rangeText(vehicle, "electricKm");
         int electricPct = validPercent(vehicle, "electricPercent");
-        String fuelKm = rangeText(vehicle, "fuelKm");
-        int fuelPct = validPercent(vehicle, "fuelPercent");
+        String fuelKm = twoWheel ? "—" : rangeText(vehicle, "fuelKm");
+        int fuelPct = twoWheel ? -1 : validPercent(vehicle, "fuelPercent");
         String electricPart = !"—".equals(electricKm) ? "电 " + electricKm + " km"
                 : electricPct >= 0 ? "电 " + electricPct + "%" : "";
         String fuelPart = !"—".equals(fuelKm) ? "油 " + fuelKm + " km"

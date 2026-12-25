@@ -1130,3 +1130,35 @@ test('Lite hides empty range skeleton on first open, opens 3-step setup guide, a
   link.reply({ brand: 'ZEEKR', brandName: '极氪', status: 'notified', message: '已向手机发送通知，点开即可绑定极氪组件', mapped: [], available: [], vehicle: {} })
   assert.equal(link.page.toastText, '已向手机发送通知，点开即可绑定极氪组件')
 })
+
+
+test('Lite supports multi-vehicle top-title wrist garage switching and long-press quick cycle', () => {
+  const link = startLite({ alreadyOpen: true, deviceInfo: {
+    screenWidth: 192, screenHeight: 490, screenShape: 'rect'
+  } })
+  link.hello({
+    features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'],
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_galaxy'
+  })
+  link.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_galaxy',
+    vehicleName: '星耀8',
+    vehicles: [
+      { id: 'veh_galaxy', name: '星耀8', type: 'car', metric: '1308 km' },
+      { id: 'veh_yadea', name: '雅迪冠能', type: 'two_wheel', metric: '72 km' }
+    ],
+    mapped: ['lock'],
+    available: ['lock'],
+    controlDirections: { lock: 'unlock' },
+    vehicle: { totalKm: 1308, updatedAt: 1700001400000, updatedLabel: '10:05' }
+  })
+  assert.equal(link.page.canSwitchVehicles, true)
+  assert.equal(link.page.vehicleTitleDisplay, '星耀8 ▾')
+  link.page.onVehicleTitleLongPress({})
+  assert.equal(link.sent.at(-1).data.type, 'switch_vehicle')
+  assert.equal(link.sent.at(-1).data.vehicleId, 'veh_yadea')
+})

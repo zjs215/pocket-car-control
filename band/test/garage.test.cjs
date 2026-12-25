@@ -3896,3 +3896,95 @@ test('charging ETA phrases render purple charging dot and remain visible under m
   assert.equal(doneLink.page.motion, '')
   assert.equal(doneLink.page.motionDotColor, '#8999a6')
 })
+
+
+test('multi-vehicle wrist garage picker opens on top title tap, locks controls in transition, handles Tier-3 guard, and hides two-wheel fuel bar', () => {
+  const link = start(roundSingleFixture())
+  link.hello({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_galaxy',
+    vehicleType: 'car',
+    features: ['confirm', 'cancel', 'refresh', 'switch_vehicle']
+  })
+  // Single car: no switch indicator or picker
+  link.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_galaxy',
+    vehicleName: '星耀8',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 1308, electricKm: 118, fuelKm: 1190, updatedAt: 1700001300000, updatedLabel: '10:00' }
+  })
+  assert.equal(link.page.canSwitchVehicles, false)
+  assert.equal(link.page.vehicleTitleDisplay, '星耀8')
+  link.page.onVehicleTitleClick({})
+  assert.equal(link.page.vehiclePickerOpen, false)
+
+  // Multi-car mixed fleet: top title gets micro-chevron and opens wrist garage
+  link.page.syncStatus()
+  link.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_galaxy',
+    vehicleType: 'car',
+    vehicleName: '星耀8',
+    vehicles: [
+      { id: 'veh_galaxy', name: '星耀8', type: 'car', metric: '1308 km' },
+      { id: 'veh_ninebot', name: '九号 F90M', type: 'two_wheel', metric: '68 km' }
+    ],
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 1308, electricKm: 118, fuelKm: 1190, updatedAt: 1700001310000, updatedLabel: '10:01' }
+  })
+  assert.equal(link.page.canSwitchVehicles, true)
+  assert.equal(link.page.vehicleTitleDisplay, '星耀8 ▾')
+  link.page.onVehicleTitleClick({})
+  assert.equal(link.page.vehiclePickerOpen, true)
+  assert.equal(link.page.onBackPress(), true)
+  assert.equal(link.page.vehiclePickerOpen, false)
+
+  // Select second vehicle (two-wheel) -> sends switch_vehicle and locks controls during flight
+  link.page.openVehiclePicker()
+  link.page.selectVehicleFromPicker('veh_ninebot')
+  assert.equal(link.page.vehiclePickerOpen, false)
+  assert.equal(link.page.switchingVehicleId, 'veh_ninebot')
+  assert.equal(link.sent.at(-1).data.type, 'switch_vehicle')
+  assert.equal(link.sent.at(-1).data.vehicleId, 'veh_ninebot')
+
+  const countDuringLock = link.sent.length
+  link.page.select('lock')
+  assert.equal(link.sent.length, countDuringLock, 'controls must stay locked while switch_vehicle is in flight')
+
+  link.reply({
+    brand: 'NINEBOT',
+    brandName: '九号出行',
+    brandControls: true,
+    vehicleId: 'veh_ninebot',
+    vehicleType: 'two_wheel',
+    vehicleName: '九号 F90M',
+    vehicleGuard: 'tier3_confirm',
+    vehicles: [
+      { id: 'veh_galaxy', name: '星耀8', type: 'car', metric: '1308 km' },
+      { id: 'veh_ninebot', name: '九号 F90M', type: 'two_wheel', metric: '68 km', guard: 'tier3_confirm' }
+    ],
+    mapped: ['lock', 'trunk'],
+    available: ['lock', 'trunk'],
+    controlDirections: { lock: 'unlock' },
+    controlLabels: { trunk: '开座桶' },
+    vehicle: { electricKm: 68, electricPercent: 84, fuelKm: 500, updatedAt: 1700001320000, updatedLabel: '刚刚' }
+  })
+  assert.equal(link.page.switchingVehicleId, '')
+  assert.equal(link.page.vehicleName, '九号 F90M')
+  assert.equal(link.page.rangeBreakdown.some(item => item.id === 'fuel'), false, 'two_wheel must hide fuel bar')
+
+  // Tier-3 confirmation prompt on first control tap
+  link.page.select('lock')
+  assert.ok(link.page.confirmTitle.includes('九号 F90M'))
+  link.page.execute()
+  assert.equal(link.sent.at(-1).data.type, 'confirm_vehicle_switch')
+  assert.equal(link.sent.at(-1).data.vehicleId, 'veh_ninebot')
+})
