@@ -191,7 +191,7 @@ public class WearableLogTest {
             assertArrayEquals(BandProtocol.parseKey(KEY_A), keys.copyFor(FIRST));
             assertArrayEquals(BandProtocol.parseKey(KEY_B), keys.copyFor(SECOND));
             assertEquals(WearableProfile.STRAIGHT_BAND, keys.device(FIRST).profile());
-            assertEquals(WearableProfile.VELA_WATCH, keys.device(SECOND).profile());
+            assertEquals(WearableProfile.REDMI_WATCH_5, keys.device(SECOND).profile());
             assertNull(keys.copyFor(FIRST.substring(0, FIRST.length() - 2) + "03"));
         }
     }

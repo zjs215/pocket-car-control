@@ -54,27 +54,42 @@ public class WearableProfileTest {
             WearableProfile.UnsupportedInfo info = WearableProfile.classifyUnsupported(unsupportedHuawei, "");
             assertNotNull("Expected unsupported classification for: " + unsupportedHuawei, info);
             assertTrue(info.alternatives().contains("WATCH 3 / 4"));
+            assertTrue(info.alternatives().contains("口袋车控"));
         }
     }
 
     @Test
-    public void recognizesEditionSuffixesAndLogMetadata() {
+    public void recognizesEditionSuffixesAndDedicatedRedmiAndXiaomiModels() {
         assertEquals(WearableProfile.STRAIGHT_BAND,
                 WearableProfile.fromBluetoothName("小米手环 9 陶瓷版"));
+        assertEquals(WearableProfile.STRAIGHT_BAND,
+                WearableProfile.fromBluetoothName("小米手环 11 全金属版"));
+        assertEquals(WearableProfile.STRAIGHT_BAND,
+                WearableProfile.fromBluetoothName("小米手环 11 陶瓷三彩釉版"));
         assertEquals(WearableProfile.BAND_9_PRO,
                 WearableProfile.fromBluetoothName("小米手环 9 Pro NFC版"));
         assertEquals(WearableProfile.BAND_8_PRO,
-                WearableProfile.fromBluetoothName("小米手环 8 Pro 原神定制版") == null
-                        ? WearableProfile.fromLogMetadata("小米手环 8 Pro 原神定制版", "")
-                        : WearableProfile.fromBluetoothName("小米手环 8 Pro 原神定制版"));
+                WearableProfile.fromBluetoothName("小米手环 8 Pro 原神定制版"));
+        assertEquals(WearableProfile.BAND_8_PRO,
+                WearableProfile.fromBluetoothName("小米手环 8 Pro 原神版"));
         assertEquals(WearableProfile.REDMI_WATCH_4,
                 WearableProfile.fromBluetoothName("REDMI Watch 4 eSIM"));
+        assertEquals(WearableProfile.REDMI_WATCH_5,
+                WearableProfile.fromLogMetadata("日常手表", "REDMI Watch 5 eSIM"));
+        assertEquals(WearableProfile.REDMI_WATCH_5,
+                WearableProfile.fromBluetoothName("红米手表 5 蓝牙版"));
+        assertEquals(WearableProfile.REDMI_WATCH_6,
+                WearableProfile.fromBluetoothName("REDMI Watch 6 8F3A"));
+        assertEquals(WearableProfile.REDMI_WATCH_6,
+                WearableProfile.fromLogMetadata("我的红米表", "红米手表 6"));
+        assertEquals(WearableProfile.WATCH_S3,
+                WearableProfile.fromBluetoothName("小米 Watch S3 eSIM"));
         assertEquals(WearableProfile.WATCH_S4,
                 WearableProfile.fromBluetoothName("小米 Watch S4 eSIM 41mm"));
+        assertEquals(WearableProfile.WATCH_S4,
+                WearableProfile.fromBluetoothName("小米 Watch S4 15周年纪念版"));
         assertEquals(WearableProfile.BAND_10_PRO,
                 WearableProfile.fromLogMetadata("阿强的小米手环 10 Pro", ""));
-        assertEquals(WearableProfile.VELA_WATCH,
-                WearableProfile.fromLogMetadata("日常手表", "REDMI Watch 5 eSIM"));
     }
 
     @Test
@@ -91,20 +106,29 @@ public class WearableProfileTest {
                 WearableProfile.fromLogMetadata("手环", "miwear.watch.n66"));
         assertEquals(WearableProfile.STRAIGHT_BAND,
                 WearableProfile.fromLogMetadata("手环", "miwear.watch.o66nfc"));
+        assertEquals(WearableProfile.STRAIGHT_BAND,
+                WearableProfile.fromLogMetadata("手环", "miwear.watch.q66cn"));
         assertEquals(WearableProfile.WATCH_S4,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.n62s"));
         assertEquals(WearableProfile.WATCH_S4,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.o62"));
-        assertEquals(WearableProfile.VELA_WATCH,
+        assertEquals(WearableProfile.WATCH_S3,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.n62"));
-        assertEquals(WearableProfile.VELA_WATCH,
+        assertEquals(WearableProfile.REDMI_WATCH_5,
                 WearableProfile.fromLogMetadata("手表", "miwear.watch.o65"));
+        assertEquals(WearableProfile.REDMI_WATCH_5,
+                WearableProfile.fromLogMetadata("手表", "miwear.watch.o65m"));
+        assertEquals(WearableProfile.REDMI_WATCH_6,
+                WearableProfile.fromLogMetadata("手表", "miwear.watch.p65"));
     }
 
     @Test
     public void identifiesSppV1PreferredAndFallbackProfiles() {
         assertTrue(WearableProfile.BAND_8_PRO.prefersV1Spp());
         assertTrue(WearableProfile.REDMI_WATCH_4.prefersV1Spp());
+        assertFalse(WearableProfile.REDMI_WATCH_5.prefersV1Spp());
+        assertFalse(WearableProfile.REDMI_WATCH_6.prefersV1Spp());
+        assertFalse(WearableProfile.WATCH_S3.prefersV1Spp());
         assertFalse(WearableProfile.BAND_9_PRO.prefersV1Spp());
         assertFalse(WearableProfile.BAND_10_PRO.prefersV1Spp());
         assertFalse(WearableProfile.STRAIGHT_BAND.prefersV1Spp());
@@ -112,29 +136,42 @@ public class WearableProfileTest {
         assertTrue(WearableProfile.MANUAL_LITE.allowsV1SppFallback());
         assertTrue(WearableProfile.MANUAL_FULL.allowsV1SppFallback());
         assertTrue(WearableProfile.VELA_WATCH.allowsV1SppFallback());
+        assertFalse(WearableProfile.REDMI_WATCH_6.allowsV1SppFallback());
         assertFalse(WearableProfile.BAND_10_PRO.allowsV1SppFallback());
     }
 
     @Test
-    public void excludesActiveLiteAndRtosModelsAndFlagsUnsupportedXiaomiRtos() {
+    public void excludesActiveLiteMoveRedmiBandAndRtosModelsAndFlagsUnsupported() {
         assertNull(WearableProfile.fromLogMetadata("小米手环 8", "miwear.watch.m66"));
         assertNull(WearableProfile.fromLogMetadata("小米手环 7 Pro", "hqbd3.watch.l67"));
         assertNull(WearableProfile.fromLogMetadata("Xiaomi Smart Band 9 Active", ""));
         assertNull(WearableProfile.fromLogMetadata("REDMI Watch 5 Active", ""));
         assertNull(WearableProfile.fromLogMetadata("REDMI Watch 5 Lite", ""));
+        assertNull(WearableProfile.fromLogMetadata("REDMI Watch 2 Lite", ""));
+        assertNull(WearableProfile.fromLogMetadata("REDMI Watch Move", ""));
+        assertNull(WearableProfile.fromLogMetadata("REDMI 手环 3", ""));
         assertNull(WearableProfile.fromLogMetadata("LynkCoVehicle_1234", ""));
 
         assertTrue(WearableProfile.isUnsupportedXiaomiRtos("小米手环 8", "miwear.watch.m66"));
         assertTrue(WearableProfile.isUnsupportedXiaomiRtos("Xiaomi Smart Band 8 NFC", ""));
         assertTrue(WearableProfile.isUnsupportedXiaomiRtos("小米手环 7 Pro", "hqbd3.watch.l67"));
         assertTrue(WearableProfile.isUnsupportedXiaomiRtos("REDMI Watch 5 Active", ""));
+        assertTrue(WearableProfile.isUnsupportedXiaomiRtos("REDMI Watch Move", ""));
+        assertTrue(WearableProfile.isUnsupportedXiaomiRtos("REDMI 手环 3", ""));
+
+        WearableProfile.UnsupportedInfo redmiBand3 = WearableProfile.classifyUnsupported("REDMI 手环 3", "");
+        assertNotNull(redmiBand3);
+        assertTrue(redmiBand3.reason().contains("REDMI 手环 3"));
+        assertTrue(redmiBand3.alternatives().contains("口袋车控"));
+
         assertFalse(WearableProfile.isUnsupportedXiaomiRtos("小米手环 8 Pro", "lchz.watch.m67"));
         assertFalse(WearableProfile.isUnsupportedXiaomiRtos("红米手表 4", "lchz.watch.n65"));
+        assertFalse(WearableProfile.isUnsupportedXiaomiRtos("REDMI Watch 6", "miwear.watch.p65"));
         assertFalse(WearableProfile.isUnsupportedXiaomiRtos("LynkCoVehicle_1234", ""));
     }
 
     @Test
-    public void classifiesWatchS4AsFullDefaultWithLiteOverrideAndS5AsUnverified() {
+    public void classifiesWatchS4AsFullDefaultWithLiteOverrideAndHidesOverseasWatch2FromAutoMatch() {
         assertEquals(WearableProfile.Category.VELA_FULL_DEFAULT, WearableProfile.WATCH_S4.category);
         assertEquals(InstallTarget.BAND, WearableProfile.WATCH_S4.target);
         assertEquals(InstallTarget.BAND, WearableProfile.WATCH_S4.resolveTarget(null));
@@ -150,23 +187,25 @@ public class WearableProfileTest {
         assertFalse(WearableProfile.WATCH_S5.hasQuickAppLimit());
 
         assertFalse(WearableProfile.BAND_10_PRO.hasQuickAppLimit());
-        assertEquals(WearableProfile.WATCH_2, WearableProfile.fromBluetoothName("Xiaomi Watch 2 Pro"));
-        assertEquals(WearableProfile.Category.ANDROID_WATCH_APK, WearableProfile.WATCH_2.category);
-        assertTrue(WearableProfile.WATCH_2.unverified);
-        assertTrue(WearableProfile.WATCH_2.isAndroidWatchApk());
+
+        // Overseas Watch 2 enum remains resolvable via known() for saved prefs compatibility, but not auto-matched
+        assertEquals(WearableProfile.WATCH_2, WearableProfile.known("WATCH_2"));
+        assertNull(WearableProfile.fromBluetoothName("Xiaomi Watch 2 Pro"));
     }
 
     @Test
-    public void classifiesStoreOnlyOldWatchAndRtosModelsAsUnsupportedWithReasons() {
+    public void classifiesStoreOnlyOldWatchAndRtosModelsAsUnsupportedWithStandalonePhoneHint() {
         for (String unsupported : new String[]{
                 "Watch Color 2", "Xiaomi Watch S1", "Xiaomi Watch S1 Pro", "小米手表 S2",
                 "小米手表 2019", "小米手表", "REDMI Watch 2", "REDMI Watch 3",
-                "REDMI 手环", "小米手环 9 Active", "REDMI Watch 5 Active", "REDMI Watch 5 Lite"
+                "REDMI 手环", "REDMI 手环 2", "REDMI 手环 3", "Redmi Smart Band 3",
+                "小米手环 9 Active", "REDMI Watch 5 Active", "REDMI Watch 5 Lite", "REDMI Watch Move"
         }) {
             WearableProfile.UnsupportedInfo info = WearableProfile.classifyUnsupported(unsupported, "");
-            assertTrue("Expected unsupported: " + unsupported, info != null);
+            assertNotNull("Expected unsupported: " + unsupported, info);
             assertFalse("Expected reason for " + unsupported, info.reason().isEmpty());
-            assertFalse("Expected alternatives for " + unsupported, info.alternatives().isEmpty());
+            assertTrue("Expected standalone phone fallback hint for " + unsupported,
+                    info.alternatives().contains("口袋车控"));
             assertTrue("Expected isUnsupportedXiaomiRtos=true for " + unsupported,
                     WearableProfile.isUnsupportedXiaomiRtos(unsupported, ""));
         }
@@ -175,7 +214,7 @@ public class WearableProfileTest {
     }
 
     @Test
-    public void disambiguatesConfusingModelQueriesIncludingHuaweiEcosystem() {
+    public void disambiguatesConfusingModelQueriesIncludingRedmiAndHuaweiEcosystems() {
         WearableProfile.DisambiguationHint huawei = WearableProfile.disambiguateModelQuery("华为");
         assertNotNull(huawei);
         assertEquals(1, huawei.options().size());
@@ -184,28 +223,37 @@ public class WearableProfileTest {
         assertTrue(huawei.message().contains("GT"));
         assertTrue(huawei.message().contains("NEXT"));
 
+        WearableProfile.DisambiguationHint redmi = WearableProfile.disambiguateModelQuery("红米");
+        assertNotNull(redmi);
+        assertEquals(3, redmi.options().size());
+        assertEquals(WearableProfile.REDMI_WATCH_6, redmi.options().get(0));
+        assertEquals(WearableProfile.REDMI_WATCH_5, redmi.options().get(1));
+        assertEquals(WearableProfile.REDMI_WATCH_4, redmi.options().get(2));
+        assertTrue(redmi.message().contains("REDMI 手环 3"));
+        assertTrue(redmi.message().contains("独立控车"));
+
         // HarmonyOS 5 must be classified as unsupported NEXT rather than misfiring Xiaomi S5 disambiguation
         assertNull(WearableProfile.disambiguateModelQuery("HarmonyOS 5"));
         assertNotNull(WearableProfile.classifyUnsupported("HarmonyOS 5", ""));
 
         WearableProfile.DisambiguationHint redmiS4 = WearableProfile.disambiguateModelQuery("红米 S4");
-        assertTrue(redmiS4 != null);
+        assertNotNull(redmiS4);
         assertEquals(2, redmiS4.options().size());
         assertTrue(redmiS4.options().contains(WearableProfile.REDMI_WATCH_4));
         assertTrue(redmiS4.options().contains(WearableProfile.WATCH_S4));
 
         WearableProfile.DisambiguationHint s5 = WearableProfile.disambiguateModelQuery("S5");
-        assertTrue(s5 != null);
+        assertNotNull(s5);
         assertEquals(2, s5.options().size());
         assertTrue(s5.options().contains(WearableProfile.WATCH_S5));
         assertTrue(s5.options().contains(WearableProfile.WATCH_5));
 
         WearableProfile.DisambiguationHint band8 = WearableProfile.disambiguateModelQuery("小米手环 8");
-        assertTrue(band8 != null);
+        assertNotNull(band8);
         assertTrue(band8.options().contains(WearableProfile.BAND_8_PRO));
 
         WearableProfile.DisambiguationHint active = WearableProfile.disambiguateModelQuery("REDMI Watch 5 Active");
-        assertTrue(active != null);
+        assertNotNull(active);
         assertTrue(active.message().contains("D 类"));
     }
 
@@ -218,6 +266,7 @@ public class WearableProfileTest {
                 "Mi Band 6 00FF",
                 "Redmi Watch 3 9C01",
                 "Redmi Watch 2 7788",
+                "Redmi Smart Band 3 1A2B",
                 "Xiaomi Watch S1 8DCA",
                 "Xiaomi Watch S1 Pro A1B2",
                 "小米手表 S2_3F4E",
@@ -248,9 +297,9 @@ public class WearableProfileTest {
         assertEquals(WearableProfile.WATCH_H1,
                 WearableProfile.fromBluetoothName("小米腕部心电血压记录仪 12AB"));
         assertTrue(WearableProfile.WATCH_H1.prefersV1Spp());
-        assertEquals(WearableProfile.VELA_WATCH,
+        assertEquals(WearableProfile.WATCH_S3,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.n62lte"));
-        assertEquals(WearableProfile.VELA_WATCH,
+        assertEquals(WearableProfile.WATCH_S3,
                 WearableProfile.fromLogMetadata("手表", "mijia.watch.n62car"));
         assertEquals(WearableProfile.WATCH_S4,
                 WearableProfile.fromLogMetadata("手表", "miwear.watch.o63"));

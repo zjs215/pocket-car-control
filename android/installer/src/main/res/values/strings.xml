@@ -17,11 +17,11 @@
     <string name="target_phone">手机端</string>
     <string name="target_wearable">穿戴端</string>
     <string name="wearable_product">腕上车控</string>
-    <string name="wearable_guide">推荐直接点「从运动健康日志自动识别」，免查蓝牙地址并自动匹配型号；也可直接点选下方设备卡片。小米手环 8 Pro 与 REDMI Watch 4 已原生支持蓝牙直装，无需借助表盘工具。</string>
+    <string name="wearable_guide">推荐直接点「从运动健康日志自动识别」，免查蓝牙地址并自动匹配小米手环 8 Pro–11、REDMI Watch 4–6、小米 Watch S3–S5 等型号；也可直接点选下方设备卡片。手环 8 Pro 与 REDMI Watch 4 已原生支持免解绑蓝牙直装，无需借助表盘工具。</string>
     <string name="wearable_choose">选择穿戴设备</string>
-    <string name="choose_lite_help">适用于 C 类默认设备：小米手环 8 Pro（SPP V1）、9 Pro、9 / 10 / 11 标准版及 NFC（蓝牙直装）。</string>
-    <string name="choose_full_help">适用于 B 类默认设备：小米手环 10 Pro、Watch S3 / S4 / S5、Watch H1（SPP V1）、REDMI Watch 4（SPP V1）/ 5 / 6（蓝牙直装）。</string>
-    <string name="choose_watch_help">适用于 A 类安卓手表：小米 Watch 5 / 6（现行支持），Watch 2 / 2 Pro（Wear OS，待验证）。开启无线调试后两步配对安装。</string>
+    <string name="choose_lite_help">适用于 C 类默认设备：小米手环 8 Pro（SPP V1）、9 Pro、9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 金属版，蓝牙直装）。</string>
+    <string name="choose_full_help">适用于 B 类默认设备：REDMI Watch 6、REDMI Watch 5 / 5 eSIM、REDMI Watch 4（SPP V1）、小米 Watch S3 / S4 / S5、Watch H1（SPP V1）、小米手环 10 Pro（蓝牙直装）。</string>
+    <string name="choose_watch_help">适用于 A 类安卓手表：小米 Watch 5 / 6（现行支持）。开启无线调试后两步配对安装。</string>
     <string name="choose_huawei_watch_help">适用于华为 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架，需配安卓或未升 NEXT 的鸿蒙 2–4 手机）。GT / FIT / 手环与纯血鸿蒙 NEXT 不支持。</string>
     <string name="wearable_unknown">未识别到具体型号，请选择你的穿戴设备</string>
     <string name="manual_lite">Lite RPK</string>
@@ -29,7 +29,7 @@
     <string name="manual_watch">小米 Watch 5 / 6（手表 APK）</string>
     <string name="wearable_change">切换 ›</string>
     <string name="phone_product">口袋车控</string>
-    <string name="phone_guide">先在上方安装手机端「口袋车控」，再在下方为手环或手表安装「腕上车控」。</string>
+    <string name="phone_guide">先在上方安装手机端「口袋车控」：即使没有手表或手环，仅装手机端即可独立使用多车原生座舱、下拉控制中心快捷磁贴、小爱/小布语音、NFC 碰一碰车控贴与本地能量账本；若有穿戴设备，再在下方安装「腕上车控」。</string>
     <string name="disclosure">%1$s ›</string>
     <string name="phone_installed">手机已安装 %1$s</string>
     <string name="phone_not_installed">手机尚未安装</string>
@@ -42,15 +42,18 @@
     <string name="band_10_pro">小米手环 10 Pro</string>
     <string name="band_8_pro">小米手环 8 Pro</string>
     <string name="band_9_pro">小米手环 9 Pro</string>
-    <string name="straight_band">小米手环 9 / 10 / 11 等直屏手环</string>
+    <string name="straight_band">小米手环 9 / 10 / 11 全系直屏手环</string>
+    <string name="watch_s3">小米 Watch S3</string>
     <string name="watch_s4">小米 Watch S4</string>
     <string name="watch_s5">小米 Watch S5（41 / 46mm，待验证）</string>
     <string name="watch_h1">小米 Watch H1 / H1 E（血压手表）</string>
     <string name="redmi_watch_4">REDMI Watch 4</string>
-    <string name="vela_watch">小米 Watch S3 · REDMI Watch 5 / 6 等</string>
+    <string name="redmi_watch_5">REDMI Watch 5 / 5 eSIM</string>
+    <string name="redmi_watch_6">REDMI Watch 6</string>
+    <string name="vela_watch">其他小米 / REDMI Vela 手表</string>
     <string name="watch_5">小米 Watch 5 / 6</string>
     <string name="huawei_watch_3_4">华为 WATCH 3 / 4 系列（鸿蒙 2–4）</string>
-    <string name="watch_2">小米 Watch 2 / 2 Pro（Wear OS · 待验证）</string>
+    <string name="watch_2">已保存的手表设备</string>
     <string name="full_rpk">普通 RPK</string>
     <string name="lite_rpk">Lite RPK</string>
     <string name="watch_apk">手表 APK</string>
@@ -68,7 +71,7 @@
     <string name="band_log_watch_claimed">日志识别到小米 Watch 5 / 6，已切换到手表无线调试安装。</string>
     <string name="watch_detected_adb_notice">识别到 %1$s。按下方两步引导开启手表无线调试即可安装。</string>
     <string name="watch_detected_huawei_notice">识别到华为 WATCH 3 / 4 系列（鸿蒙 2–4）。按下方提示开启手表 WLAN 调试并填写 IP（端口默认 5555）即可免配对码安装。</string>
-    <string name="band_rtos_unsupported">识别到「%1$s」暂不支持安装口袋车控。%2$s %3$s</string>
+    <string name="band_rtos_unsupported">识别到「%1$s」暂不支持安装口袋车控表端。%2$s %3$s</string>
     <string name="band_log_picker_title">从日志选择要安装的设备</string>
     <string name="band_log_switch_title">当前设备不在新日志中，是否切换？</string>
     <string name="band_log_unnamed_device">运动健康已绑定穿戴设备</string>
@@ -95,35 +98,35 @@
     <string name="catalog_resume_saved">继续上次设备：%1$s ›</string>
     <string name="catalog_badge_full_bt">普通 RPK · 蓝牙直装</string>
     <string name="catalog_badge_lite_bt">Lite RPK · 蓝牙直装</string>
-    <string name="catalog_badge_lite_v1">Lite RPK · SPP V1 蓝牙直装</string>
-    <string name="catalog_badge_full_v1">普通 RPK · SPP V1 蓝牙直装</string>
+    <string name="catalog_badge_lite_v1">Lite RPK · SPP V1 免解绑直装</string>
+    <string name="catalog_badge_full_v1">普通 RPK · SPP V1 免解绑直装</string>
     <string name="catalog_badge_watch_adb">手表 APK · 无线 ADB（现行支持）</string>
     <string name="catalog_badge_huawei_watch_adb">手表 APK · 无线 ADB（5555 免配对码 · 需安卓或鸿蒙 2–4 手机）</string>
-    <string name="catalog_badge_watch_adb_unverified">手表 APK · Wear OS · 待验证（不默认推荐）</string>
     <string name="catalog_badge_full_bt_unverified">普通 RPK · 蓝牙直装 · 无上限 · 待验证</string>
     <string name="catalog_badge_full_bt_unlimited">普通 RPK · 蓝牙直装 · 快应用无上限</string>
-    <string name="catalog_badge_full_bt_esim_note">普通 RPK · SPP V2 · 含 eSIM 限制说明</string>
-    <string name="catalog_badge_full_v1_note">普通 RPK · 旧 SPP V1 协议 · 空间不足可切 Lite</string>
-    <string name="catalog_straight_band_short">小米手环 9 / 10 / 11</string>
-    <string name="catalog_watch_s4_full">小米 Watch S4 / S4 Sport / S4 41mm</string>
+    <string name="catalog_badge_full_bt_esim_note">普通 RPK · SPP V2 · 蓝牙与 eSIM 同包</string>
+    <string name="catalog_badge_full_v1_note">普通 RPK · 内置 SPP V1 免解绑直装 · 空间不足可切 Lite</string>
+    <string name="catalog_straight_band_short">小米手环 9 / 10 / 11 全系（含 NFC / 陶瓷 / 金属版）</string>
+    <string name="catalog_watch_s4_full">小米 Watch S4 全系（标准 / eSIM / Sport / 41mm / 15周年）</string>
     <string name="catalog_watch_s5_full">小米 Watch S5（41mm / 46mm）</string>
-    <string name="catalog_redmi_watch_5_6">REDMI Watch 5 / 5 eSIM / 6</string>
+    <string name="catalog_redmi_watch_5_full">REDMI Watch 5 / 5 eSIM</string>
     <string name="catalog_watch_s3">小米 Watch S3（蓝牙 / eSIM 同包）</string>
     <string name="catalog_section_cat_a">A. 安卓 / 鸿蒙双框架智能表 · Watch APK（无线 ADB）</string>
-    <string name="catalog_section_cat_b">B. Vela 普通（完整版）RPK 默认</string>
-    <string name="catalog_section_cat_c">C. Vela Lite RPK 默认</string>
+    <string name="catalog_section_cat_b">B. 小米 / REDMI 手表与手环 10 Pro · Vela 普通（完整版）RPK 默认</string>
+    <string name="catalog_section_cat_c">C. 小米手环 8 Pro–11 全系 · Vela Lite RPK 默认</string>
     <string name="catalog_section_bands">小米手环系列</string>
     <string name="catalog_section_watches">小米与 REDMI 手表系列</string>
-    <string name="catalog_search_hint">搜索型号或纠错（如 华为 / GT / 红米 S4 / S5 / 手环 8）</string>
-    <string name="catalog_unsupported_toggle">D. 不支持型号清单（能装官方应用但装不了口袋车控）</string>
-    <string name="catalog_unsupported_body">以下型号不提供选包：
-• 仅支持官方商店：小米 Watch Color / Color 2、Watch S1 / S1 Pro / S2
-• 2019 老款小米手表：系统与协议过旧
-• 无快应用引擎（RTOS）：小米手环 8 标准版、7 / 7 Pro 及更早、REDMI Watch 2 / 3、REDMI 手环
-• Active / Lite / 活力版入门款：手环 8 / 9 Active（活力版）、REDMI Watch 5 / 6 Active / Lite（活力版 / 青春版）等
+    <string name="catalog_search_hint">搜索型号或纠错（如 红米 / 华为 / 红米 S4 / S5 / 手环 8）</string>
+    <string name="catalog_unsupported_toggle">D. 不支持穿戴清单（无对应手表仍可仅用手机端控车）</string>
+    <string name="catalog_unsupported_body">以下型号无法安装表端应用：
+• REDMI 手环全系（1 / 2 / 3）：其中 REDMI 手环 3 虽为轻量 Vela 系统，但未内置快应用引擎，无法安装 RPK
+• REDMI 老款与入门表：REDMI Watch 1 / 2 / 3 / 青春版、REDMI Watch Move、REDMI Watch 5 / 6 Active / Lite（活力版 / 青春版）等
+• 小米无快应用引擎手环：小米手环 8 标准版、7 / 7 Pro 及更早、手环 8 / 9 Active（活力版）
+• 仅支持官方商店与老款圆表：小米 Watch Color / Color 2、Watch S1 / S1 Pro / S2、2019 初代小米手表
 • 华为轻鸿蒙与纯血鸿蒙：华为 WATCH GT 全系 / FIT 全系 / 手环 / Ultimate（LiteOS/轻鸿蒙），以及 WATCH 5 / 纯血鸿蒙 NEXT（5.0+ 单框架）
 
-可替代方向：A 类（小米 Watch 5 / 6、华为 WATCH 3 / 4 鸿蒙 2–4）、B 类（手环 10 Pro、Watch S3 / S4 / S5 / H1、REDMI Watch 4 / 5 / 6）、C 类（手环 8 Pro、9 Pro、9 / 10 / 11 标准版及 NFC）。</string>
+纯手机独立可用：无需更换手表，直接在上方安装手机端「口袋车控」即可独立使用多车原生座舱、下拉控制中心快捷磁贴、小爱/小布语音、NFC 碰一碰车控贴与本地能量账本。
+穿戴替代方向：A 类（小米 Watch 5 / 6、华为 WATCH 3 / 4 鸿蒙 2–4）、B 类（REDMI Watch 4 / 5 / 6、小米 Watch S3 / S4 / S5 / H1、手环 10 Pro）、C 类（小米手环 8 Pro、9 Pro、9 / 10 / 11 全系）。</string>
     <string name="catalog_redmi5_esim_note">REDMI Watch 5 eSIM 提示：eSIM 与蓝牙版同包安装；新固件预装小游戏易占满 20 个快应用槽位并伪报「代码 3：存储空间不足」（仅删表盘无效），安装前请先在手表或运动健康「应用管理」卸载 2～3 个预装小游戏/快应用，并关闭运动健康后台。</string>
     <string name="variant_switch_to_lite">性能不足/卡顿？切换 Lite 版（不用重选设备）</string>
     <string name="variant_restore_full">当前为 Lite 版 · 恢复默认普通版</string>
