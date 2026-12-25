@@ -1017,7 +1017,7 @@ final class WidgetTree {
     }
 
     boolean showsGuest(View root) {
-        if (config.ownerButtons != null)
+        if (config.pack != null && config.pack.owner() != null)
             return named(root, config.pack.login()) != null || named(root, config.pack.owner().panel()) == null;
         if (config.controls != null) {
             boolean loginVisible = named(root, config.pack.login()) != null

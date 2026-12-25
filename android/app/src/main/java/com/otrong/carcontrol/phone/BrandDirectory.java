@@ -94,7 +94,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_GEELY = new AutomakerGroup(
             "geely", "吉利控股集团", "吉利控股", "吉利银河 · 领克 · 吉利汽车 · 极氪 · 沃尔沃 · 极越", 10);
     static final AutomakerGroup GROUP_SAIC = new AutomakerGroup(
-            "saic", "上汽集团", "上汽集团", "MG 名爵 · 荣威 · 智己 · 上汽大众 · 别克 · 五菱 · 宝骏", 20);
+            "saic", "上汽集团", "上汽集团", "MG 名爵 · 荣威 · 飞凡 · 智己 · 上汽大众 · 别克 · 五菱 · 宝骏", 20);
     static final AutomakerGroup GROUP_CHERY = new AutomakerGroup(
             "chery", "奇瑞控股集团", "奇瑞控股", "奇瑞 · 捷途 · 星途 · iCAR · 奇瑞QQ", 30);
     static final AutomakerGroup GROUP_CHANGAN = new AutomakerGroup(
@@ -178,26 +178,28 @@ final class BrandDirectory {
         // 2. 上汽集团
         register(map, "mg", GROUP_SAIC, "上汽名爵 MG Live",
                 "名爵 上汽名爵 mg mglive mingjue mj mg4 mg5 mg7 cyberster", 1);
-        register(map, "roewe", GROUP_SAIC, "上汽荣威 / 飞凡",
-                "荣威 上汽荣威 飞凡 roewe rising rongwei rw d7 d5x rx5 i5", 2);
+        register(map, "roewe", GROUP_SAIC, "上汽荣威官方 App",
+                "荣威 上汽荣威 roewe rongwei rw d7 d5x rx5 i5", 2);
+        register(map, "feifan", GROUP_SAIC, "上汽飞凡 Rising Auto",
+                "飞凡 飞凡汽车 上汽飞凡 feifan rising risingauto rcar f7 r7 er6 marvelr", 3);
         register(map, "zhiji", GROUP_SAIC, "上汽智己 IM Motors",
-                "智己 智己汽车 上汽智己 im immotors zhiji zj l6 ls6 l7 ls7", 3);
+                "智己 智己汽车 上汽智己 im immotors zhiji zj l6 ls6 l7 ls7", 4);
         register(map, "svw", GROUP_SAIC, "含大众 ID. / 燃油车系",
-                "上汽大众 大众 斯柯达 svw vw volkswagen skoda shangqidazhong sqdz id3 id4x id6x 帕萨特 途观 朗逸", 4);
+                "上汽大众 大众 斯柯达 svw vw volkswagen skoda shangqidazhong sqdz id3 id4x id6x 帕萨特 途观 朗逸", 5);
         register(map, "buick", GROUP_SAIC, "上汽通用 iBuick",
-                "别克 上汽通用 通用 ibuick buick bieke bk gl8 昂科威 君越 微蓝 e5", 5);
+                "别克 上汽通用 通用 ibuick buick bieke bk gl8 昂科威 君越 微蓝 e5", 6);
         register(map, "wuling", GROUP_SAIC, "上汽通用五菱",
-                "五菱 五菱汽车 上汽通用五菱 菱菱邦 wuling sgmw wulingqiche wl 缤果 宏光 星光 凯捷 佳辰 星辰 星驰", 6);
+                "五菱 五菱汽车 上汽通用五菱 菱菱邦 wuling sgmw wulingqiche wl 缤果 宏光 星光 凯捷 佳辰 星辰 星驰", 7);
         register(map, "baojun", GROUP_SAIC, "上汽通用五菱宝骏汽车+",
-                "宝骏 宝骏汽车 宝骏汽车+ 上汽通用五菱 baojun baojunplus sgmw 云朵 云海 悦也 享境 kiwi 华境", 7);
+                "宝骏 宝骏汽车 宝骏汽车+ 上汽通用五菱 baojun baojunplus sgmw 云朵 云海 悦也 享境 kiwi 华境", 8);
         register(map, "onstar", GROUP_SAIC, "上汽通用安吉星（凯迪拉克 / 别克 / 雪佛兰）",
-                "安吉星 上汽通用 凯迪拉克 雪佛兰 别克 onstar cadillac chevrolet buick anjixing", 8);
+                "安吉星 上汽通用 凯迪拉克 雪佛兰 别克 onstar cadillac chevrolet buick anjixing", 9);
         register(map, "cadillac", GROUP_SAIC, "上汽通用凯迪拉克",
-                "凯迪拉克 上汽通用 cadillac mycadillac kaidilake iq傲歌 锐歌 ct5 xt5", 9);
+                "凯迪拉克 上汽通用 cadillac mycadillac kaidilake iq傲歌 锐歌 ct5 xt5", 10);
         register(map, "chevrolet", GROUP_SAIC, "上汽通用雪佛兰",
-                "雪佛兰 上汽通用 chevrolet mychevy xuefolan", 10);
+                "雪佛兰 上汽通用 chevrolet mychevy xuefolan", 11);
         register(map, "maxus", GROUP_SAIC, "上汽大通 MAXUS",
-                "上汽大通 大通 maxus shangqidatong", 11);
+                "上汽大通 大通 maxus shangqidatong", 12);
 
         // 3. 奇瑞控股集团
         register(map, "chery", GROUP_CHERY, "含风云 / 瑞虎 / 艾瑞泽",
@@ -405,7 +407,7 @@ final class BrandDirectory {
         if (containsAny(combined, "geely", "lynk", "zeekr", "volvo", "jidu", "jiyue", "polestar", "吉利", "领克", "极氪", "沃尔沃", "极越", "极星")) {
             return GROUP_GEELY;
         }
-        if (containsAny(combined, "saic", "roewe", "immotors", "zhiji", "svw", "shanghaionstar", "onstar", "buick", "cadillac", "chevrolet", "wuling", "linglingbang", "baojun", "上汽", "名爵", "荣威", "智己", "别克", "凯迪拉克", "雪佛兰", "五菱", "宝骏", "安吉星")) {
+        if (containsAny(combined, "saic", "roewe", "feifan", "rising", "rcar", "immotors", "zhiji", "svw", "shanghaionstar", "onstar", "buick", "cadillac", "chevrolet", "wuling", "linglingbang", "baojun", "上汽", "名爵", "荣威", "飞凡", "智己", "别克", "凯迪拉克", "雪佛兰", "五菱", "宝骏", "安吉星")) {
             return GROUP_SAIC;
         }
         if (containsAny(combined, "chery", "jetour", "exeed", "icar", "奇瑞", "捷途", "星途")) {
@@ -809,6 +811,7 @@ final class BrandDirectory {
         registerPublishedTwoWheel(map, "jinjian", "金箭智行", "com.jinjiankjjt.jjzx");
         registerPublished(map, "onstar", "安吉星", "com.shanghaionstar");
         registerPublished(map, "vwanhui", "大众安徽", "com.dssomobile.oneApp");
+        registerPublished(map, "feifan", "飞凡汽车", "com.saicmotor.r");
         return Map.copyOf(map);
     }
 

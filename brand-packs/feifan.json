@@ -1,0 +1,37 @@
+{
+  "schema": 2,
+  "id": "FEIFAN",
+  "name": "飞凡汽车",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "4.3.2",
+  "packageName": "com.saicmotor.r",
+  "provider": "com.rcar.module.launcherwidget.widget.VehicleMediumLauncherWidget",
+  "officialVersion": 20261130,
+  "certificate": "61d7d1518588158a3fad3058595feabcc4d61c05a73190700eb900deeabf9a68",
+  "layout": "launcherwidget_appwidget_vehicle_medium",
+  "icon": {
+    "path": "feifan/v1/icon.webp",
+    "sha256": "84b61a62fd74e8fb96c564de1cf7c70c9c1bdb36b001e54b95c622afa0fc5412"
+  },
+  "changeNotes": "新增飞凡汽车 4.3.2 中号小组件（VehicleMediumLauncherWidget）只读车况试装适配：支持续航里程、电量百分比与进度条、实车图及更新时间同步（官方底部按钮均为扫码/充电/换电/进车控页快捷跳转入口，已跳过扫码并严格按只读车况包处理）。",
+  "fields": {
+    "vehicleImage": "iv_vehicle_logo",
+    "login": "layout_visitor_view",
+    "total": "tv_mileage",
+    "electric": "tv_mileage",
+    "battery": "tv_battery",
+    "motion": "tv_tip",
+    "time": "tv_update_time"
+  },
+  "ownerLayout": {
+    "panel": "layout_content",
+    "loading": "pb_loading_unused",
+    "electricUnit": "tv_electric_unit_unused",
+    "fuelUnit": "tv_fuel_unit_unused",
+    "batteryUnit": "tv_battery_unit_unused",
+    "batteryBars": [
+      "progress_bar_battery"
+    ]
+  }
+}

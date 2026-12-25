@@ -19,6 +19,7 @@
 - [长安启源 v1](qiyuan-v1.brandpack)
 - [沃尔沃 v1](volvo-v1.brandpack)
 - [荣威 v2](roewe-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [飞凡汽车 v1](feifan-v1.brandpack)（仅车况 · 官方小组件按钮均为应用页面跳转入口）
 - [萤火虫 v1](firefly-v1.brandpack)
 - [智己汽车 v1](zhiji-v1.brandpack)
 - [红旗 v1](hongqi-v1.brandpack)
@@ -420,3 +421,7 @@
 - 官方 App：`com.dssomobile.oneApp`（`1.27.0` / `342014160` 及 `1.28.0` / `353020240`，签名证书 SHA-256 `1be5a57a9fddcc0edef663feaa27f8043e4ffcaee84cb888f3fe603d12736a89`）。
 - 小组件与执行路径：`OneAppWidgetBigProvider`（5×5 `ids_widget_layout_big`，兼容 5×3 `ids_widget_layout_mid`）。字节码确认点击走 `ACTION_FUN_CLICK` 广播 + `CommandWorkManager` / `FlutterBackgroundService` 后台执行，快照 `redirectedToOfficialApp: false`，因此保持 `foregroundLaunch: false`。
 - 纯车控卡片（无电量/续航/时间戳文本），`minPhoneVersionCode: 232`，通过 `timePolicy: "host_observed"` 与 `BrandPack.isVwAnhuiControlOnlyPanel` 放行；支持车锁、寻车、空调 3 项远程控车（槽位 4「充电中心」不映射为充电口盖开关）；未登录（`ll_status_no_login`）或无网络（`ll_status_no_net`）可见时自动拦截。
+
+## 飞凡汽车 v1（仅车况回读）
+
+官方 App 4.3.2（20261130，`com.saicmotor.r`，开发者与运营主体：飞凡汽车科技有限公司，备案号 `沪ICP备2021035610号-6A`），签名证书 SHA-256 为 `61d7d1518588158a3fad3058595feabcc4d61c05a73190700eb900deeabf9a68`（证书 DN `CN=ai, OU=donuu, O=donuu, L=hz, ST=zj, C=cn` 与 4.3.0 `20260915` 真机快照 1:1 一致）。优先适配官方 4×2 中号桌面小组件 `com.rcar.module.launcherwidget.widget.VehicleMediumLauncherWidget`（`260×120 dp`，布局 `launcherwidget_appwidget_vehicle_medium`）：支持纯电续航里程（`tv_mileage`）、电量百分比与进度条（`tv_battery` + `progress_bar_battery`）、实车车型图（`iv_vehicle_logo`，含 F7 / R7 / ER6 / MARVEL R）及更新时间（`tv_update_time`）同步，并在未登录访客层（`layout_visitor_view` / `tv_tip`）可见或车主层（`layout_content`）隐藏时自动拦截。官方小组件底部四枚图标（`iv_scan_qr_code` 扫码、`iv_vehicle_control` 进车控页、`iv_charge_battery` 充电地图、`iv_change_battery` 换电地图）与右上角 `layout_sign_in`（签到）均为官方 App 页面快捷入口而非直接控车开关，已严格跳过扫码槽位并按只读车况适配包（`readOnly`）处理，不伪造车控动作。
