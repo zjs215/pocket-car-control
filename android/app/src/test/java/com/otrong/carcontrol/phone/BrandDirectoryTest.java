@@ -201,6 +201,10 @@ public final class BrandDirectoryTest {
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "EZ-6"));
         assertEquals(Set.of("vwanhui"), searchSlugs(builtIns, catalog, "大众安徽"));
         assertEquals(Set.of("vwanhui"), searchSlugs(builtIns, catalog, "与众"));
+        assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "飞凡"));
+        assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "com.saicmotor.r"));
+        assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "F7"));
+        assertEquals(Set.of("roewe"), searchSlugs(builtIns, catalog, "荣威"));
     }
 
     @Test

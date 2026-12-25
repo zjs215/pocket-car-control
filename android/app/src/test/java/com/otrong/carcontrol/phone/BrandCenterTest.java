@@ -78,6 +78,7 @@ public final class BrandCenterTest {
             assertNull(pack.icon());
         }
         verifySchema2Pack("venucia", 1);
+        verifySchema2Pack("feifan", 1);
     }
 
     private static void verifySchema2Pack(String slug, int expectedVersion) throws Exception {
