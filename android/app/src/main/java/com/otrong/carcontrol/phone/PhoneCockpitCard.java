@@ -328,6 +328,74 @@ final class PhoneCockpitCard extends LinearLayout {
         return new TopCalibrationBarState(true, showTag || showBtn, tagText, showBtn, btnLabel);
     }
 
+    enum ArmStripAction {
+        NONE,
+        REQUEST_ARM,
+        REFRESH_READING,
+        REVEAL_OFFICIAL_CARD
+    }
+
+    record ArmStripState(boolean visible, String text, ArmStripAction action) {
+        static final ArmStripState HIDDEN = new ArmStripState(false, "", ArmStripAction.NONE);
+    }
+
+    static final String ARM_READY_PROMPT_TEXT =
+            "车控未开启 · 点此开启「允许车控」后可直接点击上方按键控车";
+    static final String UNREADY_REFRESH_PROMPT_TEXT =
+            "车况与按键待同步 · 点此刷新车况，或左滑卡片核对官方小组件";
+    static final String UNREADY_REFRESHING_PROMPT_TEXT =
+            "正在同步官方小组件 · 点此或左滑查看官方卡片状态";
+    static final String UNREADY_SWIPE_CHECK_PROMPT_TEXT =
+            "车况与按键待同步 · 点此或左滑核对官方小组件状态";
+    static final String UNREADY_LYNK_MARK_PROMPT_TEXT =
+            "车控按键待识别 · 请点击上方「待验证」槽位标记，或点此查看官方小组件";
+
+    /**
+     * Resolves visibility, honest guidance copy, and tap action for the bottom cockpit prompt strip.
+     * Ensures we never tell users to tap「允许车控」when {@code liveControls} has zero ready controls
+     * (where the「允许车控」button is disabled and {@code GarageApp.arm()} would reject arming).
+     */
+    static ArmStripState resolveArmStripState(
+            Model model,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            boolean manualRefreshSupported,
+            RefreshState refreshState) {
+        if (model == null
+                || model.readOnly()
+                || model.armed()
+                || model.tiles() == null
+                || model.tiles().isEmpty()) {
+            return ArmStripState.HIDDEN;
+        }
+        if (model.antiCrossoverBanner() != null && !model.antiCrossoverBanner().isEmpty()) {
+            return ArmStripState.HIDDEN;
+        }
+        boolean hasArmableControl = liveControls != null
+                && liveControls.values().stream().anyMatch(c -> c != null && c.ready());
+        if (hasArmableControl) {
+            return new ArmStripState(true, ARM_READY_PROMPT_TEXT, ArmStripAction.REQUEST_ARM);
+        }
+        boolean hasMarkableLynkTile = model.tiles().stream().anyMatch(
+                t -> t != null
+                        && t.slotAction() != null
+                        && t.slotAction().id.startsWith("lynk_")
+                        && "点此标记".equals(t.subtitle()));
+        if (hasMarkableLynkTile) {
+            return new ArmStripState(
+                    true, UNREADY_LYNK_MARK_PROMPT_TEXT, ArmStripAction.REVEAL_OFFICIAL_CARD);
+        }
+        if (refreshState == RefreshState.REFRESHING) {
+            return new ArmStripState(
+                    true, UNREADY_REFRESHING_PROMPT_TEXT, ArmStripAction.REVEAL_OFFICIAL_CARD);
+        }
+        if (manualRefreshSupported) {
+            return new ArmStripState(
+                    true, UNREADY_REFRESH_PROMPT_TEXT, ArmStripAction.REFRESH_READING);
+        }
+        return new ArmStripState(
+                true, UNREADY_SWIPE_CHECK_PROMPT_TEXT, ArmStripAction.REVEAL_OFFICIAL_CARD);
+    }
+
     static boolean canManualRefreshOfficialCard(
             BrandConfig brand,
             boolean hasRefreshButton,
@@ -1207,6 +1275,7 @@ final class PhoneCockpitCard extends LinearLayout {
             this.widgetContainer = Objects.requireNonNull(widgetContainer, "widgetContainer");
             this.cockpitCard = Objects.requireNonNull(cockpitCard, "cockpitCard");
             this.onUserSelectedCockpit = onUserSelectedCockpit == null ? wantCockpit -> {} : onUserSelectedCockpit;
+            this.cockpitCard.setOnRevealOfficialCardClicked(() -> selectPageFromUser(false));
             this.widgetTargetHeightPx = Math.max(1, initialWidgetHeightPx);
             float density = context.getResources().getDisplayMetrics().density;
             this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -1655,6 +1724,8 @@ final class PhoneCockpitCard extends LinearLayout {
     private Consumer<FleetCapsuleModel> onFleetCapsuleLongPressed = capsule -> {};
     private Runnable onAntiCrossoverBannerClicked = () -> {};
     private Runnable onOpenGarageManagerClicked = () -> {};
+    private Runnable onRevealOfficialCardClicked = () -> {};
+    private ArmStripAction activeArmStripAction = ArmStripAction.NONE;
 
     private final LinearLayout fleetHeaderSection;
     private final HorizontalScrollView fleetCapsuleScroll;
@@ -1925,12 +1996,12 @@ final class PhoneCockpitCard extends LinearLayout {
 
         // 5. Optional Unarmed Prompt Strip
         armHintStrip = new TextView(context);
-        armHintStrip.setText("车控未开启 · 点此开启「允许车控」后可直接点击上方按键控车");
+        armHintStrip.setText(ARM_READY_PROMPT_TEXT);
         armHintStrip.setTextSize(12f);
         armHintStrip.setGravity(Gravity.CENTER);
         armHintStrip.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
         armHintStrip.setFocusable(true);
-        armHintStrip.setOnClickListener(v -> this.onRequestArmClicked.run());
+        armHintStrip.setOnClickListener(v -> handleArmStripClicked());
         ui.themeStyles().bind(armHintStrip, (view, palette) -> styleArmStrip((TextView) view, palette));
         LayoutParams armLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         armLp.topMargin = ui.dp(9);
@@ -2035,8 +2106,7 @@ final class PhoneCockpitCard extends LinearLayout {
                 app, this.lastRenderedControls, keepAssetsStable, activePalette == ThemeStyles.DAY);
         renderControlTiles(model.tiles(), scale, model.refreshEnabled(), officialIcons);
 
-        boolean showArmPrompt = !model.readOnly() && !model.armed() && !model.tiles().isEmpty();
-        armHintStrip.setVisibility(showArmPrompt ? View.VISIBLE : View.GONE);
+        syncArmStripVisuals();
     }
 
     static boolean shouldRetainPreviousAutoCarBitmap(
@@ -2790,6 +2860,35 @@ final class PhoneCockpitCard extends LinearLayout {
         refreshCapsuleView.setContentDescription(manualRefreshSupported
                 ? ("刷新车况，当前状态：" + spec.text())
                 : ("自动同步车况：" + spec.text()));
+        syncArmStripVisuals();
+    }
+
+    void setOnRevealOfficialCardClicked(Runnable callback) {
+        this.onRevealOfficialCardClicked = callback == null ? () -> {} : callback;
+    }
+
+    private void handleArmStripClicked() {
+        switch (activeArmStripAction) {
+            case REQUEST_ARM -> this.onRequestArmClicked.run();
+            case REFRESH_READING -> this.onRefreshClicked.run();
+            case REVEAL_OFFICIAL_CARD -> this.onRevealOfficialCardClicked.run();
+            case NONE -> {
+                // No-op when hidden.
+            }
+        }
+    }
+
+    private void syncArmStripVisuals() {
+        ArmStripState state = resolveArmStripState(
+                lastRenderedModel, lastRenderedControls, manualRefreshSupported, refreshState);
+        this.activeArmStripAction = state.action();
+        if (!state.visible()) {
+            armHintStrip.setVisibility(View.GONE);
+            return;
+        }
+        armHintStrip.setText(state.text());
+        armHintStrip.setContentDescription(state.text());
+        armHintStrip.setVisibility(View.VISIBLE);
     }
 
     private void styleStudioHexButton(StudioHexButtonView view, ThemeStyles.Palette palette) {
