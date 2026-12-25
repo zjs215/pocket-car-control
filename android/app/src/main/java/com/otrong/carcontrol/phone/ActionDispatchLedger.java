@@ -7,7 +7,8 @@ import java.util.Map;
 
 /**
  * Pure in-memory ledger for {@link ActionRouter}: owns request receipt deduplication,
- * bounded dispatch history, and monotonic manual (non-proximity) dispatch sequencing.
+ * bounded dispatch history, monotonic manual (non-proximity) dispatch sequencing, and
+ * per-card effective lock/unlock direction tracking for separate-button NFC/URI toggles.
  */
 final class ActionDispatchLedger {
     static final int MAX_RECEIPTS = 24;
@@ -15,11 +16,18 @@ final class ActionDispatchLedger {
 
     record RequestKey(ModuleRegistry.Wear transport, String device, String id) {}
     record Receipt(BandMessage request, String state, String note) {}
+    record EffectiveLockStamp(int cardId,
+                              long widgetRevision,
+                              String preDispatchMotion,
+                              long dispatchedWallMs,
+                              ControlDirection direction,
+                              boolean fromCommandDispatch) {}
 
     private final Map<RequestKey, Receipt> receipts = new LinkedHashMap<>();
     private final List<ActionRouter.DispatchHistoryEntry> history = new ArrayList<>();
     private long nonProximityDispatchSeq;
     private ControlDirection lastNonProximityLockDirection;
+    private EffectiveLockStamp effectiveLockStamp;
 
     static RequestKey keyOf(WearTransport.Session session, String requestId) {
         return new RequestKey(session.transport(), session.node(), requestId);
@@ -79,6 +87,65 @@ final class ActionDispatchLedger {
 
     ControlDirection lastNonProximityLockDirection() {
         return lastNonProximityLockDirection;
+    }
+
+    void recordEffectiveLockDispatch(int cardId,
+                                     long widgetRevision,
+                                     String preDispatchMotion,
+                                     long dispatchedWallMs,
+                                     ControlDirection direction) {
+        if (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK) {
+            return;
+        }
+        String cleanMotion = preDispatchMotion == null ? "" : preDispatchMotion.trim();
+        effectiveLockStamp = new EffectiveLockStamp(
+                cardId, widgetRevision, cleanMotion, dispatchedWallMs, direction, true);
+    }
+
+    void observeInferredLocked(int cardId, long widgetRevision, String motion, long observedWallMs) {
+        String cleanMotion = motion == null ? "" : motion.trim();
+        effectiveLockStamp = new EffectiveLockStamp(
+                cardId, widgetRevision, cleanMotion, observedWallMs, ControlDirection.LOCK, false);
+    }
+
+    void onOfficialLockControlFailure(int cardId, long failedWidgetRevision, ControlDirection failedDirection) {
+        if (effectiveLockStamp == null || effectiveLockStamp.cardId() != cardId) {
+            return;
+        }
+        if (failedWidgetRevision >= 0L
+                && effectiveLockStamp.widgetRevision() >= 0L
+                && effectiveLockStamp.widgetRevision() != failedWidgetRevision) {
+            return;
+        }
+        if (failedDirection == ControlDirection.LOCK) {
+            effectiveLockStamp = new EffectiveLockStamp(
+                    cardId,
+                    effectiveLockStamp.widgetRevision(),
+                    effectiveLockStamp.preDispatchMotion(),
+                    effectiveLockStamp.dispatchedWallMs(),
+                    ControlDirection.UNLOCK,
+                    false);
+        } else if (failedDirection == ControlDirection.UNLOCK) {
+            effectiveLockStamp = new EffectiveLockStamp(
+                    cardId,
+                    effectiveLockStamp.widgetRevision(),
+                    effectiveLockStamp.preDispatchMotion(),
+                    effectiveLockStamp.dispatchedWallMs(),
+                    ControlDirection.LOCK,
+                    false);
+        }
+    }
+
+    EffectiveLockStamp effectiveLockStampForCard(int cardId) {
+        if (effectiveLockStamp == null) return null;
+        if (cardId >= 0 && effectiveLockStamp.cardId() >= 0 && effectiveLockStamp.cardId() != cardId) {
+            return null;
+        }
+        return effectiveLockStamp;
+    }
+
+    void clearEffectiveLockState() {
+        effectiveLockStamp = null;
     }
 
     List<ActionRouter.DispatchHistoryEntry> recentDispatches() {
