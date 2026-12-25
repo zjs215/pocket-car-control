@@ -311,33 +311,47 @@ final class InstallerMiuixPrimitives {
         });
     }
 
+    static boolean canApplyWindowBarAppearance(boolean hasWindow, boolean hasDecorView) {
+        return hasWindow && hasDecorView;
+    }
+
     @SuppressWarnings("deprecation")
     static void applySystemBarAppearance(Activity activity, Palette palette) {
         if (activity == null || palette == null) return;
         Window window = activity.getWindow();
-        if (window == null) return;
+        // Guard against Xiaomi HyperOS MiuiPhoneWindow cold-launch crash (PR #346):
+        // never call getInsetsController() or touch DecorView before setContentView attaches DecorView.
+        if (window == null || window.peekDecorView() == null) return;
         boolean day = palette.day();
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.setNavigationBarContrastEnforced(false);
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(day ? mask : 0, mask);
+        try {
+            int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : palette.bg();
+            window.setStatusBarColor(barColor);
+            window.setNavigationBarColor(barColor);
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.setStatusBarContrastEnforced(false);
+                window.setNavigationBarContrastEnforced(false);
             }
-        } else {
-            View decor = window.getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            if (day) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    controller.setSystemBarsAppearance(day ? mask : 0, mask);
+                }
             } else {
-                flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                View decor = window.peekDecorView();
+                if (decor != null) {
+                    int flags = decor.getSystemUiVisibility();
+                    if (day) {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    } else {
+                        flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
             }
-            decor.setSystemUiVisibility(flags);
+        } catch (Throwable ignored) {
+            // Best-effort system bar appearance on custom OEM Window implementations.
         }
     }
 

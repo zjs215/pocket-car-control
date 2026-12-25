@@ -72,6 +72,7 @@ public final class InstallerActivity extends Activity {
     private BundledPackages packages;
     private InstallPackages installPackages;
     private FrameLayout rootFrame;
+    private FrameLayout sceneLayer;
     private ScrollView scroll;
     private LinearLayout content;
     private InstallerMiuixPrimitives.AnchoredGlassBarHost topGlassHost;
@@ -87,6 +88,7 @@ public final class InstallerActivity extends Activity {
     private WorkspaceTab activeTab = WorkspaceTab.PHONE;
     private boolean userManuallySwitchedTab;
     private boolean initialAutoTabApplied;
+    private boolean screenInitializationComplete;
     private int insetLeft;
     private int insetTop;
     private int insetRight;
@@ -159,8 +161,15 @@ public final class InstallerActivity extends Activity {
     @Override
     public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                getWindow().setDecorFitsSystemWindows(false);
+                getWindow().setStatusBarContrastEnforced(false);
+                getWindow().setNavigationBarContrastEnforced(false);
+            } catch (Throwable ignored) {
+            }
+        }
         uiKit = new InstallerUiKit(this, deviceSettings());
-        InstallerMiuixPrimitives.applySystemBarAppearance(this, uiKit.palette());
 
         try {
             appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -195,6 +204,7 @@ public final class InstallerActivity extends Activity {
 
         initControllers(bandDiagnostics, savedState);
         createScreen();
+        screenInitializationComplete = true;
         applyCompanionLaunchIntent(getIntent(), savedState == null);
         releaseController.registerPhoneResults();
         bandController.registerLinkEvents();
@@ -415,7 +425,12 @@ public final class InstallerActivity extends Activity {
 
     private void createScreen() {
         rootFrame = new FrameLayout(this);
-        uiKit.bind(rootFrame, (v, p) -> {
+        uiKit.bind(rootFrame, (v, p) -> v.setBackgroundColor(p.bg()));
+
+        // Dedicated sceneLayer holds Aurora backdrop + scroll content (sibling of top/bottom glass hosts,
+        // matching MainActivity / LedgerScreen / BrandCenterUi for zero-recursion live RenderEffect blur).
+        sceneLayer = new FrameLayout(this);
+        uiKit.bind(sceneLayer, (v, p) -> {
             if (p.glassEnabled()) {
                 v.setBackground(new InstallerMiuixPrimitives.AuroraGlassBackdropDrawable(p.day()));
             } else {
@@ -433,7 +448,9 @@ public final class InstallerActivity extends Activity {
         content.setFocusableInTouchMode(true);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        rootFrame.addView(scroll, new FrameLayout.LayoutParams(
+        sceneLayer.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootFrame.addView(sceneLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Pinned Collapsing Frosted-Glass Top Bar (Title + Readiness Pill + Theme Button + 2-Tab Bar)
@@ -498,7 +515,9 @@ public final class InstallerActivity extends Activity {
         createQuarkSoftFooter(content);
 
         setContentView(rootFrame);
+        InstallerMiuixPrimitives.applySystemBarAppearance(this, uiKit.palette());
         applyInsetsAndDynamicPadding();
+        updateScrollViewportPadding();
         attachCollapsingHeaderScroll();
 
         releaseController.bindViews(updateSource, selfUpdatePanel, selfUpdateText,
@@ -548,8 +567,8 @@ public final class InstallerActivity extends Activity {
 
     private TextView createPinnedTopGlassBar() {
         topGlassHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(26), 0f);
-        topBlurView.setSourceView(scroll);
+        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), 0f);
+        topBlurView.setSourceView(sceneLayer);
         topGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -581,7 +600,14 @@ public final class InstallerActivity extends Activity {
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         icon.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(10));
+                int w = view.getWidth();
+                int h = view.getHeight();
+                if (w <= 0 || h <= 0) {
+                    outline.setRect(0, 0, 0, 0);
+                    return;
+                }
+                float cr = InstallerMiuixPrimitives.clampedCornerRadius(w, h, dp(10));
+                outline.setRoundRect(0, 0, w, h, cr);
             }
         });
         icon.setClipToOutline(true);
@@ -664,8 +690,8 @@ public final class InstallerActivity extends Activity {
 
     private BandDockRefs createFixedBottomStatusDock() {
         bottomDockHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(24), dp(22));
-        bottomBlurView.setSourceView(scroll);
+        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), dp(22));
+        bottomBlurView.setSourceView(sceneLayer);
         bottomDockHost.addView(bottomBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1630,7 +1656,7 @@ public final class InstallerActivity extends Activity {
                 }
             }
         }
-        if (!initialAutoTabApplied && !userManuallySwitchedTab && packages != null) {
+        if (screenInitializationComplete && !initialAutoTabApplied && !userManuallySwitchedTab && packages != null) {
             initialAutoTabApplied = true;
             boolean phoneInstalled = installedPhone != null;
             boolean phoneHasUpdate = phoneUpdate != null && phoneUpdate.comparison() == AppUpdate.Comparison.UPDATE;
@@ -1923,22 +1949,17 @@ public final class InstallerActivity extends Activity {
         syncBottomDockVisibility();
     }
 
-    @SuppressWarnings("deprecation")
     private void applyInsetsAndDynamicPadding() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
         rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets safe = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                insetLeft = safe.left;
-                insetTop = safe.top;
-                insetRight = safe.right;
-                insetBottom = safe.bottom;
-            } else {
-                insetLeft = insets.getSystemWindowInsetLeft();
-                insetTop = insets.getSystemWindowInsetTop();
-                insetRight = insets.getSystemWindowInsetRight();
-                insetBottom = insets.getSystemWindowInsetBottom();
-            }
+            android.graphics.Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            insetLeft = safe.left;
+            insetTop = safe.top;
+            insetRight = safe.right;
+            insetBottom = safe.bottom;
             if (topHeaderContent != null) {
                 topHeaderContent.setPadding(
                         dp(16) + insetLeft,

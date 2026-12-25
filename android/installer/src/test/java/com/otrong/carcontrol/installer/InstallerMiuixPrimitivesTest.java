@@ -4,6 +4,14 @@ import android.content.res.Configuration;
 
 import org.junit.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -169,5 +177,119 @@ public final class InstallerMiuixPrimitivesTest {
         NearbyBandPicker.Entry unnamed = new NearbyBandPicker.Entry("A2:10:20:30:40:01", "", true, -60);
         assertEquals("未广播名称的设备", unnamed.displayTitle());
         assertEquals("未广播名称的设备\nA2:10:20:30:40:01  ·  已配对", unnamed.label());
+    }
+
+    @Test
+    public void startupNeverTouchesSystemBarsBeforeSetContentViewAndIsolatesSceneLayer() throws IOException {
+        assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(false, true));
+        assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, false));
+        assertTrue(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, true));
+
+        Path primitivesPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerMiuixPrimitives.java");
+        String primitivesSrc = readUtf8(primitivesPath);
+        int applyMethodStart = primitivesSrc.indexOf("static void applySystemBarAppearance(");
+        assertTrue("applySystemBarAppearance must exist", applyMethodStart >= 0);
+        int peekDecorIdx = primitivesSrc.indexOf("window.peekDecorView() == null", applyMethodStart);
+        int insetsControllerIdx = primitivesSrc.indexOf("window.getInsetsController()", applyMethodStart);
+        assertTrue("applySystemBarAppearance must guard window.peekDecorView() == null before getInsetsController()",
+                peekDecorIdx > applyMethodStart && insetsControllerIdx > peekDecorIdx);
+
+        Path activityPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java");
+        String activitySrc = readUtf8(activityPath);
+
+        int onCreateStart = activitySrc.indexOf("public void onCreate(Bundle savedState)");
+        int onCreateEnd = activitySrc.indexOf("public void onConfigurationChanged(", onCreateStart);
+        assertTrue("InstallerActivity.onCreate boundaries must exist", onCreateStart >= 0 && onCreateEnd > onCreateStart);
+        String onCreateBody = activitySrc.substring(onCreateStart, onCreateEnd);
+        assertFalse("onCreate must NOT call applySystemBarAppearance directly before createScreen()/setContentView",
+                onCreateBody.contains("applySystemBarAppearance("));
+
+        int createScreenStart = activitySrc.indexOf("private void createScreen()");
+        int createScreenEnd = activitySrc.indexOf("private TextView createPinnedTopGlassBar()", createScreenStart);
+        assertTrue("createScreen boundaries must exist", createScreenStart >= 0 && createScreenEnd > createScreenStart);
+        String createScreenBody = activitySrc.substring(createScreenStart, createScreenEnd);
+        int setContentIdx = createScreenBody.indexOf("setContentView(rootFrame);");
+        int applyBarIdx = createScreenBody.indexOf("InstallerMiuixPrimitives.applySystemBarAppearance(");
+        assertTrue("setContentView(rootFrame) must precede applySystemBarAppearance inside createScreen()",
+                setContentIdx >= 0 && applyBarIdx > setContentIdx);
+
+        assertTrue("topBlurView must sample dedicated sceneLayer",
+                activitySrc.contains("topBlurView.setSourceView(sceneLayer);"));
+        assertTrue("bottomBlurView must sample dedicated sceneLayer",
+                activitySrc.contains("bottomBlurView.setSourceView(sceneLayer);"));
+        assertFalse("BackdropBlurView must never sample ScrollView directly",
+                activitySrc.contains(".setSourceView(scroll)"));
+    }
+
+    @Test
+    public void originalPurpleAdaptiveLauncherIconIsPreservedUnmodified() throws IOException {
+        Path adaptiveXmlPath = resolveInstallerFile("src/main/res/mipmap-anydpi-v26/ic_installer.xml");
+        String adaptiveXml = readUtf8(adaptiveXmlPath);
+        assertTrue("ic_installer.xml must use original installer_icon_violet_background",
+                adaptiveXml.contains("@drawable/installer_icon_violet_background"));
+        assertTrue("ic_installer.xml must use original installer_icon_violet_foreground",
+                adaptiveXml.contains("@drawable/installer_icon_violet_foreground"));
+
+        Path violetBg = resolveInstallerFile("src/main/res/drawable-nodpi/installer_icon_violet_background.png");
+        Path violetFg = resolveInstallerFile("src/main/res/drawable-nodpi/installer_icon_violet_foreground.png");
+        assertPngHeaderAndSize(violetBg, 12371);
+        assertPngHeaderAndSize(violetFg, 4599);
+
+        Path installerDir = resolveInstallerDir();
+        assertFalse("Custom vector ic_installer_bg.xml must not override original icon",
+                Files.exists(installerDir.resolve("src/main/res/drawable/ic_installer_bg.xml")));
+        assertFalse("Custom vector ic_installer_fg.xml must not override original icon",
+                Files.exists(installerDir.resolve("src/main/res/drawable/ic_installer_fg.xml")));
+    }
+
+    @Test
+    public void uiKitDeduplicatesPerViewBindingsInPlace() {
+        Map<Object, String> store = new HashMap<Object, String>();
+        Object pillKey = new Object();
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "WARNING");
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "ACCENT");
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "SUCCESS");
+        assertEquals(1, store.size());
+        assertEquals("SUCCESS", store.get(pillKey));
+    }
+
+    private static void assertPngHeaderAndSize(Path pngPath, int expectedSizeBytes) throws IOException {
+        byte[] bytes = Files.readAllBytes(pngPath);
+        assertEquals("Original icon PNG byte length must remain unmodified: " + pngPath,
+                expectedSizeBytes, bytes.length);
+        assertEquals((byte) 0x89, bytes[0]);
+        assertEquals((byte) 'P', bytes[1]);
+        assertEquals((byte) 'N', bytes[2]);
+        assertEquals((byte) 'G', bytes[3]);
+    }
+
+    private static Path resolveInstallerDir() {
+        String[] candidates = new String[]{
+                ".",
+                "installer",
+                "android/installer",
+                "../installer"
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            Path dir = Paths.get(candidates[i]);
+            if (Files.exists(dir.resolve("src/main/AndroidManifest.xml"))
+                    && Files.exists(dir.resolve("src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java"))) {
+                return dir;
+            }
+        }
+        throw new AssertionError("Unable to locate android/installer module root from cwd="
+                + Paths.get(".").toAbsolutePath());
+    }
+
+    private static Path resolveInstallerFile(String relativePath) {
+        Path file = resolveInstallerDir().resolve(relativePath);
+        assertTrue("Expected file to exist: " + file.toAbsolutePath(), Files.exists(file));
+        return file;
+    }
+
+    private static String readUtf8(Path path) throws IOException {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
     }
 }

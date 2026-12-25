@@ -28,10 +28,11 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -48,12 +49,9 @@ final class InstallerUiKit {
         WARNING
     }
 
-    private record ViewBinding(WeakReference<View> viewRef,
-                               BiConsumer<View, InstallerMiuixPrimitives.Palette> binder) {}
-
     private final Activity activity;
     private final SharedPreferences prefs;
-    private final List<ViewBinding> bindings = new ArrayList<>();
+    private final Map<View, BiConsumer<View, InstallerMiuixPrimitives.Palette>> bindings = new WeakHashMap<>();
     private final List<Consumer<InstallerMiuixPrimitives.Palette>> listeners = new ArrayList<>();
     private InstallerMiuixPrimitives.ThemeMode themeMode;
     private boolean glassEnabled;
@@ -106,12 +104,17 @@ final class InstallerUiKit {
         return themeMode;
     }
 
+    static <K, V> void putDeduplicatedBinding(Map<K, V> store, K key, V binder) {
+        if (store == null || key == null || binder == null) return;
+        store.put(key, binder);
+    }
+
     void refreshTheme() {
         this.glassEnabled = InstallerMiuixPrimitives.isGlassEnabled(prefs);
         this.palette = resolveCurrentPalette();
         InstallerMiuixPrimitives.applySystemBarAppearance(activity, palette);
         rebindAll();
-        for (Consumer<InstallerMiuixPrimitives.Palette> listener : listeners) {
+        for (Consumer<InstallerMiuixPrimitives.Palette> listener : new ArrayList<>(listeners)) {
             listener.accept(palette);
         }
     }
@@ -124,20 +127,19 @@ final class InstallerUiKit {
 
     <T extends View> T bind(T view, BiConsumer<View, InstallerMiuixPrimitives.Palette> binder) {
         if (view == null || binder == null) return view;
-        bindings.add(new ViewBinding(new WeakReference<>(view), binder));
+        putDeduplicatedBinding(bindings, view, binder);
         binder.accept(view, palette);
         return view;
     }
 
     private void rebindAll() {
-        Iterator<ViewBinding> it = bindings.iterator();
-        while (it.hasNext()) {
-            ViewBinding binding = it.next();
-            View target = binding.viewRef().get();
-            if (target == null) {
-                it.remove();
-            } else {
-                binding.binder().accept(target, palette);
+        List<Map.Entry<View, BiConsumer<View, InstallerMiuixPrimitives.Palette>>> snapshot =
+                new ArrayList<>(bindings.entrySet());
+        for (Map.Entry<View, BiConsumer<View, InstallerMiuixPrimitives.Palette>> entry : snapshot) {
+            View target = entry.getKey();
+            BiConsumer<View, InstallerMiuixPrimitives.Palette> binder = entry.getValue();
+            if (target != null && binder != null) {
+                binder.accept(target, palette);
             }
         }
     }
@@ -536,7 +538,7 @@ final class InstallerUiKit {
         SegmentedCapsuleBar(Context context, CharSequence[] labels, boolean scrollable) {
             super(context);
             this.scrollable = scrollable;
-            this.baseLabels = labels.clone();
+            this.baseLabels = Arrays.copyOf(labels, labels.length);
             this.badgeFlags = new boolean[labels.length];
 
             track = new LinearLayout(context);
