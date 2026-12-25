@@ -30,6 +30,7 @@ import java.util.Set;
 
 public final class GarageApp extends Application {
     final OfficialKeyNotifications galaxyKeyNotifications = new OfficialKeyNotifications();
+    final FeedbackDiagnosticProbes diagnosticProbes = new FeedbackDiagnosticProbes();
     static final String DEFAULT_VEHICLE_NAME = "我的座驾";
     private static final String TAG = "GarageApp";
     private static final DateTimeFormatter OFFICIAL_STATUS_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm");
@@ -1399,8 +1400,16 @@ public final class GarageApp extends Application {
                 link.blueOsStatus(),
                 link.hasZeppTarget(),
                 link.zeppStatus());
+        long nowMs = System.currentTimeMillis();
         String crashSection = crashRecovery == null
-                ? "" : crashRecovery.formatDiagnosticSection(System.currentTimeMillis());
+                ? "" : crashRecovery.formatDiagnosticSection(nowMs);
+        WearDiagnostics.ExtendedProbeSections extendedProbes = new WearDiagnostics.ExtendedProbeSections(
+                FeedbackDiagnosticProbes.collectKeepAliveSection(this),
+                FeedbackDiagnosticProbes.collectActiveConfigDigestSection(this),
+                FeedbackDiagnosticProbes.collectTargetProviderCatalogSection(this, needsBrandSelection() ? null : brand),
+                diagnosticProbes.controlTraces().formatSection(),
+                FeedbackDiagnosticProbes.collectBleKeyBlackboxSection(this, nowMs),
+                diagnosticProbes.wearWireRing().formatSection());
         return WearDiagnostics.formatSanitizedDiagnosticBundle(
                 BuildConfig.VERSION_NAME,
                 Build.VERSION.SDK_INT,
@@ -1412,6 +1421,7 @@ public final class GarageApp extends Application {
                 link.isAuthorizing(),
                 wearPeerSection,
                 snapshot,
+                extendedProbes,
                 actions.recentDispatches(),
                 brand == BrandConfig.LYNKCO ? lynkKey.recentTransitions()
                         : genericKey.supportedForCurrentBrand() ? genericKey.recentTransitions()
@@ -1845,6 +1855,8 @@ public final class GarageApp extends Application {
     }
 
     private void onWearDisconnected(WearTransport.Session session) {
+        diagnosticProbes.wearWireRing().recordInbound(
+                System.currentTimeMillis(), session, "disconnect", "穿戴会话断开");
         actions.disconnect(session);
         link.sessions().onDisconnected(session);
         if (themeSync.disconnected(session)) {
@@ -2250,6 +2262,16 @@ public final class GarageApp extends Application {
             BandMessage request = BandMessage.decode(data);
             if (request == null) return;
             link.confirm(session);
+            if (!"car_image".equals(request.type())
+                    && !"control_icon".equals(request.type())
+                    && !BandMessage.THEME_ASSET_FEATURE.equals(request.type())) {
+                String reqDetail = "hello".equals(request.type())
+                        ? ("ver=" + request.bandApp() + " lite=" + request.lite())
+                        : (request.action() != null ? ("action=" + request.action().id)
+                                : (!request.vehicleId().isEmpty() ? "vehicleSwitch" : ""));
+                diagnosticProbes.wearWireRing().recordInbound(
+                        System.currentTimeMillis(), session, request.type(), reqDetail);
+            }
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
                 case "hello" -> {
@@ -2409,6 +2431,13 @@ public final class GarageApp extends Application {
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
+        if (!"status".equals(request.type()) || !"ready".equals(state)) {
+            String outDetail = "req=" + request.type()
+                    + (request.action() == null ? "" : ("/" + request.action().id))
+                    + (note == null || note.isEmpty() ? "" : (" · " + note));
+            diagnosticProbes.wearWireRing().recordOutbound(
+                    System.currentTimeMillis(), session, state, outDetail);
+        }
         if ("prepare".equals(request.type()) && !"confirm".equals(state)) {
             note("操作暂不可用", request.action().label + " · " + note, true);
         }
@@ -2512,6 +2541,8 @@ public final class GarageApp extends Application {
         link.send(session, text,
                 reason -> {
                     Log.i(TAG, "event=reply_send_failed id=" + id + " reason=" + reason);
+                    diagnosticProbes.wearWireRing().recordOutbound(
+                            System.currentTimeMillis(), session, "send_failed", "id=" + id + " · " + reason);
                     note("手环回复发送失败", "请求 " + id + " · " + reason, true);
                 });
     }

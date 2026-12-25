@@ -24,8 +24,10 @@ import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Native dark/light adaptive dialog for submitting user feedback, sanitized runtime diagnostics,
@@ -141,6 +143,12 @@ final class FeedbackDialog {
         addWithTopMargin(body, row1, dp(activity, 8));
         addWithTopMargin(body, row2, dp(activity, 6));
 
+        TextView symptomHeader = makeText(activity, "常见现象（点选免打字快速归类，可多选）", 12.2f, palette.muted(), false);
+        addWithTopMargin(body, symptomHeader, dp(activity, 12));
+        LinearLayout symptomContainer = new LinearLayout(dialogs.context());
+        symptomContainer.setOrientation(LinearLayout.VERTICAL);
+        addWithTopMargin(body, symptomContainer, dp(activity, 6));
+
         TextView descLabel = makeText(activity, "问题描述", 13.5f, palette.ink(), true);
         addWithTopMargin(body, descLabel, dp(activity, 14));
 
@@ -209,6 +217,54 @@ final class FeedbackDialog {
         final UnlistedWidgetAdvisor.SnapshotAudit[] currentAuditRef =
                 new UnlistedWidgetAdvisor.SnapshotAudit[]{null};
         final List<View> dynamicInteractiveViews = new ArrayList<>();
+        final List<TextView> symptomChipViews = new ArrayList<>();
+        final Set<String> selectedSymptoms = new LinkedHashSet<>(
+                FeedbackUploader.extractSelectedSymptomTags(
+                        initialSummary,
+                        FeedbackUploader.symptomPresetsForCategory(selectedCategory[0])));
+
+        Runnable renderSymptomSection = new Runnable() {
+            @Override
+            public void run() {
+                symptomContainer.removeAllViews();
+                symptomChipViews.clear();
+                List<String> presets = FeedbackUploader.symptomPresetsForCategory(selectedCategory[0]);
+                for (int r = 0; r < presets.size(); r += 2) {
+                    LinearLayout sRow = makeRow(activity);
+                    for (int c = 0; c < 2; c++) {
+                        int idx = r + c;
+                        if (idx >= presets.size()) {
+                            View sp = new View(dialogs.context());
+                            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
+                            if (c > 0) spLp.setMarginStart(dp(activity, 6));
+                            sRow.addView(sp, spLp);
+                            continue;
+                        }
+                        String label = presets.get(idx);
+                        boolean active = selectedSymptoms.contains(label);
+                        TextView sChip = makeSymptomChip(activity, label, active, palette);
+                        sChip.setOnClickListener(v -> {
+                            if (selectedSymptoms.contains(label)) {
+                                selectedSymptoms.remove(label);
+                            } else {
+                                selectedSymptoms.add(label);
+                            }
+                            String updated = FeedbackUploader.applySymptomTags(
+                                    textOf(summaryInput), new ArrayList<>(selectedSymptoms));
+                            summaryInput.setText(updated);
+                            summaryInput.setSelection(summaryInput.getText().length());
+                            this.run();
+                        });
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        if (c > 0) lp.setMarginStart(dp(activity, 6));
+                        sRow.addView(sChip, lp);
+                        symptomChipViews.add(sChip);
+                    }
+                    addWithTopMargin(symptomContainer, sRow, r == 0 ? 0 : dp(activity, 6));
+                }
+            }
+        };
 
         Runnable renderSnapshotSection = () -> {
             FeedbackUploader.Category cat = selectedCategory[0];
@@ -242,8 +298,10 @@ final class FeedbackDialog {
                     final UnlistedWidgetAdvisor.SnapshotAudit resolvedAudit = audit;
 
                     String existingText = textOf(summaryInput);
-                    if (existingText.isBlank()) {
-                        String prefill = FeedbackUploader.buildUnlistedAdaptPrefill(plan.brief(), "");
+                    if (existingText.isBlank()
+                            || (!selectedSymptoms.isEmpty()
+                                    && FeedbackUploader.applySymptomTags(existingText, List.of()).isBlank())) {
+                        String prefill = FeedbackUploader.buildUnlistedAdaptPrefill(plan.brief(), existingText);
                         if (!prefill.isEmpty()) {
                             summaryInput.setText(prefill);
                             summaryInput.setSelection(summaryInput.getText().length());
@@ -510,11 +568,19 @@ final class FeedbackDialog {
             FeedbackUploader.Category cat = allCats[i];
             chipViews.get(i).setOnClickListener(v -> {
                 if (selectedCategory[0] == cat) return;
+                if (!selectedSymptoms.isEmpty()) {
+                    selectedSymptoms.clear();
+                    String cleaned = FeedbackUploader.applySymptomTags(textOf(summaryInput), List.of());
+                    summaryInput.setText(cleaned);
+                    summaryInput.setSelection(summaryInput.getText().length());
+                }
                 selectedCategory[0] = cat;
                 refreshCategoryChips(activity, chipViews, allCats, selectedCategory[0], palette);
+                renderSymptomSection.run();
                 renderSnapshotSection.run();
             });
         }
+        renderSymptomSection.run();
         renderSnapshotSection.run();
 
         Button submitBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -536,8 +602,10 @@ final class FeedbackDialog {
                         withDiag,
                         withSnap ? currentResolvedSnapRef[0] : "");
 
+                List<View> allInteractive = new ArrayList<>(dynamicInteractiveViews);
+                allInteractive.addAll(symptomChipViews);
                 setFormEnabled(false, submitBtn, cancelBtn, summaryInput, contactInput,
-                        attachDiagCheck, dynamicInteractiveViews, chipViews);
+                        attachDiagCheck, allInteractive, chipViews);
                 submitBtn.setText("正在加密上传…");
 
                 Thread worker = new Thread(() -> {
@@ -868,6 +936,39 @@ final class FeedbackDialog {
         TextView link = makeText(activity, label, 13f, color, true);
         link.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 4), dp(activity, 8));
         return link;
+    }
+
+    private static TextView makeSymptomChip(Activity activity,
+                                            String label,
+                                            boolean selected,
+                                            ThemeStyles.Palette palette) {
+        TextView chip = new TextView(activity);
+        chip.setText(selected ? ("✓ " + label) : label);
+        chip.setTextSize(12f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinHeight(dp(activity, 33));
+        chip.setPadding(dp(activity, 8), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+        float density = activity.getResources().getDisplayMetrics().density;
+        if (selected) {
+            int accent = palette.accent();
+            int softFill = Color.argb(day ? 34 : 52, Color.red(accent), Color.green(accent), Color.blue(accent));
+            chip.setTextColor(accent);
+            chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    softFill, accent, dp(activity, 11), Math.max(1.2f, density)));
+        } else {
+            int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(day, glass, palette.control());
+            int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(
+                    day, glass, false, palette.accent(), palette.border());
+            float strokePx = stroke == 0 ? 0f : Math.max(1f, density * 0.65f);
+            chip.setTextColor(palette.ink());
+            chip.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+            chip.setBackground(new MiuixUiPrimitives.SquircleDrawable(
+                    fill, stroke, dp(activity, 11), strokePx));
+        }
+        return chip;
     }
 
     private static TextView makeCategoryChip(Activity activity, String label) {

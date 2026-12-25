@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -63,6 +65,8 @@ final class FeedbackUploader {
     private static final String AUTO_UNLISTED_PREFIX = "申请适配未收录品牌小组件：";
     private static final String LEGACY_PREFILL_PREFIX = "请求适配/核对组件：";
     private static final String AUTO_CONTROL_PREFIX = "控车异常组件快照上报：";
+    private static final Pattern SYMPTOM_TAG_PATTERN = Pattern.compile("【现象：([^】\r\n]+)】[ \t]*");
+    private static final Pattern FOLLOW_UP_TAG_PATTERN = Pattern.compile("^(【关联单号\\s+FB-[0-9A-Za-z\\-]+】)\\s*");
 
     private FeedbackUploader() {}
 
@@ -319,6 +323,30 @@ final class FeedbackUploader {
             return new CategorySnapshotPlan(chosenJson, chosenBrief, true, true, label);
         }
 
+        if (cat == Category.BLE_KEY) {
+            String chosenJson = "";
+            SnapshotBrief chosenBrief = null;
+            if (expBrief != null && !expBrief.isProbeSandbox()) {
+                chosenJson = expTrim;
+                chosenBrief = expBrief;
+            } else if (actBrief != null) {
+                chosenJson = actTrim;
+                chosenBrief = actBrief;
+            }
+            if (chosenBrief == null) {
+                return new CategorySnapshotPlan("", null, false, false, "");
+            }
+            String brandLabel = (activeBrandDisplayName != null && !activeBrandDisplayName.isBlank())
+                    ? activeBrandDisplayName.trim()
+                    : chosenBrief.displayTargetName();
+            String frameTag = chosenBrief.frameCount() > 1
+                    ? (" · " + chosenBrief.frameCount() + " 帧")
+                    : "";
+            String label = "附带当前车锁关联组件快照 (" + brandLabel + frameTag
+                    + " · 约 " + chosenBrief.approxKb() + " KB)";
+            return new CategorySnapshotPlan(chosenJson, chosenBrief, true, false, label);
+        }
+
         String chosenJson = "";
         SnapshotBrief chosenBrief = null;
         boolean precheck = false;
@@ -373,12 +401,94 @@ final class FeedbackUploader {
 
     static String summaryHintForCategory(Category category) {
         if (category == Category.CONTROL) {
-            return "请描述控车异常现象（如点击某按钮无响应、跳未登录或状态未刷新，至少 4 个字）";
+            return "可点选上方常见现象，或补充点击哪个按键、有何提示（至少 4 个字）";
+        }
+        if (category == Category.WEARABLE) {
+            return "可点选上方常见现象，或补充手表具体型号与提示文字（至少 4 个字）";
+        }
+        if (category == Category.BLE_KEY) {
+            return "可点选上方常见现象，或补充大概距离几米、锁屏还是亮屏（至少 4 个字）";
         }
         if (category == Category.BRAND_ADAPT) {
             return "请填写申请适配的汽车品牌、车型与车企官方 App 名称（至少 4 个字）";
         }
-        return "请描述遇到的现象、车型或复现步骤（至少 4 个字）";
+        return "请描述遇到的现象、车型或改进建议（至少 4 个字）";
+    }
+
+    static List<String> symptomPresetsForCategory(Category category) {
+        Category cat = category == null ? Category.OTHER : category;
+        return switch (cat) {
+            case CONTROL -> List.of("无按钮或灰显", "已发送但实车未动", "秒回指令执行失败", "跳官方App未执行");
+            case WEARABLE -> List.of("连不上穿戴设备", "息屏或退后台断连", "表端黑屏或卡加载", "表端点击无反应");
+            case BLE_KEY -> List.of("走近不自动解锁", "离开不自动闭锁", "原地反复开关锁", "感应距离偏近或偏远");
+            case BRAND_ADAPT -> List.of("申请新品牌适配", "官方App升级后失效", "现有品牌缺控车键", "两轮电动车适配");
+            case OTHER -> List.of("界面显示或排版异常", "耗电或后台驻留", "多车切换或串车", "功能改进建议");
+        };
+    }
+
+    static List<String> extractSelectedSymptomTags(String draft, List<String> presets) {
+        if (draft == null || draft.isBlank() || presets == null || presets.isEmpty()) {
+            return List.of();
+        }
+        Matcher m = SYMPTOM_TAG_PATTERN.matcher(draft);
+        if (!m.find()) return List.of();
+        String inside = m.group(1);
+        if (inside == null || inside.isBlank()) return List.of();
+        Set<String> tokens = new LinkedHashSet<>();
+        for (String part : inside.split("[、,/|]")) {
+            String t = part.trim();
+            if (!t.isEmpty()) tokens.add(t);
+        }
+        List<String> matched = new ArrayList<>();
+        for (String p : presets) {
+            if (tokens.contains(p)) matched.add(p);
+        }
+        return List.copyOf(matched);
+    }
+
+    static String applySymptomTags(String currentDraft, List<String> selectedSymptoms) {
+        String raw = currentDraft == null ? "" : currentDraft.replace("\r\n", "\n");
+        String stripped = SYMPTOM_TAG_PATTERN.matcher(raw).replaceAll("");
+        stripped = stripped.replaceAll("\n{3,}", "\n\n").trim();
+
+        List<String> cleanTags = new ArrayList<>();
+        if (selectedSymptoms != null) {
+            Set<String> dedup = new LinkedHashSet<>();
+            for (String s : selectedSymptoms) {
+                if (s != null && !s.isBlank() && dedup.add(s.trim())) {
+                    cleanTags.add(s.trim());
+                }
+            }
+        }
+        if (cleanTags.isEmpty()) {
+            return stripped;
+        }
+        String tagBlock = "【现象：" + String.join("、", cleanTags) + "】";
+        if (stripped.isEmpty()) {
+            return tagBlock + " ";
+        }
+
+        // Preserve auto unlisted widget header on line 1 if present
+        int nl = stripped.indexOf('\n');
+        String firstLine = (nl >= 0 ? stripped.substring(0, nl) : stripped).trim();
+        if (firstLine.startsWith(AUTO_UNLISTED_PREFIX) || firstLine.startsWith(LEGACY_PREFILL_PREFIX)) {
+            String rest = nl >= 0 ? stripped.substring(nl + 1).trim() : "";
+            return rest.isEmpty()
+                    ? (firstLine + "\n" + tagBlock + " ")
+                    : (firstLine + "\n" + tagBlock + " " + rest);
+        }
+
+        // Preserve follow-up ticket association tag at very start if present
+        Matcher followMatcher = FOLLOW_UP_TAG_PATTERN.matcher(stripped);
+        if (followMatcher.find()) {
+            String followPrefix = followMatcher.group(1);
+            String remainder = stripped.substring(followMatcher.end()).trim();
+            return remainder.isEmpty()
+                    ? (followPrefix + " " + tagBlock + " ")
+                    : (followPrefix + " " + tagBlock + " " + remainder);
+        }
+
+        return tagBlock + " " + stripped;
     }
 
     static String buildUnlistedAdaptPrefill(SnapshotBrief brief, String existingDraft) {
