@@ -80,6 +80,20 @@ public final class InstallerControllersTest {
         assertFalse(WatchInstallController.isValidPairingCode("1234567"));
         assertFalse(WatchInstallController.isValidPairingCode("12a456"));
         assertFalse(WatchInstallController.isValidPairingCode(null));
+
+        assertTrue(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "192.168.43.66", "41923", false));
+        assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("12345", "192.168.43.66", "41923", false));
+        assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "", "41923", false));
+        assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "8.8.8.8", "41923", false));
+        assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "192.168.43.66", "41923", true));
+
+        assertEquals(R.string.watch_oppo_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.OPPO_ONEPLUS_WATCH));
+        assertEquals(R.string.watch_huawei_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.HUAWEI_WATCH_3_4));
+        assertEquals(R.string.watch_hotspot_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.WATCH_5));
+        assertEquals(R.string.watch_oppo_complete_box_body,
+                WatchInstallController.resolveCompleteBoxBodyRes(WearableProfile.OPPO_ONEPLUS_WATCH));
+        assertEquals(R.string.watch_complete_box_body,
+                WatchInstallController.resolveCompleteBoxBodyRes(WearableProfile.WATCH_5));
     }
 
     @Test
@@ -212,16 +226,17 @@ public final class InstallerControllersTest {
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_S3));
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_S4));
         assertTrue(watchProfiles.contains(WearableProfile.VELA_WATCH));
+        assertTrue(watchProfiles.contains(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_5));
         assertTrue(watchProfiles.contains(WearableProfile.HUAWEI_WATCH_3_4));
         assertFalse(watchProfiles.contains(WearableProfile.WATCH_2));
-        assertEquals(14, WearableCatalog.unrecognizedDeviceModelChoices().size());
+        assertEquals(15, WearableCatalog.unrecognizedDeviceModelChoices().size());
         assertFalse(WearableCatalog.unrecognizedDeviceModelChoices().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .contains(WearableProfile.WATCH_2));
         Set<WearableProfile> catA = WearableCatalog.categoryAModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
-        assertEquals(Set.of(WearableProfile.WATCH_5, WearableProfile.HUAWEI_WATCH_3_4), catA);
+        assertEquals(Set.of(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.WATCH_5, WearableProfile.HUAWEI_WATCH_3_4), catA);
         assertTrue(WearableCatalog.categoryBModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .containsAll(Set.of(WearableProfile.BAND_10_PRO, WearableProfile.WATCH_S3,

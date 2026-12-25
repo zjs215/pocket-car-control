@@ -366,9 +366,14 @@ final class BandInstallController {
         if (profile != null && profile.isAndroidWatchApk()) {
             host.changeWearable(profile, null);
             host.showWatchSettingsAndNotice();
-            host.setStatus(activity.getString(profile.usesLegacyDirectAdbPort()
-                    ? R.string.watch_detected_huawei_notice
-                    : R.string.band_log_watch_claimed));
+            if (profile.usesLegacyDirectAdbPort()) {
+                host.setStatus(activity.getString(R.string.watch_detected_huawei_notice));
+            } else if (profile.isOppoOnePlusWatch()) {
+                host.setStatus(activity.getString(R.string.watch_detected_oppo_notice,
+                        activity.getString(profile.label)));
+            } else {
+                host.setStatus(activity.getString(R.string.band_log_watch_claimed));
+            }
             return;
         }
         if (profile == null && !mac.isEmpty()) {

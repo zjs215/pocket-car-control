@@ -25,12 +25,13 @@ enum WearableProfile {
     REDMI_WATCH_6(R.string.redmi_watch_6, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     VELA_WATCH(R.string.vela_watch, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     WATCH_5(R.string.watch_5, InstallTarget.WATCH, Category.ANDROID_WATCH_APK, false, false),
+    OPPO_ONEPLUS_WATCH(R.string.oppo_oneplus_watch, InstallTarget.WATCH, Category.ANDROID_WATCH_APK, false, false),
     HUAWEI_WATCH_3_4(R.string.huawei_watch_3_4, InstallTarget.WATCH, Category.ANDROID_WATCH_APK, false, false),
     /** Preserved for SharedPreferences backwards compatibility; not exposed in domestic UI catalogs. */
     WATCH_2(R.string.watch_2, InstallTarget.WATCH, Category.ANDROID_WATCH_APK, true, false);
 
     enum Category {
-        /** A: Android / HarmonyOS 2-4 dual-framework smart watch sideloaded with Watch APK via wireless ADB. */
+        /** A: Android / Wear OS / HarmonyOS 2-4 dual-framework smart watch sideloaded with Watch APK via USB OTG or wireless ADB. */
         ANDROID_WATCH_APK,
         /** B: Vela full RPK by default (with quick switch to Lite if lagging or low storage). */
         VELA_FULL_DEFAULT,
@@ -46,7 +47,7 @@ enum WearableProfile {
 
     private static final String BAND_PREFIX = "(小米手环|xiaomi(smart)?band|mismartband|miband)";
     private static final String SUFFIX =
-            "(nfc版?|esim版?|sport|ceramic|陶瓷三彩釉版?|陶瓷版|全金属版?|金属版?|15周年纪念版?|15周年版?|特别版|标准版|蓝牙版|原神定制版|原神版|太空探索|至臻版|典藏版|活力款|时尚款|运动款|41mm|42mm|46mm|47mm|48mm){0,2}([-_][0-9a-f]{3,12}|[0-9a-f]{4,12})?";
+            "(nfc版?|esim版?|ecg版?|sport|ceramic|陶瓷三彩釉版?|陶瓷版|全金属版?|金属版?|15周年纪念版?|15周年版?|特别版|标准版|蓝牙版|原神定制版|原神版|理想汽车定制版?|理想定制版?|太空探索|至臻版|典藏版|活力款|时尚款|运动款|铂黑|冰川灰|星云|41mm|42mm|46mm|47mm|48mm){0,2}([-_][0-9a-f]{3,12}|[0-9a-f]{4,12})?";
 
     private static final String STANDALONE_PHONE_HINT =
             "若暂不更换穿戴设备，也可仅在手机端安装「口袋车控」独立使用多车原生座舱、下拉控制中心快捷磁贴、语音与 NFC 控车。";
@@ -63,6 +64,8 @@ enum WearableProfile {
             "(?:lchz|miwear|mijia|hqbd3|hmpace)\\.watch\\.[a-z0-9]+");
     private static final Pattern HUAWEI_WATCH_3_4_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])(?:(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+|mds-al(?:00|10)|wds-al00)(?![a-z0-9])");
+    private static final Pattern OPPO_ONEPLUS_WATCH_CODE = Pattern.compile(
+            "(?:^|[^a-z0-9])(?:ow(?:19|20)w[1-9]|oww(?:e)?2[0-9][0-9a-z]*|opww(?:e)?2[3-9][0-9a-z]*)(?![a-z0-9])");
     private static final Pattern EMBEDDED_BAND_10_PRO =
             Pattern.compile(".*" + BAND_PREFIX + "10pro(?![0-9a-z]).*");
     private static final Pattern EMBEDDED_BAND_8_PRO =
@@ -73,6 +76,9 @@ enum WearableProfile {
             Pattern.compile(".*" + BAND_PREFIX + "(9|10|11)(?!pro|active|lite|活力|青春|[0-9]).*");
     private static final Pattern EMBEDDED_WATCH_5 =
             Pattern.compile(".*(xiaomiwatch[56]|小米watch[56]|小米手表[56]|m2501w1)(?![0-9]).*");
+    private static final Pattern EMBEDDED_OPPO_ONEPLUS_WATCH = Pattern.compile(
+            ".*(?:oppo(?:watch|手表)(?:[123](?:pro)?|4pro|se|x(?:[23](?:mini)?)?)(?![0-9a-z])"
+                    + "|(?:oneplus|一加)(?:watch|手表)[23]r?(?![0-9a-z])).*");
     private static final Pattern EMBEDDED_HUAWEI_WATCH_3_4 =
             Pattern.compile(".*(huawei|华为)(watch|手表)[34](pro(new)?)?(?![0-9]).*");
     private static final Pattern EMBEDDED_WATCH_S3 =
@@ -92,6 +98,11 @@ enum WearableProfile {
     private static final Pattern EMBEDDED_VELA_WATCH =
             Pattern.compile(".*((xiaomi|小米)(watch|手表)s[6-9]|(redmi|红米)(watch|手表)[7-9])(?!active|lite|活力|青春|[0-9]).*");
 
+    private static final Pattern EMBEDDED_OPPO_ONEPLUS_RTOS_UNSUPPORTED = Pattern.compile(
+            ".*(?:oppo(?:watch|手表)?(?:free[0-9a-z]*|s(?![e0-9a-z]))"
+                    + "|oppo手环[0-9a-z]*|oppoband[0-9a-z]*"
+                    + "|(?:oneplus|一加)(?:watch|手表)(?:1(?:代)?|初代)(?![0-9a-z])"
+                    + "|(?:oneplus|一加)(?:band|手环)[0-9a-z]*).*");
     private static final Pattern EMBEDDED_HUAWEI_NEXT_UNSUPPORTED = Pattern.compile(
             ".*((huawei|华为)(watch|手表)([5-9]|1[0-9])(?![0-9])"
                     + "|纯血鸿蒙|harmonyosnext|harmonyos[5-9]|鸿蒙next|鸿蒙[5-9]).*");
@@ -127,9 +138,14 @@ enum WearableProfile {
         this.noQuickAppLimit = noQuickAppLimit;
     }
 
-    /** True for Category A Android / HarmonyOS 2-4 watches installed via wireless ADB. */
+    /** True for Category A Android / Wear OS / HarmonyOS 2-4 watches installed via USB OTG or wireless ADB. */
     boolean isAndroidWatchApk() {
         return target == InstallTarget.WATCH;
+    }
+
+    /** True for OPPO Watch full-smart series and OnePlus Watch 2/3 (ColorOS Watch / Wear OS). */
+    boolean isOppoOnePlusWatch() {
+        return this == OPPO_ONEPLUS_WATCH;
     }
 
     /**
@@ -179,6 +195,9 @@ enum WearableProfile {
         if (HUAWEI_WATCH_3_4_CODE.matcher(lower).find()) {
             return HUAWEI_WATCH_3_4;
         }
+        if (OPPO_ONEPLUS_WATCH_CODE.matcher(lower).find()) {
+            return OPPO_ONEPLUS_WATCH;
+        }
         Matcher matcher = INTERNAL_MODEL_CODE.matcher(lower);
         while (matcher.find()) {
             String code = matcher.group();
@@ -227,7 +246,7 @@ enum WearableProfile {
         if (lower.contains("mijia.watch.l61")) {
             return new UnsupportedInfo(
                     "仅支持官方应用商店，无法侧载或蓝牙直装口袋车控第三方包。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
+                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (lower.contains("miwear.watch.q65a")) {
@@ -240,10 +259,19 @@ enum WearableProfile {
         if (EMBEDDED_WATCH_2019.matcher(rawNormalized).matches()) {
             return new UnsupportedInfo(
                     "2019 老款小米手表系统与连接协议过旧，不支持口袋车控表端。",
-                    "可替代方向：A 类（小米 Watch 5/6）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
+                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
                             + STANDALONE_PHONE_HINT);
         }
         String normalized = normalizeWithoutBtHexSuffix(text);
+        if (EMBEDDED_OPPO_ONEPLUS_RTOS_UNSUPPORTED.matcher(normalized).matches()
+                || normalized.equals("onepluswatch")
+                || normalized.equals("一加手表")
+                || normalized.equals("一加watch")) {
+            return new UnsupportedInfo(
+                    "属于纯轻智能 RTOS 穿戴固件，无 Android 内核与开发者选项，无法安装手表 APK。",
+                    "OPPO / 一加穿戴支持 OPPO Watch 1–4 Pro / SE / X / X2 / X3 全智能系列（需切至全智能模式）与一加手表 2 / 2R / 3。"
+                            + STANDALONE_PHONE_HINT);
+        }
         if (EMBEDDED_HUAWEI_NEXT_UNSUPPORTED.matcher(normalized).matches()) {
             return new UnsupportedInfo(
                     "搭载纯血鸿蒙 HarmonyOS NEXT（5.0+ 单框架），已移除安卓兼容层，无法侧载手表 APK（纯血鸿蒙手机亦暂无法安装安卓版口袋车控）。",
@@ -259,14 +287,14 @@ enum WearableProfile {
         if (EMBEDDED_STORE_ONLY.matcher(normalized).matches()) {
             return new UnsupportedInfo(
                     "仅支持官方应用商店，无法侧载或蓝牙直装口袋车控第三方包。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
+                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_WATCH_2019.matcher(normalized).matches()
                 || normalized.equals("小米手表") || normalized.equals("miwatch")) {
             return new UnsupportedInfo(
                     "2019 老款小米手表系统与连接协议过旧，不支持口袋车控表端。",
-                    "可替代方向：A 类（小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
+                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表、华为 WATCH 3/4 鸿蒙 2–4）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_ACTIVE_LITE.matcher(normalized).matches()) {
@@ -298,6 +326,25 @@ enum WearableProfile {
         if (query == null) return null;
         String normalized = normalizeWithoutBtHexSuffix(query);
         if (normalized.isEmpty()) return null;
+        if (normalized.equals("oppo") || normalized.equals("oppowatch")
+                || normalized.equals("oppo手表") || normalized.equals("oppo穿戴")
+                || normalized.equals("一加") || normalized.equals("oneplus")
+                || normalized.equals("coloros") || normalized.equals("coloroswatch")
+                || normalized.equals("欢太") || normalized.equals("欢太健康")) {
+            return new DisambiguationHint(
+                    "OPPO / 一加手表请确认模式与系列：OPPO Watch 1 / 2 / 3 / 4 Pro / SE / X / X2 / X3 与一加手表 2 / 2R / 3 支持安装手表 APK（必须先切回「全智能模式」，国行推荐插原装充电底座连手机 OTG 3 秒直装，免第三方工具）；OPPO Watch Free、OPPO Watch S 与一加手表 1 代为纯轻智能 RTOS 不支持表端（可仅装手机端独立控车）。",
+                    List.of(OPPO_ONEPLUS_WATCH));
+        }
+        if (normalized.equals("wearos") || normalized.equals("安卓手表") || normalized.equals("智能手表")) {
+            return new DisambiguationHint(
+                    "Wear OS / 安卓智能手表：OPPO Watch 全智能系列与一加手表 2/3 支持充电底座连手机 OTG 一键直装或无线调试；小米 Watch 5 / 6 支持热点双栈无线自动配对。请选择你的手表：",
+                    List.of(OPPO_ONEPLUS_WATCH, WATCH_5));
+        }
+        if (normalized.equals("oppowatch5") || normalized.equals("oppo手表5")) {
+            return new DisambiguationHint(
+                    "OPPO Watch 5 请在手表「设置 → 关于手表」核对：若含 Android 版本且可连点版本号开启「开发者选项 → USB 调试」，可点下方卡片尝试底座 OTG 或无线安装；若为无开发者选项的轻智能系统，可仅装手机端独立控车。",
+                    List.of(OPPO_ONEPLUS_WATCH));
+        }
         if (normalized.equals("华为") || normalized.equals("huawei")
                 || normalized.equals("华为手表") || normalized.equals("huaweiwatch")
                 || normalized.equals("华为穿戴") || normalized.equals("鸿蒙")
@@ -321,14 +368,16 @@ enum WearableProfile {
         if (normalized.equals("s5") || normalized.equals("小米s5")
                 || (normalized.contains("s5")
                 && !normalized.contains("redmi") && !normalized.contains("红米")
+                && !normalized.contains("oppo") && !normalized.contains("oneplus") && !normalized.contains("一加")
                 && !normalized.contains("harmonyos") && !normalized.contains("huawei")
                 && !normalized.contains("华为"))) {
             return new DisambiguationHint(
-                    "「S5」易与「Watch 5」混淆：Watch S5 为 B 类 Vela 普通 RPK（蓝牙直装，待验证），Watch 5 为 A 类安卓手表 APK（无线 ADB）。请二选一：",
+                    "「S5」易与「Watch 5」混淆：Watch S5 为 B 类 Vela 普通 RPK（蓝牙直装，待验证），小米 Watch 5 为 A 类安卓手表 APK（无线 ADB）。请二选一：",
                     List.of(WATCH_S5, WATCH_5));
         }
         if (normalized.matches(".*(手环|band)8(标准版|nfc版?)?$")
                 && !normalized.contains("pro")
+                && !normalized.contains("oppo") && !normalized.contains("一加")
                 && !normalized.contains("huawei") && !normalized.contains("华为")) {
             return new DisambiguationHint(
                     "注意区分 Pro 与标准版：小米手环 8 标准版属于 D 类（不支持表端，可仅用手机端独立控车），小米手环 8 Pro 属于 C 类（Lite RPK，SPP V1 免解绑直装）。",
@@ -340,6 +389,7 @@ enum WearableProfile {
                 && (normalized.contains("band") || normalized.contains("手环")
                 || normalized.contains("watch") || normalized.contains("手表")
                 || normalized.contains("redmi") || normalized.contains("红米"))
+                && !normalized.contains("oppo") && !normalized.contains("oneplus") && !normalized.contains("一加")
                 && !normalized.contains("huawei") && !normalized.contains("华为")) {
             return new DisambiguationHint(
                     "注意区分 Active / Lite / Move（活力版 / 青春版）与标准版：入门款属于 D 类（不支持表端，可仅装手机端独立控车），请确认是否为标准版或 Pro。",
@@ -347,6 +397,7 @@ enum WearableProfile {
         }
         if (normalized.matches(".*(手环|band)(9|10|11)(标准版|nfc版?|陶瓷版|全金属版?|金属版?)?$")
                 && !normalized.contains("pro")
+                && !normalized.contains("oppo") && !normalized.contains("一加")
                 && !normalized.contains("huawei") && !normalized.contains("华为")) {
             return new DisambiguationHint(
                     "注意区分 Pro 与标准版：手环 10 Pro 默认 B 类普通 RPK，9 Pro 与 9/10/11 全系（标准 / NFC / 陶瓷 / 金属版）默认 C 类 Lite RPK。",
@@ -365,6 +416,9 @@ enum WearableProfile {
         if (normalized.matches(BAND_PREFIX + "9pro" + SUFFIX)) return BAND_9_PRO;
         if (normalized.matches(BAND_PREFIX + "(9|10|11)" + SUFFIX)) return STRAIGHT_BAND;
         if (normalized.matches("(xiaomiwatch[56]|小米watch[56]|小米手表[56]|m2501w1)" + SUFFIX)) return WATCH_5;
+        if (normalized.matches("(oppo(watch|手表)([123](pro)?|4pro|se|x([23](mini)?)?)|(oneplus|一加)(watch|手表)[23]r?)" + SUFFIX)) {
+            return OPPO_ONEPLUS_WATCH;
+        }
         if (normalized.matches("(huawei|华为)(watch|手表)[34](pro(new)?)?" + SUFFIX)) return HUAWEI_WATCH_3_4;
         if (normalized.matches("(xiaomi|小米)(watch|手表)s3" + SUFFIX)) return WATCH_S3;
         if (normalized.matches("(xiaomi|小米)(watch|手表)s4" + SUFFIX)) return WATCH_S4;
@@ -403,6 +457,10 @@ enum WearableProfile {
         if (EMBEDDED_BAND_9_PRO.matcher(normalized).matches()) return BAND_9_PRO;
         if (EMBEDDED_STRAIGHT_BAND.matcher(normalized).matches()) return STRAIGHT_BAND;
         if (EMBEDDED_WATCH_5.matcher(normalized).matches()) return WATCH_5;
+        if (EMBEDDED_OPPO_ONEPLUS_WATCH.matcher(normalized).matches()
+                && !EMBEDDED_OPPO_ONEPLUS_RTOS_UNSUPPORTED.matcher(normalized).matches()) {
+            return OPPO_ONEPLUS_WATCH;
+        }
         if (EMBEDDED_HUAWEI_WATCH_3_4.matcher(normalized).matches()
                 && !EMBEDDED_HUAWEI_NEXT_UNSUPPORTED.matcher(normalized).matches()) {
             return HUAWEI_WATCH_3_4;
@@ -436,7 +494,15 @@ enum WearableProfile {
                 || normalized.contains("redmiband")
                 || normalized.contains("redmismartband")
                 || normalized.contains("小米手环")
-                || normalized.contains("红米手环");
+                || normalized.contains("红米手环")
+                || normalized.contains("oppowatch")
+                || normalized.contains("oppo手表")
+                || normalized.contains("onepluswatch")
+                || normalized.contains("一加手表")
+                || normalized.contains("一加watch")
+                || normalized.contains("huaweiwatch")
+                || normalized.contains("华为watch")
+                || normalized.contains("华为手表");
     }
 
     @SuppressLint("MissingPermission")

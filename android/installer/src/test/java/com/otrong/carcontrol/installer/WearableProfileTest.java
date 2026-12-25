@@ -28,6 +28,45 @@ public class WearableProfileTest {
     }
 
     @Test
+    public void recognizesOppoAndOnePlusFullSmartWatchesAndExcludesRtosFreeWatchSAndGen1() {
+        for (String supported : new String[]{
+                "OPPO Watch 1", "OPPO Watch 2", "OPPO Watch 2 ECG版", "OPPO Watch 3",
+                "OPPO Watch 3 Pro 铂黑", "OPPO Watch 4 Pro", "OPPO Watch 4 Pro 理想汽车定制版",
+                "OPPO Watch SE", "OPPO Watch X", "OPPO Watch X2_8f3a", "OPPO Watch X2 Mini",
+                "OPPO Watch X3", "OnePlus Watch 2", "OnePlus Watch 2R", "OnePlus Watch 3",
+                "一加手表 2", "一加手表 3_1a2b"
+        }) {
+            assertEquals("Expected OPPO_ONEPLUS_WATCH for: " + supported,
+                    WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromBluetoothName(supported));
+            assertTrue(WearableProfile.isLikelyXiaomiWearable(supported));
+        }
+
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromLogMetadata("日常手表", "OW19W1"));
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromLogMetadata("日常手表", "OWW231"));
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromLogMetadata("日常手表", "OWW251"));
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromLogMetadata("日常手表", "OWWE261"));
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.fromLogMetadata("日常手表", "OPWWE231"));
+        assertTrue(WearableProfile.OPPO_ONEPLUS_WATCH.isAndroidWatchApk());
+        assertTrue(WearableProfile.OPPO_ONEPLUS_WATCH.isOppoOnePlusWatch());
+        assertFalse(WearableProfile.OPPO_ONEPLUS_WATCH.usesLegacyDirectAdbPort());
+
+        for (String unsupportedOppoOnePlus : new String[]{
+                "OPPO Watch Free", "OPPO Watch Free NFC版", "OPPO Watch S", "OPPO Watch S 1A2B",
+                "OPPO 手环 2", "OnePlus Watch", "OnePlus Watch 1", "一加手表", "一加手表 1代"
+        }) {
+            assertNull("Must not match APK profile: " + unsupportedOppoOnePlus,
+                    WearableProfile.fromBluetoothName(unsupportedOppoOnePlus));
+            assertNull("Must not match log metadata: " + unsupportedOppoOnePlus,
+                    WearableProfile.fromLogMetadata(unsupportedOppoOnePlus, ""));
+            WearableProfile.UnsupportedInfo info = WearableProfile.classifyUnsupported(unsupportedOppoOnePlus, "");
+            assertNotNull("Expected unsupported classification for: " + unsupportedOppoOnePlus, info);
+            assertTrue(info.reason().contains("RTOS"));
+            assertTrue(info.alternatives().contains("全智能模式"));
+            assertTrue(info.alternatives().contains("口袋车控"));
+        }
+    }
+
+    @Test
     public void recognizesHuaweiWatch3And4DualFrameworkAndExcludesGtFitBandAndNext() {
         assertEquals(WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.fromBluetoothName("HUAWEI WATCH 3"));
         assertEquals(WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.fromBluetoothName("HUAWEI WATCH 3 Pro-1A2B"));
@@ -214,7 +253,29 @@ public class WearableProfileTest {
     }
 
     @Test
-    public void disambiguatesConfusingModelQueriesIncludingRedmiAndHuaweiEcosystems() {
+    public void disambiguatesConfusingModelQueriesIncludingOppoOnePlusRedmiAndHuaweiEcosystems() {
+        WearableProfile.DisambiguationHint oppo = WearableProfile.disambiguateModelQuery("OPPO");
+        assertNotNull(oppo);
+        assertEquals(1, oppo.options().size());
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, oppo.options().get(0));
+        assertTrue(oppo.message().contains("全智能模式"));
+        assertTrue(oppo.message().contains("OTG"));
+        assertTrue(oppo.message().contains("OPPO Watch S"));
+
+        WearableProfile.DisambiguationHint oneplus = WearableProfile.disambiguateModelQuery("一加");
+        assertNotNull(oneplus);
+        assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, oneplus.options().get(0));
+
+        WearableProfile.DisambiguationHint wearos = WearableProfile.disambiguateModelQuery("Wear OS");
+        assertNotNull(wearos);
+        assertEquals(2, wearos.options().size());
+        assertTrue(wearos.options().contains(WearableProfile.OPPO_ONEPLUS_WATCH));
+        assertTrue(wearos.options().contains(WearableProfile.WATCH_5));
+
+        WearableProfile.DisambiguationHint oppoWatch5 = WearableProfile.disambiguateModelQuery("OPPO Watch 5");
+        assertNotNull(oppoWatch5);
+        assertTrue(oppoWatch5.message().contains("关于手表"));
+
         WearableProfile.DisambiguationHint huawei = WearableProfile.disambiguateModelQuery("华为");
         assertNotNull(huawei);
         assertEquals(1, huawei.options().size());
