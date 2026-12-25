@@ -7,13 +7,11 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.Rect;
+import android.graphics.Outline;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,15 +26,16 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -58,21 +57,15 @@ public final class InstallerActivity extends Activity {
     private static final int REQUEST_SELF_INSTALL_PERMISSION = 7;
     private static final int REQUEST_LOCAL_PACKAGE = 8;
     private static final String DEVICE_SETTINGS = "installer-devices";
-    private static final int COLOR_BACKGROUND = 0xff111817;
-    private static final int COLOR_SURFACE = 0xff202b29;
-    private static final int COLOR_INSET = 0xff172321;
-    private static final int COLOR_BORDER = 0xff3a514b;
-    private static final int COLOR_TEXT = 0xfff1faf7;
-    private static final int COLOR_SECONDARY = 0xffbcceca;
-    private static final int COLOR_ACCENT = 0xff75dcc2;
     private static final String[] HEALTH_PACKAGES = {"com.mi.health", "com.xiaomi.wearable"};
 
-    private enum FeedbackSection {
+    enum WorkspaceTab {
         PHONE,
         WEARABLE
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private InstallerUiKit uiKit;
     private InstallerOperationRunner runner;
     private DiagnosticsExportController diagnosticsController;
     private WatchInstallController watchController;
@@ -82,8 +75,27 @@ public final class InstallerActivity extends Activity {
     private String appVersion = "";
     private BundledPackages packages;
     private InstallPackages installPackages;
+    private FrameLayout rootFrame;
     private ScrollView scroll;
     private LinearLayout content;
+    private InstallerMiuixPrimitives.AnchoredGlassBarHost topGlassHost;
+    private InstallerMiuixPrimitives.BackdropBlurView topBlurView;
+    private LinearLayout topHeaderContent;
+    private TextView headerTitleView;
+    private TextView headerReadinessPill;
+    private TextView headerThemeButton;
+    private InstallerUiKit.SegmentedCapsuleBar workspaceTabs;
+    private InstallerMiuixPrimitives.AnchoredGlassBarHost bottomDockHost;
+    private InstallerMiuixPrimitives.BackdropBlurView bottomBlurView;
+
+    private WorkspaceTab activeTab = WorkspaceTab.PHONE;
+    private boolean userManuallySwitchedTab;
+    private boolean initialAutoTabApplied;
+    private int insetLeft;
+    private int insetTop;
+    private int insetRight;
+    private int insetBottom;
+
     private WearableProfile selectedWearable;
     private WearableProfile catalogPreviousWearable;
     private boolean showingCatalog;
@@ -91,7 +103,6 @@ public final class InstallerActivity extends Activity {
     private InstallTarget pendingLocalPackage;
     private InstallPackages.LocalPackage bandPackage;
     private InstallPackages.LocalPackage watchPackage;
-    private FeedbackSection feedbackSection = FeedbackSection.WEARABLE;
 
     private Boolean companionVehicleReadyHint;
     private String companionBrandHint = "";
@@ -100,15 +111,13 @@ public final class InstallerActivity extends Activity {
     private TextView phoneCompanionHint;
     private LinearLayout watchCompleteBox;
 
+    private LinearLayout phoneWorkspace;
+    private LinearLayout wearWorkspace;
     private LinearLayout phonePanel;
     private LinearLayout wearPanel;
     private LinearLayout wearEmpty;
     private LinearLayout bandPanel;
     private LinearLayout watchPanel;
-    private LinearLayout phoneFeedback;
-    private LinearLayout wearFeedback;
-    private LinearLayout bandFeedback;
-    private LinearLayout watchFeedback;
     private LinearLayout feedback;
     private LinearLayout bandRecovery;
     private LinearLayout bandActions;
@@ -119,7 +128,7 @@ public final class InstallerActivity extends Activity {
     private EditText watchConnectPort;
     private TextView transferNodesView;
     private TextView status;
-    private ProgressBar progress;
+    private InstallerUiKit.HyperProgressBar progress;
     private Button cancel;
     private Button shareDiagnosticsButton;
     private Button bandVariantSwitchButton;
@@ -129,9 +138,33 @@ public final class InstallerActivity extends Activity {
     private Runnable afterPermission;
     private boolean visible;
 
+    /**
+     * Resolves initial 2-tab workspace landing:
+     * - Explicit deep-link {@code WEARABLE} or {@code PHONE} always wins.
+     * - Default launcher entry lands on {@code PHONE} when phone companion is missing or outdated,
+     *   and jumps directly to {@code WEARABLE} when the phone app is already installed and current.
+     */
+    static WorkspaceTab resolveInitialWorkspaceTab(CompanionBridge.TargetTab launchTarget,
+                                                   boolean phoneInstalled,
+                                                   boolean phoneUpdateAvailable) {
+        if (launchTarget == CompanionBridge.TargetTab.WEARABLE) {
+            return WorkspaceTab.WEARABLE;
+        }
+        if (launchTarget == CompanionBridge.TargetTab.PHONE) {
+            return WorkspaceTab.PHONE;
+        }
+        if (!phoneInstalled || phoneUpdateAvailable) {
+            return WorkspaceTab.PHONE;
+        }
+        return WorkspaceTab.WEARABLE;
+    }
+
     @Override
     public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        uiKit = new InstallerUiKit(this, deviceSettings());
+        InstallerMiuixPrimitives.applySystemBarAppearance(this, uiKit.palette());
+
         try {
             appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException ignored) {
@@ -142,10 +175,14 @@ public final class InstallerActivity extends Activity {
             String localTarget = savedState.getString("localPackageTarget");
             if (localTarget != null) pendingLocalPackage = InstallTarget.valueOf(localTarget);
             showingCatalog = savedState.getBoolean("showingCatalog", false);
-            String savedFeedback = savedState.getString("feedbackSection");
-            if (FeedbackSection.PHONE.name().equals(savedFeedback)) {
-                feedbackSection = FeedbackSection.PHONE;
+            String savedTab = savedState.getString("workspaceTab");
+            if (WorkspaceTab.WEARABLE.name().equals(savedTab)) {
+                activeTab = WorkspaceTab.WEARABLE;
+            } else if (WorkspaceTab.PHONE.name().equals(savedTab)) {
+                activeTab = WorkspaceTab.PHONE;
             }
+            userManuallySwitchedTab = savedState.getBoolean("userManuallySwitchedTab", false);
+            initialAutoTabApplied = savedState.getBoolean("initialAutoTabApplied", false);
             if (savedState.containsKey("companionReadyHint")) {
                 companionVehicleReadyHint = savedState.getBoolean("companionReadyHint");
             }
@@ -166,18 +203,28 @@ public final class InstallerActivity extends Activity {
         bandController.registerLinkEvents();
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (uiKit != null) {
+            uiKit.refreshTheme();
+        }
+    }
+
     private void initControllers(BandDiagnostics bandDiagnostics, Bundle savedState) {
         runner = new InstallerOperationRunner(new InstallerOperationRunner.UiHost() {
             @Override public void hideSoftKeyboard() {
-                getSystemService(InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
+                InputMethodManager imm = getSystemService(InputMethodManager.class);
+                if (imm != null && content != null) {
+                    imm.hideSoftInputFromWindow(content.getWindowToken(), 0);
+                }
             }
             @Override public void onBusyChanged(boolean busy) { setBusy(busy); }
             @Override public void onStatus(String message) { setStatus(message); }
             @Override public void onProgress(String stage, int percent) {
                 setStatus(stage);
                 updateTransferNodes(stage);
-                progress.setIndeterminate(percent < 0);
-                if (percent >= 0) progress.setProgress(percent);
+                progress.setProgressPercent(percent);
             }
             @Override public void onStopping(String message) {
                 cancel.setEnabled(false);
@@ -203,30 +250,22 @@ public final class InstallerActivity extends Activity {
                     @Override public void clearManualAuthKeyInput() { if (authKey != null) authKey.setText(""); }
                     @Override public void claimDeviceFromLog(WearableLog.DeviceRecord record,
                                                              boolean updateAddress, boolean installAfter) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
+                        switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                         bandController.claimLogDevice(record, updateAddress, installAfter);
                     }
                     @Override public void openMiFitness() {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         launch(HEALTH_PACKAGES, getString(R.string.health_unavailable));
                     }
                     @Override public void setStatus(String message) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         InstallerActivity.this.setStatus(message);
                     }
                     @Override public void showShareDiagnosticsAction(Runnable shareAction) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         shareDiagnosticsButton.setOnClickListener(view -> shareAction.run());
                         shareDiagnosticsButton.setVisibility(View.VISIBLE);
-                        shareDiagnosticsButton.post(() -> {
-                            if (shareDiagnosticsButton.isShown()) {
-                                shareDiagnosticsButton.requestRectangleOnScreen(new Rect(0, 0,
-                                        shareDiagnosticsButton.getWidth(), shareDiagnosticsButton.getHeight()), false);
-                            }
-                        });
+                        syncBottomDockVisibility();
                     }
                     @Override public void resumeBandInstallAfterLogImported() {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
+                        switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                         bandController.prepareBand(false, true);
                     }
                     @Override public void onLogStateUpdated() {
@@ -238,7 +277,10 @@ public final class InstallerActivity extends Activity {
         watchController = new WatchInstallController(this, main, runner, new WatchInstallController.Host() {
             @Override public boolean isVisible() { return visible; }
             @Override public boolean isWatchSelected() {
-                return !showingCatalog && selectedWearable != null && selectedWearable.isAndroidWatchApk();
+                return activeTab == WorkspaceTab.WEARABLE
+                        && !showingCatalog
+                        && selectedWearable != null
+                        && selectedWearable.isAndroidWatchApk();
             }
             @Override public WearableProfile selectedWearable() { return selectedWearable; }
             @Override public BundledPackages packages() { return packages; }
@@ -248,19 +290,17 @@ public final class InstallerActivity extends Activity {
             @Override public SharedPreferences deviceSettings() { return InstallerActivity.this.deviceSettings(); }
             @Override public void refreshUpdates() { releaseController.refreshUpdates(); }
             @Override public void setStatus(String message) {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 InstallerActivity.this.setStatus(message);
             }
             @Override public void showWearableInstallComplete(InstallTarget installedTarget,
                                                               String installedVersion, String message) {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
             }
             @Override public void onWatchVersionProbed(String installedVersion) {
                 persistWearableInstallStatus(InstallTarget.WATCH, installedVersion);
             }
-            @Override public int accentColor() { return COLOR_ACCENT; }
-            @Override public int secondaryColor() { return COLOR_SECONDARY; }
+            @Override public int accentColor() { return uiKit.palette().accent(); }
+            @Override public int secondaryColor() { return uiKit.palette().muted(); }
         });
 
         releaseController = new ReleaseUpdateController(this, main, runner, new ReleaseUpdateController.Host() {
@@ -274,19 +314,24 @@ public final class InstallerActivity extends Activity {
             @Override public InstallPackages.LocalPackage bandLocalPackage() { return bandPackage; }
             @Override public InstallPackages.LocalPackage watchLocalPackage() { return watchPackage; }
             @Override public WatchInstallController watchController() { return watchController; }
-            @Override public void focusPhoneFeedback() { useFeedbackSection(FeedbackSection.PHONE); }
+            @Override public void focusPhoneFeedback() {}
             @Override public void setStatus(String message) {
-                useFeedbackSection(FeedbackSection.PHONE);
                 InstallerActivity.this.setStatus(message);
             }
             @Override public void onPhoneReadinessUpdated(AppUpdate.Installed installedPhone, AppUpdate phoneUpdate) {
                 InstallerActivity.this.updateCompanionReadiness(installedPhone, phoneUpdate);
             }
-            @Override public int dp(int size) { return InstallerActivity.this.dp(size); }
-            @Override public int accentColor() { return COLOR_ACCENT; }
-            @Override public int secondaryColor() { return COLOR_SECONDARY; }
+            @Override public int dp(int size) { return uiKit.dp(size); }
+            @Override public int accentColor() { return uiKit.palette().accent(); }
+            @Override public int secondaryColor() { return uiKit.palette().muted(); }
             @Override public void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {
                 showQuarkSoftPrompt(trigger);
+            }
+            @Override public void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {
+                if (workspaceTabs != null) {
+                    workspaceTabs.setTabBadge(0, phoneHasUpdate);
+                    workspaceTabs.setTabBadge(1, wearHasUpdate);
+                }
             }
         });
 
@@ -317,7 +362,7 @@ public final class InstallerActivity extends Activity {
                         InstallerActivity.this.openDeviceCatalogForSwitch();
                     }
                     @Override public void showWatchSettingsAndNotice() {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
+                        switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                         if (selectedWearable != null && selectedWearable.usesLegacyDirectAdbPort()) {
                             setStatus(getString(R.string.watch_detected_huawei_notice));
                         } else if (selectedWearable != null && selectedWearable.isOppoOnePlusWatch()) {
@@ -337,169 +382,120 @@ public final class InstallerActivity extends Activity {
                         InstallerActivity.this.withBluetooth(scan, action);
                     }
                     @Override public void requestLogClaim(boolean installAfter) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         diagnosticsController.promptOrReadLogForClaim(installAfter, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
                     }
                     @Override public void requestLogImportDialog(boolean installAfter) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         diagnosticsController.showLogImportDialog(installAfter, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
                     }
                     @Override public void exportRpkToDownloadsOrChoose() {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK);
                     }
                     @Override public void openMiFitness() {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         launch(HEALTH_PACKAGES, getString(R.string.health_unavailable));
                     }
                     @Override public void showWearableInstallComplete(InstallTarget installedTarget,
                                                                       String installedVersion, String message) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         InstallerActivity.this.showWearableInstallComplete(installedTarget, installedVersion, message);
                     }
                     @Override public void onWearablePackageSent(InstallTarget installedTarget, String installedVersion) {
                         persistWearableInstallStatus(installedTarget, installedVersion);
                     }
                     @Override public void setStatus(String message) {
-                        useFeedbackSection(FeedbackSection.WEARABLE);
                         InstallerActivity.this.setStatus(message);
                     }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
-                    @Override public int accentColor() { return COLOR_ACCENT; }
-                    @Override public int secondaryColor() { return COLOR_SECONDARY; }
+                    @Override public int accentColor() { return uiKit.palette().accent(); }
+                    @Override public int secondaryColor() { return uiKit.palette().muted(); }
                 });
     }
 
     private void createScreen() {
+        rootFrame = new FrameLayout(this);
+        uiKit.bind(rootFrame, (v, p) -> {
+            if (p.glassEnabled()) {
+                v.setBackground(new InstallerMiuixPrimitives.AuroraGlassBackdropDrawable(p.day()));
+            } else {
+                v.setBackgroundColor(p.bg());
+            }
+        });
+
         scroll = new ScrollView(this);
-        scroll.setBackgroundColor(COLOR_BACKGROUND);
         scroll.setFillViewport(true);
-        content = column();
-        content.setPadding(dp(20), dp(22), dp(20), dp(24));
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        content = uiKit.column();
+        content.setPadding(dp(16), dp(10), dp(16), dp(24));
         content.setFocusableInTouchMode(true);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        applyInsets();
-        setContentView(scroll);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rootFrame.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.ic_installer);
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        LinearLayout heading = column();
-        LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0, -2, 1);
-        headingParams.setMarginStart(dp(10));
-        header.addView(heading, headingParams);
-        TextView title = text(getString(R.string.app_name), 25, COLOR_TEXT);
-        title.setTypeface(null, Typeface.BOLD);
-        add(heading, title, 0);
-        TextView updateSource = text(getString(R.string.source_summary), 12, COLOR_SECONDARY);
-        updateSource.setOnClickListener(view -> releaseController.showAllReleaseNotesDialog());
-        add(heading, updateSource, 5);
-        add(content, header, 0);
+        // Pinned Collapsing Frosted-Glass Top Bar (Title + Readiness Pill + Theme Button + 2-Tab Bar)
+        TextView updateSource = createPinnedTopGlassBar();
 
-        LinearLayout selfUpdatePanel = inset();
-        GradientDrawable selfUpdateBackground = rounded(COLOR_INSET, 14);
-        selfUpdateBackground.setStroke(dp(1), COLOR_ACCENT);
-        selfUpdatePanel.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), selfUpdateBackground, null));
-        TextView selfUpdateText = text("", 14, COLOR_ACCENT);
-        selfUpdateText.setTypeface(null, Typeface.BOLD);
-        add(selfUpdatePanel, selfUpdateText, 0);
+        // Global banners above active workspace card (self-update & release notes)
+        LinearLayout selfUpdatePanel = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, true);
+        TextView selfUpdateText = uiKit.accentText("", 13.5f, true);
+        uiKit.add(selfUpdatePanel, selfUpdateText, 0);
         selfUpdatePanel.setOnClickListener(view -> releaseController.updateInstaller(REQUEST_SELF_INSTALL_PERMISSION));
         selfUpdatePanel.setVisibility(View.GONE);
-        add(content, selfUpdatePanel, 12);
+        uiKit.add(content, selfUpdatePanel, 4);
 
-        LinearLayout releaseNotesPanel = inset();
-        GradientDrawable notesBackground = rounded(COLOR_INSET, 14);
-        notesBackground.setStroke(dp(1), COLOR_BORDER);
-        releaseNotesPanel.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), notesBackground, null));
-        TextView releaseNotesTitle = text("", 14, COLOR_ACCENT);
-        releaseNotesTitle.setTypeface(null, Typeface.BOLD);
-        add(releaseNotesPanel, releaseNotesTitle, 0);
-        TextView releaseNotesBody = text("", 13, COLOR_SECONDARY);
-        releaseNotesBody.setMaxLines(6);
+        LinearLayout releaseNotesPanel = uiKit.outerCard();
+        TextView releaseNotesTitle = uiKit.accentText("", 14f, true);
+        uiKit.add(releaseNotesPanel, releaseNotesTitle, 0);
+        TextView releaseNotesBody = uiKit.mutedText("", 13f);
+        releaseNotesBody.setMaxLines(5);
         releaseNotesBody.setEllipsize(TextUtils.TruncateAt.END);
-        add(releaseNotesPanel, releaseNotesBody, 4);
-        TextView releaseNotesMore = text(getString(R.string.release_notes_more), 12, COLOR_ACCENT);
-        add(releaseNotesPanel, releaseNotesMore, 6);
+        uiKit.add(releaseNotesPanel, releaseNotesBody, 5);
+        TextView releaseNotesMore = uiKit.accentText(getString(R.string.release_notes_more), 12.5f, true);
+        uiKit.add(releaseNotesPanel, releaseNotesMore, 6);
+        releaseNotesPanel.setClickable(true);
+        releaseNotesPanel.setFocusable(true);
+        InstallerMiuixPrimitives.attachSpringPress(releaseNotesPanel);
         releaseNotesPanel.setOnClickListener(view -> releaseController.showReleaseNotesDialog());
         releaseNotesPanel.setVisibility(View.GONE);
-        add(content, releaseNotesPanel, 12);
+        uiKit.add(content, releaseNotesPanel, 10);
 
-        phonePanel = card();
-        wearPanel = column();
-        wearEmpty = card();
-        bandPanel = card();
-        watchPanel = card();
-        add(content, phonePanel, 16);
-        add(content, wearPanel, 14);
-        add(wearPanel, wearEmpty, 0);
-        add(wearPanel, bandPanel, 0);
-        add(wearPanel, watchPanel, 0);
+        // Two distinct workspace decks: Phone App vs Wearable Setup
+        phoneWorkspace = uiKit.column();
+        wearWorkspace = uiKit.column();
+        phonePanel = uiKit.outerCard();
+        wearPanel = uiKit.column();
+        wearEmpty = uiKit.outerCard();
+        bandPanel = uiKit.outerCard();
+        watchPanel = uiKit.outerCard();
 
-        feedback = inset();
-        feedback.setVisibility(View.GONE);
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        progress.setVisibility(View.GONE);
-        add(feedback, progress, 0);
-        transferNodesView = text("", 12, COLOR_ACCENT);
-        transferNodesView.setVisibility(View.GONE);
-        add(feedback, transferNodesView, 4);
-        status = text("", 15, COLOR_SECONDARY);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setVisibility(View.GONE);
-        add(feedback, status, 4);
-        cancel = button(R.string.stop, false, () -> runner.stopCurrent(false));
-        cancel.setVisibility(View.GONE);
-        add(feedback, cancel, 4);
-        shareDiagnosticsButton = button(R.string.band_share_diagnostics, true, () -> {});
-        shareDiagnosticsButton.setVisibility(View.GONE);
-        add(feedback, shareDiagnosticsButton, 8);
+        uiKit.add(phoneWorkspace, phonePanel, 0);
+        uiKit.add(wearWorkspace, wearPanel, 0);
+        uiKit.add(wearPanel, wearEmpty, 0);
+        uiKit.add(wearPanel, bandPanel, 0);
+        uiKit.add(wearPanel, watchPanel, 0);
 
-        bandRecovery = column();
-        LinearLayout recoveryActions = new LinearLayout(this);
-        Button retryBand = button(R.string.band_retry, false, () -> {});
-        Button rescanBand = button(R.string.band_nearby, false, () -> {});
-        addAction(recoveryActions, retryBand);
-        addAction(recoveryActions, rescanBand);
-        add(bandRecovery, recoveryActions, 0);
+        uiKit.add(content, phoneWorkspace, 12);
+        uiKit.add(content, wearWorkspace, 12);
 
-        LinearLayout astroBoxPanel = column();
-        astroBoxPanel.setVisibility(View.GONE);
-        TextView astroGuide = text(getString(R.string.reject_astrobox_guide), 13, COLOR_SECONDARY);
-        astroGuide.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable astroBg = rounded(COLOR_SURFACE, 10);
-        astroBg.setStroke(dp(1), COLOR_BORDER);
-        astroGuide.setBackground(astroBg);
-        add(astroBoxPanel, astroGuide, 8);
-        Button copyTroubleshooting = button(R.string.reject_copy_summary, false, () -> {});
-        GradientDrawable copyOutline = rounded(COLOR_INSET, 12);
-        copyOutline.setStroke(dp(1), COLOR_BORDER);
-        copyTroubleshooting.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), copyOutline, null));
-        add(astroBoxPanel, copyTroubleshooting, 6);
-        add(bandRecovery, astroBoxPanel, 0);
-
-        Button bandBluetoothSettings = button(R.string.band_open_bluetooth_settings, false,
-                bandController::openBluetoothSettings);
-        bandBluetoothSettings.setVisibility(View.GONE);
-        add(bandRecovery, bandBluetoothSettings, 6);
-        add(bandRecovery, button(R.string.band_export_diagnostics, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS);
-        }), 4);
-        bandRecovery.setVisibility(View.GONE);
-        add(feedback, bandRecovery, 6);
+        // Fixed Bottom Frosted-Glass Status & Recovery Dock (zero parent-hopping)
+        BandDockRefs dockRefs = createFixedBottomStatusDock();
 
         PhoneViews phoneViews = createPhoneControls();
         TextView wearCatalogBadge = createWearPicker();
-        BandViews bandViews = createBandControls(astroBoxPanel, astroGuide, copyTroubleshooting,
-                retryBand, rescanBand, bandBluetoothSettings);
+        BandViews bandViews = createBandControls(
+                dockRefs.astroBoxPanel(),
+                dockRefs.astroGuide(),
+                dockRefs.copyTroubleshooting(),
+                dockRefs.retryBand(),
+                dockRefs.rescanBand(),
+                dockRefs.bandBluetoothSettings());
         WatchViews watchViews = createWatchControls();
 
         createQuarkSoftFooter(content);
+
+        setContentView(rootFrame);
+        applyInsetsAndDynamicPadding();
+        attachCollapsingHeaderScroll();
 
         releaseController.bindViews(updateSource, selfUpdatePanel, selfUpdateText,
                 releaseNotesPanel, releaseNotesTitle, releaseNotesBody,
@@ -509,6 +505,17 @@ public final class InstallerActivity extends Activity {
                 phoneViews.installPhoneButton(), phoneViews.openPhoneButton(),
                 bandViews.bandUpdate(), bandViews.resetBandPackage(),
                 watchViews.watchUpdate(), watchViews.resetWatchPackage());
+
+        uiKit.addPaletteListener(p -> {
+            if (headerThemeButton != null) {
+                headerThemeButton.setText(InstallerUiKit.themeModeGlyph(uiKit.themeMode(), p.day()));
+            }
+            if (releaseController != null) releaseController.refreshUpdates();
+            if (bandController != null) bandController.refreshButtons();
+            if (watchController != null && selectedWearable != null && selectedWearable.isAndroidWatchApk()) {
+                watchController.applySelectedProfile();
+            }
+        });
 
         String previous = deviceSettings().getString("target", InstallTarget.PHONE.name());
         String wearChoice = deviceSettings().getString("wearTarget", previous);
@@ -525,45 +532,304 @@ public final class InstallerActivity extends Activity {
         } else if (selectedWearable != null && selectedWearable.isAndroidWatchApk()) {
             watchController.applySelectedProfile();
         }
-        if (packages == null) {
-            feedbackSection = FeedbackSection.PHONE;
-        }
         refreshWearableSection();
         if (packages == null) {
-            useFeedbackSection(FeedbackSection.PHONE);
+            switchWorkspaceTab(WorkspaceTab.PHONE, false);
             setStatus(getString(R.string.asset_error));
         }
         releaseController.refreshUpdates();
+        syncWorkspaceTabVisibility();
         content.requestFocus();
     }
 
-    private void useFeedbackSection(FeedbackSection section) {
-        feedbackSection = section;
-        attachFeedbackToCurrentSlot();
+    private TextView createPinnedTopGlassBar() {
+        topGlassHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
+        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(26), 0f);
+        topBlurView.setSourceView(scroll);
+        topGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View glassTintOverlay = new View(this);
+        topGlassHost.addView(glassTintOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View bottomHairline = new View(this);
+        FrameLayout.LayoutParams hairlineLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(uiKit.dpF(0.7f))));
+        hairlineLp.gravity = Gravity.BOTTOM;
+        topGlassHost.addView(bottomHairline, hairlineLp);
+
+        uiKit.bind(glassTintOverlay, (v, p) -> {
+            topBlurView.setBlurEnabled(p.glassEnabled());
+            topBlurView.setFallbackBaseColor(p.bg());
+            v.setBackgroundColor(InstallerMiuixPrimitives.glassChromeFill(
+                    p.day(), p.glassEnabled(), topBlurView.isLiveBlurActive()));
+            bottomHairline.setBackgroundColor(InstallerMiuixPrimitives.headerHairlineDividerColor(p.day()));
+        });
+
+        topHeaderContent = uiKit.column();
+        topHeaderContent.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        LinearLayout titleRow = uiKit.row();
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_installer);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(10));
+            }
+        });
+        icon.setClipToOutline(true);
+        titleRow.addView(icon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        LinearLayout headingCol = uiKit.column();
+        LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        headingLp.setMarginStart(dp(10));
+        headingLp.setMarginEnd(dp(8));
+        headerTitleView = uiKit.heading(R.string.app_name, 20.5f);
+        headerTitleView.setPivotX(0f);
+        headerTitleView.setPivotY(dp(12));
+        headingCol.addView(headerTitleView);
+
+        TextView updateSource = uiKit.mutedText(getString(R.string.source_summary), 11.5f);
+        updateSource.setSingleLine(true);
+        updateSource.setEllipsize(TextUtils.TruncateAt.END);
+        updateSource.setOnClickListener(v -> releaseController.showAllReleaseNotesDialog());
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        headingCol.addView(updateSource, subLp);
+        titleRow.addView(headingCol, headingLp);
+
+        headerReadinessPill = uiKit.pillBadge(getString(R.string.header_readiness_missing), InstallerUiKit.PillTone.WARNING);
+        headerReadinessPill.setClickable(true);
+        headerReadinessPill.setFocusable(true);
+        InstallerMiuixPrimitives.attachSpringPress(headerReadinessPill);
+        headerReadinessPill.setOnClickListener(v -> switchWorkspaceTab(WorkspaceTab.PHONE, true));
+        titleRow.addView(headerReadinessPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        headerThemeButton = uiKit.headerCircleButton(
+                InstallerUiKit.themeModeGlyph(uiKit.themeMode(), uiKit.palette().day()),
+                getString(R.string.theme_mode_toggle_desc),
+                () -> {
+                    InstallerMiuixPrimitives.ThemeMode next = uiKit.cycleThemeMode();
+                    int modeLabelRes = switch (next) {
+                        case DAY -> R.string.theme_label_day;
+                        case NIGHT -> R.string.theme_label_night;
+                        default -> R.string.theme_label_system;
+                    };
+                    if (!runner.isBusy()) {
+                        setStatus(getString(R.string.theme_switched_status, getString(modeLabelRes)));
+                    }
+                });
+        LinearLayout.LayoutParams themeLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        themeLp.setMarginStart(dp(8));
+        titleRow.addView(headerThemeButton, themeLp);
+        topHeaderContent.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        workspaceTabs = uiKit.new SegmentedCapsuleBar(this, new CharSequence[]{
+                getText(R.string.nav_tab_phone),
+                getText(R.string.nav_tab_wearable)
+        }, false);
+        workspaceTabs.setOnTabSelectedListener(idx -> switchWorkspaceTab(
+                idx == 0 ? WorkspaceTab.PHONE : WorkspaceTab.WEARABLE, true));
+        uiKit.add(topHeaderContent, workspaceTabs, 10);
+
+        topGlassHost.addView(topHeaderContent, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        topGlassHost.setAnchorContentView(topHeaderContent);
+
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topLp.gravity = Gravity.TOP;
+        rootFrame.addView(topGlassHost, topLp);
+        topGlassHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((b - t) != (ob - ot)) {
+                updateScrollViewportPadding();
+            }
+        });
+        return updateSource;
     }
 
-    private void attachFeedbackToCurrentSlot() {
-        if (feedback == null) return;
-        boolean band = !showingCatalog && selectedWearable != null && selectedWearable.target.isRpk();
-        boolean watch = !showingCatalog && selectedWearable != null && selectedWearable.isAndroidWatchApk();
-        LinearLayout destination = (feedbackSection == FeedbackSection.PHONE)
-                ? phoneFeedback
-                : (band ? bandFeedback : watch ? watchFeedback : wearFeedback);
-        if (destination == null || feedback.getParent() == destination) return;
-        if (feedback.getParent() instanceof ViewGroup previous) {
-            previous.removeView(feedback);
+    private record BandDockRefs(LinearLayout astroBoxPanel, TextView astroGuide,
+                                Button copyTroubleshooting, Button retryBand,
+                                Button rescanBand, Button bandBluetoothSettings) {}
+
+    private BandDockRefs createFixedBottomStatusDock() {
+        bottomDockHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
+        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(24), dp(22));
+        bottomBlurView.setSourceView(scroll);
+        bottomDockHost.addView(bottomBlurView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View dockSurfaceOverlay = new View(this);
+        bottomDockHost.addView(dockSurfaceOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        uiKit.bind(dockSurfaceOverlay, (v, p) -> {
+            bottomBlurView.setBlurEnabled(p.glassEnabled());
+            bottomBlurView.setFallbackBaseColor(p.bg());
+            int fill = p.day()
+                    ? (bottomBlurView.isLiveBlurActive() ? 0xCCFFFFFF : 0xF5FFFFFF)
+                    : (bottomBlurView.isLiveBlurActive() ? 0xBF152036 : 0xF2161E31);
+            int stroke = InstallerMiuixPrimitives.glassChromeStroke(p.day(), p.glassEnabled());
+            float strokePx = stroke == 0 ? 0f : Math.max(1f, uiKit.dpF(0.7f));
+            v.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(fill, stroke, dp(22), strokePx));
+        });
+
+        feedback = uiKit.column();
+        feedback.setPadding(dp(15), dp(13), dp(15), dp(13));
+
+        progress = new InstallerUiKit.HyperProgressBar(this);
+        progress.setVisibility(View.GONE);
+        uiKit.bind(progress, (v, p) -> ((InstallerUiKit.HyperProgressBar) v).setColors(p.tile(), p.accent()));
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        feedback.addView(progress, progLp);
+
+        transferNodesView = uiKit.accentText("", 12f, true);
+        transferNodesView.setVisibility(View.GONE);
+        uiKit.add(feedback, transferNodesView, 6);
+
+        status = uiKit.inkText("", 13.8f, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setVisibility(View.GONE);
+        uiKit.add(feedback, status, 4);
+
+        cancel = uiKit.tonalButton(R.string.stop, false, () -> runner.stopCurrent(false));
+        cancel.setVisibility(View.GONE);
+        uiKit.add(feedback, cancel, 8);
+
+        shareDiagnosticsButton = uiKit.primaryButton(R.string.band_share_diagnostics, () -> {});
+        shareDiagnosticsButton.setVisibility(View.GONE);
+        uiKit.add(feedback, shareDiagnosticsButton, 8);
+
+        bandRecovery = uiKit.column();
+        LinearLayout recoveryActions = uiKit.row();
+        Button retryBand = uiKit.tonalButton(R.string.band_retry, true, () -> {});
+        Button rescanBand = uiKit.secondaryButton(R.string.band_nearby, () -> {});
+        uiKit.addEqualButton(recoveryActions, retryBand);
+        uiKit.addEqualButton(recoveryActions, rescanBand);
+        uiKit.add(bandRecovery, recoveryActions, 0);
+
+        LinearLayout astroBoxPanel = uiKit.column();
+        astroBoxPanel.setVisibility(View.GONE);
+        TextView astroGuide = uiKit.mutedText(getString(R.string.reject_astrobox_guide), 12.5f);
+        astroGuide.setPadding(dp(11), dp(9), dp(11), dp(9));
+        uiKit.bind(astroGuide, (v, p) -> v.setBackground(
+                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(13), 0f)));
+        uiKit.add(astroBoxPanel, astroGuide, 8);
+        Button copyTroubleshooting = uiKit.tonalButton(R.string.reject_copy_summary, true, () -> {});
+        uiKit.add(astroBoxPanel, copyTroubleshooting, 6);
+        uiKit.add(bandRecovery, astroBoxPanel, 0);
+
+        Button bandBluetoothSettings = uiKit.secondaryButton(
+                R.string.band_open_bluetooth_settings, bandController::openBluetoothSettings);
+        bandBluetoothSettings.setVisibility(View.GONE);
+        uiKit.add(bandRecovery, bandBluetoothSettings, 6);
+        uiKit.add(bandRecovery, uiKit.secondaryButton(R.string.band_export_diagnostics, () ->
+                diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS)), 6);
+        bandRecovery.setVisibility(View.GONE);
+        uiKit.add(feedback, bandRecovery, 8);
+
+        bottomDockHost.addView(feedback, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bottomDockHost.setAnchorContentView(feedback);
+        bottomDockHost.setVisibility(View.GONE);
+
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dockLp.gravity = Gravity.BOTTOM;
+        dockLp.leftMargin = dp(12);
+        dockLp.rightMargin = dp(12);
+        dockLp.bottomMargin = dp(10);
+        rootFrame.addView(bottomDockHost, dockLp);
+        bottomDockHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((b - t) != (ob - ot)) {
+                updateScrollViewportPadding();
+            }
+        });
+        return new BandDockRefs(astroBoxPanel, astroGuide, copyTroubleshooting,
+                retryBand, rescanBand, bandBluetoothSettings);
+    }
+
+    private void attachCollapsingHeaderScroll() {
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            float fraction = InstallerMiuixPrimitives.headerCollapseFraction(scrollY, dp(56));
+            float scale = InstallerMiuixPrimitives.headerTitleScale(fraction);
+            if (headerTitleView != null) {
+                headerTitleView.setScaleX(scale);
+                headerTitleView.setScaleY(scale);
+            }
+            if (topBlurView != null && topBlurView.isLiveBlurActive()) {
+                topBlurView.invalidate();
+            }
+            if (bottomBlurView != null && bottomDockHost.getVisibility() == View.VISIBLE
+                    && bottomBlurView.isLiveBlurActive()) {
+                bottomBlurView.invalidate();
+            }
+        });
+    }
+
+    private void switchWorkspaceTab(WorkspaceTab tab, boolean fromUser) {
+        if (tab == null) return;
+        if (fromUser) {
+            userManuallySwitchedTab = true;
+            initialAutoTabApplied = true;
         }
-        add(destination, feedback, 10);
+        boolean changed = activeTab != tab;
+        activeTab = tab;
+        syncWorkspaceTabVisibility();
+        if (changed && scroll != null) {
+            scroll.post(() -> scroll.smoothScrollTo(0, 0));
+        }
+        boolean watchActive = activeTab == WorkspaceTab.WEARABLE
+                && !showingCatalog
+                && selectedWearable != null
+                && selectedWearable.isAndroidWatchApk();
+        if (watchActive && visible) {
+            watchController.startDiscovery();
+            watchController.probeWatch(false);
+        } else {
+            watchController.stopDiscovery();
+            if (activeTab == WorkspaceTab.WEARABLE && visible) {
+                diagnosticsController.checkLatestLogFolderOnResume();
+            }
+        }
     }
 
-    private void scrollToPanel(View panel) {
-        if (scroll == null || panel == null) return;
-        scroll.post(() -> scroll.smoothScrollTo(0, Math.max(0, panel.getTop() - dp(12))));
+    private void syncWorkspaceTabVisibility() {
+        if (workspaceTabs != null) {
+            workspaceTabs.select(activeTab == WorkspaceTab.PHONE ? 0 : 1, false);
+        }
+        if (phoneWorkspace != null) {
+            phoneWorkspace.setVisibility(activeTab == WorkspaceTab.PHONE ? View.VISIBLE : View.GONE);
+        }
+        if (wearWorkspace != null) {
+            wearWorkspace.setVisibility(activeTab == WorkspaceTab.WEARABLE ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void syncBottomDockVisibility() {
+        if (bottomDockHost == null) return;
+        boolean hasStatus = status != null && status.getVisibility() == View.VISIBLE
+                && !TextUtils.isEmpty(status.getText());
+        boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
+        boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
+        boolean busy = runner != null && runner.isBusy();
+        int nextVis = (busy || hasStatus || hasRecovery || hasShare) ? View.VISIBLE : View.GONE;
+        if (bottomDockHost.getVisibility() != nextVis) {
+            bottomDockHost.setVisibility(nextVis);
+            updateScrollViewportPadding();
+        }
     }
 
     private void updateTransferNodes(String stage) {
         if (transferNodesView == null) return;
-        boolean bandActive = feedbackSection == FeedbackSection.WEARABLE
+        boolean bandActive = activeTab == WorkspaceTab.WEARABLE
                 && !showingCatalog
                 && selectedWearable != null
                 && selectedWearable.target.isRpk();
@@ -593,42 +859,52 @@ public final class InstallerActivity extends Activity {
     private record WatchViews(TextView sectionBadge, TextView watchUpdate, Button resetWatchPackage) {}
 
     private TextView sectionBadge(int labelRes) {
-        TextView view = text(getString(labelRes), 12, COLOR_SECONDARY);
-        view.setTypeface(null, Typeface.BOLD);
+        TextView view = uiKit.mutedText(getString(labelRes), 12f);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return view;
     }
 
     private PhoneViews createPhoneControls() {
+        LinearLayout topRow = uiKit.row();
         TextView phoneBadge = sectionBadge(R.string.target_phone);
-        add(phonePanel, phoneBadge, 0);
-        add(phonePanel, heading(R.string.phone_product), 3);
-        TextView phoneVersion = text("", 14, COLOR_ACCENT);
-        add(phonePanel, phoneVersion, 6);
-        phoneCompanionHint = text("", 13, COLOR_ACCENT);
+        topRow.addView(phoneBadge, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(uiKit.pillBadge(getString(R.string.phone_standalone_badge), InstallerUiKit.PillTone.ACCENT));
+        uiKit.add(phonePanel, topRow, 0);
+
+        uiKit.add(phonePanel, uiKit.heading(R.string.phone_product, 22.5f), 4);
+
+        LinearLayout statusTile = uiKit.insetTile();
+        TextView phoneVersion = uiKit.accentText("", 14.5f, true);
+        uiKit.add(statusTile, phoneVersion, 0);
+        phoneCompanionHint = uiKit.accentText("", 13f, false);
         phoneCompanionHint.setVisibility(View.GONE);
-        add(phonePanel, phoneCompanionHint, 3);
-        TextView phoneUpdate = text("", 14, COLOR_SECONDARY);
-        add(phonePanel, phoneUpdate, 4);
-        Button installPhoneButton = button(R.string.install_or_update, true,
+        uiKit.add(statusTile, phoneCompanionHint, 3);
+        TextView phoneUpdate = uiKit.mutedText("", 13.5f);
+        uiKit.add(statusTile, phoneUpdate, 4);
+        uiKit.add(phonePanel, statusTile, 10);
+
+        Button installPhoneButton = uiKit.primaryButton(R.string.install_or_update,
                 () -> releaseController.installPhone(REQUEST_INSTALL_PERMISSION));
         installPhoneButton.setEnabled(packages != null);
-        add(phonePanel, installPhoneButton, 12);
-        phoneFeedback = column();
-        add(phonePanel, phoneFeedback, 0);
-        add(phonePanel, text(getString(R.string.phone_guide), 14, COLOR_SECONDARY), 10);
-        Button openPhoneButton = button(R.string.open_companion, false, () -> {
-            useFeedbackSection(FeedbackSection.PHONE);
-            launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。");
-        });
-        add(phonePanel, openPhoneButton, 4);
+        uiKit.add(phonePanel, installPhoneButton, 12);
+
+        Button openPhoneButton = uiKit.secondaryButton(R.string.open_companion,
+                () -> launch(new String[]{InstallTarget.PHONE.packageName}, "请先安装口袋车控。"));
+        uiKit.add(phonePanel, openPhoneButton, 8);
+
+        uiKit.add(phonePanel, uiKit.mutedText(getString(R.string.phone_guide), 13.5f), 12);
+
+        Button relayToWearable = uiKit.tonalButton(R.string.phone_relay_to_wearable, true,
+                () -> switchWorkspaceTab(WorkspaceTab.WEARABLE, true));
+        uiKit.add(phonePanel, relayToWearable, 12);
+
         return new PhoneViews(phoneBadge, phoneVersion, phoneUpdate, installPhoneButton, openPhoneButton);
     }
 
     private TextView createWearPicker() {
         TextView wearBadge = sectionBadge(R.string.target_wearable);
-        add(wearEmpty, wearBadge, 0);
-        wearFeedback = column();
-        catalogViews = WearableCatalog.build(this, wearEmpty, wearFeedback, new WearableCatalog.Host() {
+        uiKit.add(wearEmpty, wearBadge, 0);
+        catalogViews = WearableCatalog.build(this, uiKit, wearEmpty, new WearableCatalog.Host() {
             @Override public WearableProfile currentSelectedWearable() {
                 return showingCatalog ? catalogPreviousWearable : selectedWearable;
             }
@@ -643,36 +919,24 @@ public final class InstallerActivity extends Activity {
             }
             @Override public void onResumeCurrentOrSaved(WearableProfile profile, String endpointDetail,
                                                          boolean activeInSession) {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 showingCatalog = false;
                 catalogPreviousWearable = null;
                 changeWearable(profile, profile.target.isRpk() && !endpointDetail.isEmpty() ? endpointDetail : null);
             }
             @Override public void onClaimFromLog() {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
             }
             @Override public void onPickPairedBluetooth() {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 withBluetooth(false, () -> bandController.pickBand(false));
             }
             @Override public void onSearchNearbyBluetooth() {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 withBluetooth(true, () -> bandController.searchBand(false));
             }
             @Override public void onSelectCatalogProfile(WearableProfile profile) {
-                useFeedbackSection(FeedbackSection.WEARABLE);
                 showingCatalog = false;
                 catalogPreviousWearable = null;
                 changeWearable(profile, null);
             }
-            @Override public int dp(int value) { return InstallerActivity.this.dp(value); }
-            @Override public int insetColor() { return COLOR_INSET; }
-            @Override public int borderColor() { return COLOR_BORDER; }
-            @Override public int textColor() { return COLOR_TEXT; }
-            @Override public int secondaryColor() { return COLOR_SECONDARY; }
-            @Override public int accentColor() { return COLOR_ACCENT; }
-            @Override public int backgroundColor() { return COLOR_BACKGROUND; }
         });
         return wearBadge;
     }
@@ -680,135 +944,104 @@ public final class InstallerActivity extends Activity {
     private BandViews createBandControls(LinearLayout astroBoxPanel, TextView astroGuide, Button copyTroubleshooting,
                                          Button retryBand, Button rescanBand, Button bandBluetoothSettings) {
         TextView bandBadge = sectionBadge(R.string.target_wearable);
-        add(bandPanel, bandBadge, 0);
-        TextView bandTitle = heading(R.string.manual_full);
-        add(bandPanel, wearableHeading(bandTitle), 3);
-        TextView bandProduct = text("", 14, COLOR_SECONDARY);
-        add(bandPanel, bandProduct, 5);
-        TextView bandDevice = text("", 14, COLOR_SECONDARY);
-        add(bandPanel, bandDevice, 6);
-        TextView bandUpdate = text("", 14, COLOR_SECONDARY);
-        add(bandPanel, bandUpdate, 4);
-        bandVariantSwitchButton = button(R.string.variant_switch_to_lite, false, this::toggleBandVariant);
-        bandVariantSwitchButton.setTextColor(COLOR_ACCENT);
-        add(bandPanel, bandVariantSwitchButton, 4);
+        uiKit.add(bandPanel, bandBadge, 0);
+        TextView bandTitle = uiKit.heading(R.string.manual_full, 22f);
+        uiKit.add(bandPanel, wearableHeading(bandTitle), 4);
+        TextView bandProduct = uiKit.mutedText("", 13.5f);
+        uiKit.add(bandPanel, bandProduct, 4);
 
-        // 4-step wizard progress bar
-        TextView wizardBar = text("", 12, COLOR_ACCENT);
-        wizardBar.setPadding(dp(11), dp(8), dp(11), dp(8));
-        GradientDrawable wizardBg = rounded(COLOR_INSET, 10);
-        wizardBg.setStroke(dp(1), COLOR_BORDER);
-        wizardBar.setBackground(wizardBg);
-        add(bandPanel, wizardBar, 10);
+        LinearLayout deviceStatusTile = uiKit.insetTile();
+        TextView bandDevice = uiKit.mutedText("", 14f);
+        uiKit.add(deviceStatusTile, bandDevice, 0);
+        TextView bandUpdate = uiKit.mutedText("", 13.5f);
+        uiKit.add(deviceStatusTile, bandUpdate, 4);
+        uiKit.add(bandPanel, deviceStatusTile, 10);
 
-        // Step 2 inline helper when MAC is selected but AuthKey is not yet matched
-        LinearLayout wizardKeyBox = inset();
-        GradientDrawable keyBoxBg = rounded(COLOR_INSET, 12);
-        keyBoxBg.setStroke(dp(1), COLOR_BORDER);
-        wizardKeyBox.setBackground(keyBoxBg);
-        add(wizardKeyBox, text(getString(R.string.wizard_step2_need_key), 13, COLOR_SECONDARY), 0);
-        Button importKeyQuick = button(R.string.wizard_step2_action, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP);
-        });
-        GradientDrawable importKeyOutline = rounded(COLOR_SURFACE, 10);
-        importKeyOutline.setStroke(dp(1), COLOR_ACCENT);
-        importKeyQuick.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), importKeyOutline, null));
-        importKeyQuick.setTextColor(COLOR_ACCENT);
-        add(wizardKeyBox, importKeyQuick, 8);
+        bandVariantSwitchButton = uiKit.tonalButton(R.string.variant_switch_to_lite, true, this::toggleBandVariant);
+        uiKit.add(bandPanel, bandVariantSwitchButton, 8);
+
+        TextView wizardBar = uiKit.accentText("", 12f, true);
+        wizardBar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        uiKit.bind(wizardBar, (v, p) -> v.setBackground(
+                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f)));
+        uiKit.add(bandPanel, wizardBar, 10);
+
+        LinearLayout wizardKeyBox = uiKit.tonalBanner(InstallerUiKit.PillTone.WARNING, false);
+        uiKit.add(wizardKeyBox, uiKit.inkText(getString(R.string.wizard_step2_need_key), 13f, false), 0);
+        Button importKeyQuick = uiKit.tonalButton(R.string.wizard_step2_action, true,
+                () -> diagnosticsController.promptOrReadLogForClaim(false, REQUEST_LOG_FOLDER, REQUEST_LOG_ZIP));
+        uiKit.add(wizardKeyBox, importKeyQuick, 8);
         wizardKeyBox.setVisibility(View.GONE);
-        add(bandPanel, wizardKeyBox, 8);
+        uiKit.add(bandPanel, wizardKeyBox, 8);
 
-        Button installBandButton = button(R.string.install_or_update, true, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            bandController.startBandInstall();
-        });
-        add(bandPanel, installBandButton, 12);
+        Button installBandButton = uiKit.primaryButton(R.string.install_or_update,
+                () -> bandController.startBandInstall());
+        uiKit.add(bandPanel, installBandButton, 12);
 
-        // Step 4 persistent verification card after RPK installation completes
-        LinearLayout wizardCompleteBox = inset();
-        GradientDrawable completeBg = rounded(COLOR_INSET, 12);
-        completeBg.setStroke(dp(1), COLOR_ACCENT);
-        wizardCompleteBox.setBackground(completeBg);
-        TextView completeTitle = text(getString(R.string.wizard_step4_title), 14, COLOR_ACCENT);
-        completeTitle.setTypeface(null, Typeface.BOLD);
-        add(wizardCompleteBox, completeTitle, 0);
-        add(wizardCompleteBox, text(getString(R.string.wizard_step4_body), 13, COLOR_SECONDARY), 4);
-        LinearLayout completeActions = new LinearLayout(this);
-        addAction(completeActions, button(R.string.open_health, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            launch(HEALTH_PACKAGES, getString(R.string.health_unavailable));
-        }));
-        addAction(completeActions, button(R.string.verify_in_companion, false,
+        LinearLayout wizardCompleteBox = uiKit.tonalBanner(InstallerUiKit.PillTone.SUCCESS, false);
+        TextView completeTitle = uiKit.accentText(getString(R.string.wizard_step4_title), 14f, true);
+        uiKit.add(wizardCompleteBox, completeTitle, 0);
+        uiKit.add(wizardCompleteBox, uiKit.mutedText(getString(R.string.wizard_step4_body), 13f), 4);
+        LinearLayout completeActions = uiKit.row();
+        uiKit.addEqualButton(completeActions, uiKit.secondaryButton(R.string.open_health,
+                () -> launch(HEALTH_PACKAGES, getString(R.string.health_unavailable))));
+        uiKit.addEqualButton(completeActions, uiKit.tonalButton(R.string.verify_in_companion, true,
                 () -> openCompanionForWearVerification(
                         selectedWearable != null ? effectiveTarget(selectedWearable) : InstallTarget.BAND,
                         lastInstalledWearVersion)));
-        add(wizardCompleteBox, completeActions, 8);
+        uiKit.add(wizardCompleteBox, completeActions, 8);
         wizardCompleteBox.setVisibility(View.GONE);
-        add(bandPanel, wizardCompleteBox, 8);
+        uiKit.add(bandPanel, wizardCompleteBox, 8);
 
-        add(bandPanel, button(R.string.choose_local_rpk, false,
-                () -> chooseLocalPackage(effectiveTarget(selectedWearable))), 4);
-        Button resetBandPackage = button(R.string.reset_local_package, false, () -> clearLocalPackage(true));
+        uiKit.add(bandPanel, uiKit.secondaryButton(R.string.choose_local_rpk,
+                () -> chooseLocalPackage(effectiveTarget(selectedWearable))), 8);
+        Button resetBandPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(true));
         resetBandPackage.setVisibility(View.GONE);
-        add(bandPanel, resetBandPackage, 2);
-        bandFeedback = column();
-        add(bandPanel, bandFeedback, 0);
-        bandActions = new LinearLayout(this);
-        addAction(bandActions, button(R.string.band_paired_devices, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            withBluetooth(false, () -> bandController.pickBand(false));
-        }));
-        Button connectBandButton = button(R.string.band_connect, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            bandController.toggleConnection();
-        });
-        addAction(bandActions, connectBandButton);
-        add(bandPanel, bandActions, 5);
-        TextView bandOnboarding = text(getString(R.string.band_pair_onboarding), 14, COLOR_SECONDARY);
-        bandOnboarding.setBackground(rounded(COLOR_INSET, 12));
-        bandOnboarding.setPadding(dp(12), dp(10), dp(12), dp(10));
-        add(bandPanel, bandOnboarding, 6);
-        bandSettings = column();
-        add(bandPanel, disclosure(R.string.band_setup, bandSettings), 4);
-        add(bandPanel, bandSettings, 8);
-        add(bandSettings, text(getString(R.string.band_guide), 15, COLOR_SECONDARY), 0);
-        add(bandSettings, button(R.string.band_health_help, false, bandController::showMiFitnessGuide), 6);
-        Button folderButton = button(diagnosticsController.hasLogFolder()
+        uiKit.add(bandPanel, resetBandPackage, 6);
+
+        bandActions = uiKit.row();
+        uiKit.addEqualButton(bandActions, uiKit.secondaryButton(R.string.band_paired_devices,
+                () -> withBluetooth(false, () -> bandController.pickBand(false))));
+        Button connectBandButton = uiKit.secondaryButton(R.string.band_connect,
+                () -> bandController.toggleConnection());
+        uiKit.addEqualButton(bandActions, connectBandButton);
+        uiKit.add(bandPanel, bandActions, 8);
+
+        TextView bandOnboarding = uiKit.mutedText(getString(R.string.band_pair_onboarding), 13.5f);
+        bandOnboarding.setPadding(dp(13), dp(11), dp(13), dp(11));
+        uiKit.bind(bandOnboarding, (v, p) -> v.setBackground(
+                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f)));
+        uiKit.add(bandPanel, bandOnboarding, 8);
+
+        bandSettings = uiKit.column();
+        uiKit.add(bandPanel, disclosure(R.string.band_setup, bandSettings), 8);
+        uiKit.add(bandPanel, bandSettings, 8);
+        uiKit.add(bandSettings, uiKit.mutedText(getString(R.string.band_guide), 13.5f), 0);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_health_help, bandController::showMiFitnessGuide), 6);
+        Button folderButton = uiKit.secondaryButton(diagnosticsController.hasLogFolder()
                         ? R.string.band_change_log_folder : R.string.band_select_log_folder,
-                false, () -> {
-                    useFeedbackSection(FeedbackSection.WEARABLE);
-                    diagnosticsController.chooseLog(true, REQUEST_LOG_FOLDER);
-                });
-        add(bandSettings, folderButton, 8);
-        add(bandSettings, button(R.string.band_import_log, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            diagnosticsController.chooseLog(false, REQUEST_LOG_ZIP);
-        }), 2);
-        add(bandSettings, button(R.string.band_export, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK);
-        }), 2);
-        add(bandSettings, button(R.string.band_export_diagnostics, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS);
-        }), 2);
-        add(bandSettings, button(R.string.band_nearby, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            withBluetooth(true, () -> bandController.searchBand(false));
-        }), 2);
-        add(bandSettings, button(R.string.band_pair_settings, false, bandController::showBandPairSettings), 2);
-        address = input(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        add(bandSettings, address, 4);
-        TextView logStatus = text("", 14, COLOR_ACCENT);
+                () -> diagnosticsController.chooseLog(true, REQUEST_LOG_FOLDER));
+        uiKit.add(bandSettings, folderButton, 6);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_import_log,
+                () -> diagnosticsController.chooseLog(false, REQUEST_LOG_ZIP)), 6);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_export,
+                () -> diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK)), 6);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_export_diagnostics,
+                () -> diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS)), 6);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_nearby,
+                () -> withBluetooth(true, () -> bandController.searchBand(false))), 6);
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_pair_settings, bandController::showBandPairSettings), 6);
+        address = uiKit.styledInput(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        uiKit.add(bandSettings, address, 8);
+        TextView logStatus = uiKit.accentText("", 13.5f, false);
         logStatus.setVisibility(View.GONE);
         logStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(bandSettings, logStatus, 4);
+        uiKit.add(bandSettings, logStatus, 4);
         diagnosticsController.bindViews(folderButton, logStatus);
-        authKey = input(R.string.band_auth_key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        authKey = uiKit.styledInput(R.string.band_auth_key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         authKey.setSaveEnabled(false);
         authKey.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        add(bandSettings, authKey, 4);
+        uiKit.add(bandSettings, authKey, 6);
         bandSettings.setVisibility(View.GONE);
 
         bandController.bindViews(bandTitle, bandProduct, bandDevice, bandOnboarding,
@@ -827,7 +1060,6 @@ public final class InstallerActivity extends Activity {
                 if (!previousAddress.isEmpty() && !previousAddress.equals(nextAddress)) authKey.setText("");
                 if (bandController.hasOpenSession() && !bandController.activeSessionAddress().equals(nextAddress)) {
                     bandController.closeSession();
-                    useFeedbackSection(FeedbackSection.WEARABLE);
                     setStatus("设备已切换，请连接当前选定的设备。");
                 }
                 diagnosticsController.refreshLogStatus();
@@ -850,152 +1082,117 @@ public final class InstallerActivity extends Activity {
 
     private WatchViews createWatchControls() {
         TextView watchBadge = sectionBadge(R.string.target_wearable);
-        add(watchPanel, watchBadge, 0);
-        TextView watchTitle = heading(R.string.watch_5);
-        add(watchPanel, wearableHeading(watchTitle), 3);
-        add(watchPanel, text(getString(R.string.watch_product), 14, COLOR_SECONDARY), 5);
-        TextView watchUpdate = text("", 14, COLOR_SECONDARY);
-        add(watchPanel, watchUpdate, 4);
+        uiKit.add(watchPanel, watchBadge, 0);
+        TextView watchTitle = uiKit.heading(R.string.watch_5, 22f);
+        uiKit.add(watchPanel, wearableHeading(watchTitle), 4);
+        uiKit.add(watchPanel, uiKit.mutedText(getString(R.string.watch_product), 13.5f), 4);
+        TextView watchUpdate = uiKit.mutedText("", 13.5f);
+        uiKit.add(watchPanel, watchUpdate, 4);
 
-        LinearLayout hotspotTip = inset();
-        GradientDrawable tipBg = rounded(COLOR_INSET, 12);
-        tipBg.setStroke(dp(1), COLOR_BORDER);
-        hotspotTip.setBackground(tipBg);
-        TextView watchTipText = text(getString(R.string.watch_hotspot_tip), 13, COLOR_SECONDARY);
-        add(hotspotTip, watchTipText, 0);
-        add(watchPanel, hotspotTip, 10);
+        LinearLayout hotspotTip = uiKit.insetTile();
+        TextView watchTipText = uiKit.mutedText(getString(R.string.watch_hotspot_tip), 13f);
+        uiKit.add(hotspotTip, watchTipText, 0);
+        uiKit.add(watchPanel, hotspotTip, 10);
 
-        LinearLayout usbCard = inset();
-        GradientDrawable usbBg = rounded(COLOR_INSET, 12);
-        usbBg.setStroke(dp(1), COLOR_ACCENT);
-        usbCard.setBackground(usbBg);
-        TextView usbTitle = text(getString(R.string.watch_usb_card_title), 14, COLOR_ACCENT);
-        usbTitle.setTypeface(null, Typeface.BOLD);
-        add(usbCard, usbTitle, 0);
-        TextView usbStatusText = text(getString(R.string.watch_usb_status_idle), 13, COLOR_SECONDARY);
-        add(usbCard, usbStatusText, 4);
-        Button usbInstallButton = button(R.string.watch_usb_install_action, true, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.installWatchViaUsb();
-        });
+        LinearLayout usbCard = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, false);
+        TextView usbTitle = uiKit.accentText(getString(R.string.watch_usb_card_title), 14f, true);
+        uiKit.add(usbCard, usbTitle, 0);
+        TextView usbStatusText = uiKit.mutedText(getString(R.string.watch_usb_status_idle), 13f);
+        uiKit.add(usbCard, usbStatusText, 4);
+        Button usbInstallButton = uiKit.primaryButton(R.string.watch_usb_install_action,
+                () -> watchController.installWatchViaUsb());
         usbInstallButton.setEnabled(packages != null);
-        add(usbCard, usbInstallButton, 8);
-        add(watchPanel, usbCard, 10);
+        uiKit.add(usbCard, usbInstallButton, 8);
+        uiKit.add(watchPanel, usbCard, 10);
 
-        TextView wirelessDivider = text(getString(R.string.watch_usb_wireless_divider), 13, COLOR_SECONDARY);
-        wirelessDivider.setTypeface(null, Typeface.BOLD);
-        add(watchPanel, wirelessDivider, 12);
+        TextView wirelessDivider = uiKit.mutedText(getString(R.string.watch_usb_wireless_divider), 12.5f);
+        wirelessDivider.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        uiKit.add(watchPanel, wirelessDivider, 12);
 
         RadioGroup watchStages = new RadioGroup(this);
         watchStages.setOrientation(RadioGroup.HORIZONTAL);
-        watchStages.setBackground(rounded(COLOR_INSET, 13));
+        uiKit.bind(watchStages, (v, p) -> v.setBackground(
+                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(16), 0f)));
         watchStages.setPadding(dp(3), dp(3), dp(3), dp(3));
         RadioButton pairStageTab = radio(R.string.watch_stage_pair_tab);
         RadioButton connectStageTab = radio(R.string.watch_stage_connect_tab);
-        pairStageTab.setTextSize(14);
-        connectStageTab.setTextSize(14);
-        watchStages.addView(pairStageTab, new RadioGroup.LayoutParams(0, dp(40), 1));
-        watchStages.addView(connectStageTab, new RadioGroup.LayoutParams(0, dp(40), 1));
-        add(watchPanel, watchStages, 12);
+        watchStages.addView(pairStageTab, new RadioGroup.LayoutParams(0, dp(38), 1));
+        watchStages.addView(connectStageTab, new RadioGroup.LayoutParams(0, dp(38), 1));
+        uiKit.add(watchPanel, watchStages, 10);
 
-        TextView watchScanStatus = text(getString(R.string.watch_scan_idle), 13, COLOR_SECONDARY);
+        TextView watchScanStatus = uiKit.mutedText(getString(R.string.watch_scan_idle), 13f);
         watchScanStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(watchPanel, watchScanStatus, 10);
+        uiKit.add(watchPanel, watchScanStatus, 10);
 
-        // Stage 1: Six-digit pairing only (IP & pairing port hidden behind mDNS + collapsed fallback)
-        LinearLayout pairStagePanel = column();
-        add(pairStagePanel, text(getString(R.string.watch_pair_stage_guide), 14, COLOR_SECONDARY), 8);
-        EditText watchPairCode = input(R.string.watch_pair_code, InputType.TYPE_CLASS_NUMBER);
+        LinearLayout pairStagePanel = uiKit.column();
+        uiKit.add(pairStagePanel, uiKit.mutedText(getString(R.string.watch_pair_stage_guide), 13.5f), 8);
+        EditText watchPairCode = uiKit.styledInput(R.string.watch_pair_code, InputType.TYPE_CLASS_NUMBER);
         watchPairCode.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         watchPairCode.setTextSize(18);
         watchPairCode.setSaveEnabled(false);
         watchPairCode.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        add(pairStagePanel, watchPairCode, 10);
-        Button pairButton = button(R.string.watch_pair_action, true, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.pairWatch();
-        });
-        add(pairStagePanel, pairButton, 10);
-        Button skipToConnect = button(R.string.watch_skip_to_connect, false,
+        uiKit.add(pairStagePanel, watchPairCode, 10);
+        Button pairButton = uiKit.primaryButton(R.string.watch_pair_action,
+                () -> watchController.pairWatch());
+        uiKit.add(pairStagePanel, pairButton, 10);
+        Button skipToConnect = uiKit.tonalButton(R.string.watch_skip_to_connect, true,
                 () -> watchController.setStage(WatchInstallController.Stage.CONNECT));
-        skipToConnect.setTextColor(COLOR_ACCENT);
-        add(pairStagePanel, skipToConnect, 4);
-        add(watchPanel, pairStagePanel, 0);
+        uiKit.add(pairStagePanel, skipToConnect, 6);
+        uiKit.add(watchPanel, pairStagePanel, 0);
 
-        // Stage 2: One-tap wireless connect & APK install
-        LinearLayout connectStagePanel = column();
-        TextView watchConnectGuide = text(getString(R.string.watch_connect_stage_guide), 14, COLOR_SECONDARY);
-        add(connectStagePanel, watchConnectGuide, 8);
-        TextView watchEndpointSummary = text(getString(R.string.watch_endpoint_waiting), 13, COLOR_SECONDARY);
-        add(connectStagePanel, watchEndpointSummary, 8);
-        Button install = button(R.string.install_or_update, true, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.installWatch();
-        });
+        LinearLayout connectStagePanel = uiKit.column();
+        TextView watchConnectGuide = uiKit.mutedText(getString(R.string.watch_connect_stage_guide), 13.5f);
+        uiKit.add(connectStagePanel, watchConnectGuide, 8);
+        TextView watchEndpointSummary = uiKit.mutedText(getString(R.string.watch_endpoint_waiting), 13f);
+        uiKit.add(connectStagePanel, watchEndpointSummary, 8);
+        Button install = uiKit.primaryButton(R.string.install_or_update,
+                () -> watchController.installWatch());
         install.setEnabled(packages != null);
-        add(connectStagePanel, install, 12);
+        uiKit.add(connectStagePanel, install, 12);
 
-        watchCompleteBox = inset();
-        GradientDrawable watchCompleteBg = rounded(COLOR_INSET, 12);
-        watchCompleteBg.setStroke(dp(1), COLOR_ACCENT);
-        watchCompleteBox.setBackground(watchCompleteBg);
-        TextView watchCompleteTitle = text(getString(R.string.watch_complete_box_title), 14, COLOR_ACCENT);
-        watchCompleteTitle.setTypeface(null, Typeface.BOLD);
-        add(watchCompleteBox, watchCompleteTitle, 0);
-        TextView watchCompleteBody = text(getString(R.string.watch_complete_box_body), 13, COLOR_SECONDARY);
-        add(watchCompleteBox, watchCompleteBody, 4);
-        Button verifyWatchInCompanion = button(R.string.verify_in_companion, false,
+        watchCompleteBox = uiKit.tonalBanner(InstallerUiKit.PillTone.SUCCESS, false);
+        TextView watchCompleteTitle = uiKit.accentText(getString(R.string.watch_complete_box_title), 14f, true);
+        uiKit.add(watchCompleteBox, watchCompleteTitle, 0);
+        TextView watchCompleteBody = uiKit.mutedText(getString(R.string.watch_complete_box_body), 13f);
+        uiKit.add(watchCompleteBox, watchCompleteBody, 4);
+        Button verifyWatchInCompanion = uiKit.tonalButton(R.string.verify_in_companion, true,
                 () -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion));
-        GradientDrawable verifyWatchOutline = rounded(COLOR_SURFACE, 10);
-        verifyWatchOutline.setStroke(dp(1), COLOR_ACCENT);
-        verifyWatchInCompanion.setBackground(
-                new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), verifyWatchOutline, null));
-        verifyWatchInCompanion.setTextColor(COLOR_ACCENT);
-        add(watchCompleteBox, verifyWatchInCompanion, 8);
+        uiKit.add(watchCompleteBox, verifyWatchInCompanion, 8);
         watchCompleteBox.setVisibility(View.GONE);
-        add(connectStagePanel, watchCompleteBox, 8);
-        LinearLayout watchActions = new LinearLayout(this);
-        addAction(watchActions, button(R.string.watch_read_version, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.probeWatch(true);
-        }));
-        Button topRescanButton = button(R.string.watch_scan, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.rescan();
-        });
-        addAction(watchActions, topRescanButton);
-        add(connectStagePanel, watchActions, 6);
-        add(connectStagePanel, button(R.string.choose_local_watch_apk, false,
-                () -> chooseLocalPackage(InstallTarget.WATCH)), 4);
-        Button resetWatchPackage = button(R.string.reset_local_package, false, () -> clearLocalPackage(false));
+        uiKit.add(connectStagePanel, watchCompleteBox, 8);
+
+        LinearLayout watchActions = uiKit.row();
+        uiKit.addEqualButton(watchActions, uiKit.secondaryButton(R.string.watch_read_version,
+                () -> watchController.probeWatch(true)));
+        Button topRescanButton = uiKit.secondaryButton(R.string.watch_scan,
+                () -> watchController.rescan());
+        uiKit.addEqualButton(watchActions, topRescanButton);
+        uiKit.add(connectStagePanel, watchActions, 8);
+        uiKit.add(connectStagePanel, uiKit.secondaryButton(R.string.choose_local_watch_apk,
+                () -> chooseLocalPackage(InstallTarget.WATCH)), 6);
+        Button resetWatchPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(false));
         resetWatchPackage.setVisibility(View.GONE);
-        add(connectStagePanel, resetWatchPackage, 2);
-        add(watchPanel, connectStagePanel, 0);
+        uiKit.add(connectStagePanel, resetWatchPackage, 4);
+        uiKit.add(watchPanel, connectStagePanel, 0);
 
-        watchFeedback = column();
-        add(watchPanel, watchFeedback, 0);
-
-        // Collapsed manual IP & stage-specific single port fallback (auto-expanded for Huawei 5555 direct mode)
-        watchManualSection = column();
+        watchManualSection = uiKit.column();
         Button manualDisclosure = disclosure(R.string.watch_manual_setup, watchManualSection);
-        add(watchPanel, manualDisclosure, 6);
-        add(watchPanel, watchManualSection, 6);
-        TextView watchManualHint = text(getString(R.string.watch_manual_pair_hint), 13, COLOR_SECONDARY);
-        add(watchManualSection, watchManualHint, 0);
+        uiKit.add(watchPanel, manualDisclosure, 8);
+        uiKit.add(watchPanel, watchManualSection, 8);
+        TextView watchManualHint = uiKit.mutedText(getString(R.string.watch_manual_pair_hint), 13f);
+        uiKit.add(watchManualSection, watchManualHint, 0);
         int singleLine = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        EditText watchIp = input(R.string.watch_host, singleLine);
+        EditText watchIp = uiKit.styledInput(R.string.watch_host, singleLine);
         watchIp.setText(deviceSettings().getString("watchIp", ""));
-        add(watchManualSection, watchIp, 6);
-        EditText watchPairPort = input(R.string.watch_pair_port, InputType.TYPE_CLASS_NUMBER);
-        add(watchManualSection, watchPairPort, 4);
-        watchConnectPort = input(R.string.watch_port, InputType.TYPE_CLASS_NUMBER);
+        uiKit.add(watchManualSection, watchIp, 6);
+        EditText watchPairPort = uiKit.styledInput(R.string.watch_pair_port, InputType.TYPE_CLASS_NUMBER);
+        uiKit.add(watchManualSection, watchPairPort, 6);
+        watchConnectPort = uiKit.styledInput(R.string.watch_port, InputType.TYPE_CLASS_NUMBER);
         watchConnectPort.setText(deviceSettings().getString("watchPort", ""));
-        add(watchManualSection, watchConnectPort, 4);
-        Button bottomRescanButton = button(R.string.watch_scan, false, () -> {
-            useFeedbackSection(FeedbackSection.WEARABLE);
-            watchController.rescan();
-        });
-        add(watchManualSection, bottomRescanButton, 6);
+        uiKit.add(watchManualSection, watchConnectPort, 6);
+        Button bottomRescanButton = uiKit.secondaryButton(R.string.watch_scan,
+                () -> watchController.rescan());
+        uiKit.add(watchManualSection, bottomRescanButton, 8);
         watchManualSection.setVisibility(View.GONE);
 
         watchController.bindViews(watchTitle, watchTipText,
@@ -1030,15 +1227,12 @@ public final class InstallerActivity extends Activity {
         boolean band = !showingCatalog && selectedWearable != null && selectedWearable.target.isRpk();
         boolean watch = !showingCatalog && selectedWearable != null && selectedWearable.isAndroidWatchApk();
         if (!band) bandController.closeSession();
-        phonePanel.setVisibility(View.VISIBLE);
-        wearPanel.setVisibility(View.VISIBLE);
         wearEmpty.setVisibility(band || watch ? View.GONE : View.VISIBLE);
         bandPanel.setVisibility(band ? View.VISIBLE : View.GONE);
         watchPanel.setVisibility(watch ? View.VISIBLE : View.GONE);
         if (catalogViews != null && !band && !watch) {
             catalogViews.refreshResumeCard();
         }
-        attachFeedbackToCurrentSlot();
         if (packages != null && !runner.isBusy()) setStatus("");
         refreshBandVariantButton();
         bandController.refreshButtons();
@@ -1046,7 +1240,7 @@ public final class InstallerActivity extends Activity {
             watchController.applySelectedProfile();
         }
         releaseController.refreshUpdates();
-        if (watch) {
+        if (watch && activeTab == WorkspaceTab.WEARABLE) {
             if (visible) {
                 watchController.startDiscovery();
             } else {
@@ -1056,17 +1250,19 @@ public final class InstallerActivity extends Activity {
         } else {
             watchController.stopDiscovery();
         }
-        if (!watch && visible) {
+        if (!watch && activeTab == WorkspaceTab.WEARABLE && visible) {
             diagnosticsController.checkLatestLogFolderOnResume();
         }
     }
 
     private void openDeviceCatalogForSwitch() {
-        useFeedbackSection(FeedbackSection.WEARABLE);
         catalogPreviousWearable = selectedWearable;
         showingCatalog = true;
+        switchWorkspaceTab(WorkspaceTab.WEARABLE, true);
         refreshWearableSection();
-        scrollToPanel(wearPanel);
+        if (scroll != null) {
+            scroll.post(() -> scroll.smoothScrollTo(0, 0));
+        }
     }
 
     private void showWearableChoices(String mac, boolean installAfter) {
@@ -1082,19 +1278,19 @@ public final class InstallerActivity extends Activity {
         var choices = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, entries) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 WearableCatalog.ModelChoice choice = models.get(position);
-                LinearLayout item = column();
+                LinearLayout item = uiKit.column();
                 item.setPadding(dp(24), dp(10), dp(24), dp(10));
-                InstallerActivity.this.add(item, text(entries[position], 16, COLOR_ACCENT), 0);
-                InstallerActivity.this.add(item, text(getString(choice.subtitleRes()), 13, COLOR_SECONDARY), 3);
+                uiKit.add(item, uiKit.accentText(entries[position], 16f, true), 0);
+                uiKit.add(item, uiKit.mutedText(getString(choice.subtitleRes()), 13f), 3);
                 return item;
             }
         };
         new AlertDialog.Builder(this).setTitle(R.string.wearable_unknown)
                 .setAdapter(choices, (dialog, index) -> {
                     WearableProfile profile = models.get(index).profile();
-                    useFeedbackSection(FeedbackSection.WEARABLE);
                     showingCatalog = false;
                     catalogPreviousWearable = null;
+                    switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                     if (profile.target.isRpk()) {
                         bandController.selectBand(profile, mac, installAfter);
                     } else {
@@ -1104,9 +1300,9 @@ public final class InstallerActivity extends Activity {
     }
 
     private void changeWearable(WearableProfile profile, String mac) {
-        useFeedbackSection(FeedbackSection.WEARABLE);
         showingCatalog = false;
         catalogPreviousWearable = null;
+        switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
         boolean changed = selectedWearable != profile;
         if (changed) bandController.closeSession();
         selectedWearable = profile;
@@ -1186,7 +1382,6 @@ public final class InstallerActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void chooseLocalPackage(InstallTarget target) {
         if (installPackages == null || runner.isBusy()) return;
-        useFeedbackSection(FeedbackSection.WEARABLE);
         pendingLocalPackage = target;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -1200,7 +1395,6 @@ public final class InstallerActivity extends Activity {
 
     private void loadLocalPackage(InstallTarget target, Uri uri) {
         if (installPackages == null) return;
-        useFeedbackSection(FeedbackSection.WEARABLE);
         runner.runOperation(getString(R.string.reading_local_package), "无法读取所选文件，请重新选择。", 35, false,
                 operation -> {
                     String name = target.asset;
@@ -1225,7 +1419,6 @@ public final class InstallerActivity extends Activity {
     }
 
     private void clearLocalPackage(boolean band) {
-        useFeedbackSection(FeedbackSection.WEARABLE);
         if (band) bandPackage = null;
         else watchPackage = null;
         releaseController.refreshUpdates();
@@ -1245,17 +1438,15 @@ public final class InstallerActivity extends Activity {
             return;
         }
         if (request == REQUEST_EXPORT_DIAGNOSTICS) {
-            useFeedbackSection(FeedbackSection.WEARABLE);
             diagnosticsController.onExportDiagnosticsResult(result, data);
             return;
         }
         if (request == REQUEST_EXPORT_RPK) {
-            useFeedbackSection(FeedbackSection.WEARABLE);
             diagnosticsController.onExportRpkResult(result, data);
             return;
         }
         if (request == REQUEST_INSTALL_PERMISSION || request == REQUEST_SELF_INSTALL_PERMISSION) {
-            useFeedbackSection(FeedbackSection.PHONE);
+            switchWorkspaceTab(WorkspaceTab.PHONE, false);
             if (!getPackageManager().canRequestPackageInstalls()) {
                 setStatus("允许助手安装应用后，再点「安装或更新」。");
             } else if (request == REQUEST_SELF_INSTALL_PERMISSION) {
@@ -1266,7 +1457,7 @@ public final class InstallerActivity extends Activity {
             return;
         }
         if (request == REQUEST_LOG_ZIP || request == REQUEST_LOG_FOLDER) {
-            useFeedbackSection(FeedbackSection.WEARABLE);
+            switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
             diagnosticsController.onLogPickerResult(request == REQUEST_LOG_FOLDER, result, data);
         }
     }
@@ -1276,7 +1467,9 @@ public final class InstallerActivity extends Activity {
         diagnosticsController.saveInstanceState(state);
         if (pendingLocalPackage != null) state.putString("localPackageTarget", pendingLocalPackage.name());
         state.putBoolean("showingCatalog", showingCatalog);
-        state.putString("feedbackSection", feedbackSection.name());
+        state.putString("workspaceTab", activeTab.name());
+        state.putBoolean("userManuallySwitchedTab", userManuallySwitchedTab);
+        state.putBoolean("initialAutoTabApplied", initialAutoTabApplied);
         if (companionVehicleReadyHint != null) {
             state.putBoolean("companionReadyHint", companionVehicleReadyHint);
         }
@@ -1287,7 +1480,6 @@ public final class InstallerActivity extends Activity {
     }
 
     private void withBluetooth(boolean scan, Runnable action) {
-        useFeedbackSection(FeedbackSection.WEARABLE);
         List<String> missing = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 31) {
             if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
@@ -1318,7 +1510,6 @@ public final class InstallerActivity extends Activity {
                 && action != null) {
             action.run();
         } else {
-            useFeedbackSection(FeedbackSection.WEARABLE);
             setStatus(Build.VERSION.SDK_INT >= 31 ? "请在系统设置中允许「附近设备」权限后重试。"
                     : "此安卓版本需要位置权限才能搜索蓝牙设备。");
         }
@@ -1332,13 +1523,42 @@ public final class InstallerActivity extends Activity {
     }
 
     private void updateCompanionReadiness(AppUpdate.Installed installedPhone, AppUpdate phoneUpdate) {
-        if (phoneCompanionHint == null) return;
         CompanionBridge.PhoneReadiness readiness = CompanionBridge.evaluatePhoneReadiness(
                 installedPhone, phoneUpdate, companionVehicleReadyHint, companionBrandHint);
+        if (headerReadinessPill != null) {
+            switch (readiness.state()) {
+                case MISSING -> {
+                    headerReadinessPill.setText(R.string.header_readiness_missing);
+                    uiKit.applyPillTone(headerReadinessPill, InstallerUiKit.PillTone.WARNING);
+                }
+                case UPDATE_AVAILABLE -> {
+                    headerReadinessPill.setText(getString(R.string.header_readiness_update, readiness.availableVersion()));
+                    uiKit.applyPillTone(headerReadinessPill, InstallerUiKit.PillTone.ACCENT);
+                }
+                case NEEDS_VEHICLE_SETUP -> {
+                    headerReadinessPill.setText(R.string.header_readiness_setup);
+                    uiKit.applyPillTone(headerReadinessPill, InstallerUiKit.PillTone.WARNING);
+                }
+                case READY -> {
+                    headerReadinessPill.setText(R.string.header_readiness_ready);
+                    uiKit.applyPillTone(headerReadinessPill, InstallerUiKit.PillTone.SUCCESS);
+                }
+            }
+        }
+        if (!initialAutoTabApplied && !userManuallySwitchedTab && packages != null) {
+            initialAutoTabApplied = true;
+            boolean phoneInstalled = installedPhone != null;
+            boolean phoneHasUpdate = phoneUpdate != null && phoneUpdate.comparison() == AppUpdate.Comparison.UPDATE;
+            WorkspaceTab smart = resolveInitialWorkspaceTab(
+                    CompanionBridge.TargetTab.DEFAULT, phoneInstalled, phoneHasUpdate);
+            if (smart != activeTab) {
+                switchWorkspaceTab(smart, false);
+            }
+        }
+        if (phoneCompanionHint == null) return;
         switch (readiness.state()) {
             case NEEDS_VEHICLE_SETUP -> {
                 phoneCompanionHint.setText(R.string.companion_phone_setup_vehicle);
-                phoneCompanionHint.setTextColor(COLOR_ACCENT);
                 phoneCompanionHint.setVisibility(View.VISIBLE);
             }
             case READY -> {
@@ -1346,7 +1566,6 @@ public final class InstallerActivity extends Activity {
                     phoneCompanionHint.setVisibility(View.GONE);
                 } else {
                     phoneCompanionHint.setText(getString(R.string.companion_phone_ready_brand, readiness.brandLabel()));
-                    phoneCompanionHint.setTextColor(COLOR_ACCENT);
                     phoneCompanionHint.setVisibility(View.VISIBLE);
                 }
             }
@@ -1365,6 +1584,7 @@ public final class InstallerActivity extends Activity {
         CompanionBridge.consumeLaunchExtras(intent);
         if (applyNavigation && !runner.isBusy()) {
             if (req.targetTab() == CompanionBridge.TargetTab.WEARABLE) {
+                initialAutoTabApplied = true;
                 WearableProfile targetProfile = CompanionBridge.resolveProfileForHint(
                         req.wearModeHint(), selectedWearable, findRememberedRpkProfile());
                 if (targetProfile != null && targetProfile.isAndroidWatchApk()) {
@@ -1378,13 +1598,26 @@ public final class InstallerActivity extends Activity {
                             address.setText(profileAddress(targetProfile));
                         }
                     }
-                    useFeedbackSection(FeedbackSection.WEARABLE);
+                    switchWorkspaceTab(WorkspaceTab.WEARABLE, false);
                     refreshWearableSection();
                 }
-                scrollToPanel(wearPanel);
             } else if (req.targetTab() == CompanionBridge.TargetTab.PHONE) {
-                useFeedbackSection(FeedbackSection.PHONE);
-                scrollToPanel(phonePanel);
+                initialAutoTabApplied = true;
+                switchWorkspaceTab(WorkspaceTab.PHONE, false);
+            } else {
+                AppUpdate.Installed phone = PhoneInstall.installedVersion(this);
+                boolean hasUpdate = false;
+                if (packages != null) {
+                    AppUpdate cmp = AppUpdate.compare(
+                            InstallTarget.PHONE.bundled(packages),
+                            releaseController.updates().forTarget(InstallTarget.PHONE),
+                            InstallTarget.PHONE,
+                            phone);
+                    hasUpdate = cmp.comparison() == AppUpdate.Comparison.UPDATE;
+                }
+                WorkspaceTab resolved = resolveInitialWorkspaceTab(req.targetTab(), phone != null, hasUpdate);
+                initialAutoTabApplied = true;
+                switchWorkspaceTab(resolved, false);
             }
         }
         releaseController.refreshUpdates();
@@ -1432,12 +1665,11 @@ public final class InstallerActivity extends Activity {
                 startActivity(verify);
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
-                // Fall through to phone section install guidance.
+                // Fall through to phone workspace install guidance.
             }
         }
-        useFeedbackSection(FeedbackSection.PHONE);
-        setStatus("手机尚未安装口袋车控，请先点上方「安装或更新」安装手机主应用。");
-        scrollToPanel(phonePanel);
+        switchWorkspaceTab(WorkspaceTab.PHONE, false);
+        setStatus("手机尚未安装口袋车控，请先在此页点击「安装或更新」安装手机主应用。");
     }
 
     private void showWearableInstallComplete(InstallTarget installedTarget,
@@ -1447,7 +1679,6 @@ public final class InstallerActivity extends Activity {
         if (installedTarget == InstallTarget.WATCH && watchCompleteBox != null) {
             watchCompleteBox.setVisibility(View.VISIBLE);
         }
-        useFeedbackSection(FeedbackSection.WEARABLE);
         setStatus(statusMessage);
         if (isFinishing()) return;
         if (installedTarget == InstallTarget.WATCH) {
@@ -1472,35 +1703,27 @@ public final class InstallerActivity extends Activity {
     }
 
     private void createQuarkSoftFooter(LinearLayout parent) {
-        quarkSoftCard = inset();
+        quarkSoftCard = uiKit.outerCard();
         quarkSoftCard.setVisibility(View.GONE);
-        quarkSoftTitle = text("", 14, COLOR_ACCENT);
-        quarkSoftTitle.setTypeface(null, Typeface.BOLD);
-        add(quarkSoftCard, quarkSoftTitle, 0);
-        add(quarkSoftCard, text(QuarkSoftPrompt.BODY_COPY, 12, COLOR_SECONDARY), 4);
-        LinearLayout actions = new LinearLayout(this);
-        Button openQuark = new Button(this);
-        openQuark.setText("保存全套包");
-        openQuark.setAllCaps(false);
-        openQuark.setTextColor(COLOR_ACCENT);
-        openQuark.setOnClickListener(view -> openQuarkUrl(quarkSoftSrc));
-        Button dismiss = new Button(this);
-        dismiss.setText("关闭不再打扰");
-        dismiss.setAllCaps(false);
-        dismiss.setTextColor(COLOR_SECONDARY);
-        dismiss.setOnClickListener(view -> {
+        quarkSoftTitle = uiKit.accentText("", 14f, true);
+        uiKit.add(quarkSoftCard, quarkSoftTitle, 0);
+        uiKit.add(quarkSoftCard, uiKit.mutedText(QuarkSoftPrompt.BODY_COPY, 12.5f), 4);
+        LinearLayout actions = uiKit.row();
+        Button openQuark = uiKit.tonalButton("保存全套包", true, () -> openQuarkUrl(quarkSoftSrc));
+        Button dismiss = uiKit.secondaryButton("关闭不再打扰", () -> {
             QuarkSoftPrompt.dismissForever(deviceSettings());
             quarkSoftCard.setVisibility(View.GONE);
         });
-        addAction(actions, openQuark);
-        addAction(actions, dismiss);
-        add(quarkSoftCard, actions, 6);
-        add(parent, quarkSoftCard, 12);
+        uiKit.addEqualButton(actions, openQuark);
+        uiKit.addEqualButton(actions, dismiss);
+        uiKit.add(quarkSoftCard, actions, 8);
+        uiKit.add(parent, quarkSoftCard, 12);
 
-        TextView shareLink = text("分享给车友 · 夸克全套包 ↗", 13, COLOR_SECONDARY);
-        shareLink.setPadding(0, dp(8), 0, dp(8));
+        TextView shareLink = uiKit.mutedText("分享给车友 · 夸克全套包 ↗", 13f);
+        shareLink.setGravity(Gravity.CENTER_HORIZONTAL);
+        shareLink.setPadding(dp(8), dp(10), dp(8), dp(10));
         shareLink.setOnClickListener(view -> shareQuarkToFriends());
-        add(parent, shareLink, 6);
+        uiKit.add(parent, shareLink, 6);
     }
 
     private void showQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {
@@ -1547,7 +1770,8 @@ public final class InstallerActivity extends Activity {
         visible = true;
         releaseController.refreshPhoneVersion();
         releaseController.checkForUpdates();
-        if (!showingCatalog
+        if (activeTab == WorkspaceTab.WEARABLE
+                && !showingCatalog
                 && selectedWearable != null
                 && selectedWearable.isAndroidWatchApk()) {
             watchController.startDiscovery();
@@ -1577,15 +1801,17 @@ public final class InstallerActivity extends Activity {
     }
 
     private void setBusy(boolean busy) {
-        setEnabled(phonePanel, !busy);
-        setEnabled(wearPanel, !busy);
+        setEnabled(phoneWorkspace, !busy);
+        setEnabled(wearWorkspace, !busy);
+        if (workspaceTabs != null) setEnabled(workspaceTabs, !busy);
         bandController.refreshButtons();
         releaseController.refreshPhoneVersion();
-        progress.setIndeterminate(true);
+        progress.setProgressPercent(-1);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (!busy && transferNodesView != null) transferNodesView.setVisibility(View.GONE);
         cancel.setEnabled(busy);
         cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
+        syncBottomDockVisibility();
         if (busy) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
@@ -1594,6 +1820,7 @@ public final class InstallerActivity extends Activity {
     }
 
     private static void setEnabled(View view, boolean enabled) {
+        if (view == null) return;
         view.setEnabled(enabled);
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) setEnabled(group.getChildAt(i), enabled);
@@ -1601,163 +1828,104 @@ public final class InstallerActivity extends Activity {
     }
 
     private void setStatus(String message) {
-        status.setText(message);
-        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        String safe = message == null ? "" : message;
+        status.setText(safe);
+        status.setVisibility(safe.isEmpty() ? View.GONE : View.VISIBLE);
         bandRecovery.setVisibility(View.GONE);
         shareDiagnosticsButton.setVisibility(View.GONE);
         if (bandActions != null) bandActions.setVisibility(View.VISIBLE);
-        feedback.setVisibility(message.isEmpty() && !runner.isBusy() ? View.GONE : View.VISIBLE);
+        syncBottomDockVisibility();
     }
 
     @SuppressWarnings("deprecation")
-    private void applyInsets() {
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+    private void applyInsetsAndDynamicPadding() {
+        rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                insetLeft = safe.left;
+                insetTop = safe.top;
+                insetRight = safe.right;
+                insetBottom = safe.bottom;
             } else {
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                insetLeft = insets.getSystemWindowInsetLeft();
+                insetTop = insets.getSystemWindowInsetTop();
+                insetRight = insets.getSystemWindowInsetRight();
+                insetBottom = insets.getSystemWindowInsetBottom();
             }
+            if (topHeaderContent != null) {
+                topHeaderContent.setPadding(
+                        dp(16) + insetLeft,
+                        dp(10) + insetTop,
+                        dp(16) + insetRight,
+                        dp(10));
+            }
+            if (bottomDockHost != null) {
+                FrameLayout.LayoutParams dockLp = (FrameLayout.LayoutParams) bottomDockHost.getLayoutParams();
+                dockLp.leftMargin = dp(12) + insetLeft;
+                dockLp.rightMargin = dp(12) + insetRight;
+                dockLp.bottomMargin = dp(10) + insetBottom;
+                bottomDockHost.setLayoutParams(dockLp);
+            }
+            updateScrollViewportPadding();
             return insets;
         });
     }
 
-    private LinearLayout column() {
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        return column;
-    }
-
-    private LinearLayout card() {
-        LinearLayout card = column();
-        GradientDrawable background = rounded(COLOR_SURFACE, 20);
-        background.setStroke(dp(1), COLOR_BORDER);
-        card.setBackground(background);
-        card.setPadding(dp(18), dp(18), dp(18), dp(14));
-        return card;
-    }
-
-    private LinearLayout inset() {
-        LinearLayout view = column();
-        view.setPadding(dp(12), dp(10), dp(12), dp(10));
-        view.setBackground(rounded(COLOR_INSET, 12));
-        return view;
-    }
-
-    private void addAction(LinearLayout row, Button action) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (row.getChildCount() != 0) params.setMarginStart(dp(6));
-        GradientDrawable outline = rounded(COLOR_INSET, 12);
-        outline.setStroke(dp(1), COLOR_BORDER);
-        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), outline, null));
-        row.addView(action, params);
+    private void updateScrollViewportPadding() {
+        if (scroll == null) return;
+        int headerH = (topGlassHost != null && topGlassHost.getHeight() > 0)
+                ? topGlassHost.getHeight()
+                : (insetTop + dp(116));
+        int dockH = (bottomDockHost != null && bottomDockHost.getVisibility() == View.VISIBLE)
+                ? (bottomDockHost.getHeight() > 0 ? bottomDockHost.getHeight() + dp(18) : dp(120))
+                : dp(16);
+        scroll.setPadding(insetLeft, headerH + dp(4), insetRight, insetBottom + dockH);
     }
 
     private Button disclosure(int label, View details) {
-        Button toggle = button(label, false,
+        Button toggle = uiKit.secondaryButton(
+                getString(R.string.disclosure, getString(label)),
                 () -> details.setVisibility(details.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         toggle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        toggle.setPadding(dp(12), 0, dp(12), 0);
-        toggle.setText(getString(R.string.disclosure, getString(label)));
         return toggle;
-    }
-
-    private GradientDrawable rounded(int color, int radius) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(color);
-        background.setCornerRadius(dp(radius));
-        return background;
-    }
-
-    private void add(LinearLayout parent, View view, int margin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(margin);
-        parent.addView(view, params);
     }
 
     private RadioButton radio(int label) {
         RadioButton target = new RadioButton(this);
         target.setId(View.generateViewId());
         target.setText(label);
-        target.setTextSize(15);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        target.setTextColor(new ColorStateList(states, new int[]{COLOR_BACKGROUND, COLOR_SECONDARY}));
-        android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
-        background.addState(states[0], rounded(COLOR_ACCENT, 11));
-        background.addState(states[1], rounded(Color.TRANSPARENT, 11));
-        target.setBackground(background);
+        target.setTextSize(13.8f);
         target.setButtonDrawable(null);
         target.setGravity(Gravity.CENTER);
+        uiKit.bind(target, (v, p) -> {
+            RadioButton rb = (RadioButton) v;
+            int[][] states = {{android.R.attr.state_checked}, {}};
+            int activeFill = p.day() ? Color.WHITE : p.primaryTile();
+            int activeFg = p.day() ? p.accent() : Color.WHITE;
+            rb.setTextColor(new android.content.res.ColorStateList(states, new int[]{activeFg, p.muted()}));
+            android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+            bg.addState(states[0], new InstallerMiuixPrimitives.SquircleDrawable(activeFill, 0, dp(13), 0f));
+            bg.addState(states[1], new InstallerMiuixPrimitives.SquircleDrawable(Color.TRANSPARENT, 0, dp(13), 0f));
+            rb.setBackground(bg);
+        });
         return target;
     }
 
-    private TextView heading(int label) {
-        TextView view = text(getString(label), 23, COLOR_TEXT);
-        view.setTypeface(null, Typeface.BOLD);
-        view.setAccessibilityHeading(true);
-        return view;
-    }
-
     private LinearLayout wearableHeading(TextView title) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button change = button(R.string.wearable_change, false, this::openDeviceCatalogForSwitch);
+        LinearLayout row = uiKit.row();
+        row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button change = uiKit.compactPillButton(getString(R.string.wearable_change), false, this::openDeviceCatalogForSwitch);
         change.setContentDescription(getString(R.string.wearable_choose));
-        change.setPadding(dp(8), 0, dp(8), 0);
-        change.setMinWidth(0);
-        change.setMinimumWidth(0);
-        row.addView(change, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams changeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        changeLp.setMarginStart(dp(8));
+        row.addView(change, changeLp);
         return row;
     }
 
-    private TextView text(String label, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(label);
-        view.setTextColor(color);
-        view.setTextSize(size);
-        return view;
-    }
-
-    private EditText input(int hint, int inputType) {
-        EditText view = new EditText(this);
-        view.setId(View.generateViewId());
-        view.setSingleLine(true);
-        view.setTextSize(16);
-        view.setHint(hint);
-        view.setInputType(inputType);
-        return view;
-    }
-
-    private Button button(int label, boolean primary, Runnable action) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setElevation(0);
-        button.setStateListAnimator(null);
-        if (primary) {
-            int[][] states = {{-android.R.attr.state_enabled}, {}};
-            android.graphics.drawable.StateListDrawable fill = new android.graphics.drawable.StateListDrawable();
-            fill.addState(states[0], rounded(0xff354b46, 14));
-            fill.addState(states[1], rounded(COLOR_ACCENT, 14));
-            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26000000), fill, null));
-            button.setTextColor(new ColorStateList(states, new int[]{COLOR_SECONDARY, COLOR_BACKGROUND}));
-            button.setTypeface(null, Typeface.BOLD);
-        } else {
-            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), null,
-                    rounded(Color.WHITE, 12)));
-            button.setTextColor(COLOR_TEXT);
-        }
-        button.setOnClickListener(view -> action.run());
-        return button;
-    }
-
     private int dp(int size) {
-        return Math.round(size * getResources().getDisplayMetrics().density);
+        return uiKit.dp(size);
     }
 
     private static String value(EditText input) {

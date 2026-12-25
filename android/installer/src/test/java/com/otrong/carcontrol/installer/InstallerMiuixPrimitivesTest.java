@@ -94,4 +94,41 @@ public final class InstallerMiuixPrimitivesTest {
         assertEquals(3, InstallerUiKit.activePinSlotIndex(3, true));
         assertEquals(5, InstallerUiKit.activePinSlotIndex(6, true));
     }
+
+    @Test
+    public void twoTabWorkspaceRoutingAndFourQuadrantCatalogFilterMatchRelayRules() {
+        // Explicit deep links take priority
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
+                InstallerActivity.resolveInitialWorkspaceTab(CompanionBridge.TargetTab.WEARABLE, false, true));
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
+                InstallerActivity.resolveInitialWorkspaceTab(CompanionBridge.TargetTab.PHONE, true, false));
+
+        // Default launcher entry routes to Phone when missing or outdated, Wearable when phone is current
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
+                InstallerActivity.resolveInitialWorkspaceTab(CompanionBridge.TargetTab.DEFAULT, false, false));
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
+                InstallerActivity.resolveInitialWorkspaceTab(CompanionBridge.TargetTab.DEFAULT, true, true));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
+                InstallerActivity.resolveInitialWorkspaceTab(CompanionBridge.TargetTab.DEFAULT, true, false));
+
+        // Four-quadrant catalog filters
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.ALL, WearableCatalog.CatalogGroup.CAT_A));
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.ALL, WearableCatalog.CatalogGroup.CAT_B));
+        assertFalse(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.XIAOMI_VELA, WearableCatalog.CatalogGroup.CAT_A));
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.XIAOMI_VELA, WearableCatalog.CatalogGroup.CAT_B));
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.XIAOMI_VELA, WearableCatalog.CatalogGroup.CAT_C));
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.SMART_WATCH_APK, WearableCatalog.CatalogGroup.CAT_A));
+        assertFalse(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.SMART_WATCH_APK, WearableCatalog.CatalogGroup.CAT_B));
+        assertTrue(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.OTHER_AND_TRIAGE, WearableCatalog.CatalogGroup.OTHER_TRIAGE));
+        assertFalse(WearableCatalog.isGroupVisible(
+                WearableCatalog.EcosystemFilter.OTHER_AND_TRIAGE, WearableCatalog.CatalogGroup.CAT_C));
+    }
 }

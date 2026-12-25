@@ -49,6 +49,7 @@ final class ReleaseUpdateController {
         int accentColor();
         int secondaryColor();
         default void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {}
+        default void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {}
     }
 
     private record PreparedPhone(int id, String source) {}
@@ -360,6 +361,7 @@ final class ReleaseUpdateController {
         for (TextView wearBadge : wearSectionBadges) {
             applySectionBadge(wearBadge, R.string.target_wearable, wearHasUpdate);
         }
+        host.onTabUpdateBadgesChanged(phoneHasUpdate, wearHasUpdate);
         refreshSelfUpdate();
         refreshReleaseNotes(phoneResult, bandResult, watchResult);
     }

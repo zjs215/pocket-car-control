@@ -2,10 +2,6 @@ package com.otrong.carcontrol.installer;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -19,14 +15,24 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Wearable device catalog grouped by package type and install method (A/B/C/D):
- * A. Android / Wear OS / HarmonyOS 2-4 dual-framework smart watches (Watch APK via USB OTG or wireless ADB)
- * B. Vela full RPK default (with one-tap switch to Lite without re-selecting device)
- * C. Vela Lite RPK default (with optional manual switch to full RPK)
- * D. Unsupported wearables (collapsed at bottom, no package offered)
- * plus a separate collapsed section for OPPO/Huawei notes, vivo/iQOO BlueOS, and Huami Zepp OS.
+ * Wearable device catalog grouped by package type and install method (A/B/C/D) with MIUIX
+ * zero-inner-border tonal cells, quick-resume banner, and 4-quadrant ecosystem filter pills.
  */
 final class WearableCatalog {
+    enum EcosystemFilter {
+        ALL,
+        XIAOMI_VELA,
+        SMART_WATCH_APK,
+        OTHER_AND_TRIAGE
+    }
+
+    enum CatalogGroup {
+        CAT_A,
+        CAT_B,
+        CAT_C,
+        OTHER_TRIAGE
+    }
+
     record ModelChoice(WearableProfile profile, int titleRes, int subtitleRes) {}
 
     record ResumeCandidate(WearableProfile profile, String endpointDetail, boolean activeInSession) {}
@@ -41,13 +47,6 @@ final class WearableCatalog {
         void onPickPairedBluetooth();
         void onSearchNearbyBluetooth();
         void onSelectCatalogProfile(WearableProfile profile);
-        int dp(int value);
-        int insetColor();
-        int borderColor();
-        int textColor();
-        int secondaryColor();
-        int accentColor();
-        int backgroundColor();
     }
 
     static final class Views {
@@ -92,6 +91,16 @@ final class WearableCatalog {
     }
 
     private WearableCatalog() {}
+
+    static boolean isGroupVisible(EcosystemFilter filter, CatalogGroup group) {
+        EcosystemFilter active = filter == null ? EcosystemFilter.ALL : filter;
+        return switch (active) {
+            case ALL -> true;
+            case XIAOMI_VELA -> group == CatalogGroup.CAT_B || group == CatalogGroup.CAT_C;
+            case SMART_WATCH_APK -> group == CatalogGroup.CAT_A;
+            case OTHER_AND_TRIAGE -> group == CatalogGroup.OTHER_TRIAGE;
+        };
+    }
 
     /** Category A: Android / Wear OS / HarmonyOS 2-4 smart watches installed with Watch APK via USB OTG or wireless ADB. */
     static List<ModelChoice> categoryAModels() {
@@ -214,138 +223,138 @@ final class WearableCatalog {
         return WearableLog.address(settings.getString("bandAddress:" + profile.name(), ""));
     }
 
-    static Views build(Activity activity, LinearLayout container, LinearLayout feedbackSlot, Host host) {
-        TextView heading = label(activity, activity.getString(R.string.wearable_product), 23, host.textColor(), true);
-        heading.setAccessibilityHeading(true);
-        add(container, heading, container.getChildCount() > 0 ? 3 : 0, host);
-        add(container, label(activity, activity.getString(R.string.wearable_guide), 14, host.secondaryColor(), false), 6, host);
+    static Views build(Activity activity, InstallerUiKit ui, LinearLayout container, Host host) {
+        TextView heading = ui.heading(R.string.wearable_product, 22f);
+        ui.add(container, heading, container.getChildCount() > 0 ? 4 : 0);
+        ui.add(container, ui.mutedText(activity.getString(R.string.wearable_guide), 13.5f), 6);
 
-        // 1. Quick-resume card for remembered/current wearable
-        LinearLayout resumeCard = vertical(activity);
-        resumeCard.setPadding(host.dp(14), host.dp(12), host.dp(14), host.dp(12));
-        GradientDrawable resumeBg = rounded(host.insetColor(), 14, host);
-        resumeBg.setStroke(host.dp(1), host.accentColor());
-        resumeCard.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), resumeBg, null));
-        TextView resumeTitle = label(activity, "", 15, host.accentColor(), true);
-        TextView resumeDetail = label(activity, "", 13, host.secondaryColor(), false);
-        add(resumeCard, resumeTitle, 0, host);
-        add(resumeCard, resumeDetail, 3, host);
+        // 1. Quick-resume hero banner for remembered/current wearable (zero nested stroke)
+        LinearLayout resumeCard = ui.tonalBanner(InstallerUiKit.PillTone.ACCENT, true);
+        TextView resumeTitle = ui.accentText("", 15f, true);
+        TextView resumeDetail = ui.mutedText("", 12.5f);
+        ui.add(resumeCard, resumeTitle, 0);
+        ui.add(resumeCard, resumeDetail, 3);
         resumeCard.setVisibility(View.GONE);
-        add(container, resumeCard, 12, host);
+        ui.add(container, resumeCard, 12);
 
         // 2. Recommended one-tap log auto-claim + Bluetooth shortcuts
-        Button logClaimButton = primaryButton(activity, R.string.band_claim_from_log, host, host::onClaimFromLog);
-        add(container, logClaimButton, 12, host);
+        Button logClaimButton = ui.primaryButton(R.string.band_claim_from_log, host::onClaimFromLog);
+        ui.add(container, logClaimButton, 12);
 
-        LinearLayout btRow = new LinearLayout(activity);
-        addRowButton(activity, btRow, R.string.band_paired_devices, host, host::onPickPairedBluetooth);
-        addRowButton(activity, btRow, R.string.band_nearby, host, host::onSearchNearbyBluetooth);
-        add(container, btRow, 8, host);
+        LinearLayout btRow = ui.row();
+        ui.addEqualButton(btRow, ui.secondaryButton(R.string.band_paired_devices, host::onPickPairedBluetooth));
+        ui.addEqualButton(btRow, ui.secondaryButton(R.string.band_nearby, host::onSearchNearbyBluetooth));
+        ui.add(container, btRow, 8);
 
-        if (feedbackSlot != null) {
-            add(container, feedbackSlot, 0, host);
-        }
+        // 3. Name disambiguation / quick lookup box (zero nested border)
+        EditText searchInput = ui.styledInput(
+                R.string.catalog_search_hint,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        ui.add(container, searchInput, 12);
 
-        // 3. Name disambiguation / quick lookup box
-        EditText searchInput = new EditText(activity);
-        searchInput.setHint(R.string.catalog_search_hint);
-        searchInput.setTextColor(host.textColor());
-        searchInput.setHintTextColor(host.secondaryColor());
-        searchInput.setTextSize(14);
-        searchInput.setSingleLine(true);
-        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        searchInput.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
-        GradientDrawable searchBg = rounded(host.insetColor(), 12, host);
-        searchBg.setStroke(host.dp(1), host.borderColor());
-        searchInput.setBackground(searchBg);
-        add(container, searchInput, 12, host);
-
-        LinearLayout hintBox = vertical(activity);
-        hintBox.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
-        GradientDrawable hintBg = rounded(host.insetColor(), 12, host);
-        hintBg.setStroke(host.dp(1), host.accentColor());
-        hintBox.setBackground(hintBg);
+        LinearLayout hintBox = ui.tonalBanner(InstallerUiKit.PillTone.ACCENT, false);
         hintBox.setVisibility(View.GONE);
-        add(container, hintBox, 6, host);
+        ui.add(container, hintBox, 7);
 
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                renderLookupHint(activity, hintBox, s == null ? "" : s.toString(), host);
+                renderLookupHint(activity, ui, hintBox, s == null ? "" : s.toString(), host);
             }
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        // 4. Category A: Android Watch APK (USB OTG or wireless ADB)
-        add(container, sectionHeader(activity, R.string.catalog_section_cat_a, host), 16, host);
+        // 4. Four-quadrant ecosystem filter capsule bar
+        CharSequence[] filterLabels = {
+                activity.getText(R.string.catalog_filter_all),
+                activity.getText(R.string.catalog_filter_vela),
+                activity.getText(R.string.catalog_filter_watch_apk),
+                activity.getText(R.string.catalog_filter_other)
+        };
+        InstallerUiKit.SegmentedCapsuleBar filterBar = ui.new SegmentedCapsuleBar(activity, filterLabels, true);
+        ui.add(container, filterBar, 14);
+
+        // 5. Category A: Android Watch APK (USB OTG or wireless ADB)
+        LinearLayout catAGroup = ui.column();
+        ui.add(catAGroup, sectionHeader(activity, ui, R.string.catalog_section_cat_a), 0);
         for (ModelChoice item : categoryAModels()) {
-            add(container, modelCard(activity, item, host, () -> host.onSelectCatalogProfile(item.profile())), 8, host);
+            ui.add(catAGroup, modelRow(activity, ui, item, () -> host.onSelectCatalogProfile(item.profile())), 8);
         }
+        ui.add(container, catAGroup, 12);
 
-        // 5. Category B: Vela Full RPK default
-        add(container, sectionHeader(activity, R.string.catalog_section_cat_b, host), 16, host);
+        // 6. Category B: Vela Full RPK default
+        LinearLayout catBGroup = ui.column();
+        ui.add(catBGroup, sectionHeader(activity, ui, R.string.catalog_section_cat_b), 0);
         for (ModelChoice item : categoryBModels()) {
-            add(container, modelCard(activity, item, host, () -> host.onSelectCatalogProfile(item.profile())), 8, host);
+            ui.add(catBGroup, modelRow(activity, ui, item, () -> host.onSelectCatalogProfile(item.profile())), 8);
         }
-        TextView redmiNote = label(activity, activity.getString(R.string.catalog_redmi5_esim_note),
-                12, host.secondaryColor(), false);
-        redmiNote.setPadding(host.dp(4), host.dp(2), host.dp(4), 0);
-        add(container, redmiNote, 4, host);
+        TextView redmiNote = ui.mutedText(activity.getString(R.string.catalog_redmi5_esim_note), 12f);
+        redmiNote.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), 0);
+        ui.add(catBGroup, redmiNote, 5);
+        ui.add(container, catBGroup, 14);
 
-        // 6. Category C: Vela Lite RPK default
-        add(container, sectionHeader(activity, R.string.catalog_section_cat_c, host), 16, host);
+        // 7. Category C: Vela Lite RPK default
+        LinearLayout catCGroup = ui.column();
+        ui.add(catCGroup, sectionHeader(activity, ui, R.string.catalog_section_cat_c), 0);
         for (ModelChoice item : categoryCModels()) {
-            add(container, modelCard(activity, item, host, () -> host.onSelectCatalogProfile(item.profile())), 8, host);
+            ui.add(catCGroup, modelRow(activity, ui, item, () -> host.onSelectCatalogProfile(item.profile())), 8);
         }
+        ui.add(container, catCGroup, 14);
 
-        // 7. Category D: Unsupported wearables (collapsed at bottom, explicitly no package offered)
-        LinearLayout unsupportedSection = vertical(activity);
+        // 8. Category D & Other ecosystems (collapsed in ALL view, auto-expanded in OTHER_AND_TRIAGE view)
+        LinearLayout otherAndTriageGroup = ui.column();
+
+        LinearLayout unsupportedSection = ui.column();
         unsupportedSection.setVisibility(View.GONE);
-        Button unsupportedToggle = outlineButton(activity,
+        Button unsupportedToggle = ui.secondaryButton(
                 activity.getString(R.string.disclosure, activity.getString(R.string.catalog_unsupported_toggle)),
-                host, () -> unsupportedSection.setVisibility(
+                () -> unsupportedSection.setVisibility(
                         unsupportedSection.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         unsupportedToggle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        unsupportedToggle.setPadding(host.dp(12), 0, host.dp(12), 0);
-        add(container, unsupportedToggle, 14, host);
+        ui.add(otherAndTriageGroup, unsupportedToggle, 0);
 
-        LinearLayout unsupportedBox = vertical(activity);
-        unsupportedBox.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
-        GradientDrawable unsupportedBg = rounded(host.insetColor(), 12, host);
-        unsupportedBg.setStroke(host.dp(1), host.borderColor());
-        unsupportedBox.setBackground(unsupportedBg);
-        add(unsupportedBox, label(activity, activity.getString(R.string.catalog_unsupported_body),
-                13, host.secondaryColor(), false), 0, host);
-        add(unsupportedSection, unsupportedBox, 6, host);
-        add(container, unsupportedSection, 0, host);
+        LinearLayout unsupportedBox = ui.insetTile();
+        ui.add(unsupportedBox, ui.mutedText(activity.getString(R.string.catalog_unsupported_body), 13f), 0);
+        ui.add(unsupportedSection, unsupportedBox, 6);
+        ui.add(otherAndTriageGroup, unsupportedSection, 0);
 
-        // 8. Other ecosystems (OPPO/Huawei notes, vivo/iQOO BlueOS, Huami Zepp OS) kept separate & collapsed
-        LinearLayout otherSection = vertical(activity);
+        LinearLayout otherSection = ui.column();
         otherSection.setVisibility(View.GONE);
-        Button otherToggle = outlineButton(activity,
+        Button otherToggle = ui.secondaryButton(
                 activity.getString(R.string.disclosure, activity.getString(R.string.catalog_other_ecosystems_toggle)),
-                host, () -> otherSection.setVisibility(
+                () -> otherSection.setVisibility(
                         otherSection.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         otherToggle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        otherToggle.setPadding(host.dp(12), 0, host.dp(12), 0);
-        add(container, otherToggle, 8, host);
+        ui.add(otherAndTriageGroup, otherToggle, 8);
 
-        LinearLayout triageBox = vertical(activity);
-        triageBox.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
-        GradientDrawable triageBg = rounded(host.insetColor(), 12, host);
-        triageBg.setStroke(host.dp(1), host.borderColor());
-        triageBox.setBackground(triageBg);
-        add(triageBox, label(activity, activity.getString(R.string.catalog_other_ecosystems_body),
-                13, host.secondaryColor(), false), 0, host);
-        add(otherSection, triageBox, 6, host);
+        LinearLayout triageBox = ui.insetTile();
+        ui.add(triageBox, ui.mutedText(activity.getString(R.string.catalog_other_ecosystems_body), 13f), 0);
+        ui.add(otherSection, triageBox, 6);
 
-        LinearLayout genericVelaRow = new LinearLayout(activity);
-        addRowButton(activity, genericVelaRow, R.string.catalog_generic_lite_rpk, host,
-                () -> host.onSelectCatalogProfile(WearableProfile.MANUAL_LITE));
-        addRowButton(activity, genericVelaRow, R.string.catalog_generic_full_rpk, host,
-                () -> host.onSelectCatalogProfile(WearableProfile.MANUAL_FULL));
-        add(otherSection, genericVelaRow, 8, host);
-        add(container, otherSection, 0, host);
+        LinearLayout genericVelaRow = ui.row();
+        ui.addEqualButton(genericVelaRow, ui.secondaryButton(R.string.catalog_generic_lite_rpk,
+                () -> host.onSelectCatalogProfile(WearableProfile.MANUAL_LITE)));
+        ui.addEqualButton(genericVelaRow, ui.secondaryButton(R.string.catalog_generic_full_rpk,
+                () -> host.onSelectCatalogProfile(WearableProfile.MANUAL_FULL)));
+        ui.add(otherSection, genericVelaRow, 8);
+        ui.add(otherAndTriageGroup, otherSection, 0);
+        ui.add(container, otherAndTriageGroup, 14);
+
+        filterBar.setOnTabSelectedListener(idx -> {
+            EcosystemFilter selected = EcosystemFilter.values()[idx];
+            catAGroup.setVisibility(isGroupVisible(selected, CatalogGroup.CAT_A) ? View.VISIBLE : View.GONE);
+            catBGroup.setVisibility(isGroupVisible(selected, CatalogGroup.CAT_B) ? View.VISIBLE : View.GONE);
+            catCGroup.setVisibility(isGroupVisible(selected, CatalogGroup.CAT_C) ? View.VISIBLE : View.GONE);
+            boolean showTriage = isGroupVisible(selected, CatalogGroup.OTHER_TRIAGE);
+            otherAndTriageGroup.setVisibility(showTriage ? View.VISIBLE : View.GONE);
+            if (selected == EcosystemFilter.OTHER_AND_TRIAGE) {
+                otherSection.setVisibility(View.VISIBLE);
+                unsupportedSection.setVisibility(View.VISIBLE);
+            } else if (selected == EcosystemFilter.ALL) {
+                otherSection.setVisibility(View.GONE);
+                unsupportedSection.setVisibility(View.GONE);
+            }
+        });
 
         Views views = new Views(activity, host, resumeCard, resumeTitle, resumeDetail);
         resumeCard.setOnClickListener(v -> {
@@ -359,7 +368,8 @@ final class WearableCatalog {
         return views;
     }
 
-    private static void renderLookupHint(Activity activity, LinearLayout hintBox, String query, Host host) {
+    private static void renderLookupHint(Activity activity, InstallerUiKit ui, LinearLayout hintBox,
+                                         String query, Host host) {
         hintBox.removeAllViews();
         String trimmed = query == null ? "" : query.trim();
         if (trimmed.isEmpty()) {
@@ -368,22 +378,23 @@ final class WearableCatalog {
         }
         WearableProfile.DisambiguationHint disamb = WearableProfile.disambiguateModelQuery(trimmed);
         if (disamb != null) {
-            add(hintBox, label(activity, disamb.message(), 13, host.textColor(), false), 0, host);
+            ui.add(hintBox, ui.inkText(disamb.message(), 13f, false), 0);
             if (!disamb.options().isEmpty()) {
-                LinearLayout row = new LinearLayout(activity);
+                LinearLayout row = ui.row();
                 for (WearableProfile option : disamb.options()) {
-                    addRowButton(activity, row, option.label, host, () -> host.onSelectCatalogProfile(option));
+                    ui.addEqualButton(row, ui.tonalButton(option.label, true,
+                            () -> host.onSelectCatalogProfile(option)));
                 }
-                add(hintBox, row, 8, host);
+                ui.add(hintBox, row, 8);
             }
             hintBox.setVisibility(View.VISIBLE);
             return;
         }
         WearableProfile.UnsupportedInfo unsupported = WearableProfile.classifyUnsupported(trimmed, "");
         if (unsupported != null) {
-            add(hintBox, label(activity,
+            ui.add(hintBox, ui.mutedText(
                     "D 类 · 不支持安装表端：" + unsupported.reason() + " " + unsupported.alternatives(),
-                    13, host.secondaryColor(), false), 0, host);
+                    13f), 0);
             hintBox.setVisibility(View.VISIBLE);
             return;
         }
@@ -395,104 +406,38 @@ final class WearableCatalog {
                 case VELA_LITE_DEFAULT -> "C 类 · 默认 Lite RPK";
                 default -> "D 类 · 不支持";
             };
-            Button pick = outlineButton(activity,
+            Button pick = ui.tonalButton(
                     "匹配：" + activity.getString(matched.label) + "（" + cat + "）›",
-                    host, () -> host.onSelectCatalogProfile(matched));
-            add(hintBox, pick, 0, host);
+                    true,
+                    () -> host.onSelectCatalogProfile(matched));
+            ui.add(hintBox, pick, 0);
             hintBox.setVisibility(View.VISIBLE);
             return;
         }
         hintBox.setVisibility(View.GONE);
     }
 
-    private static View modelCard(Activity activity, ModelChoice item, Host host, Runnable onClick) {
-        LinearLayout card = vertical(activity);
-        card.setPadding(host.dp(13), host.dp(11), host.dp(13), host.dp(11));
-        GradientDrawable bg = rounded(host.insetColor(), 13, host);
-        bg.setStroke(host.dp(1), host.borderColor());
-        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), bg, null));
-        card.setClickable(true);
-        card.setFocusable(true);
-        card.setOnClickListener(v -> onClick.run());
-        TextView title = label(activity, activity.getString(item.titleRes()), 15, host.textColor(), true);
-        TextView badge = label(activity, activity.getString(item.subtitleRes()), 12,
-                item.profile().unverified ? host.secondaryColor() : host.accentColor(), false);
-        add(card, title, 0, host);
-        add(card, badge, 4, host);
-        return card;
+    private static View modelRow(Activity activity, InstallerUiKit ui, ModelChoice item, Runnable onClick) {
+        WearableProfile profile = item.profile();
+        String badge = switch (profile.target) {
+            case WATCH -> activity.getString(R.string.watch_apk);
+            case BAND_LITE -> activity.getString(R.string.lite_rpk);
+            default -> activity.getString(R.string.full_rpk);
+        };
+        InstallerUiKit.PillTone tone = profile.unverified
+                ? InstallerUiKit.PillTone.WARNING
+                : (profile.isAndroidWatchApk() ? InstallerUiKit.PillTone.ACCENT : InstallerUiKit.PillTone.SUCCESS);
+        return ui.navCell(
+                activity.getString(item.titleRes()),
+                activity.getString(item.subtitleRes()),
+                badge,
+                tone,
+                onClick);
     }
 
-    private static TextView sectionHeader(Activity activity, int titleRes, Host host) {
-        return label(activity, activity.getString(titleRes), 13, host.secondaryColor(), true);
-    }
-
-    private static Button primaryButton(Activity activity, int textRes, Host host, Runnable action) {
-        Button button = new Button(activity);
-        button.setText(textRes);
-        button.setAllCaps(false);
-        button.setMinHeight(host.dp(48));
-        button.setMinimumHeight(host.dp(48));
-        button.setElevation(0);
-        button.setStateListAnimator(null);
-        int[][] states = {{-android.R.attr.state_enabled}, {}};
-        android.graphics.drawable.StateListDrawable fill = new android.graphics.drawable.StateListDrawable();
-        fill.addState(states[0], rounded(0xff354b46, 14, host));
-        fill.addState(states[1], rounded(host.accentColor(), 14, host));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26000000), fill, null));
-        button.setTextColor(new ColorStateList(states, new int[]{host.secondaryColor(), host.backgroundColor()}));
-        button.setTypeface(null, Typeface.BOLD);
-        button.setOnClickListener(v -> action.run());
-        return button;
-    }
-
-    private static Button outlineButton(Activity activity, String text, Host host, Runnable action) {
-        Button button = new Button(activity);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setMinHeight(host.dp(46));
-        button.setMinimumHeight(host.dp(46));
-        button.setElevation(0);
-        button.setStateListAnimator(null);
-        GradientDrawable outline = rounded(host.insetColor(), 12, host);
-        outline.setStroke(host.dp(1), host.borderColor());
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2275dcc2), outline, null));
-        button.setTextColor(host.textColor());
-        button.setOnClickListener(v -> action.run());
-        return button;
-    }
-
-    private static void addRowButton(Activity activity, LinearLayout row, int textRes, Host host, Runnable action) {
-        Button button = outlineButton(activity, activity.getString(textRes), host, action);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (row.getChildCount() != 0) params.setMarginStart(host.dp(6));
-        row.addView(button, params);
-    }
-
-    private static LinearLayout vertical(Activity activity) {
-        LinearLayout layout = new LinearLayout(activity);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        return layout;
-    }
-
-    private static TextView label(Activity activity, String text, int sizeSp, int color, boolean bold) {
-        TextView view = new TextView(activity);
-        view.setText(text);
-        view.setTextSize(sizeSp);
-        view.setTextColor(color);
-        if (bold) view.setTypeface(null, Typeface.BOLD);
-        return view;
-    }
-
-    private static GradientDrawable rounded(int color, int radiusDp, Host host) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(host.dp(radiusDp));
-        return drawable;
-    }
-
-    private static void add(LinearLayout parent, View child, int topMarginDp, Host host) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = host.dp(topMarginDp);
-        parent.addView(child, params);
+    private static TextView sectionHeader(Activity activity, InstallerUiKit ui, int titleRes) {
+        TextView header = ui.mutedText(activity.getString(titleRes), 12.5f);
+        header.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        return header;
     }
 }

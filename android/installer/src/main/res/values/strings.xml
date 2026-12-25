@@ -276,4 +276,21 @@
     <string name="watch_confirmed">%1$s 已安装腕上车控。请确认手表蓝牙已开启，在手表应用列表打开并验证与口袋车控的连接。</string>
     <string name="watch_confirmed_usb_tcpip">%1$s 已通过 USB 底座安装腕上车控，并已自动激活本次开机周期的无线 5555 更新端口%2$s。拔下底座后请确认手表蓝牙已开启，回口袋车控即可连接。</string>
     <string name="watch_accepted">手表报告安装成功。请确认手表蓝牙已开启，在手表应用列表查看所安装的应用。</string>
+    <string name="nav_tab_phone">1. 手机主应用</string>
+    <string name="nav_tab_wearable">2. 穿戴端安装</string>
+    <string name="header_readiness_missing">手机待装</string>
+    <string name="header_readiness_update">手机可更 v%1$s</string>
+    <string name="header_readiness_setup">待绑车辆</string>
+    <string name="header_readiness_ready">✓ 手机就绪</string>
+    <string name="theme_mode_toggle_desc">切换外观模式（跟随系统 / 日间 / 夜间）</string>
+    <string name="theme_switched_status">外观已切换为：%1$s</string>
+    <string name="theme_label_system">跟随系统</string>
+    <string name="theme_label_day">日间毛玻璃</string>
+    <string name="theme_label_night">夜间毛玻璃</string>
+    <string name="phone_standalone_badge">无穿戴亦可独立控车</string>
+    <string name="phone_relay_to_wearable">下一步：去安装穿戴端（手环 / 手表） ›</string>
+    <string name="catalog_filter_all">全部机型</string>
+    <string name="catalog_filter_vela">小米手环 / Vela</string>
+    <string name="catalog_filter_watch_apk">Wear OS / OPPO / 华为</string>
+    <string name="catalog_filter_other">其他生态 / 防坑</string>
 </resources>
