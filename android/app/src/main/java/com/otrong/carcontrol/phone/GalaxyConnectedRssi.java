@@ -21,6 +21,8 @@ final class GalaxyConnectedRssi {
     private static final long RETRY_MS = 2_500L;
     static final long PROBE_RETRY_MS = 900L;
     static final long PROBE_PASSIVE_REARM_MS = 2_000L;
+    static final long PROBE_AUTH_REJECT_COOLDOWN_MS = 10 * 60_000L;
+    static final int GATT_AUTH_FAIL = 137;
     private static final long BOND_CHECK_TIMEOUT_MS = 8_000L;
     private static final int MAX_CONSECUTIVE_READ_FAILURES = 4;
 
@@ -44,6 +46,7 @@ final class GalaxyConnectedRssi {
     private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
     private boolean probeMode;
     private boolean autoConnect;
+    private long authRejectBackoffUntil = -1L;
     private String status = "尚未尝试连接态采样";
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
@@ -56,12 +59,18 @@ final class GalaxyConnectedRssi {
                     return;
                 }
                 connected = true;
+                authRejectBackoffUntil = -1L;
                 consecutiveReadFailures = 0;
                 lastReadAt = -1;
                 GalaxyConnectedRssi.this.status = "测距连接已打开，等待 RSSI";
                 notifyStateChanged();
             } else {
-                retryLater(SystemClock.elapsedRealtime(), "测距连接未建立或已断开（" + status + "）");
+                long now = SystemClock.elapsedRealtime();
+                if (isAuthOrBondRejectedProbe(probeMode, status, safeBondState(source))) {
+                    tripAuthRejectBackoff(now, "目标鉴权拒绝或未配对（" + status + "），暂停主动探测防系统弹窗");
+                } else {
+                    retryLater(now, "测距连接未建立或已断开（" + status + "）");
+                }
                 notifyStateChanged();
             }
         }
@@ -139,6 +148,7 @@ final class GalaxyConnectedRssi {
     long remainingRetryDelayMs(long nowElapsedMs) {
         if (!probeMode || autoConnect || connected) return -1L;
         if (gatt == null) {
+            if (authRejectBackoffUntil > nowElapsedMs) return -1L;
             return nextAttemptAt > nowElapsedMs ? nextAttemptAt - nowElapsedMs : -1L;
         }
         long remainTimeout = (connectAt + PROBE_CONNECT_TIMEOUT_MS) - nowElapsedMs;
@@ -182,6 +192,7 @@ final class GalaxyConnectedRssi {
         if (adapter == null) return;
         if (readySince < 0) readySince = now;
         if (gatt == null) {
+            if (probeMode && authRejectBackoffUntil > now) return;
             long settleMs = probeMode ? 0L : READY_SETTLE_MS;
             if (now < nextAttemptAt || now - readySince < settleMs) return;
             boolean useAutoConnect = probeMode && autoConnect;
@@ -189,6 +200,10 @@ final class GalaxyConnectedRssi {
             nextAttemptAt = now + retryMs;
             try {
                 BluetoothDevice enrolled = adapter.getRemoteDevice(address);
+                if (probeMode && enrolled.getBondState() != BluetoothDevice.BOND_BONDED) {
+                    tripAuthRejectBackoff(now, "目标未处于系统已配对态，暂停主动探测防系统弹窗");
+                    return;
+                }
                 checkingOriginalBond = !probeMode && !stillSameConnectedVehicle.getAsBoolean();
                 if (checkingOriginalBond && (!bondProbe.claim(now) || enrolled.getBondState() != BluetoothDevice.BOND_BONDED)) {
                     checkingOriginalBond = false;
@@ -248,6 +263,34 @@ final class GalaxyConnectedRssi {
         readySince = -1;
         close();
         status = "尚未尝试连接态采样";
+    }
+
+    static boolean isAuthOrBondRejectedProbe(boolean probeMode, int gattStatus, int bondState) {
+        if (!probeMode) return false;
+        if (bondState != BluetoothDevice.BOND_BONDED) return true;
+        // Note: status 8 (0x08) in onConnectionStateChange is HCI connection supervision timeout
+        // on walk-away and MUST NOT be treated as an auth rejection.
+        return gattStatus == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
+                || gattStatus == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
+                || gattStatus == GATT_AUTH_FAIL;
+    }
+
+    @SuppressLint("MissingPermission")
+    private static int safeBondState(BluetoothGatt source) {
+        if (source == null) return BluetoothDevice.BOND_BONDED;
+        try {
+            BluetoothDevice dev = source.getDevice();
+            return dev == null ? BluetoothDevice.BOND_BONDED : dev.getBondState();
+        } catch (SecurityException | IllegalStateException ignored) {
+            return BluetoothDevice.BOND_BONDED;
+        }
+    }
+
+    private void tripAuthRejectBackoff(long now, String reason) {
+        authRejectBackoffUntil = now + PROBE_AUTH_REJECT_COOLDOWN_MS;
+        nextAttemptAt = authRejectBackoffUntil;
+        close();
+        status = reason;
     }
 
     private void retryLater(long now, String reason) {
