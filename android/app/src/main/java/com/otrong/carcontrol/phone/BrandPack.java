@@ -380,6 +380,51 @@ record BrandPack(String id, String name, int version, String packageName, String
         return bytes;
     }
 
+    static final long RELATIVE_MINUTE_JITTER_TOLERANCE_MS = 120_000L;
+    static final long RELATIVE_HOUR_JITTER_TOLERANCE_MS = 3_660_000L;
+    static final long RELATIVE_DAY_JITTER_TOLERANCE_MS = 86_460_000L;
+
+    static long relativeTimestampJitterToleranceMs(String label) {
+        if (label == null) return 0L;
+        String trimmed = label.trim();
+        if (trimmed.isEmpty()) return 0L;
+        String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(trimmed).replaceFirst("")).replaceFirst("").trim();
+        if (stamp.isEmpty()) return 0L;
+        if (JUST_NOW.matcher(stamp).matches() || MINUTES_AGO.matcher(stamp).matches()) {
+            return RELATIVE_MINUTE_JITTER_TOLERANCE_MS;
+        }
+        if (HOURS_AGO.matcher(stamp).matches()) {
+            return RELATIVE_HOUR_JITTER_TOLERANCE_MS;
+        }
+        if (DAYS_AGO.matcher(stamp).matches()) {
+            return RELATIVE_DAY_JITTER_TOLERANCE_MS;
+        }
+        return 0L;
+    }
+
+    static boolean hasRelativeTimestampPrecision(String label) {
+        return relativeTimestampJitterToleranceMs(label) > 0L;
+    }
+
+    static VehicleStatus reconcileRelativeTimestampJitter(VehicleStatus update, long previousTime) {
+        if (update == null || previousTime <= 0L || update.updatedAt() <= 0L || update.updatedAt() >= previousTime) {
+            return update;
+        }
+        long toleranceMs = relativeTimestampJitterToleranceMs(update.updatedLabel());
+        if (toleranceMs <= 0L || (previousTime - update.updatedAt()) > toleranceMs) {
+            return update;
+        }
+        return new VehicleStatus(
+                update.totalKm(),
+                update.electricKm(),
+                update.fuelKm(),
+                update.electricPercent(),
+                update.fuelPercent(),
+                update.motion(),
+                previousTime,
+                update.updatedLabel());
+    }
+
     private NormalizedStamp normalizeTimestamp(String label, long now, ZoneId zone, boolean clock24) {
         String stamp = TIME_SUFFIX.matcher(TIME_PREFIX.matcher(label.trim()).replaceFirst("")).replaceFirst("").trim();
         int seconds = 0;

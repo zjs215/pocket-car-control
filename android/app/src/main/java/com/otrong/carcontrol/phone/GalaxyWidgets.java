@@ -683,12 +683,21 @@ class GalaxyWidgets implements BrandAdapter {
         return tree.settingsButton(card.view) != null;
     }
 
+    private boolean hasConfiguredTelemetry(Card card) {
+        if (card == null) return false;
+        if (hasNormalLayout(card) && !showsSetup(card)) {
+            return card.latest.updatedAt() > 0L || !card.lastMapped.isEmpty() || wearCache.read(card.id) != null;
+        }
+        return isLayoutPending(card) && wearCache.read(card.id) != null;
+    }
+
     boolean needsConfiguration(Card card) {
         return card != null && card == primary()
                 && WidgetConfigurationPolicy.needsConfiguration(
                         true,
                         hasSystemConfigure(card),
                         card.validReading,
+                        hasConfiguredTelemetry(card),
                         showsUnavailable(card),
                         hasNormalLayout(card) && effectiveCardLoading(card));
     }
@@ -1230,6 +1239,9 @@ class GalaxyWidgets implements BrandAdapter {
             return null;
         }
         long previousTime = card.latest.updatedAt();
+        if (config.external() && previousTime > 0L && update.updatedAt() > 0L && update.updatedAt() < previousTime) {
+            update = BrandPack.reconcileRelativeTimestampJitter(update, previousTime);
+        }
         String previousLockSignature = card.lockReadingSignature;
         card.validReading = update.updatedAt() != 0 && update.updatedAt() >= previousTime;
         if (!card.validReading) {
@@ -1288,11 +1300,17 @@ class GalaxyWidgets implements BrandAdapter {
             return new StatusPush(receivedAt, update.updatedAt());
         }
         if (config.controls != null) {
-            boolean sameTimeRefresh = ((config.controls.minutePrecision() && refresh.sawLoading)
-                    || hostObservedRefresh)
+            boolean coarseTimePrecision = config.controls.minutePrecision()
+                    || BrandPack.hasRelativeTimestampPrecision(update.updatedLabel());
+            boolean sameTimeRefresh = ((coarseTimePrecision && refresh.sawLoading)
+                    || hostObservedRefresh
+                    || lockStateFlipped)
                     && update.updatedAt() == refresh.previousTime;
-            if (update.updatedAt() < refresh.previousTime
-                    || update.updatedAt() == refresh.previousTime && !sameTimeRefresh) return null;
+            if (update.updatedAt() < refresh.previousTime) return null;
+            if (update.updatedAt() == refresh.previousTime && !sameTimeRefresh) {
+                refresh.receivedSameTime = true;
+                return null;
+            }
         }
         if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(),
                 refresh.sawLoading || lockStateFlipped || hostObservedRefresh)) {
