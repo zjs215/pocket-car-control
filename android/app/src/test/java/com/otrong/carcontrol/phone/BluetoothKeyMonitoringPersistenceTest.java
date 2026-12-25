@@ -167,8 +167,8 @@ public final class BluetoothKeyMonitoringPersistenceTest {
         rawGarage.put(GenericKeyAutomation.KEY_RESUME_ON_ARM, Boolean.TRUE);
         rawGarage.put(GalaxyProximity.RESUME_ON_ARM, Boolean.TRUE);
         rawGarage.put(LynkKeyAutomation.RESUME_ON_ARM, Boolean.TRUE);
-        byte[] backupBytes = AppConfigBackup.exportBackup(
-                "0.10.7", 237, 1_735_120_000_000L,
+        byte[] backupBytes = AppConfigBackup.serializeBackup(
+                1_735_120_000_000L, "0.10.7", 237,
                 rawGarage,
                 Collections.<String, Object>emptyMap(),
                 Collections.<String, Object>emptyMap(),
