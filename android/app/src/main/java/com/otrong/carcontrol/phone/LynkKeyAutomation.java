@@ -31,6 +31,7 @@ final class LynkKeyAutomation {
     static final String MATCH_MODE = "lynkKeyMatchMode";
     private static final String REVIEWED_HISTORY = "lynkOwnerReviewedAddressesV2";
     private static final String MONITORING = "lynkKeyMonitoringEnabled";
+    static final String RESUME_ON_ARM = "lynkKeyResumeOnArm";
     static final String RUN_ID = "lynkKeyRunId";
 
     record Run(long id, String address, boolean unlock, boolean lock, boolean quickNotice) {
@@ -479,7 +480,7 @@ final class LynkKeyAutomation {
     boolean matchesWidget() { return cardState() == CardState.READY; }
 
     void clearMonitoringIntent() {
-        prefs.edit().remove(MONITORING).apply();
+        prefs.edit().remove(MONITORING).remove(RESUME_ON_ARM).apply();
     }
 
     void reload() {
@@ -492,16 +493,51 @@ final class LynkKeyAutomation {
         broadcastTransitions = List.of();
     }
 
-    void pauseForUnauthorized() {
+    void reloadPreservingIntent() {
+        if (app.washMode != null) app.washMode.clear();
         link.clear();
-        clearMonitoringIntent();
+        stop("座驾已切换，监测已挂起");
+        unlockProfiles = null;
+        status = "";
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+    }
+
+    void pauseForUnauthorized() {
+        pauseForDisarm(false);
+    }
+
+    void pauseForDisarm(boolean preserveResumeOnArm) {
+        link.clear();
+        boolean wasMonitoring = run != null
+                || prefs.getBoolean(MONITORING, false)
+                || prefs.getBoolean(RESUME_ON_ARM, false);
+        SharedPreferences.Editor editor = prefs.edit().remove(MONITORING);
+        if (preserveResumeOnArm && wasMonitoring) {
+            editor.putBoolean(RESUME_ON_ARM, true);
+        } else {
+            editor.remove(RESUME_ON_ARM);
+        }
+        editor.apply();
         GalaxyLiveIsland.cancel(app);
         stop("车控授权已关闭，监测已暂停");
     }
 
+    boolean restoreDeferredMonitoringOnArm() {
+        if (!prefs.getBoolean(RESUME_ON_ARM, false)) return false;
+        prefs.edit().remove(RESUME_ON_ARM).apply();
+        if (!supported() || app.brand != BrandConfig.LYNKCO || address().isEmpty()
+                || !hasEnabledAction() || cardState() != CardState.READY) {
+            return false;
+        }
+        prefs.edit().putBoolean(MONITORING, true).apply();
+        return true;
+    }
+
     void revokeWidget() {
         link.clear();
-        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(MONITORING)
+        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(MONITORING).remove(RESUME_ON_ARM)
                 .remove(NEAR_QUICK_NOTICE).remove(NOTICE_DISMISSED)
                 .putBoolean(WAKE, false).remove(POCKET_UNLOCK).apply();
         if (app.washMode != null) app.washMode.clear();
@@ -670,7 +706,7 @@ final class LynkKeyAutomation {
         prefs.edit().remove(NOTICE_DISMISSED).apply();
         Run selected = new Run(++nextId, address(), unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
-        prefs.edit().putBoolean(MONITORING, true).apply();
+        prefs.edit().putBoolean(MONITORING, true).remove(RESUME_ON_ARM).apply();
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, LynkKeyService.class).putExtra(RUN_ID, selected.id()));

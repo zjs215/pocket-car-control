@@ -96,7 +96,9 @@ final class VehicleProfileStore {
             new PrefKey("galaxyUnlock.defaultLockEnabled", KeyType.BOOLEAN),
             new PrefKey("galaxyUnlock.defaultPauseWhenPlugged", KeyType.BOOLEAN),
             new PrefKey("galaxyUnlock.defaultPreferNotification", KeyType.BOOLEAN),
-            new PrefKey("galaxyWash.minutes", KeyType.INT));
+            new PrefKey("galaxyWash.minutes", KeyType.INT),
+            new PrefKey("galaxyProximity.monitoring", KeyType.BOOLEAN),
+            new PrefKey(GalaxyProximity.RESUME_ON_ARM, KeyType.BOOLEAN));
 
     private static final List<PrefKey> LYNK_KEY_PREFS = List.of(
             new PrefKey("lynkKeyAddress", KeyType.STRING),
@@ -114,7 +116,9 @@ final class VehicleProfileStore {
             new PrefKey(LynkKeyAutomation.NOTICE_DISMISSED, KeyType.BOOLEAN),
             new PrefKey("lynkKeySharedAllowWake", KeyType.BOOLEAN),
             new PrefKey("lynkReviewedKeyAllowWake", KeyType.BOOLEAN),
-            new PrefKey("lynkKeyPocketUnlock", KeyType.INT));
+            new PrefKey("lynkKeyPocketUnlock", KeyType.INT),
+            new PrefKey("lynkKeyMonitoringEnabled", KeyType.BOOLEAN),
+            new PrefKey(LynkKeyAutomation.RESUME_ON_ARM, KeyType.BOOLEAN));
 
     private static final List<PrefKey> PLAN_PREFS = List.of(
             new PrefKey("galaxyUnlock.placeProfiles", KeyType.STRING),
@@ -142,7 +146,9 @@ final class VehicleProfileStore {
             new PrefKey(GenericKeyAutomation.KEY_NEAR_QUICK_NOTICE, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_NOTICE_DISMISSED, KeyType.BOOLEAN),
             new PrefKey(GenericKeyAutomation.KEY_POCKET_UNLOCK, KeyType.INT),
-            new PrefKey(GenericKeyAutomation.KEY_PROBE_SENSITIVITY, KeyType.STRING));
+            new PrefKey(GenericKeyAutomation.KEY_PROBE_SENSITIVITY, KeyType.STRING),
+            new PrefKey(GenericKeyAutomation.KEY_MONITORING, KeyType.BOOLEAN),
+            new PrefKey(GenericKeyAutomation.KEY_RESUME_ON_ARM, KeyType.BOOLEAN));
 
     record MigrationResult(boolean ranMigration, int migratedCount, String activeVehicleId) {}
 
@@ -1010,8 +1016,14 @@ final class VehicleProfileStore {
             JSONObject brandKeys = envelope.optJSONObject("brandKeys");
             if (brandKeys != null) {
                 brandKeys.remove("galaxyProximity.card");
+                brandKeys.remove("galaxyProximity.monitoring");
+                brandKeys.remove(GalaxyProximity.RESUME_ON_ARM);
                 brandKeys.remove("lynkKeyWidgetId");
+                brandKeys.remove("lynkKeyMonitoringEnabled");
+                brandKeys.remove(LynkKeyAutomation.RESUME_ON_ARM);
                 brandKeys.remove(GenericKeyAutomation.KEY_WIDGET_ID);
+                brandKeys.remove(GenericKeyAutomation.KEY_MONITORING);
+                brandKeys.remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
             }
             return envelope.toString();
         } catch (JSONException corrupt) {
@@ -1079,12 +1091,51 @@ final class VehicleProfileStore {
             editor.remove(WearDialConfig.brandPrefKey(toBrand.id));
         }
 
-        // Pause live BLE background services across switch; user/proximity service resumes cleanly if armed.
-        editor.remove("lynkKeyMonitoringEnabled")
-                .remove(GenericKeyAutomation.KEY_MONITORING)
-                .remove("galaxyWash.until");
-        if (prefs.contains("galaxyProximity.monitoring")) {
-            editor.putBoolean("galaxyProximity.monitoring", false);
+        // Clear temporary wash timer and inactive-engine monitoring flags across vehicle switch;
+        // preserve the target vehicle's own monitoring intent when armed state is automatically restored.
+        editor.remove("galaxyWash.until");
+        JSONObject savedBrandKeys = envelope == null ? null : envelope.optJSONObject("brandKeys");
+        if (toBrand == BrandConfig.GALAXY) {
+            editor.remove("lynkKeyMonitoringEnabled")
+                    .remove(LynkKeyAutomation.RESUME_ON_ARM)
+                    .remove(GenericKeyAutomation.KEY_MONITORING)
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
+            if (!restoreArmedState) {
+                boolean archivedGalaxyMon = savedBrandKeys != null
+                        && savedBrandKeys.optBoolean("galaxyProximity.monitoring", false);
+                if (archivedGalaxyMon || prefs.contains("galaxyProximity.monitoring")) {
+                    editor.putBoolean("galaxyProximity.monitoring", false);
+                }
+                if (archivedGalaxyMon) {
+                    editor.putBoolean(GalaxyProximity.RESUME_ON_ARM, true);
+                }
+            }
+        } else if (toBrand == BrandConfig.LYNKCO) {
+            editor.remove("galaxyProximity.monitoring")
+                    .remove(GalaxyProximity.RESUME_ON_ARM)
+                    .remove(GenericKeyAutomation.KEY_MONITORING)
+                    .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM);
+            if (!restoreArmedState) {
+                boolean archivedLynkMon = savedBrandKeys != null
+                        && savedBrandKeys.optBoolean("lynkKeyMonitoringEnabled", false);
+                editor.remove("lynkKeyMonitoringEnabled");
+                if (archivedLynkMon) {
+                    editor.putBoolean(LynkKeyAutomation.RESUME_ON_ARM, true);
+                }
+            }
+        } else {
+            editor.remove("galaxyProximity.monitoring")
+                    .remove(GalaxyProximity.RESUME_ON_ARM)
+                    .remove("lynkKeyMonitoringEnabled")
+                    .remove(LynkKeyAutomation.RESUME_ON_ARM);
+            if (!restoreArmedState) {
+                boolean archivedGenericMon = savedBrandKeys != null
+                        && savedBrandKeys.optBoolean(GenericKeyAutomation.KEY_MONITORING, false);
+                editor.remove(GenericKeyAutomation.KEY_MONITORING);
+                if (archivedGenericMon) {
+                    editor.putBoolean(GenericKeyAutomation.KEY_RESUME_ON_ARM, true);
+                }
+            }
         }
 
         if (restoreArmedState) {

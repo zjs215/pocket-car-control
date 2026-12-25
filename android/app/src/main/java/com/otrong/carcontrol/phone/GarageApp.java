@@ -448,14 +448,40 @@ public final class GarageApp extends Application {
     }
 
     private void suspendCarKey() {
+        pauseCarKeyForDisarm(false);
+    }
+
+    private void pauseCarKeyForDisarm(boolean preserveResumeOnArm) {
         if (carKey != null) {
-            carKey.suspend();
+            carKey.pauseForDisarm(preserveResumeOnArm);
         } else {
             GalaxyLiveIsland.cancel(this);
             ModuleRegistry.CarKey entry = ModuleRegistry.CarKey.forBrand(brand);
-            if (entry != null) entry.suspendSavedMonitoring(prefs);
-            else washMode.clear();
+            if (entry == ModuleRegistry.CarKey.GALAXY) {
+                GalaxyProximity.pauseSavedMonitoringForDisarm(prefs, preserveResumeOnArm, false);
+            } else if (entry != null) {
+                entry.suspendSavedMonitoring(prefs);
+            } else {
+                washMode.clear();
+            }
         }
+    }
+
+    private void suspendCarKeyPreservingIntent() {
+        if (carKey != null) {
+            carKey.suspendPreservingIntent();
+        } else {
+            GalaxyLiveIsland.cancel(this);
+            washMode.clear();
+        }
+    }
+
+    static boolean shouldPreserveKeyResumeOnDisarm(String reason) {
+        if (reason == null) return true;
+        String trimmed = reason.trim();
+        return !"从备份恢复配置".equals(trimmed)
+                && !"移除当前车辆档案".equals(trimmed)
+                && !"移除当前小组件".equals(trimmed);
     }
 
     BrandAdapter activeBrand() { return widgets; }
@@ -799,14 +825,15 @@ public final class GarageApp extends Application {
                 BrandProfileStore.restoreSnapshot(prefs, lynkPlanPreferences(), genericPlanPreferences(), selected);
             }
             reloadBrandScopedPreferences();
-            lynkKey.reload();
-            genericKey.reload();
+            lynkKey.reloadPreservingIntent();
+            genericKey.reloadPreservingIntent();
             widgets = createWidgets();
             widgets.restore();
             restoreControlAuthorization();
             OppoVoiceShortcut.sync(this, oppoEnabled());
             updateWidgetListening();
             syncNotificationListener();
+            tryResumeKeyMonitoring();
             pushWearableConfig();
             changed();
             return;
@@ -840,9 +867,9 @@ public final class GarageApp extends Application {
         BrandConfig previous = brand;
 
         actions.revoke();
-        lynkKey.reload();
-        genericKey.reload();
-        suspendCarKey();
+        lynkKey.reloadPreservingIntent();
+        genericKey.reloadPreservingIntent();
+        suspendCarKeyPreservingIntent();
         carKey = null;
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(previous);
@@ -859,8 +886,8 @@ public final class GarageApp extends Application {
         }
         brand = selected;
         reloadBrandScopedPreferences();
-        lynkKey.reload();
-        genericKey.reload();
+        lynkKey.reloadPreservingIntent();
+        genericKey.reloadPreservingIntent();
         widgets = createWidgets();
         widgets.restore();
         restoreControlAuthorization();
@@ -882,6 +909,7 @@ public final class GarageApp extends Application {
         OppoVoiceShortcut.sync(this, oppoEnabled());
         syncNotificationListener();
         updateWidgetListening();
+        tryResumeKeyMonitoring();
         pushWearableConfig();
         changed();
         return switched;
@@ -2066,6 +2094,15 @@ public final class GarageApp extends Application {
                 edit.putString("armedCardSignature", liveSig);
             }
             edit.apply();
+            boolean resumedDeferredKey = false;
+            if (brand == BrandConfig.LYNKCO) {
+                resumedDeferredKey = lynkKey.restoreDeferredMonitoringOnArm();
+            } else if (hasCarKey()) {
+                GalaxyProximity key = openCarKey();
+                if (key != null) resumedDeferredKey = key.restoreDeferredMonitoringOnArm();
+            } else if (genericKey.supportedForCurrentBrand()) {
+                resumedDeferredKey = genericKey.restoreDeferredMonitoringOnArm();
+            }
             if (vehicleProfiles != null) {
                 VehicleIdentityAnchor capturedAnchor = VehicleIdentityAnchor.capture(
                         liveModelText, livePx, hasSysCfg);
@@ -2074,6 +2111,9 @@ public final class GarageApp extends Application {
             }
             appendEvent("车控授权已开启", "当前" + brand.name + "中号卡片", false);
             updateWidgetListening();
+            if (resumedDeferredKey) {
+                tryResumeKeyMonitoring();
+            }
             changed();
         } else {
             setResult("请先核对" + brand.name + "卡片按钮和车况");
@@ -2085,25 +2125,26 @@ public final class GarageApp extends Application {
     }
 
     void disarm(String reason) {
+        boolean preserveKeyResume = shouldPreserveKeyResumeOnDisarm(reason);
         actions.revoke();
-        if (brand == BrandConfig.LYNKCO) lynkKey.pauseForUnauthorized();
-        if (genericKey.supportedForCurrentBrand()) genericKey.pauseForUnauthorized();
+        if (brand == BrandConfig.LYNKCO) lynkKey.pauseForDisarm(preserveKeyResume);
+        if (genericKey.supportedForCurrentBrand()) genericKey.pauseForDisarm(preserveKeyResume);
         boolean hadSaved = armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 || prefs.contains(ARMED_CARD_ID) || prefs.contains(ARMED_BRAND)
                 || prefs.contains(ARMED_PACK_VERSION) || prefs.contains(ARMED_PACK_SHA256);
         if (!hadSaved) {
-            suspendCarKey();
+            pauseCarKeyForDisarm(preserveKeyResume);
             return;
         }
         int currentWidgetId = widgets != null && widgets.primary() != null
                 ? widgets.primary().id
                 : AppWidgetManager.INVALID_APPWIDGET_ID;
         clearControlAuthorization();
+        pauseCarKeyForDisarm(preserveKeyResume);
         if (vehicleProfiles != null && !updatingCurrentBrandPack) {
             vehicleProfiles.updateActiveAuthorization(
                     brand, currentWidgetId, false, "", null, System.currentTimeMillis());
         }
-        suspendCarKey();
         String detail = ControlPolicy.formatDisarmEventDetail(reason);
         appendEvent("车控授权已关闭", detail, false);
         updateWidgetListening();
