@@ -130,7 +130,9 @@ public final class InstallerActivity extends Activity {
     private EditText authKey;
     private EditText watchConnectPort;
     private TextView transferNodesView;
+    private LinearLayout statusRow;
     private TextView status;
+    private TextView dismissStatusButton;
     private InstallerUiKit.HyperProgressBar progress;
     private Button cancel;
     private Button shareDiagnosticsButton;
@@ -285,6 +287,7 @@ public final class InstallerActivity extends Activity {
                         if (bandController != null) bandController.refreshButtons();
                     }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
+                    @Override public boolean isWearableTabActive() { return activeTab == WorkspaceTab.WEARABLE; }
                     @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
 
@@ -744,10 +747,27 @@ public final class InstallerActivity extends Activity {
         transferNodesView.setVisibility(View.GONE);
         uiKit.add(feedback, transferNodesView, 6);
 
+        statusRow = uiKit.row();
+        statusRow.setVisibility(View.GONE);
         status = uiKit.inkText("", 13.8f, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setVisibility(View.GONE);
-        uiKit.add(feedback, status, 4);
+        statusRow.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        dismissStatusButton = uiKit.mutedText("✕", 14f);
+        dismissStatusButton.setGravity(Gravity.CENTER);
+        dismissStatusButton.setContentDescription(getString(android.R.string.cancel));
+        dismissStatusButton.setClickable(true);
+        dismissStatusButton.setFocusable(true);
+        InstallerMiuixPrimitives.attachSpringPress(dismissStatusButton);
+        dismissStatusButton.setOnClickListener(v -> {
+            if (runner != null && !runner.isBusy()) {
+                setStatus("");
+            }
+        });
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        closeLp.setMarginStart(dp(6));
+        statusRow.addView(dismissStatusButton, closeLp);
+        uiKit.add(feedback, statusRow, 4);
 
         cancel = uiKit.tonalButton(R.string.stop, false, () -> runner.stopCurrent(false));
         cancel.setVisibility(View.GONE);
@@ -894,11 +914,24 @@ public final class InstallerActivity extends Activity {
         onUserSwipedToWorkspaceTab(target);
     }
 
+    private void clearTransientDockStatusOnTabSwitch() {
+        if (runner != null && runner.isBusy()) return;
+        boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
+        boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
+        if (!hasRecovery && !hasShare && status != null && !TextUtils.isEmpty(status.getText())) {
+            setStatus("");
+        }
+    }
+
     private void onUserSwipedToWorkspaceTab(WorkspaceTab settledTab) {
         WorkspaceTab target = settledTab == null ? WorkspaceTab.PHONE : settledTab;
+        boolean changed = activeTab != target;
         userManuallySwitchedTab = true;
         initialAutoTabApplied = true;
         activeTab = target;
+        if (changed) {
+            clearTransientDockStatusOnTabSwitch();
+        }
         if (bottomNavBar != null) {
             bottomNavBar.setSelectedTab(target);
         }
@@ -912,9 +945,13 @@ public final class InstallerActivity extends Activity {
 
     private void switchWorkspaceTab(WorkspaceTab tab, boolean fromUser, boolean animate) {
         if (tab == null) return;
+        boolean changed = activeTab != tab;
         if (fromUser) {
             userManuallySwitchedTab = true;
             initialAutoTabApplied = true;
+            if (changed) {
+                clearTransientDockStatusOnTabSwitch();
+            }
         }
         activeTab = tab;
         syncWorkspaceTabVisibility(animate);
@@ -949,11 +986,14 @@ public final class InstallerActivity extends Activity {
 
     private void syncBottomDockVisibility() {
         if (bottomDockHost == null) return;
-        boolean hasStatus = status != null && status.getVisibility() == View.VISIBLE
-                && !TextUtils.isEmpty(status.getText());
+        boolean busy = runner != null && runner.isBusy();
+        if (dismissStatusButton != null) {
+            dismissStatusButton.setVisibility(busy ? View.GONE : View.VISIBLE);
+        }
+        boolean hasStatus = statusRow != null && statusRow.getVisibility() == View.VISIBLE
+                && status != null && !TextUtils.isEmpty(status.getText());
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        boolean busy = runner != null && runner.isBusy();
         int nextVis = (busy || hasStatus || hasRecovery || hasShare) ? View.VISIBLE : View.GONE;
         if (bottomDockHost.getVisibility() != nextVis) {
             bottomDockHost.setVisibility(nextVis);
@@ -2014,7 +2054,7 @@ public final class InstallerActivity extends Activity {
                 && selectedWearable != null
                 && selectedWearable.isAndroidWatchApk()) {
             watchController.startDiscovery();
-        } else {
+        } else if (activeTab == WorkspaceTab.WEARABLE || diagnosticsController.isReturningFromLogExport()) {
             diagnosticsController.checkLatestLogFolderOnResume();
         }
         watchController.probeWatch(false);
@@ -2071,7 +2111,11 @@ public final class InstallerActivity extends Activity {
     private void setStatus(String message) {
         String safe = message == null ? "" : message;
         status.setText(safe);
-        status.setVisibility(safe.isEmpty() ? View.GONE : View.VISIBLE);
+        int vis = safe.isEmpty() ? View.GONE : View.VISIBLE;
+        status.setVisibility(vis);
+        if (statusRow != null) {
+            statusRow.setVisibility(vis);
+        }
         bandRecovery.setVisibility(View.GONE);
         shareDiagnosticsButton.setVisibility(View.GONE);
         if (bandActions != null) bandActions.setVisibility(View.VISIBLE);

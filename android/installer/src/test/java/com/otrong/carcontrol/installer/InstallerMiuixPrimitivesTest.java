@@ -312,6 +312,26 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
+    public void silentStartupLogScanNeverLeavesStuckDockBannerAndInteractiveImportUpdatesCleanly() throws IOException {
+        assertEquals("", DiagnosticsExportController.resolvePostImportDockStatus(true, "已匹配 AuthKey · 连接后可安装"));
+        assertEquals("", DiagnosticsExportController.resolvePostImportDockStatus(false, null));
+        assertEquals("已匹配 AuthKey · 连接后可安装",
+                DiagnosticsExportController.resolvePostImportDockStatus(false, " 已匹配 AuthKey · 连接后可安装 "));
+
+        Path diagPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/DiagnosticsExportController.java");
+        String diagSrc = readUtf8(diagPath);
+        int methodStart = diagSrc.indexOf("private void readResolvedFolderZip(");
+        int methodEnd = diagSrc.indexOf("private void readLog(", methodStart);
+        assertTrue("readResolvedFolderZip must exist", methodStart >= 0 && methodEnd > methodStart);
+        String body = diagSrc.substring(methodStart, methodEnd);
+        int silentBranchIdx = body.indexOf("if (initialSessionScan)");
+        int runOpIdx = body.indexOf("runner.runOperation(\"正在读取最新运动健康日志\"");
+        assertTrue("initialSessionScan must short-circuit into silent background pre-warm before runner.runOperation",
+                silentBranchIdx >= 0 && runOpIdx > silentBranchIdx);
+    }
+
+    @Test
     public void uiKitDeduplicatesPerViewBindingsInPlace() {
         Map<Object, String> store = new HashMap<Object, String>();
         Object pillKey = new Object();
