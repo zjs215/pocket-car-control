@@ -63,6 +63,23 @@ public final class ModuleSettingsTest {
         assertTrue(settings.voiceEnabled(ModuleRegistry.Voice.OPPO, settings.brand()));
     }
 
+    @Test public void miHomeAutoDismissDefaultsToTruePersistsAndSurvivesBrandSwitchAndBackup() {
+        ModuleSettings settings = new ModuleSettings(preferences());
+        assertTrue(settings.miHomeAutoDismissNotification());
+        assertTrue(AppConfigBackup.shouldIncludeGaragePrefKey(ModuleSettings.MI_HOME_AUTO_DISMISS));
+
+        settings.setMiHomeAutoDismissNotification(false);
+        assertFalse(settings.miHomeAutoDismissNotification());
+        assertFalse(new ModuleSettings(preferences()).miHomeAutoDismissNotification());
+
+        settings.selectBrand(BrandConfig.GALAXY, false);
+        settings.selectBrand(BrandConfig.GEELY, true);
+        assertFalse(new ModuleSettings(preferences()).miHomeAutoDismissNotification());
+
+        settings.setMiHomeAutoDismissNotification(true);
+        assertTrue(new ModuleSettings(preferences()).miHomeAutoDismissNotification());
+    }
+
     @Test public void onlyTheGalaxyBrandOffersTheCarKeyModule() {
         assertSame(ModuleRegistry.CarKey.GALAXY, ModuleRegistry.CarKey.forBrand(BrandConfig.GALAXY));
         assertNull(ModuleRegistry.CarKey.forBrand(BrandConfig.GEELY));

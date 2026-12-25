@@ -1612,6 +1612,18 @@ public final class GarageApp extends Application {
         changed();
     }
 
+    boolean miHomeAutoDismissNotification() {
+        return modules == null || modules.miHomeAutoDismissNotification();
+    }
+
+    void setMiHomeAutoDismissNotification(boolean enabled) {
+        if (modules == null || modules.miHomeAutoDismissNotification() == enabled) return;
+        modules.setMiHomeAutoDismissNotification(enabled);
+        appendEvent(enabled ? "米家通知自动清除已开启" : "米家通知自动清除已关闭",
+                enabled ? "识别指令后自动清理米家通知" : "保留米家通知便于测试验证", false);
+        changed();
+    }
+
     boolean oppoEnabled() { return voiceEnabled(ModuleRegistry.Voice.OPPO); }
 
     void setOppoEnabled(boolean enabled) {
