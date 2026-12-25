@@ -406,7 +406,14 @@ export function createGarageController(options) {
   function tapRefresh() {
     session.renewKeepScreenOn()
     if (!bleConnected) {
-      if (transport) transport.resumeForeground()
+      if (transport) {
+        const pulsed = typeof transport.pulseReconnect === 'function'
+          ? transport.pulseReconnect()
+          : transport.resumeForeground()
+        if (pulsed) {
+          recordDiagnostic('已发送蓝牙唤醒广播')
+        }
+      }
       session.showToast('请在手机「口袋车控 → 穿戴」连接蓝河手表并允许后台运行')
       return
     }

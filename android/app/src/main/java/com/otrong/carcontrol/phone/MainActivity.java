@@ -719,6 +719,7 @@ public final class MainActivity extends Activity {
         ledger.refresh();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
+        if (app.link != null) app.link.onHostUiForeground();
         showBrandIcon(homeBrand, app.brand, 22);
         settingsController.updateSettingsSummary();
         settingsController.applyRecentTaskVisibility(app.hideFromRecents());

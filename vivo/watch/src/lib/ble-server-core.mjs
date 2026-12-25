@@ -4,6 +4,7 @@ export const HEALTH_INTERVAL_MS = 5000
 export const READVERTISE_AFTER_MS = 30000
 export const REOPEN_AFTER_MS = 25000
 export const DISCONNECT_READVERTISE_MS = 400
+export const MANUAL_PULSE_COOLDOWN_MS = 2500
 export const RESUME_STALE_SESSION_MS = 10000
 export const PEER_SILENCE_DISCONNECT_MS = 35000
 export const BACKGROUND_PEER_SILENCE_DISCONNECT_MS = 180000
@@ -557,6 +558,30 @@ export function createBleMailboxServer(options) {
     return true
   }
 
+  function pulseReconnect() {
+    inBackground = false
+    mailbox.markClosing(false)
+    mailbox.setStandby(false)
+    if (!running) return start()
+    scheduleWatchdog()
+    if (!serviceReady) return openNativeServer()
+    if (connected) {
+      const silentMs = lastClientActivityMs > 0 ? (clock() - lastClientActivityMs) : 0
+      if (silentMs >= RESUME_STALE_SESSION_MS) {
+        markDisconnected(false)
+        requestAdvertising()
+        return true
+      }
+      emitState()
+      return false
+    }
+    if (lastAdvertiseMs === 0 || (clock() - lastAdvertiseMs) >= MANUAL_PULSE_COOLDOWN_MS) {
+      requestAdvertising()
+      return true
+    }
+    return false
+  }
+
   function close() {
     running = false
     inBackground = false
@@ -574,6 +599,7 @@ export function createBleMailboxServer(options) {
     sendJson,
     prepareExit,
     resumeForeground,
+    pulseReconnect,
     notifyRequestTimeout,
     close,
     isConnected: function () { return connected },
@@ -645,6 +671,9 @@ export function createAppBleHost(options) {
       sendJson: function (obj) { return server.sendJson(obj) },
       prepareExit: function () { return server.prepareExit() },
       resumeForeground: function () { return server.resumeForeground() },
+      pulseReconnect: function () {
+        return typeof server.pulseReconnect === 'function' ? server.pulseReconnect() : server.resumeForeground()
+      },
       notifyRequestTimeout: function (ms) { return server.notifyRequestTimeout(ms) },
       // Page unmount detaches UI callbacks and shifts GATT mailbox into background standby
       // without tearing down the app-level GattServer declared under config.background.features.

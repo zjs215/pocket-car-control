@@ -11,9 +11,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Stage S1 regression tests for vivo / iQOO BlueOS coexistence:
+ * Stage S1 + S3 regression tests for vivo / iQOO BlueOS coexistence:
  * 1. Breaking shared-link service_missing permanent BluetoothGatt.refresh() deadlocks while capping
- *    post-exit refreshes so vivo Health notifications remain undisturbed;
+ *    post-exit refreshes so vivo Health notifications remain undisturbed (with gentle ~2-min unlocked
+ *    self-heal and zero screen-off periodic refreshes);
  * 2. Hardware ScanFilter support for 31-byte shortened/suffix-stripped BLE advertisement watch names;
  * 3. Default WearDeviceMode.AUTO auto-detection CTA and tile highlight for system-paired BlueOS watches.
  */
@@ -33,14 +34,21 @@ public final class BlueOsStage1LifecycleAndDiscoveryTest {
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 1, false, false));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 2, false, false));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 4, false, false));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 8, false, false));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 12, false, false));
 
-        // Interactive screen allows ONE bounded retry refresh (== 2) to break stale empty-service cache,
-        // then strictly stops (>= 3) so vivo Health notifications are never disturbed after watch app exit.
+        // Interactive screen allows fast retry refresh (== 2), keeps a quiet post-exit window (3..7)
+        // so vivo Health notifications are never disturbed after watch app exit, and permits a gentle
+        // ~2-minute self-heal (>= 8 && % 4 == 0) while the phone remains unlocked on a desk/mount.
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 1, false, true));
         assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 2, false, true));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 3, false, true));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 4, false, true));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 6, false, true));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 7, false, true));
+        assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 8, false, true));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 10, false, true));
+        assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 12, false, true));
     }
 
     @Test

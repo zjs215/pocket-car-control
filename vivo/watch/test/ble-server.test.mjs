@@ -21,6 +21,7 @@ import {
   CCCD_UUID,
   BACKGROUND_PEER_SILENCE_DISCONNECT_MS,
   DISCONNECT_READVERTISE_MS,
+  MANUAL_PULSE_COOLDOWN_MS,
   HEALTH_INTERVAL_MS,
   PEER_SILENCE_DISCONNECT_MS,
   RESUME_STALE_SESSION_MS,
@@ -587,4 +588,41 @@ test('opt-in enableNotify filters vivo Health CCCD writes strictly by MAILBOX_UU
   assert.ok(pushed.length > 20, 'single notified packet carries full >20B hello frame')
 
   server.close()
+})
+
+test('pulseReconnect emits debounced wakeup advertisements within 30s window and resets stale half-open sessions', () => {
+  const env = createFakeBleEnvironment()
+  const host = createAppBleHost({
+    ble: env.ble,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+  const page = host.attachPageSession({})
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  // Rapid tap within MANUAL_PULSE_COOLDOWN_MS (2.5s) is debounced so shared BLE controller is never spammed
+  env.advance(1000)
+  assert.equal(page.pulseReconnect(), false)
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  // Tapping refresh after >= 2.5s (well inside READVERTISE_AFTER_MS = 30s) emits an immediate wakeup pulse
+  env.advance(MANUAL_PULSE_COOLDOWN_MS)
+  assert.equal(page.pulseReconnect(), true)
+  assert.equal(env.getAdvertiseCount(), 2)
+
+  // While actively connected with fresh phone traffic, pulseReconnect never drops the live session
+  env.phoneWrite(buildPhoneResetFrame(244), 21, true)
+  assert.equal(page.isConnected(), true)
+  env.advance(3000)
+  assert.equal(page.pulseReconnect(), false)
+  assert.equal(page.isConnected(), true)
+
+  // If vivo Health held ACL open after phone app went silent (>= RESUME_STALE_SESSION_MS), pulseReconnect recovers immediately
+  env.advance(RESUME_STALE_SESSION_MS)
+  assert.equal(page.pulseReconnect(), true)
+  assert.equal(page.isConnected(), false)
+  assert.equal(env.getAdvertiseCount(), 3)
+
+  host.shutdown()
 })

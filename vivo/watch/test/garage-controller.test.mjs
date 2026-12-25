@@ -24,6 +24,7 @@ function createHarness(options = {}) {
 
   const transport = {
     resumed: 0,
+    pulsed: 0,
     exited: 0,
     closed: 0,
     sendJson(obj) {
@@ -32,6 +33,10 @@ function createHarness(options = {}) {
     },
     resumeForeground() {
       this.resumed += 1
+      return true
+    },
+    pulseReconnect() {
+      this.pulsed += 1
       return true
     },
     prepareExit() {
@@ -1388,4 +1393,16 @@ test('BlueOS skips confirm overlay when confirmationRequired === false (unless p
   assert.equal(h.outbound.at(-1).type, 'prepare')
   h.controller.dismissConfirm()
   h.controller.onHide()
+})
+
+test('tapping setup refresh while offline triggers pulseReconnect wakeup advertisement and records diagnostic', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  assert.equal(h.transport.resumed, 1)
+  assert.equal(h.transport.pulsed, 0)
+
+  h.controller.tapEmptySetup()
+  assert.equal(h.transport.pulsed, 1)
+  assert.ok(h.getRender().diagnosticLines.some(line => line.includes('已发送蓝牙唤醒广播')))
+  assert.ok(h.getRender().toastText.includes('连接蓝河手表'))
 })
