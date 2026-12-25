@@ -506,6 +506,7 @@ public final class GenericKeyService extends Service {
             onGattDisconnected(now);
         } else if (!gattConnected && nowGattConnected) {
             clearGattDisconnectLockGrace();
+            runtime.rearmCarAudioDepartureLatch();
             broadcast.resetStaleRestarts();
             keepAwakeForRanging(now);
         }
@@ -533,14 +534,14 @@ public final class GenericKeyService extends Service {
             updateConnectedRssi(btAdapter, now, liveGattAddress);
         }
 
-        boolean inVehicleLink = gattConnected || runtime.carAudioConnected();
-        engine.observeBoundLink(inVehicleLink ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
-        engine.onSignalTick(now, inVehicleLink, lastBroadcastSampleAt, System.currentTimeMillis());
+        engine.observeBoundLink(gattConnected ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
+        boolean inVehiclePresence = gattConnected || runtime.carAudioStableInCabin(now);
+        engine.onSignalTick(now, inVehiclePresence, lastBroadcastSampleAt, System.currentTimeMillis());
         if (app.genericKey.noticeDismissed() && engine.currentlyAbsentForVisit(now)
-                && !inVehicleLink && !engine.sampleFresh(now)) {
+                && !inVehiclePresence && !engine.sampleFresh(now)) {
             app.genericKey.setNoticeDismissed(false);
         }
-        if (engine.resetAfterSignalLoss(now, () -> gattConnected || runtime.carAudioConnected())) {
+        if (engine.resetAfterSignalLoss(now, () -> inVehiclePresence)) {
             lastBroadcastSampleAt = -1L;
             refreshCoordinator.resetAll();
             clearGattDisconnectLockGrace();
@@ -552,7 +553,7 @@ public final class GenericKeyService extends Service {
         runtime.syncLocationTracking(
                 this, app, NOTICE_ID, this::notification, profiles,
                 run.unlock(), run.lock(), false,
-                inVehicleLink || engine.sampleFresh(now),
+                inVehiclePresence || engine.sampleFresh(now),
                 home, true);
         engine.syncUnlockSelection(profiles.selectionRevision());
         evaluate(now);
@@ -739,6 +740,10 @@ public final class GenericKeyService extends Service {
             if (sample.rssi() > engine.farDbm() + 3) {
                 clearGattDisconnectLockGrace();
                 probePolicy.onApproachSignalObserved();
+                if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
+                        && engine.activePolicy(ControlDirection.LOCK).signalBand() == GalaxyProximityPolicy.Band.NEAR) {
+                    separateLockGuard.observeNearVehiclePresence(runtime.carAudioSustainedForDepartureAt(now));
+                }
             }
             if (runtime.arbiter.home()) return;
             quickNoticeRssi.receive(sample.rssi(), sample.atElapsedMs(), now);
@@ -799,6 +804,9 @@ public final class GenericKeyService extends Service {
             manualOverride = true;
             clearGattDisconnectLockGrace();
             runtime.clearCarAudioDeparture();
+            ControlDirection manualLockDir = app.actions.lastNonProximityLockDirection();
+            if (manualLockDir == ControlDirection.UNLOCK) runtime.rearmCarAudioDepartureLatch();
+            else if (manualLockDir == ControlDirection.LOCK) runtime.latchCarAudioDepartureAttempt();
             refreshCoordinator.resetAll();
             var inProgress = engine.observed();
             if (inProgress != null) engine.recordUnlockEnd(inProgress, "其他车控操作已中断本轮解锁");
@@ -917,6 +925,21 @@ public final class GenericKeyService extends Service {
         }
 
         boolean stateful = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
+        if (!stateful && direction == ControlDirection.LOCK) {
+            SeparateButtonLockGuard.LockGate lockGate = separateLockGuard.evaluateLock(
+                    engine.isInferredLocked(),
+                    run.unlock() && chooseUnlockProfile(LocalDateTime.now()) != null,
+                    dispatchWall);
+            if (lockGate == SeparateButtonLockGuard.LockGate.WAIT_POST_UNLOCK_STABILIZE) {
+                engine.setWaitingReason("刚完成靠近解锁，等待近车信号稳定");
+                return;
+            }
+            if (lockGate != SeparateButtonLockGuard.LockGate.ALLOW) {
+                refreshCoordinator.resetAll();
+                engine.consumeProposal(proposal);
+                return;
+            }
+        }
         if (!stateful && direction == ControlDirection.UNLOCK) {
             SeparateButtonLockGuard.UnlockGate gate = separateLockGuard.evaluateUnlock(
                     engine.isInferredLocked(),
@@ -1035,13 +1058,15 @@ public final class GenericKeyService extends Service {
             long unlockedAt = SystemClock.elapsedRealtime();
             engine.markPocketUnlocked(proposal, unlockedAt, dispatchWall, stateful);
             engine.onUnlockCompleted();
-            if (!stateful) separateLockGuard.onAutoUnlockDispatched();
+            runtime.rearmCarAudioDepartureLatch();
+            if (!stateful) separateLockGuard.onAutoUnlockDispatched(dispatchWall);
             if (connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected()) {
                 probePolicy.requestPostUnlockYield(unlockedAt);
             }
         } else {
             engine.consumeProposal(proposal);
             if (direction == ControlDirection.UNLOCK && (delivered || "satisfied".equals(result.state()))) {
+                runtime.rearmCarAudioDepartureLatch();
                 if (delivered) {
                     engine.markUnlocked();
                     engine.onUnlockCompleted();
@@ -1049,7 +1074,7 @@ public final class GenericKeyService extends Service {
                         probePolicy.requestPostUnlockYield(SystemClock.elapsedRealtime());
                     }
                 }
-                if (!stateful) separateLockGuard.onAutoUnlockDispatched();
+                if (!stateful) separateLockGuard.onAutoUnlockDispatched(dispatchWall);
             }
         }
         if (direction == ControlDirection.LOCK && (delivered || "satisfied".equals(result.state()))) {
@@ -1058,6 +1083,7 @@ public final class GenericKeyService extends Service {
             runtime.arbiter.lockResult("satisfied".equals(result.state()), lockWall, SystemClock.elapsedRealtime());
             engine.onLocalLockTriggered();
             if (!stateful) separateLockGuard.onAutoLockDispatched(lockWall, delivered);
+            runtime.latchCarAudioDepartureAttempt();
             runtime.clearCarAudioDeparture();
         }
         reportAction(action, result);
@@ -1173,6 +1199,17 @@ public final class GenericKeyService extends Service {
             clearGattDisconnectLockGrace();
             return;
         }
+        if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+            SeparateButtonLockGuard.LockGate lockGate = separateLockGuard.evaluateLock(
+                    engine.isInferredLocked(),
+                    run.unlock() && chooseUnlockProfile(time) != null,
+                    System.currentTimeMillis());
+            if (lockGate == SeparateButtonLockGuard.LockGate.WAIT_POST_UNLOCK_STABILIZE) return;
+            if (lockGate != SeparateButtonLockGuard.LockGate.ALLOW) {
+                clearGattDisconnectLockGrace();
+                return;
+            }
+        }
         if (gattDisconnectRefreshInFlight) return;
         var requestedRun = run;
         long selectionRevision = profiles.selectionRevision();
@@ -1218,6 +1255,7 @@ public final class GenericKeyService extends Service {
             if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
                 separateLockGuard.onAutoLockDispatched(lockWall, "dispatched".equals(result.state()));
             }
+            runtime.latchCarAudioDepartureAttempt();
             runtime.clearCarAudioDeparture();
         }
         reportAction("离车断连上锁", result);
@@ -1244,6 +1282,18 @@ public final class GenericKeyService extends Service {
                         || vehicleDriving()) {
                     runtime.clearCarAudioDeparture();
                     return;
+                }
+                if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                    SeparateButtonLockGuard.LockGate lockGate = separateLockGuard.evaluateLock(
+                            engine.isInferredLocked(),
+                            run.unlock() && chooseUnlockProfile(time) != null,
+                            System.currentTimeMillis());
+                    if (lockGate == SeparateButtonLockGuard.LockGate.WAIT_POST_UNLOCK_STABILIZE) return;
+                    if (lockGate != SeparateButtonLockGuard.LockGate.ALLOW) {
+                        runtime.latchCarAudioDepartureAttempt();
+                        runtime.clearCarAudioDeparture();
+                        return;
+                    }
                 }
                 if (runtime.carAudioRefreshInFlight()) return;
                 var requestedRun = run;
@@ -1278,6 +1328,7 @@ public final class GenericKeyService extends Service {
                     }
                     return;
                 }
+                runtime.latchCarAudioDepartureAttempt();
                 runtime.clearCarAudioDeparture();
                 if ("dispatched".equals(result.state()) || "satisfied".equals(result.state())) {
                     long lockWall = System.currentTimeMillis();
@@ -1681,8 +1732,9 @@ public final class GenericKeyService extends Service {
         if (direction == ControlDirection.LOCK) {
             engine.onLocalLockFailed();
             runtime.arbiter.lockFailed();
+            runtime.latchCarAudioDepartureAttempt();
         }
-        separateLockGuard.onOfficialControlFailure(direction);
+        separateLockGuard.onOfficialControlFailure(direction, System.currentTimeMillis());
         scheduleNow();
     }
 
