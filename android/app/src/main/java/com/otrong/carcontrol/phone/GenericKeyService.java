@@ -816,7 +816,17 @@ public final class GenericKeyService extends Service {
             }
             pocket.reset();
         }
+        SeparateButtonLockGuard.State prevSeparateState = separateLockGuard.state();
         separateLockGuard.observeConfirmedAbsence(engine.isInferredLocked());
+        if (prevSeparateState != SeparateButtonLockGuard.State.LOCKED
+                && separateLockGuard.state() == SeparateButtonLockGuard.State.LOCKED
+                && app.widgets != null && app.widgets.primary() != null && app.actions != null) {
+            app.actions.observeProximityInferredLocked(
+                    app.widgets.primary().id,
+                    app.widgets.primaryRevision(),
+                    app.widgets.read() == null ? "" : app.widgets.read().motion(),
+                    evalWall);
+        }
 
         boolean statefulLockMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.STATEFUL_SINGLE;
         if (statefulLockMode && app.genericKey.cardState() == GenericKeyAutomation.CardState.READY) {

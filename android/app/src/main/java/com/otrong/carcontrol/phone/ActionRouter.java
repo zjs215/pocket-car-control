@@ -466,6 +466,7 @@ final class ActionRouter {
         for (PendingControl pending : inFlight.snapshot()) main.removeCallbacks(pending.timeout);
         inFlight.clear();
         ledger.clearReceipts();
+        ledger.clearEffectiveLockState();
         nextGenericKeyActionAt = 0L;
         lastGenericAutoDispatch = null;
         lastGenericSeparateDirection = null;
@@ -921,9 +922,14 @@ final class ActionRouter {
     private void refreshLi(CarAction action, BrandAdapter.Control before, BooleanSupplier entryReady,
                            java.util.function.Consumer<BrandAdapter.Target> ready, GalaxyWidgets.RefreshResult result) {
         String brandName = externalCarBrand();
-        if (!entryReady.getAsBoolean() || !app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
-                || !isControlUsable(before)) {
+        if (!entryReady.getAsBoolean() || !app.isArmed() || !isControlUsable(before)) {
             result.accept("blocked", "请核对" + brandName + "小组件和车控授权");
+            return;
+        }
+        ControlPause pause = controlPause();
+        if (liPending != null || pause != ControlPause.NONE) {
+            String notice = liveControlNotice(pause == ControlPause.NONE ? ControlPause.DISPATCH : pause, false);
+            result.accept("blocked", notice.isEmpty() ? ("正在同步" + brandName + "车况") : notice);
             return;
         }
         long generation = ++liGeneration;
@@ -1030,9 +1036,15 @@ final class ActionRouter {
             return;
         }
         if (!confirmations.strictRefreshEnabled()) {
-            if (!entryReady.getAsBoolean() || !app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
-                    || !isControlUsable(selected)) {
-                result.accept("blocked", "请核对" + externalCarBrand() + "小组件和车控授权");
+            String brandName = externalCarBrand();
+            if (!entryReady.getAsBoolean() || !app.isArmed() || !isControlUsable(selected)) {
+                result.accept("blocked", "请核对" + brandName + "小组件和车控授权");
+                return;
+            }
+            ControlPause pause = controlPause();
+            if (liPending != null || pause != ControlPause.NONE) {
+                String notice = liveControlNotice(pause == ControlPause.NONE ? ControlPause.DISPATCH : pause, false);
+                result.accept("blocked", notice.isEmpty() ? ("正在同步" + brandName + "车况") : notice);
                 return;
             }
             dispatchLi(new AuthorizedTarget(entry, null, action, selected.target(), null, null),
@@ -1884,6 +1896,14 @@ if (app.brand.externalControl())
         return ledger.lastNonProximityLockDirection();
     }
 
+    ActionDispatchLedger.EffectiveLockStamp effectiveLockStampForCard(int cardId) {
+        return ledger.effectiveLockStampForCard(cardId);
+    }
+
+    void observeProximityInferredLocked(int cardId, long widgetRevision, String motion, long observedWallMs) {
+        ledger.observeInferredLocked(cardId, widgetRevision, motion, observedWallMs);
+    }
+
     List<DispatchHistoryEntry> recentDispatches() {
         return ledger.recentDispatches();
     }
@@ -2040,15 +2060,22 @@ if (app.brand.externalControl())
                 }
             }
         }
-        if (authorized.entry() != LegacyEntry.PROXIMITY
-                && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
-                && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY
-                && (action == CarAction.LOCK || action == CarAction.UNLOCK
-                        || action == CarAction.LYNK_UNLOCK || target.isLynkLock())) {
+        if (action == CarAction.LOCK || action == CarAction.UNLOCK
+                || action == CarAction.LYNK_UNLOCK || target.isLynkLock()) {
             ControlDirection resolved = resolveLockOrUnlockDirection(
                     action, phoneLock, target.direction(), app.genericKey.lockMode());
             if (resolved == ControlDirection.LOCK || resolved == ControlDirection.UNLOCK) {
-                ledger.recordManualLockDirection(resolved);
+                ledger.recordEffectiveLockDispatch(
+                        dispatch.cardId(),
+                        dispatch.widgetRevision(),
+                        dispatch.initialDetail(),
+                        dispatch.dispatchedWall(),
+                        resolved);
+                if (authorized.entry() != LegacyEntry.PROXIMITY
+                        && authorized.entry() != LegacyEntry.LYNK_PROXIMITY
+                        && authorized.entry() != LegacyEntry.GENERIC_PROXIMITY) {
+                    ledger.recordManualLockDirection(resolved);
+                }
             }
         }
         if (!app.brand.requiresSecondTap(action)) {
@@ -2359,6 +2386,28 @@ if (app.brand.externalControl())
             app.note("手机已解锁 · 待确认",
                     "未找到可点击的官方按钮，请在" + slot.appName() + "中核对「" + slot.actionLabel() + "」", true);
             return false;
+        }
+
+        if (slot.action() == CarAction.LOCK || slot.action() == CarAction.UNLOCK
+                || slot.action() == CarAction.LYNK_UNLOCK || currentTarget.isLynkLock()) {
+            ControlDirection resolved = resolveLockOrUnlockDirection(
+                    slot.action(),
+                    resumedDispatch.phoneLockDirection(),
+                    currentTarget.direction(),
+                    app.genericKey.lockMode());
+            if (resolved == ControlDirection.LOCK || resolved == ControlDirection.UNLOCK) {
+                ledger.recordEffectiveLockDispatch(
+                        resumedDispatch.cardId(),
+                        resumedDispatch.widgetRevision(),
+                        resumedDispatch.initialDetail(),
+                        resumedDispatch.dispatchedWall(),
+                        resolved);
+                if (resumedDispatch.entry() != LegacyEntry.PROXIMITY
+                        && resumedDispatch.entry() != LegacyEntry.LYNK_PROXIMITY
+                        && resumedDispatch.entry() != LegacyEntry.GENERIC_PROXIMITY) {
+                    ledger.recordManualLockDirection(resolved);
+                }
+            }
         }
 
         Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
@@ -2909,6 +2958,9 @@ if (app.brand.externalControl())
             GenericKeyEligibility.LockMode lockMode = app.genericKey.lockMode();
             ControlDirection failedDir = resolveLockOrUnlockDirection(
                     finished.action(), finished.phoneLockDirection(), finished.targetDirection(), lockMode);
+            if (failedDir == ControlDirection.LOCK || failedDir == ControlDirection.UNLOCK) {
+                ledger.onOfficialLockControlFailure(finished.cardId(), finished.widgetRevision(), failedDir);
+            }
             if (finished.entry() == LegacyEntry.GENERIC_PROXIMITY && genericObservationCurrent(pending)) {
                 lastGenericSeparateDirection = null;
                 nextGenericKeyActionAt = Math.max(nextGenericKeyActionAt, SystemClock.elapsedRealtime() + 5_000L);
