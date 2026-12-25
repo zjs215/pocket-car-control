@@ -598,9 +598,10 @@ final class PhoneCockpitCard extends LinearLayout {
                 ? (status.totalKm() != null || status.electricKm() != null || status.electricPercent() != null)
                 : hasAnyMetric;
 
-        HeroResolved hero = resolveHero(status, profile, hasValidMetricsForType, vType);
+        VehicleStatus displayStatus = WearDialConfig.normalizeStatusForHero(status, profile.heroMetric(), vType);
+        HeroResolved hero = resolveHero(displayStatus, profile, hasValidMetricsForType, vType);
         List<EnergyBarModel> bars = profile.showEnergyBars()
-                ? compileEnergyBars(status, profile.heroMetric(), vType)
+                ? compileEnergyBars(displayStatus, profile.heroMetric(), vType)
                 : List.of();
 
         String updatedLabel = status.updatedLabel() == null ? "" : status.updatedLabel().trim();
@@ -702,7 +703,8 @@ final class PhoneCockpitCard extends LinearLayout {
             String caption;
             if (hasElectric && hasFuel) {
                 caption = "综合续航";
-            } else if (hasFuel && !hasElectric) {
+            } else if ((hasFuel && !hasElectric)
+                    || (!twoWheel && preferred == WearDialConfig.HeroMetric.FUEL_KM && !hasElectric)) {
                 caption = "燃油续航";
             } else if (hasElectric && !hasFuel) {
                 caption = "纯电续航";

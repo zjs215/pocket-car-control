@@ -699,6 +699,35 @@ final class WearDialConfig {
         return null;
     }
 
+    /**
+     * When a 4-wheel vehicle explicitly selects {@link HeroMetric#FUEL_KM} on a single-channel
+     * widget that shares one primary range / energy-percent slot between EV and pure-ICE models
+     * (leaving dedicated {@code fuelKm} and {@code fuelPercent} null), normalizes the single-channel
+     * range and percentage as fuel telemetry so neither Phone Cockpit nor Wearable Dial mislabels
+     * a pure-fuel car as electric.
+     */
+    static VehicleStatus normalizeStatusForHero(
+            VehicleStatus status, HeroMetric heroMetric, VehicleType vehicleType) {
+        if (status == null || vehicleType == VehicleType.TWO_WHEEL || heroMetric != HeroMetric.FUEL_KM) {
+            return status;
+        }
+        boolean hasDedicatedFuel = status.fuelKm() != null || status.fuelPercent() != null;
+        if (hasDedicatedFuel) {
+            return status;
+        }
+        Integer resolvedTotalKm = status.totalKm() != null ? status.totalKm() : status.electricKm();
+        Integer resolvedFuelPct = status.electricPercent();
+        return new VehicleStatus(
+                resolvedTotalKm,
+                null,
+                null,
+                null,
+                resolvedFuelPct,
+                status.motion(),
+                status.updatedAt(),
+                status.updatedLabel());
+    }
+
     static JSONObject compileVehicleJson(JSONObject rawVehicle, BrandProfile profile) throws JSONException {
         if (rawVehicle == null) return null;
         BrandProfile active = profile == null ? BrandProfile.DEFAULT : profile;
@@ -734,6 +763,20 @@ final class WearDialConfig {
             case FUEL_KM -> {
                 if (fuelKm != null) {
                     out.put("totalKm", fuelKm);
+                } else if (!hasFuel) {
+                    if (totalKm == null && electricKm != null) {
+                        out.put("totalKm", electricKm);
+                        totalKm = electricKm;
+                    }
+                    out.remove("electricKm");
+                    electricKm = null;
+                    if (electricPct != null) {
+                        out.put("fuelPercent", electricPct);
+                        out.remove("electricPercent");
+                        fuelPct = electricPct;
+                        electricPct = null;
+                        hasFuel = true;
+                    }
                 }
             }
             case ELEC_PCT -> {
