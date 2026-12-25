@@ -107,7 +107,7 @@ final class LedgerScreen {
         header.addView(ui.walletIcon(), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
         ui.weight(header, ui.heading("用车账本", 17.5f), 7);
         Button quickChargeBtn = ui.glowPillButton(
-                "快记充电", R.drawable.ic_ledger_charge, true,
+                "快记充电", R.drawable.ic_ledger_charge, false,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
         header.addView(quickChargeBtn);
         Button openBtn = ui.mutedButton("账本", R.drawable.ic_ledger_forward, open);
@@ -117,7 +117,7 @@ final class LedgerScreen {
         header.addView(openBtn);
         ui.add(homePanel, header, 0);
 
-        homeTotal = ui.text("—", 28f, LedgerUi.Tone.CHARGE, true);
+        homeTotal = ui.text("—", 28f, LedgerUi.Tone.INK, true);
         homeCount = ui.text("", 12f, LedgerUi.Tone.MUTED, false);
 
         homeChargeInline = ui.row();
@@ -148,7 +148,7 @@ final class LedgerScreen {
         ui.weight(overview, overviewLabel, 0);
         overview.addView(homeTotal);
 
-        LinearLayout summaryTile = ui.panel(true);
+        LinearLayout summaryTile = ui.insetPanel();
         ui.add(summaryTile, overview, 0);
         homeEnergyBar = new LedgerCharts.EnergyBarView(activity, styles, true, null);
         homeEnergyBar.setVisibility(View.GONE);
@@ -159,8 +159,8 @@ final class LedgerScreen {
         ui.weight(allOverview, ui.text("累计养车", 11.8f, LedgerUi.Tone.MUTED, false), 0);
         allOverview.addView(homeAllTotal);
         ui.add(summaryTile, allOverview, 7);
-        ui.clickable(summaryTile, 20, open);
-        ui.add(homePanel, summaryTile, 8);
+        ui.clickable(summaryTile, 18, open);
+        ui.add(homePanel, summaryTile, 10);
 
         homeEntries = ui.column();
         ui.add(homePanel, homeEntries, 8);
@@ -214,7 +214,7 @@ final class LedgerScreen {
         toolbarRow.addView(pageTitleView, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         Button topAddPill = ui.glowPillButton(
-                "记一笔", R.drawable.ic_ledger_add, true, true,
+                "记一笔", R.drawable.ic_ledger_add, false, true,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
         toolbarRow.addView(topAddPill, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         headerColumn.addView(toolbarRow, new LinearLayout.LayoutParams(-1, ui.dp(50)));
@@ -236,8 +236,8 @@ final class LedgerScreen {
             syncHeaderScroll();
         });
 
-        // Hero Energy Telemetry Card
-        LinearLayout heroCard = ui.panel(true);
+        // Hero Monthly Overview Card (neutral MIUIX glass card, aligned with PhoneCockpitCard)
+        LinearLayout heroCard = ui.panel(false);
         attachMonthSwipeGesture(heroCard);
 
         LinearLayout monthRow = ui.row();
@@ -267,24 +267,24 @@ final class LedgerScreen {
 
         LinearLayout totalMetaRow = ui.row();
         ui.weight(totalMetaRow, ui.text("当月实付合计（左右轻扫可切月）", 11.5f, LedgerUi.Tone.MUTED, false), 0);
-        momBadge = ui.microTag("", LedgerEntry.Category.CHARGE);
+        momBadge = ui.microTag("", null);
         momBadge.setVisibility(View.GONE);
         totalMetaRow.addView(momBadge);
         ui.add(heroCard, totalMetaRow, 8);
 
-        monthTotal = ui.text("—", 33f, LedgerUi.Tone.CHARGE, true);
+        monthTotal = ui.text("—", 33f, LedgerUi.Tone.INK, true);
         monthCount = ui.text("", 12.8f, LedgerUi.Tone.MUTED, false);
         LinearLayout figuresRow = ui.row();
         ui.weight(figuresRow, monthTotal, 0);
         figuresRow.addView(monthCount);
         ui.add(heroCard, figuresRow, 2);
 
-        // Energy & Discount Telemetry Capsules (Vector micro-icons, zero Emojis)
+        // Energy & Discount Telemetry Capsules (borderless tonal capsules, vector micro-icons)
         telemetryContainer = ui.column();
         telemetryContainer.setVisibility(View.GONE);
         ui.add(heroCard, telemetryContainer, 8);
 
-        // Interactive Segmented Neon Distribution Bar
+        // Interactive Segmented Category Distribution Bar
         monthEnergyBar = new LedgerCharts.EnergyBarView(activity, styles, false, this::toggleFilter);
         monthEnergyBar.setVisibility(View.GONE);
         ui.add(heroCard, monthEnergyBar, 10);
@@ -596,7 +596,7 @@ final class LedgerScreen {
         LedgerEntry.Category toneCategory;
         if (deltaPercent == 0) {
             text = "与上月持平";
-            toneCategory = LedgerEntry.Category.PARKING;
+            toneCategory = null;
         } else if (deltaPercent < 0) {
             text = "较上月 " + deltaPercent + "% ↓";
             toneCategory = LedgerEntry.Category.CHARGE;
@@ -608,7 +608,7 @@ final class LedgerScreen {
         ui.theme.bind(momBadge, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
-            int tint = toneCategory.colorForDay(day);
+            int tint = toneCategory != null ? toneCategory.colorForDay(day) : LedgerUi.colors(palette).accent();
             ((TextView) view).setTextColor(tint);
             view.setBackground(LedgerUi.FrostedGlassPodDrawable.badge(
                     tint, day, glass, ui.dp(99), ui.density()));
@@ -688,7 +688,7 @@ final class LedgerScreen {
 
         if (visible.isEmpty()) {
             monthStatus.setText(filter == null
-                    ? "本月还没有账目，点右上角「记一笔」开启能量账本"
+                    ? "本月还没有账目，点右上角「记一笔」开启用车账本"
                     : "当前分类在本月暂无记录");
             monthStatus.setVisibility(View.VISIBLE);
             return;
@@ -833,8 +833,8 @@ final class LedgerScreen {
     }
 
     /**
-     * De-wireframed Frosted-Glass Electronic Receipt Sheet with translucent specular detail card
-     * and category-coordinated jewel primary CTA.
+     * Borderless Frosted-Glass Electronic Receipt Sheet with tonal detail card
+     * and HyperOS Blue primary CTA.
      */
     private void showReceiptSheet(LedgerEntry entry) {
         if (receiptDialog != null && receiptDialog.isShowing()) {
@@ -868,12 +868,10 @@ final class LedgerScreen {
         ui.weight(hero, titleCol, 11);
 
         TextView heroMoney = ui.text(money(entry.cents()), 25f, LedgerUi.Tone.INK, true);
-        ui.theme.bind(heroMoney, (v, palette) ->
-                ((TextView) v).setTextColor(LedgerUi.categoryTint(entry.category(), palette)));
         hero.addView(heroMoney);
         ui.add(sheet, hero, 4);
 
-        // Telemetry Spec Grid (translucent frosted drawer card + white top-lit specular rim, zero dark wireframe)
+        // Telemetry Spec Grid (borderless tonal frosted card)
         LinearLayout specCard = ui.column();
         specCard.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
         ui.theme.bind(specCard, (v, palette) -> {
@@ -1120,7 +1118,7 @@ final class LedgerScreen {
             rightCol.setGravity(Gravity.END);
             amount = ui.text("", detailed ? 15.5f : 14.5f, LedgerUi.Tone.INK, true);
             rightCol.addView(amount);
-            discountHint = ui.text("", 10.5f, LedgerUi.Tone.CHARGE, false);
+            discountHint = ui.text("", 10.5f, LedgerUi.Tone.ACCENT, false);
             discountHint.setVisibility(View.GONE);
             rightCol.addView(discountHint);
             root.addView(rightCol);

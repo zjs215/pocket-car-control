@@ -138,7 +138,7 @@ final class LedgerEditor {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // 1. Dynamic Hero Energy Amount Pod (FrostedGlassPodDrawable + top-lit specular refraction rim)
+        // 1. Borderless Neutral Tonal Hero Amount Pod (category badge accent + crisp INK display)
         amountPod = ui.column();
         amountPod.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
         LinearLayout podTop = ui.row();
@@ -153,10 +153,10 @@ final class LedgerEditor {
 
         LinearLayout podMain = ui.row();
         ui.weight(podMain, ui.text("实付金额 (CNY)", 11.5f, LedgerUi.Tone.MUTED, false), 0);
-        amountView = ui.text("", 32f, LedgerUi.Tone.ACCENT, true);
+        amountView = ui.text("", 32f, LedgerUi.Tone.INK, true);
         podMain.addView(amountView);
         ui.add(amountPod, podMain, 3);
-        ui.clickable(amountPod, 22, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
+        ui.clickable(amountPod, 20, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
         ui.add(fields, amountPod, 6);
 
         // 2. 3-Slot Shared Keypad Focus Strip (Zero IME bounce for Amount / kWh or L / Discount)
@@ -182,10 +182,10 @@ final class LedgerEditor {
         ui.weight(slotRow, discountSlotCard, 6);
         ui.add(fields, slotRow, 6);
 
-        // 3. 5x2 Category Grid with 30dp Frosted Medallion Pedestals (CHARGE #1!)
+        // 3. 5x2 Category Grid with Borderless 30dp Medallion Pedestals (CHARGE #1)
         addCategories(fields);
 
-        // 4. Category-Specific Quick Scene Capsules (Single dedicated micro-icon + single-line compact glass)
+        // 4. Category-Specific Quick Scene Capsules (borderless single-line glass pills)
         chargeSceneRow = ui.row();
         fastChargeChip = ui.sceneCapsuleChip("快充/超充", R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE, () -> {
             fastCharge = !fastCharge;
@@ -224,7 +224,7 @@ final class LedgerEditor {
         ui.weight(fuelSceneRow, lowFuelChip, 6);
         ui.add(fields, fuelSceneRow, 6);
 
-        // 5. Quick Date Bar (coordinates dynamically with active category color)
+        // 5. Quick Date Bar (aligned with HyperOS Blue accent)
         LinearLayout dateRow = ui.row();
         todayChip = ui.chip("今天", () -> setQuickDate(LocalDate.now()));
         todayChip.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
@@ -243,7 +243,7 @@ final class LedgerEditor {
         ui.weight(dateRow, dateButton, 5);
         ui.add(fields, dateRow, 6);
 
-        // 6. Compact Odometer & Note Row (de-wireframed frosted inputs; opens system keyboard only when tapped)
+        // 6. Compact Odometer & Note Row (borderless frosted inputs; opens system keyboard only when tapped)
         LinearLayout extraInputs = ui.row();
         odometer = input("里程 km (选填)", original == null ? "" : LedgerEntry.decimal(original.odometer()), true);
         note = input("备注（如站点、电卡，选填）", initialCleanNote, false);
@@ -254,7 +254,7 @@ final class LedgerEditor {
         extraInputs.addView(note, noteLp);
         ui.add(fields, extraInputs, 6);
 
-        // 7. Ergonomic Crystal Numeric Keypad with Muted Collapse & Category-Tinted Slot Advance Bar
+        // 7. Borderless Tonal Numeric Keypad with Muted Collapse & HyperOS Blue Slot Advance Pill
         keypadPanel = ui.column();
         LinearLayout keypadToolbar = ui.row();
         LinearLayout hideWrap = ui.row();
@@ -365,20 +365,23 @@ final class LedgerEditor {
         ThemeStyles.Palette colors = LedgerUi.colors(rawPalette);
         boolean glass = ui.isDrawerGlassEnabled();
         int catColor = category.colorForDay(day);
+        int focusAccent = colors.accent();
         float density = ui.density();
 
-        amountPod.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
-                catColor, day, glass, activeSlot == KeypadSlot.AMOUNT, ui.dp(22), density));
-        amountView.setTextColor(catColor);
+        amountPod.setBackground(ui.squircle(
+                LedgerUi.resolveDrawerFrostedFill(day, glass, colors.control()),
+                20,
+                0));
+        amountView.setTextColor(amount.isEmpty() ? colors.muted() : colors.ink());
 
         styleSingleSlot(amountSlotCard, amountSlotLabel, amountSlotValue,
-                0, activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), catColor, colors, day, glass, density);
+                0, activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), focusAccent, colors, day, glass, density);
         int qtyIcon = category == LedgerEntry.Category.CHARGE ? R.drawable.ic_ledger_bolt : R.drawable.ic_ledger_fuel;
         styleSingleSlot(quantitySlotCard, quantitySlotLabel, quantitySlotValue,
-                qtyIcon, activeSlot == KeypadSlot.QUANTITY, quantityText.isEmpty(), catColor, colors, day, glass, density);
+                qtyIcon, activeSlot == KeypadSlot.QUANTITY, quantityText.isEmpty(), focusAccent, colors, day, glass, density);
         styleSingleSlot(discountSlotCard, discountSlotLabel, discountSlotValue,
                 R.drawable.ic_ledger_discount, activeSlot == KeypadSlot.DISCOUNT, discountText.isEmpty(),
-                catColor, colors, day, glass, density);
+                focusAccent, colors, day, glass, density);
 
         unitPriceBadge.setTextColor(catColor);
         unitPriceBadge.setBackground(LedgerUi.FrostedGlassPodDrawable.badge(
@@ -400,30 +403,30 @@ final class LedgerEditor {
             int labelIconRes,
             boolean active,
             boolean empty,
-            int catColor,
+            int focusColor,
             ThemeStyles.Palette colors,
             boolean day,
             boolean glass,
             float density) {
         if (active) {
             card.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
-                    catColor, day, glass, true, ui.dp(16), density));
+                    focusColor, day, glass, true, ui.dp(16), density));
         } else {
             card.setBackground(ui.squircle(
                     LedgerUi.resolveDrawerFrostedFill(day, glass, colors.control()),
                     16,
                     LedgerUi.resolveDrawerFrostedStroke(day, glass, colors.border())));
         }
-        int labelTint = active ? catColor : colors.muted();
+        int labelTint = active ? focusColor : colors.muted();
         label.setTextColor(labelTint);
         if (labelIconRes != 0) {
             Drawable icon = ui.activity.getDrawable(labelIconRes).mutate();
             int s = ui.dp(11.5f);
             icon.setBounds(0, 0, s, s);
-            icon.setTint(active ? catColor : LedgerUi.resolveUnselectedCategoryIconTint(colors.muted(), catColor, day));
+            icon.setTint(active ? focusColor : colors.muted());
             label.setCompoundDrawablesRelative(icon, null, null, null);
         }
-        value.setTextColor(empty ? colors.muted() : (active ? catColor : colors.ink()));
+        value.setTextColor(empty ? (active ? focusColor : colors.muted()) : (active ? focusColor : colors.ink()));
     }
 
     private void addCategories(LinearLayout parent) {

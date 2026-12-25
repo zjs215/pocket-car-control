@@ -11,7 +11,6 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -40,12 +39,12 @@ import com.otrong.carcontrol.appearance.ThemeDialogs;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
 final class LedgerUi {
-    static final int DRAWER_FROSTED_FILL_DAY = 0x8CEFF3FA;
-    static final int DRAWER_FROSTED_FILL_NIGHT = 0x6B222E47;
-    static final int MEDALLION_IDLE_FILL_DAY = 0x76E1E8F5;
-    static final int MEDALLION_IDLE_FILL_NIGHT = 0x52141E32;
-    static final int CRYSTAL_KEY_FILL_DAY = 0xB2F7FAFF;
-    static final int CRYSTAL_KEY_FILL_NIGHT = 0x7E253450;
+    static final int DRAWER_FROSTED_FILL_DAY = MiuixUiPrimitives.LIGHT_TILE;
+    static final int DRAWER_FROSTED_FILL_NIGHT = MiuixUiPrimitives.NIGHT_GLASS_TILE;
+    static final int MEDALLION_IDLE_FILL_DAY = 0x7AD5E0F0;
+    static final int MEDALLION_IDLE_FILL_NIGHT = 0x5E162036;
+    static final int CRYSTAL_KEY_FILL_DAY = 0xBCE3ECF8;
+    static final int CRYSTAL_KEY_FILL_NIGHT = 0x9426344E;
 
     enum Tone { INK, MUTED, ACCENT, CHARGE, DANGER }
     enum Action { NORMAL, PRIMARY, SELECTABLE, QUIET, DANGER }
@@ -85,49 +84,52 @@ final class LedgerUi {
         return day ? DRAWER_FROSTED_FILL_DAY : DRAWER_FROSTED_FILL_NIGHT;
     }
 
+    /**
+     * Inner controls (chips, buttons, tiles, inputs, spec cards) nested inside an already-framed
+     * card or bottom sheet are strictly borderless, relying on HyperOS tonal surface contrast
+     * (matching {@link PhoneUiKit#applyButtonBackground} and {@link PhoneCockpitCard}).
+     */
     static int resolveDrawerFrostedStroke(boolean day, boolean glassEnabled, int solidBorderColor) {
-        if (!glassEnabled) {
-            return solidBorderColor;
-        }
-        return day ? MiuixUiPrimitives.LIGHT_GLASS_STROKE : MiuixUiPrimitives.NIGHT_GLASS_STROKE;
+        return 0;
     }
 
     static int resolveBottomSheetStroke(boolean day, boolean glassEnabled) {
         if (!glassEnabled) {
             return day ? MiuixUiPrimitives.LIGHT_STROKE : MiuixUiPrimitives.DARK_STROKE;
         }
-        return day ? MiuixUiPrimitives.LIGHT_GLASS_STROKE : 0x28FFFFFF;
+        return day ? MiuixUiPrimitives.LIGHT_GLASS_STROKE : MiuixUiPrimitives.NIGHT_GLASS_STROKE;
     }
 
     static int resolvePanelFill(boolean day, boolean highlight, boolean glassEnabled, boolean overPhoto) {
-        int base = MiuixUiPrimitives.glassCardFill(day, overPhoto, glassEnabled);
-        if (!highlight) {
-            return base;
-        }
-        if (!glassEnabled) {
-            int chargeColor = LedgerEntry.Category.CHARGE.colorForDay(day);
-            return MiuixUiPrimitives.blendArgb(base, chargeColor, day ? 0.06f : 0.12f);
-        }
-        if (overPhoto) {
-            return day ? 0xE2F5FAFF : 0xC6142238;
-        }
-        return day ? 0xD4F6FAFF : 0xB4142238;
+        return MiuixUiPrimitives.glassCardFill(day, overPhoto, glassEnabled);
     }
 
     static int resolvePanelStroke(boolean day, boolean highlight, boolean glassEnabled, boolean overPhoto) {
         if (!glassEnabled) {
             return day ? MiuixUiPrimitives.LIGHT_STROKE : MiuixUiPrimitives.DARK_STROKE;
         }
-        if (highlight) {
-            return day ? (overPhoto ? 0x88FFFFFF : MiuixUiPrimitives.LIGHT_GLASS_STROKE) : 0x28FFFFFF;
-        }
         return day
                 ? (overPhoto ? 0x82FFFFFF : MiuixUiPrimitives.LIGHT_GLASS_STROKE)
-                : (overPhoto ? 0x24FFFFFF : MiuixUiPrimitives.NIGHT_GLASS_STROKE);
+                : (overPhoto ? 0x22FFFFFF : MiuixUiPrimitives.NIGHT_GLASS_STROKE);
+    }
+
+    static int resolveInsetTileFill(boolean day, boolean glassEnabled) {
+        return MiuixUiPrimitives.glassTileFill(day, false, glassEnabled);
+    }
+
+    static int resolveFocusStrokeColor(int accentColor, boolean day) {
+        return withAlpha(accentColor, day ? 0x32 : 0x3E);
+    }
+
+    static float resolvePodStrokeWidthPx(boolean auroraMode, boolean emphasized, float density) {
+        if (!auroraMode || !emphasized) {
+            return 0f;
+        }
+        return Math.max(1f, density * 0.68f);
     }
 
     static int resolveUnselectedCategoryIconTint(int mutedColor, int categoryColor, boolean day) {
-        return MiuixUiPrimitives.blendArgb(mutedColor, categoryColor, day ? 0.36f : 0.40f);
+        return MiuixUiPrimitives.blendArgb(mutedColor, categoryColor, day ? 0.34f : 0.38f);
     }
 
     static int resolveCrystalKeyFill(boolean day, boolean glassEnabled, int solidControlColor) {
@@ -138,17 +140,23 @@ final class LedgerUi {
     }
 
     static int resolveCrystalKeyStroke(boolean day, boolean glassEnabled, int solidBorderColor) {
-        if (!glassEnabled) {
-            return solidBorderColor;
+        return 0;
+    }
+
+    static int[] resolveAccentJewelGradient(boolean day) {
+        if (day) {
+            return new int[]{0xFF3B82F6, MiuixUiPrimitives.HYPER_BLUE_DAY};
         }
-        return day ? 0x84FFFFFF : 0x22FFFFFF;
+        return new int[]{MiuixUiPrimitives.HYPER_BLUE_NIGHT_GLASS, 0xFF2B6FE8};
     }
 
     static int[] resolveCategoryJewelGradient(LedgerEntry.Category category, boolean day) {
-        LedgerEntry.Category safe = category == null ? LedgerEntry.Category.CHARGE : category;
-        int jewelCore = MiuixUiPrimitives.blendArgb(safe.dayColor, safe.barColor, day ? 0.18f : 0.30f);
-        int start = MiuixUiPrimitives.blendArgb(jewelCore, Color.WHITE, day ? 0.14f : 0.10f);
-        int end = MiuixUiPrimitives.blendArgb(safe.dayColor, 0xFF081120, day ? 0.08f : 0.18f);
+        if (category == null) {
+            return resolveAccentJewelGradient(day);
+        }
+        int jewelCore = MiuixUiPrimitives.blendArgb(category.dayColor, category.barColor, day ? 0.16f : 0.32f);
+        int start = MiuixUiPrimitives.blendArgb(jewelCore, Color.WHITE, day ? 0.12f : 0.08f);
+        int end = MiuixUiPrimitives.blendArgb(category.dayColor, 0xFF081120, day ? 0.06f : 0.14f);
         return new int[]{start, end};
     }
 
@@ -229,17 +237,12 @@ final class LedgerUi {
             int normalFill = switch (type) {
                 case PRIMARY -> colors.accent();
                 case QUIET -> Color.TRANSPARENT;
-                case DANGER -> withAlpha(dangerTint, day ? 0x15 : 0x22);
+                case DANGER -> withAlpha(dangerTint, day ? 0x16 : 0x24);
                 default -> resolveDrawerFrostedFill(day, glass, colors.control());
-            };
-            int normalStroke = switch (type) {
-                case PRIMARY, QUIET -> 0;
-                case DANGER -> withAlpha(dangerTint, day ? 0x34 : 0x4A);
-                default -> resolveDrawerFrostedStroke(day, glass, colors.border());
             };
             Drawable normal = type == Action.DANGER && glass
                     ? FrostedGlassPodDrawable.aurora(dangerTint, day, true, false, dp(radius), density())
-                    : squircle(normalFill, radius, normalStroke);
+                    : squircle(normalFill, radius, 0);
             StateListDrawable backgrounds = new StateListDrawable();
             backgrounds.addState(new int[]{-android.R.attr.state_enabled},
                     squircle(resolveDrawerFrostedFill(day, glass, colors.control()), radius, 0));
@@ -359,7 +362,7 @@ final class LedgerUi {
 
     /**
      * Single-line compact quick-scene capsule pairing one dedicated monochrome vector micro-icon
-     * with frosted-glass translucent styling (zero double-icon overlap, zero 4-character line wrap).
+     * with borderless frosted-glass styling.
      */
     Button sceneCapsuleChip(String label, int microIconRes, LedgerEntry.Category category, Runnable click) {
         Button chip = new Button(activity);
@@ -424,7 +427,7 @@ final class LedgerUi {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
         ThemeStyles.Palette colors = colors(rawPalette);
         boolean glass = isDrawerGlassEnabled();
-        int accent = categoryTint(category, rawPalette);
+        int accent = colors.accent();
         boolean active = chip.isActivated();
 
         chip.setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
@@ -450,7 +453,7 @@ final class LedgerUi {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
         ThemeStyles.Palette colors = colors(rawPalette);
         boolean glass = isDrawerGlassEnabled();
-        int accent = categoryTint(category, rawPalette);
+        int accent = colors.accent();
 
         button.setSingleLine(true);
         button.setTextColor(colors.ink());
@@ -464,7 +467,7 @@ final class LedgerUi {
         Drawable chevron = activity.getDrawable(R.drawable.ic_chevron_down).mutate();
         int chevSize = dp(13f);
         chevron.setBounds(0, 0, chevSize, chevSize);
-        chevron.setTint(MiuixUiPrimitives.blendArgb(colors.muted(), accent, 0.45f));
+        chevron.setTint(colors.muted());
 
         button.setCompoundDrawablesRelative(cal, null, chevron, null);
 
@@ -473,15 +476,16 @@ final class LedgerUi {
                 99,
                 resolveDrawerFrostedStroke(day, glass, colors.border()));
         button.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(withAlpha(accent, 0x24)),
+                ColorStateList.valueOf(withAlpha(accent, 0x22)),
                 base,
                 pillDrawable(Color.WHITE, 0)));
     }
 
     void styleSlotAdvanceButton(Button button, LedgerEntry.Category category, ThemeStyles.Palette rawPalette) {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
+        ThemeStyles.Palette colors = colors(rawPalette);
         boolean glass = isDrawerGlassEnabled();
-        int accent = categoryTint(category, rawPalette);
+        int accent = colors.accent();
 
         button.setSingleLine(true);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -506,7 +510,7 @@ final class LedgerUi {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
         ThemeStyles.Palette colors = colors(rawPalette);
         boolean glass = isDrawerGlassEnabled();
-        int[] jewel = resolveCategoryJewelGradient(category, day);
+        int[] jewel = resolveAccentJewelGradient(day);
 
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setTextColor(new ColorStateList(
@@ -528,7 +532,7 @@ final class LedgerUi {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
         ThemeStyles.Palette colors = colors(rawPalette);
         boolean glass = isDrawerGlassEnabled();
-        int accent = categoryTint(category, rawPalette);
+        int accent = colors.accent();
 
         field.setTextColor(colors.ink());
         field.setHintTextColor(colors.muted());
@@ -640,7 +644,9 @@ final class LedgerUi {
             }
             Drawable background;
             if (solidFill) {
-                int[] jewel = resolveCategoryJewelGradient(LedgerEntry.Category.CHARGE, day);
+                int[] jewel = chargeAccent
+                        ? resolveCategoryJewelGradient(LedgerEntry.Category.CHARGE, day)
+                        : resolveAccentJewelGradient(day);
                 background = FrostedGlassPodDrawable.jewel(jewel[0], jewel[1], day, dp(999), density());
             } else {
                 background = FrostedGlassPodDrawable.aurora(accent, day, glass, false, dp(999), density());
@@ -669,16 +675,10 @@ final class LedgerUi {
             ThemeStyles.Palette colors = colors(palette);
             boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(colors.ink()));
-            int fill = glass ? (day ? 0xC4FFFFFF : 0x7A222E47) : (colors.control() | 0xFF000000);
-            int stroke = glass
-                    ? (day ? MiuixUiPrimitives.LIGHT_GLASS_STROKE : 0x24FFFFFF)
-                    : colors.border();
+            int fill = MiuixUiPrimitives.glassTileFill(day, false, glass);
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
             circle.setColor(fill);
-            if (((stroke >>> 24) & 0xFF) > 0) {
-                circle.setStroke(Math.max(1, dp(0.8f)), stroke);
-            }
             GradientDrawable mask = new GradientDrawable();
             mask.setShape(GradientDrawable.OVAL);
             mask.setColor(Color.WHITE);
@@ -715,15 +715,12 @@ final class LedgerUi {
         button.setStateListAnimator(null);
         theme.bind(button, (view, palette) -> {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
-            ThemeStyles.Palette colors = colors(palette);
             ((ImageButton) view).setImageTintList(ColorStateList.valueOf(Color.WHITE));
-            int[] jewel = resolveCategoryJewelGradient(LedgerEntry.Category.CHARGE, day);
-            int endCol = MiuixUiPrimitives.blendArgb(jewel[1], colors.accent(), 0.42f);
+            int[] jewel = resolveAccentJewelGradient(day);
             GradientDrawable orb = new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    new int[]{jewel[0], endCol});
+                    new int[]{jewel[0], jewel[1]});
             orb.setShape(GradientDrawable.OVAL);
-            orb.setStroke(Math.max(1, dp(1.2f)), 0x62FFFFFF);
             GradientDrawable mask = new GradientDrawable();
             mask.setShape(GradientDrawable.OVAL);
             mask.setColor(Color.WHITE);
@@ -739,11 +736,8 @@ final class LedgerUi {
         view.setImageResource(R.drawable.ic_ledger_wallet);
         view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        theme.bind(view, (target, palette) -> {
-            boolean day = MiuixUiPrimitives.isDayPalette(palette);
-            ((ImageView) target).setImageTintList(ColorStateList.valueOf(
-                    LedgerEntry.Category.CHARGE.colorForDay(day)));
-        });
+        theme.bind(view, (target, palette) ->
+                ((ImageView) target).setImageTintList(ColorStateList.valueOf(colors(palette).accent())));
         return view;
     }
 
@@ -793,9 +787,9 @@ final class LedgerUi {
     }
 
     /**
-     * 64dp HyperOS squircle category tile housing a 30dp rounded frosted-glass Medallion pedestal:
-     * calm translucent recessed glass when unselected, glowing diagonal aurora wash + category jewel
-     * gradient pedestal with pure-white vector icon when selected.
+     * 64dp HyperOS squircle category tile housing a borderless 30dp Medallion pedestal:
+     * borderless frosted tonal surface when unselected, soft category tonal fill + borderless
+     * jewel pedestal with pure-white vector icon when selected.
      */
     final class CategoryTileView extends LinearLayout {
         private final LedgerEntry.Category category;
@@ -868,8 +862,7 @@ final class LedgerUi {
                 labelView.setTextColor(tint);
             } else {
                 int tileFill = resolveDrawerFrostedFill(day, glass, colors.control());
-                int tileStroke = resolveDrawerFrostedStroke(day, glass, colors.border());
-                Drawable idleTile = squircle(tileFill, 18, tileStroke);
+                Drawable idleTile = squircle(tileFill, 18, 0);
                 setBackground(new RippleDrawable(
                         ColorStateList.valueOf(withAlpha(tint, 0x22)),
                         idleTile,
@@ -878,8 +871,7 @@ final class LedgerUi {
                 int slotFill = glass
                         ? (day ? MEDALLION_IDLE_FILL_DAY : MEDALLION_IDLE_FILL_NIGHT)
                         : (day ? 0xFFE3E8F2 : 0xFF192235);
-                int slotStroke = glass ? (day ? 0x52FFFFFF : 0x12FFFFFF) : 0;
-                medallionView.setBackground(squircle(slotFill, 11, slotStroke));
+                medallionView.setBackground(squircle(slotFill, 11, 0));
                 medallionView.setImageTintList(ColorStateList.valueOf(
                         resolveUnselectedCategoryIconTint(colors.muted(), tint, day)));
 
@@ -890,8 +882,8 @@ final class LedgerUi {
     }
 
     /**
-     * Translucent gradient + top-lit specular refraction rim category badge used in the editor amount pod,
-     * timeline transaction rows, and electronic receipt sheet (zero dark wireframe stroke).
+     * Borderless translucent category badge used in the editor amount pod,
+     * timeline transaction rows, and electronic receipt sheet.
      */
     final class CategoryBadge extends ImageView {
         private LedgerEntry.Category category;
@@ -930,8 +922,12 @@ final class LedgerUi {
     }
 
     /**
-     * G2-continuous superellipse Xiaomi HyperOS Frosted Glass Drawable rendering soft diagonal aurora washes,
-     * jewel gradients, and top-lit specular refraction rims without harsh dark wireframes.
+     * G2-continuous superellipse Xiaomi HyperOS surface drawable:
+     * <ul>
+     *     <li>{@code JEWEL}, {@code BADGE}, and unemphasized {@code AURORA} are strictly borderless ({@code strokeWidthPx == 0})</li>
+     *     <li>Emphasized {@code AURORA} (active input focus / selected filter or category tile) uses a whisper-thin
+     *     low-alpha same-hue focus rim without harsh white borders</li>
+     * </ul>
      */
     static final class FrostedGlassPodDrawable extends Drawable {
         private enum Mode { AURORA, JEWEL, BADGE }
@@ -947,7 +943,6 @@ final class LedgerUi {
 
         private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint washPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        private final Paint bloomPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path fillPath = new Path();
         private final Path strokePath = new Path();
@@ -959,7 +954,7 @@ final class LedgerUi {
                 boolean emphasized,
                 float radiusPx,
                 float density) {
-            float strokePx = Math.max(1f, density * (emphasized ? 1.05f : 0.8f));
+            float strokePx = resolvePodStrokeWidthPx(true, emphasized, density);
             return new FrostedGlassPodDrawable(
                     Mode.AURORA, accentColor, accentColor, day, glassEnabled, emphasized, radiusPx, strokePx);
         }
@@ -970,9 +965,8 @@ final class LedgerUi {
                 boolean day,
                 float radiusPx,
                 float density) {
-            float strokePx = Math.max(1f, density * 0.95f);
             return new FrostedGlassPodDrawable(
-                    Mode.JEWEL, startColor, endColor, day, true, true, radiusPx, strokePx);
+                    Mode.JEWEL, startColor, endColor, day, true, true, radiusPx, resolvePodStrokeWidthPx(false, true, density));
         }
 
         static FrostedGlassPodDrawable badge(
@@ -981,9 +975,12 @@ final class LedgerUi {
                 boolean glassEnabled,
                 float radiusPx,
                 float density) {
-            float strokePx = Math.max(1f, density * 0.85f);
             return new FrostedGlassPodDrawable(
-                    Mode.BADGE, accentColor, accentColor, day, glassEnabled, false, radiusPx, strokePx);
+                    Mode.BADGE, accentColor, accentColor, day, glassEnabled, false, radiusPx, resolvePodStrokeWidthPx(false, false, density));
+        }
+
+        float strokeWidthPx() {
+            return strokeWidthPx;
         }
 
         private FrostedGlassPodDrawable(
@@ -1006,7 +1003,6 @@ final class LedgerUi {
 
             basePaint.setStyle(Paint.Style.FILL);
             washPaint.setStyle(Paint.Style.FILL);
-            bloomPaint.setStyle(Paint.Style.FILL);
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(this.strokeWidthPx);
         }
@@ -1029,109 +1025,53 @@ final class LedgerUi {
                 strokePath.reset();
             }
 
-            float w = Math.max(1f, r.width());
             float h = Math.max(1f, r.height());
-            float span = Math.max(w, h);
 
             if (mode == Mode.JEWEL) {
                 basePaint.setColor(Color.WHITE);
                 basePaint.setShader(new LinearGradient(
                         r.left, r.top, r.right, r.bottom,
                         primaryColor, secondaryColor, Shader.TileMode.CLAMP));
+                washPaint.setColor(Color.WHITE);
                 washPaint.setShader(new LinearGradient(
-                        r.left, r.top, r.left, r.top + h * 0.58f,
-                        0x30FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-                bloomPaint.setShader(null);
-                bloomPaint.setColor(Color.TRANSPARENT);
-
-                strokePaint.setColor(Color.WHITE);
-                strokePaint.setShader(new LinearGradient(
-                        0f, r.top, 0f, r.bottom,
-                        0x72FFFFFF, 0x1EFFFFFF, Shader.TileMode.CLAMP));
+                        r.left, r.top, r.left, r.top + h * 0.52f,
+                        0x1EFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                strokePaint.setShader(null);
+                strokePaint.setColor(Color.TRANSPARENT);
                 return;
             }
 
             if (mode == Mode.BADGE) {
-                int frostedBase = glassEnabled
-                        ? (day ? 0xA6F7FAFF : 0x6E17243C)
-                        : (day ? 0xFFF4F7FC : 0xFF1A2438);
                 basePaint.setShader(null);
-                basePaint.setColor(frostedBase);
-
-                int cTop = withAlpha(
-                        MiuixUiPrimitives.blendArgb(primaryColor, Color.WHITE, day ? 0.20f : 0.10f),
-                        day ? 0x2E : 0x42);
-                int cBottom = withAlpha(primaryColor, day ? 0x14 : 0x22);
-                washPaint.setColor(Color.WHITE);
-                washPaint.setShader(new LinearGradient(
-                        r.left, r.top, r.right, r.bottom,
-                        cTop, cBottom, Shader.TileMode.CLAMP));
-                bloomPaint.setShader(null);
-                bloomPaint.setColor(Color.TRANSPARENT);
-
-                int rimTop = day
-                        ? MiuixUiPrimitives.blendArgb(0xCCFFFFFF, withAlpha(primaryColor, 0x66), 0.22f)
-                        : MiuixUiPrimitives.blendArgb(0x52FFFFFF, withAlpha(primaryColor, 0x80), 0.35f);
-                int rimBottom = withAlpha(primaryColor, day ? 0x24 : 0x34);
-                strokePaint.setColor(Color.WHITE);
-                strokePaint.setShader(new LinearGradient(
-                        0f, r.top, 0f, r.bottom,
-                        rimTop, rimBottom, Shader.TileMode.CLAMP));
+                basePaint.setColor(withAlpha(primaryColor, glassEnabled ? (day ? 0x1E : 0x2E) : (day ? 0x1A : 0x28)));
+                washPaint.setShader(null);
+                washPaint.setColor(Color.TRANSPARENT);
+                strokePaint.setShader(null);
+                strokePaint.setColor(Color.TRANSPARENT);
                 return;
             }
 
             // Mode.AURORA
             if (!glassEnabled) {
-                int solidBase = day ? MiuixUiPrimitives.LIGHT_CARD_SOLID : MiuixUiPrimitives.DARK_CARD;
+                int solidBase = day ? MiuixUiPrimitives.LIGHT_TILE_SOLID : MiuixUiPrimitives.DARK_TILE;
                 int solidTint = MiuixUiPrimitives.blendArgb(
-                        solidBase, primaryColor | 0xFF000000, emphasized ? (day ? 0.11f : 0.18f) : (day ? 0.07f : 0.12f));
+                        solidBase, primaryColor | 0xFF000000, emphasized ? (day ? 0.14f : 0.22f) : (day ? 0.10f : 0.16f));
                 basePaint.setShader(null);
                 basePaint.setColor(solidTint);
                 washPaint.setShader(null);
                 washPaint.setColor(Color.TRANSPARENT);
-                bloomPaint.setShader(null);
-                bloomPaint.setColor(Color.TRANSPARENT);
                 strokePaint.setShader(null);
-                strokePaint.setColor(withAlpha(primaryColor, emphasized ? (day ? 0x66 : 0x88) : (day ? 0x34 : 0x4C)));
+                strokePaint.setColor(emphasized ? resolveFocusStrokeColor(primaryColor, day) : Color.TRANSPARENT);
                 return;
             }
 
-            int glassBase = day
-                    ? (emphasized ? 0xCCF5F9FF : 0xBAEFF4FC)
-                    : (emphasized ? 0xA816233C : 0x881A2742);
+            int tintAlpha = emphasized ? (day ? 0x24 : 0x36) : (day ? 0x18 : 0x26);
             basePaint.setShader(null);
-            basePaint.setColor(glassBase);
-
-            int washStart = withAlpha(primaryColor, emphasized ? (day ? 0x2C : 0x40) : (day ? 0x1D : 0x2A));
-            int washMid = withAlpha(primaryColor, emphasized ? (day ? 0x13 : 0x1E) : (day ? 0x0D : 0x15));
-            int washEnd = withAlpha(
-                    MiuixUiPrimitives.blendArgb(secondaryColor, day ? 0xFF38BDF8 : 0xFF3B82F6, 0.25f),
-                    emphasized ? (day ? 0x1F : 0x2C) : (day ? 0x12 : 0x1A));
-            washPaint.setColor(Color.WHITE);
-            washPaint.setShader(new LinearGradient(
-                    r.left, r.top, r.right, r.bottom,
-                    new int[]{washStart, washMid, washEnd},
-                    new float[]{0f, 0.54f, 1f},
-                    Shader.TileMode.CLAMP));
-
-            int specularPeak = day ? 0x4AFFFFFF : 0x1CFFFFFF;
-            bloomPaint.setColor(Color.WHITE);
-            bloomPaint.setShader(new RadialGradient(
-                    r.left + w * 0.18f,
-                    r.top + h * 0.14f,
-                    Math.max(12f, span * 0.65f),
-                    new int[]{specularPeak, 0x00FFFFFF},
-                    new float[]{0f, 1f},
-                    Shader.TileMode.CLAMP));
-
-            int topRim = day
-                    ? MiuixUiPrimitives.blendArgb(0xDCFFFFFF, withAlpha(primaryColor, 0x7A), emphasized ? 0.34f : 0.18f)
-                    : MiuixUiPrimitives.blendArgb(0x58FFFFFF, withAlpha(primaryColor, 0x96), emphasized ? 0.50f : 0.30f);
-            int bottomRim = withAlpha(primaryColor, emphasized ? (day ? 0x34 : 0x48) : (day ? 0x1E : 0x2A));
-            strokePaint.setColor(Color.WHITE);
-            strokePaint.setShader(new LinearGradient(
-                    0f, r.top, 0f, r.bottom,
-                    topRim, bottomRim, Shader.TileMode.CLAMP));
+            basePaint.setColor(withAlpha(primaryColor, tintAlpha));
+            washPaint.setShader(null);
+            washPaint.setColor(Color.TRANSPARENT);
+            strokePaint.setShader(null);
+            strokePaint.setColor(emphasized ? resolveFocusStrokeColor(primaryColor, day) : Color.TRANSPARENT);
         }
 
         @Override
@@ -1143,10 +1083,9 @@ final class LedgerUi {
             if (washPaint.getShader() != null || Color.alpha(washPaint.getColor()) > 0) {
                 canvas.drawPath(fillPath, washPaint);
             }
-            if (bloomPaint.getShader() != null) {
-                canvas.drawPath(fillPath, bloomPaint);
-            }
-            if (!strokePath.isEmpty() && (strokePaint.getShader() != null || Color.alpha(strokePaint.getColor()) > 0)) {
+            if (strokeWidthPx > 0f
+                    && !strokePath.isEmpty()
+                    && (strokePaint.getShader() != null || Color.alpha(strokePaint.getColor()) > 0)) {
                 canvas.drawPath(strokePath, strokePaint);
             }
         }
@@ -1171,7 +1110,6 @@ final class LedgerUi {
         public void setAlpha(int alpha) {
             basePaint.setAlpha(alpha);
             washPaint.setAlpha(alpha);
-            bloomPaint.setAlpha(alpha);
             strokePaint.setAlpha(alpha);
             invalidateSelf();
         }
@@ -1219,14 +1157,24 @@ final class LedgerUi {
             boolean overPhoto = PhoneUiKit.isGlobalPhotoScrimActive();
             int fill = resolvePanelFill(day, highlight, glass, overPhoto);
             int stroke = resolvePanelStroke(day, highlight, glass, overPhoto);
-            if (highlight && glass) {
-                int chargeTint = LedgerEntry.Category.CHARGE.colorForDay(day);
-                view.setBackground(FrostedGlassPodDrawable.aurora(chargeTint, day, true, false, dp(24), density()));
-            } else {
-                view.setBackground(squircle(fill, highlight ? 24 : 23, stroke));
-            }
+            view.setBackground(squircle(fill, 23, stroke));
         });
         return panel;
+    }
+
+    /**
+     * Borderless inner tonal block for sub-cards nested inside an outer {@link #panel(boolean)},
+     * matching {@link PhoneCockpitCard} control tiles (zero double-card wireframe).
+     */
+    LinearLayout insetPanel() {
+        LinearLayout tile = column();
+        tile.setPadding(dp(14), dp(12), dp(14), dp(12));
+        theme.bind(tile, (view, palette) -> {
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
+            view.setBackground(squircle(resolveInsetTileFill(day, glass), 18, 0));
+        });
+        return tile;
     }
 
     LinearLayout dayCard() {
@@ -1279,7 +1227,7 @@ final class LedgerUi {
 
     /**
      * Applies HyperOS floating 28dp frosted-glass bottom-sheet window styling (API 31+ live cross-window blur)
-     * with top-lit white specular glass rim (eliminating Day outer dark-gray wireframes).
+     * with subtle top-lit glass rim.
      */
     void decorateBottomSheet(Dialog dialog, View sheetRoot) {
         Window window = dialog.getWindow();
@@ -1358,10 +1306,10 @@ final class LedgerUi {
             boolean day = MiuixUiPrimitives.isDayPalette(palette);
             boolean glass = PhoneUiKit.isGlobalGlassEffectEnabled();
             target.setBackgroundColor(day
-                    ? (glass ? 0x10111827 : 0x14111827)
-                    : (glass ? 0x16FFFFFF : 0x1CFFFFFF));
+                    ? (glass ? 0x0E111827 : 0x12111827)
+                    : (glass ? 0x12FFFFFF : 0x16FFFFFF));
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.8f)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.75f)));
         lp.setMarginStart(dp(46));
         parent.addView(divider, lp);
     }
@@ -1378,7 +1326,7 @@ final class LedgerUi {
     }
 
     Drawable squircle(int fill, int radiusDp, int stroke) {
-        float strokePx = ((stroke >>> 24) & 0xFF) == 0 ? 0f : Math.max(1f, density() * 0.72f);
+        float strokePx = ((stroke >>> 24) & 0xFF) == 0 ? 0f : Math.max(1f, density() * 0.65f);
         return new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(radiusDp), strokePx);
     }
 

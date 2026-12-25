@@ -31,7 +31,7 @@ public class LedgerAnalyticsTest {
     private static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
 
     @Test
-    public void chargeIsFirstCategoryAndBrightenedDayNightJewelColorsStayOpaque() {
+    public void chargeIsFirstCategoryAndRefinedHyperOsSemanticColorsStayBalancedAndOpaque() {
         LedgerEntry.Category[] all = LedgerEntry.Category.values();
         assertEquals(10, all.length);
         assertEquals(LedgerEntry.Category.CHARGE, all[0]);
@@ -55,10 +55,17 @@ public class LedgerAnalyticsTest {
         assertEquals(LedgerEntry.Category.CHARGE, LedgerEntry.Category.fromLabel("电费"));
         assertEquals(LedgerEntry.Category.TOLL, LedgerEntry.Category.fromLabel("ETC"));
 
-        // Verify brightened Day jewel tones replaced legacy muddy dark hues
-        assertNotEquals(0xFF0C8A5C, LedgerEntry.Category.CHARGE.colorForDay(true));
-        assertNotEquals(0xFFC76706, LedgerEntry.Category.FUEL.colorForDay(true));
-        assertNotEquals(0xFF49780D, LedgerEntry.Category.SERVICE.colorForDay(true));
+        // Verify overly fluorescent neon greens were replaced by calm HyperOS semantic greens
+        assertNotEquals(0xFF1AE5A1, LedgerEntry.Category.CHARGE.colorForDay(false));
+        assertNotEquals(0xFF9AE630, LedgerEntry.Category.SERVICE.colorForDay(false));
+        assertEquals(0xFF2CC98D, LedgerEntry.Category.CHARGE.colorForDay(false));
+        assertEquals(0xFF129A66, LedgerEntry.Category.CHARGE.colorForDay(true));
+
+        // Global primary CTA / FAB jewel gradient aligns with MIUIX HyperOS Blue rather than green
+        int[] dayBlueJewel = LedgerUi.resolveAccentJewelGradient(true);
+        int[] nightBlueJewel = LedgerUi.resolveAccentJewelGradient(false);
+        assertEquals(MiuixUiPrimitives.HYPER_BLUE_DAY, dayBlueJewel[1]);
+        assertEquals(MiuixUiPrimitives.HYPER_BLUE_NIGHT_GLASS, nightBlueJewel[0]);
 
         for (LedgerEntry.Category cat : all) {
             assertEquals(0xFF, cat.colorForDay(false) >>> 24);
@@ -260,54 +267,57 @@ public class LedgerAnalyticsTest {
     }
 
     @Test
-    public void frostedGlassFillAndSpecularStrokeTokensRespondToGlassToggleDayNightAndPhotoScrim() {
-        // 1. Drawer frosted tiles & inputs: Day 0x8CEFF3FA / Night 0x6B222E47 + top-lit white specular rim
-        assertEquals(0x8CEFF3FA, LedgerUi.resolveDrawerFrostedFill(true, true, 0xFFEFF2F7));
-        assertEquals(0x6B222E47, LedgerUi.resolveDrawerFrostedFill(false, true, 0xFF222E47));
+    public void innerSurfacesAreBorderlessWhileOuterCardsAlignWithMiuixNeutralGlass() {
+        // 1. Inner tiles, buttons, chips, inputs, and keypad keys are strictly borderless (0 stroke)
+        // in both glass and flat modes, relying on HyperOS tonal contrast
+        assertEquals(MiuixUiPrimitives.LIGHT_TILE, LedgerUi.resolveDrawerFrostedFill(true, true, 0xFFEFF2F7));
+        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_TILE, LedgerUi.resolveDrawerFrostedFill(false, true, 0xFF222E47));
         assertEquals(0xFFEFF2F7, LedgerUi.resolveDrawerFrostedFill(true, false, 0xFFEFF2F7));
         assertEquals(0xFF222E47, LedgerUi.resolveDrawerFrostedFill(false, false, 0xFF222E47));
 
-        assertEquals(MiuixUiPrimitives.LIGHT_GLASS_STROKE,
-                LedgerUi.resolveDrawerFrostedStroke(true, true, MiuixUiPrimitives.LIGHT_STROKE));
-        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_STROKE,
-                LedgerUi.resolveDrawerFrostedStroke(false, true, MiuixUiPrimitives.DARK_STROKE));
-        assertEquals(MiuixUiPrimitives.LIGHT_STROKE,
-                LedgerUi.resolveDrawerFrostedStroke(true, false, MiuixUiPrimitives.LIGHT_STROKE));
-        assertEquals(MiuixUiPrimitives.DARK_STROKE,
-                LedgerUi.resolveDrawerFrostedStroke(false, false, MiuixUiPrimitives.DARK_STROKE));
+        assertEquals(0, LedgerUi.resolveDrawerFrostedStroke(true, true, MiuixUiPrimitives.LIGHT_BORDER));
+        assertEquals(0, LedgerUi.resolveDrawerFrostedStroke(false, true, MiuixUiPrimitives.DARK_BORDER));
+        assertEquals(0, LedgerUi.resolveDrawerFrostedStroke(true, false, MiuixUiPrimitives.LIGHT_BORDER));
+        assertEquals(0, LedgerUi.resolveDrawerFrostedStroke(false, false, MiuixUiPrimitives.DARK_BORDER));
 
-        // 2. Bottom-sheet outer rim in glass mode uses white specular highlight (never legacy dark-gray 0x2411141C)
-        int daySheetGlassStroke = LedgerUi.resolveBottomSheetStroke(true, true);
-        int nightSheetGlassStroke = LedgerUi.resolveBottomSheetStroke(false, true);
-        assertEquals(0x00FFFFFF, daySheetGlassStroke & 0x00FFFFFF);
-        assertEquals(0x00FFFFFF, nightSheetGlassStroke & 0x00FFFFFF);
-        assertNotEquals(0x2411141C, daySheetGlassStroke);
-        assertEquals(MiuixUiPrimitives.LIGHT_STROKE, LedgerUi.resolveBottomSheetStroke(true, false));
-        assertEquals(MiuixUiPrimitives.DARK_STROKE, LedgerUi.resolveBottomSheetStroke(false, false));
-
-        // 3. Panel & DayCard react to global glass toggle and photo/wallpaper scrim
-        int dayPanelGlass = LedgerUi.resolvePanelFill(true, false, true, false);
-        int dayPanelPhoto = LedgerUi.resolvePanelFill(true, false, true, true);
-        int dayPanelSolid = LedgerUi.resolvePanelFill(true, false, false, false);
-        assertTrue((dayPanelGlass >>> 24) < 0xFF);
-        assertTrue((dayPanelPhoto >>> 24) > (dayPanelGlass >>> 24));
-        assertEquals(0xFF, dayPanelSolid >>> 24);
-
-        int nightHeroGlass = LedgerUi.resolvePanelFill(false, true, true, false);
-        int nightHeroPhoto = LedgerUi.resolvePanelFill(false, true, true, true);
-        int nightHeroSolid = LedgerUi.resolvePanelFill(false, true, false, false);
-        assertTrue((nightHeroGlass >>> 24) < 0xFF);
-        assertTrue((nightHeroPhoto >>> 24) > (nightHeroGlass >>> 24));
-        assertEquals(0xFF, nightHeroSolid >>> 24);
-
-        assertEquals(0x00FFFFFF, LedgerUi.resolvePanelStroke(true, false, true, false) & 0x00FFFFFF);
-        assertEquals(0x00FFFFFF, LedgerUi.resolvePanelStroke(false, true, true, true) & 0x00FFFFFF);
-        assertEquals(MiuixUiPrimitives.LIGHT_STROKE, LedgerUi.resolvePanelStroke(true, true, false, false));
-
-        // 4. Crystal keypad keycaps & muted unselected category icon tinting
+        assertEquals(0, LedgerUi.resolveCrystalKeyStroke(true, true, MiuixUiPrimitives.LIGHT_BORDER));
+        assertEquals(0, LedgerUi.resolveCrystalKeyStroke(false, true, MiuixUiPrimitives.DARK_BORDER));
+        assertEquals(0, LedgerUi.resolveCrystalKeyStroke(true, false, MiuixUiPrimitives.LIGHT_BORDER));
         assertTrue((LedgerUi.resolveCrystalKeyFill(true, true, 0xFFEFF2F7) >>> 24) < 0xFF);
         assertEquals(0xFF, LedgerUi.resolveCrystalKeyFill(true, false, 0xFFEFF2F7) >>> 24);
-        assertEquals(0x00FFFFFF, LedgerUi.resolveCrystalKeyStroke(true, true, 0xFFDCE2EC) & 0x00FFFFFF);
+
+        // 2. Nested home summary inset block matches PhoneCockpitCard inner tile fill with zero border
+        assertEquals(MiuixUiPrimitives.glassTileFill(true, false, true), LedgerUi.resolveInsetTileFill(true, true));
+        assertEquals(MiuixUiPrimitives.glassTileFill(false, false, true), LedgerUi.resolveInsetTileFill(false, true));
+        assertEquals(MiuixUiPrimitives.glassTileFill(true, false, false), LedgerUi.resolveInsetTileFill(true, false));
+
+        // 3. Badges, jewels, and unemphasized pods are borderless; emphasized focus uses soft low-alpha tint rim
+        assertEquals(0f, LedgerUi.resolvePodStrokeWidthPx(false, false, 3f), 0.001f);
+        assertEquals(0f, LedgerUi.resolvePodStrokeWidthPx(false, true, 3f), 0.001f);
+        assertEquals(0f, LedgerUi.resolvePodStrokeWidthPx(true, false, 3f), 0.001f);
+        assertTrue(LedgerUi.resolvePodStrokeWidthPx(true, true, 3f) > 0f);
+        int dayFocusRim = LedgerUi.resolveFocusStrokeColor(MiuixUiPrimitives.HYPER_BLUE_DAY, true);
+        int nightFocusRim = LedgerUi.resolveFocusStrokeColor(MiuixUiPrimitives.HYPER_BLUE_NIGHT_GLASS, false);
+        assertEquals(MiuixUiPrimitives.HYPER_BLUE_DAY & 0x00FFFFFF, dayFocusRim & 0x00FFFFFF);
+        assertTrue(((dayFocusRim >>> 24) & 0xFF) <= 0x40);
+        assertTrue(((nightFocusRim >>> 24) & 0xFF) <= 0x44);
+
+        // 4. Outer cards & bottom sheets use pure neutral MIUIX glassCardFill (zero green tinting on highlight)
+        assertEquals(MiuixUiPrimitives.glassCardFill(true, false, true),
+                LedgerUi.resolvePanelFill(true, true, true, false));
+        assertEquals(MiuixUiPrimitives.glassCardFill(false, false, true),
+                LedgerUi.resolvePanelFill(false, true, true, false));
+        assertEquals(MiuixUiPrimitives.glassCardFill(false, false, false),
+                LedgerUi.resolvePanelFill(false, true, false, false));
+
+        assertEquals(MiuixUiPrimitives.LIGHT_GLASS_STROKE, LedgerUi.resolveBottomSheetStroke(true, true));
+        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_STROKE, LedgerUi.resolveBottomSheetStroke(false, true));
+        assertEquals(0, LedgerUi.resolveBottomSheetStroke(true, false));
+        assertEquals(0, LedgerUi.resolveBottomSheetStroke(false, false));
+
+        assertEquals(MiuixUiPrimitives.LIGHT_GLASS_STROKE, LedgerUi.resolvePanelStroke(true, false, true, false));
+        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_STROKE, LedgerUi.resolvePanelStroke(false, true, true, false));
+        assertEquals(0, LedgerUi.resolvePanelStroke(true, true, false, false));
 
         int muted = MiuixUiPrimitives.LIGHT_MUTED;
         int chargeTint = LedgerEntry.Category.CHARGE.colorForDay(true);
