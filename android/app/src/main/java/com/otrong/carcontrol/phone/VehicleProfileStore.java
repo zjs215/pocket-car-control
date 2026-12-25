@@ -156,6 +156,8 @@ final class VehicleProfileStore {
     private final SharedPreferences lynkPlanPrefs;
     private final SharedPreferences genericPlanPrefs;
     private final Set<String> sessionConfirmedTwinVehicles = new LinkedHashSet<>();
+    private String manualOverrideVehicleId = "";
+    private long manualOverrideAtMs = 0L;
 
     VehicleProfileStore(SharedPreferences prefs) {
         this(prefs, null, null);
@@ -502,6 +504,47 @@ final class VehicleProfileStore {
         return locked.vehicleId().equals(candidateVehicleId.trim());
     }
 
+    /**
+     * Records an explicit manual vehicle switch (from Phone Garage or Wearable picker) so nearby
+     * BLE broadcasts from an adjacent parked vehicle do not hijack focus back during the cooldown
+     * window unless classic in-car Bluetooth audio actually connects.
+     */
+    void recordManualVehicleSwitch(String targetVehicleId, long nowMs) {
+        if (targetVehicleId == null || targetVehicleId.isBlank()) return;
+        this.manualOverrideVehicleId = targetVehicleId.trim();
+        this.manualOverrideAtMs = nowMs;
+    }
+
+    void clearManualVehicleSwitchCooldown() {
+        this.manualOverrideVehicleId = "";
+        this.manualOverrideAtMs = 0L;
+    }
+
+    boolean canAutoSwitchActiveVehicle(String candidateVehicleId, long nowMs, boolean carAudioConnected) {
+        if (!canAutoSwitchActiveVehicle(candidateVehicleId)) {
+            return false;
+        }
+        String trimmed = candidateVehicleId.trim();
+        if (!carAudioConnected
+                && !manualOverrideVehicleId.isEmpty()
+                && !manualOverrideVehicleId.equals(trimmed)
+                && nowMs >= manualOverrideAtMs
+                && (nowMs - manualOverrideAtMs) < WearVehicleSwitchProtocol.MANUAL_SWITCH_COOLDOWN_MS) {
+            return false;
+        }
+        return true;
+    }
+
+    VehicleProfile setVehicleWearVisible(String vehicleId, boolean wearVisible, long nowMs) {
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return null;
+        VehicleProfile updated = target.withWearVisible(wearVisible, nowMs);
+        if (!updated.equals(target)) {
+            saveProfileMetaOnly(updated, false, nowMs);
+        }
+        return updated;
+    }
+
     void setPrimaryDefaultVehicle(String vehicleId, long nowMs) {
         if (getVehicle(vehicleId) == null) return;
         List<VehicleProfile> all = listVehicles();
@@ -828,6 +871,7 @@ final class VehicleProfileStore {
                     currentMeta.identityAnchor(),
                     currentMeta.primaryDefault(),
                     currentMeta.primaryLocked(),
+                    currentMeta.wearVisible(),
                     currentMeta.createdAtMs() > 0L ? currentMeta.createdAtMs() : nowMs,
                     nowMs);
 

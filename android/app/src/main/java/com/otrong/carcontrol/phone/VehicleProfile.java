@@ -41,6 +41,7 @@ record VehicleProfile(
         VehicleIdentityAnchor identityAnchor,
         boolean primaryDefault,
         boolean primaryLocked,
+        boolean wearVisible,
         long createdAtMs,
         long updatedAtMs) {
 
@@ -58,6 +59,39 @@ record VehicleProfile(
         if (primaryLocked) {
             primaryDefault = true;
         }
+    }
+
+    VehicleProfile(
+            String vehicleId,
+            String brandId,
+            VehicleType vehicleType,
+            String displayName,
+            int appWidgetId,
+            boolean armed,
+            String armedCardSignature,
+            int armedPackVersion,
+            String armedPackSha256,
+            VehicleIdentityAnchor identityAnchor,
+            boolean primaryDefault,
+            boolean primaryLocked,
+            long createdAtMs,
+            long updatedAtMs) {
+        this(
+                vehicleId,
+                brandId,
+                vehicleType,
+                displayName,
+                appWidgetId,
+                armed,
+                armedCardSignature,
+                armedPackVersion,
+                armedPackSha256,
+                identityAnchor,
+                primaryDefault,
+                primaryLocked,
+                true,
+                createdAtMs,
+                updatedAtMs);
     }
 
     VehicleProfile(
@@ -155,7 +189,7 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, vehicleType, nextName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, primaryDefault, primaryLocked, createdAtMs, nowMs);
+                identityAnchor, primaryDefault, primaryLocked, wearVisible, createdAtMs, nowMs);
     }
 
     VehicleProfile withWidgetAndAuthorization(
@@ -179,6 +213,7 @@ record VehicleProfile(
                 nextAnchor == null ? identityAnchor : nextAnchor,
                 primaryDefault,
                 primaryLocked,
+                wearVisible,
                 createdAtMs,
                 nowMs);
     }
@@ -197,6 +232,7 @@ record VehicleProfile(
                 nextAnchor == null ? VehicleIdentityAnchor.EMPTY : nextAnchor,
                 primaryDefault,
                 primaryLocked,
+                wearVisible,
                 createdAtMs,
                 nowMs);
     }
@@ -207,7 +243,7 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, vehicleType, displayName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, isDefault, nextLocked, createdAtMs, nowMs);
+                identityAnchor, isDefault, nextLocked, wearVisible, createdAtMs, nowMs);
     }
 
     VehicleProfile withPrimaryLocked(boolean locked, long nowMs) {
@@ -216,7 +252,7 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, vehicleType, displayName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, nextPrimary, locked, createdAtMs, nowMs);
+                identityAnchor, nextPrimary, locked, wearVisible, createdAtMs, nowMs);
     }
 
     VehicleProfile withVehicleType(VehicleType nextType, long nowMs) {
@@ -224,7 +260,15 @@ record VehicleProfile(
         return new VehicleProfile(
                 vehicleId, brandId, nextType, displayName, appWidgetId,
                 armed, armedCardSignature, armedPackVersion, armedPackSha256,
-                identityAnchor, primaryDefault, primaryLocked, createdAtMs, nowMs);
+                identityAnchor, primaryDefault, primaryLocked, wearVisible, createdAtMs, nowMs);
+    }
+
+    VehicleProfile withWearVisible(boolean nextVisible, long nowMs) {
+        if (this.wearVisible == nextVisible) return this;
+        return new VehicleProfile(
+                vehicleId, brandId, vehicleType, displayName, appWidgetId,
+                armed, armedCardSignature, armedPackVersion, armedPackSha256,
+                identityAnchor, primaryDefault, primaryLocked, nextVisible, createdAtMs, nowMs);
     }
 
     JSONObject toJson() throws JSONException {
@@ -241,6 +285,7 @@ record VehicleProfile(
                 .put("identityAnchor", identityAnchor.toJson())
                 .put("primaryDefault", primaryDefault)
                 .put("primaryLocked", primaryLocked)
+                .put("wearVisible", wearVisible)
                 .put("createdAtMs", createdAtMs)
                 .put("updatedAtMs", updatedAtMs);
     }
@@ -259,10 +304,11 @@ record VehicleProfile(
         VehicleIdentityAnchor anchor = VehicleIdentityAnchor.fromJson(json.optJSONObject("identityAnchor"));
         boolean primaryLocked = json.optBoolean("primaryLocked", false);
         boolean primaryDefault = primaryLocked || json.optBoolean("primaryDefault", false);
+        boolean wearVisible = json.optBoolean("wearVisible", true);
         long createdAt = json.optLong("createdAtMs", 0L);
         long updatedAt = json.optLong("updatedAtMs", createdAt);
         return new VehicleProfile(
                 id, brandId, type, name, widgetId, armed, cardSig, packVer, packSha,
-                anchor, primaryDefault, primaryLocked, createdAt, updatedAt);
+                anchor, primaryDefault, primaryLocked, wearVisible, createdAt, updatedAt);
     }
 }

@@ -74,9 +74,55 @@ final class VehicleGarageController {
             String telemetrySummary,
             VehicleIdentityAnchor.ProtectionDescriptor protection,
             String anchorSummary,
+            boolean wearVisible,
             boolean canMoveUp,
             boolean canMoveDown,
             boolean canDelete) {
+
+        GarageVehicleCardModel(
+                String vehicleId,
+                String brandId,
+                String brandDisplayName,
+                String packBadgeText,
+                VehicleType vehicleType,
+                String categoryLabel,
+                String displayName,
+                boolean active,
+                boolean primaryDefault,
+                boolean primaryLocked,
+                boolean widgetBound,
+                int appWidgetId,
+                boolean armed,
+                boolean hasCustomImage,
+                String telemetrySummary,
+                VehicleIdentityAnchor.ProtectionDescriptor protection,
+                String anchorSummary,
+                boolean canMoveUp,
+                boolean canMoveDown,
+                boolean canDelete) {
+            this(
+                    vehicleId,
+                    brandId,
+                    brandDisplayName,
+                    packBadgeText,
+                    vehicleType,
+                    categoryLabel,
+                    displayName,
+                    active,
+                    primaryDefault,
+                    primaryLocked,
+                    widgetBound,
+                    appWidgetId,
+                    armed,
+                    hasCustomImage,
+                    telemetrySummary,
+                    protection,
+                    anchorSummary,
+                    true,
+                    canMoveUp,
+                    canMoveDown,
+                    canDelete);
+        }
 
         /**
          * Concise single-line subtitle for the main "我的车库" vehicle card (zero widget-ID jargon
@@ -263,6 +309,7 @@ final class VehicleGarageController {
                     telemetry,
                     prot,
                     v.identityAnchor().anchorSummary(),
+                    v.wearVisible(),
                     i > 0,
                     i < total - 1,
                     total >= 2));
@@ -918,6 +965,18 @@ final class VehicleGarageController {
         });
         lockRow.addView(lockSwitch, new LinearLayout.LayoutParams(-2, -2));
         ui.add(lockCard, lockRow, overview.totalCount() >= 2 ? 8 : 0);
+
+        Switch wearVisibleSwitch = ui.styledSwitch("在穿戴端选车列表显示");
+        wearVisibleSwitch.setChecked(target.wearVisible());
+        if (overview.totalCount() >= 2) {
+            LinearLayout wearRow = ui.row();
+            LinearLayout wearCopy = ui.column();
+            ui.add(wearCopy, ui.text("在穿戴端选车列表显示", 14, PhoneUiKit.INK, false), 0);
+            ui.add(wearCopy, ui.text("开启后可在手表/手环点击顶部车名快速切至本车", 11, PhoneUiKit.MUTED, false), 2);
+            wearRow.addView(wearCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+            wearRow.addView(wearVisibleSwitch, new LinearLayout.LayoutParams(-2, -2));
+            ui.add(lockCard, wearRow, 8);
+        }
         ui.add(box, lockCard, 12);
 
         // 4. Per-Vehicle Appearance, Widget & Anti-Crossover Action Rows
@@ -1004,6 +1063,9 @@ final class VehicleGarageController {
                 if (primarySwitch.isChecked() && !target.primaryDefault()) {
                     app.setPrimaryDefaultVehicle(target.vehicleId());
                 }
+            }
+            if (overview.totalCount() >= 2 && wearVisibleSwitch.isChecked() != target.wearVisible()) {
+                app.setVehicleWearVisible(target.vehicleId(), wearVisibleSwitch.isChecked());
             }
             if (holder[0] != null) holder[0].dismiss();
             host.onGarageStateMutated(false);
