@@ -21,10 +21,10 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Pure-Java hardware-accelerated Canvas charts for Car Ledger 2.0:
+ * Pure-Java hardware-accelerated Canvas charts for Car Ledger:
  * <ul>
- *     <li>{@link EnergyBarView}: interactive segmented neon pill distribution bar</li>
- *     <li>{@link SixMonthTrendView}: 6-month interactive aurora bar sparkline</li>
+ *     <li>{@link EnergyBarView}: borderless segmented category distribution bar</li>
+ *     <li>{@link SixMonthTrendView}: 6-month interactive HyperOS Blue bar sparkline</li>
  * </ul>
  */
 final class LedgerCharts {
@@ -33,7 +33,6 @@ final class LedgerCharts {
     static final class EnergyBarView extends View {
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF segRect = new RectF();
         private final List<SegmentHit> hits = new ArrayList<>();
         private final boolean compact;
@@ -54,8 +53,6 @@ final class LedgerCharts {
             this.onSegmentClick = onSegmentClick;
             setClickable(onSegmentClick != null);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            highlightPaint.setStyle(Paint.Style.STROKE);
-            highlightPaint.setStrokeWidth(Math.max(1f, dp(0.9f)));
             theme.bind(this, (view, palette) -> {
                 dayPalette = MiuixUiPrimitives.isDayPalette(palette);
                 invalidate();
@@ -101,7 +98,7 @@ final class LedgerCharts {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int width = MeasureSpec.getSize(widthMeasureSpec);
-            int desiredHeight = dp(compact ? 7.5f : 14f);
+            int desiredHeight = dp(compact ? 7.5f : 13f);
             setMeasuredDimension(width, resolveSize(desiredHeight, heightMeasureSpec));
         }
 
@@ -118,7 +115,7 @@ final class LedgerCharts {
             float trackBottom = h - baseInset;
             float radius = (trackBottom - trackTop) / 2f;
 
-            trackPaint.setColor(dayPalette ? 0x12111827 : 0x1AFFFFFF);
+            trackPaint.setColor(dayPalette ? 0x10111827 : 0x16FFFFFF);
             segRect.set(0f, trackTop, w, trackBottom);
             canvas.drawRoundRect(segRect, radius, radius, trackPaint);
 
@@ -156,20 +153,13 @@ final class LedgerCharts {
                 float segR = (bottom - top) / 2f;
 
                 int baseColor = share.category().colorForDay(dayPalette);
-                int alpha = focused ? 255 : (dayPalette ? 78 : 68);
-                int startColor = applyAlpha(MiuixUiPrimitives.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.10f : 0.18f), alpha);
+                int alpha = focused ? 255 : (dayPalette ? 76 : 68);
+                int startColor = applyAlpha(MiuixUiPrimitives.blendArgb(baseColor, Color.WHITE, dayPalette ? 0.08f : 0.14f), alpha);
                 int endColor = applyAlpha(baseColor, alpha);
 
                 barPaint.setShader(new LinearGradient(left, top, right, bottom, startColor, endColor, Shader.TileMode.CLAMP));
                 segRect.set(left, top, right, bottom);
                 canvas.drawRoundRect(segRect, segR, segR, barPaint);
-
-                if (focused && (right - left) > dp(6f)) {
-                    highlightPaint.setColor(dayPalette ? 0x36FFFFFF : 0x48FFFFFF);
-                    float inset = highlightPaint.getStrokeWidth() / 2f;
-                    segRect.inset(inset, inset);
-                    canvas.drawRoundRect(segRect, Math.max(0f, segR - inset), Math.max(0f, segR - inset), highlightPaint);
-                }
 
                 hits.add(new SegmentHit(left, right, share.category()));
                 cursor = right + gap;
@@ -306,8 +296,8 @@ final class LedgerCharts {
             labelPaint.setTextSize(sp(10.5f));
             valuePaint.setTextSize(sp(10f));
 
-            int chargeAccent = LedgerEntry.Category.CHARGE.colorForDay(dayPalette);
             int hyperAccent = resolvedPalette.accent();
+            int activeTopAccent = MiuixUiPrimitives.blendArgb(hyperAccent, Color.WHITE, dayPalette ? 0.18f : 0.14f);
 
             for (int i = 0; i < n; i++) {
                 LedgerAnalytics.MonthPoint pt = points.get(i);
@@ -327,26 +317,26 @@ final class LedgerCharts {
                 barRect.set(left, top, right, chartBottom);
 
                 if (active) {
-                    glowPaint.setColor(applyAlpha(chargeAccent, dayPalette ? 28 : 42));
-                    RectF halo = new RectF(left - dp(2.5f), Math.max(0f, top - dp(2.5f)), right + dp(2.5f), chartBottom + dp(1.5f));
+                    glowPaint.setColor(applyAlpha(hyperAccent, dayPalette ? 22 : 34));
+                    RectF halo = new RectF(left - dp(2.2f), Math.max(0f, top - dp(2.2f)), right + dp(2.2f), chartBottom + dp(1.2f));
                     canvas.drawRoundRect(halo, barRadius + dp(2f), barRadius + dp(2f), glowPaint);
 
-                    int topCol = pt.cents() > 0L ? chargeAccent : applyAlpha(hyperAccent, 130);
+                    int topCol = pt.cents() > 0L ? activeTopAccent : applyAlpha(hyperAccent, 130);
                     int botCol = pt.cents() > 0L ? hyperAccent : applyAlpha(hyperAccent, 90);
                     barPaint.setShader(new LinearGradient(cx, top, cx, chartBottom, topCol, botCol, Shader.TileMode.CLAMP));
                 } else {
                     barPaint.setShader(null);
                     if (pt.cents() > 0L) {
-                        barPaint.setColor(dayPalette ? 0x30256FF0 : 0x3D599CFF);
+                        barPaint.setColor(dayPalette ? 0x2A256FF0 : 0x36599CFF);
                     } else {
-                        barPaint.setColor(dayPalette ? 0x16111827 : 0x1FFFFFFF);
+                        barPaint.setColor(dayPalette ? 0x14111827 : 0x1AFFFFFF);
                     }
                 }
                 canvas.drawRoundRect(barRect, barRadius, barRadius, barPaint);
 
                 if (pt.cents() > 0L || active) {
                     valuePaint.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                    valuePaint.setColor(active ? chargeAccent : resolvedPalette.muted());
+                    valuePaint.setColor(active ? hyperAccent : resolvedPalette.muted());
                     String valText = pt.cents() > 0L ? LedgerAnalytics.formatCompactYuan(pt.cents()) : "¥0";
                     canvas.drawText(valText, cx, Math.max(dp(11f), top - dp(4.5f)), valuePaint);
                 }
