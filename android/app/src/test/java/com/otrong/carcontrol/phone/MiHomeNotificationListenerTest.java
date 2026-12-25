@@ -60,4 +60,30 @@ public final class MiHomeNotificationListenerTest {
         scheduledEnable.get().run();
         assertEquals(List.of("disable", "enable+rebind"), steps);
     }
+
+    @Test public void dismissesHandledClearableMiHomeNotificationOnlyWhenAutoDismissEnabled() {
+        assertTrue(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                true, MiHomeVoice.PACKAGE, true, true));
+
+        // Turning off the auto-dismiss switch keeps the Mi Home notification for test verification.
+        assertFalse(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                true, MiHomeVoice.PACKAGE, true, false));
+
+        // Never dismiss unrelated/unmatched Mi Home notifications, non-clearable notices, or other apps.
+        assertFalse(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                false, MiHomeVoice.PACKAGE, true, true));
+        assertFalse(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                true, MiHomeVoice.PACKAGE, false, true));
+        assertFalse(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                true, OppoVoiceAdapter.PACKAGE, true, true));
+        assertFalse(MiHomeNotificationListener.shouldDismissHandledMiHomeNotification(
+                true, null, true, true));
+    }
+
+    @Test public void formatsVoiceSetupAutoDismissSubtitlesAndTestHints() {
+        assertTrue(VoiceSectionController.autoDismissSubtitle(true).contains("自动清除米家通知"));
+        assertTrue(VoiceSectionController.autoDismissSubtitle(false).contains("保留米家原始通知"));
+        assertTrue(VoiceSectionController.testGuideDismissHint(true).contains("自动清除该条米家通知"));
+        assertTrue(VoiceSectionController.testGuideDismissHint(false).contains("已关闭「自动清除米家通知」"));
+    }
 }

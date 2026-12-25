@@ -10,6 +10,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -17,6 +18,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
@@ -222,6 +224,9 @@ final class VoiceSectionController {
         if (!customBadge.isEmpty()) {
             status.append(" · ").append(customBadge);
         }
+        if (!app.miHomeAutoDismissNotification()) {
+            status.append(" · 保留米家通知");
+        }
         var attempt = app.miHomeVoiceStatus.testAttempt(app.brand);
         if (attempt != null) {
             long remaining = attempt.timeRemaining(System.currentTimeMillis());
@@ -326,25 +331,146 @@ final class VoiceSectionController {
                 }).show();
     }
 
+    static String autoDismissSubtitle(boolean autoDismissEnabled) {
+        return autoDismissEnabled
+                ? "识别车控或测试指令后自动清除米家通知；测试时可关闭以在通知栏核对"
+                : "当前保留米家原始通知不自动清除，方便在系统通知栏核对发送结果";
+    }
+
+    static String testGuideDismissHint(boolean autoDismissEnabled) {
+        return autoDismissEnabled
+                ? "收到 TEST 后会自动清除该条米家通知；如需在通知栏查看核对，可返回关闭「自动清除米家通知」。"
+                : "当前已关闭「自动清除米家通知」，触发后可在系统通知栏直接查看核对米家通知。";
+    }
+
     private void showVoiceSetup() {
         if (app.needsBrandSelection()) return;
-        TestEntry[] entries = TestEntry.values();
+        ScrollView scroll = new ScrollView(dialogs.context());
+        LinearLayout container = ui.column();
+        container.setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(10));
+        scroll.addView(container, new ScrollView.LayoutParams(-1, -2));
+
+        AlertDialog[] holder = new AlertDialog[1];
         String customBadge = app.miHomeCustomRules().summaryBadge();
-        String prefixItem = customBadge.isEmpty()
-                ? "自定义指令与多车隔离（防两辆同品牌车同时触发）"
-                : ("自定义指令与多车隔离 · " + customBadge);
-        String[] choices = {
-                "复制与自定义米家指令码",
-                prefixItem,
-                "米家手动测试",
-                "手机按键锁屏测试",
-                "穿戴小爱锁屏测试"
-        };
-        dialogs.builder().setTitle("米家语音配置与测试").setItems(choices, (dialog, index) -> {
-            if (index == 0) showVoiceCommands();
-            else if (index == 1) showEditCustomPrefixDialog(app.brand, this::showVoiceSetup);
-            else showMiHomeTestGuide(entries[index - 2]);
-        }).setNegativeButton("关闭", null).show();
+        String prefixSubtitle = customBadge.isEmpty()
+                ? "防同一米家账号下两辆同品牌车同时触发"
+                : ("当前已启用 · " + customBadge);
+
+        ui.add(container, buildVoiceSetupActionRow("复制与自定义米家指令码", null, () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showVoiceCommands();
+        }), 0);
+        ui.add(container, buildVoiceSetupActionRow("自定义指令与多车隔离", prefixSubtitle, () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            showEditCustomPrefixDialog(app.brand, this::showVoiceSetup);
+        }), 7);
+        ui.add(container, buildAutoDismissSwitchRow(), 7);
+
+        for (TestEntry entry : TestEntry.values()) {
+            ui.add(container, buildVoiceSetupActionRow(entry.label + "测试", null, () -> {
+                if (holder[0] != null) holder[0].dismiss();
+                showMiHomeTestGuide(entry);
+            }), 7);
+        }
+
+        holder[0] = dialogs.builder()
+                .setTitle("米家语音配置与测试")
+                .setView(scroll)
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private LinearLayout buildVoiceSetupActionRow(String titleText, String subtitleText, Runnable onClick) {
+        ThemeStyles.Palette palette = dialogs.palette();
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(ui.dp(50));
+        row.setPaddingRelative(ui.dp(15), ui.dp(11), ui.dp(14), ui.dp(11));
+        applySetupRowBackground(row, palette);
+
+        LinearLayout copy = ui.column();
+        TextView title = new TextView(dialogs.context());
+        title.setText(titleText);
+        title.setTextSize(15f);
+        title.setTextColor(palette.ink());
+        title.setLineSpacing(ui.dp(2), 1f);
+        copy.addView(title);
+        if (subtitleText != null && !subtitleText.isEmpty()) {
+            TextView subtitle = new TextView(dialogs.context());
+            subtitle.setText(subtitleText);
+            subtitle.setTextSize(12f);
+            subtitle.setTextColor(palette.muted());
+            subtitle.setLineSpacing(ui.dp(2), 1f);
+            ui.add(copy, subtitle, 2);
+        }
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView chevron = new TextView(dialogs.context());
+        chevron.setText("›");
+        chevron.setTextSize(20f);
+        chevron.setTextColor(palette.muted());
+        chevron.setPaddingRelative(ui.dp(10), 0, 0, 0);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(chevron);
+
+        row.setFocusable(true);
+        MiuixUiPrimitives.attachSpringPress(row);
+        row.setOnClickListener(v -> onClick.run());
+        return row;
+    }
+
+    private LinearLayout buildAutoDismissSwitchRow() {
+        ThemeStyles.Palette palette = dialogs.palette();
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(ui.dp(54));
+        row.setPaddingRelative(ui.dp(15), ui.dp(11), ui.dp(14), ui.dp(11));
+        applySetupRowBackground(row, palette);
+
+        LinearLayout copy = ui.column();
+        TextView title = new TextView(dialogs.context());
+        title.setText("自动清除米家通知");
+        title.setTextSize(15f);
+        title.setTextColor(palette.ink());
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        copy.addView(title);
+
+        boolean initialChecked = app.miHomeAutoDismissNotification();
+        TextView subtitle = new TextView(dialogs.context());
+        subtitle.setText(autoDismissSubtitle(initialChecked));
+        subtitle.setTextSize(12f);
+        subtitle.setTextColor(palette.muted());
+        subtitle.setLineSpacing(ui.dp(2), 1f);
+        ui.add(copy, subtitle, 2);
+
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        copyLp.setMarginEnd(ui.dp(10));
+        row.addView(copy, copyLp);
+
+        Switch toggle = ui.styledSwitch("自动清除米家通知");
+        toggle.setChecked(initialChecked);
+        toggle.setOnCheckedChangeListener((btn, checked) -> {
+            app.setMiHomeAutoDismissNotification(checked);
+            subtitle.setText(autoDismissSubtitle(checked));
+            updateMiHomeVoiceStatus();
+        });
+        row.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
+
+        row.setFocusable(true);
+        MiuixUiPrimitives.attachSpringPress(row);
+        row.setOnClickListener(v -> toggle.toggle());
+        return row;
+    }
+
+    private void applySetupRowBackground(View row, ThemeStyles.Palette palette) {
+        int fill = MiuixDateTimeSheet.resolveDrawerInnerTileFill(dialogs);
+        int stroke = MiuixDateTimeSheet.resolveDrawerInnerTileStroke(dialogs, false);
+        float strokePx = stroke == 0 ? 0f
+                : Math.max(1f, activity.getResources().getDisplayMetrics().density * 0.65f);
+        MiuixUiPrimitives.SquircleDrawable surface =
+                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, ui.dp(16), strokePx);
+        MiuixUiPrimitives.SquircleDrawable mask =
+                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, ui.dp(16), 0f);
+        int ripple = (palette.accent() & 0x00FFFFFF) | 0x26000000;
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
     }
 
     private void showMiHomeTestGuide(TestEntry entry) {
@@ -354,10 +480,12 @@ final class VoiceSectionController {
             case WEARABLE -> "确认手环或手表已连接手机。开始后锁住手机，在穿戴设备上唤起小爱，再说「执行车控测试」。";
         };
         String testCode = app.miHomeCommandCode(MiHomeVoice.Command.TEST);
+        String dismissHint = testGuideDismissHint(app.miHomeAutoDismissNotification());
         dialogs.builder().setTitle(entry.label + "测试")
                 .setMessage("先在米家准备名为「车控测试」的手动场景，手机通知内容填入 "
                         + testCode + "。\n\n" + steps
-                        + "\n\n请在 3 分钟内仅用此次选定的入口触发，再回到这里查看时间或超时状态。TEST 只测试通知接收。")
+                        + "\n\n请在 3 分钟内仅用此次选定的入口触发，再回到这里查看时间或超时状态。TEST 只测试通知接收。\n"
+                        + dismissHint)
                 .setNegativeButton("返回", (dialog, which) -> showVoiceSetup())
                 .setPositiveButton("开始测试", (dialog, which) -> {
                     if (!MiHomeNotificationListener.hasAccess(activity)) {

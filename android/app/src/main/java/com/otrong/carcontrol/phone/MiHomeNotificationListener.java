@@ -229,6 +229,13 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         app().setVoiceListenerConnected(false);
     }
 
+    static boolean shouldDismissHandledMiHomeNotification(boolean handled,
+                                                          String sourcePackage,
+                                                          boolean clearable,
+                                                          boolean autoDismissEnabled) {
+        return handled && autoDismissEnabled && clearable && MiHomeVoice.isSource(sourcePackage);
+    }
+
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         if (bound != this) return;
         GarageApp app = app();
@@ -259,7 +266,8 @@ public class MiHomeNotificationListener extends NotificationListenerService {
         boolean handled = app.onVoiceNotification(new VoiceAdapter.Notice(source, posted.getKey(), posted.getPostTime(),
                 extras.getCharSequence(Notification.EXTRA_TEXT), extras.getCharSequence(Notification.EXTRA_BIG_TEXT),
                 extras.getCharSequence(Notification.EXTRA_TITLE)));
-        if (handled && MiHomeVoice.isSource(source) && posted.isClearable()) {
+        if (shouldDismissHandledMiHomeNotification(handled, source, posted.isClearable(),
+                app.miHomeAutoDismissNotification())) {
             dismissHandledMiHomeNotification(posted);
         }
     }

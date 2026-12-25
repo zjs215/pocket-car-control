@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 final class ModuleSettings {
     private static final String BRAND = "brand";
     private static final String MI_HOME_ENABLED = "miHomeVoiceEnabled";
+    static final String MI_HOME_AUTO_DISMISS = "miHomeAutoDismissNotification";
     private static final String WEAR_ENABLED = "wearServiceEnabled";
     private static final String LEGACY_WEAR_MODE = "wearCommunicationMode";
 
@@ -47,6 +48,16 @@ final class ModuleSettings {
 
     void setVoiceEnabled(ModuleRegistry.Voice source, BrandConfig brand, boolean enabled) {
         if (!brand.readOnly() && hasBrand() && brand == brand()) prefs.edit().putBoolean(voiceKey(source, brand), enabled).apply();
+    }
+
+    boolean miHomeAutoDismissNotification() {
+        return prefs.getBoolean(MI_HOME_AUTO_DISMISS, true);
+    }
+
+    void setMiHomeAutoDismissNotification(boolean enabled) {
+        if (miHomeAutoDismissNotification() != enabled || !prefs.contains(MI_HOME_AUTO_DISMISS)) {
+            prefs.edit().putBoolean(MI_HOME_AUTO_DISMISS, enabled).apply();
+        }
     }
 
     boolean wearEnabled() { return prefs.getBoolean(WEAR_ENABLED, false); }
