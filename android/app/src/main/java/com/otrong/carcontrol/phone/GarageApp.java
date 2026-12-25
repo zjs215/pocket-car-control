@@ -2298,6 +2298,9 @@ public final class GarageApp extends Application {
                     } else if (versionChanged) {
                         changed();
                     }
+                    diagnosticProbes.wearWireRing().recordOutbound(
+                            System.currentTimeMillis(), session, "hello-reply",
+                            "ver=" + BuildConfig.VERSION_NAME + " brand=" + brand.id);
                     sendReply(session, request.id(), () -> {
                         WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)

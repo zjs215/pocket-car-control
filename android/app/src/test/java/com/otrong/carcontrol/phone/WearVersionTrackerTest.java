@@ -149,6 +149,16 @@ public class WearVersionTrackerTest {
         // Reinstalling Full RPK on Watch S4 clears Lite flag when status with themeSync arrives
         assertTrue(WearVersionTracker.markVelaLite(store, false));
         assertFalse(WearVersionTracker.isVelaLiteActive(store, WearDeviceMode.XIAOMI_VELA, Set.of(), false));
+
+        // Regression FB-261225-L2SL: a 0.8.0+ Full Vela watch (e.g. REDMI Watch 6 v0.9.5 lite=false)
+        // immediately clears any stale persisted KEY_VELA_LITE directly on hello, while legacy <=0.7.8
+        // hello without explicit lite flag defers clearing until status with themeSync arrives.
+        assertTrue(WearVersionTracker.markVelaLite(store, true));
+        assertTrue(WearVersionTracker.isVelaLiteActive(store, WearDeviceMode.XIAOMI_VELA, Set.of(), false));
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.VELA, "0.7.8", false));
+        assertTrue(WearVersionTracker.isVelaLiteActive(store, WearDeviceMode.XIAOMI_VELA, Set.of(), false));
+        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.VELA, "0.9.5", false));
+        assertFalse(WearVersionTracker.isVelaLiteActive(store, WearDeviceMode.XIAOMI_VELA, Set.of(), false));
     }
 
     @Test
