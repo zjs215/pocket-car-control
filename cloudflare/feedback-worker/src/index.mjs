@@ -29,6 +29,7 @@ const TICKET_ID_REGEX = /^FB-\d{6}-[0-9A-Z]{4,8}$/i;
 const TOKEN_HEX_REGEX = /^[0-9a-f]{32}$/i;
 
 const DEFAULT_TICKET_STATUS = "待排查";
+export const FEISHU_DEFAULT_TICKET_STATUS = "待处理";
 const STATUS_ALIASES = {
   pending: "待排查",
   triage: "待排查",
@@ -775,7 +776,7 @@ async function syncToFeishuKanbanAndBot(env, item) {
           link: item.viewUrl,
         },
         包含组件快照: item.hasSnapshot ? "是" : "否",
-        处理状态: DEFAULT_TICKET_STATUS,
+        处理状态: FEISHU_DEFAULT_TICKET_STATUS,
       };
 
       const bitableUrl = `https://open.feishu.cn/open-apis/bitable/v1/apps/${encodeURIComponent(
@@ -952,15 +953,25 @@ async function updateFeishuRecordStatusAndReply(
       return { ok: resp.ok && data.code === 0, code: data.code, msg: data.msg || "" };
     };
 
+    const feishuStatus = toFeishuStatus(status);
     const firstTry = await putFields({
-      处理状态: status,
-      回复内容: replyContent,
+      处理状态: feishuStatus,
+      标准回复: replyContent,
     });
     if (firstTry.ok) {
       return { synced: true, warning: "" };
     }
 
-    // Graceful fallback if existing Bitable has not yet added the "回复内容" column
+    // Legacy 13-column fallback ("回复内容" before "标准回复" migration)
+    const legacyReplyTry = await putFields({
+      处理状态: feishuStatus,
+      回复内容: replyContent,
+    });
+    if (legacyReplyTry.ok) {
+      return { synced: true, warning: "" };
+    }
+
+    // Legacy status-alias fallback ("待排查" if "待处理" option wasn't added yet) or 12-column fallback
     const fallbackTry = await putFields({
       处理状态: status,
     });
@@ -1059,7 +1070,9 @@ export async function syncRepliesFromFeishu(env, nowSec = Math.floor(Date.now() 
     if (!row) continue;
 
     const feishuStatusRaw = extractFeishuText(fields["处理状态"]).trim();
-    const feishuReplyRaw = sanitizeReplyText(extractFeishuText(fields["回复内容"]));
+    const feishuReplyRaw = sanitizeReplyText(
+      extractFeishuText(fields["标准回复"]) || extractFeishuText(fields["回复内容"])
+    );
 
     const currentStatus = normalizeTicketStatus(row.ticket_status || DEFAULT_TICKET_STATUS);
     const currentReply = String(row.reply_content || "");
@@ -1287,7 +1300,7 @@ export function parseReplyFeedText(rawText) {
         continue;
       }
 
-      const replyMatch = line.match(/^\s*(?:[-*]\s*)?(?:reply|reply_content|replyContent|回复|回复内容)\s*[:：]\s*(.*)$/i);
+      const replyMatch = line.match(/^\s*(?:[-*]\s*)?(?:reply|reply_content|replyContent|standardReply|standard_reply|标准回复|回复|回复内容)\s*[:：]\s*(.*)$/i);
       if (replyMatch) {
         inReplyBody = true;
         const firstPart = replyMatch[1].trim();
@@ -1313,10 +1326,23 @@ function normalizeRawReplyArray(arr) {
     const rawStatus = String(raw.status ?? raw.ticketStatus ?? "").trim();
     const hasReplyKey =
       Object.prototype.hasOwnProperty.call(raw, "replyContent") ||
+      Object.prototype.hasOwnProperty.call(raw, "standardReply") ||
+      Object.prototype.hasOwnProperty.call(raw, "standard_reply") ||
+      Object.prototype.hasOwnProperty.call(raw, " 标准回复".trim()) ||
       Object.prototype.hasOwnProperty.call(raw, "reply") ||
       Object.prototype.hasOwnProperty.call(raw, "reply_content");
     const replyVal = hasReplyKey
-      ? sanitizeReplyText(String(raw.replyContent ?? raw.reply ?? raw.reply_content ?? ""))
+      ? sanitizeReplyText(
+          String(
+            raw.replyContent ??
+              raw.standardReply ??
+              raw.standard_reply ??
+              raw["标准回复"] ??
+              raw.reply ??
+              raw.reply_content ??
+              ""
+          )
+        )
       : "";
 
     if (!rawStatus && !hasReplyKey) continue;
@@ -1345,6 +1371,11 @@ function deduplicateReplyItems(items) {
     }
   }
   return Array.from(byId.values());
+}
+
+export function toFeishuStatus(raw) {
+  const normalized = normalizeTicketStatus(raw);
+  return normalized === "待排查" ? FEISHU_DEFAULT_TICKET_STATUS : normalized;
 }
 
 export function normalizeTicketStatus(raw) {

@@ -15,14 +15,16 @@
    node cloudflare/feedback-worker/scripts/init-feishu-bitable.mjs
    ```
    终端会输出生成的 `FEISHU_BITABLE_TABLE_ID=tblxxx`。
-5. **存量 12 列表格无损补齐「回复内容」列**（幂等执行）：
+5. **存量表格无损补齐「处理状态」与「标准回复」列 + 去重台账回填 + 单行落库抽查**（幂等执行，保留全量既有列与单选选项 ID，新工单默认写入 `待处理`）：
    ```bash
    FEISHU_APP_ID=cli_xxx \
    FEISHU_APP_SECRET=xxx \
    FEISHU_BITABLE_APP_TOKEN=bascnxxx \
    FEISHU_BITABLE_TABLE_ID=tblxxx \
-   node cloudflare/feedback-worker/scripts/add-feishu-reply-column.mjs
+   ADMIN_API_TOKEN=xxx \
+   node cloudflare/feedback-worker/scripts/migrate-feishu-reply-columns.mjs
    ```
+   （如仅需补齐列结构、不执行存量回填，可运行 `add-feishu-reply-column.mjs` 或追加 `--dry-run` 预览回填明细；也可通过 `--feed ./replies.md` 或 `DRIVE_REPLIES_URL` 叠加外部云盘回复块。）
 6. （可选）在飞书排查群添加**自定义机器人**，复制其 Webhook 地址（`FEISHU_BOT_WEBHOOK_URL`）和可选签名密钥（`FEISHU_BOT_SIGN_SECRET`）。
 
 ## 2. Cloudflare D1 与 Worker 部署 / 存量升级
@@ -91,7 +93,7 @@ npx wrangler deploy
   ADMIN_API_TOKEN=xxx node cloudflare/feedback-worker/scripts/push-replies.mjs ./replies.md
   ```
 - **通路二（`POST /v1/admin/reply` 实时 API）**：狗子对命中去重台账的已知工单或发版上线批次，可直接 POST `{ items: [{ feedbackId, status, replyContent }] }` 秒级更新 D1 与飞书看板。
-- **通路三（飞书多维表格人工编辑回流）**：开发者在飞书表格中直接修改 `处理状态` 或填写 `回复内容`，Worker Cron（每 15 分钟）及 `/v1/status` 按需后台同步（3 分钟节流）会自动将变更同步回 D1。
+- **通路三（飞书多维表格人工编辑回流）**：开发者在飞书表格中直接修改 `处理状态` 或填写 `标准回复`（兼容旧列 `回复内容`），Worker Cron（每 15 分钟）及 `/v1/status` 按需后台同步（3 分钟节流）会自动将变更同步回 D1。
 
 ## 5. 快照与诊断包 90 天自动清理
 

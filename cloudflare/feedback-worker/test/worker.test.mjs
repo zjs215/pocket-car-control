@@ -373,7 +373,7 @@ test("end-to-end challenge, PoW, Feishu Bitable Kanban sync, read-only viewer & 
     assert.equal(bitableCall.body.fields["问题分类"], "新品牌适配");
     assert.equal(bitableCall.body.fields["穿戴通道"], "小米手环/Vela");
     assert.equal(bitableCall.body.fields["包含组件快照"], "是");
-    assert.equal(bitableCall.body.fields["处理状态"], "待排查");
+    assert.equal(bitableCall.body.fields["处理状态"], "待处理");
     const viewLink = bitableCall.body.fields["诊断与快照详情"].link;
     assert.ok(viewLink.startsWith(`https://feedback.otrong.com/v1/view/${subJson.feedbackId}?t=`));
 
@@ -869,7 +869,7 @@ test("My Feedback /v1/status isolation, /v1/admin/reply Feishu writeback, Drive 
     assert.equal(feishuPuts.length, 1);
     assert.ok(feishuPuts[0].url.endsWith("/records/rec_aaa1"));
     assert.equal(feishuPuts[0].body.fields["处理状态"], "跟进中");
-    assert.ok(feishuPuts[0].body.fields["回复内容"].includes("领克诊断日志"));
+    assert.ok(feishuPuts[0].body.fields["标准回复"].includes("领克诊断日志"));
 
     // 3. Drive feed pull updates BBB2, auto-discovers rec_bbb2 via Feishu search, and syncs Feishu PUT
     const driveSync = await syncRepliesFromDriveUrl(env, 1798102100);
@@ -925,4 +925,221 @@ test("My Feedback /v1/status isolation, /v1/admin/reply Feishu writeback, Drive 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("migrate-feishu-reply-columns idempotently adds 处理状态(待处理)+标准回复, backfills dedup ledger & spot-checks 1 row", async () => {
+  const { runFeishuMigrationAndBackfill } = await import(
+    "../scripts/migrate-feishu-reply-columns.mjs"
+  );
+
+  // Mock existing 12-col Feishu table where 处理状态 lacks "待处理" and "标准回复" does not exist yet
+  let fieldsState = [
+    { field_id: "fld_id", field_name: "反馈单号", type: 1 },
+    { field_id: "fld_cat", field_name: "问题分类", type: 3 },
+    { field_id: "fld_brand", field_name: "车辆品牌", type: 1 },
+    { field_id: "fld_sum", field_name: "问题描述", type: 1 },
+    {
+      field_id: "fld_status",
+      field_name: "处理状态",
+      type: 3,
+      property: {
+        options: [
+          { id: "opt_old_pending", name: "待排查", color: 0 },
+          { id: "opt_prog", name: "跟进中", color: 1 },
+          { id: "opt_pr", name: "已提PR", color: 2 },
+          { id: "opt_rel", name: "已发布", color: 3 },
+          { id: "opt_no", name: "无需处理", color: 4 },
+        ],
+      },
+    },
+  ];
+
+  const recordsMap = new Map([
+    [
+      "rec_sbp5",
+      {
+        record_id: "rec_sbp5",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261224-SBP5" }],
+          问题分类: "控车异常",
+          车辆品牌: "上汽荣威",
+          问题描述: "荣威没有桌面小卡片",
+          处理状态: "待排查",
+        },
+      },
+    ],
+    [
+      "rec_jpus",
+      {
+        record_id: "rec_jpus",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261224-JPUS" }],
+          问题分类: "新品牌适配",
+          车辆品牌: "启辰 (UNKNOWN)",
+          问题描述: "申请适配未收录品牌小组件：启辰 (v3.6.5) [com.szlanyou.iov]",
+          处理状态: "",
+        },
+      },
+    ],
+    [
+      "rec_dup_pkg",
+      {
+        record_id: "rec_dup_pkg",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261225-NEW1" }],
+          问题分类: "新品牌适配",
+          车辆品牌: "长安",
+          问题描述: "申请适配 com.changan.uni 4x2 卡片",
+          处理状态: "待排查",
+        },
+      },
+    ],
+    [
+      "rec_open",
+      {
+        record_id: "rec_open",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261225-OPEN" }],
+          问题分类: "建议与其他",
+          车辆品牌: "吉利银河",
+          问题描述: "希望能增加更多表盘颜色",
+          处理状态: "待排查",
+        },
+      },
+    ],
+    [
+      "rec_manual",
+      {
+        record_id: "rec_manual",
+        fields: {
+          反馈单号: [{ type: "text", text: "FB-261224-AZGE" }],
+          问题分类: "控车异常",
+          车辆品牌: "领克",
+          问题描述: "已发送无反应",
+          处理状态: "无需处理",
+          标准回复: "人工已回复车主并确认解决",
+        },
+      },
+    ],
+  ]);
+
+  let schemaMutations = 0;
+  let spotCheckGetCalls = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || "GET";
+    const body = init.body ? JSON.parse(init.body) : null;
+
+    if (u.includes("/auth/v3/tenant_access_token/internal")) {
+      return new Response(
+        JSON.stringify({ code: 0, tenant_access_token: "t-feishu-mig", expire: 7200 }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("/fields") && method === "GET") {
+      return new Response(JSON.stringify({ code: 0, data: { items: fieldsState } }), {
+        status: 200,
+      });
+    }
+    if (u.includes("/fields/fld_status") && method === "PUT") {
+      schemaMutations++;
+      const idx = fieldsState.findIndex((f) => f.field_id === "fld_status");
+      fieldsState[idx] = { ...fieldsState[idx], property: body.property };
+      return new Response(JSON.stringify({ code: 0, data: { field: fieldsState[idx] } }), {
+        status: 200,
+      });
+    }
+    if (u.endsWith("/fields") && method === "POST") {
+      schemaMutations++;
+      const created = {
+        field_id: `fld_new_${fieldsState.length + 1}`,
+        field_name: body.field_name,
+        type: body.type,
+        property: body.property,
+      };
+      fieldsState.push(created);
+      return new Response(JSON.stringify({ code: 0, data: { field: created } }), {
+        status: 200,
+      });
+    }
+    if (u.includes("/records/search") && method === "POST") {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: { items: Array.from(recordsMap.values()), has_more: false },
+        }),
+        { status: 200 }
+      );
+    }
+    const recPutMatch = u.match(/\/records\/(rec_[A-Za-z0-9_]+)$/);
+    if (recPutMatch && method === "PUT") {
+      const id = recPutMatch[1];
+      const existing = recordsMap.get(id);
+      recordsMap.set(id, {
+        ...existing,
+        fields: { ...existing.fields, ...body.fields },
+      });
+      return new Response(JSON.stringify({ code: 0, data: { record: recordsMap.get(id) } }), {
+        status: 200,
+      });
+    }
+    if (recPutMatch && method === "GET") {
+      spotCheckGetCalls++;
+      const id = recPutMatch[1];
+      return new Response(JSON.stringify({ code: 0, data: { record: recordsMap.get(id) } }), {
+        status: 200,
+      });
+    }
+    throw new Error(`Unexpected mock fetch: ${method} ${u}`);
+  };
+
+  // Run 1: adds "待处理" option (preserving opt_old_pending), creates "标准回复", backfills 3 ledger rows + 1 pending normalization, preserves manual reply, and spot-checks 1 row
+  const run1 = await runFeishuMigrationAndBackfill({
+    fetchImpl: mockFetch,
+    appId: "cli_mock",
+    appSecret: "sec_mock",
+    appToken: "app_mock",
+    tableId: "tbl_mock",
+  });
+
+  assert.equal(run1.schema.statusColumn.action, "options_updated");
+  assert.deepEqual(run1.schema.statusColumn.addedOptions, ["待处理"]);
+  assert.equal(run1.schema.standardReplyColumn.action, "created");
+  assert.equal(schemaMutations, 2);
+
+  // Existing option ID "opt_old_pending" must stay intact!
+  const statusField = fieldsState.find((f) => f.field_name === "处理状态");
+  assert.equal(statusField.property.options[0].id, "opt_old_pending");
+  assert.ok(statusField.property.options.some((o) => o.name === "待处理"));
+
+  assert.equal(run1.ledgerBackfilledCount, 3);
+  assert.equal(run1.defaultPendingNormalizedCount, 1);
+  assert.equal(run1.unchangedCount, 1);
+  assert.equal(spotCheckGetCalls, 1);
+  assert.equal(run1.spotCheck.feedbackId, "FB-261224-SBP5");
+  assert.equal(run1.spotCheck.status, "无需处理");
+  assert.ok(run1.spotCheck.standardReply.includes("车型适配中 待开放"));
+
+  assert.equal(recordsMap.get("rec_jpus").fields["处理状态"], "已提PR");
+  assert.ok(recordsMap.get("rec_jpus").fields["标准回复"].includes("venucia-v1.brandpack"));
+  assert.equal(recordsMap.get("rec_dup_pkg").fields["处理状态"], "无需处理");
+  assert.ok(recordsMap.get("rec_dup_pkg").fields["标准回复"].includes("长安引力域 v4"));
+  assert.equal(recordsMap.get("rec_open").fields["处理状态"], "待处理");
+  assert.equal(recordsMap.get("rec_manual").fields["标准回复"], "人工已回复车主并确认解决");
+
+  // Run 2: completely idempotent (0 schema mutations, 0 record updates)
+  const run2 = await runFeishuMigrationAndBackfill({
+    fetchImpl: mockFetch,
+    appId: "cli_mock",
+    appSecret: "sec_mock",
+    appToken: "app_mock",
+    tableId: "tbl_mock",
+  });
+  assert.equal(schemaMutations, 2);
+  assert.equal(run2.schema.statusColumn.action, "unchanged");
+  assert.equal(run2.schema.standardReplyColumn.action, "unchanged");
+  assert.equal(run2.ledgerBackfilledCount, 0);
+  assert.equal(run2.defaultPendingNormalizedCount, 0);
+  assert.equal(run2.unchangedCount, 5);
 });
