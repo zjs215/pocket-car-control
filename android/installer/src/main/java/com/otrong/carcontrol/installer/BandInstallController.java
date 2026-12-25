@@ -185,7 +185,7 @@ final class BandInstallController {
             case BAND_8_PRO, REDMI_WATCH_4, WATCH_H1 -> R.string.band_pair_onboarding_v1_spp;
             case BAND_9_PRO -> R.string.band_pair_onboarding_pro_band;
             case STRAIGHT_BAND -> R.string.band_pair_onboarding_straight_band;
-            case WATCH_S4, WATCH_S5, VELA_WATCH -> R.string.band_pair_onboarding_vela_watch;
+            case WATCH_S3, WATCH_S4, WATCH_S5, REDMI_WATCH_5, REDMI_WATCH_6, VELA_WATCH -> R.string.band_pair_onboarding_vela_watch;
             default -> R.string.band_pair_onboarding;
         };
     }

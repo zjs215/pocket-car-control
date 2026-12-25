@@ -97,19 +97,20 @@ final class WearableCatalog {
     static List<ModelChoice> categoryAModels() {
         return List.of(
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
-                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb),
-                new ModelChoice(WearableProfile.WATCH_2, R.string.watch_2, R.string.catalog_badge_watch_adb_unverified)
+                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb)
         );
     }
 
     /** Category B: Vela full (standard) RPK by default. */
     static List<ModelChoice> categoryBModels() {
         return List.of(
-                new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.catalog_badge_full_bt_unlimited),
+                new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
+                new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
+                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
-                new ModelChoice(WearableProfile.VELA_WATCH, R.string.catalog_redmi_watch_5_6, R.string.catalog_badge_full_bt_esim_note),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
+                new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
+                new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.catalog_badge_full_bt_unlimited),
                 new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_full_v1_note)
         );
     }
@@ -136,12 +137,14 @@ final class WearableCatalog {
         return List.of(
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
                 new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb),
-                new ModelChoice(WearableProfile.WATCH_2, R.string.watch_2, R.string.catalog_badge_watch_adb_unverified),
+                new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
+                new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
+                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
+                new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.catalog_badge_full_v1_note),
-                new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.catalog_badge_full_bt_esim_note)
+                new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.catalog_badge_full_bt)
         );
     }
 
@@ -152,14 +155,16 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.BAND_9_PRO, R.string.band_9_pro, R.string.choose_lite_help),
                 new ModelChoice(WearableProfile.STRAIGHT_BAND, R.string.straight_band, R.string.choose_lite_help),
                 new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.redmi_watch_5, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.choose_full_help),
+                new ModelChoice(WearableProfile.WATCH_S3, R.string.watch_s3, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.watch_s4, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.watch_s5, R.string.choose_full_help),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_H1, R.string.watch_h1, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.manual_watch, R.string.choose_watch_help),
-                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.choose_huawei_watch_help),
-                new ModelChoice(WearableProfile.WATCH_2, R.string.watch_2, R.string.choose_watch_help)
+                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.choose_huawei_watch_help)
         );
     }
 
@@ -374,7 +379,7 @@ final class WearableCatalog {
         WearableProfile.UnsupportedInfo unsupported = WearableProfile.classifyUnsupported(trimmed, "");
         if (unsupported != null) {
             add(hintBox, label(activity,
-                    "D 类 · 不支持安装：" + unsupported.reason() + " " + unsupported.alternatives(),
+                    "D 类 · 不支持安装表端：" + unsupported.reason() + " " + unsupported.alternatives(),
                     13, host.secondaryColor(), false), 0, host);
             hintBox.setVisibility(View.VISIBLE);
             return;

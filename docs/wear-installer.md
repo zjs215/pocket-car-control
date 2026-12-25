@@ -1,6 +1,10 @@
 # 车控安装助手
 
-把 `wrist-car-control-installer.apk` 安装到 Android 手机（或未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4 手机）。界面采用**上下同屏布局**：上方「手机端 · 口袋车控」卡片负责安装或更新手机主应用，下方「穿戴端 · 腕上车控」卡片内置可视化设备型号目录，支持从小米运动健康日志一键自动认领穿戴设备（含内部型号代码如 `lchz.watch.m67` / `lchz.watch.n65`）与蓝牙地址，也可直接按设备卡片（小米手环 10 Pro / 9 Pro / 8 Pro / 9·10·11 标准版、小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4）、小米 Watch S4、REDMI Watch 4、小米 Watch S3 / REDMI Watch 5 等）点选，或从已配对蓝牙设备、附近蓝牙扫描进入四步安装向导。确认设备后点「安装或更新」。助手优先从 `car.otrong.com` 检查和下载稳定版，镜像不可用时尝试 GitHub。安装时沿用界面上的版本清单，只在对应设备有比内置包更新的版本时下载。在线包仍使用旧包名时，校验并使用内置包。安装结果会显示版本与来源。
+把 `wrist-car-control-installer.apk` 安装到 Android 手机（或未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4 手机）。界面采用**上下同屏布局**：
+- **上方「手机端 · 口袋车控」卡片**：负责安装或更新手机主应用。**即使没有兼容的智能手表或手环，仅安装手机端主程序即可 100% 独立使用**——包含跨品牌多车原生座舱、我的车库（四轮汽车 + 两轮电动车）、Android 系统下拉控制中心快捷磁贴、小爱/米家与小布语音车控、NFC 碰一碰车控贴纸、16 套日夜在线主题及纯本地澎湃能量账本 2.0。
+- **下方「穿戴端 · 腕上车控」卡片**：内置可视化设备型号目录，支持从小米运动健康日志一键自动认领穿戴设备（含内部型号代码如 `miwear.watch.p65` / `miwear.watch.o65` / `lchz.watch.n65` / `lchz.watch.m67` 等）与蓝牙地址，也可直接按设备卡片（**REDMI Watch 6、REDMI Watch 5 / 5 eSIM、REDMI Watch 4**、**小米 Watch S3 / S4 全系 / S5**、**小米手环 10 Pro / 9 Pro / 8 Pro / 9·10·11 全系**、**小米 Watch 5 / 6**、**华为 WATCH 3 / 4 系列（鸿蒙 2–4）**）点选，或从已配对蓝牙设备、附近蓝牙扫描进入四步安装向导。
+
+确认设备后点「安装或更新」。助手优先从 `car.otrong.com` 检查和下载稳定版，镜像不可用时尝试 GitHub。安装时沿用界面上的版本清单，只在对应设备有比内置包更新的版本时下载。在线包仍使用旧包名时，校验并使用内置包。安装结果会显示版本与来源。
 
 打开助手时会自动检查线上稳定版，点击顶部状态栏或更新卡片可查看手机端与穿戴端更新说明。手机端卡片直接读取系统中的已装版本与更新状态。穿戴 RPK 设备使用按蓝牙地址保存的上次安装确认记录，并在设备目录顶部提供「继续使用上次设备」快捷回跳卡片。安卓 / 鸿蒙双框架手表版可使用上次成功连接的无线调试地址或局域网自动扫描读取当前版本，也可点「读取手表版本」。读取不到手表版本或没有安装确认记录时，界面显示可用安装包版本。
 
@@ -20,20 +24,19 @@
 
 | 分类 | 设备 | 默认安装包 | 传输协议与说明 |
 | --- | --- | --- | --- |
-| **A. 安卓 / 鸿蒙双框架智能表** | 小米 Watch 5 / 6（现行支持）；华为 WATCH 3 / 3 Pro / 3 Pro new / 4 / 4 Pro（HarmonyOS 2–4 双框架，已真机验证）；小米 Watch 2 / 2 Pro（Wear OS，**待验证**，不默认推荐） | Watch APK | 局域网 / 手机热点无线 ADB（小米 Watch 5 / 6 走 mDNS 两步 6 位码配对；华为 WATCH 3 / 4 走 `5555` 端口免配对码直连，需配安卓或未升 NEXT 的鸿蒙 2–4 手机） |
-| **B. Vela 普通（完整版）默认** | 小米手环 10 Pro（快应用无上限） | 普通 RPK | Vela SPP V2（支持一键切换 Lite，不用重选设备） |
-| **B. Vela 普通（完整版）默认** | 小米 Watch S3 / S4 / S4 Sport / S4 41mm（**待验证**）/ S5 41mm & 46mm（**待验证**，无上限）（蓝牙 / eSIM 同包） | 普通 RPK | Vela SPP V2（Watch S4 已由 Lite 默认改为普通默认；卡顿可切换 Lite） |
-| **B. Vela 普通（完整版）默认** | REDMI Watch 5 / 5 eSIM / 6 | 普通 RPK | Vela SPP V2（**REDMI Watch 5 eSIM 提示**：与蓝牙版同包，新固件预装小游戏易占满 20 个快应用槽位并伪报「代码 3：存储空间不足」，仅删表盘无效，装前请先卸载 2～3 个预装小游戏/快应用并划掉运动健康后台） |
-| **B. Vela 普通（完整版）默认** | REDMI Watch 4（`lchz.watch.n65`）、小米 Watch H1 / H1 E（`mijia.watch.n60` / `n60e`） | 普通 RPK | **旧 SPP V1**（`AES-128-CCM-32`，优先复用现有配对直连；若遇存储空间不足代码 3 可一键改用 Lite 包重试） |
-| **C. Vela Lite 默认** | 小米手环 8 Pro（`lchz.watch.m67`） | Lite RPK | **旧 SPP V1**（`AES-128-CCM-32`，可手动切普通版，卡顿切回） |
-| **C. Vela Lite 默认** | 小米手环 9 Pro、小米手环 9 / 10 / 11 标准版及 NFC | Lite RPK | Vela SPP V2（保留高级入口手动切普通版，卡顿切回） |
-| **D. 不支持（不给选包）** | Watch Color / Color 2、S1 / S1 Pro（`mijia.watch.l61`）/ S2（仅官方商店）；2019 老款小米手表；手环 8 标准版（`miwear.watch.m66`）、7（`hmpace.watch.l66`）/ 7 Pro（`hqbd3.watch.l67`）及更早、REDMI Watch 2 / 3、REDMI 手环（无快应用引擎）；Active / Lite / 活力版 / 青春版入门款（手环 8 / 9 活力版、REDMI Watch 5 / 6 Active / Lite / 活力版 `miwear.watch.q65a*` 等，含带 4 位蓝牙十六进制尾巴广播名） | 不提供选包 | 检测到直接提示不支持 + 原因 + 可替代的 A / B / C 类方向 |
-| **D. 不支持（不给选包）** | 小米 Watch Color 2、S1 / S1 Pro / S2（仅官方商店）；2019 老款小米手表；手环 8 标准版（`miwear.watch.m66`）、7 / 7 Pro（`hqbd3.watch.l67`）及更早、REDMI Watch 2 / 3、REDMI 手环（无快应用引擎）；Active / Lite 后缀入门款；华为 WATCH GT 全系 / FIT 全系 / 手环 / Ultimate（轻鸿蒙 LiteOS）及华为 WATCH 5 / 纯血鸿蒙 NEXT（5.0+ 单框架） | 不提供选包 | 检测到直接提示不支持 + 原因 + 可替代的 A / B / C 类方向 |
+| **A. 安卓 / 鸿蒙双框架智能表** | 小米 Watch 5 / 6（`m2501w1` 等，现行支持）；华为 WATCH 3 / 3 Pro / 3 Pro new / 4 / 4 Pro（HarmonyOS 2–4 双框架，已真机验证） | Watch APK | 局域网 / 手机热点无线 ADB（小米 Watch 5 / 6 走 mDNS 两步 6 位码配对；华为 WATCH 3 / 4 走 `5555` 端口免配对码直连，需配安卓或未升 NEXT 的鸿蒙 2–4 手机） |
+| **B. Vela 普通（完整版）默认** | **REDMI Watch 6**（`miwear.watch.p65`） | 普通 RPK | Vela SPP V2（蓝牙与 eSIM 同包，支持一键切换 Lite） |
+| **B. Vela 普通（完整版）默认** | **REDMI Watch 5 / 5 eSIM**（`miwear.watch.o65` / `o65m`） | 普通 RPK | Vela SPP V2（**REDMI Watch 5 eSIM 提示**：与蓝牙版同包，新固件预装小游戏易占满 20 个快应用槽位并伪报「代码 3：存储空间不足」，仅删表盘无效，装前请先卸载 2～3 个预装小游戏/快应用并划掉运动健康后台） |
+| **B. Vela 普通（完整版）默认** | **REDMI Watch 4**（`lchz.watch.n65`）、小米 Watch H1 / H1 E（`mijia.watch.n60` / `n60e`） | 普通 RPK | **内置一代 SPP V1**（`AES-128-CCM-32`，AstroBox 不支持，安装助手原生支持免解绑复用现有配对直连；若遇存储空间不足代码 3 可一键改用 Lite 包重试） |
+| **B. Vela 普通（完整版）默认** | 小米 Watch S3（`mijia.watch.n62` / `n62lte` / `n62car`）、小米 Watch S4 全系（标准 `mijia.watch.o62` / eSIM `o62lte` / Sport `n62s` / 41mm `miwear.watch.o63` / 15周年）、小米 Watch S5 46mm & 41mm（`miwear.watch.p62` / `q63`，**待验证**，无上限） | 普通 RPK | Vela SPP V2（蓝牙 / eSIM 同包；Watch S4 默认普通 RPK，若觉卡顿可随时一键切换 Lite） |
+| **B. Vela 普通（完整版）默认** | 小米手环 10 Pro（`miwear.watch.p67` / `p67cn`，快应用无上限） | 普通 RPK | Vela SPP V2（支持一键切换 Lite，不用重选设备） |
+| **C. Vela Lite 默认** | 小米手环 8 Pro（`lchz.watch.m67` / `m67ys` 原神版） | Lite RPK | **内置一代 SPP V1**（`AES-128-CCM-32`，免解绑直连，可手动切普通版，卡顿切回） |
+| **C. Vela Lite 默认** | 小米手环 9 Pro（`miwear.watch.n67`）、小米手环 9（`n66`）/ 10（`o66`）/ 11（`q66`）全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版） | Lite RPK | Vela SPP V2（保留高级入口手动切普通版，卡顿切回） |
+| **D. 不支持穿戴（可纯手机独立控车）** | **REDMI 手环 1 / 2 / 3**（其中 REDMI 手环 3 虽为轻量 Vela 系统但无快应用引擎）；REDMI Watch 1 / 2 / 3 / 青春版、REDMI Watch Move；Active / Lite / 活力版入门款（手环 8 / 9 活力版、REDMI Watch 5 / 6 Active / Lite `miwear.watch.q65a*` 等）；小米手环 8 标准版（`miwear.watch.m66`）、7（`hmpace.watch.l66`）/ 7 Pro（`hqbd3.watch.l67`）及更早；小米 Watch Color / Color 2、S1 / S1 Pro（`mijia.watch.l61`）/ S2、2019 老款小米手表；华为 WATCH GT / FIT / 手环 / Ultimate（轻鸿蒙）及 WATCH 5 / 纯血鸿蒙 NEXT（5.0+） | 不提供表端选包 | 检测到直接说明原因 + 可替代的 A / B / C 类穿戴方向，并提示无需换表即可直接使用纯手机端全部控车与账本功能 |
 
 > **名称纠错与快应用上限提示**：
-> - 目录顶部提供检索纠错：搜「华为 / 鸿蒙」提示区分支持无线安装 APK 的 WATCH 3 / 4 数字系列（HarmonyOS 2–4）与不支持的 GT / FIT / 手环及纯血鸿蒙 NEXT；无「红米 S4」型号（提示在 REDMI Watch 4 与小米 Watch S4 间二选一）；「S5」提示在小米 Watch S5（B 类普通 RPK，待验证）与小米 Watch 5（A 类 Watch APK）间二选一；Pro / 标准版及 Active / Lite 与标准版也会明确区分提示。
+> - 目录顶部提供检索纠错：搜「红米 / REDMI」直接展示 REDMI Watch 6、REDMI Watch 5 / 5 eSIM、REDMI Watch 4 快捷入口并说明 REDMI 手环 1–3 与 Active / Lite 限制；搜「华为 / 鸿蒙」提示区分支持无线安装 APK 的 WATCH 3 / 4 数字系列（HarmonyOS 2–4）与不支持的 GT / FIT / 手环及纯血鸿蒙 NEXT；无「红米 S4」型号（提示在 REDMI Watch 4 与小米 Watch S4 间二选一）；「S5」提示在小米 Watch S5（B 类普通 RPK，待验证）与小米 Watch 5（A 类 Watch APK）间二选一；Pro / 标准版及 Active / Lite / Move 与标准版也会明确区分提示。
 > - **快应用 20 个上限**：除小米手环 10 Pro、Watch S5 外，大多数 Vela 设备有快应用 20 个上限。若安装被设备拒绝，助手会提示先卸载不常用快应用后重试。
-> - **内部型号代码缺口**：Watch S5 与 Watch 2 / 2 Pro 尚未采集真机内部型号代码，代码中未做猜测映射，暂仅支持蓝牙/日志设备名识别并标注「待验证」。
 
 穿戴 RPK 页面顶部配有「1. 选设备 → 2. 导密钥 → 3. 蓝牙直装 → 4. 核对完成」四步进度条与「建立连接 › 认证握手 › 发送安装包 › 等待回执」四节点实时传输指示：
 
@@ -42,8 +45,8 @@
    - 若已授权 `wearablelog` 目录，从小米运动健康导出新日志切回助手前台时，助手会自动检测最新 ZIP、导入 AuthKey 并根据设备名与内部型号代码认领设备型号与蓝牙地址（日志含多台设备时弹出带名称列表供一键选择），无需手抄蓝牙地址。
    - 也可通过设备型号目录卡片、「已配对蓝牙设备」或「搜索附近设备」选择目标穿戴设备。蓝牙名称被改过自定义昵称时，弹窗提供真实穿戴型号列表供点选。
 3. **分代蓝牙连接与发送安装包**：
-   - **小米手环 8 Pro / REDMI Watch 4（SPP V1）**：保持手环或手表在手机系统蓝牙中处于已配对状态并亮屏，**先彻底划掉小米运动健康后台**以释放蓝牙 SPP 通道，再点「安装或更新」。助手会优先在现有蓝牙配对上直接建立 SPP V1 连接并完成 `AES-CCM` 握手传输（无需每次解绑系统配对）；仅当通道仍被占用且无法直连时，才自动回退到重置配对流程。
-   - **小米手环 9 / 9 Pro / 10 / 10 Pro、小米 Watch S3 / S4、REDMI Watch 5 等（Vela V2）**：按界面底部对应设备的引导，在手环或手表的「设置 → 系统 / 我的设备」中打开「连接新手机」配对页面并保持亮屏（切勿误点「恢复出厂设置」）。点「安装或更新」后，助手自动取消旧蓝牙配对、发起新配对并建立 Vela V2 连接发送安装包。若通过通用 RPK 入口连接了 SPP V1 设备且 V2 会话超时，助手也会自动降级探测 SPP V1。
+   - **小米手环 8 Pro / REDMI Watch 4 / 小米 Watch H1（SPP V1）**：保持手环或手表在手机系统蓝牙中处于已配对状态并亮屏，**先彻底划掉小米运动健康后台**以释放蓝牙 SPP 通道，再点「安装或更新」。助手会优先在现有蓝牙配对上直接建立 SPP V1 连接并完成 `AES-CCM` 握手传输（无需每次解绑系统配对，也无需 AstroBox）；仅当通道仍被占用且无法直连时，才自动回退到重置配对流程。
+   - **REDMI Watch 5 / 6、小米 Watch S3 / S4 / S5、小米手环 9 / 9 Pro / 10 / 10 Pro / 11 等（Vela V2）**：按界面底部对应设备的引导，在手环或手表的「设置 → 系统 / 我的设备」中打开「连接新手机」配对页面并保持亮屏（切勿误点「恢复出厂设置」）。点「安装或更新」后，助手自动取消旧蓝牙配对、发起新配对并建立 Vela V2 连接发送安装包。若通过通用 RPK 入口连接了 SPP V1 设备且 V2 会话超时，助手也会自动降级探测 SPP V1。
 4. **回执确认与固件拒装 AstroBox 一键兜底**：
    - 等待穿戴端回执。若显示「已传完」，先在穿戴设备应用列表核对安装和版本，再打开小米运动健康恢复连接。
    - 若传包前协商阶段被固件拒绝（`PrepareStatus`），助手会按底层代码给出直白原因与对应操作按钮（不再误导点击「重试配对」）：例如 **代码 3（存储空间不足 / 快应用槽位已满）** 时自动回读设备已安装快应用总数，若已处于 Lite 轻量包或检出快应用槽位占满（如 REDMI Watch 5 / 5 eSIM 新固件预装小游戏顶满 20 个槽位伪报代码 3），明确提示卸载预装小游戏/快应用（仅删表盘无效）并提供 **「卸载快应用后装回普通版」** / **「卸载快应用后重试」** 按钮，普通包空间紧张时仍保留 **「改用 Lite 包重试」**；**代码 5（降级拦截）** 时自动回读已装构建号并尝试提号重试，仍拦截时引导先在表端卸载旧版；**代码 6（固件不支持第三方快应用）** 时提供一键重选穿戴型号；**代码 1 / 4 / 7** 分别提示释放运动健康后台占用、充电或清理 20 个快应用上限。
@@ -87,4 +90,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps
 
 安装助手本身有改动时更新它的 `versionName` 和 `versionCode`，用 `installer-v<版本>` 发布 APK 和校验文件。独立发布使用 `--latest=false`，配套版继续供旧助手读取。助手从镜像的 `/installer/latest.json` 检查自身更新，镜像不可用时查询 GitHub 的安装助手标签。从旧包名迁移时需先手动安装新助手，再使用它的内置包。
 
-Vela V2 路径参考 [minstall v0.2.0](https://github.com/HyperionD/minstall/tree/v0.2.0)，SPP V1 帧与快应用传输兼容小米一代 SPP 快应用协议（手环 8 Pro / REDMI Watch 4）。手表无线调试路径使用 [libadb-android-bc 3.5.1](https://github.com/osservatorionessuno/libadb-android-bc/tree/3.5.1)。
+Vela V2 路径参考 [minstall v0.2.0](https://github.com/HyperionD/minstall/tree/v0.2.0)，SPP V1 帧与快应用传输兼容小米一代 SPP 快应用协议（手环 8 Pro / REDMI Watch 4 / 小米 Watch H1）。手表无线调试路径使用 [libadb-android-bc 3.5.1](https://github.com/osservatorionessuno/libadb-android-bc/tree/3.5.1)。
