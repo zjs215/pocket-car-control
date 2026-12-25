@@ -150,6 +150,10 @@ public final class BrandDirectoryTest {
         assertEquals(
                 Set.of("fengyunxing"),
                 searchSlugs(builtIns, catalog, "com.yongyou"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "启辰"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "com.szlanyou.iov"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "VX6"));
+        assertEquals(Set.of("nissan"), searchSlugs(builtIns, catalog, "东风日产"));
         assertEquals(
                 Set.of("gwm"),
                 searchSlugs(builtIns, catalog, "哈弗"));
@@ -195,10 +199,6 @@ public final class BrandDirectoryTest {
         assertEquals(Set.of("bluelink", "kia"), searchSlugs(builtIns, catalog, "现代起亚"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "悦马星空"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "EZ-6"));
-        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "启辰"));
-        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "com.szlanyou.iov"));
-        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "VX6"));
-        assertEquals(Set.of("nissan"), searchSlugs(builtIns, catalog, "东风日产"));
     }
 
     @Test
