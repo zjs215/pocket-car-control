@@ -6,13 +6,13 @@ package com.otrong.carcontrol.phone;
 enum WearDeviceMode {
     XIAOMI_VELA(
             "vela",
-            "小米手环 / Vela 手表",
-            "小米手环 / Vela 手表 · 手环 8/9/10 系列、Watch S4 等（小米运动健康）"
+            "小米手环 / 小米·REDMI 手表",
+            "小米手环 / 小米·REDMI 手表 · 手环 8 Pro–11、REDMI Watch 4–6、小米 Watch S3–S5（小米运动健康）"
     ),
     ANDROID_WATCH(
             "android_watch",
             "安卓手表 APK",
-            "安卓手表 APK · 小米 Watch 5 / 6、OPPO / 一加手表等（经典蓝牙直连）"
+            "安卓手表 APK · 小米 Watch 5 / 6、华为 WATCH 3 / 4（鸿蒙 2–4）、OPPO / 一加手表（经典蓝牙直连）"
     ),
     BLUEOS(
             "blueos",
@@ -27,7 +27,7 @@ enum WearDeviceMode {
     AUTO(
             "auto",
             "自动（手环 / 安卓手表）",
-            "自动兼容 · 同时开启小米运动健康与安卓手表蓝牙直连"
+            "自动兼容 · 同时开启小米 / REDMI 运动健康（Vela）与安卓手表经典蓝牙直连"
     );
 
     final String id;

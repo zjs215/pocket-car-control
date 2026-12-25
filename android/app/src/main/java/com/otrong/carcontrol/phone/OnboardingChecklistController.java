@@ -9,11 +9,15 @@ import android.widget.TextView;
 /**
  * Renders a compact, dismissible 4-step first-run activation & keep-alive health checklist card
  * at the top of the Home screen so new car owners can complete brand selection, widget binding,
- * OEM background survival, and wearable/voice link setup without getting lost.
- * Automatically hides once all 4 steps are complete (unless manually re-opened from Settings).
+ * OEM background survival, and optional wearable/voice link setup (or one-tap pure-phone mode)
+ * without getting lost. Automatically hides once all 4 steps are complete (unless manually re-opened).
  */
 final class OnboardingChecklistController {
     static final String KEY_ONBOARDING_DISMISSED = "onboardingChecklist.dismissed.v1";
+    static final String KEY_ONBOARDING_PHONE_STANDALONE = "onboardingChecklist.phoneStandalone.v1";
+    static final String STANDALONE_PHONE_ACTION_TEXT = "没有手表 / 手环？点此标记仅用手机独立控车 ›";
+    static final String STANDALONE_PHONE_READY_SUBTITLE =
+            "已启用纯手机独立模式（座舱 / 下拉磁贴 / NFC / 账本已就绪，后续可随时添配穿戴）";
 
     record ChecklistState(
             boolean step1BrandDone,
@@ -25,7 +29,32 @@ final class OnboardingChecklistController {
             boolean step4ChannelDone,
             String step4Subtitle,
             int completedCount,
-            boolean visible) {}
+            boolean visible) {
+
+        ChecklistState withStandalonePhoneConfirmed(boolean standalonePhoneConfirmed,
+                                                    boolean dismissed,
+                                                    boolean forceShown) {
+            if (!standalonePhoneConfirmed || step4ChannelDone) {
+                return this;
+            }
+            int updatedCount = (step1BrandDone ? 1 : 0)
+                    + (step2WidgetControlDone ? 1 : 0)
+                    + (step3KeepAliveDone ? 1 : 0)
+                    + 1;
+            boolean show = shouldDisplayCard(forceShown, dismissed, updatedCount);
+            return new ChecklistState(
+                    step1BrandDone,
+                    step1Subtitle,
+                    step2WidgetControlDone,
+                    step2Subtitle,
+                    step3KeepAliveDone,
+                    step3Subtitle,
+                    true,
+                    STANDALONE_PHONE_READY_SUBTITLE,
+                    updatedCount,
+                    show);
+        }
+    }
 
     interface Actions {
         void chooseBrand();
@@ -40,9 +69,11 @@ final class OnboardingChecklistController {
     private final Actions actions;
 
     private boolean forceShownThisSession;
+    private ChecklistState lastRawState;
     private LinearLayout cardView;
     private TextView headerTitle;
     private TextView dismissAction;
+    private TextView standalonePhoneLink;
     private final TextView[] stepBadges = new TextView[4];
     private final TextView[] stepTitles = new TextView[4];
     private final TextView[] stepSubtitles = new TextView[4];
@@ -65,6 +96,39 @@ final class OnboardingChecklistController {
                                    boolean wearActiveOrInstalled,
                                    boolean voiceReady,
                                    boolean keyActive,
+                                   boolean dismissed,
+                                   boolean forceShown) {
+        return evaluate(
+                needsBrandSelection,
+                brandName,
+                readOnlyBrand,
+                hasWidgetBound,
+                widgetNeedsConfig,
+                isArmed,
+                batteryExempt,
+                rom,
+                vendorKeepAliveConfirmed,
+                wearActiveOrInstalled,
+                voiceReady,
+                keyActive,
+                false,
+                dismissed,
+                forceShown);
+    }
+
+    static ChecklistState evaluate(boolean needsBrandSelection,
+                                   String brandName,
+                                   boolean readOnlyBrand,
+                                   boolean hasWidgetBound,
+                                   boolean widgetNeedsConfig,
+                                   boolean isArmed,
+                                   boolean batteryExempt,
+                                   VendorKeepAlive.RomFamily rom,
+                                   boolean vendorKeepAliveConfirmed,
+                                   boolean wearActiveOrInstalled,
+                                   boolean voiceReady,
+                                   boolean keyActive,
+                                   boolean standalonePhoneConfirmed,
                                    boolean dismissed,
                                    boolean forceShown) {
         boolean s1 = !needsBrandSelection;
@@ -95,10 +159,16 @@ final class OnboardingChecklistController {
             s3Sub = "省电无限制与后台保活已核对";
         }
 
-        boolean s4 = wearActiveOrInstalled || voiceReady || keyActive;
-        String s4Sub = s4
-                ? "已启用穿戴通信、语音直控或蓝牙钥匙"
-                : "点击前往连接手环 / 手表或配置米家语音";
+        boolean hasExternalChannel = wearActiveOrInstalled || voiceReady || keyActive;
+        boolean s4 = hasExternalChannel || standalonePhoneConfirmed;
+        String s4Sub;
+        if (hasExternalChannel) {
+            s4Sub = "已启用穿戴通信、语音直控或蓝牙钥匙";
+        } else if (standalonePhoneConfirmed) {
+            s4Sub = STANDALONE_PHONE_READY_SUBTITLE;
+        } else {
+            s4Sub = "支持小米手环 8 Pro–11、REDMI Watch 4–6、小米 / 华为 / vivo / 华米表及米家语音";
+        }
 
         int completed = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s3 ? 1 : 0) + (s4 ? 1 : 0);
         boolean show = shouldDisplayCard(forceShown, dismissed, completed);
@@ -122,7 +192,8 @@ final class OnboardingChecklistController {
         header.addView(dismissAction);
         ui.add(cardView, header, 0);
 
-        TextView hint = ui.text("按顺序点按未完成项快速跑通车控链路（可随时在设置页重新打开）",
+        TextView hint = ui.text(
+                "完成前 3 步即可独立使用纯手机座舱、下拉快捷磁贴、NFC 贴纸与能量账本；有手表 / 手环可继续第 4 步（设置页可重开）",
                 12, PhoneUiKit.MUTED, false);
         ui.add(cardView, hint, 3);
 
@@ -130,7 +201,7 @@ final class OnboardingChecklistController {
                 "1. 选择车辆品牌",
                 "2. 绑定官方小组件并允许车控",
                 "3. 加固后台无限制保活",
-                "4. 连接穿戴设备或语音助手"
+                "4. 连接穿戴或语音（可选 · 无表也能用）"
         };
         Runnable[] handlers = {
                 actions::chooseBrand,
@@ -163,10 +234,16 @@ final class OnboardingChecklistController {
 
             ui.add(cardView, row, i == 0 ? 10 : 6);
         }
+
+        standalonePhoneLink = ui.text(STANDALONE_PHONE_ACTION_TEXT, 12, PhoneUiKit.MINT, false);
+        standalonePhoneLink.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(2));
+        standalonePhoneLink.setOnClickListener(v -> markStandalonePhoneConfirmed());
+        ui.add(cardView, standalonePhoneLink, 6);
+
         TextView videoLink = ui.text(SocialFollowHub.ONBOARDING_VIDEO_LINK_TEXT, 12, PhoneUiKit.MINT, false);
-        videoLink.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(2));
+        videoLink.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(2));
         videoLink.setOnClickListener(v -> actions.openVideoTutorials());
-        ui.add(cardView, videoLink, 6);
+        ui.add(cardView, videoLink, 2);
         cardView.setVisibility(View.GONE);
         return cardView;
     }
@@ -185,6 +262,15 @@ final class OnboardingChecklistController {
         }
     }
 
+    void markStandalonePhoneConfirmed() {
+        if (prefs != null) {
+            prefs.edit().putBoolean(KEY_ONBOARDING_PHONE_STANDALONE, true).apply();
+        }
+        if (lastRawState != null) {
+            refresh(lastRawState);
+        }
+    }
+
     void dismiss() {
         forceShownThisSession = false;
         if (prefs != null) {
@@ -197,27 +283,37 @@ final class OnboardingChecklistController {
 
     void refresh(ChecklistState state) {
         if (cardView == null || state == null) return;
-        if (!state.visible()) {
+        lastRawState = state;
+        boolean standaloneConfirmed = prefs != null
+                && prefs.getBoolean(KEY_ONBOARDING_PHONE_STANDALONE, false);
+        boolean dismissed = prefs != null
+                && prefs.getBoolean(KEY_ONBOARDING_DISMISSED, false);
+        ChecklistState effective = state.withStandalonePhoneConfirmed(
+                standaloneConfirmed, dismissed, forceShownThisSession);
+        if (!effective.visible()) {
             cardView.setVisibility(View.GONE);
             return;
         }
         cardView.setVisibility(View.VISIBLE);
-        headerTitle.setText(state.completedCount() >= 4
+        headerTitle.setText(effective.completedCount() >= 4
                 ? "新手激活与保活体检 · 已全部就绪 (4/4)"
-                : "新手快速激活 · 已完成 " + state.completedCount() + "/4");
-        dismissAction.setText(state.completedCount() >= 4 ? "完成收起" : "收起");
+                : "新手快速激活 · 已完成 " + effective.completedCount() + "/4");
+        dismissAction.setText(effective.completedCount() >= 4 ? "完成收起" : "收起");
+        if (standalonePhoneLink != null) {
+            standalonePhoneLink.setVisibility(effective.step4ChannelDone() ? View.GONE : View.VISIBLE);
+        }
 
         boolean[] dones = {
-                state.step1BrandDone(),
-                state.step2WidgetControlDone(),
-                state.step3KeepAliveDone(),
-                state.step4ChannelDone()
+                effective.step1BrandDone(),
+                effective.step2WidgetControlDone(),
+                effective.step3KeepAliveDone(),
+                effective.step4ChannelDone()
         };
         String[] subs = {
-                state.step1Subtitle(),
-                state.step2Subtitle(),
-                state.step3Subtitle(),
-                state.step4Subtitle()
+                effective.step1Subtitle(),
+                effective.step2Subtitle(),
+                effective.step3Subtitle(),
+                effective.step4Subtitle()
         };
         for (int i = 0; i < 4; i++) {
             stepBadges[i].setText(dones[i] ? "✓" : "○");

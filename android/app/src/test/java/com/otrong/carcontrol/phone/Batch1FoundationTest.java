@@ -73,13 +73,14 @@ public final class Batch1FoundationTest {
         assertEquals("", expired);
     }
 
-    @Test public void onboardingChecklistTracksFourStepsAndAutoHidesWhenCompleteOrDismissed() {
+    @Test public void onboardingChecklistTracksFourStepsSupportsStandalonePhoneModeAndAutoHides() {
         var freshInstall = OnboardingChecklistController.evaluate(
                 true, "吉利银河", false, false, false, false,
                 false, VendorKeepAlive.RomFamily.XIAOMI_HYPEROS, false,
                 false, false, false, false, false);
         assertEquals(0, freshInstall.completedCount());
         assertTrue(freshInstall.visible());
+        assertTrue(freshInstall.step4Subtitle().contains("REDMI Watch 4–6"));
 
         var midSetup = OnboardingChecklistController.evaluate(
                 false, "吉利银河", false, true, false, true,
@@ -90,6 +91,21 @@ public final class Batch1FoundationTest {
         assertTrue(midSetup.step2WidgetControlDone());
         assertFalse(midSetup.step3KeepAliveDone());
         assertTrue(midSetup.visible());
+
+        // Pure-phone car owner with steps 1-3 complete can mark standalone phone mode to complete 4/4
+        var threeDoneNoWear = OnboardingChecklistController.evaluate(
+                false, "吉利银河", false, true, false, true,
+                true, VendorKeepAlive.RomFamily.XIAOMI_HYPEROS, true,
+                false, false, false, false, false);
+        assertEquals(3, threeDoneNoWear.completedCount());
+        assertFalse(threeDoneNoWear.step4ChannelDone());
+        assertTrue(threeDoneNoWear.visible());
+
+        var standaloneCompleted = threeDoneNoWear.withStandalonePhoneConfirmed(true, false, false);
+        assertEquals(4, standaloneCompleted.completedCount());
+        assertTrue(standaloneCompleted.step4ChannelDone());
+        assertTrue(standaloneCompleted.step4Subtitle().contains("纯手机独立模式"));
+        assertFalse(standaloneCompleted.visible());
 
         var allComplete = OnboardingChecklistController.evaluate(
                 false, "吉利银河", false, true, false, true,
