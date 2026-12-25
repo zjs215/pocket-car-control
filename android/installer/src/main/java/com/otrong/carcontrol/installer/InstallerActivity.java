@@ -2,7 +2,6 @@ package com.otrong.carcontrol.installer;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -30,7 +29,6 @@ import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -271,6 +269,7 @@ public final class InstallerActivity extends Activity {
                         if (bandController != null) bandController.refreshButtons();
                     }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
+                    @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
 
         watchController = new WatchInstallController(this, main, runner, new WatchInstallController.Host() {
@@ -300,6 +299,7 @@ public final class InstallerActivity extends Activity {
             }
             @Override public int accentColor() { return uiKit.palette().accent(); }
             @Override public int secondaryColor() { return uiKit.palette().muted(); }
+            @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
         releaseController = new ReleaseUpdateController(this, main, runner, new ReleaseUpdateController.Host() {
@@ -332,6 +332,7 @@ public final class InstallerActivity extends Activity {
                     workspaceTabs.setTabBadge(1, wearHasUpdate);
                 }
             }
+            @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
         bandController = new BandInstallController(this, main, bandDiagnostics, diagnosticsController, runner,
@@ -408,6 +409,7 @@ public final class InstallerActivity extends Activity {
                     @Override public void openBandAdvancedTools() {
                         InstallerActivity.this.openBandAdvancedToolsSheet();
                     }
+                    @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
     }
 
@@ -1352,22 +1354,18 @@ public final class InstallerActivity extends Activity {
             return;
         }
         List<WearableCatalog.ModelChoice> models = WearableCatalog.unrecognizedDeviceModelChoices();
-        String[] entries = new String[models.size()];
-        for (int i = 0; i < models.size(); i++) {
-            entries[i] = getString(models.get(i).titleRes());
+        List<InstallerBottomSheet.ChoiceItem> items = new ArrayList<>(models.size());
+        for (WearableCatalog.ModelChoice choice : models) {
+            String badge = getString(packageLabel(choice.profile().target));
+            items.add(new InstallerBottomSheet.ChoiceItem(
+                    getString(choice.titleRes()),
+                    getString(choice.subtitleRes()),
+                    badge,
+                    false));
         }
-        var choices = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, entries) {
-            @Override public View getView(int position, View recycled, ViewGroup parent) {
-                WearableCatalog.ModelChoice choice = models.get(position);
-                LinearLayout item = uiKit.column();
-                item.setPadding(dp(24), dp(10), dp(24), dp(10));
-                uiKit.add(item, uiKit.accentText(entries[position], 16f, true), 0);
-                uiKit.add(item, uiKit.mutedText(getString(choice.subtitleRes()), 13f), 3);
-                return item;
-            }
-        };
-        new AlertDialog.Builder(this).setTitle(R.string.wearable_unknown)
-                .setAdapter(choices, (dialog, index) -> {
+        InstallerBottomSheet.create(this, uiKit.palette())
+                .title(R.string.wearable_unknown)
+                .choices(items, index -> {
                     WearableProfile profile = models.get(index).profile();
                     showingCatalog = false;
                     catalogPreviousWearable = null;
@@ -1377,7 +1375,9 @@ public final class InstallerActivity extends Activity {
                     } else {
                         changeWearable(profile, null);
                     }
-                }).setNegativeButton(android.R.string.cancel, null).show();
+                })
+                .secondaryAction(android.R.string.cancel, null)
+                .show();
     }
 
     private void changeWearable(WearableProfile profile, String mac) {
@@ -1767,23 +1767,23 @@ public final class InstallerActivity extends Activity {
         setStatus(statusMessage);
         if (isFinishing()) return;
         if (installedTarget == InstallTarget.WATCH) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.wearable_install_complete)
-                    .setMessage(R.string.watch_install_connection_guide)
-                    .setPositiveButton(R.string.verify_in_companion,
-                            (dialog, which) -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion))
-                    .setNegativeButton(R.string.wearable_open_health_later, null)
+            InstallerBottomSheet.create(this, uiKit.palette())
+                    .title(R.string.wearable_install_complete)
+                    .message(R.string.watch_install_connection_guide)
+                    .primaryAction(R.string.verify_in_companion,
+                            () -> openCompanionForWearVerification(InstallTarget.WATCH, lastInstalledWearVersion))
+                    .secondaryAction(R.string.wearable_open_health_later, null)
                     .show();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.wearable_install_complete)
-                .setMessage(R.string.wearable_install_connection_guide)
-                .setPositiveButton(R.string.open_health, (dialog, which) -> launch(HEALTH_PACKAGES,
+        InstallerBottomSheet.create(this, uiKit.palette())
+                .title(R.string.wearable_install_complete)
+                .message(R.string.wearable_install_connection_guide)
+                .primaryAction(R.string.open_health, () -> launch(HEALTH_PACKAGES,
                         statusMessage + "\n" + getString(R.string.health_unavailable)))
-                .setNeutralButton(R.string.verify_in_companion,
-                        (dialog, which) -> openCompanionForWearVerification(installedTarget, lastInstalledWearVersion))
-                .setNegativeButton(R.string.wearable_open_health_later, null)
+                .tonalAction(R.string.verify_in_companion,
+                        () -> openCompanionForWearVerification(installedTarget, lastInstalledWearVersion))
+                .secondaryAction(R.string.wearable_open_health_later, null)
                 .show();
     }
 

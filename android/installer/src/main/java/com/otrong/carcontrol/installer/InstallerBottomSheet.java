@@ -463,6 +463,7 @@ final class InstallerBottomSheet {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private boolean applyWindowGlassBlur(Window window, boolean enabled) {
         if (Build.VERSION.SDK_INT < 31) return false;
         try {

@@ -3,7 +3,6 @@ package com.otrong.carcontrol.installer;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -91,6 +90,7 @@ final class BandInstallController {
         int accentColor();
         int secondaryColor();
         default void openBandAdvancedTools() {}
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record PreparedBand(BandSession session, InstallPackages.Selected selected) {}
@@ -346,7 +346,7 @@ final class BandInstallController {
         closeSession();
         if (nearbyBandPicker != null) nearbyBandPicker.close();
         String selected = WearableLog.address(addressText());
-        nearbyBandPicker = new NearbyBandPicker(activity, adapter, selected, diagnostics::hasMatchingLogAddress,
+        nearbyBandPicker = new NearbyBandPicker(activity, host.palette(), adapter, selected, diagnostics::hasMatchingLogAddress,
                 entry -> selectWearable(entry.name(), entry.address(), installAfter),
                 () -> host.withBluetooth(false, () -> pickBand(installAfter)));
         nearbyBandPicker.show();
@@ -484,16 +484,15 @@ final class BandInstallController {
         List<String> names = new ArrayList<>();
         for (BluetoothDevice device : devices) names.add(deviceLabel(device));
         if (allDevices != null) names.add(activity.getString(R.string.band_paired_show_other));
-        AlertDialog.Builder picker = new AlertDialog.Builder(activity).setTitle(R.string.band_device)
-                .setPositiveButton(R.string.band_claim_from_log,
-                        (dialog, which) -> host.requestLogClaim(installAfter))
-                .setNeutralButton(R.string.band_nearby,
-                        (dialog, which) -> host.withBluetooth(true, () -> searchBand(installAfter)))
-                .setNegativeButton(android.R.string.cancel, null);
+        InstallerBottomSheet sheet = InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_device)
+                .primaryAction(R.string.band_claim_from_log, () -> host.requestLogClaim(installAfter))
+                .tonalAction(R.string.band_nearby, () -> host.withBluetooth(true, () -> searchBand(installAfter)))
+                .secondaryAction(android.R.string.cancel, null);
         if (names.isEmpty()) {
-            picker.setMessage(R.string.band_paired_empty);
+            sheet.message(R.string.band_paired_empty);
         } else {
-            picker.setItems(names.toArray(new String[0]), (dialog, index) -> {
+            sheet.stringChoices(names.toArray(new String[0]), index -> {
                 if (allDevices != null && index == devices.size()) {
                     showPairedPicker(allDevices, null, installAfter);
                     return;
@@ -502,7 +501,7 @@ final class BandInstallController {
                 selectWearable(device.getName(), device.getAddress(), installAfter);
             });
         }
-        picker.show();
+        sheet.show();
     }
 
     @SuppressLint("MissingPermission")
@@ -568,18 +567,24 @@ final class BandInstallController {
     }
 
     void showMiFitnessGuide() {
-        new AlertDialog.Builder(activity).setTitle(R.string.band_health_help).setMessage(R.string.band_log_guide)
-                .setPositiveButton(R.string.open_health, (dialog, which) -> {
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_health_help)
+                .message(R.string.band_log_guide)
+                .primaryAction(R.string.open_health, () -> {
                     diagnostics.markWentToExportLog();
                     host.openMiFitness();
                 })
-                .setNegativeButton(android.R.string.cancel, null).show();
+                .secondaryAction(android.R.string.cancel, null)
+                .show();
     }
 
     void showBandPairSettings() {
-        new AlertDialog.Builder(activity).setTitle(R.string.band_pair_settings).setMessage(R.string.band_pair_guide)
-                .setPositiveButton(R.string.band_open_bluetooth_settings, (dialog, which) -> openBluetoothSettings())
-                .setNegativeButton(android.R.string.cancel, null).show();
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_pair_settings)
+                .message(R.string.band_pair_guide)
+                .primaryAction(R.string.band_open_bluetooth_settings, this::openBluetoothSettings)
+                .secondaryAction(android.R.string.cancel, null)
+                .show();
     }
 
     void openBluetoothSettings() {

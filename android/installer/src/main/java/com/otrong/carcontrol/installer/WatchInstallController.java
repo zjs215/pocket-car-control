@@ -1,7 +1,6 @@
 package com.otrong.carcontrol.installer;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.hardware.usb.UsbDevice;
 import android.os.Handler;
@@ -54,6 +53,7 @@ final class WatchInstallController {
         default void onWatchVersionProbed(String installedVersion) {}
         int accentColor();
         int secondaryColor();
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record WatchInstallOutcome(AppUpdate.Installed version, String selectedVersion, String message) {}
@@ -847,12 +847,11 @@ final class WatchInstallController {
     private void promptSignatureConflictReinstall(Runnable onConfirmUninstallAndReinstall) {
         host.setStatus("检测到手表已有不同签名的旧版腕上车控，确认卸载旧版后可一键重装。");
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.watch_signature_conflict_title)
-                .setMessage(R.string.watch_signature_conflict_body)
-                .setPositiveButton(R.string.watch_uninstall_and_reinstall,
-                        (dialog, which) -> onConfirmUninstallAndReinstall.run())
-                .setNegativeButton(android.R.string.cancel, null)
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.watch_signature_conflict_title)
+                .message(R.string.watch_signature_conflict_body)
+                .primaryAction(R.string.watch_uninstall_and_reinstall, onConfirmUninstallAndReinstall)
+                .secondaryAction(android.R.string.cancel, null)
                 .show();
     }
 

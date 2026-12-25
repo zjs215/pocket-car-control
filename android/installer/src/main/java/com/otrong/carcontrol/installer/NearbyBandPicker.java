@@ -2,7 +2,6 @@ package com.otrong.carcontrol.installer;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.le.BluetoothLeScanner;
@@ -12,13 +11,21 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.ArrayAdapter;
-import android.widget.CheckBox;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -29,7 +36,10 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-/** Discovers devices in the foreground and returns a device only after a user selection. */
+/**
+ * Discovers nearby Classic &amp; BLE wearable devices inside a 28dp HyperOS / MIUIX floating bottom
+ * sheet with a {@code SuperSwitch} filter and live RSSI signal badges.
+ */
 @SuppressLint("MissingPermission")
 final class NearbyBandPicker {
     private static final long DISCOVERY_LIMIT_MS = 16000;
@@ -37,25 +47,42 @@ final class NearbyBandPicker {
     private static final long RENDER_INTERVAL_MS = 250;
 
     record Entry(String address, String name, boolean paired, int signal) {
+        String displayTitle() {
+            return name.isEmpty() ? "未广播名称的设备" : name;
+        }
+
         String label() {
-            return (name.isEmpty() ? "未广播名称的设备" : name)
-                    + "\n" + address + (paired ? "  ·  已配对" : "");
+            return displayTitle() + "\n" + address + (paired ? "  ·  已配对" : "");
         }
     }
 
+    static String formatSignalBadge(int rssi, boolean paired) {
+        if (paired) {
+            return (rssi > -120 && rssi < 0) ? "已配对 · " + rssi + " dBm" : "已配对";
+        }
+        if (rssi > -120 && rssi < 0) {
+            return rssi + " dBm";
+        }
+        return "";
+    }
+
     private final Activity activity;
+    private final InstallerMiuixPrimitives.Palette palette;
     private final BluetoothAdapter bluetooth;
     private final String expectedAddress;
     private final Predicate<String> hasLogAddress;
     private final boolean reconnect;
     private final Consumer<Entry> select;
+    private final Runnable choosePaired;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Entry> devices = new HashMap<>();
     private final List<Entry> displayed = new ArrayList<>();
+    private final LinearLayout customPanel;
     private final TextView help;
-    private final CheckBox filterXiaomi;
-    private final ArrayAdapter<String> rows;
-    private final AlertDialog dialog;
+    private final Switch filterXiaomi;
+    private final LinearLayout rowsContainer;
+    private InstallerBottomSheet.Handle sheetHandle;
+    private Button rescanButton;
     private final Runnable endDiscovery = this::startLeFallback;
     private final Runnable endLe = this::finish;
     private final Runnable updateRows = this::render;
@@ -83,63 +110,120 @@ final class NearbyBandPicker {
         }
     };
 
-    NearbyBandPicker(Activity activity, BluetoothAdapter bluetooth, String expectedAddress,
-                     Predicate<String> hasLogAddress, Consumer<Entry> select, Runnable choosePaired) {
+    NearbyBandPicker(Activity activity,
+                     InstallerMiuixPrimitives.Palette palette,
+                     BluetoothAdapter bluetooth,
+                     String expectedAddress,
+                     Predicate<String> hasLogAddress,
+                     Consumer<Entry> select,
+                     Runnable choosePaired) {
         this.activity = activity;
+        this.palette = palette != null ? palette : InstallerMiuixPrimitives.paletteFor(false, true);
         this.bluetooth = bluetooth;
         this.expectedAddress = expectedAddress;
         this.reconnect = !expectedAddress.isEmpty();
         this.hasLogAddress = hasLogAddress;
         this.select = select;
+        this.choosePaired = choosePaired;
 
-        LinearLayout panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(20), dp(10), dp(20), 0);
+        customPanel = new LinearLayout(activity);
+        customPanel.setOrientation(LinearLayout.VERTICAL);
+
         help = new TextView(activity);
-        panel.addView(help);
-        filterXiaomi = new CheckBox(activity);
-        filterXiaomi.setText(R.string.band_scan_filter);
+        help.setTextColor(this.palette.muted());
+        help.setTextSize(13.5f);
+        help.setLineSpacing(dp(3), 1f);
+        customPanel.addView(help, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Zero-border tonal filter row with HyperOS SuperSwitch
+        LinearLayout filterRow = new LinearLayout(activity);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        filterRow.setPadding(dp(13), dp(9), dp(11), dp(9));
+        filterRow.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+                this.palette.tile(), 0, dp(15), 0f));
+
+        TextView filterLabel = new TextView(activity);
+        filterLabel.setText(R.string.band_scan_filter);
+        filterLabel.setTextColor(this.palette.ink());
+        filterLabel.setTextSize(13.5f);
+        filterRow.addView(filterLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        float density = activity.getResources().getDisplayMetrics().density;
+        filterXiaomi = new Switch(activity);
+        filterXiaomi.setContentDescription(activity.getString(R.string.band_scan_filter));
+        filterXiaomi.setShowText(false);
+        filterXiaomi.setSplitTrack(false);
+        filterXiaomi.setSwitchMinWidth(dp(46));
+        filterXiaomi.setThumbTextPadding(0);
+        filterXiaomi.setThumbDrawable(InstallerMiuixPrimitives.createSuperSwitchThumb(density));
+        filterXiaomi.setThumbTintList(null);
+        filterXiaomi.setTrackDrawable(InstallerMiuixPrimitives.createSuperSwitchTrack(
+                this.palette.accent(), this.palette.switchOff(), density));
+        filterXiaomi.setTrackTintList(null);
         filterXiaomi.setChecked(true);
         filterXiaomi.setOnCheckedChangeListener((button, checked) -> {
             render();
             if (!discovering && leCallback == null) showResultHelp();
         });
-        panel.addView(filterXiaomi);
-        ListView list = new ListView(activity);
-        rows = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1);
-        list.setAdapter(rows);
-        panel.addView(list, new LinearLayout.LayoutParams(-1, dp(156)));
-        list.setOnItemClickListener((parent, view, index, id) -> {
-            Entry entry = displayed.get(index);
-            close();
-            select.accept(entry);
-        });
-        dialog = new AlertDialog.Builder(activity)
-                .setTitle(R.string.band_nearby)
-                .setView(panel)
-                .setPositiveButton(R.string.band_paired_devices, (ignored, which) -> {
-                    close();
-                    choosePaired.run();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton(R.string.band_scan_again, null)
-                .create();
-        dialog.setOnDismissListener(ignored -> {
-            closed = true;
-            stopScanning();
-        });
+        filterRow.setOnClickListener(v -> filterXiaomi.setChecked(!filterXiaomi.isChecked()));
+        filterRow.addView(filterXiaomi, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        filterLp.topMargin = dp(10);
+        customPanel.addView(filterRow, filterLp);
+
+        rowsContainer = new LinearLayout(activity);
+        rowsContainer.setOrientation(LinearLayout.VERTICAL);
+
+        int maxListHeight = dp(216);
+        ScrollView listScroll = new ScrollView(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int capped = MeasureSpec.makeMeasureSpec(maxListHeight, MeasureSpec.AT_MOST);
+                super.onMeasure(widthMeasureSpec, capped);
+            }
+        };
+        listScroll.setVerticalScrollBarEnabled(false);
+        listScroll.addView(rowsContainer, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        listLp.topMargin = dp(10);
+        customPanel.addView(listScroll, listLp);
     }
 
     void show() {
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> start());
+        sheetHandle = InstallerBottomSheet.create(activity, palette)
+                .title(R.string.band_nearby)
+                .customView(customPanel, false)
+                .primaryAction(R.string.band_paired_devices, () -> {
+                    close();
+                    choosePaired.run();
+                })
+                .persistentTonalAction(R.string.band_scan_again, this::start)
+                .secondaryAction(android.R.string.cancel, null)
+                .onDismiss(ignored -> {
+                    closed = true;
+                    stopScanning();
+                })
+                .show();
+        if (sheetHandle.actionButtons().size() >= 2) {
+            rescanButton = sheetHandle.actionButtons().get(1);
+        }
         start();
     }
 
     void close() {
         closed = true;
         stopScanning();
-        if (dialog.isShowing()) dialog.dismiss();
+        if (sheetHandle != null) {
+            sheetHandle.dismiss();
+        }
     }
 
     private void start() {
@@ -148,7 +232,7 @@ final class NearbyBandPicker {
         devices.clear();
         render();
         help.setText(R.string.band_scan_running);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+        if (rescanButton != null) rescanButton.setEnabled(false);
         discovering = true;
         IntentFilter actions = new IntentFilter(BluetoothDevice.ACTION_FOUND);
         actions.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
@@ -200,7 +284,7 @@ final class NearbyBandPicker {
         if (closed) return;
         render();
         showResultHelp();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+        if (rescanButton != null) rescanButton.setEnabled(true);
     }
 
     private void showResultHelp() {
@@ -277,27 +361,96 @@ final class NearbyBandPicker {
 
     private void render() {
         cancelPendingRender();
-        displayed.clear();
+        List<Entry> next = new ArrayList<>();
         boolean onlyWearables = filterXiaomi.isChecked();
         for (Entry entry : devices.values()) {
-            if (!onlyWearables || matchesFilter(entry)) displayed.add(entry);
+            if (!onlyWearables || matchesFilter(entry)) next.add(entry);
         }
-        displayed.sort(Comparator.comparingInt(this::rank)
+        next.sort(Comparator.comparingInt(this::rank)
                 .thenComparing(Comparator.comparingInt(Entry::signal).reversed())
                 .thenComparing(Entry::address));
 
-        List<String> labels = new ArrayList<>(displayed.size());
-        boolean changed = displayed.size() != rows.getCount();
-        for (int index = 0; index < displayed.size(); index++) {
-            String label = displayed.get(index).label();
-            labels.add(label);
-            if (!changed && !label.equals(rows.getItem(index))) changed = true;
+        if (next.equals(displayed)) {
+            return;
         }
-        if (!changed) return;
-        rows.setNotifyOnChange(false);
-        rows.clear();
-        rows.addAll(labels);
-        rows.notifyDataSetChanged();
+        displayed.clear();
+        displayed.addAll(next);
+
+        rowsContainer.removeAllViews();
+        for (int i = 0; i < displayed.size(); i++) {
+            Entry entry = displayed.get(i);
+            View row = buildEntryCell(entry);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.topMargin = dp(7);
+            rowsContainer.addView(row, lp);
+        }
+    }
+
+    private View buildEntryCell(Entry entry) {
+        boolean highlighted = entry.address().equals(expectedAddress) || hasLogAddress.test(entry.address());
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setPadding(dp(13), dp(10), dp(13), dp(10));
+
+        int fill = highlighted ? palette.primaryTile() : palette.tile();
+        Drawable surface = new InstallerMiuixPrimitives.SquircleDrawable(fill, 0, dp(15), 0f);
+        Drawable mask = new InstallerMiuixPrimitives.SquircleDrawable(Color.WHITE, 0, dp(15), 0f);
+        row.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(InstallerMiuixPrimitives.rippleColor(palette)), surface, mask));
+        row.setClickable(true);
+        row.setFocusable(true);
+        InstallerMiuixPrimitives.attachSpringPress(row);
+        row.setOnClickListener(v -> {
+            close();
+            select.accept(entry);
+        });
+
+        LinearLayout copy = new LinearLayout(activity);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        TextView titleView = new TextView(activity);
+        titleView.setText(entry.displayTitle());
+        titleView.setTextSize(14.5f);
+        titleView.setTextColor(highlighted ? palette.accent() : palette.ink());
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        copy.addView(titleView);
+
+        TextView addrView = new TextView(activity);
+        addrView.setText(entry.address());
+        addrView.setTextSize(12f);
+        addrView.setTextColor(palette.muted());
+        LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addrLp.topMargin = dp(2);
+        copy.addView(addrView, addrLp);
+        row.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        String signalBadge = formatSignalBadge(entry.signal(), entry.paired());
+        if (!signalBadge.isEmpty()) {
+            TextView pill = new TextView(activity);
+            pill.setText(signalBadge);
+            pill.setTextSize(11f);
+            pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            pill.setTextColor(entry.paired() ? palette.success() : palette.accent());
+            pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+            pill.setBackground(new InstallerMiuixPrimitives.SquircleDrawable(
+                    entry.paired() ? palette.successTile() : palette.primaryTile(), 0, dp(99), 0f));
+            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pillLp.setMarginStart(dp(8));
+            row.addView(pill, pillLp);
+        }
+
+        TextView chevron = new TextView(activity);
+        chevron.setText("›");
+        chevron.setTextSize(18f);
+        chevron.setTextColor(palette.muted());
+        chevron.setPadding(dp(7), 0, 0, 0);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(chevron);
+        return row;
     }
 
     private boolean matchesFilter(Entry entry) {

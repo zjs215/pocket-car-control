@@ -158,4 +158,16 @@ public final class InstallerMiuixPrimitivesTest {
         assertFalse(WatchInstallController.shouldAutoCollapseWirelessSection(
                 WatchInstallController.UsbPresentation.COMPACT_IDLE, false));
     }
+
+    @Test
+    public void nearbyBandPickerFormatsSignalBadgeAndUnnamedFallbackCleanly() {
+        assertEquals("已配对 · -54 dBm", NearbyBandPicker.formatSignalBadge(-54, true));
+        assertEquals("已配对", NearbyBandPicker.formatSignalBadge(Short.MIN_VALUE, true));
+        assertEquals("-68 dBm", NearbyBandPicker.formatSignalBadge(-68, false));
+        assertEquals("", NearbyBandPicker.formatSignalBadge(0, false));
+
+        NearbyBandPicker.Entry unnamed = new NearbyBandPicker.Entry("A2:10:20:30:40:01", "", true, -60);
+        assertEquals("未广播名称的设备", unnamed.displayTitle());
+        assertEquals("未广播名称的设备\nA2:10:20:30:40:01  ·  已配对", unnamed.label());
+    }
 }
