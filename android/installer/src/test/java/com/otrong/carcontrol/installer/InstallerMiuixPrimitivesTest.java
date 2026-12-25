@@ -72,7 +72,7 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
-    public void superellipseGeometryAndHeaderCollapseScaleClampCleanly() {
+    public void superellipseGeometryHeaderCollapseAndScrollInterpolationClampCleanly() {
         assertEquals(0f, InstallerMiuixPrimitives.clampedCornerRadius(0f, 100f, 23f), 0.001f);
         assertEquals(20f, InstallerMiuixPrimitives.clampedCornerRadius(40f, 120f, 28f), 0.001f);
         assertEquals(23f, InstallerMiuixPrimitives.clampedCornerRadius(300f, 200f, 23f), 0.001f);
@@ -84,6 +84,12 @@ public final class InstallerMiuixPrimitivesTest {
         assertEquals(1.0f, InstallerMiuixPrimitives.headerTitleScale(0f), 0.001f);
         assertEquals(0.95f, InstallerMiuixPrimitives.headerTitleScale(0.5f), 0.001f);
         assertEquals(0.90f, InstallerMiuixPrimitives.headerTitleScale(1.0f), 0.001f);
+
+        assertEquals(20, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0f));
+        assertEquals(70, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0.5f));
+        assertEquals(120, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 1f));
+        assertEquals(0xFF000000, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 0f));
+        assertEquals(0xFFFFFFFF, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 1f));
     }
 
     @Test
@@ -141,6 +147,61 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
+    public void twoTabSwipeDeckAndLiquidGlassBottomNavBarPhysicsMatchHyperOsRules() {
+        // 1. 2-tab swipe deck clamping & fling/displacement settle rules
+        assertEquals(0, InstallerTwoTabDeck.tabIndex(InstallerActivity.WorkspaceTab.PHONE));
+        assertEquals(1, InstallerTwoTabDeck.tabIndex(InstallerActivity.WorkspaceTab.WEARABLE));
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE, InstallerTwoTabDeck.tabAt(0));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE, InstallerTwoTabDeck.tabAt(1));
+        assertEquals(0f, InstallerTwoTabDeck.clampDeckPosition(-0.4f), 0.001f);
+        assertEquals(1f, InstallerTwoTabDeck.clampDeckPosition(1.5f), 0.001f);
+
+        // Quick leftward fling (negative vx) switches from PHONE (0) to WEARABLE (1)
+        assertEquals(1, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.12f, -680f, 300f));
+        // Quick rightward fling (positive vx) switches from WEARABLE (1) back to PHONE (0)
+        assertEquals(0, InstallerTwoTabDeck.resolveSettleTabIndex(1, 0.88f, 680f, 300f));
+        // Displacement threshold (>= 0.36) switches without fling; short drag snaps back
+        assertEquals(1, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.42f, 0f, 300f));
+        assertEquals(0, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.20f, 0f, 300f));
+
+        // 2. Bottom frosted-glass navigation bar geometry & PR #438 decoupled resting pill physics
+        float cellW = InstallerBottomNavBar.computeCellWidthPx(320, 10, 8);
+        assertEquals(146f, cellW, 0.001f);
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
+                InstallerBottomNavBar.resolveTappedTab(60f, 320, 10, 8, false));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
+                InstallerBottomNavBar.resolveTappedTab(260f, 320, 10, 8, false));
+
+        // PR #438 rule: direct taps & upper page swipes keep lift == 0f (no transparent flash)
+        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionLift(0.5f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.computeDeckMotionStretch(0.5f) > 0.05f);
+        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionStretch(0f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.computeTapGlideStretch(0.5f, 1f) > 0.05f);
+
+        // Hermite smoothstep cross-fade on press-hold/scrub droplet lens
+        assertEquals(0f, InstallerBottomNavBar.computeLensOverlayAlpha(0f), 0.0001f);
+        assertEquals(0.5f, InstallerBottomNavBar.computeLensOverlayAlpha(0.15f), 0.01f);
+        assertEquals(1f, InstallerBottomNavBar.computeLensOverlayAlpha(0.35f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.15f));
+        assertFalse(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.5f));
+
+        // Concentric full-stadium corner radius (radius == min(w, h) * 0.5f)
+        float[] bounds = new float[5];
+        InstallerBottomNavBar.computeLensBounds(bounds, 320, 116, 10, 8, 96, 0f, 0f, 0f, false);
+        assertEquals(48f, bounds[4], 0.01f);
+
+        // 3-tier render fallback
+        assertEquals(InstallerBottomNavBar.TIER_AGSL_REFRACTION,
+                InstallerBottomNavBar.resolveLensRenderTier(34, true, true, true));
+        assertEquals(InstallerBottomNavBar.TIER_CLEAR_MAGNIFIED_DROPLET,
+                InstallerBottomNavBar.resolveLensRenderTier(31, true, true, false));
+        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
+                InstallerBottomNavBar.resolveLensRenderTier(29, true, true, false));
+        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
+                InstallerBottomNavBar.resolveLensRenderTier(34, false, true, true));
+    }
+
+    @Test
     public void watchUsbHardwareReactivePresentationElevatesCradleAndFoldsWirelessCleanly() {
         assertEquals(WatchInstallController.UsbPresentation.HIDDEN,
                 WatchInstallController.resolveUsbPresentation(
@@ -180,7 +241,7 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
-    public void startupNeverTouchesSystemBarsBeforeSetContentViewAndIsolatesSceneLayer() throws IOException {
+    public void startupNeverTouchesSystemBarsBeforeSetContentViewAndWiresBottomGlassNav() throws IOException {
         assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(false, true));
         assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, false));
         assertTrue(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, true));
@@ -207,7 +268,7 @@ public final class InstallerMiuixPrimitivesTest {
                 onCreateBody.contains("applySystemBarAppearance("));
 
         int createScreenStart = activitySrc.indexOf("private void createScreen()");
-        int createScreenEnd = activitySrc.indexOf("private TextView createPinnedTopGlassBar()", createScreenStart);
+        int createScreenEnd = activitySrc.indexOf("private TextView createPinnedTopGlassBar(", createScreenStart);
         assertTrue("createScreen boundaries must exist", createScreenStart >= 0 && createScreenEnd > createScreenStart);
         String createScreenBody = activitySrc.substring(createScreenStart, createScreenEnd);
         int setContentIdx = createScreenBody.indexOf("setContentView(rootFrame);");
@@ -219,8 +280,14 @@ public final class InstallerMiuixPrimitivesTest {
                 activitySrc.contains("topBlurView.setSourceView(sceneLayer);"));
         assertTrue("bottomBlurView must sample dedicated sceneLayer",
                 activitySrc.contains("bottomBlurView.setSourceView(sceneLayer);"));
+        assertTrue("bottomNavBar must sample dedicated sceneLayer for live frosted glass",
+                activitySrc.contains("bottomNavBar.setBackdropBlurSource(sceneLayer);"));
+        assertTrue("tabDeck must host 1:1 horizontal swipe pages inside sceneLayer",
+                activitySrc.contains("sceneLayer.addView(tabDeck"));
         assertFalse("BackdropBlurView must never sample ScrollView directly",
-                activitySrc.contains(".setSourceView(scroll)"));
+                activitySrc.contains(".setSourceView(scroll)")
+                        || activitySrc.contains(".setSourceView(phoneScroll)")
+                        || activitySrc.contains(".setSourceView(wearScroll)"));
     }
 
     @Test

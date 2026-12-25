@@ -278,6 +278,8 @@
     <string name="watch_accepted">手表报告安装成功。请确认手表蓝牙已开启，在手表应用列表查看所安装的应用。</string>
     <string name="nav_tab_phone">1. 手机主应用</string>
     <string name="nav_tab_wearable">2. 穿戴端安装</string>
+    <string name="bottom_nav_phone">手机</string>
+    <string name="bottom_nav_wearable">穿戴</string>
     <string name="header_readiness_missing">手机待装</string>
     <string name="header_readiness_update">手机可更 v%1$s</string>
     <string name="header_readiness_setup">待绑车辆</string>

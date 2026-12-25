@@ -249,6 +249,28 @@ final class InstallerMiuixPrimitives {
         return 1.0f - 0.10f * clamped;
     }
 
+    static int interpolateScrollY(int phoneScrollY, int wearScrollY, float deckPosition) {
+        float t = Math.max(0f, Math.min(1f, deckPosition));
+        return Math.max(0, Math.round(phoneScrollY + (wearScrollY - phoneScrollY) * t));
+    }
+
+    static int blendArgb(int fromColor, int toColor, float fraction) {
+        float t = Math.max(0f, Math.min(1f, fraction));
+        int a1 = (fromColor >>> 24) & 0xFF;
+        int r1 = (fromColor >>> 16) & 0xFF;
+        int g1 = (fromColor >>> 8) & 0xFF;
+        int b1 = fromColor & 0xFF;
+        int a2 = (toColor >>> 24) & 0xFF;
+        int r2 = (toColor >>> 16) & 0xFF;
+        int g2 = (toColor >>> 8) & 0xFF;
+        int b2 = toColor & 0xFF;
+        int a = Math.round(a1 + (a2 - a1) * t);
+        int r = Math.round(r1 + (r2 - r1) * t);
+        int g = Math.round(g1 + (g2 - g1) * t);
+        int b = Math.round(b1 + (b2 - b1) * t);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
     static float clampedCornerRadius(float width, float height, float requestedRadiusPx) {
         if (width <= 0f || height <= 0f || requestedRadiusPx <= 0f) {
             return 0f;
