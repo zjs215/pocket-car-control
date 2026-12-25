@@ -1,0 +1,97 @@
+package com.otrong.carcontrol.installer;
+
+import android.content.res.Configuration;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
+
+public final class InstallerMiuixPrimitivesTest {
+
+    @Test
+    public void themeModeParsingAndCyclingCoversSystemDayAndNight() {
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.SYSTEM,
+                InstallerMiuixPrimitives.ThemeMode.fromKey(null));
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.SYSTEM,
+                InstallerMiuixPrimitives.ThemeMode.fromKey("unknown"));
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.DAY,
+                InstallerMiuixPrimitives.ThemeMode.fromKey(" day "));
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.NIGHT,
+                InstallerMiuixPrimitives.ThemeMode.fromKey("NIGHT"));
+
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.DAY,
+                InstallerMiuixPrimitives.nextThemeMode(InstallerMiuixPrimitives.ThemeMode.SYSTEM));
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.NIGHT,
+                InstallerMiuixPrimitives.nextThemeMode(InstallerMiuixPrimitives.ThemeMode.DAY));
+        assertEquals(InstallerMiuixPrimitives.ThemeMode.SYSTEM,
+                InstallerMiuixPrimitives.nextThemeMode(InstallerMiuixPrimitives.ThemeMode.NIGHT));
+
+        assertTrue(InstallerMiuixPrimitives.resolveIsDay(
+                InstallerMiuixPrimitives.ThemeMode.DAY, Configuration.UI_MODE_NIGHT_YES));
+        assertFalse(InstallerMiuixPrimitives.resolveIsDay(
+                InstallerMiuixPrimitives.ThemeMode.NIGHT, Configuration.UI_MODE_NIGHT_NO));
+        assertTrue(InstallerMiuixPrimitives.resolveIsDay(
+                InstallerMiuixPrimitives.ThemeMode.SYSTEM, Configuration.UI_MODE_NIGHT_NO));
+        assertFalse(InstallerMiuixPrimitives.resolveIsDay(
+                InstallerMiuixPrimitives.ThemeMode.SYSTEM, Configuration.UI_MODE_NIGHT_YES));
+    }
+
+    @Test
+    public void paletteEnforcesHyperBlueAccentsAndZeroNestedInnerTileBorders() {
+        InstallerMiuixPrimitives.Palette dayGlass = InstallerMiuixPrimitives.paletteFor(true, true);
+        InstallerMiuixPrimitives.Palette daySolid = InstallerMiuixPrimitives.paletteFor(true, false);
+        InstallerMiuixPrimitives.Palette nightGlass = InstallerMiuixPrimitives.paletteFor(false, true);
+        InstallerMiuixPrimitives.Palette nightSolid = InstallerMiuixPrimitives.paletteFor(false, false);
+
+        assertEquals(InstallerMiuixPrimitives.HYPER_BLUE_DAY, dayGlass.accent());
+        assertEquals(InstallerMiuixPrimitives.HYPER_BLUE_NIGHT_GLASS, nightGlass.accent());
+        assertEquals(InstallerMiuixPrimitives.HYPER_BLUE_DARK, nightSolid.accent());
+
+        // PR #442 tonal elevation: inner tiles strictly have zero stroke across all theme permutations
+        assertEquals(0, dayGlass.innerTileStroke());
+        assertEquals(0, daySolid.innerTileStroke());
+        assertEquals(0, nightGlass.innerTileStroke());
+        assertEquals(0, nightSolid.innerTileStroke());
+
+        // Outer cards receive specular glass rim only when frosted glass is enabled
+        assertNotEquals(0, dayGlass.outerCardStroke());
+        assertNotEquals(0, nightGlass.outerCardStroke());
+        assertEquals(0, daySolid.outerCardStroke());
+        assertEquals(0, nightSolid.outerCardStroke());
+    }
+
+    @Test
+    public void superellipseGeometryAndHeaderCollapseScaleClampCleanly() {
+        assertEquals(0f, InstallerMiuixPrimitives.clampedCornerRadius(0f, 100f, 23f), 0.001f);
+        assertEquals(20f, InstallerMiuixPrimitives.clampedCornerRadius(40f, 120f, 28f), 0.001f);
+        assertEquals(23f, InstallerMiuixPrimitives.clampedCornerRadius(300f, 200f, 23f), 0.001f);
+        assertEquals(23f * 0.62f, InstallerMiuixPrimitives.controlArmOffset(23f), 0.001f);
+
+        assertEquals(0f, InstallerMiuixPrimitives.headerCollapseFraction(-10, 64), 0.001f);
+        assertEquals(0.5f, InstallerMiuixPrimitives.headerCollapseFraction(32, 64), 0.001f);
+        assertEquals(1.0f, InstallerMiuixPrimitives.headerCollapseFraction(180, 64), 0.001f);
+        assertEquals(1.0f, InstallerMiuixPrimitives.headerTitleScale(0f), 0.001f);
+        assertEquals(0.95f, InstallerMiuixPrimitives.headerTitleScale(0.5f), 0.001f);
+        assertEquals(0.90f, InstallerMiuixPrimitives.headerTitleScale(1.0f), 0.001f);
+    }
+
+    @Test
+    public void bottomSheetSurfaceAndSixDigitPinSanitizerBehaveDeterministically() {
+        int dayBlur = InstallerBottomSheet.resolveSheetSurfaceColor(true, true, true);
+        int dayFallback = InstallerBottomSheet.resolveSheetSurfaceColor(true, true, false);
+        int nightSolid = InstallerBottomSheet.resolveSheetSurfaceColor(false, false, true);
+
+        assertTrue(((dayBlur >>> 24) & 0xFF) < ((dayFallback >>> 24) & 0xFF));
+        assertEquals(0xFF, (nightSolid >>> 24) & 0xFF);
+
+        assertEquals("048291", InstallerUiKit.sanitizePinDigits(" 04-82a9199 "));
+        assertEquals("", InstallerUiKit.sanitizePinDigits(null));
+        assertEquals(-1, InstallerUiKit.activePinSlotIndex(2, false));
+        assertEquals(0, InstallerUiKit.activePinSlotIndex(0, true));
+        assertEquals(3, InstallerUiKit.activePinSlotIndex(3, true));
+        assertEquals(5, InstallerUiKit.activePinSlotIndex(6, true));
+    }
+}
