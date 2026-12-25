@@ -435,3 +435,156 @@ test('charging ETA phrases resolve purple charging dot color while finished or u
   assert.equal(resolveMotionDotColor('已充满', false), 0x8999a6)
   assert.equal(resolveMotionDotColor('未充电', false), 0x8999a6)
 })
+
+test('Zepp multi-vehicle switching, same-brand vehicleId config sync, and switch timeout recovery', async () => {
+  const sentPayloads = []
+  let replyMode = 'normal'
+  let nowMs = 50000
+  let timerSeq = 1
+  const timers = new Map()
+
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.2.0',
+    appVersionCode: 2,
+    schedule(fn, ms) {
+      const id = timerSeq++
+      timers.set(id, { due: nowMs + ms, fn })
+      return id
+    },
+    cancelSchedule(id) {
+      timers.delete(id)
+    },
+    now: () => nowMs,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') {
+          return { ok: true, state: 'paired', node: 'zepp:8716544' }
+        }
+        if (req.method === 'BAND_MESSAGE') {
+          const msg = JSON.parse(req.payload)
+          sentPayloads.push(msg)
+          if (msg.type === 'hello') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'hello-reply',
+                protocol: 1,
+                phoneApp: '0.10.2',
+                brand: 'ZEEKR',
+                brandName: '极氪',
+                vehicleId: 'veh_z007',
+                vehicleType: 'car',
+                features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack', 'switch_vehicle']
+              })]
+            }
+          }
+          if (msg.type === 'status') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                brand: 'ZEEKR',
+                brandName: '极氪',
+                vehicleId: 'veh_z007',
+                vehicleType: 'car',
+                vehicleName: '极氪 007',
+                mapped: ['lock'],
+                available: ['lock'],
+                vehicles: [
+                  { id: 'veh_z007', name: '极氪 007', type: 'car', metric: '518 km' },
+                  { id: 'veh_z7x', name: '极氪 7X', type: 'car', metric: '605 km' }
+                ],
+                vehicle: { totalKm: 518, electricPercent: 84, updatedAt: 1700003000000, updatedLabel: '刚刚' }
+              })]
+            }
+          }
+          if (msg.type === 'switch_vehicle') {
+            if (replyMode === 'timeout') {
+              return { ok: true, state: 'paired', messages: [] }
+            }
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                message: '已切换至极氪 7X',
+                brand: 'ZEEKR',
+                brandName: '极氪',
+                vehicleId: 'veh_z7x',
+                vehicleType: 'car',
+                vehicleName: '极氪 7X',
+                mapped: ['lock', 'trunk'],
+                available: ['lock', 'trunk'],
+                vehicles: [
+                  { id: 'veh_z007', name: '极氪 007', type: 'car', metric: '518 km' },
+                  { id: 'veh_z7x', name: '极氪 7X', type: 'car', metric: '605 km' }
+                ],
+                vehicle: { totalKm: 605, electricPercent: 91, updatedAt: 1700003010000, updatedLabel: '刚刚' }
+              })]
+            }
+          }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 25))
+
+  assert.equal(ctrl.getState().canSwitchVehicles, true)
+  assert.equal(ctrl.getState().vehicleTitleDisplay, '极氪 007 ▾')
+
+  // 1. Timeout during switch_vehicle recovers cleanly and unlocks state
+  replyMode = 'timeout'
+  assert.equal(ctrl.selectVehicle('veh_z7x'), true)
+  assert.equal(ctrl.getState().switchingVehicleId, 'veh_z7x')
+  for (const [id, item] of [...timers.entries()]) {
+    if (item.due <= nowMs + 10000) {
+      timers.delete(id)
+      nowMs = item.due
+      item.fn()
+    }
+  }
+  assert.equal(ctrl.getState().switchingVehicleId, '')
+  assert.equal(ctrl.getState().toastText, '切换车辆超时，请重试')
+
+  // 2. Retry switch_vehicle succeeds
+  replyMode = 'normal'
+  assert.equal(ctrl.selectVehicle('veh_z7x'), true)
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(ctrl.getState().vehicleId, 'veh_z7x')
+  assert.equal(ctrl.getState().vehicleName, '极氪 7X')
+  assert.equal(ctrl.getState().slots.length, 2)
+
+  // 3. Phone-initiated same-brand switch (ZEEKR -> ZEEKR, different vehicleId) triggers status pull
+  const beforePushCount = sentPayloads.length
+  ctrl.onSidePush({
+    type: 'PHONE_PUSH',
+    messages: [JSON.stringify({
+      v: 1,
+      id: 'cfg_same_brand_switch',
+      type: 'config',
+      brand: 'ZEEKR',
+      brandName: '极氪',
+      vehicleId: 'veh_z007',
+      vehicleName: '极氪 007'
+    })]
+  })
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(sentPayloads.length, beforePushCount + 1)
+  assert.equal(sentPayloads.at(-1).type, 'status')
+  assert.equal(ctrl.getState().vehicleId, 'veh_z007')
+  ctrl.onDestroy()
+})

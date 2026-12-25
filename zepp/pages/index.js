@@ -179,12 +179,18 @@ Page({
       x: 0,
       y: 0,
       w: W,
-      h: Math.max(H, px(920)),
+      h: Math.max(H, px(980)),
       color: p.bg
     }))
 
     if (v.confirmVisible) {
       this.renderConfirmOverlay(v, W, H, isRound, p, ctrl)
+      this.renderToast(v, W, isRound, p)
+      return
+    }
+
+    if (v.vehiclePickerOpen) {
+      this.renderVehiclePicker(v, W, H, sidePad, contentW, topPad, isRound, p, ctrl)
       this.renderToast(v, W, isRound, p)
       return
     }
@@ -208,19 +214,31 @@ Page({
     const showGear = v.showSettings !== false || v.needsPairingCard
     const gearSize = px(48)
     const headerW = showGear ? (contentW - gearSize - px(10)) : contentW
-    if (v.showTitle !== false) {
-      this.track(createWidget(widget.TEXT, {
+    if (v.showTitle !== false || v.canSwitchVehicles) {
+      const titleWidget = this.track(createWidget(widget.TEXT, {
         x: sidePad,
         y: cursorY,
         w: headerW,
         h: px(32),
-        text: v.vehicleName,
+        text: v.vehicleTitleDisplay || v.vehicleName,
         text_size: px(Math.round(24 * fontScale)),
         color: p.ink,
         align_h: align.LEFT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
       }))
+      if (v.canSwitchVehicles) {
+        let titleDownAt = 0
+        titleWidget.addEventListener(event.CLICK_DOWN, function () {
+          titleDownAt = Date.now()
+        })
+        titleWidget.addEventListener(event.CLICK_UP, function () {
+          const heldMs = titleDownAt > 0 ? (Date.now() - titleDownAt) : 0
+          titleDownAt = 0
+          if (heldMs >= 520) ctrl.cycleNextVehicle()
+          else ctrl.openVehiclePicker()
+        })
+      }
     }
 
     const dotColor = v.connectionOnline ? p.success : (v.bridgeState === 'pair_pending' ? p.warning : p.muted)
@@ -775,6 +793,110 @@ Page({
     }))
   },
 
+  renderVehiclePicker(v, W, _H, sidePad, contentW, topPad, isRound, p, ctrl) {
+    let y = topPad
+    this.track(createWidget(widget.BUTTON, {
+      x: sidePad,
+      y: y,
+      w: px(112),
+      h: px(44),
+      radius: px(22),
+      text: '← 返回',
+      text_size: px(20),
+      color: p.ink,
+      normal_color: p.cardBg,
+      press_color: p.cardPress,
+      click_func: function () { ctrl.closeVehiclePicker() }
+    }))
+    this.track(createWidget(widget.TEXT, {
+      x: sidePad + px(122),
+      y: y,
+      w: contentW - px(122),
+      h: px(44),
+      text: '切换车辆',
+      text_size: px(24),
+      color: p.ink,
+      align_h: align.LEFT,
+      align_v: align.CENTER_V
+    }))
+    y += px(52)
+
+    this.track(createWidget(widget.TEXT, {
+      x: sidePad,
+      y: y,
+      w: contentW,
+      h: px(26),
+      text: v.vehicleSwitchSummary || '',
+      text_size: px(18),
+      color: p.muted,
+      align_h: align.LEFT,
+      align_v: align.CENTER_V,
+      text_style: text_style.ELLIPSIS
+    }))
+    y += px(34)
+
+    const list = Array.isArray(v.vehicles) ? v.vehicles : []
+    for (let i = 0; i < list.length; i++) {
+      const car = list[i]
+      const cardH = px(78)
+      const cardBg = this.track(createWidget(widget.FILL_RECT, {
+        x: sidePad,
+        y: y,
+        w: contentW,
+        h: cardH,
+        radius: px(20),
+        color: car.active ? p.cardActive : p.cardBg
+      }))
+      const tagW = px(74)
+      const nameWidget = this.track(createWidget(widget.TEXT, {
+        x: sidePad + px(16),
+        y: y + px(10),
+        w: contentW - tagW - px(28),
+        h: px(30),
+        text: (car.active ? '✓ ' : '') + car.name,
+        text_size: px(21),
+        color: p.ink,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      const tagWidget = this.track(createWidget(widget.TEXT, {
+        x: sidePad + contentW - tagW - px(14),
+        y: y + px(10),
+        w: tagW,
+        h: px(30),
+        text: car.switching ? '切换中' : (car.active ? '当前' : '切换'),
+        text_size: px(18),
+        color: car.active ? p.accent : p.muted,
+        align_h: align.RIGHT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      const subWidget = this.track(createWidget(widget.TEXT, {
+        x: sidePad + px(16),
+        y: y + px(42),
+        w: contentW - px(32),
+        h: px(24),
+        text: car.subtitle || '',
+        text_size: px(17),
+        color: p.muted,
+        align_h: align.LEFT,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      const selectFn = (function (targetId) {
+        return function () { ctrl.selectVehicle(targetId) }
+      })(car.id)
+      cardBg.addEventListener(event.CLICK_UP, selectFn)
+      nameWidget.addEventListener(event.CLICK_UP, selectFn)
+      tagWidget.addEventListener(event.CLICK_UP, selectFn)
+      subWidget.addEventListener(event.CLICK_UP, selectFn)
+      y += cardH + px(10)
+    }
+
+    this.addBottomSpacer(y, W, isRound, p)
+  },
+
   renderSettingsOverlay(v, W, _H, sidePad, contentW, topPad, isRound, p, ctrl) {
     let y = topPad
     this.track(createWidget(widget.BUTTON, {
@@ -803,7 +925,14 @@ Page({
     }))
     y += px(58)
 
-    const items = [
+    const items = []
+    if (v.canSwitchVehicles) {
+      items.push({
+        label: '切换车辆 · ' + v.vehicleName + '（' + v.vehicles.length + '）',
+        onClick: function () { ctrl.openVehiclePicker() }
+      })
+    }
+    items.push(
       {
         label: '穿戴布局 · ' + (v.useTwoPage ? '双屏' : '单屏'),
         onClick: function () { ctrl.setTwoPageEnabled(!v.useTwoPage) }
@@ -831,7 +960,7 @@ Page({
           }
         }
       }
-    ]
+    )
 
     for (let i = 0; i < items.length; i++) {
       const entry = items[i]

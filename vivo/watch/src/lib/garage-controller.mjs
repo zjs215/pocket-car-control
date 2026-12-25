@@ -22,10 +22,13 @@ import {
   PHONE_CONFIRM_POLL_MS,
   PROTOCOL_VERSION,
   REQUEST_TIMEOUT_MS,
+  TIER3_CONFIRM_ACTION,
+  TIER3_CONFIRM_TOKEN,
   createWearGarageSession,
   formatControlLabel,
   formatVehicleDisplay,
   normalizeAutoExit,
+  parseWearVehicleList,
   resolveControlDirections
 } from './wear-session-core.mjs'
 
@@ -37,8 +40,11 @@ export {
   PHONE_CONFIRM_POLL_MS,
   PROTOCOL_VERSION,
   REQUEST_TIMEOUT_MS,
+  TIER3_CONFIRM_ACTION,
+  TIER3_CONFIRM_TOKEN,
   formatControlLabel,
   formatVehicleDisplay,
+  parseWearVehicleList,
   resolveControlDirections
 }
 
@@ -104,7 +110,16 @@ export function createGarageController(options) {
     showTitle: true,
     showSettings: true,
     textScale: 'M',
+    vehicleId: '',
+    vehicleType: 'car',
+    vehicleGuard: '',
+    vehicles: [],
+    canSwitchVehicles: false,
     vehicleName: '我的座驾',
+    vehicleTitleDisplay: '我的座驾',
+    vehicleSwitchSummary: '我的座驾',
+    vehiclePickerOpen: false,
+    switchingVehicleId: '',
     connectionText: '等待连接',
     connectionOnline: false,
     heroValue: '—',
@@ -433,6 +448,10 @@ export function createGarageController(options) {
     setDeviceType: setDeviceType,
     tapRefresh: tapRefresh,
     tapEmptySetup: tapEmptySetup,
+    openVehiclePicker: session.openVehiclePicker,
+    closeVehiclePicker: session.closeVehiclePicker,
+    selectVehicle: session.selectVehicle,
+    cycleNextVehicle: session.cycleNextVehicle,
     tapSlot: session.tapSlot,
     holdStart: session.holdStart,
     holdCancel: session.holdCancel,
