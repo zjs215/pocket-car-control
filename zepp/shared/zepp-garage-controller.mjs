@@ -66,10 +66,10 @@ export function createZeppGarageController(options) {
   const clock = typeof cfg.now === 'function' ? cfg.now : function () { return Date.now() }
   const nowDateFn = typeof cfg.nowDate === 'function' ? cfg.nowDate : function () { return new Date(clock()) }
 
-  const appVersion = typeof cfg.appVersion === 'string' && cfg.appVersion.trim() ? cfg.appVersion.trim() : '0.1.0'
+  const appVersion = typeof cfg.appVersion === 'string' && cfg.appVersion.trim() ? cfg.appVersion.trim() : '0.2.0'
   const appVersionCode = typeof cfg.appVersionCode === 'number' && cfg.appVersionCode > 0
     ? Math.floor(cfg.appVersionCode)
-    : 1
+    : 2
   const deviceName = typeof cfg.deviceName === 'string' && cfg.deviceName.trim()
     ? cfg.deviceName.trim()
     : 'Amazfit 手表'
