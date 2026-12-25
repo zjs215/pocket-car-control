@@ -459,6 +459,7 @@ final class ProximityMonitorRuntime {
                                                       GarageApp app,
                                                       int noticeId,
                                                       Supplier<Notification> notificationSupplier) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
         if (locationForeground) return true;
         if (app == null || !app.phoneVisible()) {
             triedLocationForeground = false;
