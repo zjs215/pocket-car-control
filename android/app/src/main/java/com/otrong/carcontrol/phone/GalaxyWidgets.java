@@ -690,7 +690,7 @@ class GalaxyWidgets implements BrandAdapter {
                         hasSystemConfigure(card),
                         card.validReading,
                         showsUnavailable(card),
-                        hasNormalLayout(card) && tree.loading(card.view));
+                        hasNormalLayout(card) && effectiveCardLoading(card));
     }
 
     private static Bundle configureActivityOptions() {
@@ -864,7 +864,7 @@ class GalaxyWidgets implements BrandAdapter {
         Card card = primary();
         if (card == null) return false;
         // A ViewFlipper can change pages without a RemoteViews update.
-        boolean readable = card.validReading && hasNormalLayout(card) && !tree.loading(card.view);
+        boolean readable = card.validReading && hasNormalLayout(card) && !effectiveCardLoading(card);
         return card.plug.observe(readable ? tree.plugObservation(card.view) : null, SystemClock.elapsedRealtime());
     }
 
@@ -876,7 +876,7 @@ class GalaxyWidgets implements BrandAdapter {
     CarImage.Packaged carImage() {
         if (tree.disablesVehicleImage()) return null;
         Card card = primary();
-        if (card == null || !hasNormalLayout(card) || tree.loading(card.view)
+        if (card == null || !hasNormalLayout(card) || effectiveCardLoading(card)
                 || config == BrandConfig.ZEEKR && !card.validReading) return null;
         if (card.carImageRevision != card.view.revision) {
             layoutForScan(card);
@@ -922,7 +922,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         return (refresh != null && refresh.card == card)
                 || !hasNormalLayout(card)
-                || tree.loading(card.view)
+                || effectiveCardLoading(card)
                 || (config == BrandConfig.ZEEKR && !card.validReading);
     }
 
@@ -939,7 +939,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     Map<String, CarImage.Packaged> controlIcons(Map<CarAction, Control> controls, Boolean themeDay) {
         Card card = primary();
-        if (card == null || !hasNormalLayout(card) || tree.loading(card.view) || controls == null || controls.isEmpty()) {
+        if (card == null || !hasNormalLayout(card) || effectiveCardLoading(card) || controls == null || controls.isEmpty()) {
             return Map.of();
         }
         if (card.controlIconsRevision == card.view.revision
@@ -973,7 +973,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
             return Map.of();
         }
-        if (!tree.loading(card.view) && config.ownerButtons != null && !tree.showsGuest(card.view)) {
+        if (!effectiveCardLoading(card) && config.ownerButtons != null && !tree.showsGuest(card.view)) {
             if (card.controlIconsRevision == card.view.revision
                     && java.util.Objects.equals(card.controlIconsDay, themeDay)
                     && !card.controlIcons.isEmpty()) {
@@ -1014,7 +1014,7 @@ class GalaxyWidgets implements BrandAdapter {
     JSONObject cachedWearReading(boolean refreshFailed) {
         Card card = primary();
         if (card == null || showsSetup(card) || showsUnavailable(card) || hasOfficialConfirmation()) return null;
-        if (!refreshFailed && !card.refreshTimedOut && card.validReading && !tree.loading(card.view)) return null;
+        if (!refreshFailed && !card.refreshTimedOut && card.validReading && !effectiveCardLoading(card)) return null;
         return wearCache.read(card.id);
     }
 
@@ -1069,7 +1069,7 @@ class GalaxyWidgets implements BrandAdapter {
     boolean canReadControlConfiguration(Card card) {
         return hasNormalLayout(card) && !showsSetup(card) && !showsUnavailable(card)
                 && (config.slotMode == BrandConfig.SlotMode.CONFIGURABLE || card.validReading)
-                && providerVersion() != null && !tree.loading(card.view) && !tree.confirmationVisible(card.view);
+                && providerVersion() != null && !effectiveCardLoading(card) && !tree.confirmationVisible(card.view);
     }
 
     Set<String> visibleControlSlots(Card card) {
@@ -1138,8 +1138,11 @@ class GalaxyWidgets implements BrandAdapter {
         boolean normal = hasNormalLayout(card);
         boolean primaryKeyCard = card == primary() && (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO);
         if (normal && primaryKeyCard) watchPrimaryRefresh(card);
+        long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
-        if (normal && tree.loading(card.view)) {
+        boolean rawHeaderLoading = normal && tree.loading(card.view);
+        VehicleStatus stalledLoadingUpdate = VehicleStatus.EMPTY;
+        if (rawHeaderLoading) {
             card.plug.observe(null, SystemClock.elapsedRealtime());
             if (responding) {
                 refresh.sawLoading = tree.refreshLoading(card.view);
@@ -1151,13 +1154,36 @@ class GalaxyWidgets implements BrandAdapter {
                 card.validReading = false;
                 return null;
             }
-            if (shouldPreserveExternalReading(config.external(), true, true,
-                    card.validReading && card.latest.updatedAt() > 0L, refresh != null && refresh.card == card)) {
-                return null;
+            boolean activeRefreshOnCard = refresh != null && refresh.card == card;
+            if (config.external() && !activeRefreshOnCard) {
+                VehicleStatus candidate = (!tree.confirmationVisible(card.view)
+                        && !tree.anyControlSlotLoading(card.view)
+                        && !tree.externalTransientTimeTipVisible(card.view))
+                        ? tree.readExternalIgnoringHeaderLoading(card.view, readingAt, ZoneId.systemDefault())
+                        : VehicleStatus.EMPTY;
+                if (shouldAdoptExternalReadingWhileHeaderLoading(
+                        true,
+                        true,
+                        true,
+                        tree.confirmationVisible(card.view),
+                        tree.anyControlSlotLoading(card.view),
+                        tree.externalTransientTimeTipVisible(card.view),
+                        false,
+                        card.validReading && card.latest.updatedAt() > 0L,
+                        card.latest.updatedAt(),
+                        candidate.updatedAt())) {
+                    stalledLoadingUpdate = candidate;
+                }
             }
-            if (shouldPreserveZeekrReading(config == BrandConfig.ZEEKR, true,
-                    card.validReading && card.latest.updatedAt() > 0L, true, false)) {
-                return null;
+            if (stalledLoadingUpdate.updatedAt() == 0L) {
+                if (shouldPreserveExternalReading(config.external(), true, true,
+                        card.validReading && card.latest.updatedAt() > 0L, activeRefreshOnCard)) {
+                    return null;
+                }
+                if (shouldPreserveZeekrReading(config == BrandConfig.ZEEKR, true,
+                        card.validReading && card.latest.updatedAt() > 0L, true, false)) {
+                    return null;
+                }
             }
         }
         if (config.external() && normal && tree.confirmationVisible(card.view)) {
@@ -1170,9 +1196,9 @@ class GalaxyWidgets implements BrandAdapter {
             card.overlaySettleUntilElapsed = Math.max(card.overlaySettleUntilElapsed,
                     SystemClock.elapsedRealtime() + OVERLAY_SETTLE_WINDOW_MS);
         }
-        long readingAt = receivedAt > 0L ? receivedAt : System.currentTimeMillis();
-        VehicleStatus update = normal ? tree.read(card.view, readingAt, ZoneId.systemDefault())
-                : VehicleStatus.EMPTY;
+        VehicleStatus update = stalledLoadingUpdate.updatedAt() > 0L
+                ? stalledLoadingUpdate
+                : (normal ? tree.read(card.view, readingAt, ZoneId.systemDefault()) : VehicleStatus.EMPTY);
         boolean usesHostObservedStamp = (config.pack != null && config.pack.hostObservedTime())
                 || (update.updatedLabel() != null && update.updatedLabel().startsWith("同步于 "));
         if (dismissedConfirmOverlay && usesHostObservedStamp
@@ -1374,7 +1400,7 @@ class GalaxyWidgets implements BrandAdapter {
             return lynkControls(card, tree.lynkSlots(card.view, providerVersion()), true);
         }
         Map<CarAction, Control> result = new LinkedHashMap<>();
-        boolean loading = tree.loading(card.view);
+        boolean loading = effectiveCardLoading(card);
         if (loading || tree.confirmationVisible(card.view)) {
             Control paused = loading ? new Control(null, "加载中", "loading", "") : WAITING_FOR_WIDGET;
             for (CarAction action : card.lastMapped.values()) result.put(action, paused);
@@ -1815,7 +1841,7 @@ class GalaxyWidgets implements BrandAdapter {
             String hash = card.canonicalCarKeyHash.isEmpty() ? image.hash() : card.canonicalCarKeyHash;
             return identity + ":" + hash;
         }
-        if ((currentCardDisablesCarImage() || card.validReading) && !tree.loading(card.view)) {
+        if ((currentCardDisablesCarImage() || card.validReading) && !effectiveCardLoading(card)) {
             return identity + ":card_" + card.id;
         }
         return "";
@@ -1882,7 +1908,7 @@ class GalaxyWidgets implements BrandAdapter {
             return GenericLockCheck.blocked("官方小组件正在等待确认", false, separate);
         }
         if (separate) {
-            if (tree.loading(card.view)) {
+            if (effectiveCardLoading(card)) {
                 return GenericLockCheck.blocked("官方卡片正在获取车况", true, true);
             }
             if (!card.validReading) {
@@ -2035,14 +2061,14 @@ class GalaxyWidgets implements BrandAdapter {
 
     boolean isLoadingPrimaryCard() {
         Card card = primary();
-        return card == null || !hasNormalLayout(card) || tree.loading(card.view)
+        return card == null || !hasNormalLayout(card) || effectiveCardLoading(card)
                 || (config.external() && !card.validReading);
     }
 
     boolean hasRecognizedKeyLockControl() {
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)
-                || tree.loading(card.view)) {
+                || effectiveCardLoading(card)) {
             return false;
         }
         Map<CarAction, Control> controls = resolve();
@@ -2219,6 +2245,46 @@ class GalaxyWidgets implements BrandAdapter {
                                                  boolean loading, boolean hasPreviousReading,
                                                  boolean refreshing, boolean transientTimeTip) {
         return external && normalLayout && hasPreviousReading && (loading || refreshing || transientTimeTip);
+    }
+
+    static boolean shouldAdoptExternalReadingWhileHeaderLoading(
+            boolean external,
+            boolean normalLayout,
+            boolean headerLoading,
+            boolean confirmationVisible,
+            boolean anySlotLoading,
+            boolean transientTimeTip,
+            boolean activeRefreshOnCard,
+            boolean hasPriorValidReading,
+            long priorUpdatedAt,
+            long candidateUpdatedAt) {
+        if (!external || !normalLayout || !headerLoading
+                || confirmationVisible || anySlotLoading || transientTimeTip || activeRefreshOnCard
+                || candidateUpdatedAt <= 0L) {
+            return false;
+        }
+        return !hasPriorValidReading || candidateUpdatedAt > priorUpdatedAt;
+    }
+
+    static boolean shouldBypassStalledExternalHeaderLoading(
+            boolean external,
+            boolean normalLayout,
+            boolean headerLoading,
+            boolean activeRefreshOnCard,
+            boolean hasValidReading,
+            boolean guestVisible,
+            boolean confirmationVisible,
+            boolean anySlotLoading,
+            boolean transientTimeTip) {
+        if (!headerLoading) return true;
+        return external
+                && normalLayout
+                && !activeRefreshOnCard
+                && hasValidReading
+                && !guestVisible
+                && !confirmationVisible
+                && !anySlotLoading
+                && !transientTimeTip;
     }
 
     static boolean shouldPreserveZeekrReading(boolean zeekr, boolean normalLayout,
@@ -2411,7 +2477,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         layoutForScan(card);
         String currentVehicle = config.mileageValue.isEmpty() ? "" : liVehicle();
-        boolean treeLoading = tree.loading(card.view);
+        boolean treeLoading = effectiveCardLoading(card);
         Control current = treeLoading ? null : resolve().get(action);
         SecondTapOutcome readiness = evaluateDoubleTapReadiness(
                 firstTarget, treeLoading, current, expectedVehicle, currentVehicle);
@@ -2585,7 +2651,7 @@ class GalaxyWidgets implements BrandAdapter {
                 }
                 return;
             }
-            if (!loading && hasNormalLayout(card)) {
+            if (hasNormalLayout(card) && (!loading || config.external())) {
                 requestProviderWidgetUpdate(card);
             }
             result.accept("cached", loading
@@ -2601,10 +2667,29 @@ class GalaxyWidgets implements BrandAdapter {
         return card != null && refreshButton(card) != null;
     }
 
+    boolean isRawHeaderLoading(Card card) {
+        return card != null && hasNormalLayout(card) && tree.loading(card.view);
+    }
+
+    boolean effectiveCardLoading(Card card) {
+        if (card == null || !tree.loading(card.view)) return false;
+        boolean bypass = shouldBypassStalledExternalHeaderLoading(
+                config.external(),
+                hasNormalLayout(card),
+                true,
+                refresh != null && refresh.card == card,
+                card.validReading && card.latest.updatedAt() > 0L,
+                tree.showsGuest(card.view),
+                tree.confirmationVisible(card.view),
+                tree.anyControlSlotLoading(card.view),
+                tree.externalTransientTimeTipVisible(card.view));
+        return !bypass;
+    }
+
     boolean canUseCachedControlReading() {
         Card card = primary();
         return card != null && hasNormalLayout(card) && card.validReading && !needsConfiguration(card)
-                && !tree.loading(card.view) && !tree.confirmationVisible(card.view);
+                && !effectiveCardLoading(card) && !tree.confirmationVisible(card.view);
     }
 
     boolean canBypassMissingRefreshButton() {
