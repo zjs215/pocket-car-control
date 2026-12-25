@@ -10,7 +10,7 @@ App({
   },
 
   onCreate() {
-    let appId = 1086215
+    let appId = 1144076
     let pkg = null
     try {
       pkg = getPackageInfo()

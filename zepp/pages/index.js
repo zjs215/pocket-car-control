@@ -105,8 +105,8 @@ Page({
 
     this.state.controller = createZeppGarageController({
       isRound: isRound,
-      appVersion: typeof versionObj.name === 'string' && versionObj.name ? versionObj.name : '0.1.0',
-      appVersionCode: typeof versionObj.code === 'number' ? versionObj.code : 1,
+      appVersion: typeof versionObj.name === 'string' && versionObj.name ? versionObj.name : '0.2.0',
+      appVersionCode: typeof versionObj.code === 'number' ? versionObj.code : 2,
       deviceName: info.deviceName || info.productName || 'Amazfit 手表',
       deviceSource: typeof info.deviceSource === 'number' ? info.deviceSource : 0,
       bridge: {
