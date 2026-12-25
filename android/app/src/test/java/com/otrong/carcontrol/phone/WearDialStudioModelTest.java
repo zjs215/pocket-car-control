@@ -218,4 +218,88 @@ public final class WearDialStudioModelTest {
                 "已保存至手机座舱（穿戴设备连接后自动同步）",
                 WearDialStudioModel.buildSaveReceipt(List.of(), false));
     }
+
+    @Test
+    public void separatesPhoneAndWearableStudioScopesAndCompilesSideBySideDualScreenPreview() {
+        assertEquals(
+                WearDialStudioModel.StudioScope.PHONE_COCKPIT,
+                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.COCKPIT));
+        assertEquals(
+                WearDialStudioModel.StudioScope.WEARABLE_DIAL,
+                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.WEARABLE));
+
+        // Auto-matches connected wearable device form factor (e.g. Mi Band 10 Pro -> RECT)
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.RECT,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.AUTO, List.of("小米手环10 Pro · 小米运动健康")));
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.SQUARE,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.XIAOMI_VELA, List.of("REDMI Watch 6")));
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.ROUND,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.XIAOMI_VELA, List.of("Xiaomi Watch S4")));
+        assertEquals(4, WearDialStudioModel.PreviewFrame.wearableBezels().size());
+
+        List<CarAction> galaxyActions = List.of(
+                CarAction.LOCK, CarAction.FIND, CarAction.PURIFY, CarAction.TRUNK, CarAction.CLIMATE, CarAction.WINDOW_VENT);
+
+        // 1. Dual-page mode (twoPage = true): Screen 1 is pure telemetry (0 buttons), Screen 2 holds top 5 controls
+        WearDialStudioModel.DualScreenPreviewSpec twoPageSpec =
+                WearDialStudioModel.compileDualScreenPreviewSpec(
+                        BrandConfig.GALAXY,
+                        galaxyActions,
+                        Set.of(),
+                        Map.of(),
+                        Map.of(),
+                        WearDeviceMode.XIAOMI_VELA,
+                        WearDialStudioModel.PreviewFrame.RECT,
+                        true,
+                        true,
+                        true);
+        assertTrue(twoPageSpec.twoPageLayout());
+        assertEquals("第 1 屏 · 车况主屏", twoPageSpec.screen1Title());
+        assertEquals("第 2 屏 · 车控副屏", twoPageSpec.screen2Title());
+        assertTrue(twoPageSpec.screen1QuickButtons().isEmpty());
+        assertEquals(List.of("车锁", "寻车", "净化", "后备箱", "空调"), twoPageSpec.screen2ControlButtons());
+
+        int twoPageQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
+                WearDialStudioModel.PreviewFrame.RECT, true, true, true);
+        assertEquals(0, twoPageQuickCap);
+        assertEquals(
+                WearDialStudioModel.SlotScreenGroup.WEAR_SCREEN_2_CONTROLS,
+                WearDialStudioModel.classifySlotScreenGroup(true, 1, twoPageQuickCap));
+        assertEquals(
+                WearDialStudioModel.SlotScreenGroup.PHONE_COCKPIT_ONLY,
+                WearDialStudioModel.classifySlotScreenGroup(true, 6, twoPageQuickCap));
+
+        // 2. Single-page scroll mode (twoPage = false): Screen 1 shows first 2 quick buttons, Screen 2 shows remaining 3..5
+        WearDialStudioModel.DualScreenPreviewSpec singleScrollSpec =
+                WearDialStudioModel.compileDualScreenPreviewSpec(
+                        BrandConfig.GALAXY,
+                        galaxyActions,
+                        Set.of(),
+                        Map.of(),
+                        Map.of(),
+                        WearDeviceMode.XIAOMI_VELA,
+                        WearDialStudioModel.PreviewFrame.RECT,
+                        false,
+                        true,
+                        true);
+        assertFalse(singleScrollSpec.twoPageLayout());
+        assertEquals(List.of("车锁", "寻车"), singleScrollSpec.screen1QuickButtons());
+        assertEquals(List.of("净化", "后备箱", "空调"), singleScrollSpec.screen2ControlButtons());
+
+        int singleQuickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
+                WearDialStudioModel.PreviewFrame.RECT, false, true, true);
+        assertEquals(2, singleQuickCap);
+        assertEquals(
+                WearDialStudioModel.SlotScreenGroup.WEAR_SCREEN_1_QUICK,
+                WearDialStudioModel.classifySlotScreenGroup(true, 2, singleQuickCap));
+        assertEquals(
+                WearDialStudioModel.SlotScreenGroup.WEAR_SCREEN_2_CONTROLS,
+                WearDialStudioModel.classifySlotScreenGroup(true, 3, singleQuickCap));
+    }
 }

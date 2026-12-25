@@ -110,6 +110,8 @@ final class WearableSectionController {
     private TextView deviceTileTitle;
     private TextView deviceTileSummary;
     private boolean deviceTileHighlighted;
+    private Switch wearSettingsQuickSwitch;
+    private boolean syncingWearSettingsQuickSwitch;
 
     WearableSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui,
                               int bluetoothRequestCode, int blueOsBluetoothRequestCode,
@@ -264,6 +266,31 @@ final class WearableSectionController {
         rightTileLp2.setMarginStart(ui.dp(8));
         bentoRow2.addView(deviceTile, rightTileLp2);
         ui.add(bandPanel, bentoRow2, 8);
+
+        // Quick 1-tap toggle for showing/hiding the wearable-side Settings button to free dial screen space
+        LinearLayout wearSettingsStrip = ui.row();
+        wearSettingsStrip.setGravity(Gravity.CENTER_VERTICAL);
+        wearSettingsStrip.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
+        ui.bindSurface(wearSettingsStrip, PhoneUiKit.CONTROL, 14);
+        LinearLayout stripCopy = ui.column();
+        stripCopy.addView(ui.text("显示穿戴端设置按钮", 14, PhoneUiKit.INK, true));
+        TextView stripSub = ui.text("关闭后隐藏手表/手环首页设置入口，让表盘控车界面更宽裕", 12, PhoneUiKit.MUTED, false);
+        ui.add(stripCopy, stripSub, 2);
+        wearSettingsStrip.addView(stripCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+        wearSettingsQuickSwitch = ui.styledSwitch("显示穿戴端设置按钮");
+        wearSettingsQuickSwitch.setChecked(app.wearDialSnapshot().brandProfile().showSettings());
+        wearSettingsQuickSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncingWearSettingsQuickSwitch) return;
+            WearDialConfig.Snapshot current = app.wearDialSnapshot();
+            if (checked != current.brandProfile().showSettings()) {
+                app.saveWearDialConfig(current.textScale(), current.brandProfile().withShowSettings(checked));
+                refreshStatus();
+                toast.accept(checked ? "已显示穿戴端设置按钮" : "已隐藏穿戴端设置按钮，表盘空间更宽裕");
+            }
+        });
+        wearSettingsStrip.addView(wearSettingsQuickSwitch);
+        wearSettingsStrip.setOnClickListener(v -> wearSettingsQuickSwitch.toggle());
+        ui.add(bandPanel, wearSettingsStrip, 8);
 
         return bandPanel;
     }
@@ -432,11 +459,7 @@ final class WearableSectionController {
     }
 
     private void onInteractionTileClicked() {
-        if (WearableCardModel.hasExtendedInteractionControls(app.wearDeviceMode())) {
-            openInteractionSettingsDialog();
-        } else {
-            chooseTriggerMode();
-        }
+        openInteractionSettingsDialog();
     }
 
     private void styleHandshakeBanner(TextView view, ThemeStyles.Palette palette) {
@@ -655,6 +678,18 @@ final class WearableSectionController {
                         highlighted ? PhoneUiKit.MINT : PhoneUiKit.MUTED, currentPhonePalette()));
             }
             deviceTile.setContentDescription("设备与连接，" + devSummary);
+        }
+
+        if (wearSettingsQuickSwitch != null) {
+            boolean wantShow = app.wearDialSnapshot().brandProfile().showSettings();
+            if (wearSettingsQuickSwitch.isChecked() != wantShow) {
+                syncingWearSettingsQuickSwitch = true;
+                try {
+                    wearSettingsQuickSwitch.setChecked(wantShow);
+                } finally {
+                    syncingWearSettingsQuickSwitch = false;
+                }
+            }
         }
 
         if (activeDialogRefresh != null) {

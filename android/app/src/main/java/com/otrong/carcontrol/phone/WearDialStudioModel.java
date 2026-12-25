@@ -2,21 +2,51 @@ package com.otrong.carcontrol.phone;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Pure, deterministic JVM view-model &amp; interaction policy for {@link WearDialStudioDialog}.
+ * Pure, deterministic JVM view-model &amp; interaction policy for {@link WearDialStudioDialog} 2.0.
  *
- * <p>Centralizes preview-viewport routing, preset active-state matching, custom-car-image protection
- * across presets, two-wheel/four-wheel hero-metric filtering, Lynk unverified-slot sanitization,
- * draft-default detection, and multi-end save sync receipts.
+ * <p>Centralizes top-level {@link StudioScope} ({@code 手机座舱} | {@code 穿戴表盘}) separation,
+ * auto-matched wearable bezel routing, side-by-side dual-screen wearable preview compilation
+ * ({@code 第 1 屏 · 车况主屏} + {@code 第 2 屏 · 车控副屏}), interactive canvas hotspot targeting,
+ * Screen 1 / Screen 2 control-slot visual grouping, preset matching, custom-car-image protection,
+ * two-wheel/four-wheel hero-metric filtering, Lynk unverified-slot sanitization, and honest
+ * wearable session sync receipts.
  */
 final class WearDialStudioModel {
+
+    static final String PHONE_TO_WEAR_SYNC_HINT = "车图、主指标与按键排序将同步应用至穿戴端";
+    static final String INTERACTIVE_HOTSPOT_CAPTION = "轻点画面元素可快速跳转对应设置";
 
     enum EntrySource {
         COCKPIT,
         WEARABLE
+    }
+
+    enum StudioScope {
+        PHONE_COCKPIT("手机座舱"),
+        WEARABLE_DIAL("穿戴表盘");
+
+        final String title;
+
+        StudioScope(String title) {
+            this.title = title;
+        }
+
+        static StudioScope defaultFor(EntrySource source) {
+            return source == EntrySource.WEARABLE ? WEARABLE_DIAL : PHONE_COCKPIT;
+        }
+    }
+
+    enum HotspotTarget {
+        VEHICLE_NAME,
+        HERO_METRIC,
+        CAR_IMAGE,
+        CONTROL_SLOTS,
+        WEAR_SETTINGS
     }
 
     enum PreviewFrame {
@@ -42,6 +72,36 @@ final class WearDialStudioModel {
             return ROUND;
         }
 
+        static List<PreviewFrame> wearableBezels() {
+            return List.of(ROUND, SQUARE, RECT, CAPSULE);
+        }
+
+        static PreviewFrame resolveWearableBezel(WearDeviceMode mode, List<String> connectedDevices) {
+            if (connectedDevices != null) {
+                for (String raw : connectedDevices) {
+                    if (raw == null || raw.isBlank()) continue;
+                    String lower = raw.toLowerCase(Locale.ROOT);
+                    if (lower.contains("胶囊")) {
+                        return CAPSULE;
+                    }
+                    if (lower.contains("手环") || lower.contains("band")) {
+                        return RECT;
+                    }
+                    if (lower.contains("方表")
+                            || lower.contains("bip")
+                            || lower.contains("active 2 square")
+                            || lower.contains("watch gt")
+                            || lower.contains("redmi watch")) {
+                        return SQUARE;
+                    }
+                    if (lower.contains("圆表") || lower.contains("watch")) {
+                        return ROUND;
+                    }
+                }
+            }
+            return defaultFor(EntrySource.WEARABLE, mode);
+        }
+
         String viewportCaption() {
             if (this == PHONE_COCKPIT) {
                 return "预览视口：手机原生座舱（仅切换预览画框）";
@@ -61,17 +121,188 @@ final class WearDialStudioModel {
         }
     }
 
+    enum SlotScreenGroup {
+        WEAR_SCREEN_1_QUICK("穿戴第 1 屏 · 首屏快捷", "首屏"),
+        WEAR_SCREEN_2_CONTROLS("穿戴第 2 屏 · 控车副屏", "第2屏"),
+        PHONE_COCKPIT_ONLY("仅手机座舱展示（超出表端 5 项上限）", "仅座舱"),
+        HIDDEN("已隐藏按键", "已隐藏");
+
+        final String headerTitle;
+        final String rowBadge;
+
+        SlotScreenGroup(String headerTitle, String rowBadge) {
+            this.headerTitle = headerTitle;
+            this.rowBadge = rowBadge;
+        }
+    }
+
+    record DualScreenPreviewSpec(
+            boolean twoPageLayout,
+            String screen1Title,
+            String screen2Title,
+            String relationCaption,
+            List<String> screen1QuickButtons,
+            List<String> screen2ControlButtons) {}
+
     private static final int MAX_COCKPIT_PREVIEW_BUTTONS = 6;
+    private static final int MAX_CAPSULE_TWO_PAGE_BUTTONS = 4;
 
     private WearDialStudioModel() {}
+
+    static boolean supportsPhoneSyncedTwoPageToggle(WearDeviceMode mode) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        return effective.showsVelaBandControls();
+    }
+
+    static boolean effectiveWearTwoPageLayout(
+            WearDeviceMode mode,
+            PreviewFrame bezel,
+            boolean bandTwoPage) {
+        if (bezel == PreviewFrame.CAPSULE) {
+            return true;
+        }
+        if (mode == WearDeviceMode.ANDROID_WATCH) {
+            return true;
+        }
+        return bandTwoPage;
+    }
+
+    /**
+     * Computes how many quick-action buttons fit on Wearable Screen 1 above the fold.
+     * In dedicated two-page mode ({@code twoPageLayout == true}), Screen 1 is pure telemetry + car
+     * artwork ({@code 0} buttons) and all wearable buttons live cleanly on Screen 2.
+     * In single-page vertical scroll mode ({@code twoPageLayout == false}), Screen 1 displays the
+     * top quick row above the fold while scrolling down reveals the remaining Screen 2 controls.
+     */
+    static int firstScreenQuickSlotCapacity(
+            PreviewFrame bezel,
+            boolean twoPageLayout,
+            boolean showCar,
+            boolean showBars) {
+        if (twoPageLayout) {
+            return 0;
+        }
+        PreviewFrame target = (bezel == null || bezel == PreviewFrame.PHONE_COCKPIT)
+                ? PreviewFrame.RECT : bezel;
+        return switch (target) {
+            case CAPSULE -> 1;
+            case ROUND -> showCar ? 2 : 3;
+            case SQUARE, RECT, PHONE_COCKPIT -> (!showCar && !showBars) ? 4 : 2;
+        };
+    }
+
+    static SlotScreenGroup classifySlotScreenGroup(
+            boolean enabled,
+            int visibleRank1Based,
+            int firstScreenQuickCapacity) {
+        if (!enabled || visibleRank1Based <= 0) {
+            return SlotScreenGroup.HIDDEN;
+        }
+        if (visibleRank1Based > WearDialConfig.MAX_HOME_SLOTS) {
+            return SlotScreenGroup.PHONE_COCKPIT_ONLY;
+        }
+        if (firstScreenQuickCapacity > 0 && visibleRank1Based <= firstScreenQuickCapacity) {
+            return SlotScreenGroup.WEAR_SCREEN_1_QUICK;
+        }
+        return SlotScreenGroup.WEAR_SCREEN_2_CONTROLS;
+    }
+
+    static DualScreenPreviewSpec compileDualScreenPreviewSpec(
+            BrandConfig brand,
+            List<CarAction> order,
+            Set<String> hiddenIds,
+            Map<String, String> customLabels,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            WearDeviceMode deviceMode,
+            PreviewFrame bezel,
+            boolean bandTwoPage,
+            boolean showCar,
+            boolean showBars) {
+        PreviewFrame safeBezel = (bezel == null || bezel == PreviewFrame.PHONE_COCKPIT)
+                ? PreviewFrame.RECT : bezel;
+        boolean twoPage = effectiveWearTwoPageLayout(deviceMode, safeBezel, bandTwoPage);
+        List<String> fullWearButtons = buildWearableScreenButtonLabels(
+                brand,
+                order,
+                hiddenIds,
+                customLabels,
+                liveControls,
+                safeBezel == PreviewFrame.CAPSULE ? MAX_CAPSULE_TWO_PAGE_BUTTONS : WearDialConfig.MAX_HOME_SLOTS);
+
+        if (twoPage) {
+            return new DualScreenPreviewSpec(
+                    true,
+                    "第 1 屏 · 车况主屏",
+                    "第 2 屏 · 车控副屏",
+                    "双屏分页 · 上下滑动切换车况与车控",
+                    List.of(),
+                    fullWearButtons);
+        }
+
+        int quickCap = firstScreenQuickSlotCapacity(safeBezel, false, showCar, showBars);
+        int splitIndex = Math.min(quickCap, fullWearButtons.size());
+        List<String> screen1Quick = List.copyOf(fullWearButtons.subList(0, splitIndex));
+        List<String> screen2Controls = splitIndex < fullWearButtons.size()
+                ? List.copyOf(fullWearButtons.subList(splitIndex, fullWearButtons.size()))
+                : fullWearButtons;
+        return new DualScreenPreviewSpec(
+                false,
+                "第 1 屏 · 首屏快捷",
+                "第 2 屏 · 下滑控车",
+                "单屏滚动 · 首屏看车况与快捷，下滑展开副屏按键",
+                screen1Quick,
+                screen2Controls);
+    }
+
+    private static List<String> buildWearableScreenButtonLabels(
+            BrandConfig brand,
+            List<CarAction> order,
+            Set<String> hiddenIds,
+            Map<String, String> customLabels,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            int maxButtons) {
+        Set<String> hidden = hiddenIds == null ? Set.of() : hiddenIds;
+        Map<String, String> customs = customLabels == null ? Map.of() : customLabels;
+        boolean hasAnyVerifiedEnabled = false;
+        if (order != null) {
+            for (CarAction action : order) {
+                if (action == null || hidden.contains(action.id)) continue;
+                if (!isUnverifiedLynkAction(action, liveControls)) {
+                    hasAnyVerifiedEnabled = true;
+                    break;
+                }
+            }
+        }
+        List<String> labels = new ArrayList<>(maxButtons);
+        if (order != null) {
+            for (CarAction action : order) {
+                if (action == null || hidden.contains(action.id)) continue;
+                boolean unverified = isUnverifiedLynkAction(action, liveControls);
+                if (unverified && hasAnyVerifiedEnabled) continue;
+                if (unverified) {
+                    labels.add("待标记");
+                } else {
+                    String custom = WearDialConfig.normalizeCustomLabel(customs.get(action.id));
+                    labels.add(!custom.isEmpty() ? custom : resolveBaseActionLabel(brand, action, liveControls));
+                }
+                if (labels.size() >= maxButtons) break;
+            }
+        }
+        if (labels.isEmpty()) {
+            VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
+            List<String> defaults = vType.isTwoWheel()
+                    ? List.of("车锁", "电驱启停", "开座桶", "寻车")
+                    : List.of("车锁", "空调", "窗微开", "后备箱");
+            for (int i = 0; i < Math.min(maxButtons, defaults.size()); i++) {
+                labels.add(defaults.get(i));
+            }
+        }
+        return List.copyOf(labels);
+    }
 
     /**
      * Resolves which {@link WearDialConfig.Preset} matches the current draft parameters, or
      * {@code null} when the user has customized an arbitrary combination.
-     *
-     * <p>Note: {@link WearDialConfig.Preset#CLASSIC} matches both {@link WearDialConfig.CarMode#AUTO}
-     * and {@link WearDialConfig.CarMode#CUSTOM} so importing an album car photo still highlights
-     * "经典图文" when typography, hero metric, bars, and status density follow the classic layout.
      */
     static WearDialConfig.Preset matchingPreset(
             WearDialConfig.TextScale scale,
@@ -102,11 +333,6 @@ final class WearDialStudioModel {
         return matched == null ? "当前：自定义组合" : ("当前：" + matched.title);
     }
 
-    /**
-     * Applies a quick preset while protecting an active custom car image: choosing
-     * {@link WearDialConfig.Preset#CLASSIC} keeps {@link WearDialConfig.CarMode#CUSTOM} whenever
-     * the vehicle already has an imported custom car photo in this session or saved on disk.
-     */
     static WearDialConfig.Snapshot applyPresetPreservingCustomCar(
             WearDialConfig.Snapshot current,
             WearDialConfig.Preset preset,
@@ -275,10 +501,6 @@ final class WearDialStudioModel {
 
     /**
      * Builds the real-time button labels rendered inside the pinned studio preview canvas.
-     *
-     * <p>Never leaks internal Lynk identifiers ({@code ccqk} / {@code kjck}); skips unverified Lynk
-     * slots whenever at least one verified slot is enabled, and falls back to {@code "待标记"} if
-     * all slots are unverified.
      */
     static List<String> buildPreviewButtonLabels(
             BrandConfig brand,
@@ -293,47 +515,7 @@ final class WearDialStudioModel {
             case CAPSULE -> 2;
             case ROUND, SQUARE, RECT -> WearDialConfig.MAX_HOME_SLOTS;
         };
-        Set<String> hidden = hiddenIds == null ? Set.of() : hiddenIds;
-        Map<String, String> customs = customLabels == null ? Map.of() : customLabels;
-
-        boolean hasAnyVerifiedEnabled = false;
-        if (order != null) {
-            for (CarAction action : order) {
-                if (action == null || hidden.contains(action.id)) continue;
-                if (!isUnverifiedLynkAction(action, liveControls)) {
-                    hasAnyVerifiedEnabled = true;
-                    break;
-                }
-            }
-        }
-
-        List<String> labels = new ArrayList<>(maxButtons);
-        if (order != null) {
-            for (CarAction action : order) {
-                if (action == null || hidden.contains(action.id)) continue;
-                boolean unverified = isUnverifiedLynkAction(action, liveControls);
-                if (unverified && hasAnyVerifiedEnabled) {
-                    continue;
-                }
-                if (unverified) {
-                    labels.add("待标记");
-                } else {
-                    String custom = WearDialConfig.normalizeCustomLabel(customs.get(action.id));
-                    labels.add(!custom.isEmpty() ? custom : resolveBaseActionLabel(brand, action, liveControls));
-                }
-                if (labels.size() >= maxButtons) break;
-            }
-        }
-        if (labels.isEmpty()) {
-            VehicleType vType = brand == null ? VehicleType.CAR : brand.vehicleType();
-            List<String> defaults = vType.isTwoWheel()
-                    ? List.of("车锁", "电驱启停", "开座桶", "寻车")
-                    : List.of("车锁", "空调", "窗微开", "后备箱");
-            for (int i = 0; i < Math.min(maxButtons, defaults.size()); i++) {
-                labels.add(defaults.get(i));
-            }
-        }
-        return List.copyOf(labels);
+        return buildWearableScreenButtonLabels(brand, order, hiddenIds, customLabels, liveControls, maxButtons);
     }
 
     static boolean isDraftAtDefault(
