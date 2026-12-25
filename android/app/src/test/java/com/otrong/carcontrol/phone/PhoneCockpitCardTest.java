@@ -689,16 +689,16 @@ public final class PhoneCockpitCardTest {
 
     @Test
     public void syncArmStripVisualsGuardsNullDuringConstructorThemeBind() throws Exception {
-        java.nio.file.Path cardPath = java.util.List.of(
+        java.nio.file.Path cardPath = java.util.Arrays.asList(
                         "src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java",
                         "app/src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java",
                         "android/app/src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java")
                 .stream()
-                .map(java.nio.file.Path::of)
+                .map(java.nio.file.Paths::get)
                 .filter(java.nio.file.Files::isRegularFile)
                 .findFirst()
-                .orElseThrow();
-        String src = java.nio.file.Files.readString(cardPath, java.nio.charset.StandardCharsets.UTF_8);
+                .orElseThrow(() -> new AssertionError("PhoneCockpitCard.java not found"));
+        String src = new String(java.nio.file.Files.readAllBytes(cardPath), java.nio.charset.StandardCharsets.UTF_8);
         int methodIdx = src.indexOf("private void syncArmStripVisuals()");
         assertTrue("syncArmStripVisuals must exist", methodIdx >= 0);
         int bodyEnd = src.indexOf("armHintStrip.setVisibility", methodIdx);
