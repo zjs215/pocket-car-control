@@ -246,19 +246,20 @@ final class AppUpdater {
                                                       CheckResult result) {
         boolean blueOsMode = deviceMode == WearDeviceMode.BLUEOS;
         boolean zeppMode = deviceMode == WearDeviceMode.ZEPP_OS;
+        boolean huaweiMode = deviceMode == WearDeviceMode.HUAWEI;
         WearVersionTracker.Snapshot snap = wearSnapshot == null
                 ? new WearVersionTracker.Snapshot("", "", false, "", "", false)
                 : wearSnapshot;
         String confirmedWear = snap.version() == null ? "" : snap.version().trim();
         String effectiveWear = snap.effectiveVersion();
-        boolean pendingAwaitingOpen = !blueOsMode && !zeppMode
+        boolean pendingAwaitingOpen = !blueOsMode && !zeppMode && !huaweiMode
                 && snap.hasPendingInstall()
                 && effectiveWear.equals(snap.pendingInstalledVersion());
 
         String safeInstalledPhone = (installedPhone == null || installedPhone.isBlank())
                 ? "未知" : installedPhone.trim();
         ReleaseInfo phone = result == null ? null : result.phone();
-        ReleaseInfo wear = (result == null || zeppMode) ? null : (blueOsMode ? result.vivo() : result.wear());
+        ReleaseInfo wear = (result == null || zeppMode || huaweiMode) ? null : (blueOsMode ? result.vivo() : result.wear());
         boolean wearHasUpdate = wear != null && isVersion(effectiveWear)
                 && isNewerVersion(effectiveWear, wear.version());
 
@@ -284,12 +285,17 @@ final class AppUpdater {
                 ? result.error().trim() : "";
 
         String wearLabel = zeppMode ? WearVersionTracker.LABEL_ZEPP
+                : huaweiMode ? WearVersionTracker.LABEL_HUAWEI
                 : (blueOsMode ? "vivo / iQOO 蓝河手表" : "穿戴端");
         String wearStatusLine;
         if (zeppMode) {
             wearStatusLine = isVersion(confirmedWear)
                     ? (wearLabel + "：当前 v" + confirmedWear + "（通过 Zepp App 管理）")
                     : (wearLabel + "：通过 Zepp App 安装与更新");
+        } else if (huaweiMode) {
+            wearStatusLine = isVersion(confirmedWear)
+                    ? (wearLabel + "：当前 v" + confirmedWear + "（通过华为运动健康管理）")
+                    : (wearLabel + "：通过华为运动健康 / 应用调测助手安装");
         } else if (wear != null) {
             if (pendingAwaitingOpen) {
                 wearStatusLine = wearHasUpdate
@@ -323,7 +329,7 @@ final class AppUpdater {
         }
 
         List<NotesSection> wearSections = new ArrayList<>();
-        List<ReleaseInfo> recentWears = zeppMode
+        List<ReleaseInfo> recentWears = (zeppMode || huaweiMode)
                 ? List.of()
                 : blueOsMode
                 ? (wear != null ? List.of(wear) : List.of())

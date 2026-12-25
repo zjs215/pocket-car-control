@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Synchronizes or checks the canonical wearable session state machine (`protocol/wear-garage-session-core.mjs`)
-// into both BlueOS (`vivo/watch/src/lib/wear-session-core.mjs`) and Zepp OS (`zepp/shared/wear-session-core.mjs`)
-// source trees so each platform packager (`blueos-pack` / `zeus build`) bundles self-contained ES2015 modules
-// with zero manual drift.
+// into BlueOS (`vivo/watch/src/lib/wear-session-core.mjs`), Zepp OS (`zepp/shared/wear-session-core.mjs`),
+// and HarmonyOS Lite Wearable (`huawei/watch-lite/entry/src/main/js/default/lib/wear-session-core.mjs`)
+// source trees so each platform packager (`blueos-pack` / `zeus build` / `hvigorw`) bundles self-contained
+// ES2015 modules with zero manual drift.
 //
 // Usage:
 //   node scripts/sync-wear-session-core.mjs          # write synced copies
@@ -20,7 +21,8 @@ const canonicalPath = path.join(repoRoot, canonicalRel)
 
 const targets = [
   'vivo/watch/src/lib/wear-session-core.mjs',
-  'zepp/shared/wear-session-core.mjs'
+  'zepp/shared/wear-session-core.mjs',
+  'huawei/watch-lite/entry/src/main/js/default/lib/wear-session-core.mjs'
 ]
 
 const BANNER =

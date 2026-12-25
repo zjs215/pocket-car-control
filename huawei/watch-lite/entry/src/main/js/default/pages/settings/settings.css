@@ -1,0 +1,188 @@
+.root {
+  width: 454px;
+  height: 454px;
+  background-color: #091119;
+}
+
+.settings-list {
+  width: 454px;
+  height: 454px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.list-round {
+  padding-top: 30px;
+  padding-bottom: 58px;
+  padding-left: 36px;
+  padding-right: 36px;
+}
+
+.list-square {
+  padding-top: 18px;
+  padding-bottom: 28px;
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+.item-top {
+  width: 372px;
+  height: 58px;
+  justify-content: center;
+  align-items: center;
+}
+
+.back-btn {
+  width: 224px;
+  height: 48px;
+  border-radius: 24px;
+  background-color: #192836;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+
+.back-icon {
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+}
+
+.back-text {
+  font-size: 22px;
+  color: #f1f7fb;
+}
+
+.item-sec-title {
+  width: 360px;
+  height: 36px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.sec-title {
+  font-size: 19px;
+  color: #4ad6b8;
+}
+
+.item-vehicle {
+  width: 372px;
+  height: 82px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.veh-card {
+  width: 364px;
+  height: 76px;
+  border-radius: 22px;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+.card-normal {
+  background-color: #15222e;
+}
+
+.card-selected {
+  background-color: #164439;
+  border-width: 2px;
+  border-color: #4ad6b8;
+}
+
+.veh-card-name {
+  font-size: 22px;
+  color: #f2f8fc;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}
+
+.veh-card-sub {
+  font-size: 18px;
+  color: #96aab9;
+  margin-top: 4px;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}
+
+.item-row {
+  width: 372px;
+  height: 78px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.opt-card {
+  width: 364px;
+  height: 72px;
+  border-radius: 22px;
+  background-color: #15222e;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+.opt-title {
+  font-size: 21px;
+  color: #f0f6fa;
+  max-lines: 1;
+}
+
+.opt-val {
+  font-size: 18px;
+  color: #4ad6b8;
+  margin-top: 2px;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}
+
+.action-card {
+  width: 364px;
+  height: 60px;
+  border-radius: 22px;
+  background-color: #1f8a70;
+  justify-content: center;
+  align-items: center;
+}
+
+.action-text {
+  font-size: 21px;
+  color: #ffffff;
+}
+
+.item-about {
+  width: 372px;
+  height: 76px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.about-box {
+  width: 356px;
+  height: 68px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.ver-text {
+  font-size: 18px;
+  color: #90a4b4;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}
+
+.diag-text {
+  font-size: 17px;
+  color: #6a8091;
+  margin-top: 4px;
+  max-lines: 1;
+  text-overflow: ellipsis;
+}

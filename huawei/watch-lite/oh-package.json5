@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "pocket-car-control-huawei-watch-lite",
+  "version": "0.1.0",
+  "description": "口袋车控华为轻鸿蒙腕上车控客户端（WATCH GT 3–6 / Pro、FIT 2–4、Ultimate）",
+  "dependencies": {},
+  "devDependencies": {}
+}

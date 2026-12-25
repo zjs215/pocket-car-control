@@ -1,0 +1,26 @@
+param(
+    [switch]$ValidateOnly,
+    [ValidateSet('debug', 'release')]
+    [string]$Mode = 'release',
+    [string]$SigningDir = 'D:\zzz\huawei-watch-signing'
+)
+
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+
+& node (Join-Path $PSScriptRoot 'sync-wear-session-core.mjs') --check
+if ($LASTEXITCODE -ne 0) { throw 'Wearable shared session core drift check failed.' }
+
+$nodeArgs = @(
+    (Join-Path $PSScriptRoot 'build-huawei-watch.mjs'),
+    '--mode', $Mode,
+    '--signing-dir', $SigningDir
+)
+if ($ValidateOnly) {
+    $nodeArgs += '--validate-only'
+}
+
+& node @nodeArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "Huawei Lite Wearable build/validation failed (exit code $LASTEXITCODE)."
+}

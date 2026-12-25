@@ -1,0 +1,77 @@
+<div class="root">
+  <list class="settings-list {{ isRound ? 'list-round' : 'list-square' }}">
+    <list-item class="item-top">
+      <div class="back-btn" onclick="onBackHome">
+        <image class="back-icon" src="common/images/back.png"></image>
+        <text class="back-text">返回表盘</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ hasVehicles }}" class="item-sec-title">
+      <text class="sec-title">我的车库（点击切车）</text>
+    </list-item>
+
+    <list-item if="{{ hasVehicles }}" class="item-vehicle" for="{{ vehicles }}" tid="id">
+      <div class="veh-card {{ $item.active ? 'card-selected' : 'card-normal' }}" onclick="onPickVehicle($item.id)">
+        <text class="veh-card-name">{{ $item.name }}{{ $item.active ? ' · 当前' : '' }}</text>
+        <text class="veh-card-sub">{{ $item.switching ? '正在切换…' : $item.subtitle }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-sec-title">
+      <text class="sec-title">操控与显示</text>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="opt-card" onclick="onToggleTrigger">
+        <text class="opt-title">触发方式</text>
+        <text class="opt-val">{{ longPressEnabled ? '长按触发' : '弹框确认' }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="opt-card" onclick="onToggleTwoPage">
+        <text class="opt-title">页面布局</text>
+        <text class="opt-val">{{ useTwoPage ? '双屏分页' : '单屏滚动' }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="opt-card" onclick="onToggleHaptics">
+        <text class="opt-title">震动反馈</text>
+        <text class="opt-val">{{ hapticsEnabled ? '已开启' : '已关闭' }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="opt-card" onclick="onCycleTheme">
+        <text class="opt-title">穿戴主题</text>
+        <text class="opt-val">{{ themeSummary }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-sec-title">
+      <text class="sec-title">手机连接与证书校验</text>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="opt-card" onclick="onCycleFingerprint">
+        <text class="opt-title">手机签名模式</text>
+        <text class="opt-val">{{ fingerprintLabel }}</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-row">
+      <div class="action-card" onclick="onReconnectNow">
+        <text class="action-text">重新探测并连接手机</text>
+      </div>
+    </list-item>
+
+    <list-item class="item-about">
+      <div class="about-box">
+        <text class="ver-text">{{ versionText }}</text>
+        <text class="diag-text">{{ latestDiagnostic }}</text>
+      </div>
+    </list-item>
+  </list>
+</div>

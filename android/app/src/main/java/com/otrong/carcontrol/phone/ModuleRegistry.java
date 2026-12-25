@@ -127,7 +127,8 @@ final class ModuleRegistry {
         VELA(XiaomiLink::new),
         SPP(BluetoothWatchLink::new),
         BLUEOS_BLE(BlueOsWatchLink::new),
-        ZEPP_LOOPBACK(ZeppLoopbackLink::new);
+        ZEPP_LOOPBACK(ZeppLoopbackLink::new),
+        HUAWEI_WEAR_ENGINE(HuaweiWearEngineLink::new);
 
         private final WearFactory factory;
 

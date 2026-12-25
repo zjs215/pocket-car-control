@@ -1,0 +1,116 @@
+<stack class="root {{ themeDay ? 'root-day' : 'root-night' }}">
+  <image if="{{ hasThemeArt }}" class="bg-img" src="{{ themeArt }}"></image>
+  <div if="{{ hasThemeArt }}" class="bg-mask {{ themeDay ? 'bg-mask-day' : 'bg-mask-night' }}"></div>
+
+  <list class="main-list {{ isRound ? 'list-round' : 'list-square' }}">
+    <list-item class="item-header">
+      <div class="top-row">
+        <div class="title-pill" onclick="onTitleTap">
+          <text if="{{ showTitle }}" class="veh-name {{ themeDay ? 'ink-day' : 'ink-night' }}">{{ vehicleTitleDisplay }}</text>
+          <text if="{{ canSwitchVehicles }}" class="switch-tag">切车 ›</text>
+        </div>
+      </div>
+      <div class="status-row" onclick="onRefreshTap">
+        <div class="motion-dot" style="background-color: {{ motionDotColor }};"></div>
+        <text class="status-text {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ statusLine }}</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showSetupSection }}" class="item-setup">
+      <div class="setup-card {{ themeDay ? 'card-day' : 'card-night' }}" onclick="onEmptySetupTap">
+        <text class="setup-title {{ themeDay ? 'ink-day' : 'ink-night' }}">{{ setupTitle }}</text>
+        <text class="setup-hint {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ setupHint }}</text>
+        <div class="setup-btn">
+          <text class="setup-btn-text">{{ setupActionLabel }}</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showCockpitSection }}" class="item-cockpit">
+      <div class="cockpit-box" onclick="onRefreshTap">
+        <image if="{{ showCarImage }}" class="car-img" src="{{ carImage }}"></image>
+        <div class="hero-row">
+          <text class="{{ heroClass }} {{ themeDay ? 'ink-day' : 'ink-night' }}">{{ heroValue }}</text>
+          <text if="{{ hasHeroUnit }}" class="hero-unit {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ heroUnit }}</text>
+        </div>
+        <div if="{{ hasEnergy0 }}" class="energy-wrap">
+          <div class="energy-row">
+            <text class="energy-label {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ energy0Text }}</text>
+            <div class="bar-track">
+              <div class="bar-fill-ev" style="width: {{ energy0BarPx }}px;"></div>
+            </div>
+          </div>
+          <div if="{{ hasEnergy1 }}" class="energy-row">
+            <text class="energy-label {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ energy1Text }}</text>
+            <div class="bar-track">
+              <div class="bar-fill-fuel" style="width: {{ energy1BarPx }}px;"></div>
+            </div>
+          </div>
+        </div>
+        <text class="updated-text {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ updatedLine }}</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ useTwoPage }}" class="item-pager">
+      <div class="pager-row">
+        <div class="pager-pill {{ watchPage === 0 ? 'pager-active' : 'pager-idle' }}" onclick="onSelectPage0">
+          <text class="pager-text">车况</text>
+        </div>
+        <div class="pager-pill {{ watchPage === 1 ? 'pager-active' : 'pager-idle' }}" onclick="onSelectPage1">
+          <text class="pager-text">车控</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ waitingUnlockCancelable }}" class="item-unlock-banner">
+      <div class="unlock-banner" onclick="onCancelWaitingUnlock">
+        <text class="unlock-banner-text">锁屏待续发 · 点此撤销</text>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showControlsSection }}" class="item-slots" for="{{ slotRows }}" tid="id">
+      <div class="slot-row">
+        <div class="{{ $item.isTrio ? 'slot-tile-3' : 'slot-tile-2' }} {{ tile.active ? 'tile-active' : (themeDay ? 'card-day' : 'card-night') }}"
+             for="{{ tile in $item.tiles }}"
+             tid="id"
+             onclick="onSlotTap(tile.id)"
+             ontouchstart="onSlotHoldStart(tile.id)"
+             ontouchend="onSlotHoldEnd"
+             ontouchcancel="onSlotHoldEnd">
+          <image class="slot-icon" src="{{ tile.icon }}"></image>
+          <text class="slot-label {{ tile.ready ? (themeDay ? 'ink-day' : 'ink-night') : 'ink-dim' }}">{{ tile.label }}</text>
+          <text if="{{ holdingAction === tile.id }}" class="hold-hint">{{ holdProgress }}%</text>
+        </div>
+      </div>
+    </list-item>
+
+    <list-item if="{{ showSettings }}" class="item-footer">
+      <div class="settings-pill {{ themeDay ? 'card-day' : 'card-night' }}" onclick="onOpenSettings">
+        <image class="settings-icon" src="{{ settingsIcon }}"></image>
+        <text class="settings-text {{ themeDay ? 'sub-day' : 'sub-night' }}">{{ footerSettingsLabel }}</text>
+      </div>
+    </list-item>
+  </list>
+
+  <div if="{{ confirmVisible }}" class="modal-mask">
+    <div class="modal-box">
+      <image class="confirm-icon" src="{{ confirmIcon }}"></image>
+      <text class="confirm-title">{{ confirmTitle }}</text>
+      <text class="confirm-body">{{ confirmBody }}</text>
+      <div class="confirm-actions">
+        <div class="btn-cancel" onclick="onDismissConfirm">
+          <text class="btn-cancel-text">取消</text>
+        </div>
+        <div class="btn-confirm" onclick="onConfirmExecute">
+          <text class="btn-confirm-text">{{ executing ? '发送中' : '确认' }}</text>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div if="{{ hasToast }}" class="toast-wrap" onclick="onRefreshTap">
+    <div class="toast-pill">
+      <text class="toast-text">{{ toastText }}</text>
+    </div>
+  </div>
+</stack>
