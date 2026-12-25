@@ -299,4 +299,80 @@ public final class ChanganBrandPackTest {
         assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(v3, v3));
         assertFalse(ConfirmationCoordinator.shouldResetForegroundLaunchOnPackUpgrade(null, v4));
     }
+
+    @Test public void blankVehicleNameAcceptsBoundOwnerTelemetryEvidenceWhileRejectingUnboundAndPlaceholders() throws Exception {
+        Path dir = List.of("../../brand-packs", "../brand-packs", "brand-packs").stream()
+                .map(Path::of).filter(Files::isDirectory).findFirst().orElseThrow();
+        BrandPack pack = BrandPackStore.verified(Files.readAllBytes(dir.resolve("changan-v4.brandpack")));
+        java.time.ZoneId shanghai = java.time.ZoneId.of("Asia/Shanghai");
+        long now = java.time.Instant.parse("2026-12-24T20:02:00Z").toEpochMilli(); // 2026-12-25 04:02 CST
+
+        // Reproduces FB-261224-ZVUR: com.changan.uni 3.3.0 (321) bound PHEV card with empty tv_car_name ("")
+        var phevBlankName = new java.util.HashMap<String, String>();
+        phevBlankName.put("tv_car_name", "");
+        phevBlankName.put("tv_remaining_distance", "845");
+        phevBlankName.put("tv_remaining_power", "115 km");
+        phevBlankName.put("tv_remaining_fuel", "730 km");
+        phevBlankName.put("widget_tv_control_state", "车门已上锁");
+        phevBlankName.put("tv_update", "更新于 2026.12.25 04:01");
+        var boundVisible = java.util.Set.of("layout_content", "layout_distance2", "widget_tv_control_state");
+
+        VehicleStatus status = pack.read(
+                k -> phevBlankName.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true);
+        assertEquals(Integer.valueOf(845), status.totalKm());
+        assertEquals(Integer.valueOf(115), status.electricKm());
+        assertEquals(Integer.valueOf(730), status.fuelKm());
+        assertEquals("车门已上锁", status.motion());
+        assertEquals("", pack.diagnoseEmpty(
+                k -> phevBlankName.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true));
+
+        // Uninitialized blank name + dashed placeholders must still return EMPTY & vehicle_name_placeholder
+        var uninitialized = java.util.Map.of(
+                "tv_car_name", "",
+                "tv_remaining_distance", "--",
+                "tv_update", "--");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> uninitialized.getOrDefault(k, ""),
+                java.util.Set.of("layout_content")::contains,
+                bars -> null,
+                now, shanghai, true));
+        assertEquals("vehicle_name_placeholder", pack.diagnoseEmpty(
+                k -> uninitialized.getOrDefault(k, ""),
+                java.util.Set.of("layout_content")::contains,
+                bars -> null,
+                now, shanghai, true));
+
+        // Explicit unbound labels ("选择我的车辆" / "无车辆") must NEVER bypass via telemetry digits
+        var explicitUnbound = new java.util.HashMap<>(phevBlankName);
+        explicitUnbound.put("tv_car_name", "选择我的车辆");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> explicitUnbound.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true));
+        assertEquals("vehicle_name_placeholder", pack.diagnoseEmpty(
+                k -> explicitUnbound.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true));
+
+        // layout_no_login or layout_no_car visible must still reject with login_or_nocar_overlay
+        var noCarOverlay = java.util.Set.of("layout_content", "layout_distance2", "layout_no_car");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> phevBlankName.getOrDefault(k, ""),
+                noCarOverlay::contains,
+                bars -> null,
+                now, shanghai, true));
+        assertEquals("login_or_nocar_overlay", pack.diagnoseEmpty(
+                k -> phevBlankName.getOrDefault(k, ""),
+                noCarOverlay::contains,
+                bars -> null,
+                now, shanghai, true));
+    }
 }
