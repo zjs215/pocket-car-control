@@ -114,7 +114,7 @@ public final class BrandDirectoryTest {
         assertTrue(sectionById.get("saic").totalCount() >= 7);
         assertEquals(5, sectionById.get("chery").totalCount());
         assertEquals(4, sectionById.get("changan").totalCount());
-        assertEquals(4, sectionById.get("dongfeng").totalCount());
+        assertEquals(5, sectionById.get("dongfeng").totalCount());
         assertEquals(3, sectionById.get("faw").totalCount());
         assertEquals(3, sectionById.get("gac").totalCount());
         assertEquals(3, sectionById.get("nio").totalCount());
@@ -195,6 +195,10 @@ public final class BrandDirectoryTest {
         assertEquals(Set.of("bluelink", "kia"), searchSlugs(builtIns, catalog, "现代起亚"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "悦马星空"));
         assertEquals(Set.of("mazda"), searchSlugs(builtIns, catalog, "EZ-6"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "启辰"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "com.szlanyou.iov"));
+        assertEquals(Set.of("venucia"), searchSlugs(builtIns, catalog, "VX6"));
+        assertEquals(Set.of("nissan"), searchSlugs(builtIns, catalog, "东风日产"));
     }
 
     @Test

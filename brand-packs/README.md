@@ -35,6 +35,7 @@
 - [别克 v1](buick-v1.brandpack)
 - [星途汽车 v1](exeed-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [东风日产 v1](nissan-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [启辰 v1](venucia-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [哪吒汽车 v1](neta-v1.brandpack)
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [赛力斯蓝电 v1](landian-v1.brandpack)
@@ -291,6 +292,12 @@
 > **使用条件标记（`foregroundLaunch: true`）**：东风日产官方快捷车控小组件点击车控槽位需拉起东风日产 App 执行。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅控车。
 
 官方 App 3.6.1（124，`com.szlanyou.nissaniov`），支持官方 5×2 车况车控一体小组件 `com.szlanyou.quickcontrol.widget.QuickControlWidget1`（车主态布局 `quickcontrol_app_widget_1`，未登录态独立布局 `quickcontrol_app_widget_blank`「开启NI的车生活」由布局校验自动隔离）；不要绑定无车况数据的 2×2 `QuickControlWidget2` 或无车控按钮的 2×2 `QuickControlWidget3`。支持纯电/燃油主续航与电量百分比（`textviewRange` + `textviewSoc`）、插混双续航（`textviewRangeEv` + `textviewRangeOil`）、可见态异常告警（`textviewIssue`，自动忽略默认 `INVISIBLE` 模板文本）、实车渲染图（`imageviewCar`）、右上角自定义设置入口（`buttonSetting`）及分钟精度更新时间（`refreshTime`）回读。底部四槽 `icon_buttons`（`layout1..4` / `imageview1..4` / `loading1..4` / `textview1..4`，前缀 `quickcontrol_`）结合图标与文字标签双模识别车锁（`ic_lock_off` 闭锁 / `ic_lock_on` 开锁）、空调、发动机、车窗、哨兵模式与闪灯鸣笛/车辆位置寻车六项车控（自动排除车辆状态、充电、添加行程与一键救援等非车控跳页项），接入米家语音（`NISSAN_EXTERNAL` 共 11 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `c11638482c33bcdad68d4a93af2f2ec4f3cda05080c72669485288aed6ca995f`。
+
+## 启辰 v1（需跳转官方 App 执行）
+
+> **使用条件标记（`foregroundLaunch: true`）**：启辰官方桌面快捷控车小组件（`ShortcutWidget1`）点击车控槽位通过 `PendingIntent.getActivity` 拉起 `com.szlanyou.iov.ui.SchemeJumpActivity`（`shortcut://shortcut_*`）前台执行控车与安全码校验，无后台控车广播 Receiver。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合座舱、穿戴、语音或快捷磁贴**即可顺畅控车（已自动停用后台无感蓝牙靠近钥匙）。
+
+官方 App 3.6.5（365，`com.szlanyou.iov`，开发者与运营主体：东风汽车有限公司东风日产乘用车公司，备案号 `粤ICP备10218963号-28A`，技术研发：深圳联友科技有限公司），签名证书 SHA-256 为 `6d25e59fc0d24b0f128aa85cad351a81bb55a5c504d88ed1877e0a7b6f696742`。推荐绑定 4×2 车况车控一体小组件 `com.szlanyou.iov.shortcut.widget.ShortcutWidget1`（布局 `shortcut_layout_app_widget_1`）；请勿绑定无车况数据的 2×2 `ShortcutWidget2` 或无车控按键的 2×2 `ShortcutWidget3`。支持总续航（`tvMileage` + `km`）、纯电（`llEv/tvEvSoc`）、插混（`llHybrid/tvHybridSoc` + `tvHybridFuelGauge`）与燃油（`llOil/tvOilFuelGauge`）电量/油量百分比、异常提示（`tvAbnormal`）、实车渲染图（`ivCarPic`）及分钟精度更新时间（`tvCollectDate`，刷新区 `llRefresh/ivRefresh` + `progressBar`）回读，并在未绑车遮罩（`llNotBind`「开启精彩车生活」）可见时自动拦截。底部四槽 `icon_buttons`（`llFunction1..4` / `ivFunction1..4` / `tvFunction1..4`，前缀 `shortcut_ic_`）双模识别车锁、空调、车窗、寻车（闪灯鸣笛）与启动授权五项车控（自动过滤车辆位置、能源中心、优惠加油、一键救援与遥控泊车等纯页面跳转项）。
 
 ## 哪吒汽车 v1
 
