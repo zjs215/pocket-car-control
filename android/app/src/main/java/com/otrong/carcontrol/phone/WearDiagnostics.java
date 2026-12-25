@@ -239,6 +239,20 @@ final class WearDiagnostics {
             String blueOsStatus,
             boolean hasZeppTarget,
             String zeppStatus) {
+        return formatWearablePeerSection(mode, wearVersion, connectedNodes, themeSyncText,
+                hasBlueOsTarget, blueOsStatus, hasZeppTarget, zeppStatus, "");
+    }
+
+    static String formatWearablePeerSection(
+            WearDeviceMode mode,
+            WearVersionTracker.Snapshot wearVersion,
+            List<String> connectedNodes,
+            String themeSyncText,
+            boolean hasBlueOsTarget,
+            String blueOsStatus,
+            boolean hasZeppTarget,
+            String zeppStatus,
+            String zeppListenerDiagnostic) {
         StringBuilder out = new StringBuilder();
         out.append("穿戴模式: ").append(mode == null ? "-" : mode.shortLabel);
         if (wearVersion != null && !wearVersion.version().isEmpty()) {
@@ -266,10 +280,13 @@ final class WearDiagnostics {
         }
         if (mode != null && mode.showsZeppControls()) {
             out.append("华米配对: ").append(hasZeppTarget ? "已配对" : "未配对");
-            if (zeppStatus != null && !zeppStatus.isBlank()) {
+            if (zeppStatus != null && !zeppStatus.trim().isEmpty()) {
                 out.append(" | ").append(sanitizeText(zeppStatus.trim()));
             }
             out.append('\n');
+            if (zeppListenerDiagnostic != null && !zeppListenerDiagnostic.trim().isEmpty()) {
+                out.append("华米回环监听: ").append(sanitizeText(zeppListenerDiagnostic.trim())).append('\n');
+            }
         }
         return out.toString();
     }

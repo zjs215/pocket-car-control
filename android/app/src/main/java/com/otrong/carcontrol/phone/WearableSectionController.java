@@ -1120,7 +1120,9 @@ final class WearableSectionController {
                     channelPrimaryBtn.setText("管理华米手表（重绑 / 说明 / 解绑）");
                     channelPrimaryBtn.setActivated(false);
                 } else {
-                    channelDesc.setText(app.link.isZeppQuickPairArmed()
+                    channelDesc.setText(status.startsWith("华米本地通信不可用：")
+                            ? status
+                            : app.link.isZeppQuickPairArmed()
                             ? "90 秒免确认配对窗口已开启，请在手表打开「口袋车控」"
                             : "保持手机端 Zepp App 运行，开启 90 秒配对后抬腕打开即自动绑定");
                     channelPrimaryBtn.setText("配对华米手表 / 查看安装说明");
@@ -1296,7 +1298,7 @@ final class WearableSectionController {
         }
         String statusText = app.link.zeppStatus();
         zeppWatchStatus.setText(statusText);
-        boolean distinctStatus = (paired || pending) && !statusText.isEmpty()
+        boolean distinctStatus = (paired || pending || statusText.startsWith("华米本地通信不可用：")) && !statusText.isEmpty()
                 && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
         zeppWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
     }
@@ -1363,7 +1365,9 @@ final class WearableSectionController {
     private void startZeppQuickPair() {
         if (app.hasService()) {
             app.link.armZeppQuickPairWindow();
-            toast.accept("已开启 90 秒配对窗口，请在手表打开「口袋车控」");
+            toast.accept(app.link.isZeppListenerHealthy()
+                    ? "已开启 90 秒配对窗口，请在手表打开「口袋车控」"
+                    : app.link.zeppStatus());
         } else {
             armZeppPairOnServiceStart = true;
             toast.accept("正在启动通信并开启 90 秒配对窗口…");
