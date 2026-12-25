@@ -158,7 +158,7 @@ final class WidgetTree {
                     zone,
                     android.text.format.DateFormat.is24HourFormat(root.getContext()));
             if (!reason.isEmpty()) return reason;
-            VehicleStatus update = read(root, now, zone);
+            VehicleStatus update = BrandPack.reconcileRelativeTimestampJitter(read(root, now, zone), previousTime);
             return update.updatedAt() > 0 && update.updatedAt() < previousTime ? "time_rollback" : "reading_pending";
         }
         if (showsGuest(root)) return "guest_or_unavailable";

@@ -948,7 +948,8 @@ final class ActionRouter {
             long elapsed = SystemClock.elapsedRealtime() - started;
             boolean canUseCached = app.brand.controls != null && widgets.canUseCachedControlReading();
             boolean bypassMissingRefresh = app.brand.controls != null && widgets.canBypassMissingRefreshButton();
-            boolean minutePrecision = app.brand.controls != null && app.brand.controls.minutePrecision();
+            boolean minutePrecision = (app.brand.controls != null && app.brand.controls.minutePrecision())
+                    || BrandPack.hasRelativeTimestampPrecision(reading.updatedLabel());
             if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
                     || widgets != app.widgets || card != widgets.primary()
                     || !canAcceptRefreshResult(state, canUseCached, bypassMissingRefresh, minutePrecision,
