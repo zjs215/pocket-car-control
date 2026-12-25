@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.installer;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -82,6 +83,7 @@ final class WatchUsbHelper {
         this.listener = listener;
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     void start() {
         if (registered || usbManager == null) {
             notifySnapshot();
