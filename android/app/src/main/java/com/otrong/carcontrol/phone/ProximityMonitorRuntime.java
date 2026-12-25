@@ -36,6 +36,7 @@ final class ProximityMonitorRuntime {
     static final long WAKE_RENEW_MS = 8_000L;
     static final long DISCONNECT_LOCK_GRACE_MS = 12_000L;
     static final long DISCONNECT_NEAR_MAX_AGE_MS = 20_000L;
+    static final long CAR_AUDIO_BLE_CORROBORATION_WINDOW_MS = 60_000L;
     static final String CHARGING_PAUSED_STATUS = "手机充电中 · 自动解闭锁已暂停";
     static final String CAR_AUDIO_IN_CABIN_STATUS = "车机蓝牙已连接 · 在车防误锁生效中";
     static final String CAR_AUDIO_DISCONNECTED_VERIFYING_STATUS = "车机蓝牙刚断开 · 正在确认离车补锁条件";
@@ -60,6 +61,7 @@ final class ProximityMonitorRuntime {
     private long lastBleNearAtElapsedMs = -1L;
     private boolean carAudioRefreshInFlight;
     private boolean carAudioRefreshFailed;
+    private boolean carAudioDepartureLatched;
 
     private boolean chargingPaused;
     private long chargingSuppressions;
@@ -104,6 +106,27 @@ final class ProximityMonitorRuntime {
 
     boolean carAudioConnected() { return carAudio.connected(); }
 
+    boolean carAudioStableInCabin(long nowElapsedMs) {
+        return carAudio.stableInCabinAt(nowElapsedMs);
+    }
+
+    boolean carAudioSustainedForDepartureAt(long nowElapsedMs) {
+        return carAudio.connectedDurationAt(nowElapsedMs)
+                >= GenericKeyCarAudioMonitor.MIN_STANDALONE_DEPARTURE_CONNECTED_MS;
+    }
+
+    void latchCarAudioDepartureAttempt() {
+        carAudioDepartureLatched = true;
+    }
+
+    void rearmCarAudioDepartureLatch() {
+        carAudioDepartureLatched = false;
+    }
+
+    boolean isCarAudioDepartureLatched() {
+        return carAudioDepartureLatched;
+    }
+
     boolean suppressesAutoLockForInCabinAudio() {
         return GenericKeyCarAudioMonitor.suppressesAutoLock(carAudio.connected());
     }
@@ -127,6 +150,7 @@ final class ProximityMonitorRuntime {
 
     void resetSessionCarAudioState() {
         lastBleNearAtElapsedMs = -1L;
+        carAudioDepartureLatched = false;
         clearCarAudioDeparture();
     }
 
@@ -154,12 +178,14 @@ final class ProximityMonitorRuntime {
         carAudio.stop(context);
         monitoredCarAudioAddress = "";
         lastBleNearAtElapsedMs = -1L;
+        carAudioDepartureLatched = false;
         clearCarAudioDeparture();
     }
 
     void observeBleNearForCarAudio(int rssi, int farDbm, long sampleAtElapsedMs) {
         if (rssi > farDbm + 3) {
             lastBleNearAtElapsedMs = Math.max(lastBleNearAtElapsedMs, sampleAtElapsedMs);
+            carAudioDepartureLatched = false;
         }
     }
 
@@ -207,6 +233,26 @@ final class ProximityMonitorRuntime {
         return !sampleFresh || lockBand != GalaxyProximityPolicy.Band.FAR;
     }
 
+    static boolean isCorroboratedCarAudioDeparture(long disconnectedAtElapsedMs,
+                                                   long nowElapsedMs,
+                                                   long sessionDurationMs,
+                                                   long lastBleNearAtElapsedMs,
+                                                   boolean departureLatched,
+                                                   boolean engineInferredLocked) {
+        if (disconnectedAtElapsedMs <= 0L || departureLatched) {
+            return false;
+        }
+        boolean recentBleNear = lastBleNearAtElapsedMs > 0L
+                && nowElapsedMs >= lastBleNearAtElapsedMs
+                && (lastBleNearAtElapsedMs >= disconnectedAtElapsedMs
+                    || (disconnectedAtElapsedMs - lastBleNearAtElapsedMs) <= CAR_AUDIO_BLE_CORROBORATION_WINDOW_MS);
+        if (recentBleNear) {
+            return true;
+        }
+        return !engineInferredLocked
+                && sessionDurationMs >= GenericKeyCarAudioMonitor.MIN_STANDALONE_DEPARTURE_CONNECTED_MS;
+    }
+
     GenericKeyCarAudioMonitor.DepartureDecision evaluateCarAudioDeparture(boolean lockEnabled,
                                                                           boolean manualOverride,
                                                                           CarProximityEngine engine,
@@ -214,6 +260,15 @@ final class ProximityMonitorRuntime {
                                                                           long nowElapsedMs) {
         long disconnectedAt = carAudio.disconnectedAtElapsedMs();
         if (disconnectedAt <= 0L) return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
+        if (!isCorroboratedCarAudioDeparture(
+                disconnectedAt,
+                nowElapsedMs,
+                carAudio.lastDisconnectedSessionDurationMs(),
+                lastBleNearAtElapsedMs,
+                carAudioDepartureLatched,
+                engine != null && engine.isInferredLocked())) {
+            return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
+        }
         var lockPolicy = engine.activePolicy(ControlDirection.LOCK);
         boolean bleTakeover = canBleTakeOverCarAudioDeparture(
                 bleCanProposeDepartureLock,

@@ -614,10 +614,10 @@ final class KeySetupAdvisor {
                 || majorDeviceClass == BluetoothClass.Device.Major.PHONE) {
             return false;
         }
-        boolean brandMatched = matchesBrandKeyName(brand, name);
-        if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && !brandMatched) {
+        if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) {
             return false;
         }
+        boolean brandMatched = matchesBrandKeyName(brand, name);
         if (deviceType == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
             return brandMatched
                     || looksLikeVehicleSerialName(name)

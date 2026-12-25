@@ -34,6 +34,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +55,7 @@ final class ExternalAutomationManager {
     static final String KEY_SECRET_TOKEN = "automation.secretToken";
 
     static final long MIN_TRIGGER_INTERVAL_MS = 1_500L;
+    static final long STALE_MOTION_OVERRIDE_WINDOW_MS = 45_000L;
     private static final int TOKEN_BYTES = 18; // 24 Base64URL chars = 144 bits entropy
     private static final SecureRandom RNG = new SecureRandom();
     private static Boolean lastComponentEnabled;
@@ -145,7 +147,7 @@ final class ExternalAutomationManager {
     }
 
     static String buildTriggerUriString(String actionId, String brandId, String token) {
-        String cleanAction = (actionId == null || actionId.isBlank()) ? ACTION_REFRESH_ID : actionId.trim();
+        String cleanAction = (actionId == null || actionId.trim().isEmpty()) ? ACTION_REFRESH_ID : actionId.trim();
         String cleanBrand = brandId == null ? "" : brandId.trim();
         String cleanToken = token == null ? "" : token.trim();
         StringBuilder sb = new StringBuilder()
@@ -220,18 +222,34 @@ final class ExternalAutomationManager {
         return new ValidationResult(ValidationVerdict.ALLOWED, "", carAction, false);
     }
 
-    /**
-     * Resolves an authenticated trigger action against the currently bound widget controls.
-     * For {@link CarAction#LOCK} on brands with separate lock/unlock slots (e.g. {@code SEPARATE_BUTTONS}),
-     * toggles between {@link CarAction#UNLOCK} and {@link CarAction#LOCK} based on explicit vehicle lock state
-     * read from {@code vehicleMotion}. Falls back to {@link QuickTiles#resolveTile} when lock state is unknown
-     * or when the brand uses a single stateful lock button.
-     */
     static QuickTiles.ResolvedTile resolveTriggerControl(
             BrandConfig brand,
             Map<CarAction, BrandAdapter.Control> rawControls,
             CarAction requestedAction,
             String vehicleMotion) {
+        return resolveTriggerControl(brand, rawControls, requestedAction, vehicleMotion, null, -1L, 0L);
+    }
+
+    /**
+     * Resolves an authenticated trigger action against the currently bound widget controls.
+     * For {@link CarAction#LOCK} on brands with separate lock/unlock slots (e.g. {@code SEPARATE_BUTTONS}),
+     * toggles between {@link CarAction#UNLOCK} and {@link CarAction#LOCK} using:
+     * <ol>
+     *   <li>Post-dispatch effective lock state when an actual lock/unlock command was just sent on this
+     *       card and the official widget has not yet refreshed its status text;</li>
+     *   <li>Explicit vehicle lock state read from {@code vehicleMotion} when available;</li>
+     *   <li>Tracked per-card effective lock/unlock direction (manual, NFC, wear, voice, proximity auto-lock,
+     *       or confirmed BLE departure inference) for separate-button brands without door-lock telemetry text.</li>
+     * </ol>
+     */
+    static QuickTiles.ResolvedTile resolveTriggerControl(
+            BrandConfig brand,
+            Map<CarAction, BrandAdapter.Control> rawControls,
+            CarAction requestedAction,
+            String vehicleMotion,
+            ActionDispatchLedger.EffectiveLockStamp lockStamp,
+            long currentWidgetRevision,
+            long nowWallMs) {
         QuickTiles.ResolvedTile base = QuickTiles.resolveTile(brand, rawControls, requestedAction);
         if (requestedAction != CarAction.LOCK || brand == BrandConfig.LYNKCO || rawControls == null) {
             return base;
@@ -241,10 +259,33 @@ final class ExternalAutomationManager {
         if (lockCtrl == null || unlockCtrl == null) {
             return base;
         }
-        if (SmartVehicleAlerts.motionExplicitlyLocked(vehicleMotion)) {
+        String cleanMotion = vehicleMotion == null ? "" : vehicleMotion.trim();
+        ControlDirection stampedDir = lockStamp == null ? null : lockStamp.direction();
+        if (lockStamp != null && lockStamp.fromCommandDispatch()
+                && (stampedDir == ControlDirection.LOCK || stampedDir == ControlDirection.UNLOCK)) {
+            boolean sameWidgetRevision = lockStamp.widgetRevision() >= 0L
+                    && currentWidgetRevision >= 0L
+                    && currentWidgetRevision <= lockStamp.widgetRevision();
+            boolean unchangedMotionWithinWindow = lockStamp.dispatchedWallMs() > 0L
+                    && nowWallMs >= lockStamp.dispatchedWallMs()
+                    && (nowWallMs - lockStamp.dispatchedWallMs()) < STALE_MOTION_OVERRIDE_WINDOW_MS
+                    && cleanMotion.equals(lockStamp.preDispatchMotion());
+            if (sameWidgetRevision || unchangedMotionWithinWindow) {
+                return stampedDir == ControlDirection.LOCK
+                        ? new QuickTiles.ResolvedTile(CarAction.UNLOCK, unlockCtrl)
+                        : new QuickTiles.ResolvedTile(CarAction.LOCK, lockCtrl);
+            }
+        }
+        if (SmartVehicleAlerts.motionExplicitlyLocked(cleanMotion)) {
             return new QuickTiles.ResolvedTile(CarAction.UNLOCK, unlockCtrl);
         }
-        if (SmartVehicleAlerts.motionExplicitlyUnlocked(vehicleMotion)) {
+        if (SmartVehicleAlerts.motionExplicitlyUnlocked(cleanMotion)) {
+            return new QuickTiles.ResolvedTile(CarAction.LOCK, lockCtrl);
+        }
+        if (stampedDir == ControlDirection.LOCK) {
+            return new QuickTiles.ResolvedTile(CarAction.UNLOCK, unlockCtrl);
+        }
+        if (stampedDir == ControlDirection.UNLOCK) {
             return new QuickTiles.ResolvedTile(CarAction.LOCK, lockCtrl);
         }
         return base;
@@ -413,25 +454,48 @@ final class ExternalAutomationManager {
                 .show();
     }
 
-    private static List<ActionOption> availableActionOptions(GarageApp app) {
-        List<ActionOption> options = new ArrayList<>();
+    static List<ActionOption> buildActionOptions(
+            BrandConfig brand,
+            Map<CarAction, BrandAdapter.Control> rawControls,
+            boolean readOnly) {
+        List<ActionOption> options = new ArrayList<ActionOption>();
         options.add(new ActionOption(ACTION_REFRESH_ID, "刷新车况（免二次确认）"));
-        Map<CarAction, BrandAdapter.Control> resolved = app.widgets == null
-                ? Map.of() : QuickTiles.resolveControls(app.brand, app.widgets.resolve());
+        Map<CarAction, BrandAdapter.Control> safeRaw = rawControls == null
+                ? Collections.<CarAction, BrandAdapter.Control>emptyMap() : rawControls;
+        Map<CarAction, BrandAdapter.Control> resolved = QuickTiles.resolveControls(brand, safeRaw);
+        boolean dualLockSlots = brand != BrandConfig.LYNKCO
+                && safeRaw.get(CarAction.LOCK) != null
+                && safeRaw.get(CarAction.LOCK).target() != null
+                && safeRaw.get(CarAction.UNLOCK) != null
+                && safeRaw.get(CarAction.UNLOCK).target() != null;
         for (CarAction action : QuickTiles.supportedActions()) {
             BrandAdapter.Control ctrl = resolved.get(action);
             if (ctrl != null && ctrl.target() != null) {
-                String label = QuickTiles.pickerLabel(app.brand, action, ctrl);
-                options.add(new ActionOption(action.id, label + "（已映射）"));
+                String label = QuickTiles.pickerLabel(brand, action, ctrl);
+                if (action == CarAction.LOCK && dualLockSlots) {
+                    options.add(new ActionOption(action.id, label + "（按锁态切换上锁/解锁 · 已映射）"));
+                    options.add(new ActionOption(CarAction.UNLOCK.id, "解锁（仅解锁 · 已映射）"));
+                } else {
+                    options.add(new ActionOption(action.id, label + "（已映射）"));
+                }
             }
         }
-        if (options.size() == 1 && !app.brand.readOnly()) {
-            for (CarAction fallback : List.of(
-                    CarAction.LOCK, CarAction.CLIMATE, CarAction.WINDOW_VENT, CarAction.TRUNK, CarAction.FIND)) {
+        if (options.size() == 1 && !readOnly) {
+            CarAction[] fallbacks = new CarAction[]{
+                    CarAction.LOCK, CarAction.CLIMATE, CarAction.WINDOW_VENT, CarAction.TRUNK, CarAction.FIND
+            };
+            for (CarAction fallback : fallbacks) {
                 options.add(new ActionOption(fallback.id, fallback.label));
             }
         }
         return options;
+    }
+
+    private static List<ActionOption> availableActionOptions(GarageApp app) {
+        Map<CarAction, BrandAdapter.Control> raw = app.widgets == null
+                ? Collections.<CarAction, BrandAdapter.Control>emptyMap()
+                : app.widgets.resolve();
+        return buildActionOptions(app.brand, raw, app.brand.readOnly());
     }
 
     private static void showActionPickerForExport(Activity activity,

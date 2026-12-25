@@ -121,7 +121,9 @@ public final class AutomationTriggerActivity extends Activity {
                                       ExternalAutomationManager.TriggerRequest req,
                                       ExternalAutomationManager.ValidationResult check,
                                       String sourceTag) {
-        if (app.needsBrandSelection() || app.widgets == null || app.widgets.primary() == null) {
+        GalaxyWidgets.Card primaryCard = (app.needsBrandSelection() || app.widgets == null)
+                ? null : app.widgets.primary();
+        if (primaryCard == null) {
             String msg = "请先在口袋车控绑定官方小组件";
             app.note(sourceTag + "暂不可用", msg, true);
             Toast.makeText(app, msg, Toast.LENGTH_LONG).show();
@@ -150,8 +152,17 @@ public final class AutomationTriggerActivity extends Activity {
         }
 
         String vehicleMotion = app.widgets.read() == null ? "" : app.widgets.read().motion();
+        long currentRevision = app.widgets.primaryRevision();
+        ActionDispatchLedger.EffectiveLockStamp lockStamp = app.actions == null
+                ? null : app.actions.effectiveLockStampForCard(primaryCard.id);
         QuickTiles.ResolvedTile resolved = ExternalAutomationManager.resolveTriggerControl(
-                app.brand, app.widgets.resolve(), check.carAction(), vehicleMotion);
+                app.brand,
+                app.widgets.resolve(),
+                check.carAction(),
+                vehicleMotion,
+                lockStamp,
+                currentRevision,
+                System.currentTimeMillis());
         BrandAdapter.Control selected = resolved == null ? null : resolved.control();
         CarAction dispatchAction = (resolved != null && resolved.dispatchAction() != null)
                 ? resolved.dispatchAction() : check.carAction();

@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 
 /**
@@ -475,16 +476,79 @@ final class GenericKeyProbePolicy {
      * beacons and stale rotated non-bonded RPAs return {@code ""} so background radio probes run
      * exclusively for paired keys.
      */
+    static boolean isEligibleBondedProbeCandidate(
+            String candidateAddress,
+            int bondState,
+            int deviceType,
+            int majorDeviceClass,
+            String deviceName,
+            String configuredCarAudioAddress) {
+        if (bondState != BluetoothDevice.BOND_BONDED) return false;
+        String normCandidate = GenericKeyProfile.normalizeMac(candidateAddress);
+        if (normCandidate.isEmpty()) return false;
+        String normCarAudio = GenericKeyProfile.normalizeMac(configuredCarAudioAddress);
+        if (!normCarAudio.isEmpty() && normCarAudio.equalsIgnoreCase(normCandidate)) {
+            return false;
+        }
+        if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
+                || majorDeviceClass == BluetoothClass.Device.Major.WEARABLE
+                || majorDeviceClass == BluetoothClass.Device.Major.PHONE
+                || majorDeviceClass == BluetoothClass.Device.Major.COMPUTER
+                || majorDeviceClass == BluetoothClass.Device.Major.IMAGING
+                || majorDeviceClass == BluetoothClass.Device.Major.TOY
+                || majorDeviceClass == BluetoothClass.Device.Major.HEALTH) {
+            return false;
+        }
+        if (deviceType == BluetoothDevice.DEVICE_TYPE_UNKNOWN) {
+            return false;
+        }
+        if (deviceType == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
+            return majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL
+                    || KeySetupAdvisor.looksLikeVehicleSerialName(deviceName);
+        }
+        return true;
+    }
+
+    @SuppressLint("MissingPermission")
+    private static int safeMajorDeviceClass(BluetoothDevice dev) {
+        if (dev == null) return BluetoothClass.Device.Major.UNCATEGORIZED;
+        try {
+            BluetoothClass btClass = dev.getBluetoothClass();
+            return btClass == null ? BluetoothClass.Device.Major.UNCATEGORIZED : btClass.getMajorDeviceClass();
+        } catch (RuntimeException ignored) {
+            return BluetoothClass.Device.Major.UNCATEGORIZED;
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private static int safeDeviceType(BluetoothDevice dev) {
+        if (dev == null) return BluetoothDevice.DEVICE_TYPE_UNKNOWN;
+        try {
+            return dev.getType();
+        } catch (RuntimeException ignored) {
+            return BluetoothDevice.DEVICE_TYPE_LE;
+        }
+    }
+
     @SuppressLint("MissingPermission")
     static String resolveBondedTargetAddress(BluetoothAdapter adapter, GenericKeyProfile profile) {
         if (adapter == null || !adapter.isEnabled() || profile == null || !profile.isValid()) {
             return "";
         }
+        String carAudioMac = profile.carAudioAddress();
         for (String candidate : profile.knownKeyAddresses()) {
             if (!BluetoothAdapter.checkBluetoothAddress(candidate)) continue;
             try {
                 BluetoothDevice dev = adapter.getRemoteDevice(candidate);
-                if (dev != null && dev.getBondState() == BluetoothDevice.BOND_BONDED) {
+                if (dev == null) continue;
+                String name = GenericKeyBroadcastParser.cleanDecodedName(dev.getName());
+                if (isEligibleBondedProbeCandidate(
+                        candidate,
+                        dev.getBondState(),
+                        safeDeviceType(dev),
+                        safeMajorDeviceClass(dev),
+                        name,
+                        carAudioMac)) {
                     return GenericKeyProfile.normalizeMac(candidate);
                 }
             } catch (RuntimeException ignored) {
@@ -501,6 +565,15 @@ final class GenericKeyProbePolicy {
                 if (name.isEmpty() || !profile.matchesName(name)) continue;
                 String norm = GenericKeyProfile.normalizeMac(dev.getAddress());
                 if (norm.isEmpty()) continue;
+                if (!isEligibleBondedProbeCandidate(
+                        norm,
+                        dev.getBondState(),
+                        safeDeviceType(dev),
+                        safeMajorDeviceClass(dev),
+                        name,
+                        carAudioMac)) {
+                    continue;
+                }
                 if (!uniqueMatch.isEmpty() && !uniqueMatch.equalsIgnoreCase(norm)) {
                     return "";
                 }

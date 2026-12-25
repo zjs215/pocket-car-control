@@ -25,7 +25,13 @@ final class WidgetConfigurationPolicy {
 
     static boolean needsConfiguration(boolean hasCard, boolean hasSystemConfigure, boolean validReading,
                                       boolean showsUnavailable, boolean loading) {
-        return hasCard && hasSystemConfigure && !validReading && !showsUnavailable && !loading;
+        return needsConfiguration(hasCard, hasSystemConfigure, validReading, false, showsUnavailable, loading);
+    }
+
+    static boolean needsConfiguration(boolean hasCard, boolean hasSystemConfigure, boolean validReading,
+                                      boolean hasConfiguredTelemetry, boolean showsUnavailable, boolean loading) {
+        return hasCard && hasSystemConfigure && !validReading && !hasConfiguredTelemetry
+                && !showsUnavailable && !loading;
     }
 
     static boolean showsConfigureButton(boolean armed, boolean hasReady,

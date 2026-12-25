@@ -3,7 +3,6 @@ package com.otrong.carcontrol.installer;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -90,6 +89,8 @@ final class BandInstallController {
         int packageLabelRes(InstallTarget target);
         int accentColor();
         int secondaryColor();
+        default void openBandAdvancedTools() {}
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record PreparedBand(BandSession session, InstallPackages.Selected selected) {}
@@ -118,7 +119,7 @@ final class BandInstallController {
     private TextView bandProductView;
     private TextView bandDeviceView;
     private TextView bandOnboardingView;
-    private TextView wizardBarView;
+    private InstallerUiKit.WizardStepperView wizardStepperView;
     private LinearLayout wizardKeyBoxView;
     private LinearLayout wizardCompleteBoxView;
     private LinearLayout astroBoxPanelView;
@@ -256,7 +257,7 @@ final class BandInstallController {
     }
 
     void bindViews(TextView bandTitleView, TextView bandProductView, TextView bandDeviceView,
-                   TextView bandOnboardingView, TextView wizardBarView,
+                   TextView bandOnboardingView, InstallerUiKit.WizardStepperView wizardStepperView,
                    LinearLayout wizardKeyBoxView, LinearLayout wizardCompleteBoxView,
                    LinearLayout astroBoxPanelView, TextView astroGuideView,
                    Button copyTroubleshootingButton,
@@ -269,7 +270,7 @@ final class BandInstallController {
         this.bandProductView = bandProductView;
         this.bandDeviceView = bandDeviceView;
         this.bandOnboardingView = bandOnboardingView;
-        this.wizardBarView = wizardBarView;
+        this.wizardStepperView = wizardStepperView;
         this.wizardKeyBoxView = wizardKeyBoxView;
         this.wizardCompleteBoxView = wizardCompleteBoxView;
         this.astroBoxPanelView = astroBoxPanelView;
@@ -345,7 +346,7 @@ final class BandInstallController {
         closeSession();
         if (nearbyBandPicker != null) nearbyBandPicker.close();
         String selected = WearableLog.address(addressText());
-        nearbyBandPicker = new NearbyBandPicker(activity, adapter, selected, diagnostics::hasMatchingLogAddress,
+        nearbyBandPicker = new NearbyBandPicker(activity, host.palette(), adapter, selected, diagnostics::hasMatchingLogAddress,
                 entry -> selectWearable(entry.name(), entry.address(), installAfter),
                 () -> host.withBluetooth(false, () -> pickBand(installAfter)));
         nearbyBandPicker.show();
@@ -483,16 +484,15 @@ final class BandInstallController {
         List<String> names = new ArrayList<>();
         for (BluetoothDevice device : devices) names.add(deviceLabel(device));
         if (allDevices != null) names.add(activity.getString(R.string.band_paired_show_other));
-        AlertDialog.Builder picker = new AlertDialog.Builder(activity).setTitle(R.string.band_device)
-                .setPositiveButton(R.string.band_claim_from_log,
-                        (dialog, which) -> host.requestLogClaim(installAfter))
-                .setNeutralButton(R.string.band_nearby,
-                        (dialog, which) -> host.withBluetooth(true, () -> searchBand(installAfter)))
-                .setNegativeButton(android.R.string.cancel, null);
+        InstallerBottomSheet sheet = InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_device)
+                .primaryAction(R.string.band_claim_from_log, () -> host.requestLogClaim(installAfter))
+                .tonalAction(R.string.band_nearby, () -> host.withBluetooth(true, () -> searchBand(installAfter)))
+                .secondaryAction(android.R.string.cancel, null);
         if (names.isEmpty()) {
-            picker.setMessage(R.string.band_paired_empty);
+            sheet.message(R.string.band_paired_empty);
         } else {
-            picker.setItems(names.toArray(new String[0]), (dialog, index) -> {
+            sheet.stringChoices(names.toArray(new String[0]), index -> {
                 if (allDevices != null && index == devices.size()) {
                     showPairedPicker(allDevices, null, installAfter);
                     return;
@@ -501,7 +501,7 @@ final class BandInstallController {
                 selectWearable(device.getName(), device.getAddress(), installAfter);
             });
         }
-        picker.show();
+        sheet.show();
     }
 
     @SuppressLint("MissingPermission")
@@ -563,23 +563,28 @@ final class BandInstallController {
     }
 
     private void requestBandLog(boolean installAfter) {
-        if (bandSettingsView != null) bandSettingsView.setVisibility(View.VISIBLE);
         host.requestLogImportDialog(installAfter);
     }
 
     void showMiFitnessGuide() {
-        new AlertDialog.Builder(activity).setTitle(R.string.band_health_help).setMessage(R.string.band_log_guide)
-                .setPositiveButton(R.string.open_health, (dialog, which) -> {
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_health_help)
+                .message(R.string.band_log_guide)
+                .primaryAction(R.string.open_health, () -> {
                     diagnostics.markWentToExportLog();
                     host.openMiFitness();
                 })
-                .setNegativeButton(android.R.string.cancel, null).show();
+                .secondaryAction(android.R.string.cancel, null)
+                .show();
     }
 
     void showBandPairSettings() {
-        new AlertDialog.Builder(activity).setTitle(R.string.band_pair_settings).setMessage(R.string.band_pair_guide)
-                .setPositiveButton(R.string.band_open_bluetooth_settings, (dialog, which) -> openBluetoothSettings())
-                .setNegativeButton(android.R.string.cancel, null).show();
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_pair_settings)
+                .message(R.string.band_pair_guide)
+                .primaryAction(R.string.band_open_bluetooth_settings, this::openBluetoothSettings)
+                .secondaryAction(android.R.string.cancel, null)
+                .show();
     }
 
     void openBluetoothSettings() {
@@ -682,6 +687,7 @@ final class BandInstallController {
         String mac = WearableLog.address(addressText());
         if (mac.isEmpty()) {
             trace.event("connect.address_needed");
+            host.openBandAdvancedTools();
             addressInput.setError("请输入有效的手环蓝牙地址");
             return;
         }
@@ -728,7 +734,7 @@ final class BandInstallController {
             trace.event("connect.key_unavailable", "manual", !manual.isEmpty());
             if (manual.isEmpty()) requestBandLog(installAfter);
             else {
-                bandSettingsView.setVisibility(View.VISIBLE);
+                host.openBandAdvancedTools();
                 authKeyInput.setError(invalid.getMessage());
             }
             return;
@@ -1053,13 +1059,14 @@ final class BandInstallController {
                 hasAuthKey,
                 diagnostics.canAutoReadLatestLogFolder(),
                 installCompleted);
-        if (wizardBarView != null) {
-            wizardBarView.setText(BandWizard.formatWizardBarText(
+        if (wizardStepperView != null) {
+            String summary = BandWizard.formatWizardBarText(
                     step,
                     activity.getString(R.string.wizard_step_1),
                     activity.getString(R.string.wizard_step_2),
                     activity.getString(R.string.wizard_step_3),
-                    activity.getString(R.string.wizard_step_4)));
+                    activity.getString(R.string.wizard_step_4));
+            wizardStepperView.setStep(step, summary);
         }
         if (wizardKeyBoxView != null) {
             wizardKeyBoxView.setVisibility(step == BandWizard.Step.IMPORT_KEY ? View.VISIBLE : View.GONE);

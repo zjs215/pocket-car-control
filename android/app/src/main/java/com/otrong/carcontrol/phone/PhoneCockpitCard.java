@@ -489,8 +489,29 @@ final class PhoneCockpitCard extends LinearLayout {
             boolean canBypassMissingRefreshButton,
             boolean isLynkNormalLayout,
             boolean canSetupBroadcastFallback) {
+        return canManualRefreshOfficialCard(
+                brand,
+                hasRefreshButton,
+                canBypassMissingRefreshButton,
+                isLynkNormalLayout,
+                canSetupBroadcastFallback,
+                false);
+    }
+
+    static boolean canManualRefreshOfficialCard(
+            BrandConfig brand,
+            boolean hasRefreshButton,
+            boolean canBypassMissingRefreshButton,
+            boolean isLynkNormalLayout,
+            boolean canSetupBroadcastFallback,
+            boolean hasDeclaredRefreshWhileHeaderLoading) {
         if (brand == null || brand.readOnly()) return false;
-        if (hasRefreshButton || isLynkNormalLayout || canSetupBroadcastFallback) return true;
+        if (hasRefreshButton
+                || isLynkNormalLayout
+                || canSetupBroadcastFallback
+                || hasDeclaredRefreshWhileHeaderLoading) {
+            return true;
+        }
         if (canBypassMissingRefreshButton) return false;
         return false;
     }
@@ -3060,7 +3081,10 @@ final class PhoneCockpitCard extends LinearLayout {
         boolean bypassNoRefresh = app.widgets.canBypassMissingRefreshButton();
         boolean isLynk = app.brand == BrandConfig.LYNKCO;
         boolean setupFallback = app.widgets.showsSetup(card) || app.widgets.showsUnavailable(card);
-        return canManualRefreshOfficialCard(app.brand, hasBtn, bypassNoRefresh, isLynk, setupFallback);
+        boolean declaredRefreshWhileHeaderLoading = !app.brand.refreshViews.isEmpty()
+                && app.widgets.isRawHeaderLoading(card);
+        return canManualRefreshOfficialCard(
+                app.brand, hasBtn, bypassNoRefresh, isLynk, setupFallback, declaredRefreshWhileHeaderLoading);
     }
 
     private void syncRefreshCapsuleVisuals(ThemeStyles.Palette palette) {

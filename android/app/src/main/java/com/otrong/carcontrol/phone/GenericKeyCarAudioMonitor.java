@@ -32,6 +32,8 @@ final class GenericKeyCarAudioMonitor {
     static final long DEPARTURE_DELAY_MS = 10_000L;
     static final long DEPARTURE_WINDOW_MS = 30_000L;
     static final long BLE_NEAR_FRESH_MS = 8_000L;
+    static final long STABLE_IN_CABIN_CONNECTED_MS = 5_000L;
+    static final long MIN_STANDALONE_DEPARTURE_CONNECTED_MS = 15_000L;
 
     enum DepartureDecision {
         NONE,
@@ -59,10 +61,14 @@ final class GenericKeyCarAudioMonitor {
     private BluetoothAdapter adapter;
     private BluetoothProfile a2dpProxy;
     private BluetoothProfile headsetProxy;
+    private boolean a2dpProxyReady;
+    private boolean headsetProxyReady;
     private BroadcastReceiver receiver;
     private boolean started;
     private boolean connected;
     private boolean aclActive;
+    private long connectedSinceElapsedMs = -1L;
+    private long lastDisconnectedSessionDurationMs;
     private long disconnectedAtElapsedMs = -1L;
 
     static String bindingSectionNotice() {
@@ -87,6 +93,21 @@ final class GenericKeyCarAudioMonitor {
 
     static boolean suppressesAutoLock(boolean carAudioConnected) {
         return carAudioConnected;
+    }
+
+    static boolean resolveLiveAudioConnection(boolean adapterEnabled,
+                                              boolean a2dpProxyReady,
+                                              boolean headsetProxyReady,
+                                              boolean profileProxyConnected,
+                                              boolean fallbackAclConnected) {
+        if (!adapterEnabled) return false;
+        if (profileProxyConnected) return true;
+        if (a2dpProxyReady && headsetProxyReady) {
+            // Once both Classic audio profile proxies (A2DP + HFP) are bound and neither reports
+            // STATE_CONNECTED, ignore raw ACL / BLE GATT pulses on dual-mode car controllers.
+            return false;
+        }
+        return fallbackAclConnected;
     }
 
     static boolean isBleNearRecently(long lastBleNearAtElapsedMs, long nowElapsedMs) {
@@ -117,12 +138,29 @@ final class GenericKeyCarAudioMonitor {
         return connected;
     }
 
+    boolean stableInCabinAt(long nowElapsedMs) {
+        return connected
+                && connectedSinceElapsedMs > 0L
+                && nowElapsedMs >= connectedSinceElapsedMs
+                && (nowElapsedMs - connectedSinceElapsedMs) >= STABLE_IN_CABIN_CONNECTED_MS;
+    }
+
+    long connectedDurationAt(long nowElapsedMs) {
+        return (connected && connectedSinceElapsedMs > 0L && nowElapsedMs >= connectedSinceElapsedMs)
+                ? (nowElapsedMs - connectedSinceElapsedMs) : 0L;
+    }
+
+    long lastDisconnectedSessionDurationMs() {
+        return lastDisconnectedSessionDurationMs;
+    }
+
     long disconnectedAtElapsedMs() {
         return disconnectedAtElapsedMs;
     }
 
     void clearPendingDisconnect() {
         disconnectedAtElapsedMs = -1L;
+        lastDisconnectedSessionDurationMs = 0L;
     }
 
     @SuppressLint("MissingPermission")
@@ -142,11 +180,19 @@ final class GenericKeyCarAudioMonitor {
         this.onStateChanged = onChanged;
         this.adapter = btAdapter;
         this.started = true;
+        this.a2dpProxyReady = false;
+        this.headsetProxyReady = false;
+        this.connectedSinceElapsedMs = -1L;
+        this.lastDisconnectedSessionDurationMs = 0L;
         this.disconnectedAtElapsedMs = -1L;
 
+        long startNow = SystemClock.elapsedRealtime();
         BluetoothDevice initialDevice = safeRemoteDevice(btAdapter, normalized);
         this.aclActive = queryDeviceConnectedFallback(manager, initialDevice);
         this.connected = this.aclActive;
+        if (this.connected) {
+            this.connectedSinceElapsedMs = startNow;
+        }
 
         BluetoothProfile.ServiceListener proxyListener = new BluetoothProfile.ServiceListener() {
             @Override public void onServiceConnected(int profile, BluetoothProfile proxy) {
@@ -155,8 +201,13 @@ final class GenericKeyCarAudioMonitor {
                         closeProxyQuietly(btAdapter, profile, proxy);
                         return;
                     }
-                    if (profile == BluetoothProfile.A2DP) a2dpProxy = proxy;
-                    else if (profile == BluetoothProfile.HEADSET) headsetProxy = proxy;
+                    if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = proxy;
+                        a2dpProxyReady = true;
+                    } else if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = proxy;
+                        headsetProxyReady = true;
+                    }
                     recomputeConnectionState(SystemClock.elapsedRealtime(), true);
                 });
             }
@@ -164,8 +215,13 @@ final class GenericKeyCarAudioMonitor {
             @Override public void onServiceDisconnected(int profile) {
                 handler.post(() -> {
                     if (!started) return;
-                    if (profile == BluetoothProfile.A2DP) a2dpProxy = null;
-                    else if (profile == BluetoothProfile.HEADSET) headsetProxy = null;
+                    if (profile == BluetoothProfile.A2DP) {
+                        a2dpProxy = null;
+                        a2dpProxyReady = false;
+                    } else if (profile == BluetoothProfile.HEADSET) {
+                        headsetProxy = null;
+                        headsetProxyReady = false;
+                    }
                     recomputeConnectionState(SystemClock.elapsedRealtime(), true);
                 });
             }
@@ -207,10 +263,10 @@ final class GenericKeyCarAudioMonitor {
                 long now = SystemClock.elapsedRealtime();
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                     aclActive = true;
-                    updateConnected(true, now, true);
+                    recomputeConnectionState(now, true);
                 } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
                     aclActive = false;
-                    updateConnected(isProfileProxyConnected(), now, true);
+                    recomputeConnectionState(now, true);
                 } else if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(action)
                         || BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED.equals(action)) {
                     int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED);
@@ -232,7 +288,7 @@ final class GenericKeyCarAudioMonitor {
 
     void pollNow(long nowElapsedMs) {
         if (!started) return;
-        recomputeConnectionState(nowElapsedMs, false);
+        recomputeConnectionState(nowElapsedMs, true);
     }
 
     @SuppressLint("MissingPermission")
@@ -249,7 +305,8 @@ final class GenericKeyCarAudioMonitor {
                 boolean proxyUp = isProfileProxyConnected();
                 boolean deviceUp = queryDeviceConnectedFallback(manager, device);
                 if (!proxyUp && !deviceUp) aclActive = false;
-                live = proxyUp || deviceUp;
+                live = resolveLiveAudioConnection(
+                        true, a2dpProxyReady, headsetProxyReady, proxyUp, aclActive || deviceUp);
             }
         } catch (RuntimeException unavailable) {
             live = false;
@@ -281,9 +338,19 @@ final class GenericKeyCarAudioMonitor {
         boolean wasConnected = this.connected;
         this.connected = nextConnected;
         if (nextConnected) {
+            if (!wasConnected) {
+                this.connectedSinceElapsedMs = nowElapsedMs > 0L ? nowElapsedMs : -1L;
+            }
             this.disconnectedAtElapsedMs = -1L;
+            this.lastDisconnectedSessionDurationMs = 0L;
         } else if (wasConnected && nowElapsedMs > 0L) {
+            this.lastDisconnectedSessionDurationMs =
+                    (connectedSinceElapsedMs > 0L && nowElapsedMs >= connectedSinceElapsedMs)
+                            ? (nowElapsedMs - connectedSinceElapsedMs) : 0L;
+            this.connectedSinceElapsedMs = -1L;
             this.disconnectedAtElapsedMs = nowElapsedMs;
+        } else {
+            this.connectedSinceElapsedMs = -1L;
         }
         if (notify && wasConnected != nextConnected && onStateChanged != null && main != null) {
             main.post(onStateChanged);
@@ -306,6 +373,8 @@ final class GenericKeyCarAudioMonitor {
         }
         a2dpProxy = null;
         headsetProxy = null;
+        a2dpProxyReady = false;
+        headsetProxyReady = false;
         adapter = null;
         boundContext = null;
         main = null;
@@ -313,6 +382,8 @@ final class GenericKeyCarAudioMonitor {
         targetAddress = "";
         connected = false;
         aclActive = false;
+        connectedSinceElapsedMs = -1L;
+        lastDisconnectedSessionDurationMs = 0L;
         disconnectedAtElapsedMs = -1L;
     }
 
@@ -356,18 +427,11 @@ final class GenericKeyCarAudioMonitor {
     @SuppressLint("MissingPermission")
     static boolean queryDeviceConnectedFallback(BluetoothManager manager, BluetoothDevice device) {
         if (device == null) return false;
-        if (isReflectiveAclConnected(device)) return true;
-        if (manager == null) return false;
         try {
-            if (manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED) {
-                return true;
-            }
-            if (manager.getConnectionState(device, BluetoothProfile.GATT_SERVER) == BluetoothProfile.STATE_CONNECTED) {
-                return true;
-            }
+            if (device.getType() == BluetoothDevice.DEVICE_TYPE_LE) return false;
         } catch (RuntimeException ignored) {
         }
-        return false;
+        return isReflectiveAclConnected(device);
     }
 
     @SuppressLint("MissingPermission")

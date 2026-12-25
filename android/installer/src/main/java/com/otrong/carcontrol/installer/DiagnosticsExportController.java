@@ -2,7 +2,6 @@ package com.otrong.carcontrol.installer;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
@@ -72,6 +71,7 @@ final class DiagnosticsExportController {
         void resumeBandInstallAfterLogImported();
         void onLogStateUpdated();
         int packageLabelRes(InstallTarget target);
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record SavedDiagnostics(Uri file, int status) {}
@@ -217,14 +217,14 @@ final class DiagnosticsExportController {
 
     void showLogImportDialog(boolean installAfter, int folderRequestCode, int zipRequestCode) {
         if (activity.isFinishing()) return;
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.band_log_title)
-                .setMessage(R.string.band_log_guide)
-                .setPositiveButton(R.string.band_select_log_folder,
-                        (dialog, which) -> requestLogPicker(true, installAfter, folderRequestCode))
-                .setNeutralButton(R.string.band_import_zip,
-                        (dialog, which) -> requestLogPicker(false, installAfter, zipRequestCode))
-                .setNegativeButton(R.string.band_go_export, (dialog, which) -> {
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.band_log_title)
+                .message(R.string.band_log_guide)
+                .primaryAction(R.string.band_select_log_folder,
+                        () -> requestLogPicker(true, installAfter, folderRequestCode))
+                .tonalAction(R.string.band_import_zip,
+                        () -> requestLogPicker(false, installAfter, zipRequestCode))
+                .secondaryAction(R.string.band_go_export, () -> {
                     wentToExportLog = true;
                     host.openMiFitness();
                 })
@@ -472,13 +472,13 @@ final class DiagnosticsExportController {
             String packageBadge = profile == null ? "" : activity.getString(host.packageLabelRes(profile.target));
             labels[i] = formatLogDeviceOption(item, unnamed, profileLabel, packageBadge);
         }
-        new AlertDialog.Builder(activity)
-                .setTitle(switchingFromCurrent ? R.string.band_log_switch_title : R.string.band_log_picker_title)
-                .setItems(labels, (dialog, index) -> {
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(switchingFromCurrent ? R.string.band_log_switch_title : R.string.band_log_picker_title)
+                .stringChoices(labels, index -> {
                     host.claimDeviceFromLog(candidates.get(index), true, installAfter);
                     refreshLogStatus();
                 })
-                .setNegativeButton(android.R.string.cancel, (dialog, which) -> {
+                .secondaryAction(android.R.string.cancel, () -> {
                     if (logStatusView != null) host.setStatus(logStatusView.getText().toString());
                 })
                 .show();

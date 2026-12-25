@@ -1,7 +1,6 @@
 package com.otrong.carcontrol.installer;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.hardware.usb.UsbDevice;
 import android.os.Handler;
@@ -13,8 +12,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -35,6 +32,12 @@ final class WatchInstallController {
         CONNECT
     }
 
+    enum UsbPresentation {
+        HIDDEN,
+        COMPACT_IDLE,
+        ELEVATED_PRIMARY
+    }
+
     interface Host {
         boolean isVisible();
         boolean isWatchSelected();
@@ -50,6 +53,7 @@ final class WatchInstallController {
         default void onWatchVersionProbed(String installedVersion) {}
         int accentColor();
         int secondaryColor();
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record WatchInstallOutcome(AppUpdate.Installed version, String selectedVersion, String message) {}
@@ -66,9 +70,10 @@ final class WatchInstallController {
     private TextView usbStatusView;
     private Button usbInstallButton;
     private TextView wirelessDividerView;
-    private RadioGroup stageTabsView;
-    private RadioButton pairStageTabView;
-    private RadioButton connectStageTabView;
+    private Button expandWirelessButton;
+    private LinearLayout wirelessWorkspaceView;
+    private InstallerUiKit.SegmentedCapsuleBar stageTabsView;
+    private boolean wirelessManuallyExpanded;
     private LinearLayout pairStagePanel;
     private LinearLayout connectStagePanel;
     private TextView connectStageGuideView;
@@ -163,6 +168,21 @@ final class WatchInstallController {
                 : R.string.watch_complete_box_body;
     }
 
+    static UsbPresentation resolveUsbPresentation(WearableProfile profile, WatchUsbHelper.State usbState) {
+        WatchUsbHelper.State state = usbState == null ? WatchUsbHelper.State.NONE : usbState;
+        if (state == WatchUsbHelper.State.ADB_READY || state == WatchUsbHelper.State.ATTACHED_NO_ADB) {
+            return UsbPresentation.ELEVATED_PRIMARY;
+        }
+        if (profile == WearableProfile.HUAWEI_WATCH_3_4) {
+            return UsbPresentation.HIDDEN;
+        }
+        return UsbPresentation.COMPACT_IDLE;
+    }
+
+    static boolean shouldAutoCollapseWirelessSection(UsbPresentation presentation, boolean manuallyExpanded) {
+        return presentation == UsbPresentation.ELEVATED_PRIMARY && !manuallyExpanded;
+    }
+
     private boolean isLegacyDirectWatch() {
         WearableProfile selected = host.selectedWearable();
         return selected != null && selected.usesLegacyDirectAdbPort();
@@ -170,8 +190,9 @@ final class WatchInstallController {
 
     void bindViews(TextView watchTitleView, TextView watchTipView,
                    LinearLayout usbCardView, TextView usbStatusView, Button usbInstallButton,
-                   TextView wirelessDividerView, TextView completeBoxBodyView,
-                   RadioGroup stageTabsView, RadioButton pairStageTabView, RadioButton connectStageTabView,
+                   TextView wirelessDividerView, Button expandWirelessButton, LinearLayout wirelessWorkspaceView,
+                   TextView completeBoxBodyView,
+                   InstallerUiKit.SegmentedCapsuleBar stageTabsView,
                    LinearLayout pairStagePanel, LinearLayout connectStagePanel, TextView connectStageGuideView,
                    TextView watchScanStatusView, TextView watchEndpointSummaryView,
                    View topRescanButton, View manualDisclosureView, View bottomRescanButton,
@@ -184,10 +205,10 @@ final class WatchInstallController {
         this.usbStatusView = usbStatusView;
         this.usbInstallButton = usbInstallButton;
         this.wirelessDividerView = wirelessDividerView;
+        this.expandWirelessButton = expandWirelessButton;
+        this.wirelessWorkspaceView = wirelessWorkspaceView;
         this.completeBoxBodyView = completeBoxBodyView;
         this.stageTabsView = stageTabsView;
-        this.pairStageTabView = pairStageTabView;
-        this.connectStageTabView = connectStageTabView;
         this.pairStagePanel = pairStagePanel;
         this.connectStagePanel = connectStagePanel;
         this.connectStageGuideView = connectStageGuideView;
@@ -203,9 +224,15 @@ final class WatchInstallController {
         this.watchPairCodeInput = watchPairCodeInput;
         this.watchConnectPortInput = watchConnectPortInput;
 
-        stageTabsView.setOnCheckedChangeListener((group, checkedId) -> {
+        if (this.expandWirelessButton != null) {
+            this.expandWirelessButton.setOnClickListener(v -> {
+                wirelessManuallyExpanded = true;
+                refreshUsbCardViews();
+            });
+        }
+        stageTabsView.setOnTabSelectedListener(idx -> {
             if (updatingStageTabs) return;
-            setStage(checkedId == pairStageTabView.getId() ? Stage.PAIR : Stage.CONNECT);
+            setStage(idx == 0 ? Stage.PAIR : Stage.CONNECT);
         });
         watchPairCodeInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -296,36 +323,59 @@ final class WatchInstallController {
         this.latestUsbSnapshot = snapshot == null
                 ? new WatchUsbHelper.Snapshot(WatchUsbHelper.State.NONE, null, "")
                 : snapshot;
+        if (this.latestUsbSnapshot.state() == WatchUsbHelper.State.NONE) {
+            this.wirelessManuallyExpanded = false;
+        }
         refreshUsbCardViews();
     }
 
     private void refreshUsbCardViews() {
         if (usbCardView == null || usbStatusView == null) return;
         WearableProfile profile = host.selectedWearable();
-        boolean huawei = profile == WearableProfile.HUAWEI_WATCH_3_4;
-        boolean showUsbCard = !huawei || latestUsbSnapshot.state() != WatchUsbHelper.State.NONE;
-        usbCardView.setVisibility(showUsbCard ? View.VISIBLE : View.GONE);
-        if (wirelessDividerView != null) {
-            wirelessDividerView.setVisibility(showUsbCard ? View.VISIBLE : View.GONE);
+        UsbPresentation mode = resolveUsbPresentation(profile, latestUsbSnapshot.state());
+        boolean collapseWireless = shouldAutoCollapseWirelessSection(mode, wirelessManuallyExpanded);
+
+        if (wirelessWorkspaceView != null) {
+            wirelessWorkspaceView.setVisibility(collapseWireless ? View.GONE : View.VISIBLE);
         }
-        if (!showUsbCard) return;
+        if (expandWirelessButton != null) {
+            expandWirelessButton.setVisibility(collapseWireless ? View.VISIBLE : View.GONE);
+        }
+        if (wirelessDividerView != null) {
+            wirelessDividerView.setVisibility(mode != UsbPresentation.HIDDEN && !collapseWireless
+                    ? View.VISIBLE : View.GONE);
+        }
+
+        if (mode == UsbPresentation.HIDDEN) {
+            usbCardView.setVisibility(View.GONE);
+            return;
+        }
+        usbCardView.setVisibility(View.VISIBLE);
 
         switch (latestUsbSnapshot.state()) {
             case ADB_READY -> {
                 String label = latestUsbSnapshot.deviceLabel().isEmpty() ? "ADB Watch" : latestUsbSnapshot.deviceLabel();
                 usbStatusView.setText(activity.getString(R.string.watch_usb_status_ready, label));
                 usbStatusView.setTextColor(host.accentColor());
-                if (usbInstallButton != null) usbInstallButton.setEnabled(host.packages() != null && !runner.isBusy());
+                if (usbInstallButton != null) {
+                    usbInstallButton.setVisibility(View.VISIBLE);
+                    usbInstallButton.setEnabled(host.packages() != null && !runner.isBusy());
+                }
             }
             case ATTACHED_NO_ADB -> {
                 usbStatusView.setText(R.string.watch_usb_status_non_adb);
                 usbStatusView.setTextColor(host.accentColor());
-                if (usbInstallButton != null) usbInstallButton.setEnabled(host.packages() != null && !runner.isBusy());
+                if (usbInstallButton != null) {
+                    usbInstallButton.setVisibility(View.VISIBLE);
+                    usbInstallButton.setEnabled(host.packages() != null && !runner.isBusy());
+                }
             }
             default -> {
-                usbStatusView.setText(R.string.watch_usb_status_idle);
+                usbStatusView.setText(R.string.watch_usb_compact_idle);
                 usbStatusView.setTextColor(host.secondaryColor());
-                if (usbInstallButton != null) usbInstallButton.setEnabled(host.packages() != null && !runner.isBusy());
+                if (usbInstallButton != null) {
+                    usbInstallButton.setVisibility(View.GONE);
+                }
             }
         }
     }
@@ -337,11 +387,11 @@ final class WatchInstallController {
     void setStage(Stage stage) {
         Stage effective = isLegacyDirectWatch() ? Stage.CONNECT : stage;
         this.currentStage = effective;
-        if (stageTabsView != null && pairStageTabView != null && connectStageTabView != null) {
-            int targetId = effective == Stage.PAIR ? pairStageTabView.getId() : connectStageTabView.getId();
-            if (stageTabsView.getCheckedRadioButtonId() != targetId) {
+        if (stageTabsView != null) {
+            int targetIdx = effective == Stage.PAIR ? 0 : 1;
+            if (stageTabsView.selectedIndex() != targetIdx) {
                 updatingStageTabs = true;
-                stageTabsView.check(targetId);
+                stageTabsView.select(targetIdx, false);
                 updatingStageTabs = false;
             }
         }
@@ -797,12 +847,11 @@ final class WatchInstallController {
     private void promptSignatureConflictReinstall(Runnable onConfirmUninstallAndReinstall) {
         host.setStatus("检测到手表已有不同签名的旧版腕上车控，确认卸载旧版后可一键重装。");
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.watch_signature_conflict_title)
-                .setMessage(R.string.watch_signature_conflict_body)
-                .setPositiveButton(R.string.watch_uninstall_and_reinstall,
-                        (dialog, which) -> onConfirmUninstallAndReinstall.run())
-                .setNegativeButton(android.R.string.cancel, null)
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(R.string.watch_signature_conflict_title)
+                .message(R.string.watch_signature_conflict_body)
+                .primaryAction(R.string.watch_uninstall_and_reinstall, onConfirmUninstallAndReinstall)
+                .secondaryAction(android.R.string.cancel, null)
                 .show();
     }
 
@@ -814,6 +863,8 @@ final class WatchInstallController {
     }
 
     private void revealManualInputs(Stage stage) {
+        wirelessManuallyExpanded = true;
+        refreshUsbCardViews();
         if (currentStage != stage) setStage(stage);
         if (watchManualSectionView != null) {
             watchManualSectionView.setVisibility(View.VISIBLE);
