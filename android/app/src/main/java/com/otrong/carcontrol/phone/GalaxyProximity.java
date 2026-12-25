@@ -33,6 +33,7 @@ final class GalaxyProximity {
     static final String WAKE_OFFICIAL_USER_SET = "galaxyProximity.wakeOfficialUserSet";
     private static final String POCKET_UNLOCK = "galaxyProximity.pocketUnlock";
     private static final String MONITORING = "galaxyProximity.monitoring";
+    static final String RESUME_ON_ARM = "galaxyProximity.resumeOnArm";
     private static final String NOTICE_DISMISSED = "galaxyProximity.noticeDismissed";
     private static final String NEAR_QUICK_NOTICE = "galaxyProximity.nearQuickNotice";
     private static final long AUTO_CONFIRM_FALLBACK_MS = 30_000L;
@@ -890,7 +891,7 @@ final class GalaxyProximity {
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
         session = ++nextSession;
-        prefs.edit().putBoolean(MONITORING, true).apply();
+        prefs.edit().putBoolean(MONITORING, true).remove(RESUME_ON_ARM).apply();
         try {
             activity.startForegroundService(new Intent(activity, GalaxyProximityService.class)
                     .putExtra(GalaxyProximityService.SESSION, session));
@@ -933,30 +934,76 @@ final class GalaxyProximity {
     }
 
     void stopBySafety(long id, String reason) {
-        if (current(id)) prefs.edit().putBoolean(MONITORING, false).apply();
+        if (current(id)) prefs.edit().putBoolean(MONITORING, false).remove(RESUME_ON_ARM).apply();
         ended(id, reason);
     }
 
     void stop() {
-        prefs.edit().putBoolean(MONITORING, false).apply();
+        prefs.edit().putBoolean(MONITORING, false).remove(RESUME_ON_ARM).apply();
         if (!running()) return;
         ended(session, "监测已暂停");
         app.stopService(new Intent(app, GalaxyProximityService.class));
     }
 
     void suspend() {
-        stop();
+        pauseForDisarm(false);
+    }
+
+    void suspendPreservingIntent() {
+        if (running()) {
+            ended(session, "座驾已切换，监测已挂起");
+            app.stopService(new Intent(app, GalaxyProximityService.class));
+        }
         clearAddressObservation();
         autoConfirmWaitSince = -1L;
         GalaxyLiveIsland.cancel(app);
-        suspendSavedMonitoring(prefs);
+        new GalaxyWashMode(prefs).clear();
+    }
+
+    void pauseForDisarm(boolean preserveResumeOnArm) {
+        boolean wasRunning = running();
+        if (wasRunning) {
+            ended(session, "车控授权已关闭，监测已暂停");
+            app.stopService(new Intent(app, GalaxyProximityService.class));
+        }
+        clearAddressObservation();
+        autoConfirmWaitSince = -1L;
+        GalaxyLiveIsland.cancel(app);
+        pauseSavedMonitoringForDisarm(prefs, preserveResumeOnArm, wasRunning);
+    }
+
+    boolean restoreDeferredMonitoringOnArm() {
+        if (!prefs.getBoolean(RESUME_ON_ARM, false)) return false;
+        prefs.edit().remove(RESUME_ON_ARM).apply();
+        if (!supported() || binding == null || !hasEnabledAction()
+                || !matchesAuthorizedCard(binding)
+                || cardSignatureState(binding) == SignatureState.CHANGED) {
+            return false;
+        }
+        prefs.edit().putBoolean(MONITORING, true).apply();
+        return true;
     }
 
     static void suspendSavedMonitoring(SharedPreferences prefs) {
+        pauseSavedMonitoringForDisarm(prefs, false, false);
+    }
+
+    static void pauseSavedMonitoringForDisarm(
+            SharedPreferences prefs, boolean preserveResumeOnArm, boolean wasRunning) {
         new GalaxyWashMode(prefs).clear();
+        boolean wasMonitoring = wasRunning
+                || prefs.getBoolean(MONITORING, false)
+                || prefs.getBoolean(RESUME_ON_ARM, false);
+        SharedPreferences.Editor editor = prefs.edit();
         if (prefs.contains(MONITORING)) {
-            prefs.edit().putBoolean(MONITORING, false).apply();
+            editor.putBoolean(MONITORING, false);
         }
+        if (preserveResumeOnArm && wasMonitoring) {
+            editor.putBoolean(RESUME_ON_ARM, true);
+        } else {
+            editor.remove(RESUME_ON_ARM);
+        }
+        editor.apply();
     }
 
     void revoke() {
@@ -985,7 +1032,7 @@ final class GalaxyProximity {
                 .remove(CAR_AUDIO_ADDRESS).remove(CAR_AUDIO_NAME)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(LEGACY_WAKE_OFFICIAL).remove(WAKE_OFFICIAL_USER_SET)
                 .remove(NEAR_QUICK_NOTICE).remove(NOTICE_DISMISSED)
-                .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).remove(MONITORING).apply();
+                .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).remove(MONITORING).remove(RESUME_ON_ARM).apply();
         (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();
     }
 

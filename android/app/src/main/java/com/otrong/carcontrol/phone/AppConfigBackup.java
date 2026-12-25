@@ -52,8 +52,11 @@ final class AppConfigBackup {
             "armedCardSignature",
             "miHomeVoiceEnabled",
             "galaxyProximity.monitoring",
+            GalaxyProximity.RESUME_ON_ARM,
             "lynkKeyMonitoringEnabled",
+            LynkKeyAutomation.RESUME_ON_ARM,
             GenericKeyAutomation.KEY_MONITORING,
+            GenericKeyAutomation.KEY_RESUME_ON_ARM,
             "galaxyWash.until",
             "cards",
             "geelyCards",
@@ -324,8 +327,11 @@ final class AppConfigBackup {
                 .remove("armedCardSignature")
                 .remove("armedPackVersion")
                 .remove("armedPackSha256")
+                .remove(GalaxyProximity.RESUME_ON_ARM)
                 .remove("lynkKeyMonitoringEnabled")
+                .remove(LynkKeyAutomation.RESUME_ON_ARM)
                 .remove(GenericKeyAutomation.KEY_MONITORING)
+                .remove(GenericKeyAutomation.KEY_RESUME_ON_ARM)
                 .remove("galaxyWash.until")
                 .putBoolean("miHomeVoiceEnabled", false)
                 .putBoolean("galaxyProximity.monitoring", false);

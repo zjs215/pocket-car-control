@@ -36,6 +36,7 @@ final class GenericKeyAutomation {
     static final String KEY_POCKET_UNLOCK = "genericKey.pocketUnlock";
     static final String KEY_PROBE_SENSITIVITY = "genericKey.probeSensitivity";
     static final String KEY_MONITORING = "genericKey.monitoring";
+    static final String KEY_RESUME_ON_ARM = "genericKey.resumeOnArm";
     static final String PLAN_PREFS_NAME = "genericUnlockProfiles";
     static final String RUN_ID = "genericKeyRunId";
 
@@ -415,7 +416,7 @@ final class GenericKeyAutomation {
     }
 
     void clearMonitoringIntent() {
-        prefs.edit().remove(KEY_MONITORING).apply();
+        prefs.edit().remove(KEY_MONITORING).remove(KEY_RESUME_ON_ARM).apply();
     }
 
     void reload() {
@@ -427,10 +428,45 @@ final class GenericKeyAutomation {
         broadcastTransitions = List.of();
     }
 
+    void reloadPreservingIntent() {
+        if (app.washMode != null) app.washMode.clear();
+        stop("座驾已切换，监测已挂起");
+        unlockProfiles = null;
+        status = "";
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+    }
+
     void pauseForUnauthorized() {
-        clearMonitoringIntent();
+        pauseForDisarm(false);
+    }
+
+    void pauseForDisarm(boolean preserveResumeOnArm) {
+        boolean wasMonitoring = run != null
+                || prefs.getBoolean(KEY_MONITORING, false)
+                || prefs.getBoolean(KEY_RESUME_ON_ARM, false);
+        SharedPreferences.Editor editor = prefs.edit().remove(KEY_MONITORING);
+        if (preserveResumeOnArm && wasMonitoring) {
+            editor.putBoolean(KEY_RESUME_ON_ARM, true);
+        } else {
+            editor.remove(KEY_RESUME_ON_ARM);
+        }
+        editor.apply();
         GalaxyLiveIsland.cancel(app);
         stop("车控授权已关闭，监测已暂停");
+    }
+
+    boolean restoreDeferredMonitoringOnArm() {
+        if (!prefs.getBoolean(KEY_RESUME_ON_ARM, false)) return false;
+        prefs.edit().remove(KEY_RESUME_ON_ARM).apply();
+        if (!supported() || !supportedForCurrentBrand() || blockedByForegroundLaunch()
+                || !profileConfigured() || !hasEnabledAction()
+                || cardState() != CardState.READY) {
+            return false;
+        }
+        prefs.edit().putBoolean(KEY_MONITORING, true).apply();
+        return true;
     }
 
     void revokeWidget() {
@@ -438,6 +474,7 @@ final class GenericKeyAutomation {
                 .remove(KEY_WIDGET_ID)
                 .remove(KEY_WIDGET_SIGNATURE)
                 .remove(KEY_MONITORING)
+                .remove(KEY_RESUME_ON_ARM)
                 .remove(KEY_NEAR_QUICK_NOTICE)
                 .remove(KEY_NOTICE_DISMISSED)
                 .remove(KEY_POCKET_UNLOCK)
@@ -462,6 +499,7 @@ final class GenericKeyAutomation {
         writeProfile(editor, updatedProfile);
         editor.putInt(KEY_WIDGET_ID, reviewed.id())
                 .putString(KEY_WIDGET_SIGNATURE, reviewed.signature())
+                .remove(KEY_RESUME_ON_ARM)
                 .remove(KEY_NOTICE_DISMISSED);
         if (!keepActionToggles) {
             editor.putBoolean(KEY_UNLOCK, true)
@@ -575,7 +613,7 @@ final class GenericKeyAutomation {
         prefs.edit().remove(KEY_NOTICE_DISMISSED).apply();
         Run selected = new Run(++nextId, app.brand.id, unlock(), lock(), nearQuickNoticeEnabled());
         run = selected;
-        prefs.edit().putBoolean(KEY_MONITORING, true).apply();
+        prefs.edit().putBoolean(KEY_MONITORING, true).remove(KEY_RESUME_ON_ARM).apply();
         status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, GenericKeyService.class).putExtra(RUN_ID, selected.id()));
