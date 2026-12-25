@@ -30,7 +30,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          RESULT="$(node scripts/lib/quick-release.mjs check-version-only --base "${BASE_SHA}" --head HEAD --github-output "${GITHUB_OUTPUT}")"
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
+          if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            RESULT="$(node scripts/lib/quick-release.mjs check-version-only --base "${BASE_SHA}" --head HEAD --github-output "${GITHUB_OUTPUT}")"
+          else
+            echo "version_only=false" >> "${GITHUB_OUTPUT}"
+            RESULT='{"versionOnly":false,"reason":"base_sha_unavailable"}'
+          fi
           echo "${RESULT}"
           if grep -q '^version_only=true$' "${GITHUB_OUTPUT}"; then
             echo "Detected version-metadata/CHANGELOG-only PR: skipping heavy Android/wear rebuild while keeping required 'build' check green." >> "${GITHUB_STEP_SUMMARY}"
