@@ -1,0 +1,161 @@
+{
+  "schema": 2,
+  "id": "VENUCIA",
+  "name": "启辰",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "3.6.5",
+  "packageName": "com.szlanyou.iov",
+  "provider": "com.szlanyou.iov.shortcut.widget.ShortcutWidget1",
+  "officialVersion": 365,
+  "certificate": "6d25e59fc0d24b0f128aa85cad351a81bb55a5c504d88ed1877e0a7b6f696742",
+  "layout": "shortcut_layout_app_widget_1",
+  "icon": {
+    "path": "venucia/v1/icon.webp",
+    "sha256": "7f599f02c709f74f7ea55887ea3445b4acdec00a1f9e4cbdc1096b9e7add8961"
+  },
+  "changeNotes": "新增启辰 3.6.5 4x2 桌面快捷控车小组件（ShortcutWidget1）试装适配（需跳转官方 App 执行）：支持纯电、插混与燃油续航、电量/油量百分比、异常提醒、实车图与更新时间同步，支持车锁、空调、车窗、寻车、启动授权五项车控、语音与快捷磁贴。",
+  "fields": {
+    "vehicleImage": "ivCarPic",
+    "login": "llNotBind",
+    "total": "tvMileage",
+    "battery": [
+      "tvEvSoc",
+      "tvHybridSoc"
+    ],
+    "fuelPercent": [
+      "tvOilFuelGauge",
+      "tvHybridFuelGauge"
+    ],
+    "motion": "tvAbnormal",
+    "time": "tvCollectDate"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "rlBind",
+    "refresh": [
+      "llRefresh",
+      "ivRefresh",
+      "tvCollectDate"
+    ],
+    "iconPrefix": "shortcut_ic_",
+    "timePrecision": "minute",
+    "loading": [
+      "progressBar"
+    ],
+    "slots": [
+      {
+        "container": "llFunction1",
+        "icon": "ivFunction1",
+        "label": "tvFunction1"
+      },
+      {
+        "container": "llFunction2",
+        "icon": "ivFunction2",
+        "label": "tvFunction2"
+      },
+      {
+        "container": "llFunction3",
+        "icon": "ivFunction3",
+        "label": "tvFunction3"
+      },
+      {
+        "container": "llFunction4",
+        "icon": "ivFunction4",
+        "label": "tvFunction4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "car_lock_widget"
+        ],
+        "unlockLabels": [
+          "车锁",
+          "解锁",
+          "开锁"
+        ],
+        "lockLabels": [
+          "上锁",
+          "闭锁",
+          "锁车"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "openLabels": [
+          "开启空调",
+          "打开空调",
+          "开空调"
+        ],
+        "closeLabels": [
+          "关闭空调",
+          "关空调"
+        ],
+        "tap": [
+          "air_conditioner_widget"
+        ],
+        "tapLabels": [
+          "空调",
+          "远程空调"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "openLabels": [
+          "开窗",
+          "打开车窗",
+          "车窗透气"
+        ],
+        "closeLabels": [
+          "关窗",
+          "关闭车窗"
+        ],
+        "tap": [
+          "car_window_widget"
+        ],
+        "tapLabels": [
+          "车窗",
+          "开关车窗"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "flashing_lights_widget"
+        ],
+        "tapLabels": [
+          "闪灯鸣笛",
+          "鸣笛闪灯",
+          "闪灯",
+          "鸣笛",
+          "寻车"
+        ]
+      },
+      {
+        "id": "li_remote",
+        "label": "启动授权",
+        "openLabels": [
+          "开启启动授权",
+          "授权启动"
+        ],
+        "closeLabels": [
+          "关闭启动授权",
+          "取消启动授权"
+        ],
+        "tap": [
+          "start_authorization_widget"
+        ],
+        "tapLabels": [
+          "启动授权"
+        ]
+      }
+    ],
+    "foregroundLaunch": true
+  }
+}

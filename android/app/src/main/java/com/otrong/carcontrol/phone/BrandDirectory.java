@@ -100,7 +100,7 @@ final class BrandDirectory {
     static final AutomakerGroup GROUP_CHANGAN = new AutomakerGroup(
             "changan", "长安汽车集团", "长安汽车", "长安引力 · 深蓝 · 长安启源 · 阿维塔", 40);
     static final AutomakerGroup GROUP_DONGFENG = new AutomakerGroup(
-            "dongfeng", "东风汽车集团", "东风汽车", "岚图 · 东风奕派 · 东风风行 · 东风日产", 50);
+            "dongfeng", "东风汽车集团", "东风汽车", "岚图 · 东风奕派 · 东风风行 · 东风日产 · 启辰", 50);
     static final AutomakerGroup GROUP_FAW = new AutomakerGroup(
             "faw", "中国一汽集团", "中国一汽", "红旗 · 一汽奔腾 · 一汽-大众", 60);
     static final AutomakerGroup GROUP_GAC = new AutomakerGroup(
@@ -229,13 +229,15 @@ final class BrandDirectory {
         register(map, "forthing", GROUP_DONGFENG, "含风行星海 / 游艇 / 菱智",
                 "风行 东风风行 风行星海 菱智 游艇 forthing fengxing dffx v9 s7", 3);
         register(map, "nissan", GROUP_DONGFENG, "东风日产官方 App",
-                "日产 东风日产 尼桑 启辰 nissan dongfengnissan richan nisang dfrc 轩逸 天籁 奇骏 逍客 n7", 4);
+                "日产 东风日产 尼桑 nissan dongfengnissan richan nisang dfrc 轩逸 天籁 奇骏 逍客 n7", 4);
+        register(map, "venucia", GROUP_DONGFENG, "东风启辰官方 App",
+                "启辰 东风启辰 启辰智联 venucia dongfengvenucia qichen szlanyou 大v ddi dd-i vx6 启辰星 d60 t60", 5);
         register(map, "fengshen", GROUP_DONGFENG, "东风风神",
-                "东风风神 风神 aeolus fengshen 皓瀚 l7", 5);
+                "东风风神 风神 aeolus fengshen 皓瀚 l7", 6);
         register(map, "nammi", GROUP_DONGFENG, "东风纳米",
-                "东风纳米 纳米 nammi nami 01", 6);
+                "东风纳米 纳米 nammi nami 01", 7);
         register(map, "mengshi", GROUP_DONGFENG, "东风猛士科技",
-                "猛士 东风猛士 mengshi mhero 917", 7);
+                "猛士 东风猛士 mengshi mhero 917", 8);
 
         // 6. 中国一汽集团
         register(map, "hongqi", GROUP_FAW, "一汽红旗智联",
@@ -421,7 +423,7 @@ final class BrandDirectory {
         if (containsAny(combined, "changan", "deepal", "oushang", "qiyuan", "avatar", "avatr", "长安", "深蓝", "启源", "阿维塔")) {
             return GROUP_CHANGAN;
         }
-        if (containsAny(combined, "dfmc", "dfpv", "dflq", "voyah", "yipai", "forthing", "nissaniov", "dongfeng", "东风", "岚图", "奕派", "风行", "猛士")) {
+        if (containsAny(combined, "dfmc", "dfpv", "dflq", "voyah", "yipai", "forthing", "nissaniov", "venucia", "dongfeng", "东风", "岚图", "奕派", "风行", "启辰", "猛士")) {
             return GROUP_DONGFENG;
         }
         if (containsAny(combined, "faw", "hongqi", "bestune", "jtclub", "一汽", "红旗", "奔腾", "捷达")) {
@@ -785,6 +787,7 @@ final class BrandDirectory {
         registerPublished(map, "buick", "别克", "com.buick");
         registerPublished(map, "exeed", "星途汽车", "com.chery.exeed");
         registerPublished(map, "nissan", "东风日产", "com.szlanyou.nissaniov");
+        registerPublished(map, "venucia", "启辰", "com.szlanyou.iov");
         registerPublished(map, "neta", "哪吒汽车", "com.hezhong.nezha");
         registerPublished(map, "cheryqq", "奇瑞QQ", "com.chery.app.qq");
         registerPublished(map, "landian", "赛力斯蓝电", "intl.seres.app.blue_e");

@@ -77,6 +77,30 @@ public final class BrandCenterTest {
             assertEquals(0, pack.minPhoneVersionCode());
             assertNull(pack.icon());
         }
+        verifySchema2Pack("venucia", 1);
+    }
+
+    private static void verifySchema2Pack(String slug, int expectedVersion) throws Exception {
+        Path signed = brandPacks().resolve(slug + "-v" + expectedVersion + ".brandpack");
+        byte[] signedBytes = Files.readAllBytes(signed);
+        byte[] rawPayload = java.util.Base64.getDecoder().decode(
+                new JSONObject(new String(signedBytes, StandardCharsets.UTF_8)).getString("payload"));
+        String expectedPayloadSha256 = BrandIcons.sha256(rawPayload);
+        assertFalse(expectedPayloadSha256.equals(BrandIcons.sha256(signedBytes)));
+        JSONObject rules = rules(slug);
+        assertEquals(2, rules.getInt("schema"));
+        assertEquals(expectedVersion, rules.getInt("version"));
+        assertTrue(rules.getInt("minPhoneVersionCode") >= 175 && rules.getInt("minPhoneVersionCode") <= BuildConfig.VERSION_CODE);
+        BrandPack pack = BrandPack.parse(rules, expectedPayloadSha256);
+        BrandPack verifiedPack = BrandPackStore.verified(signedBytes);
+        assertEquals(pack, verifiedPack);
+        byte[] iconBytes = Files.readAllBytes(brandPacks().resolve("assets/" + pack.icon().path()));
+        assertTrue(iconBytes.length > 0 && iconBytes.length <= BrandIcons.MAX_BYTES);
+        assertEquals(pack.icon().sha256(), BrandIcons.sha256(iconBytes));
+        BrandIcons.ImageInfo info = BrandIcons.header(iconBytes);
+        assertEquals("image/webp", info.mimeType());
+        assertEquals(256, info.width());
+        assertEquals(256, info.height());
     }
 
     @Test public void schema2RejectsFuturePhoneVersionsAndSchema1Extensions() throws Exception {
