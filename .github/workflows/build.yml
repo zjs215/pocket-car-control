@@ -15,20 +15,46 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: band/package-lock.json
+      - name: Detect version-metadata-only PR (keep required 'build' check green)
+        id: diff_scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
+          if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            RESULT="$(node scripts/lib/quick-release.mjs check-version-only --base "${BASE_SHA}" --head HEAD --github-output "${GITHUB_OUTPUT}")"
+          else
+            echo "version_only=false" >> "${GITHUB_OUTPUT}"
+            RESULT='{"versionOnly":false,"reason":"base_sha_unavailable"}'
+          fi
+          echo "${RESULT}"
+          if grep -q '^version_only=true$' "${GITHUB_OUTPUT}"; then
+            echo "Detected version-metadata/CHANGELOG-only PR: skipping heavy Android/wear rebuild while keeping required 'build' check green." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.diff_scope.outputs.version_only != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: android-actions/setup-android@v3
+        if: steps.diff_scope.outputs.version_only != 'true'
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - name: Install Android platform
+        if: steps.diff_scope.outputs.version_only != 'true'
         shell: pwsh
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - name: Restore official signing credentials when available
@@ -94,6 +120,7 @@ jobs:
             Write-Host "Restored persistent installer signing keystore (alias=$alias, storeType=$storeType)."
           }
       - name: Build companion packages and installer, and run checks
+        if: steps.diff_scope.outputs.version_only != 'true'
         shell: powershell
         run: ./scripts/build.ps1 -FailOnSizeBudget -IncludeInstaller
       - name: Verify APK signatures (v3 rotation + installer isolation)
@@ -129,8 +156,9 @@ jobs:
           }
       - name: Run release plan & validation unit tests
         shell: bash
-        run: node --test scripts/test-release-plan.mjs
+        run: node --test scripts/test-release-plan.mjs scripts/test-quick-release.mjs
       - name: Check brand pack downloads locally
+        if: steps.diff_scope.outputs.version_only != 'true'
         shell: pwsh
         run: ./scripts/test-brand-pack-downloads.ps1
       - name: Upload built phone APK artifact

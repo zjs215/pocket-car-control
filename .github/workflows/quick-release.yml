@@ -1,0 +1,599 @@
+name: Quick Release and Rollback Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '模式：rollback = 从稳定版 tag 仅升号出覆盖回退包；hotfix = 从指定分支/标签/提交快速单通道热修复发版'
+        required: true
+        default: 'rollback'
+        type: choice
+        options:
+          - rollback
+          - hotfix
+      channel:
+        description: '目标通道（白名单：phone / wear / installer / vivo）'
+        required: true
+        default: 'phone'
+        type: choice
+        options:
+          - phone
+          - wear
+          - installer
+          - vivo
+      source_ref:
+        description: '来源引用（rollback 填稳定版 tag 如 phone-v0.10.4；hotfix 填分支/tag/提交 SHA）'
+        required: true
+        type: string
+      new_version:
+        description: '新版本号（SemVer，须严格高于来源版本与当前线上最新版本，如 0.10.6）'
+        required: true
+        type: string
+      new_version_code:
+        description: '可选：新 versionCode（留空自动取 max(source, main)+1；填写则须严格大于基线）'
+        required: false
+        default: ''
+        type: string
+      notes:
+        description: '可选：自定义 Release 说明（留空自动生成回退/热修复说明）'
+        required: false
+        default: ''
+        type: string
+      sync_website:
+        description: '发版后触发 release-cf.yml 同步下载镜像与官网 /api/releases 指针（默认 true）'
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: '安全演练模式（默认 true：仅校验参数、标签、单调递增与签名 Secrets，不构建、不发版、不同步）'
+        required: false
+        default: true
+        type: boolean
+      confirm_release:
+        description: '正式发版二次确认（dry_run=false 时必填：等于目标标签如 phone-v0.10.6 或 CONFIRM）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: pocket-car-quick-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight & Safety Guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      channel: ${{ steps.plan.outputs.channel }}
+      source_ref: ${{ steps.plan.outputs.source_ref }}
+      resolved_sha: ${{ steps.refcheck.outputs.resolved_sha }}
+      target_tag: ${{ steps.plan.outputs.target_tag }}
+      target_version: ${{ steps.plan.outputs.target_version }}
+      target_version_code: ${{ steps.plan.outputs.target_version_code }}
+      source_version: ${{ steps.plan.outputs.source_version }}
+      latest_version: ${{ steps.plan.outputs.latest_version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      sync_website: ${{ steps.plan.outputs.sync_website }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+    steps:
+      - name: Checkout workflow baseline (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify source_ref exists and resolve commit SHA
+        id: refcheck
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --prune origin
+          if [[ "${MODE}" == "rollback" ]]; then
+            if ! git show-ref --verify --quiet "refs/tags/${SOURCE_REF}"; then
+              echo "::error::rollback 模式要求 source_ref '${SOURCE_REF}' 是仓库中已存在的 Git tag。"
+              exit 1
+            fi
+            RESOLVED_SHA="$(git rev-parse --verify "refs/tags/${SOURCE_REF}^{commit}")"
+          else
+            if git show-ref --verify --quiet "refs/tags/${SOURCE_REF}"; then
+              RESOLVED_SHA="$(git rev-parse --verify "refs/tags/${SOURCE_REF}^{commit}")"
+            elif git show-ref --verify --quiet "refs/remotes/origin/${SOURCE_REF}"; then
+              RESOLVED_SHA="$(git rev-parse --verify "refs/remotes/origin/${SOURCE_REF}^{commit}")"
+            else
+              RESOLVED_SHA="$(git rev-parse --verify "${SOURCE_REF}^{commit}")"
+            fi
+          fi
+          echo "resolved_sha=${RESOLVED_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${MODE} source_ref '${SOURCE_REF}' -> ${RESOLVED_SHA}"
+
+      - name: Check latest published release and target tag collision
+        id: ghcheck
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          NEW_VERSION: ${{ inputs.new_version }}
+        run: |
+          set -euo pipefail
+          TARGET_TAG="${CHANNEL}-v${NEW_VERSION}"
+          TAG_EXISTS="false"
+          if gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            TAG_EXISTS="true"
+          elif git show-ref --verify --quiet "refs/tags/${TARGET_TAG}"; then
+            TAG_EXISTS="true"
+          fi
+          LATEST_PUB="$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const ch = process.env.CHANNEL;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const raw = execFileSync("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | @json"], { encoding: "utf8" });
+            const prefix = `${ch}-v`;
+            const re = new RegExp(`^${prefix}(\\d+\\.\\d+\\.\\d+)$`);
+            const cmp = (a, b) => {
+              const pa = a.split(".").map(Number);
+              const pb = b.split(".").map(Number);
+              for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+              return 0;
+            };
+            let best = "";
+            for (const line of raw.split(/\r?\n/)) {
+              if (!line.trim()) continue;
+              const rel = JSON.parse(line);
+              if (rel.draft) continue;
+              if (ch !== "vivo" && rel.prerelease) continue;
+              const m = String(rel.tag_name || "").match(re);
+              if (!m) continue;
+              if (!best || cmp(m[1], best) > 0) best = m[1];
+            }
+            process.stdout.write(best);
+          ')"
+          echo "tag_exists=${TAG_EXISTS}" >> "$GITHUB_OUTPUT"
+          echo "latest_published=${LATEST_PUB}" >> "$GITHUB_OUTPUT"
+          echo "Channel '${CHANNEL}' latest published version: '${LATEST_PUB:-none}', target '${TARGET_TAG}' exists=${TAG_EXISTS}"
+
+      - name: Check signing secrets presence (no values printed)
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HAS_COMPANION_BASE: ${{ (secrets.COMPANION_P12_BASE64 != '' && secrets.COMPANION_CERT_PEM != '' && secrets.COMPANION_KEY_PEM != '' && secrets.COMPANION_KEYSTORE_PASSWORD != '') && 'true' || 'false' }}
+          HAS_COMPANION_V3: ${{ (secrets.COMPANION_V3_P12_BASE64 != '' && secrets.COMPANION_V3_KEYSTORE_PASSWORD != '' && secrets.COMPANION_V3_KEY_ALIAS != '' && secrets.COMPANION_SIGNING_LINEAGE_BASE64 != '') && 'true' || 'false' }}
+          HAS_INSTALLER: ${{ (secrets.INSTALLER_P12_BASE64 != '' && secrets.INSTALLER_KEYSTORE_PASSWORD != '') && 'true' || 'false' }}
+          HAS_VIVO: ${{ (secrets.VIVO_SIGN_CERT_PEM != '' && secrets.VIVO_SIGN_PRIVATE_PEM != '') && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          if [[ "${CHANNEL}" == "vivo" ]]; then
+            [[ "${HAS_VIVO}" == "true" ]] || MISSING+=("VIVO_SIGN_CERT_PEM/VIVO_SIGN_PRIVATE_PEM")
+          else
+            [[ "${HAS_COMPANION_BASE}" == "true" ]] || MISSING+=("COMPANION_*")
+            [[ "${HAS_COMPANION_V3}" == "true" ]] || MISSING+=("COMPANION_V3_*/COMPANION_SIGNING_LINEAGE_BASE64")
+            if [[ "${CHANNEL}" == "installer" ]]; then
+              [[ "${HAS_INSTALLER}" == "true" ]] || MISSING+=("INSTALLER_P12_BASE64/INSTALLER_KEYSTORE_PASSWORD")
+            fi
+          fi
+          if [[ ${#MISSING[@]} -gt 0 ]]; then
+            MSG="缺少正式签名 Secrets：${MISSING[*]}"
+            if [[ "${DRY_RUN}" == "true" ]]; then
+              echo "::warning::${MSG}"
+            else
+              echo "::error::${MSG}"
+              exit 1
+            fi
+          else
+            echo "Required signing secrets are configured for channel '${CHANNEL}'."
+          fi
+
+      - name: Validate plan and monotonicity guards
+        id: plan
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RESOLVED_SHA: ${{ steps.refcheck.outputs.resolved_sha }}
+          NEW_VERSION: ${{ inputs.new_version }}
+          NEW_VERSION_CODE: ${{ inputs.new_version_code }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+          SYNC_WEBSITE: ${{ inputs.sync_website }}
+          TAG_EXISTS: ${{ steps.ghcheck.outputs.tag_exists }}
+          LATEST_PUBLISHED: ${{ steps.ghcheck.outputs.latest_published }}
+        run: |
+          set -euo pipefail
+          PLAN_JSON="$(node scripts/lib/quick-release.mjs plan \
+            --mode "${MODE}" \
+            --channel "${CHANNEL}" \
+            --source-ref "${SOURCE_REF}" \
+            --new-version "${NEW_VERSION}" \
+            --new-version-code "${NEW_VERSION_CODE}" \
+            --dry-run "${DRY_RUN}" \
+            --confirm-release "${CONFIRM_RELEASE}" \
+            --sync-website "${SYNC_WEBSITE}" \
+            --tag-exists "${TAG_EXISTS}" \
+            --latest-published-version "${LATEST_PUBLISHED}" \
+            --github-output "${GITHUB_OUTPUT}")"
+          echo "${PLAN_JSON}"
+          {
+            echo "### 快速发版 / 应急回退预检计划"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| 模式 | \`${MODE}\` |"
+            echo "| 通道 | \`${CHANNEL}\` |"
+            echo "| 来源引用 | \`${SOURCE_REF}\` (\`${RESOLVED_SHA:0:8}\`) |"
+            echo "| 目标标签 | \`${CHANNEL}-v${NEW_VERSION}\` |"
+            echo "| 演练模式 | \`${DRY_RUN}\` |"
+            echo "| 同步官网/镜像 | \`${SYNC_WEBSITE}\` |"
+            echo ""
+            echo '```json'
+            echo "${PLAN_JSON}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-and-release-android:
+    name: Build, Sign & Publish (${{ needs.preflight.outputs.channel }})
+    needs: preflight
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.channel != 'vivo' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout quick-release tools from workflow ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: quick-tools
+
+      - name: Checkout target source commit (detached)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.resolved_sha }}
+          path: source
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: source/band/package-lock.json
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform
+        shell: pwsh
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Bump ONLY target channel version files (no commit to main)
+        shell: bash
+        env:
+          CHANNEL: ${{ needs.preflight.outputs.channel }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+        run: |
+          set -euo pipefail
+          node quick-tools/scripts/lib/quick-release.mjs bump \
+            --root source \
+            --channel "${CHANNEL}" \
+            --version "${TARGET_VERSION}" \
+            --version-code "${TARGET_VERSION_CODE}"
+          git -C source status --short
+          git -C source diff
+
+      - name: Restore and verify official release signing credentials
+        working-directory: source
+        shell: pwsh
+        env:
+          CHANNEL: ${{ needs.preflight.outputs.channel }}
+          P12_B64: ${{ secrets.COMPANION_P12_BASE64 }}
+          CERT_PEM: ${{ secrets.COMPANION_CERT_PEM }}
+          KEY_PEM: ${{ secrets.COMPANION_KEY_PEM }}
+          KEYSTORE_PASS: ${{ secrets.COMPANION_KEYSTORE_PASSWORD }}
+          V3_P12_B64: ${{ secrets.COMPANION_V3_P12_BASE64 }}
+          V3_KEYSTORE_PASS: ${{ secrets.COMPANION_V3_KEYSTORE_PASSWORD }}
+          V3_KEY_ALIAS: ${{ secrets.COMPANION_V3_KEY_ALIAS }}
+          V3_LINEAGE_B64: ${{ secrets.COMPANION_SIGNING_LINEAGE_BASE64 }}
+          INST_P12_B64: ${{ secrets.INSTALLER_P12_BASE64 }}
+          INST_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASSWORD }}
+          INST_KEY_ALIAS: ${{ secrets.INSTALLER_KEY_ALIAS }}
+          INST_STORE_TYPE: ${{ secrets.INSTALLER_STORE_TYPE }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:P12_B64) -or
+              [string]::IsNullOrWhiteSpace($env:CERT_PEM) -or
+              [string]::IsNullOrWhiteSpace($env:KEY_PEM) -or
+              [string]::IsNullOrWhiteSpace($env:KEYSTORE_PASS) -or
+              [string]::IsNullOrWhiteSpace($env:V3_P12_B64) -or
+              [string]::IsNullOrWhiteSpace($env:V3_KEYSTORE_PASS) -or
+              [string]::IsNullOrWhiteSpace($env:V3_KEY_ALIAS) -or
+              [string]::IsNullOrWhiteSpace($env:V3_LINEAGE_B64)) {
+            throw '缺少正式签名或 APK v3 轮换 Secrets（COMPANION_* / COMPANION_V3_* / COMPANION_SIGNING_LINEAGE_BASE64），已拒绝发版。'
+          }
+          New-Item -ItemType Directory -Force -Path '.local', 'band/sign/debug' | Out-Null
+          [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion.p12'), [Convert]::FromBase64String($env:P12_B64.Trim()))
+          [IO.File]::WriteAllText((Join-Path $PWD '.local/certificate.pem'), $env:CERT_PEM, (New-Object Text.UTF8Encoding($false)))
+          [IO.File]::WriteAllText((Join-Path $PWD '.local/private.pem'), $env:KEY_PEM, (New-Object Text.UTF8Encoding($false)))
+          [IO.File]::WriteAllText((Join-Path $PWD '.local/signing.properties'), ('password=' + $env:KEYSTORE_PASS.Trim()), [Text.Encoding]::ASCII)
+          Copy-Item -LiteralPath '.local/certificate.pem', '.local/private.pem' -Destination 'band/sign/debug' -Force
+          [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion-v3.p12'), [Convert]::FromBase64String($env:V3_P12_B64.Trim()))
+          [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion.lineage'), [Convert]::FromBase64String($env:V3_LINEAGE_B64.Trim()))
+          $v3Props = @(
+            'storeType=PKCS12',
+            "alias=$($env:V3_KEY_ALIAS.Trim())",
+            "password=$($env:V3_KEYSTORE_PASS.Trim())",
+            "keyPassword=$($env:V3_KEYSTORE_PASS.Trim())"
+          ) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $PWD '.local/companion-v3-signing.properties'), $v3Props, [Text.Encoding]::ASCII)
+
+          $releaseCfg = Get-Content -LiteralPath 'brand-packs/release-app-links.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $allowed = @($releaseCfg.sha256CertFingerprints | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() })
+          $pem = Get-Content -LiteralPath '.local/certificate.pem' -Raw -Encoding UTF8
+          $der = [Convert]::FromBase64String(($pem -replace '-----BEGIN CERTIFICATE-----', '' -replace '-----END CERTIFICATE-----', '' -replace '\s', ''))
+          $sha = [Security.Cryptography.SHA256]::Create()
+          $actualFp = [BitConverter]::ToString($sha.ComputeHash($der)).Replace('-', ':').ToUpperInvariant()
+          if ($allowed -notcontains $actualFp) {
+            throw "签名证书 SHA-256 指纹 ($actualFp) 与正式发布白名单不匹配，禁止发版！"
+          }
+          Write-Host "Verified official signing certificate fingerprint: $actualFp"
+
+          if (![string]::IsNullOrWhiteSpace($env:INST_P12_B64) -and ![string]::IsNullOrWhiteSpace($env:INST_KEYSTORE_PASS)) {
+            $alias = if ([string]::IsNullOrWhiteSpace($env:INST_KEY_ALIAS)) { 'androiddebugkey' } else { $env:INST_KEY_ALIAS.Trim() }
+            $storeType = if ([string]::IsNullOrWhiteSpace($env:INST_STORE_TYPE)) { 'PKCS12' } else { $env:INST_STORE_TYPE.Trim() }
+            [IO.File]::WriteAllBytes((Join-Path $PWD '.local/installer.p12'), [Convert]::FromBase64String($env:INST_P12_B64.Trim()))
+            $instProps = @(
+              "storeType=$storeType",
+              "alias=$alias",
+              "password=$($env:INST_KEYSTORE_PASS.Trim())",
+              "keyPassword=$($env:INST_KEYSTORE_PASS.Trim())"
+            ) -join "`n"
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/installer-signing.properties'), $instProps, [Text.Encoding]::ASCII)
+            Write-Host "Restored persistent installer signing keystore (alias=$alias, storeType=$storeType)."
+          } elseif ($env:CHANNEL -eq 'installer') {
+            throw '发布 installer 渠道需要配置 INSTALLER_P12_BASE64 与 INSTALLER_KEYSTORE_PASSWORD。'
+          }
+
+      - name: Build and verify packages
+        working-directory: source
+        shell: powershell
+        env:
+          CHANNEL: ${{ needs.preflight.outputs.channel }}
+        run: |
+          if ($env:CHANNEL -eq 'installer') {
+            ./scripts/build.ps1 -FailOnSizeBudget -IncludeInstaller -RequireV3Rotation
+          } else {
+            ./scripts/build.ps1 -FailOnSizeBudget -RequireV3Rotation
+          }
+
+      - name: Verify APK signing certificates with apksigner
+        working-directory: source
+        shell: pwsh
+        env:
+          CHANNEL: ${{ needs.preflight.outputs.channel }}
+        run: |
+          if ($env:CHANNEL -eq 'phone' -and (Test-Path -LiteralPath 'scripts/build-brand-center.ps1')) {
+            $releaseCfg = Get-Content -LiteralPath 'brand-packs/release-app-links.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+            $fps = @($releaseCfg.sha256CertFingerprints | ForEach-Object { [string]$_ })
+            ./scripts/build-brand-center.ps1 -Mode release -OutputDir 'artifacts/brand-center-verify' -CertificateSha256 $fps -ApkPath 'android/app/build/outputs/apk/release/app-release.apk'
+          }
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/apksigner.bat'
+          if (!(Test-Path -LiteralPath $apksigner)) { $apksigner = 'apksigner' }
+          foreach ($apk in @(
+            'android/app/build/outputs/apk/release/app-release.apk',
+            'android/watch/build/outputs/apk/release/watch-release.apk'
+          )) {
+            $out = (& $apksigner verify --verbose --print-certs --min-sdk-version 21 $apk 2>&1 | Out-String)
+            Write-Host "=== $apk ==="
+            Write-Host $out.Trim()
+            if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed for $apk" }
+          }
+
+      - name: Stage assets, verify SHA256SUMS, publish GitHub Release and sync website
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.preflight.outputs.mode }}
+          CHANNEL: ${{ needs.preflight.outputs.channel }}
+          SOURCE_REF: ${{ needs.preflight.outputs.source_ref }}
+          RESOLVED_SHA: ${{ needs.preflight.outputs.resolved_sha }}
+          TARGET_TAG: ${{ needs.preflight.outputs.target_tag }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+          SYNC_WEBSITE: ${{ needs.preflight.outputs.sync_website }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          $stage = Join-Path $PWD 'source/artifacts/quick-release-upload'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Push-Location 'source'
+          try {
+            switch ($env:CHANNEL) {
+              'phone' {
+                $title = "口袋车控 $($env:TARGET_VERSION)（构建号 $($env:TARGET_VERSION_CODE)）"
+                Copy-Item 'android/app/build/outputs/apk/release/app-release.apk' (Join-Path $stage 'pocket-car-control.apk')
+                if (Test-Path -LiteralPath 'scripts/Get-ActiveBrandPacks.ps1') {
+                  $brandPackPaths = @(& ./scripts/Get-ActiveBrandPacks.ps1 | ForEach-Object { $_.PackPath })
+                  if ($brandPackPaths.Count -gt 0) {
+                    Copy-Item -LiteralPath $brandPackPaths -Destination $stage
+                  }
+                }
+              }
+              'wear' {
+                $title = "腕上车控 $($env:TARGET_VERSION)（构建号 $($env:TARGET_VERSION_CODE)）"
+                $velaDir = "artifacts/v$($env:TARGET_VERSION)"
+                Copy-Item (Join-Path $velaDir 'wrist-car-control-watch.apk'), (Join-Path $velaDir 'wrist-car-control.rpk'), (Join-Path $velaDir 'wrist-car-control-lite.rpk') $stage
+              }
+              'installer' {
+                $title = "车控安装助手 $($env:TARGET_VERSION)（构建号 $($env:TARGET_VERSION_CODE)）"
+                $instDir = "artifacts/installer-v$($env:TARGET_VERSION)"
+                Copy-Item -LiteralPath (Join-Path $instDir 'wrist-car-control-installer.apk') -Destination $stage
+              }
+            }
+          } finally {
+            Pop-Location
+          }
+
+          $files = Get-ChildItem -LiteralPath $stage -File | Sort-Object Name
+          $sums = foreach ($f in $files) {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+          }
+          $sumPath = Join-Path $stage 'SHA256SUMS.txt'
+          [IO.File]::WriteAllLines($sumPath, $sums, [Text.Encoding]::ASCII)
+
+          node quick-tools/scripts/lib/quick-release.mjs verify-sums --file $sumPath
+          if ($LASTEXITCODE -ne 0) { throw 'SHA256SUMS.txt validation failed.' }
+
+          $modeLabel = if ($env:MODE -eq 'rollback') { '应急回退覆盖包' } else { '热修复快速发版' }
+          $notes = $env:CUSTOM_NOTES.Trim()
+          if (!$notes) {
+            $notes = @(
+              "### $modeLabel（$($env:CHANNEL)）",
+              "- **来源引用**：``$($env:SOURCE_REF)``（``$($env:RESOLVED_SHA.Substring(0, 8))``）",
+              "- **目标版本**：``$($env:TARGET_VERSION)``（versionCode ``$($env:TARGET_VERSION_CODE)``）",
+              "- **说明**：仅递增目标通道版本号以支持 Android / 穿戴端覆盖安装，校验和见 ``SHA256SUMS.txt``。"
+            ) -join "`n"
+          }
+          $notesFile = Join-Path $PWD 'source/artifacts/QUICK-RELEASE-NOTES.md'
+          [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding($false)))
+
+          gh release view $env:TARGET_TAG --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            throw "GitHub Release $($env:TARGET_TAG) 已存在，拒绝覆盖。"
+          }
+
+          $uploadFiles = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object { $_.FullName })
+          $createArgs = @('release', 'create', $env:TARGET_TAG) + $uploadFiles + @('--repo', $env:GITHUB_REPOSITORY, '--target', $env:RESOLVED_SHA, '--title', $title, '--notes-file', $notesFile, '--latest=false')
+          & gh @createArgs
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create GitHub Release $($env:TARGET_TAG)" }
+
+          if ($env:SYNC_WEBSITE -eq 'true') {
+            gh workflow run release-cf.yml --repo $env:GITHUB_REPOSITORY --ref main
+          }
+
+  build-and-release-vivo:
+    name: Build, Sign & Publish (vivo)
+    needs: preflight
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && needs.preflight.outputs.channel == 'vivo' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout quick-release tools from workflow ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: quick-tools
+
+      - name: Checkout target source commit (detached)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.resolved_sha }}
+          path: source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Bump ONLY vivo version files (no commit to main)
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+        run: |
+          set -euo pipefail
+          node quick-tools/scripts/lib/quick-release.mjs bump \
+            --root source \
+            --channel vivo \
+            --version "${TARGET_VERSION}" \
+            --version-code "${TARGET_VERSION_CODE}"
+          git -C source status --short
+          git -C source diff
+
+      - name: Fetch blueos-pack toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download tools-blueos-pack --repo "${GITHUB_REPOSITORY}" --pattern 'blueos-pack.zip' --dir /tmp/toolchain
+          mkdir -p /tmp/toolchain/pack && cd /tmp/toolchain/pack && unzip -q ../blueos-pack.zip
+          ls /tmp/toolchain/pack/blueos-pack/bin/index.js
+
+      - name: Install packager deps
+        run: cd /tmp/toolchain/pack/blueos-pack && npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Build Standard & Lite RPKs
+        working-directory: source
+        env:
+          BLUEOS_PACK_DIR: /tmp/toolchain/pack/blueos-pack
+          VIVO_SIGN_CERT_PEM_CONTENT: ${{ secrets.VIVO_SIGN_CERT_PEM }}
+          VIVO_SIGN_PRIVATE_PEM_CONTENT: ${{ secrets.VIVO_SIGN_PRIVATE_PEM }}
+        run: bash scripts/build-vivo-watch.sh
+
+      - name: Verify dual RPKs, SHA256SUMS, publish prerelease and sync website
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.preflight.outputs.mode }}
+          SOURCE_REF: ${{ needs.preflight.outputs.source_ref }}
+          RESOLVED_SHA: ${{ needs.preflight.outputs.resolved_sha }}
+          TARGET_TAG: ${{ needs.preflight.outputs.target_tag }}
+          TARGET_VERSION: ${{ needs.preflight.outputs.target_version }}
+          TARGET_VERSION_CODE: ${{ needs.preflight.outputs.target_version_code }}
+          SYNC_WEBSITE: ${{ needs.preflight.outputs.sync_website }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          STD="source/artifacts/vivo/wrist-car-control-vivo-${TARGET_VERSION}.rpk"
+          LITE="source/artifacts/vivo/wrist-car-control-vivo-lite-${TARGET_VERSION}.rpk"
+          SUM="source/artifacts/vivo/SHA256SUMS.txt"
+          test -s "${STD}"
+          test -s "${LITE}"
+          test -s "${SUM}"
+          node quick-tools/scripts/lib/quick-release.mjs verify-sums --file "${SUM}"
+
+          if gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release ${TARGET_TAG} 已存在，拒绝覆盖。"
+            exit 1
+          fi
+
+          MODE_LABEL="应急回退覆盖包"
+          if [[ "${MODE}" == "hotfix" ]]; then
+            MODE_LABEL="热修复快速发版"
+          fi
+          NOTES="${CUSTOM_NOTES}"
+          if [[ -z "${NOTES// /}" ]]; then
+            NOTES="$(printf '### %s（vivo 蓝河双包）\n- **来源引用**：`%s`（`%s`）\n- **目标版本**：`%s`（versionCode `%s`）\n- **说明**：含标准完整版与 Lite 轻量流畅版及 `SHA256SUMS.txt`，严格以 `--prerelease --latest=false` 发布以隔离主通道。' \
+              "${MODE_LABEL}" "${SOURCE_REF}" "${RESOLVED_SHA:0:8}" "${TARGET_VERSION}" "${TARGET_VERSION_CODE}")"
+          fi
+          NOTES_FILE="source/artifacts/vivo/QUICK-RELEASE-NOTES.md"
+          printf '%s\n' "${NOTES}" > "${NOTES_FILE}"
+
+          gh release create "${TARGET_TAG}" "${STD}" "${LITE}" "${SUM}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${RESOLVED_SHA}" \
+            --title "腕上车控 vivo 蓝河版 ${TARGET_VERSION}（构建号 ${TARGET_VERSION_CODE}）" \
+            --notes-file "${NOTES_FILE}" \
+            --prerelease \
+            --latest=false
+
+          if [[ "${SYNC_WEBSITE}" == "true" ]]; then
+            gh workflow run release-cf.yml --repo "${GITHUB_REPOSITORY}" --ref main
+          fi
