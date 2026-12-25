@@ -372,6 +372,17 @@ final class CarImage {
         return packagePng(pngBytes, MAX_CHUNKS);
     }
 
+    static byte[] decodePackagedBytes(Packaged packaged) {
+        if (packaged == null || packaged.chunks() == null || packaged.chunks().isEmpty()) {
+            return null;
+        }
+        try {
+            return Base64.getDecoder().decode(String.join("", packaged.chunks()));
+        } catch (IllegalArgumentException invalidBase64) {
+            return null;
+        }
+    }
+
     static Packaged packagePng(byte[] pngBytes, int maxChunks) {
         if (pngBytes == null || pngBytes.length == 0) return null;
         String base64 = Base64.getEncoder().encodeToString(pngBytes);

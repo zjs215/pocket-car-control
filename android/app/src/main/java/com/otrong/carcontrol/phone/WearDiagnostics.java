@@ -239,8 +239,18 @@ final class WearDiagnostics {
             String blueOsStatus,
             boolean hasZeppTarget,
             String zeppStatus) {
-        return formatWearablePeerSection(mode, wearVersion, connectedNodes, themeSyncText,
-                hasBlueOsTarget, blueOsStatus, hasZeppTarget, zeppStatus, "");
+        return formatWearablePeerSection(
+                mode,
+                wearVersion,
+                connectedNodes,
+                themeSyncText,
+                hasBlueOsTarget,
+                blueOsStatus,
+                hasZeppTarget,
+                zeppStatus,
+                "",
+                "",
+                "");
     }
 
     static String formatWearablePeerSection(
@@ -253,6 +263,32 @@ final class WearDiagnostics {
             boolean hasZeppTarget,
             String zeppStatus,
             String zeppListenerDiagnostic) {
+        return formatWearablePeerSection(
+                mode,
+                wearVersion,
+                connectedNodes,
+                themeSyncText,
+                hasBlueOsTarget,
+                blueOsStatus,
+                hasZeppTarget,
+                zeppStatus,
+                zeppListenerDiagnostic,
+                "",
+                "");
+    }
+
+    static String formatWearablePeerSection(
+            WearDeviceMode mode,
+            WearVersionTracker.Snapshot wearVersion,
+            List<String> connectedNodes,
+            String themeSyncText,
+            boolean hasBlueOsTarget,
+            String blueOsStatus,
+            boolean hasZeppTarget,
+            String zeppStatus,
+            String zeppListenerDiagnostic,
+            String huaweiEnvSummary,
+            String huaweiStatus) {
         StringBuilder out = new StringBuilder();
         out.append("穿戴模式: ").append(mode == null ? "-" : mode.shortLabel);
         if (wearVersion != null && !wearVersion.version().isEmpty()) {
@@ -287,6 +323,14 @@ final class WearDiagnostics {
             if (zeppListenerDiagnostic != null && !zeppListenerDiagnostic.trim().isEmpty()) {
                 out.append("华米回环监听: ").append(sanitizeText(zeppListenerDiagnostic.trim())).append('\n');
             }
+        }
+        if (mode != null && mode.showsHuaweiControls()) {
+            out.append("华为穿戴: ").append(huaweiEnvSummary == null || huaweiEnvSummary.isBlank()
+                    ? "-" : sanitizeText(huaweiEnvSummary.trim()));
+            if (huaweiStatus != null && !huaweiStatus.isBlank()) {
+                out.append(" | ").append(sanitizeText(huaweiStatus.trim()));
+            }
+            out.append('\n');
         }
         return out.toString();
     }

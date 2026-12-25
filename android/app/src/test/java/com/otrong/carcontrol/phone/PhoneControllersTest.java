@@ -131,10 +131,22 @@ public final class PhoneControllersTest {
         assertTrue(WearDeviceMode.ZEPP_OS.showsThemePreview());
         assertTrue(WearDeviceMode.ZEPP_OS.usesWatchLayoutTerminology());
 
+        assertFalse(WearDeviceMode.HUAWEI.runsVela());
+        assertFalse(WearDeviceMode.HUAWEI.runsSpp());
+        assertFalse(WearDeviceMode.HUAWEI.runsBlueOs());
+        assertFalse(WearDeviceMode.HUAWEI.runsZepp());
+        assertTrue(WearDeviceMode.HUAWEI.runsHuawei());
+        assertTrue(WearDeviceMode.HUAWEI.showsHuaweiControls());
+        assertTrue(WearDeviceMode.HUAWEI.showsVelaBandControls());
+        assertFalse(WearDeviceMode.HUAWEI.showsAutoExitControl());
+        assertTrue(WearDeviceMode.HUAWEI.showsThemePreview());
+        assertTrue(WearDeviceMode.HUAWEI.usesWatchLayoutTerminology());
+
         assertEquals("穿戴设备类型 · 小米手环 / 小米·REDMI 手表", WearDeviceMode.buttonLabel(WearDeviceMode.XIAOMI_VELA));
         assertEquals("穿戴设备类型 · 安卓手表 APK", WearDeviceMode.buttonLabel(WearDeviceMode.ANDROID_WATCH));
         assertEquals("穿戴设备类型 · 华米手表（Amazfit / Zepp）", WearDeviceMode.buttonLabel(WearDeviceMode.ZEPP_OS));
-        assertEquals(5, WearDeviceMode.dialogChoiceLabels().length);
+        assertEquals("穿戴设备类型 · 华为运动手表（GT / FIT）", WearDeviceMode.buttonLabel(WearDeviceMode.HUAWEI));
+        assertEquals(6, WearDeviceMode.dialogChoiceLabels().length);
         assertTrue(WearDeviceMode.XIAOMI_VELA.choiceLabel.contains("REDMI Watch 4–6"));
         assertTrue(WearDeviceMode.XIAOMI_VELA.choiceLabel.contains("8 Pro–11"));
         assertTrue(WearDeviceMode.ANDROID_WATCH.choiceLabel.contains("华为 WATCH 3 / 4"));
@@ -151,11 +163,12 @@ public final class PhoneControllersTest {
                 WearableSectionController.requiredWearCommunicationPermissions(30, false, false, true, true));
     }
 
-    @Test public void configBroadcastCoversVelaSppBlueOsAndZeppTransports() {
+    @Test public void configBroadcastCoversVelaSppBlueOsZeppAndHuaweiTransports() {
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.VELA));
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.SPP));
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.BLUEOS_BLE));
         assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.ZEPP_LOOPBACK));
+        assertTrue(WearLink.supportsConfigBroadcast(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE));
     }
 
     @Test public void sanitizeBlueOsThemeAndWirePayloadsExcludeBandAutoExitSeconds() throws Exception {
@@ -247,8 +260,29 @@ public final class PhoneControllersTest {
 
         assertTrue(WearDeviceMode.XIAOMI_VELA.supportsOnlineWearableThemes());
         assertTrue(WearDeviceMode.ANDROID_WATCH.supportsOnlineWearableThemes());
+        assertTrue(WearDeviceMode.HUAWEI.supportsOnlineWearableThemes());
         assertTrue(WearDeviceMode.AUTO.supportsOnlineWearableThemes());
         assertFalse(WearDeviceMode.BLUEOS.supportsOnlineWearableThemes());
         assertFalse(WearDeviceMode.ZEPP_OS.supportsOnlineWearableThemes());
+
+        JSONObject huaweiHello = BandMessage.helloReply("hw_h1", "0.10.7").put("autoExitSeconds", 15);
+        GarageApp.applyHuaweiHelloFields(huaweiHello, pureOnline, bandDisplayJson);
+        assertFalse(huaweiHello.has("autoExitSeconds"));
+        assertEquals("bamboo", huaweiHello.getJSONObject("theme").getJSONObject("online").getString("id"));
+        assertTrue(huaweiHello.getJSONObject("bandDisplay").getBoolean("twoPage"));
+
+        JSONObject huaweiState = new JSONObject()
+                .put("type", "reply")
+                .put("status", "ready")
+                .put("message", "已读取手机车况")
+                .put("carImageHash", "car_hash_01")
+                .put("carImageChunks", 12)
+                .put("actionIcons", new JSONObject().put("lock", "x"))
+                .put("autoExitSeconds", 15);
+        GarageApp.applyHuaweiStateFields(huaweiState, bandDisplayJson);
+        assertEquals("car_hash_01", huaweiState.getString("carImageHash"));
+        assertFalse(huaweiState.has("actionIcons"));
+        assertFalse(huaweiState.has("autoExitSeconds"));
+        assertFalse(huaweiState.has("message"));
     }
 }

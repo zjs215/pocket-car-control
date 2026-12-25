@@ -18,7 +18,11 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -91,6 +95,8 @@ final class WearableSectionController {
     private TextView blueOsWatchStatus;
     private Button zeppWatchButton;
     private TextView zeppWatchStatus;
+    private Button huaweiWatchButton;
+    private TextView huaweiWatchStatus;
 
     private LinearLayout bentoRow1;
     private FrameLayout themePreview;
@@ -233,6 +239,13 @@ final class WearableSectionController {
         zeppWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
         zeppWatchStatus.setVisibility(View.GONE);
         ui.add(bandPanel, zeppWatchStatus, 4);
+
+        huaweiWatchButton = ui.button("配置华为运动手表（GT / FIT）", this::openHuaweiWatchMenu);
+        huaweiWatchButton.setVisibility(View.GONE);
+        ui.add(bandPanel, huaweiWatchButton, 8);
+        huaweiWatchStatus = ui.text("", 12, PhoneUiKit.MUTED, false);
+        huaweiWatchStatus.setVisibility(View.GONE);
+        ui.add(bandPanel, huaweiWatchStatus, 4);
 
         wearInstallerButton = ui.button("打开安装助手 · 安装手表 / 手环端", () -> openOrDownloadInstaller.run());
         wearInstallerButton.setVisibility(View.GONE);
@@ -625,13 +638,23 @@ final class WearableSectionController {
         connection.setActivated(true);
         connection.setVisibility(showPrimaryStart ? View.VISIBLE : View.GONE);
 
-        boolean showAuthorize = mode.runsVela() && (app.link.canAuthorize() || app.link.isAuthorizing());
+        boolean showAuthorize = (mode.runsVela() || mode.runsHuawei())
+                && (app.link.canAuthorize() || app.link.isAuthorizing());
         authorize.setVisibility(showAuthorize ? View.VISIBLE : View.GONE);
         authorize.setEnabled(app.link.canAuthorize());
-        authorize.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+        if (mode.runsHuawei()) {
+            authorize.setText(app.link.isAuthorizing()
+                    ? "正在拉起华为运动健康授权…"
+                    : "授权华为穿戴通信");
+        } else {
+            authorize.setText(app.link.isAuthorizing()
+                    ? "正在等待小米运动健康授权…"
+                    : "授权小米设备通信");
+        }
 
         updateBlueOsWatchUi(mode, serviceRunning, hasConnectedDevice);
         updateZeppWatchUi(mode);
+        updateHuaweiWatchUi(mode, serviceRunning, hasConnectedDevice);
 
         if (wearInstallerButton != null) {
             boolean showInstallerCta = WearableCardModel.shouldShowTopLevelInstallerCta(
@@ -743,6 +766,11 @@ final class WearableSectionController {
 
         if (deviceTile != null) {
             boolean zeppPending = app.link.hasPendingZeppPair();
+            HuaweiWearEnvironment.Snapshot hwEnv = mode.showsHuaweiControls()
+                    ? HuaweiWearEnvironment.inspect(activity, garagePrefs())
+                    : null;
+            boolean hwHealthOk = hwEnv == null || hwEnv.healthInstalled();
+            boolean hwCertOk = hwEnv == null || hwEnv.watchCertConfigured();
             String devSummary = WearableCardModel.deviceTileSummary(
                     mode,
                     wearSnap,
@@ -751,9 +779,13 @@ final class WearableSectionController {
                     blueOsBoundForCard ? app.link.blueOsTargetSummary() : "",
                     zeppBoundForCard,
                     zeppBoundForCard ? app.link.zeppTargetSummary() : "",
-                    detectedUnboundBlueOs);
+                    detectedUnboundBlueOs,
+                    hwHealthOk,
+                    hwCertOk,
+                    mode.showsHuaweiControls() ? app.link.huaweiTargetSummary() : "");
             boolean highlighted = guide != null || WearableCardModel.isDeviceTileHighlighted(
-                    mode, wearSnap, latestWear, blueOsBoundForCard, zeppBoundForCard, zeppPending, detectedUnboundBlueOs);
+                    mode, wearSnap, latestWear, blueOsBoundForCard, zeppBoundForCard, zeppPending,
+                    detectedUnboundBlueOs, hwHealthOk, hwCertOk);
             deviceTileSummary.setText(devSummary);
             deviceTile.setActivated(highlighted);
             if (highlighted != deviceTileHighlighted) {
@@ -1117,6 +1149,8 @@ final class WearableSectionController {
                 openBlueOsWatchMenu();
             } else if (current.showsZeppControls()) {
                 openZeppWatchMenu();
+            } else if (current.showsHuaweiControls()) {
+                openHuaweiWatchMenu();
             }
         });
         ui.add(channelCard, channelPrimaryBtn, 8);
@@ -1158,10 +1192,13 @@ final class WearableSectionController {
             connToggleBtn.setText(running ? "停止穿戴通信" : "启动穿戴通信");
             connToggleBtn.setActivated(!running);
 
-            boolean showAuth = mode.runsVela() && (app.link.canAuthorize() || app.link.isAuthorizing());
+            boolean showAuth = (mode.runsVela() || mode.runsHuawei())
+                    && (app.link.canAuthorize() || app.link.isAuthorizing());
             modalAuthorizeBtn.setVisibility(showAuth ? View.VISIBLE : View.GONE);
             modalAuthorizeBtn.setEnabled(app.link.canAuthorize());
-            modalAuthorizeBtn.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
+            modalAuthorizeBtn.setText(mode.runsHuawei()
+                    ? (app.link.isAuthorizing() ? "正在拉起华为运动健康授权…" : "授权华为穿戴通信")
+                    : (app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信"));
 
             modeSummaryText.setText(mode.choiceLabel);
             changeModeBtn.setText("切换类型 · 当前为「" + mode.shortLabel + "」");
@@ -1216,6 +1253,17 @@ final class WearableSectionController {
                     channelPrimaryBtn.setText("配对华米手表 / 查看安装说明");
                     channelPrimaryBtn.setActivated(true);
                 }
+            } else if (mode.showsHuaweiControls()) {
+                channelCard.setVisibility(View.VISIBLE);
+                channelTitle.setText("华为运动手表（GT / FIT · Wear Engine）");
+                HuaweiWearEnvironment.Snapshot hwEnv = HuaweiWearEnvironment.inspect(activity, garagePrefs());
+                String hwTarget = app.link.huaweiTargetSummary();
+                String hwStatus = app.link.huaweiStatus();
+                channelDesc.setText((hwTarget.isEmpty() ? "" : ("当前手表：" + hwTarget + "\n"))
+                        + hwEnv.summaryLine()
+                        + (hwStatus.isEmpty() ? "" : ("\n" + hwStatus)));
+                channelPrimaryBtn.setText("环境检测 / 证书指纹 / 安装向导");
+                channelPrimaryBtn.setActivated(hwEnv.hasBlockingDependencyMissing() || !hwEnv.watchCertConfigured());
             } else {
                 channelCard.setVisibility(View.GONE);
             }
@@ -1334,6 +1382,11 @@ final class WearableSectionController {
                         openBlueOsWatchMenu();
                     } else if (chosen == WearDeviceMode.ZEPP_OS && !app.link.hasZeppTarget()) {
                         openZeppWatchMenu();
+                    } else if (chosen == WearDeviceMode.HUAWEI) {
+                        HuaweiWearEnvironment.Snapshot hwEnv = HuaweiWearEnvironment.inspect(activity, garagePrefs());
+                        if (hwEnv.hasBlockingDependencyMissing() || !hwEnv.watchCertConfigured()) {
+                            openHuaweiWatchMenu();
+                        }
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -1400,6 +1453,192 @@ final class WearableSectionController {
         boolean distinctStatus = (paired || pending || statusText.startsWith("华米本地通信不可用：")) && !statusText.isEmpty()
                 && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
         zeppWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
+    }
+
+    private SharedPreferences garagePrefs() {
+        return activity.getSharedPreferences("garage_prefs", Context.MODE_PRIVATE);
+    }
+
+    private void updateHuaweiWatchUi(WearDeviceMode mode, boolean serviceRunning, boolean hasConnectedDevice) {
+        if (huaweiWatchButton == null || huaweiWatchStatus == null) return;
+        if (!mode.showsHuaweiControls()) {
+            huaweiWatchButton.setVisibility(View.GONE);
+            huaweiWatchStatus.setVisibility(View.GONE);
+            return;
+        }
+        HuaweiWearEnvironment.Snapshot env = HuaweiWearEnvironment.inspect(activity, garagePrefs());
+        boolean showTopCta = WearableCardModel.shouldShowTopLevelHuaweiCta(
+                mode, env.healthInstalled(), env.watchCertConfigured(), serviceRunning, hasConnectedDevice);
+        if (!showTopCta) {
+            huaweiWatchButton.setVisibility(View.GONE);
+            huaweiWatchStatus.setVisibility(View.GONE);
+            return;
+        }
+        huaweiWatchButton.setVisibility(View.VISIBLE);
+        if (!env.healthInstalled()) {
+            huaweiWatchButton.setText("华为手表 · 请先安装华为运动健康");
+            huaweiWatchButton.setActivated(true);
+        } else if (!env.huaweiRom() && !env.hmsCoreInstalled()) {
+            huaweiWatchButton.setText("华为手表 · 请补充安装 HMS Core");
+            huaweiWatchButton.setActivated(true);
+        } else if (!env.watchCertConfigured()) {
+            huaweiWatchButton.setText("华为手表 · 配置表端证书指纹 / 安装向导");
+            huaweiWatchButton.setActivated(true);
+        } else {
+            String target = app.link.huaweiTargetSummary();
+            huaweiWatchButton.setText(target.isEmpty()
+                    ? "华为运动手表 · 环境检测与连接管理"
+                    : ("华为手表 · " + target));
+            huaweiWatchButton.setActivated(false);
+        }
+        String statusText = app.link.huaweiStatus();
+        huaweiWatchStatus.setText(statusText);
+        boolean distinctStatus = !statusText.isEmpty()
+                && (linkStatus == null || !statusText.contentEquals(linkStatus.getText()));
+        huaweiWatchStatus.setVisibility(distinctStatus ? View.VISIBLE : View.GONE);
+    }
+
+    private void openHuaweiWatchMenu() {
+        HuaweiWearEnvironment.Snapshot env = HuaweiWearEnvironment.inspect(activity, garagePrefs());
+        boolean authorized = app.link.isHuaweiPermissionGranted();
+        String report = env.checklistReport(authorized, app.link.huaweiStatus());
+
+        List<String> items = new ArrayList<>(6);
+        List<Runnable> actions = new ArrayList<>(6);
+
+        if (!env.healthInstalled()) {
+            items.add("安装华为运动健康（官方应用市场）");
+            actions.add(() -> HuaweiWearEnvironment.openMarketForPackage(
+                    activity, HuaweiWearConfig.HUAWEI_HEALTH_PACKAGE, "华为运动健康", toast));
+        } else {
+            items.add("打开华为运动健康（检查手表蓝牙连接）");
+            actions.add(() -> HuaweiWearEnvironment.openHuaweiHealthAppOrMarket(activity, toast));
+        }
+
+        if (!env.huaweiRom() && !env.hmsCoreInstalled()) {
+            items.add("安装 HMS Core（非华为手机必装）");
+            actions.add(() -> HuaweiWearEnvironment.openMarketForPackage(
+                    activity, HuaweiWearConfig.HMS_CORE_PACKAGE, "HMS Core", toast));
+        }
+
+        items.add(env.romFamily() == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS
+                ? "开启运动健康澎湃后台弹出界面与自启动"
+                : "设置华为运动健康后台自启动与无限制省电");
+        actions.add(() -> HuaweiWearEnvironment.openHuaweiHealthPermissionsSettings(activity, toast));
+
+        if (app.hasService() && app.link.canAuthorize()) {
+            items.add("立即拉起华为运动健康设备权限授权");
+            actions.add(() -> app.link.authorize());
+        } else {
+            items.add(app.hasService() ? "立即重新扫描并连接华为手表" : "启动穿戴通信服务");
+            actions.add(() -> {
+                if (app.hasService()) {
+                    app.link.reconnectHuaweiWatch();
+                    toast.accept("正在重新检测华为运动健康中的手表…");
+                } else {
+                    requestWearCommunication();
+                }
+            });
+        }
+
+        items.add("配置表端 .hap 证书 SHA-256 指纹（当前：" + env.watchCertShort() + "）");
+        actions.add(this::openHuaweiWatchCertDialog);
+
+        items.add("查看表端安装说明与手机端双签名指纹");
+        actions.add(this::showHuaweiInstallAndCertGuide);
+
+        ScrollView scroll = new ScrollView(dialogs.context());
+        LinearLayout body = ui.column();
+        body.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(8));
+        TextView reportView = ui.text(report, 13, PhoneUiKit.INK, false);
+        reportView.setLineSpacing(ui.dp(3), 1f);
+        body.addView(reportView);
+        List<Button> actionButtons = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            Button btn = ui.button(items.get(i), () -> {});
+            ui.add(body, btn, i == 0 ? 12 : 8);
+            actionButtons.add(btn);
+        }
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle("华为运动手表（GT / FIT）连接向导")
+                .setView(scroll)
+                .setNegativeButton("关闭", null)
+                .show();
+        for (int i = 0; i < actionButtons.size(); i++) {
+            final Runnable act = actions.get(i);
+            actionButtons.get(i).setOnClickListener(v -> {
+                dialog.dismiss();
+                act.run();
+            });
+        }
+    }
+
+    private void openHuaweiWatchCertDialog() {
+        SharedPreferences prefs = garagePrefs();
+        String current = HuaweiWearConfig.resolveWatchCertFingerprint(prefs);
+        LinearLayout box = ui.column();
+        box.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(4));
+        TextView hint = ui.text(
+                "填入 AGC 后台为手表端 com.otrong.carcontrol.phone (.hap) 签发的证书 SHA-256 指纹（64 位十六进制，支持带冒号粘贴；留空可恢复安装包内置默认值）。",
+                12, PhoneUiKit.MUTED, false);
+        hint.setLineSpacing(ui.dp(2), 1f);
+        box.addView(hint);
+
+        EditText input = new EditText(dialogs.context());
+        input.setHint("例如：A1B2C3D4…（64 位 SHA-256）");
+        input.setText(current);
+        input.setTextSize(13);
+        input.setSingleLine(false);
+        input.setMaxLines(3);
+        ui.add(box, input, 10);
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle("表端 .hap 证书 SHA-256 指纹")
+                .setView(box)
+                .setPositiveButton("保存并重连", null)
+                .setNeutralButton("清空自定义", (d, w) -> {
+                    HuaweiWearConfig.saveWatchCertFingerprintOverride(prefs, "");
+                    app.link.reconnectHuaweiWatch();
+                    refreshStatus();
+                    toast.accept("已恢复默认表端证书指纹配置");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText() == null ? "" : input.getText().toString().trim();
+            if (!raw.isEmpty() && !HuaweiWearConfig.isValidSha256(raw)) {
+                toast.accept("指纹格式有误：请输入 64 位十六进制 SHA-256");
+                return;
+            }
+            HuaweiWearConfig.saveWatchCertFingerprintOverride(prefs, raw);
+            dialog.dismiss();
+            app.link.reconnectHuaweiWatch();
+            refreshStatus();
+            toast.accept(raw.isEmpty() ? "已恢复默认配置" : "已保存表端证书指纹并重新握手");
+        });
+    }
+
+    private void showHuaweiInstallAndCertGuide() {
+        String message = HuaweiWearEnvironment.HUAWEI_WATCH_INSTALL_GUIDE
+                + "\n\nAGC 登记参考（AppID " + HuaweiWearConfig.appId() + "）：\n"
+                + "• 手机端 v3 签名 SHA-256：\n" + HuaweiWearConfig.PHONE_CERT_SHA256_V3 + "\n"
+                + "• 手机端旧版兼容 SHA-256：\n" + HuaweiWearConfig.PHONE_CERT_SHA256_LEGACY;
+        dialogs.builder()
+                .setTitle("华为运动手表安装与证书说明")
+                .setMessage(message)
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("复制手机 v3 指纹", (d, w) -> {
+                    ClipboardManager cm = activity.getSystemService(ClipboardManager.class);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText(
+                                "PocketCarControl Phone v3 SHA-256",
+                                HuaweiWearConfig.PHONE_CERT_SHA256_V3));
+                        toast.accept("已复制手机端 v3 证书 SHA-256 指纹");
+                    }
+                })
+                .show();
     }
 
     private void openZeppWatchMenu() {
@@ -1815,6 +2054,9 @@ final class WearableSectionController {
         }
         if (mode == WearDeviceMode.ZEPP_OS) {
             return "华米手表确认、执行与异常提示时短震";
+        }
+        if (mode == WearDeviceMode.HUAWEI) {
+            return "华为手表确认、执行与异常提示时短震";
         }
         return "轻量版手环确认、执行与异常提示时短震";
     }

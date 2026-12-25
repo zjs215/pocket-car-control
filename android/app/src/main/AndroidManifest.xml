@@ -57,6 +57,8 @@
         <package android:name="com.iqoo.secure" />
         <package android:name="com.hihonor.systemmanager" />
         <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.huawei.health" />
+        <package android:name="com.huawei.hwid" />
         <package android:name="com.otrong.carcontrol.installer" />
     </queries>
 
@@ -67,6 +69,12 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/GarageTheme">
+        <meta-data
+            android:name="com.huawei.hms.client.appid"
+            android:value="appid=${huaweiAppId}" />
+        <meta-data
+            android:name="WearEngineRemoteAppInfoList"
+            android:value="${huaweiRemoteAppInfoList}" />
         <activity android:name=".MainActivity" android:exported="false" />
         <activity-alias
             android:name=".BrandImportLink"

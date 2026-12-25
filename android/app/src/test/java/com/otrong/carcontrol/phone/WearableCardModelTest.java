@@ -164,6 +164,20 @@ public final class WearableCardModelTest {
                         WearDeviceMode.ZEPP_OS, "", "", false, "", true, "Amazfit Balance"));
         assertTrue(WearableCardModel.isDeviceTileHighlighted(
                 WearDeviceMode.ZEPP_OS, "", "", false, true, true));
+
+        assertEquals("华为手表 · 待装运动健康",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.HUAWEI, "", "", false, "", false, "", false, false, ""));
+        assertEquals("华为手表 · 待填表端指纹",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.HUAWEI, "", "", false, "", false, "", true, false, ""));
+        assertEquals("华为 · HUAWEI WATCH GT 6 · v0.1.0",
+                WearableCardModel.deviceTileSummary(
+                        WearDeviceMode.HUAWEI, "0.1.0", "", false, "", false, "", true, true, "HUAWEI WATCH GT 6"));
+        assertTrue(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.HUAWEI, "", "", false, false, false, true, false));
+        assertFalse(WearableCardModel.isDeviceTileHighlighted(
+                WearDeviceMode.HUAWEI, "0.1.0", "", false, false, false, true, true));
     }
 
     @Test public void blueOsChannelCopyAndInstallGuideExposeOrbitVAndLiteEntry() {

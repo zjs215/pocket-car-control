@@ -22,6 +22,8 @@ final class ThemeAssetReplies {
 
     private record Encoded(String data, String sha256, int length) {}
 
+    record RawAsset(byte[] bytes, String sha256, boolean day) {}
+
     ThemeAssetReplies(Context context) {
         this.context = context;
         this.library = new OnlineThemes(context);
@@ -54,6 +56,30 @@ final class ThemeAssetReplies {
         }
         String slice = encoded.data().substring(offset, Math.min(offset + width, encoded.data().length()));
         return BandMessage.themeAssetReply(message.id(), encoded.sha256(), encoded.length(), request.index(), total, slice);
+    }
+
+    synchronized RawAsset loadRawVelaAsset(BandMessage message, OnlineTheme selected) {
+        if (message == null || message.themeAsset() == null || selected == null) return null;
+        var request = message.themeAsset();
+        Asset role = request.role();
+        if (!Asset.velaPair().contains(role)
+                || !selected.id().equals(request.id())
+                || selected.version() != request.version()) {
+            return null;
+        }
+        var entry = library.installed(selected);
+        if (entry == null) return null;
+        var expected = entry.assets().get(role);
+        if (expected == null) return null;
+        try {
+            byte[] data = Files.readAllBytes(ThemeFiles.asset(context, selected, role).toPath());
+            if (data.length != expected.bytes() || !ThemeFiles.sha256(data).equals(expected.sha256())) {
+                return null;
+            }
+            return new RawAsset(data, expected.sha256(), role == Asset.VELA_DAY);
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     private Encoded load(OnlineTheme theme, Asset role) {
