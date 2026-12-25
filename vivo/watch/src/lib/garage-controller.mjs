@@ -203,8 +203,8 @@ export function createGarageController(options) {
     offlineEmptyText: '请在手机「穿戴设备」连接蓝河手表',
     notConnectedToast: '请先在手机连接蓝河手表',
     disconnectedConfirmToast: '蓝牙已断开，操作已取消',
-    confirmDefaultBody: function (bName, actionLabel) {
-      return '将向' + (bName || '手机') + '小组件发送「' + actionLabel + '」指令'
+    confirmDefaultBody: function () {
+      return '可在手机「车控授权 → 授权确认」关闭二次确认'
     },
     isTransportOnline: function () {
       return !!(transport && bleConnected)

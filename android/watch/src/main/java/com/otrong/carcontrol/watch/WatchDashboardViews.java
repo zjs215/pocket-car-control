@@ -92,8 +92,18 @@ final class WatchDashboardViews {
     record ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
                        boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
                        String brandName, String compatibilityNotice,
-                       String connectionError, String confirmTitle, String confirmAction,
-                       String confirmIconAsset, ThemeConfig.Variant themeVariant) {}
+                       String connectionError, String confirmTitle, String confirmHint, String confirmAction,
+                       String confirmIconAsset, ThemeConfig.Variant themeVariant) {
+        ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
+                    boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
+                    String brandName, String compatibilityNotice,
+                    String connectionError, String confirmTitle, String confirmAction,
+                    String confirmIconAsset, ThemeConfig.Variant themeVariant) {
+            this(visible, settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
+                    canOpenPhoneSetup, brandName, compatibilityNotice, connectionError, confirmTitle, "",
+                    confirmAction, confirmIconAsset, themeVariant);
+        }
+    }
 
     record MetaState(String vehicleName, String updatedLabel, boolean linked, boolean syncing,
                      boolean phoneConfirmation, boolean controlPending, boolean nonStatusRequestPending,
@@ -203,6 +213,7 @@ final class WatchDashboardViews {
     private LinearLayout confirmScreen;
     private ImageView confirmIconView;
     private TextView confirmTitleView;
+    private TextView confirmHintView;
 
     private FrameLayout toastBox;
     private TextView toastView;
@@ -576,6 +587,9 @@ final class WatchDashboardViews {
         }
         if (showConfirm) {
             confirmTitleView.setText(state.confirmTitle());
+            String confirmHint = state.confirmHint() == null ? "" : state.confirmHint();
+            confirmHintView.setText(confirmHint);
+            confirmHintView.setVisibility(confirmHint.isEmpty() ? View.GONE : View.VISIBLE);
             Bitmap syncedConfirm = assetCache.controlIconBitmap(brand, state.confirmAction());
             if (syncedConfirm != null) {
                 showSyncedConfirmIcon(syncedConfirm);
@@ -1159,9 +1173,18 @@ final class WatchDashboardViews {
         confirmHeader.addView(confirmTitleView, ctParams);
         confirmScreen.addView(confirmHeader, new LinearLayout.LayoutParams(-1, -2));
 
+        confirmHintView = text("", 12, 11, MUTED, false);
+        confirmHintView.setGravity(Gravity.CENTER);
+        confirmHintView.setMaxLines(2);
+        confirmHintView.setEllipsize(TextUtils.TruncateAt.END);
+        confirmHintView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams chParams = new LinearLayout.LayoutParams(-1, -2);
+        chParams.topMargin = u(5, 4);
+        confirmScreen.addView(confirmHintView, chParams);
+
         TextView confirmBtn = actionButton("确认操作", MINT, Color.rgb(16, 37, 30), true, v -> host.onExecuteConfirmation());
         LinearLayout.LayoutParams cbParams = new LinearLayout.LayoutParams(-1, u(50, 44));
-        cbParams.topMargin = u(18, 16);
+        cbParams.topMargin = u(14, 12);
         confirmScreen.addView(confirmBtn, cbParams);
 
         TextView cancelBtn = actionButton("取消", Color.rgb(38, 54, 61), INK, false, v -> host.onCancelConfirmation());

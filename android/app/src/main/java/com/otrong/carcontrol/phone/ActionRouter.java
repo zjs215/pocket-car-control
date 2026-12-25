@@ -305,7 +305,8 @@ final class ActionRouter {
                     scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
                 }
                 String note = foregroundLaunch
-                        ? ForegroundLaunchPolicy.dispatchedNote(appName, foregroundWakeAttempt)
+                        ? ForegroundLaunchPolicy.dispatchedNote(
+                                appName, foregroundWakeAttempt, !brandDeclaresForeground)
                         : "已转交" + appName + "，请核对车况";
                 pending.result().accept("dispatched", note);
                 return;
@@ -417,7 +418,8 @@ final class ActionRouter {
                     observeControl(secondDispatch, function, false, true);
                 }
                 String note = foregroundLaunch
-                        ? ForegroundLaunchPolicy.dispatchedNote(appName, foregroundWakeAttempt)
+                        ? ForegroundLaunchPolicy.dispatchedNote(
+                                appName, foregroundWakeAttempt, !brandDeclaresForeground)
                         : "已转交" + appName + "，请核对车况";
                 pending.result().accept("dispatched", note);
                 return;
@@ -839,6 +841,22 @@ final class ActionRouter {
                 || request.action() == CarAction.CHARGE_PORT);
     }
 
+    static boolean isControlUsableWithStatePolicy(BrandAdapter.Control control, boolean switchStateCheck) {
+        return control != null
+                && control.target() != null
+                && (control.ready() || (!switchStateCheck && GarageApp.isDirectionUnknownBlock(control)));
+    }
+
+    private boolean isControlUsable(BrandAdapter.Control control) {
+        return isControlUsableWithStatePolicy(control, confirmations.switchStateCheckEnabled());
+    }
+
+    private boolean isUnnecessaryForegroundLaunch() {
+        return app.brand.controls != null
+                && !app.brand.controls.foregroundLaunch()
+                && confirmations.foregroundLaunchEnabled();
+    }
+
     void prepare(WearTransport.Session session, BandMessage request) {
         if (app.brand.controls == null) {
             prepareCurrent(session, request);
@@ -855,7 +873,7 @@ final class ActionRouter {
         if (!confirmations.strictRefreshEnabled()) {
             BrandAdapter.Control current = control(request.action());
             if (!app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
-                    || current == null || !current.ready() || current.target() == null) {
+                    || !isControlUsable(current)) {
                 app.reply(session, request, "blocked", "请核对" + externalCarBrand() + "小组件和车控授权");
                 return;
             }
@@ -904,7 +922,7 @@ final class ActionRouter {
                            java.util.function.Consumer<BrandAdapter.Target> ready, GalaxyWidgets.RefreshResult result) {
         String brandName = externalCarBrand();
         if (!entryReady.getAsBoolean() || !app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
-                || before == null || !before.ready() || before.target() == null) {
+                || !isControlUsable(before)) {
             result.accept("blocked", "请核对" + brandName + "小组件和车控授权");
             return;
         }
@@ -940,8 +958,8 @@ final class ActionRouter {
                             || (!beforeImageHash.isEmpty() && !afterImageHash.isEmpty()
                                     && !beforeImageHash.equals(afterImageHash)));
             var after = control(action);
-            if (vehicleChanged || after == null || !after.ready()
-                    || after.target() == null || !before.target().slot().equals(after.target().slot())
+            if (vehicleChanged || !isControlUsable(after)
+                    || !before.target().slot().equals(after.target().slot())
                     || !before.target().title().equals(after.target().title())
                     || (confirmations.switchStateCheckEnabled()
                             && before.target().direction() != after.target().direction())) {
@@ -955,7 +973,7 @@ final class ActionRouter {
     void confirmExternalOnPhone(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
                           BooleanSupplier screenReady, GalaxyWidgets.RefreshResult result) {
         if (brand.ownerButtons != null) {
-            if (!screenReady.getAsBoolean() || app.brand != brand || selected == null || !selected.ready()
+            if (!screenReady.getAsBoolean() || app.brand != brand || !isControlUsable(selected)
                     || !selected.equals(control(action))) {
                 result.accept("blocked", "车控按钮已变化，请重新选择");
                 return;
@@ -990,10 +1008,8 @@ final class ActionRouter {
         }
         BrandAdapter.Control current = control(action);
         boolean stateCheck = confirmations.switchStateCheckEnabled();
-        boolean selectedUsable = selected != null && selected.target() != null
-                && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
-        boolean currentUsable = current != null && current.target() != null
-                && (current.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(current)));
+        boolean selectedUsable = isControlUsableWithStatePolicy(selected, stateCheck);
+        boolean currentUsable = isControlUsableWithStatePolicy(current, stateCheck);
         if (!selectedUsable || !currentUsable
                 || !selected.target().slot().equals(current.target().slot())
                 || !selected.target().fingerprint().equals(current.target().fingerprint())
@@ -1015,7 +1031,7 @@ final class ActionRouter {
         }
         if (!confirmations.strictRefreshEnabled()) {
             if (!entryReady.getAsBoolean() || !app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
-                    || !selected.ready() || selected.target() == null) {
+                    || !isControlUsable(selected)) {
                 result.accept("blocked", "请核对" + externalCarBrand() + "小组件和车控授权");
                 return;
             }
@@ -1130,7 +1146,7 @@ final class ActionRouter {
         if (replyIfControlPending(session, request, control)) return;
         BrandAdapter.Target target;
         if (app.brand.ownerButtons == null) {
-            target = control == null || !control.ready() ? null : control.target();
+            target = isControlUsable(control) ? control.target() : null;
         } else {
             // wireState() refreshes controls while the execute reply is assembled. Verify against
             // the action and target key bound to the one-time token before consuming it.
@@ -1142,7 +1158,7 @@ final class ActionRouter {
                 return;
             }
             BrandAdapter.Control confirmed = control(executing);
-            target = confirmed == null || !confirmed.ready()
+            target = !isControlUsable(confirmed)
                     || !confirmedKey.equals(confirmed.target().key()) ? null : confirmed.target();
             if (target == null) {
                 confirmations.cancel(session, request.token());
@@ -1171,7 +1187,8 @@ final class ActionRouter {
         if (app.brand.ownerButtons != null) {
             // Existing wear clients do not repeat the selected brand or direction in execute.
             // The one-time confirmation token and current card revision authorize this request.
-            if (request.direction() != null && request.direction() != target.direction()) {
+            if (confirmations.switchStateCheckEnabled()
+                    && request.direction() != null && request.direction() != target.direction()) {
                 dispatchReply(session, request, "blocked", "请核对品牌和车控方向后重新选择");
                 return;
             }
@@ -1242,7 +1259,7 @@ final class ActionRouter {
         if (control == null) {
             return new DispatchResult("blocked", action.label + " 未在官方小组件映射");
         }
-        if (!control.ready()) {
+        if (!isControlUsable(control)) {
             return new DispatchResult("blocked", control.blockedReason());
         }
         long now = SystemClock.elapsedRealtime();
@@ -1932,6 +1949,7 @@ if (app.brand.externalControl())
         };
         boolean brandDeclaresForeground = app.brand.controls != null && app.brand.controls.foregroundLaunch();
         boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
+        boolean unnecessaryForegroundLaunch = foregroundLaunch && !brandDeclaresForeground;
         boolean perActionOfficialConfirm = requiresPerActionOfficialAppConfirmation(app.brand, action, target);
         boolean foregroundWakeAttempt = false;
         if (ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch)) {
@@ -1970,6 +1988,7 @@ if (app.brand.externalControl())
                     target.direction(),
                     twoWheel,
                     highRiskMode,
+                    unnecessaryForegroundLaunch,
                     launchIntent,
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
             PowerManager.WakeLock relayWakeLock = acquireForegroundWakeLock();
@@ -1990,7 +2009,8 @@ if (app.brand.externalControl())
             confirmations.clearWearable();
             confirmations.clearMiHome();
             return new DispatchResult("dispatched",
-                    LockedActionQueue.queuedDispatchNote(externalCarApp(), action, twoWheel, riskTier, highRiskMode));
+                    LockedActionQueue.queuedDispatchNote(
+                            externalCarApp(), action, twoWheel, riskTier, highRiskMode, unnecessaryForegroundLaunch));
         }
         boolean backgroundCpuHold = !foregroundWakeAttempt && !app.widgets.isScreenInteractive();
         PowerManager.WakeLock wakeLock = foregroundWakeAttempt
@@ -2051,9 +2071,11 @@ if (app.brand.externalControl())
                         action,
                         app.brand.isTwoWheel(),
                         LockedActionQueue.classifyRisk(action, target.direction(), app.brand.isTwoWheel()),
-                        confirmations.highRiskLockscreenMode())
+                        confirmations.highRiskLockscreenMode(),
+                        unnecessaryForegroundLaunch)
                 : foregroundLaunch
-                ? ForegroundLaunchPolicy.dispatchedNote(externalCarApp(), foregroundWakeAttempt)
+                ? ForegroundLaunchPolicy.dispatchedNote(
+                        externalCarApp(), foregroundWakeAttempt, unnecessaryForegroundLaunch)
                 : perActionOfficialConfirm
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : switch (authorized.entry()) {
@@ -2124,6 +2146,7 @@ if (app.brand.externalControl())
                     null,
                     app.brand.isTwoWheel(),
                     confirmations.highRiskLockscreenMode(),
+                    isUnnecessaryForegroundLaunch(),
                     launchIntent,
                     null);
             return;
@@ -2153,12 +2176,13 @@ if (app.brand.externalControl())
                                            ControlDirection expectedDirection,
                                            boolean twoWheel,
                                            LockedActionQueue.HighRiskMode highRiskMode,
+                                           boolean canDisableInAuthSettings,
                                            Intent launchIntent,
                                            QueuedObserveMeta observeMeta) {
         long nowElapsed = SystemClock.elapsedRealtime();
         LockedActionQueue.QueuedContinuation slot =
                 lockedQueue.enqueue(brandId, vehicleId, packageName, appName, action,
-                        expectedDirection, twoWheel, highRiskMode, nowElapsed);
+                        expectedDirection, twoWheel, highRiskMode, canDisableInAuthSettings, nowElapsed);
         if (slot == null) return;
         queuedObserveSlotId = slot.id();
         queuedObserveMeta = observeMeta;
@@ -2167,7 +2191,8 @@ if (app.brand.externalControl())
 
         postLockedContinuationNotice(slot, launchIntent);
         app.note("已挂入 " + slot.riskTier().ttlSeconds() + " 秒解锁续发队列",
-                LockedActionQueue.queuedDispatchNote(slot.appName(), action, twoWheel, slot.riskTier(), highRiskMode),
+                LockedActionQueue.queuedDispatchNote(
+                        slot.appName(), action, twoWheel, slot.riskTier(), highRiskMode, slot.canDisableInAuthSettings()),
                 false);
     }
 
@@ -2284,7 +2309,7 @@ if (app.brand.externalControl())
         clearQueuedObserveMeta(slot.id());
 
         BrandAdapter.Control current = app.widgets == null ? null : control(slot.action());
-        if (current == null || !current.ready() || current.target() == null) {
+        if (!isControlUsable(current)) {
             app.note("手机已解锁 · 待确认",
                     "未找到可点击的官方按钮，请在" + slot.appName() + "中核对「" + slot.actionLabel() + "」", true);
             return false;
@@ -2436,12 +2461,14 @@ if (app.brand.externalControl())
                     LOCKED_QUEUE_NOTICE + 100,
                     cancelIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            String bodyText = LockedActionQueue.notificationBody(
+                    slot.appName(), slot.riskTier(), slot.highRiskMode(), slot.canDisableInAuthSettings());
             Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage)
                     .setContentTitle(LockedActionQueue.notificationTitle(
                             slot.appName(), slot.action(), slot.twoWheel(), slot.riskTier(), slot.highRiskMode()))
-                    .setContentText(LockedActionQueue.notificationBody(
-                            slot.appName(), slot.riskTier(), slot.highRiskMode()))
+                    .setContentText(bodyText)
+                    .setStyle(new Notification.BigTextStyle().bigText(bodyText))
                     .addAction(new Notification.Action.Builder(null, "取消续发", cancelPending).build())
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
@@ -2475,10 +2502,12 @@ if (app.brand.externalControl())
                     LOCKED_QUEUE_NOTICE + 100,
                     cancelIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            String confirmBodyText = LockedActionQueue.postUnlockConfirmBody(slot);
             Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage)
                     .setContentTitle(LockedActionQueue.postUnlockConfirmTitle(slot))
-                    .setContentText(LockedActionQueue.postUnlockConfirmBody(slot))
+                    .setContentText(confirmBodyText)
+                    .setStyle(new Notification.BigTextStyle().bigText(confirmBodyText))
                     .setContentIntent(confirmPending)
                     .addAction(new Notification.Action.Builder(null, "确认执行", confirmPending).build())
                     .addAction(new Notification.Action.Builder(null, "取消", cancelPending).build())
@@ -3188,10 +3217,23 @@ if (app.brand.externalControl())
         return app.activeBrand().resolve().get(action);
     }
 
+    static String resolveWearBlockedReason(BrandAdapter.Control control,
+                                           String unmappedMessage,
+                                           String liveNotice,
+                                           boolean switchStateCheck) {
+        if (control == null) return unmappedMessage;
+        if (liveNotice != null && !liveNotice.isEmpty()) return liveNotice;
+        if (isControlUsableWithStatePolicy(control, switchStateCheck)) return "";
+        return ControlPolicy.decorateWearDirectionBlockReason(
+                control.blockedReason(), GarageApp.isDirectionUnknownBlock(control), switchStateCheck);
+    }
+
     private String wearBlockedReason(BrandAdapter.Control control) {
-        if (control == null) return UNMAPPED.replace("银河", app.brand.name);
-        String notice = liveControlNotice(ControlPause.NONE, true);
-        return notice.isEmpty() ? control.blockedReason() : notice;
+        return resolveWearBlockedReason(
+                control,
+                UNMAPPED.replace("银河", app.brand.name),
+                liveControlNotice(ControlPause.NONE, true),
+                confirmations.switchStateCheckEnabled());
     }
 
     private String voiceBlockedReason(CarAction action, BrandAdapter.Control control) {

@@ -3981,10 +3981,38 @@ test('multi-vehicle wrist garage picker opens on top title tap, locks controls i
   assert.equal(link.page.vehicleName, '九号 F90M')
   assert.equal(link.page.rangeBreakdown.some(item => item.id === 'fuel'), false, 'two_wheel must hide fuel bar')
 
-  // Tier-3 confirmation prompt on first control tap
+  // Tier-3 confirmation prompt on first control tap (must NOT show regular auth disable hint)
   link.page.select('lock')
   assert.ok(link.page.confirmTitle.includes('九号 F90M'))
+  assert.equal(link.page.confirmHint, '')
   link.page.execute()
   assert.equal(link.sent.at(-1).data.type, 'confirm_vehicle_switch')
   assert.equal(link.sent.at(-1).data.vehicleId, 'veh_ninebot')
+})
+
+test('regular confirmation overlay shows phone auth disable hint and clears it on execute, cancel, or tier3 switch', () => {
+  for (const [deviceInfo, expectedHintClass] of [
+    [{ screenWidth: 400, screenHeight: 400, screenShape: 'rect' }, 'confirm-hint'],
+    [{ screenWidth: 212, screenHeight: 520, screenShape: 'pill-shaped' }, 'confirm-hint confirm-hint-capsule'],
+    [{ screenWidth: 480, screenHeight: 480, screenShape: 'circle' }, 'confirm-hint confirm-hint-circle']
+  ]) {
+    const link = start({
+      native: {
+        '@app-module/system.device': {
+          getInfo({ success }) { success(deviceInfo) }
+        }
+      }
+    })
+    assert.equal(link.page.ui.confirmHint, expectedHintClass)
+    link.hello()
+    link.reply({ mapped: ['climate'], available: ['climate'], controlDirections: { climate: 'open' }, vehicle: { totalKm: 420 } })
+    link.page.select('climate')
+    link.reply(CLIMATE_CONFIRMATION)
+    assert.equal(link.page.confirmTitle, '开启空调')
+    assert.equal(link.page.confirmHint, '可在手机「车控授权」关闭确认')
+    assert.ok(walk([link.render()]).some(node => node.text === '可在手机「车控授权」关闭确认'))
+    link.page.cancel()
+    assert.equal(link.page.confirmTitle, '')
+    assert.equal(link.page.confirmHint, '')
+  }
 })

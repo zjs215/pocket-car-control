@@ -2652,7 +2652,8 @@ public final class GarageApp extends Application {
             if (!notice.isEmpty()) continue;
             if (busy.contains(entry.getKey())) blocked.put(id, ActionRouter.ControlPause.FUNCTION.message);
             else if (control.ready() || directionBlocked) available.put(id);
-            else blocked.put(id, control.blockedReason());
+            else blocked.put(id, ControlPolicy.decorateWearDirectionBlockReason(
+                    control.blockedReason(), isDirectionUnknownBlock(control), switchStateCheck));
         }
         if (tapActions.length() > 0) response.put("tapActions", tapActions);
         if (!notice.isEmpty()) response.put("controlNotice", notice);

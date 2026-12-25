@@ -2026,12 +2026,22 @@ public final class MainActivity extends Activity {
         String setupHint = !legacyCardHint.isEmpty()
                 ? legacyCardHint
                 : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
-        String armedHint = !app.brand.externalControl() ? "车控已授权 · 可用米家语音或穿戴端控车"
-                : "车控已授权 · 按授权确认设置执行（默认均需确认）";
+        boolean anyWearableConfirmOn = controls.entrySet().stream()
+                .anyMatch(entry -> entry.getValue().target() != null
+                        && app.actions.confirmations.confirmationSettings(
+                                entry.getKey(), entry.getValue().target()).wearable());
+        boolean unnecessaryFgLaunch = app.brand.controls != null
+                && !app.brand.controls.foregroundLaunch()
+                && app.actions.confirmations.foregroundLaunchEnabled();
+        String armedHint = ControlPolicy.armedControlStatusHint(
+                app.brand.externalControl(), anyWearableConfirmOn, unnecessaryFgLaunch);
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
-        boolean compactControl = armed
-                && app.actions.confirmations.pendingMiHome() == null
-                && app.actions.phoneConfirmationCard() == null;
+        boolean compactControl = !ControlPolicy.shouldExpandArmedControlHint(
+                armed,
+                anyWearableConfirmOn,
+                unnecessaryFgLaunch,
+                app.actions.confirmations.pendingMiHome() != null,
+                app.actions.phoneConfirmationCard() != null);
         controlStatus.setVisibility(compactControl ? View.GONE : View.VISIBLE);
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         controlStatus.setText(armed ? armedHint
@@ -2090,7 +2100,10 @@ public final class MainActivity extends Activity {
             return;
         }
         var brand = app.brand;
-        var controls = app.widgets.resolve().entrySet().stream().filter(entry -> entry.getValue().ready()).collect(Collectors.toList());
+        boolean stateCheck = app.actions.confirmations.switchStateCheckEnabled();
+        var controls = app.widgets.resolve().entrySet().stream()
+                .filter(entry -> ActionRouter.isControlUsableWithStatePolicy(entry.getValue(), stateCheck))
+                .collect(Collectors.toList());
         if (controls.isEmpty()) {
             toast("请刷新车况并核对小组件按钮");
             return;
@@ -2127,11 +2140,12 @@ public final class MainActivity extends Activity {
         LinearLayout fields = column();
         fields.setPadding(dp(20), 0, dp(20), dp(10));
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
+        add(fields, text(ControlPolicy.confirmationDialogTopHint(), 13, MUTED, false), 0);
         LinearLayout heading = row();
         heading.addView(text("动作", 13, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
         addConfirmationColumn(heading, "穿戴确认", switchWidth);
         if (hasVoice) addConfirmationColumn(heading, "米家确认", switchWidth);
-        add(fields, heading, 0);
+        add(fields, heading, 8);
 
         List<ConfirmationDraft> drafts = new ArrayList<>();
         for (var entry : controls) {
@@ -2223,6 +2237,10 @@ public final class MainActivity extends Activity {
                 if (draft.voice() != null) draft.voice().setChecked(false);
             }
             if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
+            if (finalForegroundLaunch != null && app.brand.controls != null
+                    && ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(app.brand.controls.foregroundLaunch())) {
+                finalForegroundLaunch.setChecked(false);
+            }
             saveConfirmationSettings(
                     drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
             if (dialogRef[0] != null) dialogRef[0].dismiss();
@@ -2379,7 +2397,8 @@ public final class MainActivity extends Activity {
 
         Map<CarAction, BrandAdapter.Control> live = app.widgets.resolve();
         BrandAdapter.Control ctrl = live.get(action);
-        boolean ready = ctrl != null && ctrl.ready() && ctrl.target() != null;
+        boolean ready = ActionRouter.isControlUsableWithStatePolicy(
+                ctrl, app.actions.confirmations.switchStateCheckEnabled());
         String blockedReason = ctrl == null ? "当前小组件未识别到「" + action.label + "」按钮" : ctrl.blockedReason();
         onCockpitTileClicked(new PhoneCockpitCard.TileModel(
                 action,
@@ -2483,13 +2502,7 @@ public final class MainActivity extends Activity {
                     .show();
             return;
         }
-        String intro = app.brand.ownerButtons != null
-                ? "请确认官方小组件当前绑定车辆。穿戴和米家语音默认均需确认，可在「授权确认」中按动作及校验策略调整。"
-                : app.brand.controls != null
-                ? "请确认官方小组件选中目标车辆。穿戴和米家语音默认均需确认，可在「授权确认」中按动作及校验策略调整"
-                        + (app.brand.controls.isIconButtons() ? "。" : "，授权驾驶可能启动车辆。")
-                : "请确认当前卡片选中目标车辆，且映射按钮与" + app.brand.name + "小组件配置一致。穿戴和米家语音会按各动作的授权确认选项触发对应的官方按钮。"
-                        + (app.brand == BrandConfig.LYNKCO ? "领克语音无需穿戴设备。切换车锁、车窗或后备箱会点击对应的官方按钮，由车主判断当前状态。与本次动作匹配的官方弹窗可由伴侣提交。" : "");
+        String intro = ControlPolicy.enableControlDialogIntro(app.brand);
         String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
         dialogs.builder()
                 .setTitle("允许车控")

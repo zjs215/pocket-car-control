@@ -497,4 +497,13 @@ public final class WatchProtocolTest {
         assertEquals(0.90f, WatchProtocol.resolveEffectiveTextScale(phoneLarge, "S"), 0.001f);
         assertEquals("特大 (XL)", WatchProtocol.localTextScaleSummary("XL", phoneLarge));
     }
+
+    @Test public void regularConfirmationShowsDisableHintWhileTier3VehicleSwitchOmitsIt() {
+        assertEquals("可在手机「车控授权」关闭确认",
+                WatchProtocol.resolveConfirmHint("开启空调", "123e4567-e89b-12d3-a456-426614174000"));
+        assertEquals("",
+                WatchProtocol.resolveConfirmHint("确认官方App已切至「深蓝 S07」？", WatchProtocol.TIER3_CONFIRM_TOKEN));
+        assertEquals("",
+                WatchProtocol.resolveConfirmHint("", "123e4567-e89b-12d3-a456-426614174000"));
+    }
 }

@@ -475,6 +475,7 @@ export function createGaragePage(options = {}) {
     phoneConfirmation: false,
     controlPending: false,
     confirmTitle: '',
+    confirmHint: '',
     confirmIcon: ''
   },
 
@@ -2714,6 +2715,7 @@ export function createGaragePage(options = {}) {
       this.confirmAction = action || 'lock'
       this.confirmToken = TIER3_CONFIRM_SENTINEL
       this.confirmIcon = actionIcon('lock', 'unlock', '', false)
+      this.confirmHint = ''
       this.confirmTitle = '确认官方App已切至「' + (this.vehicleName || '该车') + '」？'
       return
     }
@@ -2790,6 +2792,7 @@ export function createGaragePage(options = {}) {
     clearTimeout(this.confirmTimer)
     this.confirmTimer = null
     this.confirmTitle = ''
+    this.confirmHint = ''
     this.confirmIcon = ''
     this.confirmAction = ''
     this.confirmToken = ''
@@ -3282,6 +3285,7 @@ export function createGaragePage(options = {}) {
       }
       const syncedIcon = this.controlIconThemeDay === this.themeDay && this.controlIconUris[request.action]
       this.confirmIcon = syncedIcon || actionIcon(request.action, directions[request.action], this.lynkControlLabels[request.action], this.mapped.indexOf('unlock') >= 0)
+      this.confirmHint = '可在手机「车控授权」关闭确认'
       this.confirmTitle = reply.message
       this.confirmTimer = setTimeout(() => {
         this.cancel()

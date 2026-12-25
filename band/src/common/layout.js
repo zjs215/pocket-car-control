@@ -15,7 +15,7 @@ const CLASS_KEYS = [
   'activeRangeDot', 'vehicleMeta', 'refresh', 'refreshIcon', 'updated',
   'metaDivider', 'connection', 'connectionStatus', 'dot', 'mode', 'settingsIcon', 'empty',
   'grid', 'controlRow', 'toast', 'toastText', 'confirmation',
-  'confirmAction', 'confirmIcon', 'confirmTitle', 'confirmActions', 'confirmButton',
+  'confirmAction', 'confirmIcon', 'confirmTitle', 'confirmHint', 'confirmActions', 'confirmButton',
   'cancelButton', 'settingsScreen', 'settingsTitle', 'hapticsSetting',
   'hapticsLabel', 'hapticsSwitch', 'diagnostics', 'diagnosticsTitle',
   'diagnosticsLine', 'settingsBack', 'settingsBackIcon', 'settingsBackText'
@@ -62,6 +62,7 @@ const BASE_NAMES = {
   confirmAction: 'confirm-action',
   confirmIcon: 'confirm-icon',
   confirmTitle: 'confirm-title',
+  confirmHint: 'confirm-hint',
   confirmActions: 'confirm-actions',
   confirmButton: 'confirm-button',
   cancelButton: 'cancel-button',
