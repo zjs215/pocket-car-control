@@ -1231,12 +1231,27 @@ test('Lite applies bandDisplay, vehicleName, and in-flight status preemption on 
   assert.equal(link.sent.at(-1).data.type, 'status')
   assert.notEqual(link.sent.at(-1).data.id, staleStatusId)
 
-  // 3) Verify built Lite RPK bundles common/images/settings.png for custom Lynk slots while omitting back.png
-  const { execFileSync } = require('child_process')
+  // 3) Verify built Lite RPK bundles common/images/settings.png for custom Lynk slots while omitting back.png (pure JS ZIP parser, Windows/POSIX safe)
   const { package: appPackage } = require('../src/manifest.json')
   const { versionName } = require('../lite-version.json')
   const liteRpkPath = path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)
-  const entries = execFileSync('unzip', ['-Z1', liteRpkPath], { encoding: 'utf8' }).split(/\r?\n/)
+  const zipBuf = readFileSync(liteRpkPath)
+  let eocd = -1
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  }
+  assert.ok(eocd >= 0, 'Lite RPK must contain valid ZIP EOCD header')
+  const cdCount = zipBuf.readUInt16LE(eocd + 10)
+  let cdOffset = zipBuf.readUInt32LE(eocd + 16)
+  const entries = []
+  for (let n = 0; n < cdCount; n++) {
+    assert.equal(zipBuf.readUInt32LE(cdOffset), 0x02014b50)
+    const nameLen = zipBuf.readUInt16LE(cdOffset + 28)
+    const extraLen = zipBuf.readUInt16LE(cdOffset + 30)
+    const commentLen = zipBuf.readUInt16LE(cdOffset + 32)
+    entries.push(zipBuf.slice(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8'))
+    cdOffset += 46 + nameLen + extraLen + commentLen
+  }
   assert.equal(entries.includes('common/images/settings.png'), true)
   assert.equal(entries.includes('common/images/back.png'), false)
 })
