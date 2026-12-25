@@ -170,6 +170,7 @@
                 <action android:name="com.otrong.carcontrol.phone.ACTION_SMART_VEHICLE_ALERT_CHECK" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".XiaomiRearActionReceiver" android:exported="false" />
         <service
             android:name="com.garage.bandcontrol.MiHomeNotificationListener"
             android:exported="true"

@@ -23,11 +23,13 @@ final class WearDialStudioModel {
 
     enum EntrySource {
         COCKPIT,
-        WEARABLE
+        WEARABLE,
+        REAR_CARD
     }
 
     enum StudioScope {
         PHONE_COCKPIT("手机座舱"),
+        REAR_SCREEN("背屏卡片"),
         WEARABLE_DIAL("穿戴表盘");
 
         final String title;
@@ -37,6 +39,7 @@ final class WearDialStudioModel {
         }
 
         static StudioScope defaultFor(EntrySource source) {
+            if (source == EntrySource.REAR_CARD) return REAR_SCREEN;
             return source == EntrySource.WEARABLE ? WEARABLE_DIAL : PHONE_COCKPIT;
         }
     }

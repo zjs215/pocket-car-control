@@ -131,7 +131,9 @@ public final class MainActivity extends Activity {
     private PhoneCockpitCard.KeepAliveWidgetContainer widgetContainer;
     private PhoneCockpitCard.StageView cockpitStage;
     private PhoneCockpitCard cockpitCard;
+    private XiaomiRearStagePageView xiaomiRearStagePage;
     private boolean viewingOfficialCardPage;
+    private boolean viewingXiaomiRearCardPage;
     private boolean lastAutoRevealOfficial;
     private boolean cockpitCalibrationAlertTone;
     private LinearLayout cockpitSwitcherBar;
@@ -724,6 +726,13 @@ public final class MainActivity extends Activity {
         settingsController.applyRecentTaskVisibility(app.hideFromRecents());
         voiceSection.updateVoiceControls();
         voiceSection.refreshCopyPageIfOpen();
+        if (app.xiaomiRearCard() != null) {
+            app.xiaomiRearCard().displayHelper().refreshFocusPermissionAsync(() -> {
+                if (resumed && xiaomiRearStagePage != null && cockpitStage != null && cockpitStage.isShowingRearCard()) {
+                    updateScreen();
+                }
+            });
+        }
         LauncherShortcuts.sync(this, app);
         Intent entry = getIntent();
         if (entry != null && GalaxyLiveIsland.OPEN.equals(entry.getAction())) {
@@ -1108,8 +1117,15 @@ public final class MainActivity extends Activity {
                 this::showFleetVehicleManageDialog,
                 this::handleAntiCrossoverInteraction,
                 () -> vehicleGarage.showGarageManagerDialog());
+        xiaomiRearStagePage = new XiaomiRearStagePageView(
+                this,
+                ui,
+                dialogs,
+                this::toast,
+                () -> wearableSection.openWearDialStudio(this::updateScreen, WearDialStudioModel.EntrySource.REAR_CARD),
+                this::updateScreen);
         cockpitStage = new PhoneCockpitCard.StageView(
-                this, ui, widgetContainer, cockpitCard, dp(app.brand.heightDp), this::selectCockpitMode);
+                this, ui, widgetContainer, cockpitCard, xiaomiRearStagePage, dp(app.brand.heightDp), this::selectCockpitStagePage);
         cockpitStage.setVisibility(View.GONE);
         add(screen, cockpitStage, 8);
         readOnlyStatus = text("", 16, INK, false);
@@ -1763,8 +1779,13 @@ public final class MainActivity extends Activity {
         vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开我的车库");
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
+        boolean rearStageAvailable = app.xiaomiRearCard() != null && app.xiaomiRearCard().shouldShowStageThirdPage();
+        if (!rearStageAvailable) {
+            viewingXiaomiRearCardPage = false;
+        }
         if (card == null || !prefersCockpit) {
             viewingOfficialCardPage = false;
+            if (card == null) viewingXiaomiRearCardPage = false;
         }
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
         refreshOnboardingChecklist(card, needsConfig);
@@ -1773,11 +1794,23 @@ public final class MainActivity extends Activity {
         boolean hasOfficialConfirm = app.actions.phoneConfirmationCard() != null;
         boolean autoRevealOfficial = card != null && PhoneCockpitCard.shouldAutoRevealOfficialWidget(
                 prefersCockpit, needsConfig, showsSetup, showsUnavailable, hasOfficialConfirm);
+        if (autoRevealOfficial) {
+            viewingXiaomiRearCardPage = false;
+        }
         if (lastAutoRevealOfficial && !autoRevealOfficial) {
             viewingOfficialCardPage = false;
         }
         lastAutoRevealOfficial = autoRevealOfficial;
-        boolean showCockpit = card != null && !autoRevealOfficial && !viewingOfficialCardPage;
+        PhoneCockpitCard.StagePage targetStagePage;
+        if (card == null || autoRevealOfficial || viewingOfficialCardPage) {
+            targetStagePage = PhoneCockpitCard.StagePage.OFFICIAL_CARD;
+        } else if (rearStageAvailable && viewingXiaomiRearCardPage) {
+            targetStagePage = PhoneCockpitCard.StagePage.XIAOMI_REAR_CARD;
+        } else {
+            targetStagePage = PhoneCockpitCard.StagePage.NATIVE_COCKPIT;
+        }
+        boolean showCockpit = card != null && targetStagePage == PhoneCockpitCard.StagePage.NATIVE_COCKPIT;
+        boolean showRearCard = card != null && targetStagePage == PhoneCockpitCard.StagePage.XIAOMI_REAR_CARD;
         List<PhoneCockpitCard.FleetCapsuleModel> fleetCapsules = app.compileFleetCapsules();
         if (vehicleGarage != null) {
             vehicleGarage.renderStandaloneFleetStrip(
@@ -1802,11 +1835,12 @@ public final class MainActivity extends Activity {
                 prefersCockpit,
                 autoRevealOfficial,
                 showCockpit,
+                showRearCard,
                 hasOfficialConfirm,
                 canConfigureCard,
                 hasMarkableLynk,
                 needsCockpitSlotSetup));
-        showWidget(card, showCockpit);
+        showWidget(card, targetStagePage, rearStageAvailable);
         boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
         if (showReadOnlySummary) updateReadOnlyStatus();
@@ -1886,6 +1920,9 @@ public final class MainActivity extends Activity {
             }
         }
         cockpitCard.render(app, cockpitModel, controls);
+        if (xiaomiRearStagePage != null && rearStageAvailable) {
+            xiaomiRearStagePage.render(app, cockpitModel);
+        }
         voiceSection.updateMiHomeCopyPage(card, controls);
         updateBandControls(controls);
         String statusOverride = WidgetConfigurationPolicy.mappingStatusOverride(
@@ -2733,6 +2770,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void selectCockpitStagePage(PhoneCockpitCard.StagePage page) {
+        if (page == PhoneCockpitCard.StagePage.XIAOMI_REAR_CARD) {
+            viewingXiaomiRearCardPage = true;
+            viewingOfficialCardPage = false;
+            updateScreen();
+            return;
+        }
+        viewingXiaomiRearCardPage = false;
+        selectCockpitMode(page == PhoneCockpitCard.StagePage.NATIVE_COCKPIT);
+    }
+
     private void selectCockpitMode(boolean wantCockpit) {
         // Keep horizontal page peeking ephemeral in-session so swiping right to inspect the official
         // widget never turns off the persistent Settings native-cockpit master switch.
@@ -2781,6 +2829,7 @@ public final class MainActivity extends Activity {
         }
         String previousBrandId = app.brand.id;
         viewingOfficialCardPage = false;
+        viewingXiaomiRearCardPage = false;
         app.switchToVehicle(targetVehicleId);
         if (!previousBrandId.equals(app.brand.id)) {
             pendingPostRecreateSwitchPrompt = true;
@@ -3050,10 +3099,14 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
-    private void showWidget(GalaxyWidgets.Card card, boolean showCockpit) {
+    private void showWidget(
+            GalaxyWidgets.Card card,
+            PhoneCockpitCard.StagePage targetPage,
+            boolean rearStageAvailable) {
         int targetHeight = dp(app.brand.heightDp);
-        cockpitStage.updateStageState(card != null, targetHeight, showCockpit);
-        lynkSample.setVisibility(card != null && !showCockpit && app.brand == BrandConfig.LYNKCO
+        cockpitStage.updateStageState(card != null, targetHeight, targetPage, rearStageAvailable);
+        boolean onOfficialCard = targetPage == PhoneCockpitCard.StagePage.OFFICIAL_CARD;
+        lynkSample.setVisibility(card != null && onOfficialCard && app.brand == BrandConfig.LYNKCO
                 ? View.VISIBLE : View.GONE);
         boolean showingDemo = demoCockpit != null && demoCockpit.syncHomeState(card != null);
         setupPanel.setVisibility(card == null && !showingDemo ? View.VISIBLE : View.GONE);
