@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
@@ -89,10 +90,15 @@ final class BlueOsWatchLink implements WearTransport {
     static final long ACTIVE_GATT_REFRESH_COOLDOWN_MS = 12_000L;
     static final long BACKGROUND_GATT_REFRESH_COOLDOWN_MS = 120_000L;
     static final long PASSIVE_BOUND_WAKE_COOLDOWN_MS = 6_000L;
+    static final int REQUESTED_BLE_MTU = 247;
+    static final long MTU_NEGOTIATION_TIMEOUT_MS = 800L;
+    static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     static final long FAST_POLL_MS = 260L;
     static final long IDLE_POLL_MS = 1_200L;
+    static final long COEXIST_IDLE_POLL_MS = 2_000L;
     static final long STANDBY_POLL_MS = 3_200L;
     static final long WATCH_STANDBY_POLL_MS = 4_800L;
+    static final long NOTIFY_KEEPALIVE_POLL_MS = 12_000L;
     static final long STANDBY_IDLE_THRESHOLD_MS = 30_000L;
     static final long FOREGROUND_ATT_TIMEOUT_MS = 10_000L;
     static final long STANDBY_ATT_TIMEOUT_MS = 14_000L;
@@ -205,6 +211,12 @@ final class BlueOsWatchLink implements WearTransport {
     private String currentAttemptAddress = "";
     private Runnable connectWatchdogTask;
     private Runnable rediscoverTask;
+    private Runnable mtuFallbackTask;
+    private boolean serviceDiscoveryStarted;
+    private boolean sessionActivationStarted;
+    private int negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
+    private boolean peerConfirmedDynamicMtu;
+    private boolean mailboxNotifyActive;
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
     private String status = "";
@@ -407,12 +419,28 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     static long nextIdlePollDelayMs(long nowMs, long fastUntilMs, long lastTrafficMs, boolean watchStandby) {
+        return nextIdlePollDelayMs(nowMs, fastUntilMs, lastTrafficMs, watchStandby, false, false);
+    }
+
+    static long nextIdlePollDelayMs(long nowMs,
+                                    long fastUntilMs,
+                                    long lastTrafficMs,
+                                    boolean watchStandby,
+                                    boolean sharedLinkCoexisting,
+                                    boolean notifyActive) {
+        if (notifyActive) return NOTIFY_KEEPALIVE_POLL_MS;
         if (watchStandby) return WATCH_STANDBY_POLL_MS;
         if (nowMs < fastUntilMs) return FAST_POLL_MS;
         if (lastTrafficMs > 0 && nowMs - lastTrafficMs >= STANDBY_IDLE_THRESHOLD_MS) {
             return STANDBY_POLL_MS;
         }
-        return IDLE_POLL_MS;
+        return sharedLinkCoexisting ? COEXIST_IDLE_POLL_MS : IDLE_POLL_MS;
+    }
+
+    static int resolveEffectiveTxAttBytes(int negotiatedLinkAttBytes, boolean peerConfirmedDynamicMtu) {
+        return peerConfirmedDynamicMtu
+                ? BlueOsBleFrames.clampMaxAttBytes(negotiatedLinkAttBytes)
+                : BlueOsBleFrames.MAX_ATT_BYTES;
     }
 
     static long computeReconnectDelayMs(int consecutiveFailures, boolean watchBye,
@@ -778,7 +806,8 @@ final class BlueOsWatchLink implements WearTransport {
         try {
             int replyId = nextReplyMsgId;
             nextReplyMsgId = nextReplyMsgId >= 255 ? 1 : nextReplyMsgId + 1;
-            packets = BlueOsBleFrames.packetizePhoneMessage(replyId, text);
+            packets = BlueOsBleFrames.packetizePhoneMessage(replyId, text,
+                    resolveEffectiveTxAttBytes(negotiatedLinkAttBytes, peerConfirmedDynamicMtu));
         } catch (IllegalArgumentException invalid) {
             onFailure.accept("invalid_payload");
             return;
@@ -1170,6 +1199,11 @@ final class BlueOsWatchLink implements WearTransport {
         teardownGatt("reconnect_prepare", false);
         int sessionGen = ++generation;
         gattCacheRefreshed = false;
+        serviceDiscoveryStarted = false;
+        sessionActivationStarted = false;
+        negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
+        peerConfirmedDynamicMtu = false;
+        mailboxNotifyActive = false;
         connectingViaScanDevice = viaScan;
         currentAttemptTargetBleConnected = targetBleConnected;
         setStatus(connectingStatus);
@@ -1232,6 +1266,56 @@ final class BlueOsWatchLink implements WearTransport {
         if (rediscoverTask != null) {
             main.removeCallbacks(rediscoverTask);
             rediscoverTask = null;
+        }
+    }
+
+    private void cancelMtuFallbackTask() {
+        if (mtuFallbackTask != null) {
+            main.removeCallbacks(mtuFallbackTask);
+            mtuFallbackTask = null;
+        }
+    }
+
+    private void activateMailboxSessionOnce(int sessionGen,
+                                            BluetoothGatt client,
+                                            BluetoothGattCharacteristic found) {
+        cancelMtuFallbackTask();
+        if (!active || generation != sessionGen || client != gatt || found == null || sessionActivationStarted) {
+            return;
+        }
+        sessionActivationStarted = true;
+        mailbox = found;
+        connected = true;
+        watchInStandby = false;
+        consecutiveConnectFailures = 0;
+        consecutiveAttFailures = 0;
+        lastGattCacheRefreshMs = 0L;
+        lastActiveScanEndMs = 0L;
+        requireServiceSignalForPassiveWake = false;
+        passiveBoundWakeBlockedUntilMs = 0L;
+        consecutiveServiceMissing = 0;
+        loggedUnnamedCoexistPeer = false;
+        rxAssembler.reset();
+        markTraffic();
+        enableOptionalMailboxNotifications(client, found);
+        setStatus("蓝河手表已连接");
+        logEvent("session_ready", false);
+        enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(negotiatedLinkAttBytes),
+                () -> schedulePoll(40L), reason -> {}));
+    }
+
+    @SuppressLint("MissingPermission")
+    private void beginServiceDiscoveryOnce(int sessionGen, BluetoothGatt client) {
+        cancelMtuFallbackTask();
+        if (!active || generation != sessionGen || client != gatt || serviceDiscoveryStarted) return;
+        serviceDiscoveryStarted = true;
+        setStatus("蓝河手表已建立链路，正在发现服务…");
+        try {
+            if (!client.discoverServices()) {
+                onSessionFailed(sessionGen, "discover_rejected", "蓝河服务发现启动失败", true);
+            }
+        } catch (SecurityException denied) {
+            onSessionFailed(sessionGen, "permission_revoked", "蓝河直连不可用：请允许附近设备权限", false);
         }
     }
 
@@ -1315,20 +1399,17 @@ final class BlueOsWatchLink implements WearTransport {
                         return;
                     }
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
-                        setStatus("蓝河手表已建立链路，正在发现服务…");
-                        try {
-                            if (!client.discoverServices()) {
-                                onSessionFailed(sessionGen, "discover_rejected", "蓝河服务发现启动失败", true);
-                            }
-                        } catch (SecurityException denied) {
-                            onSessionFailed(sessionGen, "permission_revoked", "蓝河直连不可用：请允许附近设备权限", false);
-                        }
+                        // Discover services FIRST without sending ATT_EXCHANGE_MTU_REQ so idle
+                        // service_missing checks while 腕上车控 is closed never inject ATT requests
+                        // onto vivo Health's shared LE ACL link.
+                        beginServiceDiscoveryOnce(sessionGen, client);
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         onSessionFailed(sessionGen, "peer_disconnected", "蓝河手表已断开，正在自动重连…", true);
                     }
                 });
             }
 
+            @SuppressLint("MissingPermission")
             @Override public void onServicesDiscovered(BluetoothGatt client, int status) {
                 main.post(() -> {
                     if (!active || generation != sessionGen || client != gatt) return;
@@ -1364,14 +1445,6 @@ final class BlueOsWatchLink implements WearTransport {
                         return;
                     }
                     mailbox = found;
-                    connected = true;
-                    watchInStandby = false;
-                    consecutiveConnectFailures = 0;
-                    consecutiveAttFailures = 0;
-                    lastGattCacheRefreshMs = 0L;
-                    lastActiveScanEndMs = 0L;
-                    requireServiceSignalForPassiveWake = false;
-                    passiveBoundWakeBlockedUntilMs = 0L;
                     try {
                         if (client.getDevice() != null && client.getDevice().getAddress() != null) {
                             String liveAddr = client.getDevice().getAddress().trim();
@@ -1386,15 +1459,64 @@ final class BlueOsWatchLink implements WearTransport {
                         }
                     } catch (RuntimeException ignored) {
                     }
-                    consecutiveServiceMissing = 0;
-                    loggedUnnamedCoexistPeer = false;
-                    rxAssembler.reset();
-                    markTraffic();
-                    setStatus("蓝河手表已连接");
-                    logEvent("session_ready", false);
-                    enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(),
-                            () -> schedulePoll(40L), reason -> {}));
+                    // Negotiate larger MTU ONLY after confirming 腕上车控's MAILBOX_UUID is online.
+                    setStatus("蓝河手表服务已就绪，正在协商高速通道…");
+                    boolean mtuStarted = false;
+                    try {
+                        mtuStarted = client.requestMtu(REQUESTED_BLE_MTU);
+                    } catch (RuntimeException ignored) {
+                    }
+                    if (mtuStarted) {
+                        cancelMtuFallbackTask();
+                        Runnable fallback = () -> {
+                            mtuFallbackTask = null;
+                            activateMailboxSessionOnce(sessionGen, client, found);
+                        };
+                        mtuFallbackTask = fallback;
+                        main.postDelayed(fallback, MTU_NEGOTIATION_TIMEOUT_MS);
+                    } else {
+                        activateMailboxSessionOnce(sessionGen, client, found);
+                    }
                 });
+            }
+
+            @Override public void onMtuChanged(BluetoothGatt client, int mtu, int status) {
+                main.post(() -> {
+                    if (!active || generation != sessionGen || client != gatt) return;
+                    if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) {
+                        negotiatedLinkAttBytes = BlueOsBleFrames.attBytesFromMtu(mtu);
+                    }
+                    if (mailbox != null) {
+                        activateMailboxSessionOnce(sessionGen, client, mailbox);
+                    }
+                });
+            }
+
+            @Override public void onDescriptorWrite(BluetoothGatt client,
+                                                    BluetoothGattDescriptor descriptor,
+                                                    int status) {
+                main.post(() -> {
+                    if (!active || generation != sessionGen || client != gatt || descriptor == null) return;
+                    if (CCCD_UUID.equals(descriptor.getUuid()) && status == BluetoothGatt.GATT_SUCCESS) {
+                        mailboxNotifyActive = true;
+                        logEvent("notify_subscribed", false);
+                    }
+                });
+            }
+
+            @Override public void onCharacteristicChanged(BluetoothGatt client,
+                                                          BluetoothGattCharacteristic characteristic,
+                                                          byte[] value) {
+                handleNotifiedCallback(sessionGen, client, characteristic, value);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override public void onCharacteristicChanged(BluetoothGatt client,
+                                                          BluetoothGattCharacteristic characteristic) {
+                if (Build.VERSION.SDK_INT < 33 && characteristic != null) {
+                    byte[] copy = characteristic.getValue();
+                    handleNotifiedCallback(sessionGen, client, characteristic, copy == null ? null : copy.clone());
+                }
             }
 
             @Override public void onCharacteristicRead(BluetoothGatt client,
@@ -1446,6 +1568,38 @@ final class BlueOsWatchLink implements WearTransport {
         };
     }
 
+    @SuppressLint({"MissingPermission", "Deprecation"})
+    @SuppressWarnings("deprecation")
+    private void enableOptionalMailboxNotifications(BluetoothGatt client, BluetoothGattCharacteristic found) {
+        if (client == null || found == null) return;
+        if ((found.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0) return;
+        BluetoothGattDescriptor cccd = found.getDescriptor(CCCD_UUID);
+        if (cccd == null) return;
+        try {
+            if (!client.setCharacteristicNotification(found, true)) return;
+            if (Build.VERSION.SDK_INT >= 33) {
+                client.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            } else {
+                cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                client.writeDescriptor(cccd);
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void handleNotifiedCallback(int sessionGen,
+                                        BluetoothGatt client,
+                                        BluetoothGattCharacteristic characteristic,
+                                        byte[] rawValue) {
+        if (characteristic == null || !BlueOsBleFrames.MAILBOX_UUID.equals(characteristic.getUuid())) return;
+        if (rawValue == null || rawValue.length == 0) return;
+        main.post(() -> {
+            if (!active || !connected || generation != sessionGen || client != gatt) return;
+            mailboxNotifyActive = true;
+            handleIncomingPacket(sessionGen, rawValue);
+        });
+    }
+
     private void handleReadCallback(int sessionGen, BluetoothGatt client, byte[] rawValue, int status) {
         main.post(() -> {
             if (!active || generation != sessionGen || client != gatt) return;
@@ -1488,6 +1642,12 @@ final class BlueOsWatchLink implements WearTransport {
 
     private void handleIncomingPacket(int sessionGen, byte[] rawValue) {
         BlueOsBleFrames.WatchRxAssembler.Step step = rxAssembler.onReadPacket(rawValue);
+        if (step.watchMtuNegotiated()
+                && negotiatedLinkAttBytes > BlueOsBleFrames.MAX_ATT_BYTES
+                && !peerConfirmedDynamicMtu) {
+            peerConfirmedDynamicMtu = true;
+            logEvent("mtu_upgraded_" + negotiatedLinkAttBytes, false);
+        }
         switch (step.status()) {
             case BYE -> {
                 consecutiveConnectFailures = 0;
@@ -1505,7 +1665,13 @@ final class BlueOsWatchLink implements WearTransport {
                 long now = SystemClock.elapsedRealtime();
                 watchInStandby = step.watchStandby();
                 lastSessionConnectedMs = now;
-                schedulePoll(nextIdlePollDelayMs(now, fastUntilMs, lastTrafficMs, watchInStandby));
+                schedulePoll(nextIdlePollDelayMs(
+                        now,
+                        fastUntilMs,
+                        lastTrafficMs,
+                        watchInStandby,
+                        currentAttemptTargetBleConnected,
+                        mailboxNotifyActive));
             }
             case NEED_CHUNK -> {
                 watchInStandby = false;
@@ -1643,6 +1809,12 @@ final class BlueOsWatchLink implements WearTransport {
         main.removeCallbacks(attPacingTask);
         cancelConnectWatchdog();
         cancelRediscoverTask();
+        cancelMtuFallbackTask();
+        serviceDiscoveryStarted = false;
+        sessionActivationStarted = false;
+        negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
+        peerConfirmedDynamicMtu = false;
+        mailboxNotifyActive = false;
         generation++;
         boolean wasConnected = connected;
         if (wasConnected) {

@@ -18,6 +18,7 @@ import {
 import {
   ADVERTISE_DATA,
   ADVERTISE_SETTING,
+  CCCD_UUID,
   BACKGROUND_PEER_SILENCE_DISCONNECT_MS,
   DISCONNECT_READVERTISE_MS,
   HEALTH_INTERVAL_MS,
@@ -44,9 +45,12 @@ function createFakeBleEnvironment(options = {}) {
 
   let readCb = null
   let writeCb = null
+  let descReadCb = null
+  let descWriteCb = null
   let connCb = null
   let lastResponse = null
   let advertiseCount = 0
+  const notifications = []
 
   const gattInstance = {
     addService(svc) {
@@ -75,6 +79,15 @@ function createFakeBleEnvironment(options = {}) {
     unsubscribeCharacteristicRead() { readCb = null },
     subscribeCharacteristicWrite(obj) { writeCb = obj.callback },
     unsubscribeCharacteristicWrite() { writeCb = null },
+    subscribeDescriptorRead(obj) { descReadCb = obj.callback },
+    unsubscribeDescriptorRead() { descReadCb = null },
+    subscribeDescriptorWrite(obj) { descWriteCb = obj.callback },
+    unsubscribeDescriptorWrite() { descWriteCb = null },
+    notifyCharacteristicChanged(deviceId, notifySpec) {
+      notifications.push({ deviceId, notifySpec })
+      events.push(['notify', deviceId, new Uint8Array(notifySpec.characteristicValue).length])
+      return true
+    },
     subscribeConnectStateChange(obj) { connCb = obj.callback },
     unsubscribeConnectStateChange() { connCb = null },
     sendResponse(resp) {
@@ -133,6 +146,23 @@ function createFakeBleEnvironment(options = {}) {
     advance,
     events,
     advertisements,
+    notifications,
+    phoneWriteDescriptor(bytes, transId = 3, characteristicUuid = MAILBOX_UUID, serviceUuid = SERVICE_UUID, deviceId = 'AA:BB:CC:DD:EE:FF') {
+      lastResponse = null
+      if (!descWriteCb) return null
+      const copy = new Uint8Array(bytes)
+      descWriteCb({
+        deviceId,
+        transId,
+        offset: 0,
+        needRsp: true,
+        value: copy.buffer,
+        descriptorUuid: CCCD_UUID,
+        characteristicUuid,
+        serviceUuid
+      })
+      return lastResponse
+    },
     getAddedServiceSpec: () => addedServiceSpec,
     getAdvertiseCount: () => advertiseCount,
     triggerConnectUsingTransId(deviceId, stateCode) {
@@ -521,4 +551,40 @@ test('app-level BLE host preserves active GattServer across page unmount and tea
   host.shutdown()
   assert.equal(host.hasServer(), false)
   assert.equal(env.events.some(e => e[0] === 'close'), true)
+})
+
+test('opt-in enableNotify filters vivo Health CCCD writes strictly by MAILBOX_UUID and pushes notifications', () => {
+  const env = createFakeBleEnvironment()
+  const server = createBleMailboxServer({
+    ble: env.ble,
+    enableNotify: true,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+
+  assert.equal(server.start(), true)
+  const spec = env.getAddedServiceSpec()
+  assert.equal(spec.characteristics[0].descriptors.length, 1)
+  assert.equal(spec.characteristics[0].descriptors[0].descriptorUuid, CCCD_UUID)
+
+  // vivo Health CCCD write on its own characteristic MUST be ignored (zero sendResponse!)
+  const healthDescResp = env.phoneWriteDescriptor([0x01, 0x00], 701, VIVO_HEALTH_CHAR, VIVO_HEALTH_SERVICE, '11:22:33:44:55:66')
+  assert.equal(healthDescResp, null)
+  assert.equal(server.isNotifySubscribed(), false)
+
+  // Pocket Car Control connects with 244B dynamic MTU and enables CCCD notifications on MAILBOX_UUID
+  env.phoneWrite(buildPhoneResetFrame(244), 10, true, MAILBOX_UUID, SERVICE_UUID, 'AA:BB:CC:DD:EE:FF')
+  assert.equal(server.sessionMaxAttBytes(), 244)
+  const ownDescResp = env.phoneWriteDescriptor([0x01, 0x00], 702, MAILBOX_UUID, SERVICE_UUID, 'AA:BB:CC:DD:EE:FF')
+  assert.equal(ownDescResp.status, 0)
+  assert.equal(server.isNotifySubscribed(), true)
+
+  server.sendJson({ v: 1, id: 'hello_n1', type: 'hello', bandApp: '0.9.0' })
+  assert.equal(env.notifications.length, 1)
+  assert.equal(env.notifications[0].deviceId, 'AA:BB:CC:DD:EE:FF')
+  const pushed = new Uint8Array(env.notifications[0].notifySpec.characteristicValue)
+  assert.ok(pushed.length > 20, 'single notified packet carries full >20B hello frame')
+
+  server.close()
 })

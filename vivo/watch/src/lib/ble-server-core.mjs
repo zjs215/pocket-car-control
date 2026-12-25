@@ -8,8 +8,10 @@ export const RESUME_STALE_SESSION_MS = 10000
 export const PEER_SILENCE_DISCONNECT_MS = 35000
 export const BACKGROUND_PEER_SILENCE_DISCONNECT_MS = 180000
 
-// PROPERTY_READ = 4, PROPERTY_WRITE = 5 in BlueOS @blueos.bluetooth.ble
+// PROPERTY_NOTIFY = 3, PROPERTY_READ = 4, PROPERTY_WRITE = 5 in BlueOS @blueos.bluetooth.ble
 export const MAILBOX_PROPERTIES = [4, 5]
+export const MAILBOX_NOTIFY_PROPERTIES = [3, 4, 5]
+export const CCCD_UUID = '00002902-0000-1000-8000-00805f9b34fb'
 
 export const FOREGROUND_SERVICE_DATA = [0x50, 0x43, 0x43, 0x01]
 export const STANDBY_SERVICE_DATA = [0x50, 0x43, 0x43, 0x00]
@@ -64,6 +66,7 @@ export function isMailboxGattRequest(req) {
 export function createBleMailboxServer(options) {
   const cfg = options || {}
   const ble = cfg.ble
+  const enableNotify = !!cfg.enableNotify
   const hooks = cfg.hooks || {}
   const schedule = cfg.schedule || function (fn, ms) {
     return typeof setTimeout === 'function' ? setTimeout(fn, ms) : null
@@ -80,8 +83,11 @@ export function createBleMailboxServer(options) {
   let connected = false
   let inBackground = false
   let connectedDeviceId = ''
+  let notifySubscribed = false
+  let cccdValue = new Uint8Array([0x00, 0x00])
   let lastOpenAttemptMs = 0
   let lastAdvertiseMs = 0
+  let advertisingStarted = false
   let lastClientActivityMs = 0
   let watchdogTimer = null
   let readvertiseTimer = null
@@ -140,6 +146,7 @@ export function createBleMailboxServer(options) {
     // BLE controller advertiser on vivo WATCH 6) and never pass a 3rd scanResponse argument.
     try {
       server.startAdvertising(ADVERTISE_SETTING, ADVERTISE_DATA)
+      advertisingStarted = true
       stage = 'advertising'
       lastAdvertiseMs = clock()
       lastError = ''
@@ -171,6 +178,8 @@ export function createBleMailboxServer(options) {
     const wasConnected = connected
     connected = false
     connectedDeviceId = ''
+    notifySubscribed = false
+    cccdValue = new Uint8Array([0x00, 0x00])
     lastClientActivityMs = 0
     clearPendingDeliveries()
     mailbox.resetSession()
@@ -204,9 +213,16 @@ export function createBleMailboxServer(options) {
     connected = false
     connectedDeviceId = ''
     lastClientActivityMs = 0
-    try { old.stopAdvertising() } catch (_e) {}
+    if (advertisingStarted) {
+      advertisingStarted = false
+      try { old.stopAdvertising() } catch (_e) {}
+    }
     try { old.unsubscribeCharacteristicRead() } catch (_e) {}
     try { old.unsubscribeCharacteristicWrite() } catch (_e) {}
+    if (enableNotify) {
+      try { if (typeof old.unsubscribeDescriptorRead === 'function') old.unsubscribeDescriptorRead() } catch (_e) {}
+      try { if (typeof old.unsubscribeDescriptorWrite === 'function') old.unsubscribeDescriptorWrite() } catch (_e) {}
+    }
     try { old.unsubscribeConnectStateChange() } catch (_e) {}
     try { old.removeService(SERVICE_UUID) } catch (_e) {}
     try { old.close() } catch (_e) {}
@@ -243,6 +259,16 @@ export function createBleMailboxServer(options) {
     // Register strictly empty descriptors ([]) on MAILBOX_UUID: registering a 0x2902 CCCD without
     // descriptor read/write callbacks risks a native nullptr dereference in BlueOS C++ GATT bridge
     // when vivo Health / Android enumerates descriptors on an active link.
+    const descriptors = enableNotify
+      ? [
+          {
+            serviceUuid: SERVICE_UUID,
+            characteristicUuid: MAILBOX_UUID,
+            descriptorUuid: CCCD_UUID,
+            descriptorValue: toExactArrayBuffer(cccdValue)
+          }
+        ]
+      : []
     const gattService = {
       serviceUuid: SERVICE_UUID,
       isPrimary: true,
@@ -252,8 +278,8 @@ export function createBleMailboxServer(options) {
           serviceUuid: SERVICE_UUID,
           characteristicUuid: MAILBOX_UUID,
           characteristicValue: initialValue,
-          properties: MAILBOX_PROPERTIES.slice(),
-          descriptors: []
+          properties: (enableNotify ? MAILBOX_NOTIFY_PROPERTIES : MAILBOX_PROPERTIES).slice(),
+          descriptors: descriptors
         }
       ]
     }
@@ -338,6 +364,49 @@ export function createBleMailboxServer(options) {
         }
       })
 
+      if (enableNotify && typeof server.subscribeDescriptorRead === 'function' && typeof server.subscribeDescriptorWrite === 'function') {
+        server.subscribeDescriptorRead({
+          callback: function (req) {
+            // Strict MAILBOX_UUID filter so vivo Health's system descriptors are never hijacked
+            if (!server || !isMailboxGattRequest(req)) return
+            try {
+              server.sendResponse({
+                deviceId: req.deviceId || connectedDeviceId || '',
+                transId: typeof req.transId === 'number' ? req.transId : 0,
+                status: 0,
+                offset: typeof req.offset === 'number' ? req.offset : 0,
+                value: toExactArrayBuffer(cccdValue)
+              })
+            } catch (_e) {}
+          },
+          fail: function () {}
+        })
+        server.subscribeDescriptorWrite({
+          callback: function (req) {
+            if (!server || !isMailboxGattRequest(req)) return
+            if (req.value) {
+              const incoming = new Uint8Array(req.value)
+              if (incoming.length >= 1) {
+                cccdValue = new Uint8Array([incoming[0], incoming.length >= 2 ? incoming[1] : 0x00])
+                notifySubscribed = (incoming[0] & 0x03) !== 0
+              }
+            }
+            if (req.needRsp !== false) {
+              try {
+                server.sendResponse({
+                  deviceId: req.deviceId || connectedDeviceId || '',
+                  transId: typeof req.transId === 'number' ? req.transId : 0,
+                  status: 0,
+                  offset: typeof req.offset === 'number' ? req.offset : 0,
+                  value: new ArrayBuffer(0)
+                })
+              } catch (_e) {}
+            }
+          },
+          fail: function () {}
+        })
+      }
+
       server.subscribeConnectStateChange({
         callback: function (evt) {
           const nextState = parseConnectionState(evt)
@@ -411,10 +480,28 @@ export function createBleMailboxServer(options) {
     return ok
   }
 
+  function pushMailboxNotificationIfSubscribed() {
+    if (!enableNotify || !notifySubscribed || !connected || !server || !connectedDeviceId) return false
+    if (typeof server.notifyCharacteristicChanged !== 'function') return false
+    try {
+      const packet = mailbox.readNextPacket()
+      return server.notifyCharacteristicChanged(connectedDeviceId, {
+        serviceUuid: SERVICE_UUID,
+        characteristicUuid: MAILBOX_UUID,
+        characteristicValue: toExactArrayBuffer(packet),
+        confirm: false
+      }) !== false
+    } catch (_e) {
+      notifySubscribed = false
+      return false
+    }
+  }
+
   function sendJson(obj) {
     if (!running) return 0
     const text = typeof obj === 'string' ? obj : JSON.stringify(obj)
     const id = mailbox.enqueue(text)
+    pushMailboxNotificationIfSubscribed()
     emitState()
     return id
   }
@@ -491,6 +578,8 @@ export function createBleMailboxServer(options) {
     close,
     isConnected: function () { return connected },
     isServiceReady: function () { return serviceReady },
+    isNotifySubscribed: function () { return notifySubscribed },
+    sessionMaxAttBytes: function () { return mailbox.maxAttBytes() },
     isInBackground: function () { return inBackground },
     stage: function () { return stage },
     lastError: function () { return lastError }

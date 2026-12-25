@@ -12,14 +12,15 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Stage S1 regression tests for vivo / iQOO BlueOS coexistence:
- * 1. Breaking shared-link service_missing permanent BluetoothGatt.refresh() deadlocks while interactive;
+ * 1. Breaking shared-link service_missing permanent BluetoothGatt.refresh() deadlocks while capping
+ *    post-exit refreshes so vivo Health notifications remain undisturbed;
  * 2. Hardware ScanFilter support for 31-byte shortened/suffix-stripped BLE advertisement watch names;
  * 3. Default WearDeviceMode.AUTO auto-detection CTA and tile highlight for system-paired BlueOS watches.
  */
 public final class BlueOsStage1LifecycleAndDiscoveryTest {
 
     @Test
-    public void interactiveScreenAllowsPeriodicCooldownGatedGattRefreshWhilePocketScreenOffStaysSuppressed() {
+    public void interactiveScreenAllowsBoundedGattRefreshWhilePostExitAndPocketStayStrictlySuppressed() {
         // Initial miss refreshes once when not on cooldown
         assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 0, false, false));
         assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 0, false, true));
@@ -33,17 +34,20 @@ public final class BlueOsStage1LifecycleAndDiscoveryTest {
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 2, false, false));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 4, false, false));
 
-        // Interactive screen (user opened 腕上车控 on watch while holding unlocked phone) self-heals on even retries
+        // Interactive screen allows ONE bounded retry refresh (== 2) to break stale empty-service cache,
+        // then strictly stops (>= 3) so vivo Health notifications are never disturbed after watch app exit.
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 1, false, true));
         assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 2, false, true));
         assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 3, false, true));
-        assertTrue(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 4, false, true));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 4, false, true));
+        assertFalse(BlueOsCoexistencePolicy.shouldAllowGattRefreshOnMissingService(false, 6, false, true));
     }
 
     @Test
     public void hardwareWakeScanFiltersAppendShortenedWatchModelNameFor31ByteTruncatedBlueOsAdvertisements() {
         assertEquals("vivo WATCH 6", BlueOsWatchLink.shortenedBleAdvWatchName("vivo WATCH 6 C5F"));
         assertEquals("vivo WATCH GT", BlueOsWatchLink.shortenedBleAdvWatchName("vivo WATCH GT 8A2"));
+        assertEquals("vivo WATCH GT 2", BlueOsWatchLink.shortenedBleAdvWatchName("vivo WATCH GT 2 B4D"));
         assertEquals("iQOO WATCH GT2", BlueOsWatchLink.shortenedBleAdvWatchName("iQOO WATCH GT2_A1B2"));
         assertEquals("", BlueOsWatchLink.shortenedBleAdvWatchName("vivo WATCH 6"));
         assertEquals("", BlueOsWatchLink.shortenedBleAdvWatchName("HUAWEI WATCH GT 6 A1B"));

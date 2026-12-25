@@ -66,9 +66,9 @@ final class BlueOsCoexistencePolicy {
     }
 
     /**
-     * Caps hidden {@code BluetoothGatt.refresh()} to at most once per continuous
-     * {@code service_missing} streak so Android's system-wide GATT attribute cache (shared with
-     * {@code vivo 健康}) is never wiped repeatedly while the watch app is closed.
+     * Caps hidden {@code BluetoothGatt.refresh()} strictly so Android's system-wide GATT attribute
+     * cache (shared with {@code com.vivo.health}) is never wiped repeatedly after the user exits
+     * {@code 腕上车控} on the watch.
      */
     static boolean shouldAllowGattRefreshOnMissingService(boolean alreadyRefreshedInAttempt,
                                                           int consecutiveServiceMissing,
@@ -83,11 +83,12 @@ final class BlueOsCoexistencePolicy {
                                                           boolean screenInteractive) {
         if (alreadyRefreshedInAttempt || refreshOnCooldown) return false;
         if (consecutiveServiceMissing <= 0) return true;
-        // When the phone screen is interactive (user actively waiting with unlocked phone after
-        // opening 腕上车控 on the watch), allow one cooldown-gated GATT cache refresh every 2nd
-        // interactive retry (>= 12s apart) to break stale empty-service cache deadlocks over
-        // vivo Health's shared LE ACL without ever wiping cache while the phone is asleep.
-        return screenInteractive && (consecutiveServiceMissing % 2 == 0);
+        // Allow at most ONE bounded interactive retry refresh (consecutiveServiceMissing == 2)
+        // when the user opens 腕上车控 on the watch while already holding an unlocked phone. Once
+        // consecutiveServiceMissing >= 3 (watch app exited), suppress all further refreshes until
+        // a real wakeup signal (watch SERVICE_UUID adv, screen wake, ACL reconnect, or manual tap)
+        // resets consecutiveServiceMissing to 0, preserving vivo Health notifications intact.
+        return screenInteractive && consecutiveServiceMissing == 2;
     }
 
     /**
