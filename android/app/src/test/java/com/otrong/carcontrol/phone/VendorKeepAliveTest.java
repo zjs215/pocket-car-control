@@ -180,8 +180,9 @@ public final class VendorKeepAliveTest {
 
         assertTrue(ActionRouter.officialControlFailureHint("长安启源", true, true)
                 .contains("省电策略设为无限制"));
-        assertTrue(ActionRouter.officialControlFailureHint("长安启源", false, true)
-                .contains("锁屏后台控车被系统拦截或断网"));
+        String lockedOfficialFailureHint = ActionRouter.officialControlFailureHint("长安启源", false, true);
+        assertTrue(lockedOfficialFailureHint.contains("车辆当前状态是否允许远控"));
+        assertTrue(lockedOfficialFailureHint.contains("允许锁屏联网"));
         assertTrue(ActionRouter.officialControlFailureHint("长安启源", false, false)
                 .contains("核对网络与车辆连接状态"));
     }

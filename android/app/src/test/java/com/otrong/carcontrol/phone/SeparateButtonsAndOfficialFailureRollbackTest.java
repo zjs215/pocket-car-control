@@ -150,8 +150,19 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         assertTrue(lockFailureHint.contains("核对网络与车辆连接状态"));
 
         String lockedScreenLockFailure = ActionRouter.officialControlFailureHint("长安引力域", false, true, true);
-        assertTrue(lockedScreenLockFailure.contains("锁屏后台控车被系统拦截或断网"));
         assertTrue(lockedScreenLockFailure.contains("车门/尾门是否关严"));
+        assertTrue(lockedScreenLockFailure.contains("允许锁屏联网"));
+        assertFalse(lockedScreenLockFailure.contains("允许自启动"));
+
+        String lockedScreenNonLockFailure = ActionRouter.officialControlFailureHint("长安引力域", false, true, false);
+        assertTrue(lockedScreenNonLockFailure.contains("车辆当前状态是否允许远控"));
+        assertTrue(lockedScreenNonLockFailure.contains("允许锁屏联网"));
+        assertFalse(lockedScreenNonLockFailure.contains("允许自启动"));
+
+        String batteryRestrictedLockFailure = ActionRouter.officialControlFailureHint("长安引力域", true, true, true);
+        assertTrue(batteryRestrictedLockFailure.contains("省电策略设为无限制"));
+        assertTrue(batteryRestrictedLockFailure.contains("开启自启动与后台运行"));
+        assertTrue(batteryRestrictedLockFailure.contains("车门/尾门是否关严"));
 
         // 2. Direction resolution covers both STATEFUL_SINGLE and SEPARATE_BUTTONS lock/unlock actions
         assertEquals(ControlDirection.LOCK, ActionRouter.resolveLockOrUnlockDirection(

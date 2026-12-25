@@ -99,8 +99,11 @@ final class ActionRouter {
             return "请将「" + safeName + "」省电策略设为无限制，并开启自启动与后台运行" + lockPreconditionSuffix;
         }
         if (screenLockedOrOff) {
-            return "锁屏后台控车被系统拦截或断网，请确认「" + safeName + "」允许自启动、后台运行与锁屏联网（连续失败后请亮屏打开一次恢复）"
-                    + lockPreconditionSuffix;
+            if (lockAttempt) {
+                return "请先核对车门/尾门是否关严、车钥匙是否在车内或车辆是否已完全下电；若实车状态正常，请确认「"
+                        + safeName + "」允许锁屏联网（连续失败后请亮屏打开一次恢复）";
+            }
+            return "请核对车辆当前状态是否允许远控，或确认「" + safeName + "」允许锁屏联网与后台运行（连续失败后请亮屏打开一次恢复）";
         }
         if (lockAttempt) {
             return "请核对车门/尾门是否关严、车钥匙是否在车内或车辆是否已完全下电，并打开「" + safeName + "」核对网络与车辆连接状态";
