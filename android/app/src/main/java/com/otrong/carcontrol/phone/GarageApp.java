@@ -562,13 +562,29 @@ public final class GarageApp extends Application {
         return vehicleProfiles == null ? null : vehicleProfiles.lockedPrimaryVehicle();
     }
 
+    void setVehicleWearVisible(String targetVehicleId, boolean wearVisible) {
+        if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return;
+        VehicleProfile updated = vehicleProfiles.setVehicleWearVisible(
+                targetVehicleId, wearVisible, System.currentTimeMillis());
+        if (updated != null) {
+            appendEvent(wearVisible ? "已开启穿戴端选车显示" : "已隐藏穿戴端选车显示", updated.displayName(), false);
+            pushWearableConfig();
+            changed();
+        }
+    }
+
     boolean tryAutoSwitchToVehicle(String candidateVehicleId) {
+        return tryAutoSwitchToVehicle(candidateVehicleId, false);
+    }
+
+    boolean tryAutoSwitchToVehicle(String candidateVehicleId, boolean carAudioConnected) {
         if (vehicleProfiles == null || candidateVehicleId == null || candidateVehicleId.isBlank()) return false;
-        if (!vehicleProfiles.canAutoSwitchActiveVehicle(candidateVehicleId)) {
+        if (!vehicleProfiles.canAutoSwitchActiveVehicle(
+                candidateVehicleId, System.currentTimeMillis(), carAudioConnected)) {
             return false;
         }
         if (candidateVehicleId.equals(activeVehicleId())) return true;
-        return switchToVehicle(candidateVehicleId) != null;
+        return switchToVehicleInternal(candidateVehicleId, false) != null;
     }
 
     boolean moveVehicleOrder(String targetVehicleId, int delta) {
@@ -805,12 +821,21 @@ public final class GarageApp extends Application {
     }
 
     VehicleProfileStore.SwitchVehicleResult switchToVehicle(String targetVehicleId) {
+        return switchToVehicleInternal(targetVehicleId, true);
+    }
+
+    private VehicleProfileStore.SwitchVehicleResult switchToVehicleInternal(
+            String targetVehicleId,
+            boolean manualTrigger) {
         if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return null;
         VehicleProfile target = vehicleProfiles.getVehicle(targetVehicleId);
         if (target == null) return null;
         boolean previouslyArmedInArchive = target.armed();
         BrandConfig selected = findBrandConfigById(target.brandId());
         long nowMs = System.currentTimeMillis();
+        if (manualTrigger) {
+            vehicleProfiles.recordManualVehicleSwitch(target.vehicleId(), nowMs);
+        }
         BrandConfig previous = brand;
 
         actions.revoke();
@@ -1287,16 +1312,17 @@ public final class GarageApp extends Application {
             JSONObject fullTheme = wearableThemeReply();
             JSONObject blueOsTheme = sanitizeBlueOsTheme(fullTheme);
             JSONObject bandDisplayJson = bandDisplay.json();
+            String activeVehId = activeVehicleId();
             String sppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, null);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, null, activeVehId);
             String velaPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, bandDisplayJson);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, bandDisplayJson, activeVehId);
             String blueOsPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, bandDisplayJson);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, bandDisplayJson, activeVehId);
             String blueOsLitePayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, null, bandDisplayJson);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, null, bandDisplayJson, activeVehId);
             String zeppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, null);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, null, activeVehId);
             link.broadcastConfigBySession(session -> {
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
@@ -2242,10 +2268,15 @@ public final class GarageApp extends Application {
                         WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
                             .put("brand", brand.id).put("brandName", brand.name)
+                            .put("vehicleType", brand.vehicleType().id)
                             .put("haptics", wearableHaptics)
                             .put("trigger", wearableTriggerMode)
                             .put("theme", wearableThemeReply())
                             .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
+                        String currentVehId = activeVehicleId();
+                        if (!currentVehId.isEmpty()) {
+                            hello.put("vehicleId", currentVehId);
+                        }
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         hello.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
                     }
@@ -2262,7 +2293,8 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json(), false);
                     }
-                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE);
+                        hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
+                                .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
                         return hello;
                     });
                 }
@@ -2315,10 +2347,46 @@ public final class GarageApp extends Application {
                 case "control_icon" -> sendControlIconChunk(session, request);
                 case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
                 case BandMessage.OPEN_PHONE_FEATURE -> handleWearOpenPhoneRequest(session, request);
+                case BandMessage.SWITCH_VEHICLE_FEATURE -> handleWearSwitchVehicleRequest(session, request);
+                case BandMessage.CONFIRM_VEHICLE_SWITCH_FEATURE -> handleWearConfirmVehicleSwitchRequest(session, request);
             }
         } catch (JSONException invalid) {
             Log.w(TAG, "Invalid band message");
         }
+    }
+
+    private void handleWearSwitchVehicleRequest(WearTransport.Session session, BandMessage request) {
+        if (vehicleProfiles == null) {
+            reply(session, request, "blocked", "车库尚未就绪");
+            return;
+        }
+        String targetId = request.vehicleId();
+        VehicleProfile target = vehicleProfiles.getVehicle(targetId);
+        if (target == null) {
+            reply(session, request, "blocked", "未找到该车辆，请在手机我的车库核对");
+            return;
+        }
+        if (!target.vehicleId().equals(activeVehicleId())) {
+            switchToVehicle(target.vehicleId());
+            appendEvent("穿戴端切换座驾", "已从穿戴端切换至「" + target.displayName() + "」", false);
+        } else {
+            vehicleProfiles.recordManualVehicleSwitch(target.vehicleId(), System.currentTimeMillis());
+        }
+        String readyNote = brand.readOnly() && widgets.read().updatedAt() == 0
+                ? "暂无官方车况，请在手机打开官方 App"
+                : ("已切换至" + target.displayName());
+        reply(session, request, "ready", readyNote);
+    }
+
+    private void handleWearConfirmVehicleSwitchRequest(WearTransport.Session session, BandMessage request) {
+        String activeId = activeVehicleId();
+        if (vehicleProfiles == null || activeId.isEmpty() || !activeId.equals(request.vehicleId())) {
+            reply(session, request, "blocked", "当前座驾已变化，请重新核对");
+            return;
+        }
+        confirmTwinSwitchForActiveVehicle();
+        appendEvent("穿戴端确认同品牌切车", "已确认官方 App 切换至「" + vehicleName + "」", false);
+        reply(session, request, "ready", "已确认切换至" + vehicleName);
     }
 
     private void handleWearOpenPhoneRequest(WearTransport.Session session, BandMessage request) {
@@ -2454,12 +2522,35 @@ public final class GarageApp extends Application {
 
     JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets) throws JSONException {
         JSONArray available = new JSONArray();
+        VehicleIdentityAnchor.Evaluation antiCrossover = evaluateActiveAntiCrossover();
+        VehicleStatus effectiveReading = cockpitEffectiveReading(antiCrossover);
+        String activeVehId = activeVehicleId();
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
+                .put("vehicleType", brand.vehicleType().id)
                 .put("haptics", wearableHaptics)
                 .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
-                .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", widgets.read().json());
+                .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", effectiveReading.json());
+        if (!activeVehId.isEmpty()) {
+            response.put("vehicleId", activeVehId);
+        }
+        String activeGuard = WearVehicleSwitchProtocol.guardToken(antiCrossover);
+        if (!activeGuard.isEmpty()) {
+            response.put("vehicleGuard", activeGuard);
+        }
+        if (vehicleProfiles != null) {
+            JSONArray wireVehicles = WearVehicleSwitchProtocol.buildWireVehiclesArray(
+                    vehicleProfiles.listVehicles(),
+                    activeVehId,
+                    effectiveReading,
+                    antiCrossover,
+                    vehicleProfiles::readCachedVehicleStatus,
+                    this::describeVehicleProtection);
+            if (wireVehicles != null) {
+                response.put("vehicles", wireVehicles);
+            }
+        }
 
         boolean switchStateCheck = actions.confirmations.switchStateCheckEnabled();
         if (!switchStateCheck) response.put("switchStateCheck", false);
@@ -2475,7 +2566,7 @@ public final class GarageApp extends Application {
         }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
-        if (!brand.external() && pause == ActionRouter.ControlPause.NONE && ("ready".equals(status) || "cached".equals(status))) {
+        if (!brand.external() && antiCrossover.allowCacheWrite() && pause == ActionRouter.ControlPause.NONE && ("ready".equals(status) || "cached".equals(status))) {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
             if (saved != null) {
                 return WearDialConfig.applyToWireReply(
@@ -2539,6 +2630,8 @@ public final class GarageApp extends Application {
                 loggedMissingCarImage = false;
                 response.put("carImageHash", overrideCarImage.hash())
                         .put("carImageChunks", overrideCarImage.chunks().size());
+            } else if (!antiCrossover.allowCacheWrite()) {
+                response.put("noCarImage", true);
             } else {
                 CarImage.Packaged carImage = widgets.carImage();
                 if (carImage != null) {
@@ -2590,7 +2683,7 @@ public final class GarageApp extends Application {
         if (!liteSession) {
             features.put(ThemeConfig.FEATURE);
         }
-        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE);
+        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");
@@ -2619,6 +2712,7 @@ public final class GarageApp extends Application {
                 && "已读取手机车况".equals(response.optString("message"))) {
             response.remove("message");
         }
+        WearVehicleSwitchProtocol.compactVehiclesForBle(response);
         if (sanitizedTheme != null) response.put("theme", sanitizedTheme);
         else response.remove("theme");
         response.put("bandDisplay", bandDisplayJson);

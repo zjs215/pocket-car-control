@@ -129,6 +129,16 @@ public final class BandMessageContractTest {
         assertNotNull(openPhone);
         assertEquals("open_phone", openPhone.type());
 
+        BandMessage switchVeh = decodeJson(requests.getJSONObject("switchVehicle"));
+        assertNotNull(switchVeh);
+        assertEquals("switch_vehicle", switchVeh.type());
+        assertEquals("veh_ninebot01", switchVeh.vehicleId());
+
+        BandMessage confirmSw = decodeJson(requests.getJSONObject("confirmVehicleSwitch"));
+        assertNotNull(confirmSw);
+        assertEquals("confirm_vehicle_switch", confirmSw.type());
+        assertEquals("veh_byd_twin2", confirmSw.vehicleId());
+
         JSONArray invalidCases = requests.getJSONArray("invalid");
         for (int i = 0; i < invalidCases.length(); i++) {
             JSONObject invalid = invalidCases.getJSONObject(i);
@@ -148,7 +158,7 @@ public final class BandMessageContractTest {
                     payload.toString().getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
         }
 
-        for (String stateKey : List.of("statusReadyHybrid", "statusReadyDialPct")) {
+        for (String stateKey : List.of("statusReadyHybrid", "statusReadyDialPct", "statusMultiVehicleMixed")) {
             JSONObject payload = phone.getJSONObject(stateKey).getJSONObject("payload");
             String encoded = BandMessage.encodeReply(payload.getString("id"),
                     () -> new JSONObject(payload.toString()),

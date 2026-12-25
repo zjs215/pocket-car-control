@@ -306,12 +306,33 @@
           "action": "find",
           "controlDirection": "open"
         }
+      },
+      {
+        "name": "switch_vehicle_without_valid_id",
+        "payload": {
+          "v": 1,
+          "id": "sw_bad_04",
+          "type": "switch_vehicle",
+          "vehicleId": "../bad"
+        }
       }
     ],
     "openPhone": {
       "v": 1,
       "id": "open_9_100010",
       "type": "open_phone"
+    },
+    "switchVehicle": {
+      "v": 1,
+      "id": "sw_10_100011",
+      "type": "switch_vehicle",
+      "vehicleId": "veh_ninebot01"
+    },
+    "confirmVehicleSwitch": {
+      "v": 1,
+      "id": "swc_11_100012",
+      "type": "confirm_vehicle_switch",
+      "vehicleId": "veh_byd_twin2"
     }
   },
   "phoneMessages": {
@@ -332,7 +353,8 @@
         "theme_v1",
         "band_display",
         "compact_execute_ack",
-        "open_phone"
+        "open_phone",
+        "switch_vehicle"
       ],
       "theme": {
         "themeId": "coast",
@@ -537,6 +559,81 @@
       "haptics": false,
       "dial": {
         "rev": 3
+      }
+    },
+    "statusMultiVehicleMixed": {
+      "payload": {
+        "v": 1,
+        "id": "sw_10_100011",
+        "type": "reply",
+        "mode": "live",
+        "status": "ready",
+        "brand": "NINEBOT",
+        "brandName": "九号出行",
+        "vehicleId": "veh_ninebot01",
+        "vehicleType": "two_wheel",
+        "vehicleName": "九号 F90M",
+        "vehicles": [
+          {
+            "id": "veh_galaxy",
+            "name": "银河星耀 8",
+            "type": "car",
+            "brand": "GALAXY",
+            "metric": "682 km"
+          },
+          {
+            "id": "veh_ninebot01",
+            "name": "九号 F90M",
+            "type": "two_wheel",
+            "brand": "NINEBOT",
+            "metric": "68 km"
+          }
+        ],
+        "lockState": "locked",
+        "mapped": [
+          "lock",
+          "trunk",
+          "find"
+        ],
+        "available": [
+          "lock",
+          "trunk",
+          "find"
+        ],
+        "controlDirections": {
+          "lock": "unlock"
+        },
+        "controlLabels": {
+          "trunk": "开座桶"
+        },
+        "vehicleCached": false,
+        "phoneConfirmation": false,
+        "controlPending": false,
+        "vehicle": {
+          "electricKm": 68,
+          "electricPercent": 84,
+          "motion": "已设防",
+          "updatedLabel": "刚刚",
+          "updatedAt": 1700000800000
+        }
+      },
+      "expected": {
+        "vehicleId": "veh_ninebot01",
+        "vehicleType": "two_wheel",
+        "vehicleName": "九号 F90M",
+        "vehicleCount": 2,
+        "heroValue": "68",
+        "heroUnit": "km",
+        "slotIds": [
+          "lock",
+          "trunk",
+          "find"
+        ],
+        "slotLabels": [
+          "解锁",
+          "开座桶",
+          "寻车"
+        ]
       }
     }
   }

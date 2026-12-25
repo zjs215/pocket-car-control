@@ -17,7 +17,15 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                    String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
                    boolean supportsWaitingUnlock,
                    Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync,
-                   String bandApp, boolean lite) {
+                   String bandApp, boolean lite, String vehicleId) {
+    BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
+                String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
+                boolean supportsWaitingUnlock,
+                Boolean themeDay, ThemeAssetRequest themeAsset, WearThemeSync.Report themeSync,
+                String bandApp, boolean lite) {
+        this(id, type, action, token, direction, imageHash, imageIndex, brand, bandDisplay, compactAck,
+                supportsWaitingUnlock, themeDay, themeAsset, themeSync, bandApp, lite, "");
+    }
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
@@ -69,6 +77,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String THEME_ASSET_FEATURE = "theme_asset";
     static final String OPEN_PHONE_FEATURE = "open_phone";
+    static final String SWITCH_VEHICLE_FEATURE = WearVehicleSwitchProtocol.FEATURE;
+    static final String CONFIRM_VEHICLE_SWITCH_FEATURE = WearVehicleSwitchProtocol.TYPE_CONFIRM_VEHICLE_SWITCH;
     static final String TRIGGER_DIALOG = "dialog";
     static final String TRIGGER_LONG_PRESS = "long_press";
 
@@ -97,11 +107,18 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static String configPush(String trigger, boolean haptics, JSONObject dial,
                              String brandId, String brandName, JSONObject theme,
                              JSONObject bandDisplay) throws JSONException {
+        return configPush(trigger, haptics, dial, brandId, brandName, theme, bandDisplay, "");
+    }
+
+    static String configPush(String trigger, boolean haptics, JSONObject dial,
+                             String brandId, String brandName, JSONObject theme,
+                             JSONObject bandDisplay, String vehicleId) throws JSONException {
         JSONObject payload = envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
                 .put("trigger", normalizeTrigger(trigger))
                 .put("haptics", haptics);
         if (brandId != null && !brandId.isEmpty()) payload.put("brand", brandId);
         if (brandName != null && !brandName.isEmpty()) payload.put("brandName", brandName);
+        if (vehicleId != null && !vehicleId.isEmpty()) payload.put("vehicleId", vehicleId);
         if (dial != null) payload.put("dial", dial);
         if (bandDisplay != null) {
             payload.put("bandDisplay", bandDisplay);
@@ -143,6 +160,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false, null, null, null,
                         validBandApp, isLite);
             case "refresh", OPEN_PHONE_FEATURE: return new BandMessage(id, type, null, "", null);
+            case SWITCH_VEHICLE_FEATURE, CONFIRM_VEHICLE_SWITCH_FEATURE:
+                String targetVehicleId = input.optString("vehicleId", "").trim();
+                if (!WearVehicleSwitchProtocol.isValidVehicleId(targetVehicleId)) return null;
+                return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
+                        false, null, null, null, "", false, targetVehicleId);
             case "status": return new BandMessage(id, type, null, "", null, "", -1, "",
                     BandDisplay.parse(input.optJSONObject("bandDisplay")), false,
                     input.has("themeDay") ? Boolean.valueOf(input.optBoolean("themeDay")) : null, null,
@@ -225,6 +247,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
+            if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, false)) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (reply.remove("autoExitSeconds") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
@@ -266,7 +292,15 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
+            if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, true)) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (reply.remove("trigger") != null) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
+            if (reply.remove("vehicles") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
             }
