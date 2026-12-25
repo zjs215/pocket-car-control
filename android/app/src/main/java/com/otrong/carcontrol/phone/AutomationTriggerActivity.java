@@ -149,8 +149,9 @@ public final class AutomationTriggerActivity extends Activity {
             return;
         }
 
-        QuickTiles.ResolvedTile resolved = QuickTiles.resolveTile(
-                app.brand, app.widgets.resolve(), check.carAction());
+        String vehicleMotion = app.widgets.read() == null ? "" : app.widgets.read().motion();
+        QuickTiles.ResolvedTile resolved = ExternalAutomationManager.resolveTriggerControl(
+                app.brand, app.widgets.resolve(), check.carAction(), vehicleMotion);
         BrandAdapter.Control selected = resolved == null ? null : resolved.control();
         CarAction dispatchAction = (resolved != null && resolved.dispatchAction() != null)
                 ? resolved.dispatchAction() : check.carAction();
@@ -175,7 +176,7 @@ public final class AutomationTriggerActivity extends Activity {
                 confirmPolicy,
                 false);
 
-        String actionDisplay = QuickTiles.pickerLabel(app.brand, check.carAction(), selected);
+        String actionDisplay = ExternalAutomationManager.triggerActionLabel(app.brand, check.carAction(), resolved);
         if (!needDialog) {
             dispatchNow(app, dispatchAction, selected, sourceTag, actionDisplay);
             return;

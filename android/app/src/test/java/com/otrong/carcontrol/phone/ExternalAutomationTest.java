@@ -2,6 +2,10 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -94,5 +98,64 @@ public final class ExternalAutomationTest {
     public void buildTriggerUriStringIncludesSchemeActionBrandAndToken() {
         String uri = ExternalAutomationManager.buildTriggerUriString("window_vent", "GALAXY", "tok_1234567890abcdef");
         assertEquals("otrong://carcontrol/trigger?action=window_vent&brand=GALAXY&token=tok_1234567890abcdef", uri);
+    }
+
+    @Test
+    public void resolveTriggerControlTogglesSeparateLockAndUnlockSlotsByVehicleMotion() {
+        BrandAdapter.Target unlockTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 1, 1L, "widget_action_3", "fp_u",
+                "解锁", "", null, null, 0L);
+        BrandAdapter.Target lockTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 1, 1L, "widget_action_4", "fp_l",
+                "锁车", "", ControlDirection.LOCK, null, 0L);
+        BrandAdapter.Target trunkTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 1, 1L, "widget_action_2", "fp_t",
+                "尾门", "", null, null, 0L);
+        BrandAdapter.Control unlockCtrl = new BrandAdapter.Control(unlockTarget, "", "ready", "解锁");
+        BrandAdapter.Control lockCtrl = new BrandAdapter.Control(lockTarget, "", "ready", "锁车");
+        BrandAdapter.Control trunkCtrl = new BrandAdapter.Control(trunkTarget, "", "ready", "尾门");
+
+        Map<CarAction, BrandAdapter.Control> raw = new LinkedHashMap<CarAction, BrandAdapter.Control>();
+        raw.put(CarAction.TRUNK, trunkCtrl);
+        raw.put(CarAction.UNLOCK, unlockCtrl);
+        raw.put(CarAction.LOCK, lockCtrl);
+
+        // Vehicle explicitly locked -> toggle to UNLOCK slot
+        QuickTiles.ResolvedTile whenLocked = ExternalAutomationManager.resolveTriggerControl(
+                null, raw, CarAction.LOCK, "已锁车 · 车窗已关");
+        assertEquals(CarAction.UNLOCK, whenLocked.dispatchAction());
+        assertEquals("widget_action_3", whenLocked.control().target().slot());
+        assertEquals("解锁", ExternalAutomationManager.triggerActionLabel(null, CarAction.LOCK, whenLocked));
+
+        // Vehicle explicitly unlocked -> stay on LOCK slot
+        QuickTiles.ResolvedTile whenUnlocked = ExternalAutomationManager.resolveTriggerControl(
+                null, raw, CarAction.LOCK, "未锁车 · 车窗已关");
+        assertEquals(CarAction.LOCK, whenUnlocked.dispatchAction());
+        assertEquals("widget_action_4", whenUnlocked.control().target().slot());
+        assertEquals("上锁", ExternalAutomationManager.triggerActionLabel(null, CarAction.LOCK, whenUnlocked));
+
+        // Unknown motion -> preserve default LOCK slot
+        QuickTiles.ResolvedTile whenUnknown = ExternalAutomationManager.resolveTriggerControl(
+                null, raw, CarAction.LOCK, "");
+        assertEquals(CarAction.LOCK, whenUnknown.dispatchAction());
+        assertEquals("widget_action_4", whenUnknown.control().target().slot());
+
+        // Non-lock action unaffected
+        QuickTiles.ResolvedTile trunk = ExternalAutomationManager.resolveTriggerControl(
+                null, raw, CarAction.TRUNK, "已锁车 · 车窗已关");
+        assertEquals(CarAction.TRUNK, trunk.dispatchAction());
+        assertEquals("widget_action_2", trunk.control().target().slot());
+
+        // Single stateful lock button unaffected
+        Map<CarAction, BrandAdapter.Control> single = new LinkedHashMap<CarAction, BrandAdapter.Control>();
+        single.put(CarAction.LOCK, lockCtrl);
+        QuickTiles.ResolvedTile singleRes = ExternalAutomationManager.resolveTriggerControl(
+                null, single, CarAction.LOCK, "已锁车 · 车窗已关");
+        assertEquals(CarAction.LOCK, singleRes.dispatchAction());
+        assertEquals("widget_action_4", singleRes.control().target().slot());
+
+        // Empty map returns null cleanly
+        assertNull(ExternalAutomationManager.resolveTriggerControl(
+                null, Collections.<CarAction, BrandAdapter.Control>emptyMap(), CarAction.LOCK, "已锁车"));
     }
 }

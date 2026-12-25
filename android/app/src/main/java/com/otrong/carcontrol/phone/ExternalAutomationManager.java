@@ -221,6 +221,52 @@ final class ExternalAutomationManager {
     }
 
     /**
+     * Resolves an authenticated trigger action against the currently bound widget controls.
+     * For {@link CarAction#LOCK} on brands with separate lock/unlock slots (e.g. {@code SEPARATE_BUTTONS}),
+     * toggles between {@link CarAction#UNLOCK} and {@link CarAction#LOCK} based on explicit vehicle lock state
+     * read from {@code vehicleMotion}. Falls back to {@link QuickTiles#resolveTile} when lock state is unknown
+     * or when the brand uses a single stateful lock button.
+     */
+    static QuickTiles.ResolvedTile resolveTriggerControl(
+            BrandConfig brand,
+            Map<CarAction, BrandAdapter.Control> rawControls,
+            CarAction requestedAction,
+            String vehicleMotion) {
+        QuickTiles.ResolvedTile base = QuickTiles.resolveTile(brand, rawControls, requestedAction);
+        if (requestedAction != CarAction.LOCK || brand == BrandConfig.LYNKCO || rawControls == null) {
+            return base;
+        }
+        BrandAdapter.Control lockCtrl = rawControls.get(CarAction.LOCK);
+        BrandAdapter.Control unlockCtrl = rawControls.get(CarAction.UNLOCK);
+        if (lockCtrl == null || unlockCtrl == null) {
+            return base;
+        }
+        if (SmartVehicleAlerts.motionExplicitlyLocked(vehicleMotion)) {
+            return new QuickTiles.ResolvedTile(CarAction.UNLOCK, unlockCtrl);
+        }
+        if (SmartVehicleAlerts.motionExplicitlyUnlocked(vehicleMotion)) {
+            return new QuickTiles.ResolvedTile(CarAction.LOCK, lockCtrl);
+        }
+        return base;
+    }
+
+    static String triggerActionLabel(BrandConfig brand,
+                                     CarAction requestedAction,
+                                     QuickTiles.ResolvedTile resolved) {
+        if (requestedAction == CarAction.LOCK && resolved != null) {
+            if (resolved.dispatchAction() == CarAction.UNLOCK) {
+                return "解锁";
+            }
+            if (resolved.control() != null && resolved.control().target() != null
+                    && resolved.control().target().direction() == ControlDirection.LOCK) {
+                return "上锁";
+            }
+        }
+        BrandAdapter.Control selected = resolved == null ? null : resolved.control();
+        return QuickTiles.pickerLabel(brand, requestedAction, selected);
+    }
+
+    /**
      * Determines whether an authenticated trigger must pop up a secondary confirmation dialog
      * on the phone before clicking the official widget control.
      */
