@@ -59,7 +59,7 @@ final class QuickSettingsTilePolicy {
         if (control == null) {
             return new Presentation(TileState.UNAVAILABLE, label, "未映射", false);
         }
-        if (!control.ready()) {
+        if (!ActionRouter.isControlUsableWithStatePolicy(control, switchStateCheck)) {
             String reason = control.blockedReason() == null || control.blockedReason().isEmpty()
                     ? "暂不可用" : control.blockedReason();
             return new Presentation(TileState.UNAVAILABLE, label, reason, false);

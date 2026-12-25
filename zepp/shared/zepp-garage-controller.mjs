@@ -231,8 +231,8 @@ export function createZeppGarageController(options) {
     offlineEmptyText: '在手机打开「口袋车控」绑定车辆后即可抬腕控车',
     notConnectedToast: '请先连接手机端口袋车控',
     disconnectedConfirmToast: '连接已断开，操作已取消',
-    confirmDefaultBody: function (bName, actionLabel) {
-      return '将向' + (bName || '手机') + '发送「' + actionLabel + '」指令'
+    confirmDefaultBody: function () {
+      return '可在手机「车控授权 → 授权确认」关闭二次确认'
     },
     isTransportOnline: function () {
       return !!(bridge && typeof bridge.request === 'function' && bridgeState === 'paired')

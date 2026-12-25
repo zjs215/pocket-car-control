@@ -1151,7 +1151,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
     }
 
-    private static final String TIER3_CONFIRM_TOKEN = "__confirm_vehicle_switch__";
+    private static final String TIER3_CONFIRM_TOKEN = WatchProtocol.TIER3_CONFIRM_TOKEN;
 
     private void promptTier3SwitchConfirmation() {
         if (vehicleId.isEmpty() || isBusy()) return;
@@ -1598,7 +1598,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         views.renderScreens(brand, new WatchDashboardViews.ScreenState(
                 visible, settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
                 canOpenPhoneSetup(), brandName(),
-                compatibilityNotice, connectionError, confirmTitle, confirmAction, confirmIconAsset,
+                compatibilityNotice, connectionError, confirmTitle,
+                WatchProtocol.resolveConfirmHint(confirmTitle, confirmToken),
+                confirmAction, confirmIconAsset,
                 themeController.currentVariant()), events.recent(), this::clearToast);
     }
 

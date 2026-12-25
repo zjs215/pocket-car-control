@@ -13,6 +13,7 @@ export const HOLD_STEP_MS = 140
 export const HOLD_STEPS = 5
 export const TIER3_CONFIRM_TOKEN = '__tier3_confirm_vehicle_switch__'
 export const TIER3_CONFIRM_ACTION = '__confirm_vehicle_switch__'
+export const DEFAULT_CONFIRM_DISABLE_HINT = '可在手机「车控授权 → 授权确认」关闭二次确认'
 
 export const ACTIONS = [
   ['lock', '车锁'],
@@ -174,6 +175,25 @@ export function formatControlLabel(action, direction, lynkLabels) {
   return baseActionLabel(action)
 }
 
+export function resolveConfirmBody(rawMessage, actionId, actionLabel, bName, fallbackFn) {
+  const text = typeof rawMessage === 'string' ? rawMessage.trim() : ''
+  const defaultText = typeof fallbackFn === 'function'
+    ? fallbackFn(bName, actionLabel)
+    : DEFAULT_CONFIRM_DISABLE_HINT
+  if (!text) return defaultText
+  if (/[，。！？,.!?；;：:\n]/.test(text)) return text
+  const prefix = bName ? (bName + ' · ') : ''
+  const stripped = (prefix && text.indexOf(prefix) === 0)
+    ? text.slice(prefix.length).trim()
+    : text.replace(/^[^·]{1,6}\s*·\s*/, '').trim()
+  if (stripped === actionLabel || text === actionLabel) return defaultText
+  if (actionId && stripped === baseActionLabel(actionId)) return defaultText
+  if (Array.from(stripped).length <= 6 && text.indexOf('请') === -1 && text.indexOf('确认') === -1) {
+    return defaultText
+  }
+  return text
+}
+
 function parseVersionParts(value) {
   const match = typeof value === 'string' && /^(\d+)\.(\d+)\.(\d+)/.exec(value)
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
@@ -312,8 +332,8 @@ export function createWearGarageSession(options) {
   const onSavePrefs = cfg.onSavePrefs || function () {}
   const onSaveSnapshot = cfg.onSaveSnapshot || function () {}
   const onHandshakeResult = cfg.onHandshakeResult || function () {}
-  const confirmDefaultBody = cfg.confirmDefaultBody || function (bName, actionLabel) {
-    return '将向' + (bName || '手机') + '发送「' + actionLabel + '」指令'
+  const confirmDefaultBody = cfg.confirmDefaultBody || function () {
+    return DEFAULT_CONFIRM_DISABLE_HINT
   }
 
   const haptics = cfg.haptics || null
@@ -1191,7 +1211,8 @@ export function createWearGarageSession(options) {
         const actionId = (active && active.action) || (typeof msg.action === 'string' ? msg.action : '')
         const dir = (active && active.controlDirection) || controlDirections[actionId] || ''
         const actionLabel = actionId ? formatControlLabel(actionId, dir, lynkLabels) : '车控操作'
-        if (autoExecuteAction && autoExecuteAction === actionId) {
+        if ((msg.confirmationRequired === false && !phoneConfirmation)
+            || (autoExecuteAction && autoExecuteAction === actionId && !phoneConfirmation)) {
           autoExecuteAction = ''
           view.confirmAction = actionId
           view.confirmActionLabel = actionLabel
@@ -1207,7 +1228,7 @@ export function createWearGarageSession(options) {
         view.confirmIcon = resolveConfirmIcon(actionId, dir, lynkLabels[actionId] || '', dedicatedUnlock, view.themeDay)
         view.confirmToken = msg.token
         view.confirmTitle = '确认' + actionLabel + '？'
-        view.confirmBody = msg.message || confirmDefaultBody(brandName, actionLabel)
+        view.confirmBody = resolveConfirmBody(msg.message, actionId, actionLabel, brandName, confirmDefaultBody)
         view.executing = false
         pulseShort()
         emit()

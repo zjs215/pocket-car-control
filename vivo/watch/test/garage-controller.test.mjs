@@ -214,6 +214,7 @@ test('full handshake, Deepal v4 4-slot direction labels, secondary confirmation,
   })
   assert.equal(h.getRender().confirmVisible, true)
   assert.equal(h.getRender().confirmTitle, '确认开后备箱？')
+  assert.equal(h.getRender().confirmBody, '请确认车周安全后开启后备箱')
   assert.equal(h.getRender().confirmActionLabel, '开后备箱')
   assert.equal(h.getRender().confirmIcon, '/common/images/trunk.png')
 
@@ -1291,4 +1292,100 @@ test('multi-vehicle garage picker, transition control lock, two-wheel fuel bar s
   assert.equal(h.getRender().confirmVisible, false)
   assert.equal(h.getRender().vehicleGuard, '')
   assert.equal(h.getRender().slots[0].ready, true)
+})
+
+test('BlueOS skips confirm overlay when confirmationRequired === false (unless phoneConfirmation === true) and shows auth-disable hint on short titles', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    phoneApp: '0.10.4',
+    protocol: 1,
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'find', 'climate'],
+    available: ['lock', 'find', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700003000000, updatedLabel: '刚刚' }
+  })
+
+  // 1. confirmationRequired === false && !phoneConfirmation -> auto-sends execute without modal
+  h.controller.tapSlot('find')
+  const findPrep = h.outbound.at(-1)
+  assert.equal(findPrep.type, 'prepare')
+  assert.equal(findPrep.action, 'find')
+  const directToken = '11111111-2222-4333-8444-555555555555'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: findPrep.id,
+    type: 'reply',
+    status: 'confirm',
+    action: 'find',
+    token: directToken,
+    message: '寻车',
+    confirmationRequired: false
+  })
+  assert.equal(h.getRender().confirmVisible, false)
+  assert.equal(h.outbound.at(-1).type, 'execute')
+  assert.equal(h.outbound.at(-1).action, 'find')
+  assert.equal(h.outbound.at(-1).token, directToken)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'execute_ack',
+    status: 'dispatched',
+    message: '已发送「寻车」'
+  })
+
+  // 2. Short title ("开启空调") upgrades confirmBody to phone auth-disable hint
+  h.controller.tapSlot('climate')
+  const climatePrep = h.outbound.at(-1)
+  const climateToken = '22222222-3333-4444-8555-666666666666'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: climatePrep.id,
+    type: 'reply',
+    status: 'confirm',
+    action: 'climate',
+    token: climateToken,
+    message: '开启空调',
+    confirmationRequired: true
+  })
+  assert.equal(h.getRender().confirmVisible, true)
+  assert.equal(h.getRender().confirmTitle, '确认开空调？')
+  assert.equal(h.getRender().confirmBody, '可在手机「车控授权 → 授权确认」关闭二次确认')
+  h.controller.dismissConfirm()
+
+  // 3. phoneConfirmation === true preserves confirmation gate even when confirmationRequired === false
+  h.controller.tapSlot('lock')
+  const lockPrep = h.outbound.at(-1)
+  const gatedToken = '33333333-4444-4555-8666-777777777777'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: lockPrep.id,
+    type: 'reply',
+    status: 'confirm',
+    action: 'lock',
+    token: gatedToken,
+    message: '解锁',
+    phoneConfirmation: true,
+    confirmationRequired: false
+  })
+  assert.equal(h.getRender().confirmVisible, true, 'phoneConfirmation === true must preserve confirmation gate')
+  assert.equal(h.outbound.at(-1).type, 'prepare')
+  h.controller.dismissConfirm()
+  h.controller.onHide()
 })

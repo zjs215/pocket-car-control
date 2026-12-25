@@ -96,8 +96,28 @@ final class LockedActionQueue {
             RiskTier riskTier,
             HighRiskMode highRiskMode,
             boolean awaitingPostUnlockConfirm,
+            boolean canDisableInAuthSettings,
             long enqueuedAtElapsedMs,
             long expiresAtElapsedMs) {
+
+        QueuedContinuation(
+                long id,
+                String brandId,
+                String vehicleId,
+                String packageName,
+                String appName,
+                CarAction action,
+                ControlDirection expectedDirection,
+                boolean twoWheel,
+                RiskTier riskTier,
+                HighRiskMode highRiskMode,
+                boolean awaitingPostUnlockConfirm,
+                long enqueuedAtElapsedMs,
+                long expiresAtElapsedMs) {
+            this(id, brandId, vehicleId, packageName, appName, action, expectedDirection, twoWheel,
+                    riskTier, highRiskMode, awaitingPostUnlockConfirm, false,
+                    enqueuedAtElapsedMs, expiresAtElapsedMs);
+        }
 
         QueuedContinuation(
                 long id,
@@ -108,7 +128,7 @@ final class LockedActionQueue {
                 long enqueuedAtElapsedMs,
                 long expiresAtElapsedMs) {
             this(id, brandId, "", packageName, appName, action, null, false,
-                    RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK, false,
+                    RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK, false, false,
                     enqueuedAtElapsedMs, expiresAtElapsedMs);
         }
 
@@ -206,6 +226,7 @@ final class LockedActionQueue {
                 RiskTier.L1_LOW,
                 HighRiskMode.AUTO_ON_UNLOCK,
                 false,
+                false,
                 nowElapsedMs,
                 nowElapsedMs + TTL_MS);
         activeSlot = slot;
@@ -220,6 +241,20 @@ final class LockedActionQueue {
                                             ControlDirection expectedDirection,
                                             boolean twoWheel,
                                             HighRiskMode configuredHighRiskMode,
+                                            long nowElapsedMs) {
+        return enqueue(brandId, vehicleId, packageName, appName, action,
+                expectedDirection, twoWheel, configuredHighRiskMode, false, nowElapsedMs);
+    }
+
+    synchronized QueuedContinuation enqueue(String brandId,
+                                            String vehicleId,
+                                            String packageName,
+                                            String appName,
+                                            CarAction action,
+                                            ControlDirection expectedDirection,
+                                            boolean twoWheel,
+                                            HighRiskMode configuredHighRiskMode,
+                                            boolean canDisableInAuthSettings,
                                             long nowElapsedMs) {
         if (brandId == null || brandId.isEmpty() || packageName == null || packageName.isEmpty() || action == null) {
             return null;
@@ -240,6 +275,7 @@ final class LockedActionQueue {
                 tier,
                 mode,
                 false,
+                canDisableInAuthSettings,
                 nowElapsedMs,
                 nowElapsedMs + tier.ttlMs);
         activeSlot = slot;
@@ -300,6 +336,7 @@ final class LockedActionQueue {
                     slot.riskTier(),
                     slot.highRiskMode(),
                     true,
+                    slot.canDisableInAuthSettings(),
                     slot.enqueuedAtElapsedMs(),
                     nowElapsedMs + L3_TTL_MS);
             activeSlot = awaiting;
@@ -354,7 +391,7 @@ final class LockedActionQueue {
     }
 
     static String queuedDispatchNote(String appName, CarAction action) {
-        return queuedDispatchNote(appName, action, false, RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK);
+        return queuedDispatchNote(appName, action, false, RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK, false);
     }
 
     static String queuedDispatchNote(String appName,
@@ -362,14 +399,25 @@ final class LockedActionQueue {
                                      boolean twoWheel,
                                      RiskTier tier,
                                      HighRiskMode mode) {
+        return queuedDispatchNote(appName, action, twoWheel, tier, mode, false);
+    }
+
+    static String queuedDispatchNote(String appName,
+                                     CarAction action,
+                                     boolean twoWheel,
+                                     RiskTier tier,
+                                     HighRiskMode mode,
+                                     boolean canDisableInAuthSettings) {
         String safeName = (appName == null || appName.isBlank()) ? "官方 App" : appName.trim();
         String label = actionDisplayLabel(action, twoWheel);
         RiskTier safeTier = tier == null ? RiskTier.L1_LOW : tier;
         long sec = safeTier.ttlSeconds();
-        if (safeTier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK) {
-            return "等待手机解锁确认 · 请在 " + sec + " 秒内解锁并点击确认执行「" + label + "」（" + safeName + "）";
-        }
-        return "等待手机解锁 · 请在 " + sec + " 秒内解锁手机，将自动执行「" + label + "」并转交" + safeName;
+        String base = (safeTier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK)
+                ? "等待手机解锁确认 · 请在 " + sec + " 秒内解锁并点击确认执行「" + label + "」（" + safeName + "）"
+                : "等待手机解锁 · 请在 " + sec + " 秒内解锁手机，将自动执行「" + label + "」并转交" + safeName;
+        return canDisableInAuthSettings
+                ? base + "（" + ForegroundLaunchPolicy.UNNECESSARY_FOREGROUND_DISABLE_HINT + "）"
+                : base;
     }
 
     static String notificationTitle(String appName, CarAction action) {
@@ -391,15 +439,24 @@ final class LockedActionQueue {
     }
 
     static String notificationBody(String appName) {
-        return notificationBody(appName, RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK);
+        return notificationBody(appName, RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK, false);
     }
 
     static String notificationBody(String appName, RiskTier tier, HighRiskMode mode) {
+        return notificationBody(appName, tier, mode, false);
+    }
+
+    static String notificationBody(String appName,
+                                   RiskTier tier,
+                                   HighRiskMode mode,
+                                   boolean canDisableInAuthSettings) {
         String safeName = (appName == null || appName.isBlank()) ? "官方 App" : appName.trim();
-        if (tier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK) {
-            return "防误触保护已启用：解锁后请点击「确认执行」再转交" + safeName + "，或点击取消";
-        }
-        return "解锁后将自动打开" + safeName + "完成发包；如无需执行可点击下方取消";
+        String base = (tier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK)
+                ? "防误触保护已启用：解锁后请点击「确认执行」再转交" + safeName + "，或点击取消"
+                : "解锁后将自动打开" + safeName + "完成发包；如无需执行可点击下方取消";
+        return canDisableInAuthSettings
+                ? base + "（" + ForegroundLaunchPolicy.UNNECESSARY_FOREGROUND_DISABLE_HINT + "）"
+                : base;
     }
 
     static String postUnlockConfirmTitle(QueuedContinuation slot) {
@@ -408,8 +465,15 @@ final class LockedActionQueue {
     }
 
     static String postUnlockConfirmBody(QueuedContinuation slot) {
+        return postUnlockConfirmBody(slot, slot != null && slot.canDisableInAuthSettings());
+    }
+
+    static String postUnlockConfirmBody(QueuedContinuation slot, boolean canDisableInAuthSettings) {
         String safeName = (slot == null || slot.appName().isBlank()) ? "官方 App" : slot.appName();
-        return "高风险动作防误触：点击下方「确认执行」将单次触发并拉起" + safeName;
+        String base = "高风险动作防误触：点击下方「确认执行」将单次触发并拉起" + safeName;
+        return canDisableInAuthSettings
+                ? base + "（" + ForegroundLaunchPolicy.UNNECESSARY_FOREGROUND_DISABLE_HINT + "）"
+                : base;
     }
 
     static String receiptTitle(ReceiptStage stage, String appName, String actionLabel, String detail) {

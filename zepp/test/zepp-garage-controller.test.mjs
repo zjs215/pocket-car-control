@@ -176,6 +176,7 @@ test('quick-pair auto-connects on open, performs BandMessage v1 handshake, rende
   const confirmState = ctrl.getState()
   assert.equal(confirmState.confirmVisible, true)
   assert.equal(confirmState.confirmTitle, '确认解锁？')
+  assert.equal(confirmState.confirmBody, '确认向极氪发送解锁指令？')
 
   // Confirm execution -> sends execute packet and closes overlay
   ctrl.confirmExecute()
@@ -587,4 +588,135 @@ test('Zepp multi-vehicle switching, same-brand vehicleId config sync, and switch
   assert.equal(sentPayloads.at(-1).type, 'status')
   assert.equal(ctrl.getState().vehicleId, 'veh_z007')
   ctrl.onDestroy()
+})
+
+test('Zepp auto-executes when confirmationRequired === false (preserving gate on phoneConfirmation) and shows auth-disable hint for short titles', async () => {
+  const sentPayloads = []
+  let nextPrepareReply = null
+
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.2.0',
+    appVersionCode: 2,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') return { ok: true, state: 'paired', node: 'zepp:8716544' }
+        if (req.method === 'BAND_MESSAGE') {
+          const msg = JSON.parse(req.payload)
+          sentPayloads.push(msg)
+          if (msg.type === 'hello') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'hello-reply',
+                protocol: 1,
+                phoneApp: '0.10.4',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+              })]
+            }
+          }
+          if (msg.type === 'status') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                vehicleName: '星舰7',
+                mapped: ['find', 'climate', 'lock'],
+                available: ['find', 'climate', 'lock'],
+                controlDirections: { climate: 'open', lock: 'unlock' },
+                vehicle: { totalKm: 620, updatedAt: 1700004000000, updatedLabel: '刚刚' }
+              })]
+            }
+          }
+          if (msg.type === 'prepare') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify(Object.assign({ v: 1, id: msg.id, type: 'reply' }, nextPrepareReply))]
+            }
+          }
+          if (msg.type === 'execute') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'execute_ack',
+                status: 'dispatched',
+                message: '已发送「寻车」'
+              })]
+            }
+          }
+        }
+        return { ok: true }
+      }
+    }
+  })
+
+  try {
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 25))
+
+  // 1. Direct execution without modal when confirmationRequired === false && !phoneConfirmation
+  const directToken = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  nextPrepareReply = {
+    status: 'confirm',
+    action: 'find',
+    token: directToken,
+    message: '寻车',
+    confirmationRequired: false
+  }
+  ctrl.tapSlot('find')
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(ctrl.getState().confirmVisible, false)
+  assert.equal(sentPayloads.some((p) => p.type === 'execute' && p.token === directToken), true)
+  assert.equal(ctrl.getState().toastText, '已发送「寻车」')
+
+  // 2. Short action title ("领克 · 开启空调") shows disable hint instead of repeating title
+  const confirmToken = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff'
+  nextPrepareReply = {
+    status: 'confirm',
+    action: 'climate',
+    token: confirmToken,
+    message: '领克 · 开启空调',
+    confirmationRequired: true
+  }
+  ctrl.tapSlot('climate')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(ctrl.getState().confirmVisible, true)
+  assert.equal(ctrl.getState().confirmBody, '可在手机「车控授权 → 授权确认」关闭二次确认')
+  ctrl.dismissConfirm()
+  await new Promise((r) => setTimeout(r, 10))
+
+  // 3. phoneConfirmation === true preserves confirmation gate even if confirmationRequired === false
+  const gatedToken = 'cccccccc-dddd-4eee-8fff-111111111111'
+  nextPrepareReply = {
+    status: 'confirm',
+    action: 'lock',
+    token: gatedToken,
+    message: '解锁',
+    phoneConfirmation: true,
+    confirmationRequired: false
+  }
+  const execCountBefore = sentPayloads.filter((p) => p.type === 'execute').length
+  ctrl.tapSlot('lock')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(ctrl.getState().confirmVisible, true)
+  assert.equal(sentPayloads.filter((p) => p.type === 'execute').length, execCountBefore)
+  ctrl.dismissConfirm()
+  } finally {
+    ctrl.onDestroy()
+  }
 })

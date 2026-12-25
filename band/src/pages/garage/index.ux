@@ -373,6 +373,7 @@
           <image class="{{ ui.confirmIcon }}" src="{{ themeConfirmIcon }}"></image>
           <text class="{{ ui.confirmTitle + themeInk }}">{{ confirmTitle }}</text>
         </div>
+        <text class="{{ ui.confirmHint + themeMuted }}" if="{{ confirmHint }}">{{ confirmHint }}</text>
         <div class="{{ ui.confirmActions }}">
           <text class="{{ ui.confirmButton }}" @click="execute">确认</text>
           <text class="{{ ui.cancelButton + themeInk + themeControl }}" @click="cancel">取消</text>
@@ -1003,6 +1004,12 @@ export default createGaragePage({ lite: false })
 
   .confirm-title-circle {
   font-size: 21px;
+}
+
+  .confirm-hint-circle {
+  margin-top: 4px;
+  font-size: 13px;
+  lines: 1;
 }
 
   .confirm-actions-circle {

@@ -217,6 +217,7 @@
           <image class="{{ ui.confirmIcon }}" src="{{ themeConfirmIcon }}"></image>
           <text class="{{ ui.confirmTitle }}">{{ confirmTitle }}</text>
         </div>
+        <text class="{{ ui.confirmHint }}" if="{{ confirmHint }}">{{ confirmHint }}</text>
         <div class="{{ ui.confirmActions }}">
           <text class="{{ ui.confirmButton }}" @click="execute">确认</text>
           <text class="{{ ui.cancelButton }}" @click="cancel">取消</text>

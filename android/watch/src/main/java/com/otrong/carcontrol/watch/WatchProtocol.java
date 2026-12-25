@@ -35,6 +35,15 @@ final class WatchProtocol {
     static final String CONFIRM_VEHICLE_SWITCH_FEATURE = "confirm_vehicle_switch";
     static final String GUARD_TIER2_FUSED = "tier2_fused";
     static final String GUARD_TIER3_CONFIRM = "tier3_confirm";
+    static final String TIER3_CONFIRM_TOKEN = "__confirm_vehicle_switch__";
+    static final String CONFIRM_AUTH_DISABLE_HINT = "可在手机「车控授权」关闭确认";
+
+    static String resolveConfirmHint(String confirmTitle, String confirmToken) {
+        if (confirmTitle == null || confirmTitle.isEmpty() || TIER3_CONFIRM_TOKEN.equals(confirmToken)) {
+            return "";
+        }
+        return CONFIRM_AUTH_DISABLE_HINT;
+    }
     private static final Pattern VEHICLE_ID_PATTERN = Pattern.compile("[A-Za-z0-9_-]{3,48}");
 
     record VehicleOption(String id, String name, String type, String metric, String guard) {

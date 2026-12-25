@@ -738,9 +738,7 @@ final class WearableSectionController {
             boolean longPress = app.wearableLongPress();
             styleSegmentPill(dialogModeBtn, !longPress);
             styleSegmentPill(longPressModeBtn, longPress);
-            triggerHint.setText(longPress
-                    ? "按住穿戴按钮蓄力直接执行，免穿戴端二次确认框"
-                    : "点击穿戴按钮后按需弹出二次确认框，防误触更稳妥");
+            triggerHint.setText(ControlPolicy.wearTriggerModeHint(longPress));
         };
         dialogModeBtn.setOnClickListener(v -> {
             app.setWearableTriggerMode(GarageApp.TRIGGER_DIALOG);

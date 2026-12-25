@@ -38,6 +38,8 @@ final class ForegroundLaunchPolicy {
     static final String PERMISSION_HINT =
             "前台跳转执行：建议亮屏解锁时使用（快捷磁贴/语音最稳；息屏锁屏下手环/手表可能受系统限制）。"
                     + "需授予后台弹出界面/悬浮窗权限；开启手环/手表蓝牙解锁更易免密直达。";
+    static final String UNNECESSARY_FOREGROUND_DISABLE_HINT =
+            "可在手机「车控授权 → 授权确认」关闭「允许跳转官方 App 执行」恢复锁屏静默直控";
 
     enum Readiness {
         READY,
@@ -50,6 +52,10 @@ final class ForegroundLaunchPolicy {
 
     static boolean defaultEnabled() {
         return false;
+    }
+
+    static boolean shouldResetOnSeamlessDirectControl(boolean brandDeclaresForeground) {
+        return !brandDeclaresForeground;
     }
 
     static boolean isForegroundFeatureTag(String label) {
@@ -267,7 +273,8 @@ final class ForegroundLaunchPolicy {
             return "该品牌官方小组件需跳转" + name + "前台执行（默认关闭）。"
                     + PERMISSION_HINT + " 若无状态回传，请以官方 App 为准。";
         }
-        return "默认关闭（纯后台广播车型无需开启）。" + PERMISSION_HINT;
+        return "默认关闭（纯后台广播车型无需开启；开启后锁屏控车将需解锁手机确认，可在「车控授权 → 授权确认」关闭恢复锁屏静默直控）。"
+                + PERMISSION_HINT;
     }
 
     static String dispatchedNote(String appName) {
@@ -280,6 +287,12 @@ final class ForegroundLaunchPolicy {
         }
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
         return "已尝试跳转" + name + "前台执行，请在官方界面核对结果";
+    }
+
+    static String dispatchedNote(String appName, boolean wakeAttempt, boolean canDisableInAuthSettings) {
+        String base = dispatchedNote(appName, wakeAttempt);
+        if (!canDisableInAuthSettings) return base;
+        return base + "（" + UNNECESSARY_FOREGROUND_DISABLE_HINT + "）";
     }
 
     static String timeoutNote(String appName) {
