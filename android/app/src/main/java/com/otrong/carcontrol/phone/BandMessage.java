@@ -113,13 +113,30 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static String configPush(String trigger, boolean haptics, JSONObject dial,
                              String brandId, String brandName, JSONObject theme,
                              JSONObject bandDisplay, String vehicleId) throws JSONException {
+        return configPush(trigger, haptics, dial, brandId, brandName, theme, bandDisplay, vehicleId, "");
+    }
+
+    static String configPush(String trigger, boolean haptics, JSONObject dial,
+                             String brandId, String brandName, JSONObject theme,
+                             JSONObject bandDisplay, String vehicleId, String vehicleName) throws JSONException {
         JSONObject payload = envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
                 .put("trigger", normalizeTrigger(trigger))
                 .put("haptics", haptics);
         if (brandId != null && !brandId.isEmpty()) payload.put("brand", brandId);
         if (brandName != null && !brandName.isEmpty()) payload.put("brandName", brandName);
         if (vehicleId != null && !vehicleId.isEmpty()) payload.put("vehicleId", vehicleId);
-        if (dial != null) payload.put("dial", dial);
+        if (vehicleName != null && !vehicleName.trim().isEmpty()) {
+            payload.put("vehicleName", vehicleName.trim());
+            if (!fits(payload.toString())) {
+                payload.remove("vehicleName");
+            }
+        }
+        if (dial != null) {
+            payload.put("dial", dial);
+            if (!fits(payload.toString()) && payload.remove("vehicleName") != null && !fits(payload.toString())) {
+                payload.remove("dial");
+            }
+        }
         if (bandDisplay != null) {
             payload.put("bandDisplay", bandDisplay);
             if (!fits(payload.toString())) {

@@ -1114,8 +1114,13 @@ export function createWearGarageSession(options) {
         view.motion = ''
         view.isCached = false
         view.updatedText = '同步中'
-      } else if (hasBrand && typeof msg.brandName === 'string') {
-        brandName = msg.brandName
+      } else {
+        if (hasBrand && typeof msg.brandName === 'string') {
+          brandName = msg.brandName
+        }
+        if (typeof msg.vehicleName === 'string' && msg.vehicleName.trim()) {
+          view.vehicleName = msg.vehicleName.trim().slice(0, 24)
+        }
       }
       applyRemoteSettings(msg)
       rebuildSlots()

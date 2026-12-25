@@ -417,6 +417,29 @@ final class WearDialStudioModel {
         };
     }
 
+    static String describeHeroMetricHint(
+            WearDialConfig.HeroMetric metric,
+            VehicleStatus live,
+            String brandName,
+            VehicleType vehicleType) {
+        if (metric == null || live == null || (vehicleType != null && vehicleType.isTwoWheel())) {
+            return "";
+        }
+        boolean hasElectric = live.electricKm() != null || live.electricPercent() != null;
+        boolean hasFuel = live.fuelKm() != null || live.fuelPercent() != null;
+        if (!hasElectric || !hasFuel || live.totalKm() == null) {
+            return "";
+        }
+        String safeBrand = (brandName == null || brandName.isBlank()) ? "当前车型" : brandName.trim();
+        if (metric == WearDialConfig.HeroMetric.ELEC_KM && live.electricKm() == null) {
+            return "当前" + safeBrand + "官方小组件仅提供综合续航与电量%，未开放独立纯电续航里程，已自动回退显示综合续航（可改选「电量 %」主显纯电剩余）。";
+        }
+        if (metric == WearDialConfig.HeroMetric.FUEL_KM && live.fuelKm() == null) {
+            return "当前" + safeBrand + "官方小组件仅提供综合续航与油量%，未开放独立燃油续航里程，已自动回退显示综合续航。";
+        }
+        return "";
+    }
+
     static boolean isUnverifiedLynkAction(
             CarAction action,
             Map<CarAction, BrandAdapter.Control> liveControls) {

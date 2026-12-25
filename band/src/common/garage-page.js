@@ -3037,17 +3037,23 @@ export function createGaragePage(options = {}) {
       )
       this.receiveTriggerMode(reply.trigger)
       this.receiveHaptics(reply.haptics)
+      this.receiveBandDisplay(reply.bandDisplay)
       let dialChanged = false
       if (reply.dial && typeof reply.dial === 'object') {
         const prevRev = this.dial && typeof this.dial.rev === 'number' ? this.dial.rev : -1
         this.receiveDial(reply.dial)
         dialChanged = reply.dial.rev !== prevRev
       }
+      if (this.dial && this.dial.title === false) {
+        this.vehicleName = ''
+      } else if (typeof reply.vehicleName === 'string' && reply.vehicleName.trim()) {
+        this.vehicleName = normalizeVehicleName(reply.vehicleName)
+      }
       this.updateRows()
       if (brandChanged && this.handshakeComplete) {
         this.syncStatus()
       } else if ((dialChanged || themeSyncChanged) && this.linked && !this.confirmTitle && !this.busy) {
-        if (this.pending && assetRequest(this.pending.type)) {
+        if (this.pending && (assetRequest(this.pending.type) || (dialChanged && this.pending.type === 'status'))) {
           if (dialChanged || this.pending.type !== THEME_ASSET || themeTransferChanged) {
             if (this.pending.type === 'control_icon') this.iconSync = null
             this.clearRequest()

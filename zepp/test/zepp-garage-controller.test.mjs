@@ -186,13 +186,14 @@ test('quick-pair auto-connects on open, performs BandMessage v1 handshake, rende
   assert.equal(afterExec.toastText, '指令已发送')
   assert.ok(vibrations >= 2)
 
-  // Live config push from phone long-poll updates triggerMode immediately
+  // Live config push from phone long-poll updates triggerMode and vehicleName immediately
   ctrl.onSidePush({
     type: 'PHONE_PUSH',
-    messages: [JSON.stringify({ v: 1, type: 'config', trigger: 'long_press', haptics: false })]
+    messages: [JSON.stringify({ v: 1, type: 'config', trigger: 'long_press', haptics: false, vehicleName: '极氪 001 FR' })]
   })
   assert.equal(ctrl.getState().longPressEnabled, true)
   assert.equal(ctrl.getState().hapticsEnabled, false)
+  assert.equal(ctrl.getState().vehicleName, '极氪 001 FR')
 
   // Live brand-switch config push clears old ZEEKR slots and pulls fresh status even when dial.rev is unchanged
   const sentBeforeSwitch = sentRequests.filter((r) => r.method === 'BAND_MESSAGE').length
