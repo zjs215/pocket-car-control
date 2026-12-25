@@ -13,16 +13,16 @@ record LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, B
     private static final long MAX_CENTS = 99_999_999;
 
     enum Category {
-        CHARGE("充电", 0xFF18E09C, 0xFF0C8A5C),
-        FUEL("加油", 0xFFFF9F2E, 0xFFC76706),
-        PARKING("停车", 0xFF38BDF8, 0xFF0272B5),
-        WASH("洗车", 0xFF2DD4BF, 0xFF0C8274),
-        TOLL("高速过路费", 0xFFFBBF24, 0xFFA86F00),
-        SERVICE("保养", 0xFFA3E635, 0xFF49780D),
-        REPAIR("维修", 0xFFFB7185, 0xFFC42F46),
-        INSURANCE("保险", 0xFFC084FC, 0xFF7935E8),
-        INSPECTION("年检", 0xFF818CF8, 0xFF3F35C2),
-        OTHER("其他", 0xFF94A3B8, 0xFF475569);
+        CHARGE("充电", 0xFF1AE5A1, 0xFF0EA974),
+        FUEL("加油", 0xFFFFA336, 0xFFEA7A08),
+        PARKING("停车", 0xFF3CC3FF, 0xFF0B84D8),
+        WASH("洗车", 0xFF2CE0CA, 0xFF0E9F90),
+        TOLL("高速过路费", 0xFFFFC62E, 0xFFD98B06),
+        SERVICE("保养", 0xFF9AE630, 0xFF5A9E16),
+        REPAIR("维修", 0xFFFF7288, 0xFFE03A56),
+        INSURANCE("保险", 0xFFC488FF, 0xFF8642F4),
+        INSPECTION("年检", 0xFF8692FF, 0xFF4F46E5),
+        OTHER("其他", 0xFF9CB0C9, 0xFF586B84);
 
         final String label;
         final int barColor;

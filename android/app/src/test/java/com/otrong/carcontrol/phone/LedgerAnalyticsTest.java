@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.appearance.ThemeStyles;
+
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -19,14 +21,17 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class LedgerAnalyticsTest {
 
+    private static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
+
     @Test
-    public void chargeIsFirstCategoryAndTopRowCoversHighFrequencyDailyExpenses() {
+    public void chargeIsFirstCategoryAndBrightenedDayNightJewelColorsStayOpaque() {
         LedgerEntry.Category[] all = LedgerEntry.Category.values();
         assertEquals(10, all.length);
         assertEquals(LedgerEntry.Category.CHARGE, all[0]);
@@ -49,9 +54,24 @@ public class LedgerAnalyticsTest {
         assertEquals(LedgerEntry.Category.CHARGE, LedgerEntry.Category.fromLabel("超充"));
         assertEquals(LedgerEntry.Category.CHARGE, LedgerEntry.Category.fromLabel("电费"));
         assertEquals(LedgerEntry.Category.TOLL, LedgerEntry.Category.fromLabel("ETC"));
+
+        // Verify brightened Day jewel tones replaced legacy muddy dark hues
+        assertNotEquals(0xFF0C8A5C, LedgerEntry.Category.CHARGE.colorForDay(true));
+        assertNotEquals(0xFFC76706, LedgerEntry.Category.FUEL.colorForDay(true));
+        assertNotEquals(0xFF49780D, LedgerEntry.Category.SERVICE.colorForDay(true));
+
         for (LedgerEntry.Category cat : all) {
-            assertTrue((cat.colorForDay(false) >>> 24) == 0xFF);
-            assertTrue((cat.colorForDay(true) >>> 24) == 0xFF);
+            assertEquals(0xFF, cat.colorForDay(false) >>> 24);
+            assertEquals(0xFF, cat.colorForDay(true) >>> 24);
+            int[] dayJewel = LedgerUi.resolveCategoryJewelGradient(cat, true);
+            int[] nightJewel = LedgerUi.resolveCategoryJewelGradient(cat, false);
+            assertEquals(2, dayJewel.length);
+            assertEquals(2, nightJewel.length);
+            assertEquals(0xFF, dayJewel[0] >>> 24);
+            assertEquals(0xFF, dayJewel[1] >>> 24);
+            assertEquals(0xFF, nightJewel[0] >>> 24);
+            assertEquals(0xFF, nightJewel[1] >>> 24);
+            assertNotEquals(dayJewel[0], dayJewel[1]);
         }
     }
 
@@ -93,8 +113,6 @@ public class LedgerAnalyticsTest {
                         "商场月卡", false, false)
         );
 
-        // Total = 3600 + 1500 + 1000 + 6100 = 12200; CHARGE = 6100, PARKING = 6100 (tie -> CHARGE wins by ordinal 0)
-        // Weighted kWh price = (36.00 + 15.00) / (40 + 30) = 51 / 70 = 0.72857 -> ¥0.73/度
         LedgerAnalytics.MonthlyTelemetry telemetry = LedgerAnalytics.analyzeMonth(entries, 20000L);
         assertEquals(12200L, telemetry.totalCents());
         assertEquals(4, telemetry.totalCount());
@@ -163,28 +181,34 @@ public class LedgerAnalyticsTest {
         assertEquals(2, groups.get(0).count());
         assertEquals("12月22日 · 昨天", groups.get(1).headerLabel());
 
-        // 2-decimal currency slot vs 3-decimal kWh slot
+        // 2-decimal currency slot vs 3-decimal kWh slot, supporting semantic KEY_BACKSPACE & legacy symbol
         assertEquals("0.", LedgerAnalytics.applyKeypadKey("", ".", false));
         assertEquals("42.58", LedgerAnalytics.applyKeypadKey("42.5", "8", false));
         assertNull(LedgerAnalytics.applyKeypadKey("42.58", "9", false));
         assertEquals("42.589", LedgerAnalytics.applyKeypadKey("42.58", "9", true));
         assertNull(LedgerAnalytics.applyKeypadKey("42.589", "1", true));
+        assertEquals("42.58", LedgerAnalytics.applyKeypadKey("42.589", LedgerAnalytics.KEY_BACKSPACE, true));
         assertEquals("42.58", LedgerAnalytics.applyKeypadKey("42.589", "⌫", true));
     }
 
     @Test
-    public void allRefinedLedgerVectorIconsParseCleanlyWithValidPaths() throws Exception {
+    public void allTwentyThreeLedgerVectorIconsParseCleanlyWithValidDuotonePaths() throws Exception {
         String[] iconFiles = {
+                // 13 redrawn/refined category & chrome icons
                 "ic_ledger_charge.xml", "ic_ledger_fuel.xml", "ic_ledger_parking.xml",
                 "ic_ledger_wash.xml", "ic_ledger_toll.xml", "ic_ledger_service.xml",
                 "ic_ledger_repair.xml", "ic_ledger_insurance.xml", "ic_ledger_inspection.xml",
                 "ic_ledger_other.xml", "ic_ledger_wallet.xml", "ic_ledger_add.xml",
-                "ic_ledger_back.xml"
+                "ic_ledger_back.xml",
+                // 10 new monochrome translucent micro-icons replacing Emojis & fragile glyphs
+                "ic_ledger_bolt.xml", "ic_ledger_home_plug.xml", "ic_ledger_battery_full.xml",
+                "ic_ledger_gauge_full.xml", "ic_ledger_low_fuel.xml", "ic_ledger_discount.xml",
+                "ic_ledger_backspace.xml", "ic_ledger_calendar.xml", "ic_ledger_arrow_next.xml",
+                "ic_ledger_forward.xml"
         };
-        Path dir = Path.of("src/main/res/drawable");
-        if (!Files.exists(dir)) {
-            dir = Path.of("android/app/src/main/res/drawable");
-        }
+        assertEquals(23, iconFiles.length);
+
+        Path dir = resolveAppPath("src/main/res/drawable");
         var dbf = DocumentBuilderFactory.newInstance();
         dbf.setNamespaceAware(true);
         for (String file : iconFiles) {
@@ -192,16 +216,123 @@ public class LedgerAnalyticsTest {
             assertTrue("Missing drawable: " + file, Files.exists(p));
             try (var in = Files.newInputStream(p)) {
                 var doc = dbf.newDocumentBuilder().parse(in);
+                var vector = doc.getDocumentElement();
+                assertEquals("vector", vector.getTagName());
+                assertEquals("24", vector.getAttributeNS(ANDROID_NS, "viewportWidth"));
+                assertEquals("24", vector.getAttributeNS(ANDROID_NS, "viewportHeight"));
+
                 var paths = doc.getElementsByTagName("path");
-                assertTrue(file + " should contain vector paths", paths.getLength() >= 1);
+                assertTrue(file + " should contain duotone + stroke vector paths", paths.getLength() >= 2);
+                boolean hasTranslucentInnerLayer = false;
+                boolean hasRoundStrokeLayer = false;
                 for (int i = 0; i < paths.getLength(); i++) {
-                    String data = paths.item(i).getAttributes()
-                            .getNamedItemNS("http://schemas.android.com/apk/res/android", "pathData")
-                            .getNodeValue();
-                    assertNotNull(data);
-                    assertFalse(file + " has empty pathData", data.trim().isEmpty());
+                    var attrs = paths.item(i).getAttributes();
+                    var pathAttr = attrs.getNamedItemNS(ANDROID_NS, "pathData");
+                    assertNotNull(file + " path missing pathData", pathAttr);
+                    String data = pathAttr.getNodeValue().trim();
+                    assertFalse(file + " has empty pathData", data.isEmpty());
+                    assertTrue(file + " pathData must start with M/m",
+                            data.startsWith("M") || data.startsWith("m"));
+
+                    var fillAlphaAttr = attrs.getNamedItemNS(ANDROID_NS, "fillAlpha");
+                    if (fillAlphaAttr != null) {
+                        float alpha = Float.parseFloat(fillAlphaAttr.getNodeValue());
+                        if (alpha >= 0.135f && alpha <= 0.165f) {
+                            hasTranslucentInnerLayer = true;
+                        }
+                    }
+                    var strokeWidthAttr = attrs.getNamedItemNS(ANDROID_NS, "strokeWidth");
+                    if (strokeWidthAttr != null) {
+                        float sw = Float.parseFloat(strokeWidthAttr.getNodeValue());
+                        var cap = attrs.getNamedItemNS(ANDROID_NS, "strokeLineCap");
+                        var join = attrs.getNamedItemNS(ANDROID_NS, "strokeLineJoin");
+                        if (sw >= 1.70f && sw <= 2.0f
+                                && cap != null && "round".equals(cap.getNodeValue())
+                                && join != null && "round".equals(join.getNodeValue())) {
+                            hasRoundStrokeLayer = true;
+                        }
+                    }
                 }
+                assertTrue(file + " should include 14%~16% translucent inner layer", hasTranslucentInnerLayer);
+                assertTrue(file + " should include rounded stroke outline", hasRoundStrokeLayer);
             }
+        }
+    }
+
+    @Test
+    public void frostedGlassFillAndSpecularStrokeTokensRespondToGlassToggleDayNightAndPhotoScrim() {
+        // 1. Drawer frosted tiles & inputs: Day 0x8CEFF3FA / Night 0x6B222E47 + top-lit white specular rim
+        assertEquals(0x8CEFF3FA, LedgerUi.resolveDrawerFrostedFill(true, true, 0xFFEFF2F7));
+        assertEquals(0x6B222E47, LedgerUi.resolveDrawerFrostedFill(false, true, 0xFF222E47));
+        assertEquals(0xFFEFF2F7, LedgerUi.resolveDrawerFrostedFill(true, false, 0xFFEFF2F7));
+        assertEquals(0xFF222E47, LedgerUi.resolveDrawerFrostedFill(false, false, 0xFF222E47));
+
+        assertEquals(MiuixUiPrimitives.LIGHT_GLASS_STROKE,
+                LedgerUi.resolveDrawerFrostedStroke(true, true, MiuixUiPrimitives.LIGHT_STROKE));
+        assertEquals(MiuixUiPrimitives.NIGHT_GLASS_STROKE,
+                LedgerUi.resolveDrawerFrostedStroke(false, true, MiuixUiPrimitives.DARK_STROKE));
+        assertEquals(MiuixUiPrimitives.LIGHT_STROKE,
+                LedgerUi.resolveDrawerFrostedStroke(true, false, MiuixUiPrimitives.LIGHT_STROKE));
+        assertEquals(MiuixUiPrimitives.DARK_STROKE,
+                LedgerUi.resolveDrawerFrostedStroke(false, false, MiuixUiPrimitives.DARK_STROKE));
+
+        // 2. Bottom-sheet outer rim in glass mode uses white specular highlight (never legacy dark-gray 0x2411141C)
+        int daySheetGlassStroke = LedgerUi.resolveBottomSheetStroke(true, true);
+        int nightSheetGlassStroke = LedgerUi.resolveBottomSheetStroke(false, true);
+        assertEquals(0x00FFFFFF, daySheetGlassStroke & 0x00FFFFFF);
+        assertEquals(0x00FFFFFF, nightSheetGlassStroke & 0x00FFFFFF);
+        assertNotEquals(0x2411141C, daySheetGlassStroke);
+        assertEquals(MiuixUiPrimitives.LIGHT_STROKE, LedgerUi.resolveBottomSheetStroke(true, false));
+        assertEquals(MiuixUiPrimitives.DARK_STROKE, LedgerUi.resolveBottomSheetStroke(false, false));
+
+        // 3. Panel & DayCard react to global glass toggle and photo/wallpaper scrim
+        int dayPanelGlass = LedgerUi.resolvePanelFill(true, false, true, false);
+        int dayPanelPhoto = LedgerUi.resolvePanelFill(true, false, true, true);
+        int dayPanelSolid = LedgerUi.resolvePanelFill(true, false, false, false);
+        assertTrue((dayPanelGlass >>> 24) < 0xFF);
+        assertTrue((dayPanelPhoto >>> 24) > (dayPanelGlass >>> 24));
+        assertEquals(0xFF, dayPanelSolid >>> 24);
+
+        int nightHeroGlass = LedgerUi.resolvePanelFill(false, true, true, false);
+        int nightHeroPhoto = LedgerUi.resolvePanelFill(false, true, true, true);
+        int nightHeroSolid = LedgerUi.resolvePanelFill(false, true, false, false);
+        assertTrue((nightHeroGlass >>> 24) < 0xFF);
+        assertTrue((nightHeroPhoto >>> 24) > (nightHeroGlass >>> 24));
+        assertEquals(0xFF, nightHeroSolid >>> 24);
+
+        assertEquals(0x00FFFFFF, LedgerUi.resolvePanelStroke(true, false, true, false) & 0x00FFFFFF);
+        assertEquals(0x00FFFFFF, LedgerUi.resolvePanelStroke(false, true, true, true) & 0x00FFFFFF);
+        assertEquals(MiuixUiPrimitives.LIGHT_STROKE, LedgerUi.resolvePanelStroke(true, true, false, false));
+
+        // 4. Crystal keypad keycaps & muted unselected category icon tinting
+        assertTrue((LedgerUi.resolveCrystalKeyFill(true, true, 0xFFEFF2F7) >>> 24) < 0xFF);
+        assertEquals(0xFF, LedgerUi.resolveCrystalKeyFill(true, false, 0xFFEFF2F7) >>> 24);
+        assertEquals(0x00FFFFFF, LedgerUi.resolveCrystalKeyStroke(true, true, 0xFFDCE2EC) & 0x00FFFFFF);
+
+        int muted = MiuixUiPrimitives.LIGHT_MUTED;
+        int chargeTint = LedgerEntry.Category.CHARGE.colorForDay(true);
+        int softBlended = LedgerUi.resolveUnselectedCategoryIconTint(muted, chargeTint, true);
+        assertNotEquals(muted, softBlended);
+        assertNotEquals(chargeTint, softBlended);
+        assertEquals(0xFF, softBlended >>> 24);
+    }
+
+    @Test
+    public void ledgerEditorAndScreenContainZeroResidualEmojisOrFragileGlyphs() throws Exception {
+        String[] forbiddenTokens = {
+                "⚡", "⛽", "🏠", "🔋", "🚨", "🏷",
+                "⌫", "⇥", "▾", "‹", "›"
+        };
+        Path javaDir = resolveAppPath("src/main/java/com/otrong/carcontrol/phone");
+        for (String sourceFile : new String[]{"LedgerEditor.java", "LedgerScreen.java", "LedgerUi.java"}) {
+            String source = readUtf8(javaDir.resolve(sourceFile));
+            for (String token : forbiddenTokens) {
+                assertFalse(sourceFile + " must not contain Emoji/glyph: " + token, source.contains(token));
+            }
+        }
+        String stringsXml = readUtf8(resolveAppPath("src/main/res/values/strings.xml"));
+        for (String token : forbiddenTokens) {
+            assertFalse("strings.xml must not contain Emoji/glyph: " + token, stringsXml.contains(token));
         }
     }
 
@@ -211,11 +342,23 @@ public class LedgerAnalyticsTest {
         assertEquals(0.5f, MiuixUiPrimitives.headerCollapseFraction(72, 144), 0.0001f);
         assertEquals(1f, MiuixUiPrimitives.headerCollapseFraction(200, 144), 0.0001f);
 
-        int dayFallback = LedgerUi.colors(com.otrong.carcontrol.appearance.ThemeStyles.DAY).background();
-        int nightFallback = LedgerUi.colors(com.otrong.carcontrol.appearance.ThemeStyles.NIGHT).background();
+        int dayFallback = LedgerUi.colors(ThemeStyles.DAY).background();
+        int nightFallback = LedgerUi.colors(ThemeStyles.NIGHT).background();
         assertEquals(MiuixUiPrimitives.LIGHT_BG, dayFallback);
         assertEquals(MiuixUiPrimitives.NIGHT_GLASS_BG, nightFallback);
         assertTrue((MiuixUiPrimitives.glassChromeFill(
-                com.otrong.carcontrol.appearance.ThemeStyles.DAY, true, true) & 0x00FFFFFF) == 0x00F5F8FE);
+                ThemeStyles.DAY, true, true) & 0x00FFFFFF) == 0x00F5F8FE);
+    }
+
+    private static String readUtf8(Path path) throws Exception {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+    }
+
+    private static Path resolveAppPath(String relativeFromAppModule) {
+        Path p = Path.of(relativeFromAppModule);
+        if (Files.exists(p)) {
+            return p;
+        }
+        return Path.of("android/app").resolve(relativeFromAppModule);
     }
 }

@@ -14,6 +14,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -38,7 +39,8 @@ final class LedgerEditor {
     private final LedgerEntry original;
     private final Save save;
     private final Dialog dialog;
-    private final EnumMap<LedgerEntry.Category, Button> categories = new EnumMap<>(LedgerEntry.Category.class);
+    private final EnumMap<LedgerEntry.Category, LedgerUi.CategoryTileView> categories =
+            new EnumMap<>(LedgerEntry.Category.class);
 
     private final LinearLayout sheet, fields, amountPod, slotRow, chargeSceneRow, fuelSceneRow, keypadPanel;
     private final LedgerUi.CategoryBadge heroBadge;
@@ -122,7 +124,7 @@ final class LedgerEditor {
         LinearLayout header = ui.row();
         TextView title = ui.heading(original == null ? "记一笔" : "编辑账目", 19.5f);
         ui.weight(header, title, 0);
-        Button closeBtn = ui.button("取消", LedgerUi.Action.QUIET, this::requestClose);
+        Button closeBtn = ui.mutedButton("取消", 0, this::requestClose);
         closeBtn.setMinHeight(ui.dp(36));
         closeBtn.setMinimumHeight(ui.dp(36));
         header.addView(closeBtn);
@@ -136,7 +138,7 @@ final class LedgerEditor {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // 1. Dynamic Hero Energy Amount Pod (tints dynamically with active category)
+        // 1. Dynamic Hero Energy Amount Pod (FrostedGlassPodDrawable + top-lit specular refraction rim)
         amountPod = ui.column();
         amountPod.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
         LinearLayout podTop = ui.row();
@@ -154,7 +156,7 @@ final class LedgerEditor {
         amountView = ui.text("", 32f, LedgerUi.Tone.ACCENT, true);
         podMain.addView(amountView);
         ui.add(amountPod, podMain, 3);
-        ui.clickable(amountPod, 20, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
+        ui.clickable(amountPod, 22, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
         ui.add(fields, amountPod, 6);
 
         // 2. 3-Slot Shared Keypad Focus Strip (Zero IME bounce for Amount / kWh or L / Discount)
@@ -164,10 +166,14 @@ final class LedgerEditor {
         amountSlotCard = buildSlotCard(amountSlotLabel, amountSlotValue, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
 
         quantitySlotLabel = ui.text("充电量 (kWh)", 10.8f, LedgerUi.Tone.MUTED, false);
+        quantitySlotLabel.setCompoundDrawablePadding(ui.dp(3.5f));
+        quantitySlotLabel.setGravity(Gravity.CENTER_VERTICAL);
         quantitySlotValue = ui.text("可选", 14.5f, LedgerUi.Tone.INK, true);
         quantitySlotCard = buildSlotCard(quantitySlotLabel, quantitySlotValue, () -> focusKeypadSlot(KeypadSlot.QUANTITY));
 
         discountSlotLabel = ui.text("优惠立减 (¥)", 10.8f, LedgerUi.Tone.MUTED, false);
+        discountSlotLabel.setCompoundDrawablePadding(ui.dp(3.5f));
+        discountSlotLabel.setGravity(Gravity.CENTER_VERTICAL);
         discountSlotValue = ui.text("可选", 14.5f, LedgerUi.Tone.INK, true);
         discountSlotCard = buildSlotCard(discountSlotLabel, discountSlotValue, () -> focusKeypadSlot(KeypadSlot.DISCOUNT));
 
@@ -176,24 +182,24 @@ final class LedgerEditor {
         ui.weight(slotRow, discountSlotCard, 6);
         ui.add(fields, slotRow, 6);
 
-        // 3. 5x2 Category Grid (CHARGE #1!)
+        // 3. 5x2 Category Grid with 30dp Frosted Medallion Pedestals (CHARGE #1!)
         addCategories(fields);
 
-        // 4. Category-Specific Quick Scene Capsules (Charge tags & Fuel tags)
+        // 4. Category-Specific Quick Scene Capsules (Single dedicated micro-icon + single-line compact glass)
         chargeSceneRow = ui.row();
-        fastChargeChip = ui.categoryFilterChip("⚡ 快充/超充", LedgerEntry.Category.CHARGE, () -> {
+        fastChargeChip = ui.sceneCapsuleChip("快充/超充", R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE, () -> {
             fastCharge = !fastCharge;
             if (fastCharge) homeCharge = false;
             flagsChanged = true;
             syncSceneChips();
         });
-        homeChargeChip = ui.categoryFilterChip("🏠 家充谷电", LedgerEntry.Category.CHARGE, () -> {
+        homeChargeChip = ui.sceneCapsuleChip("家充谷电", R.drawable.ic_ledger_home_plug, LedgerEntry.Category.CHARGE, () -> {
             homeCharge = !homeCharge;
             if (homeCharge) fastCharge = false;
             flagsChanged = true;
             syncSceneChips();
         });
-        fullChargeChip = ui.categoryFilterChip("🔋 充至满电", LedgerEntry.Category.CHARGE, () -> {
+        fullChargeChip = ui.sceneCapsuleChip("充至满电", R.drawable.ic_ledger_battery_full, LedgerEntry.Category.CHARGE, () -> {
             fullCharge = !fullCharge;
             flagsChanged = true;
             syncSceneChips();
@@ -204,12 +210,12 @@ final class LedgerEditor {
         ui.add(fields, chargeSceneRow, 6);
 
         fuelSceneRow = ui.row();
-        fullTankChip = ui.categoryFilterChip("⛽ 已加满", LedgerEntry.Category.FUEL, () -> {
+        fullTankChip = ui.sceneCapsuleChip("已加满", R.drawable.ic_ledger_gauge_full, LedgerEntry.Category.FUEL, () -> {
             fullTank = !fullTank;
             flagsChanged = true;
             syncSceneChips();
         });
-        lowFuelChip = ui.categoryFilterChip("🚨 亮红灯", LedgerEntry.Category.FUEL, () -> {
+        lowFuelChip = ui.sceneCapsuleChip("亮红灯", R.drawable.ic_ledger_low_fuel, LedgerEntry.Category.FUEL, () -> {
             lowFuel = !lowFuel;
             flagsChanged = true;
             syncSceneChips();
@@ -218,15 +224,17 @@ final class LedgerEditor {
         ui.weight(fuelSceneRow, lowFuelChip, 6);
         ui.add(fields, fuelSceneRow, 6);
 
-        // 5. Quick Date Bar
+        // 5. Quick Date Bar (coordinates dynamically with active category color)
         LinearLayout dateRow = ui.row();
         todayChip = ui.chip("今天", () -> setQuickDate(LocalDate.now()));
+        todayChip.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
         yesterdayChip = ui.chip("昨天", () -> setQuickDate(LocalDate.now().minusDays(1)));
+        yesterdayChip.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
         dateButton = ui.button(dateLabel(), LedgerUi.Action.NORMAL, this::pickWhen);
         dateButton.setMinHeight(ui.dp(35));
         dateButton.setMinimumHeight(ui.dp(35));
-        dateButton.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
-        dateButton.setTextSize(12.5f);
+        dateButton.setPadding(ui.dp(10.5f), ui.dp(4), ui.dp(9.5f), ui.dp(4));
+        dateButton.setTextSize(12.2f);
         dateButton.setGravity(Gravity.CENTER);
         dateRow.addView(todayChip);
         LinearLayout.LayoutParams yesterdayBounds = new LinearLayout.LayoutParams(-2, -2);
@@ -235,7 +243,7 @@ final class LedgerEditor {
         ui.weight(dateRow, dateButton, 5);
         ui.add(fields, dateRow, 6);
 
-        // 6. Compact Odometer & Note Row (opens system keyboard only when tapped)
+        // 6. Compact Odometer & Note Row (de-wireframed frosted inputs; opens system keyboard only when tapped)
         LinearLayout extraInputs = ui.row();
         odometer = input("里程 km (选填)", original == null ? "" : LedgerEntry.decimal(original.odometer()), true);
         note = input("备注（如站点、电卡，选填）", initialCleanNote, false);
@@ -246,16 +254,18 @@ final class LedgerEditor {
         extraInputs.addView(note, noteLp);
         ui.add(fields, extraInputs, 6);
 
-        // 7. Ergonomic Built-in Numeric Keypad with Slot Advance Bar
+        // 7. Ergonomic Crystal Numeric Keypad with Muted Collapse & Category-Tinted Slot Advance Bar
         keypadPanel = ui.column();
         LinearLayout keypadToolbar = ui.row();
-        Button hideKeypad = ui.button("收起键盘 ▾", LedgerUi.Action.QUIET, () -> showKeypad(false));
+        LinearLayout hideWrap = ui.row();
+        Button hideKeypad = ui.mutedButton("收起键盘", R.drawable.ic_chevron_down, () -> showKeypad(false));
         hideKeypad.setMinHeight(ui.dp(32));
         hideKeypad.setMinimumHeight(ui.dp(32));
         hideKeypad.setTextSize(12f);
-        ui.weight(keypadToolbar, hideKeypad, 0);
+        hideWrap.addView(hideKeypad);
+        ui.weight(keypadToolbar, hideWrap, 0);
 
-        nextSlotButton = ui.button("下一项 ⇥", LedgerUi.Action.QUIET, this::advanceKeypadSlot);
+        nextSlotButton = ui.button("下一项", LedgerUi.Action.QUIET, this::advanceKeypadSlot);
         nextSlotButton.setMinHeight(ui.dp(32));
         nextSlotButton.setMinimumHeight(ui.dp(32));
         nextSlotButton.setTextSize(12f);
@@ -306,10 +316,11 @@ final class LedgerEditor {
     private LinearLayout buildSlotCard(TextView label, TextView val, Runnable click) {
         LinearLayout box = ui.column();
         box.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
+        label.setSingleLine(true);
         val.setSingleLine(true);
         ui.add(box, label, 0);
         ui.add(box, val, 2);
-        ui.clickable(box, 14, click);
+        ui.clickable(box, 16, click);
         return box;
     }
 
@@ -339,12 +350,12 @@ final class LedgerEditor {
         String nextLabel;
         if (activeSlot == KeypadSlot.AMOUNT) {
             nextLabel = category.hasQuantity()
-                    ? ("填" + (category == LedgerEntry.Category.CHARGE ? "充电量" : "加油量") + " ⇥")
-                    : "填优惠 ⇥";
+                    ? ("填" + (category == LedgerEntry.Category.CHARGE ? "充电量" : "加油量"))
+                    : "填优惠";
         } else if (activeSlot == KeypadSlot.QUANTITY) {
-            nextLabel = "填优惠 ⇥";
+            nextLabel = "填优惠";
         } else {
-            nextLabel = "回实付 ⇥";
+            nextLabel = "回实付";
         }
         nextSlotButton.setText(nextLabel);
     }
@@ -352,40 +363,66 @@ final class LedgerEditor {
     private void styleHeroPodAndSlots(ThemeStyles.Palette rawPalette) {
         boolean day = MiuixUiPrimitives.isDayPalette(rawPalette);
         ThemeStyles.Palette colors = LedgerUi.colors(rawPalette);
+        boolean glass = ui.isDrawerGlassEnabled();
         int catColor = category.colorForDay(day);
+        float density = ui.density();
 
-        int podFill = LedgerUi.withAlpha(catColor, day ? 0x16 : 0x22);
-        int podStroke = LedgerUi.withAlpha(catColor, activeSlot == KeypadSlot.AMOUNT ? (day ? 0x95 : 0xC2) : (day ? 0x42 : 0x58));
-        amountPod.setBackground(ui.squircle(podFill, 21, podStroke));
+        amountPod.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
+                catColor, day, glass, activeSlot == KeypadSlot.AMOUNT, ui.dp(22), density));
         amountView.setTextColor(catColor);
 
         styleSingleSlot(amountSlotCard, amountSlotLabel, amountSlotValue,
-                activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), catColor, colors, day);
+                0, activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), catColor, colors, day, glass, density);
+        int qtyIcon = category == LedgerEntry.Category.CHARGE ? R.drawable.ic_ledger_bolt : R.drawable.ic_ledger_fuel;
         styleSingleSlot(quantitySlotCard, quantitySlotLabel, quantitySlotValue,
-                activeSlot == KeypadSlot.QUANTITY, quantityText.isEmpty(), catColor, colors, day);
+                qtyIcon, activeSlot == KeypadSlot.QUANTITY, quantityText.isEmpty(), catColor, colors, day, glass, density);
         styleSingleSlot(discountSlotCard, discountSlotLabel, discountSlotValue,
-                activeSlot == KeypadSlot.DISCOUNT, discountText.isEmpty(), catColor, colors, day);
+                R.drawable.ic_ledger_discount, activeSlot == KeypadSlot.DISCOUNT, discountText.isEmpty(),
+                catColor, colors, day, glass, density);
 
         unitPriceBadge.setTextColor(catColor);
-        unitPriceBadge.setBackground(ui.squircle(
-                LedgerUi.withAlpha(catColor, day ? 0x1F : 0x2E),
-                10,
-                LedgerUi.withAlpha(catColor, day ? 0x48 : 0x64)));
+        unitPriceBadge.setBackground(LedgerUi.FrostedGlassPodDrawable.badge(
+                catColor, day, glass, ui.dp(10), density));
+
+        ui.styleDateQuickChip(todayChip, category, rawPalette);
+        ui.styleDateQuickChip(yesterdayChip, category, rawPalette);
+        ui.styleDateCapsuleButton(dateButton, category, rawPalette);
+        ui.styleSlotAdvanceButton(nextSlotButton, category, rawPalette);
+        ui.styleCategoryPrimaryButton(savedButton, category, rawPalette);
+        ui.styleFrostedInput(odometer, category, rawPalette);
+        ui.styleFrostedInput(note, category, rawPalette);
     }
 
     private void styleSingleSlot(
             LinearLayout card,
             TextView label,
             TextView value,
+            int labelIconRes,
             boolean active,
             boolean empty,
             int catColor,
             ThemeStyles.Palette colors,
-            boolean day) {
-        int fill = active ? LedgerUi.withAlpha(catColor, day ? 0x18 : 0x26) : colors.control();
-        int stroke = active ? LedgerUi.withAlpha(catColor, day ? 0x9A : 0xC8) : (day ? 0x14111827 : 0x1AFFFFFF);
-        card.setBackground(ui.squircle(fill, 15, stroke));
-        label.setTextColor(active ? catColor : colors.muted());
+            boolean day,
+            boolean glass,
+            float density) {
+        if (active) {
+            card.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
+                    catColor, day, glass, true, ui.dp(16), density));
+        } else {
+            card.setBackground(ui.squircle(
+                    LedgerUi.resolveDrawerFrostedFill(day, glass, colors.control()),
+                    16,
+                    LedgerUi.resolveDrawerFrostedStroke(day, glass, colors.border())));
+        }
+        int labelTint = active ? catColor : colors.muted();
+        label.setTextColor(labelTint);
+        if (labelIconRes != 0) {
+            Drawable icon = ui.activity.getDrawable(labelIconRes).mutate();
+            int s = ui.dp(11.5f);
+            icon.setBounds(0, 0, s, s);
+            icon.setTint(active ? catColor : LedgerUi.resolveUnselectedCategoryIconTint(colors.muted(), catColor, day));
+            label.setCompoundDrawablesRelative(icon, null, null, null);
+        }
         value.setTextColor(empty ? colors.muted() : (active ? catColor : colors.ink()));
     }
 
@@ -395,8 +432,9 @@ final class LedgerEditor {
             LinearLayout line = ui.row();
             for (int index = start; index < Math.min(options.length, start + 5); index++) {
                 LedgerEntry.Category value = options[index];
-                Button button = ui.categoryButton(value.shortLabel(), value, () -> {
+                LedgerUi.CategoryTileView tile = ui.categoryTile(value.shortLabel(), value, () -> {
                     if (category != value) {
+                        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                         categoryChanged = true;
                         if (category.hasQuantity()) {
                             quantityText = "";
@@ -409,26 +447,22 @@ final class LedgerEditor {
                         updateSlotTexts();
                     }
                 });
-                categories.put(value, button);
-                ui.weight(line, button, index == start ? 0 : 5);
+                categories.put(value, tile);
+                ui.weight(line, tile, index == start ? 0 : 5);
             }
             ui.add(parent, line, 6);
         }
     }
 
     private void updateCategory() {
-        categories.forEach((type, button) -> {
-            button.setActivated(type == category);
-            button.setSelected(type == category);
-            button.setContentDescription(type.label + (type == category ? "，已选择" : ""));
-        });
+        categories.forEach((type, tile) -> tile.setTileSelected(type == category));
         heroBadge.setCategory(category);
         heroCategoryTitle.setText(category.label);
 
         boolean hasQty = category.hasQuantity();
         quantitySlotCard.setVisibility(hasQty ? View.VISIBLE : View.GONE);
         if (hasQty) {
-            String qLabel = category == LedgerEntry.Category.CHARGE ? "⚡ 充电量 (kWh)" : "⛽ 加油量 (L)";
+            String qLabel = category == LedgerEntry.Category.CHARGE ? "充电量 (kWh)" : "加油量 (L)";
             quantitySlotLabel.setText(qLabel);
         }
         chargeSceneRow.setVisibility(category == LedgerEntry.Category.CHARGE ? View.VISIBLE : View.GONE);
@@ -438,11 +472,23 @@ final class LedgerEditor {
     }
 
     private void syncSceneChips() {
-        setChipActive(fastChargeChip, fastCharge);
-        setChipActive(homeChargeChip, homeCharge);
-        setChipActive(fullChargeChip, fullCharge);
-        setChipActive(fullTankChip, fullTank);
-        setChipActive(lowFuelChip, lowFuel);
+        ThemeStyles.Palette palette = ui.currentPalette();
+        setSceneChipActive(fastChargeChip, fastCharge, R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE, palette);
+        setSceneChipActive(homeChargeChip, homeCharge, R.drawable.ic_ledger_home_plug, LedgerEntry.Category.CHARGE, palette);
+        setSceneChipActive(fullChargeChip, fullCharge, R.drawable.ic_ledger_battery_full, LedgerEntry.Category.CHARGE, palette);
+        setSceneChipActive(fullTankChip, fullTank, R.drawable.ic_ledger_gauge_full, LedgerEntry.Category.FUEL, palette);
+        setSceneChipActive(lowFuelChip, lowFuel, R.drawable.ic_ledger_low_fuel, LedgerEntry.Category.FUEL, palette);
+    }
+
+    private void setSceneChipActive(
+            Button chip,
+            boolean active,
+            int microIconRes,
+            LedgerEntry.Category cat,
+            ThemeStyles.Palette palette) {
+        chip.setActivated(active);
+        chip.setSelected(active);
+        ui.styleSceneCapsule(chip, microIconRes, cat, palette);
     }
 
     private static void setChipActive(Button chip, boolean active) {
@@ -472,17 +518,19 @@ final class LedgerEditor {
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(numeric ? 12 : LedgerEntry.MAX_NOTE - 24)});
         ui.dialogs.styleInput(field);
         field.setMinHeight(ui.dp(42));
+        field.setMinimumHeight(ui.dp(42));
         field.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         field.setTextSize(12.8f);
         field.setText(value);
         field.setOnFocusChangeListener((view, hasFocus) -> {
             if (hasFocus) showKeypad(false);
+            ui.styleFrostedInput(field, category, ui.currentPalette());
         });
         return field;
     }
 
     private String dateLabel() {
-        return when.format(LedgerEntry.DISPLAY_TIME) + " ▾";
+        return when.format(LedgerEntry.DISPLAY_TIME);
     }
 
     private void setQuickDate(LocalDate target) {
@@ -499,6 +547,9 @@ final class LedgerEditor {
         setChipActive(todayChip, isToday);
         setChipActive(yesterdayChip, isYesterday);
         dateButton.setText(dateLabel());
+        ThemeStyles.Palette palette = ui.currentPalette();
+        ui.styleDateQuickChip(todayChip, category, palette);
+        ui.styleDateQuickChip(yesterdayChip, category, palette);
     }
 
     private void pickWhen() {
@@ -510,27 +561,31 @@ final class LedgerEditor {
     }
 
     private void addKeypad(LinearLayout parent) {
-        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"};
+        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", LedgerAnalytics.KEY_BACKSPACE};
         for (int start = 0; start < keys.length; start += 3) {
             LinearLayout line = ui.row();
             for (int index = start; index < start + 3; index++) {
                 String key = keys[index];
-                Button button = ui.button(key, LedgerUi.Action.NORMAL, () -> {
-                    sheet.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    enter(key);
-                });
-                button.setMinHeight(ui.dp(43));
-                button.setMinimumHeight(ui.dp(43));
-                button.setTextSize(18.5f);
-                if ("⌫".equals(key)) {
-                    button.setContentDescription("删除最后一位，长按清空当前项");
-                    button.setOnLongClickListener(view -> {
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        clearActiveSlot();
-                        return true;
+                View keyView;
+                if (LedgerAnalytics.KEY_BACKSPACE.equals(key)) {
+                    ImageButton backspaceBtn = ui.crystalKeypadBackspaceButton(
+                            "删除最后一位，长按清空当前项",
+                            () -> {
+                                sheet.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                                enter(LedgerAnalytics.KEY_BACKSPACE);
+                            },
+                            () -> {
+                                sheet.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                clearActiveSlot();
+                            });
+                    keyView = backspaceBtn;
+                } else {
+                    keyView = ui.crystalKeypadDigitButton(key, () -> {
+                        sheet.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        enter(key);
                     });
                 }
-                ui.weight(line, button, index == start ? 0 : 5);
+                ui.weight(line, keyView, index == start ? 0 : 5);
             }
             ui.add(parent, line, 4);
         }

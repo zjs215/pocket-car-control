@@ -61,6 +61,10 @@ final class PhoneUiKit {
         return activeGlassEffectEnabled;
     }
 
+    static boolean isGlobalPhotoScrimActive() {
+        return activePhotoScrim;
+    }
+
     /**
      * Synchronizes whether MIUIX frosted-glass rendering and scenic-photo top scrim are active.
      *
