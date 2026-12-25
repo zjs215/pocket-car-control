@@ -6,7 +6,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.io.File;
 import java.lang.reflect.InvocationHandler;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
@@ -47,7 +50,7 @@ public final class BluetoothKeyMonitoringPersistenceTest {
         SharedPreferences lynkPlanPrefs = lynkPlanMap.asSharedPreferences();
         SharedPreferences genericPlanPrefs = genericPlanMap.asSharedPreferences();
 
-        BrandPack packA = BrandPack.parse(syntheticExternalRules("CHERY", "奇瑞汽车", "com.digitalmall.chery"), PACK_SHA_A);
+        BrandPack packA = BrandPack.parse(loadRepoBrandPackJson("chery.json"), PACK_SHA_A);
         BrandConfig brandA = new BrandConfig(packA);
         ModuleSettings modules = new ModuleSettings(prefs);
         modules.setExternalBrands(Arrays.asList(brandA));
@@ -99,7 +102,7 @@ public final class BluetoothKeyMonitoringPersistenceTest {
         assertTrue(prefs.getBoolean(GenericKeyAutomation.KEY_MONITORING, false));
 
         // 3. If Car A's brandpack SHA changes (cannot restore armed), live monitoring is suppressed and converted to resumeOnArm.
-        BrandPack upgradedPackA = BrandPack.parse(syntheticExternalRules("CHERY", "奇瑞汽车", "com.digitalmall.chery"), PACK_SHA_B);
+        BrandPack upgradedPackA = BrandPack.parse(loadRepoBrandPackJson("chery.json"), PACK_SHA_B);
         BrandConfig upgradedBrandA = new BrandConfig(upgradedPackA);
         store.switchVehicle(carB.vehicleId(), modules, brandA, BrandConfig.LYNKCO, true, "", now + 50L);
         VehicleProfileStore.SwitchVehicleResult backToUnarmedA = store.switchVehicle(
@@ -182,45 +185,17 @@ public final class BluetoothKeyMonitoringPersistenceTest {
         assertFalse(parsed.garagePrefs().containsKey(LynkKeyAutomation.RESUME_ON_ARM));
     }
 
-    private static JSONObject syntheticExternalRules(String id, String name, String pkg) throws Exception {
-        return new JSONObject()
-                .put("schema", 2)
-                .put("id", id)
-                .put("name", name)
-                .put("version", 1)
-                .put("minPhoneVersionCode", 185)
-                .put("officialVersionName", "3.8.8")
-                .put("packageName", pkg)
-                .put("provider", pkg + ".WidgetProvider")
-                .put("officialVersion", 100)
-                .put("certificate", VALID_CERT_SHA)
-                .put("layout", "widget_main")
-                .put("icon", new JSONObject().put("path", "chery/v2/icon.webp").put("sha256", VALID_CERT_SHA))
-                .put("changeNotes", "测试规则")
-                .put("fields", new JSONObject()
-                        .put("login", "rl_unlogin")
-                        .put("total", "tv_range")
-                        .put("battery", "tv_soc")
-                        .put("motion", "tv_lock")
-                        .put("time", "tv_time"))
-                .put("controls", new JSONObject()
-                        .put("profile", "icon_buttons")
-                        .put("vehicleContainer", "rl_vehicle_root")
-                        .put("refresh", "btn_refresh")
-                        .put("iconPrefix", "ic_")
-                        .put("slots", new JSONArray()
-                                .put(new JSONObject().put("container", "slot_1").put("icon", "ic_1"))
-                                .put(new JSONObject().put("container", "slot_2").put("icon", "ic_2")))
-                        .put("actions", new JSONArray()
-                                .put(new JSONObject()
-                                        .put("id", "unlock")
-                                        .put("label", "解锁")
-                                        .put("tap", new JSONArray().put("ic_unlock")))
-                                .put(new JSONObject()
-                                        .put("id", "lock")
-                                        .put("label", "上锁")
-                                        .put("direction", "lock")
-                                        .put("tap", new JSONArray().put("ic_lock")))));
+    private static JSONObject loadRepoBrandPackJson(String fileName) throws Exception {
+        File cursor = new File("").getAbsoluteFile();
+        while (cursor != null) {
+            File candidate = new File(new File(cursor, "brand-packs"), fileName);
+            if (candidate.isFile()) {
+                byte[] bytes = Files.readAllBytes(candidate.toPath());
+                return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            }
+            cursor = cursor.getParentFile();
+        }
+        throw new IllegalStateException("Unable to locate brand-packs/" + fileName);
     }
 
     private static final class InMemoryPrefs {
