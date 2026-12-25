@@ -686,4 +686,25 @@ public final class PhoneCockpitCardTest {
         assertFalse(PhoneCockpitCard.resolveArmStripState(
                 fusedModel, readyControls, true, PhoneCockpitCard.RefreshState.IDLE).visible());
     }
+
+    @Test
+    public void syncArmStripVisualsGuardsNullDuringConstructorThemeBind() throws Exception {
+        java.nio.file.Path cardPath = java.util.List.of(
+                        "src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java",
+                        "app/src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java",
+                        "android/app/src/main/java/com/otrong/carcontrol/phone/PhoneCockpitCard.java")
+                .stream()
+                .map(java.nio.file.Path::of)
+                .filter(java.nio.file.Files::isRegularFile)
+                .findFirst()
+                .orElseThrow();
+        String src = java.nio.file.Files.readString(cardPath, java.nio.charset.StandardCharsets.UTF_8);
+        int methodIdx = src.indexOf("private void syncArmStripVisuals()");
+        assertTrue("syncArmStripVisuals must exist", methodIdx >= 0);
+        int bodyEnd = src.indexOf("armHintStrip.setVisibility", methodIdx);
+        assertTrue("syncArmStripVisuals must update armHintStrip", bodyEnd > methodIdx);
+        String preamble = src.substring(methodIdx, bodyEnd);
+        assertTrue("syncArmStripVisuals must guard armHintStrip == null before use",
+                preamble.contains("if (armHintStrip == null) return;"));
+    }
 }

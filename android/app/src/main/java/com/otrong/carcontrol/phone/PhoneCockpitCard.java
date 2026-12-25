@@ -2879,6 +2879,7 @@ final class PhoneCockpitCard extends LinearLayout {
     }
 
     private void syncArmStripVisuals() {
+        if (armHintStrip == null) return;
         ArmStripState state = resolveArmStripState(
                 lastRenderedModel, lastRenderedControls, manualRefreshSupported, refreshState);
         this.activeArmStripAction = state.action();
