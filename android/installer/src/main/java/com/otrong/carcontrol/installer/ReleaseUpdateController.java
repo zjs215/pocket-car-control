@@ -2,7 +2,6 @@ package com.otrong.carcontrol.installer;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -18,7 +17,6 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -49,6 +47,8 @@ final class ReleaseUpdateController {
         int accentColor();
         int secondaryColor();
         default void onQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {}
+        default void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {}
+        default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
     private record PreparedPhone(int id, String source) {}
@@ -360,6 +360,7 @@ final class ReleaseUpdateController {
         for (TextView wearBadge : wearSectionBadges) {
             applySectionBadge(wearBadge, R.string.target_wearable, wearHasUpdate);
         }
+        host.onTabUpdateBadgesChanged(phoneHasUpdate, wearHasUpdate);
         refreshSelfUpdate();
         refreshReleaseNotes(phoneResult, bandResult, watchResult);
     }
@@ -488,18 +489,11 @@ final class ReleaseUpdateController {
             dialogTitle = releaseNotesHeading(single);
             dialogBody = single.body();
         }
-        ScrollView bodyScroll = new ScrollView(activity);
-        TextView detail = new TextView(activity);
-        detail.setText(dialogBody);
-        detail.setTextColor(host.secondaryColor());
-        detail.setTextSize(14);
-        detail.setTextIsSelectable(true);
-        detail.setPadding(host.dp(22), host.dp(12), host.dp(22), host.dp(8));
-        bodyScroll.addView(detail);
-        new AlertDialog.Builder(activity)
-                .setTitle(dialogTitle)
-                .setView(bodyScroll)
-                .setPositiveButton(android.R.string.ok, null)
+        InstallerBottomSheet.create(activity, host.palette())
+                .title(dialogTitle)
+                .message(dialogBody)
+                .selectableMessage(true)
+                .primaryAction(android.R.string.ok, null)
                 .show();
     }
 
