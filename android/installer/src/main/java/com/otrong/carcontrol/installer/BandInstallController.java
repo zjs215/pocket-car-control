@@ -90,6 +90,7 @@ final class BandInstallController {
         int packageLabelRes(InstallTarget target);
         int accentColor();
         int secondaryColor();
+        default void openBandAdvancedTools() {}
     }
 
     private record PreparedBand(BandSession session, InstallPackages.Selected selected) {}
@@ -118,7 +119,7 @@ final class BandInstallController {
     private TextView bandProductView;
     private TextView bandDeviceView;
     private TextView bandOnboardingView;
-    private TextView wizardBarView;
+    private InstallerUiKit.WizardStepperView wizardStepperView;
     private LinearLayout wizardKeyBoxView;
     private LinearLayout wizardCompleteBoxView;
     private LinearLayout astroBoxPanelView;
@@ -256,7 +257,7 @@ final class BandInstallController {
     }
 
     void bindViews(TextView bandTitleView, TextView bandProductView, TextView bandDeviceView,
-                   TextView bandOnboardingView, TextView wizardBarView,
+                   TextView bandOnboardingView, InstallerUiKit.WizardStepperView wizardStepperView,
                    LinearLayout wizardKeyBoxView, LinearLayout wizardCompleteBoxView,
                    LinearLayout astroBoxPanelView, TextView astroGuideView,
                    Button copyTroubleshootingButton,
@@ -269,7 +270,7 @@ final class BandInstallController {
         this.bandProductView = bandProductView;
         this.bandDeviceView = bandDeviceView;
         this.bandOnboardingView = bandOnboardingView;
-        this.wizardBarView = wizardBarView;
+        this.wizardStepperView = wizardStepperView;
         this.wizardKeyBoxView = wizardKeyBoxView;
         this.wizardCompleteBoxView = wizardCompleteBoxView;
         this.astroBoxPanelView = astroBoxPanelView;
@@ -563,7 +564,6 @@ final class BandInstallController {
     }
 
     private void requestBandLog(boolean installAfter) {
-        if (bandSettingsView != null) bandSettingsView.setVisibility(View.VISIBLE);
         host.requestLogImportDialog(installAfter);
     }
 
@@ -682,6 +682,7 @@ final class BandInstallController {
         String mac = WearableLog.address(addressText());
         if (mac.isEmpty()) {
             trace.event("connect.address_needed");
+            host.openBandAdvancedTools();
             addressInput.setError("请输入有效的手环蓝牙地址");
             return;
         }
@@ -728,7 +729,7 @@ final class BandInstallController {
             trace.event("connect.key_unavailable", "manual", !manual.isEmpty());
             if (manual.isEmpty()) requestBandLog(installAfter);
             else {
-                bandSettingsView.setVisibility(View.VISIBLE);
+                host.openBandAdvancedTools();
                 authKeyInput.setError(invalid.getMessage());
             }
             return;
@@ -1053,13 +1054,14 @@ final class BandInstallController {
                 hasAuthKey,
                 diagnostics.canAutoReadLatestLogFolder(),
                 installCompleted);
-        if (wizardBarView != null) {
-            wizardBarView.setText(BandWizard.formatWizardBarText(
+        if (wizardStepperView != null) {
+            String summary = BandWizard.formatWizardBarText(
                     step,
                     activity.getString(R.string.wizard_step_1),
                     activity.getString(R.string.wizard_step_2),
                     activity.getString(R.string.wizard_step_3),
-                    activity.getString(R.string.wizard_step_4)));
+                    activity.getString(R.string.wizard_step_4));
+            wizardStepperView.setStep(step, summary);
         }
         if (wizardKeyBoxView != null) {
             wizardKeyBoxView.setVisibility(step == BandWizard.Step.IMPORT_KEY ? View.VISIBLE : View.GONE);

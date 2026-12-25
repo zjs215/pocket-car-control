@@ -131,4 +131,31 @@ public final class InstallerMiuixPrimitivesTest {
         assertFalse(WearableCatalog.isGroupVisible(
                 WearableCatalog.EcosystemFilter.OTHER_AND_TRIAGE, WearableCatalog.CatalogGroup.CAT_C));
     }
+
+    @Test
+    public void watchUsbHardwareReactivePresentationElevatesCradleAndFoldsWirelessCleanly() {
+        assertEquals(WatchInstallController.UsbPresentation.HIDDEN,
+                WatchInstallController.resolveUsbPresentation(
+                        WearableProfile.HUAWEI_WATCH_3_4, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.COMPACT_IDLE,
+                WatchInstallController.resolveUsbPresentation(
+                        WearableProfile.OPPO_ONEPLUS_WATCH, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.COMPACT_IDLE,
+                WatchInstallController.resolveUsbPresentation(
+                        WearableProfile.WATCH_5, WatchUsbHelper.State.NONE));
+
+        assertEquals(WatchInstallController.UsbPresentation.ELEVATED_PRIMARY,
+                WatchInstallController.resolveUsbPresentation(
+                        WearableProfile.OPPO_ONEPLUS_WATCH, WatchUsbHelper.State.ADB_READY));
+        assertEquals(WatchInstallController.UsbPresentation.ELEVATED_PRIMARY,
+                WatchInstallController.resolveUsbPresentation(
+                        WearableProfile.HUAWEI_WATCH_3_4, WatchUsbHelper.State.ATTACHED_NO_ADB));
+
+        assertTrue(WatchInstallController.shouldAutoCollapseWirelessSection(
+                WatchInstallController.UsbPresentation.ELEVATED_PRIMARY, false));
+        assertFalse(WatchInstallController.shouldAutoCollapseWirelessSection(
+                WatchInstallController.UsbPresentation.ELEVATED_PRIMARY, true));
+        assertFalse(WatchInstallController.shouldAutoCollapseWirelessSection(
+                WatchInstallController.UsbPresentation.COMPACT_IDLE, false));
+    }
 }

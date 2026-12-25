@@ -293,4 +293,12 @@
     <string name="catalog_filter_vela">小米手环 / Vela</string>
     <string name="catalog_filter_watch_apk">Wear OS / OPPO / 华为</string>
     <string name="catalog_filter_other">其他生态 / 防坑</string>
+    <string name="band_advanced_tools_entry">高级工具与排障（本地包 / 手填密钥 / 导出） ›</string>
+    <string name="band_advanced_tools_title">高级工具与排障</string>
+    <string name="variant_pill_to_lite">切 Lite 版</string>
+    <string name="variant_pill_restore_full">恢复普通版</string>
+    <string name="variant_pill_to_full">切普通版</string>
+    <string name="variant_pill_restore_lite">恢复 Lite 版</string>
+    <string name="watch_usb_compact_idle">支持原装底座 OTG 直装（国行免配对码）：插线连手机后自动升格</string>
+    <string name="watch_wireless_collapsed_toggle">已接入 USB 底座 · 展开无线调试备用通道 ›</string>
 </resources>

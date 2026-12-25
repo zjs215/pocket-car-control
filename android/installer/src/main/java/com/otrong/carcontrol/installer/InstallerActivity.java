@@ -36,8 +36,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -122,6 +120,7 @@ public final class InstallerActivity extends Activity {
     private LinearLayout bandRecovery;
     private LinearLayout bandActions;
     private LinearLayout bandSettings;
+    private InstallerBottomSheet.Handle bandAdvancedSheetHandle;
     private LinearLayout watchManualSection;
     private EditText address;
     private EditText authKey;
@@ -406,6 +405,9 @@ public final class InstallerActivity extends Activity {
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
                     @Override public int accentColor() { return uiKit.palette().accent(); }
                     @Override public int secondaryColor() { return uiKit.palette().muted(); }
+                    @Override public void openBandAdvancedTools() {
+                        InstallerActivity.this.openBandAdvancedToolsSheet();
+                    }
                 });
     }
 
@@ -947,24 +949,35 @@ public final class InstallerActivity extends Activity {
         uiKit.add(bandPanel, bandBadge, 0);
         TextView bandTitle = uiKit.heading(R.string.manual_full, 22f);
         uiKit.add(bandPanel, wearableHeading(bandTitle), 4);
+
+        LinearLayout productRow = uiKit.row();
         TextView bandProduct = uiKit.mutedText("", 13.5f);
-        uiKit.add(bandPanel, bandProduct, 4);
+        productRow.addView(bandProduct, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bandVariantSwitchButton = uiKit.compactPillButton(
+                getString(R.string.variant_pill_to_lite), true, this::toggleBandVariant);
+        LinearLayout.LayoutParams varLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        varLp.setMarginStart(dp(8));
+        productRow.addView(bandVariantSwitchButton, varLp);
+        uiKit.add(bandPanel, productRow, 4);
+
+        InstallerUiKit.WizardStepperView wizardStepper = uiKit.new WizardStepperView(
+                this,
+                getString(R.string.wizard_step_1),
+                getString(R.string.wizard_step_2),
+                getString(R.string.wizard_step_3),
+                getString(R.string.wizard_step_4));
+        uiKit.add(bandPanel, wizardStepper, 10);
 
         LinearLayout deviceStatusTile = uiKit.insetTile();
         TextView bandDevice = uiKit.mutedText("", 14f);
         uiKit.add(deviceStatusTile, bandDevice, 0);
         TextView bandUpdate = uiKit.mutedText("", 13.5f);
         uiKit.add(deviceStatusTile, bandUpdate, 4);
+        Button resetBandPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(true));
+        resetBandPackage.setVisibility(View.GONE);
+        uiKit.add(deviceStatusTile, resetBandPackage, 8);
         uiKit.add(bandPanel, deviceStatusTile, 10);
-
-        bandVariantSwitchButton = uiKit.tonalButton(R.string.variant_switch_to_lite, true, this::toggleBandVariant);
-        uiKit.add(bandPanel, bandVariantSwitchButton, 8);
-
-        TextView wizardBar = uiKit.accentText("", 12f, true);
-        wizardBar.setPadding(dp(12), dp(10), dp(12), dp(10));
-        uiKit.bind(wizardBar, (v, p) -> v.setBackground(
-                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f)));
-        uiKit.add(bandPanel, wizardBar, 10);
 
         LinearLayout wizardKeyBox = uiKit.tonalBanner(InstallerUiKit.PillTone.WARNING, false);
         uiKit.add(wizardKeyBox, uiKit.inkText(getString(R.string.wizard_step2_need_key), 13f, false), 0);
@@ -993,12 +1006,6 @@ public final class InstallerActivity extends Activity {
         wizardCompleteBox.setVisibility(View.GONE);
         uiKit.add(bandPanel, wizardCompleteBox, 8);
 
-        uiKit.add(bandPanel, uiKit.secondaryButton(R.string.choose_local_rpk,
-                () -> chooseLocalPackage(effectiveTarget(selectedWearable))), 8);
-        Button resetBandPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(true));
-        resetBandPackage.setVisibility(View.GONE);
-        uiKit.add(bandPanel, resetBandPackage, 6);
-
         bandActions = uiKit.row();
         uiKit.addEqualButton(bandActions, uiKit.secondaryButton(R.string.band_paired_devices,
                 () -> withBluetooth(false, () -> bandController.pickBand(false))));
@@ -1007,45 +1014,84 @@ public final class InstallerActivity extends Activity {
         uiKit.addEqualButton(bandActions, connectBandButton);
         uiKit.add(bandPanel, bandActions, 8);
 
-        TextView bandOnboarding = uiKit.mutedText(getString(R.string.band_pair_onboarding), 13.5f);
+        TextView bandOnboarding = uiKit.mutedText(getString(R.string.band_pair_onboarding), 13f);
         bandOnboarding.setPadding(dp(13), dp(11), dp(13), dp(11));
         uiKit.bind(bandOnboarding, (v, p) -> v.setBackground(
                 new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(15), 0f)));
         uiKit.add(bandPanel, bandOnboarding, 8);
 
+        Button openAdvancedButton = uiKit.secondaryButton(
+                R.string.band_advanced_tools_entry, this::openBandAdvancedToolsSheet);
+        openAdvancedButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        uiKit.add(bandPanel, openAdvancedButton, 10);
+
+        // Reusable content view hosted inside the 28dp Band Advanced Tools bottom sheet
         bandSettings = uiKit.column();
-        uiKit.add(bandPanel, disclosure(R.string.band_setup, bandSettings), 8);
-        uiKit.add(bandPanel, bandSettings, 8);
-        uiKit.add(bandSettings, uiKit.mutedText(getString(R.string.band_guide), 13.5f), 0);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_health_help, bandController::showMiFitnessGuide), 6);
-        Button folderButton = uiKit.secondaryButton(diagnosticsController.hasLogFolder()
+        uiKit.add(bandSettings, uiKit.mutedText(getString(R.string.band_guide), 13f), 0);
+
+        LinearLayout logRow = uiKit.row();
+        Button folderButton = uiKit.tonalButton(diagnosticsController.hasLogFolder()
                         ? R.string.band_change_log_folder : R.string.band_select_log_folder,
-                () -> diagnosticsController.chooseLog(true, REQUEST_LOG_FOLDER));
-        uiKit.add(bandSettings, folderButton, 6);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_import_log,
-                () -> diagnosticsController.chooseLog(false, REQUEST_LOG_ZIP)), 6);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_export,
-                () -> diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK)), 6);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_export_diagnostics,
-                () -> diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS)), 6);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_nearby,
-                () -> withBluetooth(true, () -> bandController.searchBand(false))), 6);
-        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.band_pair_settings, bandController::showBandPairSettings), 6);
-        address = uiKit.styledInput(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        uiKit.add(bandSettings, address, 8);
-        TextView logStatus = uiKit.accentText("", 13.5f, false);
+                true, () -> {
+                    dismissBandAdvancedToolsSheet();
+                    diagnosticsController.chooseLog(true, REQUEST_LOG_FOLDER);
+                });
+        Button zipButton = uiKit.secondaryButton(R.string.band_import_log, () -> {
+            dismissBandAdvancedToolsSheet();
+            diagnosticsController.chooseLog(false, REQUEST_LOG_ZIP);
+        });
+        uiKit.addEqualButton(logRow, folderButton);
+        uiKit.addEqualButton(logRow, zipButton);
+        uiKit.add(bandSettings, logRow, 8);
+
+        TextView logStatus = uiKit.accentText("", 13f, false);
         logStatus.setVisibility(View.GONE);
         logStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        uiKit.add(bandSettings, logStatus, 4);
+        uiKit.add(bandSettings, logStatus, 6);
         diagnosticsController.bindViews(folderButton, logStatus);
+
+        address = uiKit.styledInput(R.string.band_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        uiKit.add(bandSettings, address, 8);
         authKey = uiKit.styledInput(R.string.band_auth_key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         authKey.setSaveEnabled(false);
         authKey.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         uiKit.add(bandSettings, authKey, 6);
-        bandSettings.setVisibility(View.GONE);
+
+        LinearLayout pkgRow = uiKit.row();
+        uiKit.addEqualButton(pkgRow, uiKit.secondaryButton(R.string.choose_local_rpk, () -> {
+            dismissBandAdvancedToolsSheet();
+            chooseLocalPackage(effectiveTarget(selectedWearable));
+        }));
+        uiKit.addEqualButton(pkgRow, uiKit.secondaryButton(R.string.band_export, () -> {
+            dismissBandAdvancedToolsSheet();
+            diagnosticsController.exportRpkToDownloadsOrChoose(REQUEST_EXPORT_RPK);
+        }));
+        uiKit.add(bandSettings, pkgRow, 10);
+
+        LinearLayout btToolsRow = uiKit.row();
+        uiKit.addEqualButton(btToolsRow, uiKit.secondaryButton(R.string.band_nearby, () -> {
+            dismissBandAdvancedToolsSheet();
+            withBluetooth(true, () -> bandController.searchBand(false));
+        }));
+        uiKit.addEqualButton(btToolsRow, uiKit.secondaryButton(R.string.band_pair_settings, () -> {
+            dismissBandAdvancedToolsSheet();
+            bandController.showBandPairSettings();
+        }));
+        uiKit.add(bandSettings, btToolsRow, 6);
+
+        LinearLayout diagRow = uiKit.row();
+        uiKit.addEqualButton(diagRow, uiKit.secondaryButton(R.string.band_health_help, () -> {
+            dismissBandAdvancedToolsSheet();
+            bandController.showMiFitnessGuide();
+        }));
+        uiKit.addEqualButton(diagRow, uiKit.secondaryButton(R.string.band_export_diagnostics, () -> {
+            dismissBandAdvancedToolsSheet();
+            diagnosticsController.chooseDiagnosticsDestination(REQUEST_EXPORT_DIAGNOSTICS);
+        }));
+        uiKit.add(bandSettings, diagRow, 6);
 
         bandController.bindViews(bandTitle, bandProduct, bandDevice, bandOnboarding,
-                wizardBar, wizardKeyBox, wizardCompleteBox, astroBoxPanel, astroGuide, copyTroubleshooting,
+                wizardStepper, wizardKeyBox, wizardCompleteBox, astroBoxPanel, astroGuide, copyTroubleshooting,
                 connectBandButton, installBandButton, bandActions, bandSettings,
                 address, authKey, bandRecovery, retryBand, rescanBand, bandBluetoothSettings);
 
@@ -1080,66 +1126,99 @@ public final class InstallerActivity extends Activity {
         return new BandViews(bandBadge, bandUpdate, resetBandPackage);
     }
 
+    private void openBandAdvancedToolsSheet() {
+        if (isFinishing() || isDestroyed() || bandSettings == null) return;
+        if (bandAdvancedSheetHandle != null && bandAdvancedSheetHandle.isShowing()) {
+            return;
+        }
+        bandAdvancedSheetHandle = InstallerBottomSheet.create(this, uiKit.palette())
+                .title(R.string.band_advanced_tools_title)
+                .customView(bandSettings, true)
+                .secondaryAction(android.R.string.ok, null)
+                .show();
+    }
+
+    private void dismissBandAdvancedToolsSheet() {
+        if (bandAdvancedSheetHandle != null) {
+            bandAdvancedSheetHandle.dismiss();
+        }
+    }
+
     private WatchViews createWatchControls() {
         TextView watchBadge = sectionBadge(R.string.target_wearable);
         uiKit.add(watchPanel, watchBadge, 0);
         TextView watchTitle = uiKit.heading(R.string.watch_5, 22f);
         uiKit.add(watchPanel, wearableHeading(watchTitle), 4);
         uiKit.add(watchPanel, uiKit.mutedText(getString(R.string.watch_product), 13.5f), 4);
+
+        LinearLayout watchStatusTile = uiKit.insetTile();
         TextView watchUpdate = uiKit.mutedText("", 13.5f);
-        uiKit.add(watchPanel, watchUpdate, 4);
+        uiKit.add(watchStatusTile, watchUpdate, 0);
+        Button resetWatchPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(false));
+        resetWatchPackage.setVisibility(View.GONE);
+        uiKit.add(watchStatusTile, resetWatchPackage, 8);
+        uiKit.add(watchPanel, watchStatusTile, 8);
 
         LinearLayout hotspotTip = uiKit.insetTile();
         TextView watchTipText = uiKit.mutedText(getString(R.string.watch_hotspot_tip), 13f);
         uiKit.add(hotspotTip, watchTipText, 0);
-        uiKit.add(watchPanel, hotspotTip, 10);
+        uiKit.add(watchPanel, hotspotTip, 8);
 
+        // Track A: USB OTG cradle card (compact idle line when NONE, auto-elevated primary CTA when attached)
         LinearLayout usbCard = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, false);
-        TextView usbTitle = uiKit.accentText(getString(R.string.watch_usb_card_title), 14f, true);
+        TextView usbTitle = uiKit.accentText(getString(R.string.watch_usb_card_title), 13.8f, true);
         uiKit.add(usbCard, usbTitle, 0);
-        TextView usbStatusText = uiKit.mutedText(getString(R.string.watch_usb_status_idle), 13f);
+        TextView usbStatusText = uiKit.mutedText(getString(R.string.watch_usb_compact_idle), 12.8f);
         uiKit.add(usbCard, usbStatusText, 4);
         Button usbInstallButton = uiKit.primaryButton(R.string.watch_usb_install_action,
                 () -> watchController.installWatchViaUsb());
         usbInstallButton.setEnabled(packages != null);
+        usbInstallButton.setVisibility(View.GONE);
         uiKit.add(usbCard, usbInstallButton, 8);
         uiKit.add(watchPanel, usbCard, 10);
+
+        Button expandWirelessButton = uiKit.secondaryButton(R.string.watch_wireless_collapsed_toggle, null);
+        expandWirelessButton.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        expandWirelessButton.setVisibility(View.GONE);
+        uiKit.add(watchPanel, expandWirelessButton, 8);
 
         TextView wirelessDivider = uiKit.mutedText(getString(R.string.watch_usb_wireless_divider), 12.5f);
         wirelessDivider.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         uiKit.add(watchPanel, wirelessDivider, 12);
 
-        RadioGroup watchStages = new RadioGroup(this);
-        watchStages.setOrientation(RadioGroup.HORIZONTAL);
-        uiKit.bind(watchStages, (v, p) -> v.setBackground(
-                new InstallerMiuixPrimitives.SquircleDrawable(p.tile(), 0, dp(16), 0f)));
-        watchStages.setPadding(dp(3), dp(3), dp(3), dp(3));
-        RadioButton pairStageTab = radio(R.string.watch_stage_pair_tab);
-        RadioButton connectStageTab = radio(R.string.watch_stage_connect_tab);
-        watchStages.addView(pairStageTab, new RadioGroup.LayoutParams(0, dp(38), 1));
-        watchStages.addView(connectStageTab, new RadioGroup.LayoutParams(0, dp(38), 1));
-        uiKit.add(watchPanel, watchStages, 10);
+        // Wireless ADB Workspace (auto-folded when USB OTG cradle is attached)
+        LinearLayout wirelessWorkspace = uiKit.column();
+        InstallerUiKit.SegmentedCapsuleBar watchStages = uiKit.new SegmentedCapsuleBar(
+                this,
+                new CharSequence[]{
+                        getText(R.string.watch_stage_pair_tab),
+                        getText(R.string.watch_stage_connect_tab)
+                },
+                false);
+        uiKit.add(wirelessWorkspace, watchStages, 8);
 
         TextView watchScanStatus = uiKit.mutedText(getString(R.string.watch_scan_idle), 13f);
         watchScanStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        uiKit.add(watchPanel, watchScanStatus, 10);
+        uiKit.add(wirelessWorkspace, watchScanStatus, 10);
 
+        // Stage 1: 6-slot independent superellipse PIN input + automatic pairing-to-install continuation
         LinearLayout pairStagePanel = uiKit.column();
         uiKit.add(pairStagePanel, uiKit.mutedText(getString(R.string.watch_pair_stage_guide), 13.5f), 8);
-        EditText watchPairCode = uiKit.styledInput(R.string.watch_pair_code, InputType.TYPE_CLASS_NUMBER);
-        watchPairCode.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
-        watchPairCode.setTextSize(18);
-        watchPairCode.setSaveEnabled(false);
-        watchPairCode.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        uiKit.add(pairStagePanel, watchPairCode, 10);
+        EditText watchPairCode = new EditText(this);
+        watchPairCode.setId(View.generateViewId());
+        watchPairCode.setContentDescription(getString(R.string.watch_pair_code));
+        InstallerUiKit.SixDigitPinInput sixDigitPin = uiKit.new SixDigitPinInput(this, watchPairCode);
+        uiKit.add(pairStagePanel, sixDigitPin, 10);
+
         Button pairButton = uiKit.primaryButton(R.string.watch_pair_action,
                 () -> watchController.pairWatch());
-        uiKit.add(pairStagePanel, pairButton, 10);
+        uiKit.add(pairStagePanel, pairButton, 12);
         Button skipToConnect = uiKit.tonalButton(R.string.watch_skip_to_connect, true,
                 () -> watchController.setStage(WatchInstallController.Stage.CONNECT));
         uiKit.add(pairStagePanel, skipToConnect, 6);
-        uiKit.add(watchPanel, pairStagePanel, 0);
+        uiKit.add(wirelessWorkspace, pairStagePanel, 0);
 
+        // Stage 2: One-tap wireless connect & Watch APK push
         LinearLayout connectStagePanel = uiKit.column();
         TextView watchConnectGuide = uiKit.mutedText(getString(R.string.watch_connect_stage_guide), 13.5f);
         uiKit.add(connectStagePanel, watchConnectGuide, 8);
@@ -1168,17 +1247,12 @@ public final class InstallerActivity extends Activity {
                 () -> watchController.rescan());
         uiKit.addEqualButton(watchActions, topRescanButton);
         uiKit.add(connectStagePanel, watchActions, 8);
-        uiKit.add(connectStagePanel, uiKit.secondaryButton(R.string.choose_local_watch_apk,
-                () -> chooseLocalPackage(InstallTarget.WATCH)), 6);
-        Button resetWatchPackage = uiKit.tonalButton(R.string.reset_local_package, true, () -> clearLocalPackage(false));
-        resetWatchPackage.setVisibility(View.GONE);
-        uiKit.add(connectStagePanel, resetWatchPackage, 4);
-        uiKit.add(watchPanel, connectStagePanel, 0);
+        uiKit.add(wirelessWorkspace, connectStagePanel, 0);
 
         watchManualSection = uiKit.column();
         Button manualDisclosure = disclosure(R.string.watch_manual_setup, watchManualSection);
-        uiKit.add(watchPanel, manualDisclosure, 8);
-        uiKit.add(watchPanel, watchManualSection, 8);
+        uiKit.add(wirelessWorkspace, manualDisclosure, 8);
+        uiKit.add(wirelessWorkspace, watchManualSection, 8);
         TextView watchManualHint = uiKit.mutedText(getString(R.string.watch_manual_pair_hint), 13f);
         uiKit.add(watchManualSection, watchManualHint, 0);
         int singleLine = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
@@ -1190,15 +1264,22 @@ public final class InstallerActivity extends Activity {
         watchConnectPort = uiKit.styledInput(R.string.watch_port, InputType.TYPE_CLASS_NUMBER);
         watchConnectPort.setText(deviceSettings().getString("watchPort", ""));
         uiKit.add(watchManualSection, watchConnectPort, 6);
+        LinearLayout manualBottomRow = uiKit.row();
         Button bottomRescanButton = uiKit.secondaryButton(R.string.watch_scan,
                 () -> watchController.rescan());
-        uiKit.add(watchManualSection, bottomRescanButton, 8);
+        uiKit.addEqualButton(manualBottomRow, bottomRescanButton);
+        uiKit.addEqualButton(manualBottomRow, uiKit.secondaryButton(R.string.choose_local_watch_apk,
+                () -> chooseLocalPackage(InstallTarget.WATCH)));
+        uiKit.add(watchManualSection, manualBottomRow, 8);
         watchManualSection.setVisibility(View.GONE);
+
+        uiKit.add(watchPanel, wirelessWorkspace, 0);
 
         watchController.bindViews(watchTitle, watchTipText,
                 usbCard, usbStatusText, usbInstallButton,
-                wirelessDivider, watchCompleteBody,
-                watchStages, pairStageTab, connectStageTab,
+                wirelessDivider, expandWirelessButton, wirelessWorkspace,
+                watchCompleteBody,
+                watchStages,
                 pairStagePanel, connectStagePanel, watchConnectGuide,
                 watchScanStatus, watchEndpointSummary,
                 topRescanButton, manualDisclosure, bottomRescanButton,
@@ -1359,10 +1440,14 @@ public final class InstallerActivity extends Activity {
         boolean isCategoryB = selectedWearable.category == WearableProfile.Category.VELA_FULL_DEFAULT;
         if (isCategoryB) {
             bandVariantSwitchButton.setText(current == InstallTarget.BAND
-                    ? R.string.variant_switch_to_lite : R.string.variant_restore_full);
+                    ? R.string.variant_pill_to_lite : R.string.variant_pill_restore_full);
+            bandVariantSwitchButton.setContentDescription(getString(current == InstallTarget.BAND
+                    ? R.string.variant_switch_to_lite : R.string.variant_restore_full));
         } else {
             bandVariantSwitchButton.setText(current == InstallTarget.BAND_LITE
-                    ? R.string.variant_switch_to_full_adv : R.string.variant_restore_lite);
+                    ? R.string.variant_pill_to_full : R.string.variant_pill_restore_lite);
+            bandVariantSwitchButton.setContentDescription(getString(current == InstallTarget.BAND_LITE
+                    ? R.string.variant_switch_to_full_adv : R.string.variant_restore_lite));
         }
         bandVariantSwitchButton.setVisibility(View.VISIBLE);
     }
@@ -1784,6 +1869,7 @@ public final class InstallerActivity extends Activity {
     @Override
     protected void onStop() {
         visible = false;
+        dismissBandAdvancedToolsSheet();
         watchController.stopDiscovery();
         bandController.onActivityStopped();
         super.onStop();
@@ -1889,27 +1975,6 @@ public final class InstallerActivity extends Activity {
                 () -> details.setVisibility(details.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         toggle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         return toggle;
-    }
-
-    private RadioButton radio(int label) {
-        RadioButton target = new RadioButton(this);
-        target.setId(View.generateViewId());
-        target.setText(label);
-        target.setTextSize(13.8f);
-        target.setButtonDrawable(null);
-        target.setGravity(Gravity.CENTER);
-        uiKit.bind(target, (v, p) -> {
-            RadioButton rb = (RadioButton) v;
-            int[][] states = {{android.R.attr.state_checked}, {}};
-            int activeFill = p.day() ? Color.WHITE : p.primaryTile();
-            int activeFg = p.day() ? p.accent() : Color.WHITE;
-            rb.setTextColor(new android.content.res.ColorStateList(states, new int[]{activeFg, p.muted()}));
-            android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-            bg.addState(states[0], new InstallerMiuixPrimitives.SquircleDrawable(activeFill, 0, dp(13), 0f));
-            bg.addState(states[1], new InstallerMiuixPrimitives.SquircleDrawable(Color.TRANSPARENT, 0, dp(13), 0f));
-            rb.setBackground(bg);
-        });
-        return target;
     }
 
     private LinearLayout wearableHeading(TextView title) {
