@@ -53,6 +53,23 @@ public class WearSessionRegistryTest {
         WearSessionRegistry.StatusLiteDecision none = registry.resolveStatusLiteMode(unknown, false);
         assertFalse(none.isLiteSession());
         assertEquals(WearSessionRegistry.LiteTransition.NONE, none.transition());
+
+        // Regression FB-261225-L2SL: 0.8.0+ Full Vela RPK (e.g. REDMI Watch 6 v0.9.5 lite=false)
+        // must NEVER be misclassified as Lite when cold BLE wake exceeds 2s hello timeout and first
+        // status omits themeSync, and switching from Lite -> Full on the same session clears Lite.
+        WearTransport.Session redmiWatch6 = new WearTransport.Session(ModuleRegistry.Wear.VELA, "2262365049", 13L);
+        registry.recordHello(redmiWatch6, "0.9.5", true);
+        assertTrue(registry.isLiteSession(redmiWatch6));
+        assertFalse(registry.hasExplicitFullHello(redmiWatch6));
+
+        registry.recordHello(redmiWatch6, "0.9.5", false);
+        assertFalse(registry.isLiteSession(redmiWatch6));
+        assertTrue(registry.hasExplicitFullHello(redmiWatch6));
+        WearSessionRegistry.StatusLiteDecision slowHelloFallbackStatus =
+                registry.resolveStatusLiteMode(redmiWatch6, false);
+        assertFalse(slowHelloFallbackStatus.isLiteSession());
+        assertEquals(WearSessionRegistry.LiteTransition.CLEAR_LITE, slowHelloFallbackStatus.transition());
+        assertFalse(registry.isLiteSession(redmiWatch6));
     }
 
     @Test

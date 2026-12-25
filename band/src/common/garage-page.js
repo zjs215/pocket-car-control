@@ -732,6 +732,7 @@ export function createGaragePage(options = {}) {
     this.linkOpenState = 0
     this.linkGeneration = 0
     this.handshakeComplete = false
+    this.timedOutHelloId = ''
     this.phoneApp = ''
     this.protocol = null
     this.features = null
@@ -2293,28 +2294,36 @@ export function createGaragePage(options = {}) {
   startHello() {
     clearTimeout(this.openTimer)
     this.openTimer = null
+    this.timedOutHelloId = ''
     if (!this.pending && !this.handshakeComplete && !this.compatibilityNotice) this.request('hello')
+  },
+
+  applyHelloMetadata(reply) {
+    this.phoneApp = reply.phoneApp || ''
+    this.protocol = reply.protocol
+    this.features = Array.isArray(reply.features) ? reply.features.slice() : []
+    this.compatibilityNotice = compatibilityMessage(reply)
+    if (this.compatibilityNotice) {
+      this.clearRequest()
+      this.modeLabel = '版本不符'
+      this.showToast(this.compatibilityNotice)
+      return false
+    }
+    this.receiveBandDisplay(reply.bandDisplay)
+    if (validBandDisplay(reply.bandDisplay) || !this.features.includes(BAND_DISPLAY_FEATURE)) this.finishStartupDisplay()
+    this.receiveTheme(reply.theme)
+    this.receiveHaptics(reply.haptics)
+    this.receiveTriggerMode(reply.trigger)
+    this.receiveAutoExit(reply.autoExitSeconds)
+    this.receiveDial(reply.dial)
+    return true
   },
 
   finishHello(reply) {
     this.clearRequest()
     if (reply) {
-      this.phoneApp = reply.phoneApp || ''
-      this.protocol = reply.protocol
-      this.features = Array.isArray(reply.features) ? reply.features.slice() : []
-      this.compatibilityNotice = compatibilityMessage(reply)
-      if (this.compatibilityNotice) {
-        this.modeLabel = '版本不符'
-        this.showToast(this.compatibilityNotice)
-        return
-      }
-      this.receiveBandDisplay(reply.bandDisplay)
-      if (validBandDisplay(reply.bandDisplay) || !this.features.includes(BAND_DISPLAY_FEATURE)) this.finishStartupDisplay()
-      this.receiveTheme(reply.theme)
-      this.receiveHaptics(reply.haptics)
-      this.receiveTriggerMode(reply.trigger)
-      this.receiveAutoExit(reply.autoExitSeconds)
-      this.receiveDial(reply.dial)
+      this.timedOutHelloId = ''
+      if (!this.applyHelloMetadata(reply)) return
     }
     this.handshakeComplete = true
     this.syncStatus()
@@ -2865,7 +2874,10 @@ export function createGaragePage(options = {}) {
     this.requestTimer = setTimeout(() => {
       if (this.pending !== request) return
       this.recordEvent('timeout', request)
-      if (type === 'hello') this.finishHello()
+      if (type === 'hello') {
+        this.timedOutHelloId = request.id
+        this.finishHello()
+      }
       else if (type === THEME_ASSET) this.retryThemeChunk()
       else if (assetRequest(type)) this.failAssetSync(type)
       else if (type === SWITCH_VEHICLE_FEATURE || type === CONFIRM_VEHICLE_SWITCH_FEATURE) {
@@ -3042,6 +3054,24 @@ export function createGaragePage(options = {}) {
           }
         }
         this.syncStatus()
+      }
+      return
+    }
+    if (reply && reply.type === 'hello-reply' && this.timedOutHelloId && reply.id === this.timedOutHelloId
+        && this.features === null && typeof reply.v === 'number' && typeof reply.protocol === 'number') {
+      this.timedOutHelloId = ''
+      this.recordEvent('recv', { id: reply.id, type: 'hello' }, 'hello-reply:late')
+      if (typeof reply.vehicleId === 'string' && reply.vehicleId.trim()) {
+        this.vehicleId = reply.vehicleId.trim()
+      }
+      if (reply.vehicleType === 'two_wheel' || reply.vehicleType === 'car') {
+        this.vehicleType = reply.vehicleType
+      }
+      if (!this.hasReply || this.normalizeBrand(reply.brand) !== this.brand) {
+        this.applyBrand(reply.brand, reply.brandName)
+      }
+      if (this.applyHelloMetadata(reply) && !this.pending && this.linked && !this.controlPending && !this.confirmTitle) {
+        this.reportThemeSoon()
       }
       return
     }
@@ -3653,6 +3683,7 @@ export function createGaragePage(options = {}) {
     this.openTimer = null
     if (!replyError) this.linkOpenState = 0
     this.handshakeComplete = false
+    this.timedOutHelloId = ''
     this.phoneApp = ''
     this.protocol = null
     this.features = null

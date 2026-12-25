@@ -369,6 +369,42 @@ test('a ready link negotiates before the first read and records the advertised c
   assert.deepEqual(link.types(), ['hello', 'status', 'hello'])
 })
 
+test('late hello-reply arriving after 2s BLE cold-wake timeout restores capabilities without interrupting status', () => {
+  const link = start({ alreadyOpen: false })
+  link.connection.onopen()
+  assert.deepEqual(link.types(), ['hello'])
+  const helloId = link.sent[0].data.id
+
+  // Cold BLE wake exceeds 2000ms: watch falls back to status with features === null
+  link.advance(2100)
+  assert.deepEqual(link.types(), ['hello', 'status'])
+  assert.equal(link.page.features, null)
+  assert.equal(link.sent[1].data.themeSync, undefined)
+
+  // Unrelated late hello-reply id is still ignored
+  link.receive({ v: 1, type: 'hello-reply', id: 'wrong_hello_id', phoneApp: '0.10.5', protocol: 1,
+    features: ['confirm', 'cancel', 'refresh', 'theme_sync_status', 'switch_vehicle'] })
+  assert.equal(link.page.features, null)
+
+  // Genuine late hello-reply for timed-out helloId arrives at 2.9s while status is in flight
+  link.receive({ v: 1, type: 'hello-reply', id: helloId, phoneApp: '0.10.5', protocol: 1,
+    brand: 'XPENG', brandName: '小鹏汽车',
+    features: ['confirm', 'cancel', 'refresh', 'car_image', 'theme', 'band_display',
+      'control_icons', 'theme_asset', 'open_phone', 'compact_execute_ack',
+      'theme_sync_status', 'waiting_unlock', 'switch_vehicle'] })
+  assert.equal(link.page.phoneApp, '0.10.5')
+  assert.ok(Array.isArray(link.page.features) && link.page.features.includes('theme_sync_status'))
+  assert.ok(link.page.features.includes('switch_vehicle'))
+  assert.equal(link.page.pending.type, 'status', 'in-flight status request must stay intact')
+
+  // Status completes and next status poll includes themeSync=[] so phone keeps Full RPK mode
+  link.reply({ brand: 'XPENG', brandName: '小鹏汽车', mapped: ['lock', 'climate', 'find'],
+    available: ['lock', 'climate', 'find'], vehicle: { totalKm: 460, electricPercent: 80, updatedAt: 1700001200000, updatedLabel: '13:21' } })
+  link.advance(12000)
+  assert.equal(link.sent.at(-1).data.type, 'status')
+  assert.deepEqual(Array.from(link.sent.at(-1).data.themeSync), [])
+})
+
 test('an explicit mismatch stops polling and shows a persistent upgrade message', () => {
   for (const [overrides, message] of [
     [{ protocol: 2 }, '请将手机和手环更新到配套版本'],

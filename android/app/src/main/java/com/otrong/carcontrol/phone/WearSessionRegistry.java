@@ -26,6 +26,7 @@ final class WearSessionRegistry {
 
     private final Map<WearTransport.Session, Boolean> nodeThemeDay = new LinkedHashMap<>();
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
+    private final Set<WearTransport.Session> velaExplicitFullHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> liteSessions = new HashSet<>();
     private final Map<WearTransport.Session, String> blueOsDeliveredThemes = new LinkedHashMap<>();
     private final Map<WearTransport.Session, Long> lastInboundElapsedMs = new LinkedHashMap<>();
@@ -50,14 +51,31 @@ final class WearSessionRegistry {
                 && (nowElapsedMs - lastInbound) <= VELA_ACTIVE_SESSION_WINDOW_MS;
     }
 
+    private static boolean isExplicitVelaFullVersion(String bandApp) {
+        if (bandApp == null) return false;
+        String trimmed = bandApp.trim();
+        return AppUpdater.isVersion(trimmed)
+                && AppUpdater.compareVersions(trimmed, WearVersionTracker.VELA_EXPLICIT_LITE_MIN_VERSION) >= 0;
+    }
+
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
         if (session == null) return;
         ModuleRegistry.Wear transport = session.transport();
         if (transport == ModuleRegistry.Wear.VELA) {
             if (lite) {
                 liteSessions.add(session);
-            } else if (bandApp != null && !bandApp.isEmpty()) {
-                velaVersionedHelloSessions.add(session);
+                velaVersionedHelloSessions.remove(session);
+                velaExplicitFullHelloSessions.remove(session);
+            } else {
+                liteSessions.remove(session);
+                if (bandApp != null && !bandApp.isEmpty()) {
+                    velaVersionedHelloSessions.add(session);
+                    if (isExplicitVelaFullVersion(bandApp)) {
+                        velaExplicitFullHelloSessions.add(session);
+                    } else {
+                        velaExplicitFullHelloSessions.remove(session);
+                    }
+                }
             }
             return;
         }
@@ -74,6 +92,10 @@ final class WearSessionRegistry {
     StatusLiteDecision resolveStatusLiteMode(WearTransport.Session session, boolean hasThemeSync) {
         if (session == null || session.transport() != ModuleRegistry.Wear.VELA) {
             return new StatusLiteDecision(false, LiteTransition.NONE);
+        }
+        if (velaExplicitFullHelloSessions.contains(session)) {
+            liteSessions.remove(session);
+            return new StatusLiteDecision(false, LiteTransition.CLEAR_LITE);
         }
         boolean isLite = liteSessions.contains(session)
                 || (!hasThemeSync && velaVersionedHelloSessions.contains(session));
@@ -124,10 +146,15 @@ final class WearSessionRegistry {
         return session != null && velaVersionedHelloSessions.contains(session);
     }
 
+    boolean hasExplicitFullHello(WearTransport.Session session) {
+        return session != null && velaExplicitFullHelloSessions.contains(session);
+    }
+
     void onDisconnected(WearTransport.Session session) {
         if (session == null) return;
         nodeThemeDay.remove(session);
         velaVersionedHelloSessions.remove(session);
+        velaExplicitFullHelloSessions.remove(session);
         liteSessions.remove(session);
         blueOsDeliveredThemes.remove(session);
         lastInboundElapsedMs.remove(session);
@@ -136,6 +163,7 @@ final class WearSessionRegistry {
     void clear() {
         nodeThemeDay.clear();
         velaVersionedHelloSessions.clear();
+        velaExplicitFullHelloSessions.clear();
         liteSessions.clear();
         blueOsDeliveredThemes.clear();
         lastInboundElapsedMs.clear();
@@ -144,6 +172,7 @@ final class WearSessionRegistry {
     int trackedSessionCount() {
         Set<WearTransport.Session> all = new HashSet<>(nodeThemeDay.keySet());
         all.addAll(velaVersionedHelloSessions);
+        all.addAll(velaExplicitFullHelloSessions);
         all.addAll(liteSessions);
         all.addAll(blueOsDeliveredThemes.keySet());
         all.addAll(lastInboundElapsedMs.keySet());

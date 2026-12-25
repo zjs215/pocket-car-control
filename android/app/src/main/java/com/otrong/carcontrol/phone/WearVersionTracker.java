@@ -16,6 +16,7 @@ import java.util.Set;
 final class WearVersionTracker {
     static final String KEY_VERSION_VELA = "wearHelloVersion_VELA";
     static final String KEY_VELA_LITE = "wearHelloLite_VELA";
+    static final String VELA_EXPLICIT_LITE_MIN_VERSION = "0.8.0";
     static final String KEY_HELLO_AT_VELA = "wearHelloAt_VELA";
     static final String KEY_VERSION_SPP = "wearHelloVersion_SPP";
     static final String KEY_HELLO_AT_SPP = "wearHelloAt_SPP";
@@ -129,9 +130,17 @@ final class WearVersionTracker {
             changed = true;
         }
 
-        if (transport == ModuleRegistry.Wear.VELA && lite) {
-            if (!"1".equals(store.get(KEY_VELA_LITE))) {
-                store.put(KEY_VELA_LITE, "1");
+        String normalized = validOrEmpty(rawBandApp);
+        if (transport == ModuleRegistry.Wear.VELA) {
+            if (lite) {
+                if (!"1".equals(store.get(KEY_VELA_LITE))) {
+                    store.put(KEY_VELA_LITE, "1");
+                    changed = true;
+                }
+            } else if (!normalized.isEmpty()
+                    && AppUpdater.compareVersions(normalized, VELA_EXPLICIT_LITE_MIN_VERSION) >= 0
+                    && !store.get(KEY_VELA_LITE).isEmpty()) {
+                store.put(KEY_VELA_LITE, "");
                 changed = true;
             }
         } else if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
@@ -141,8 +150,6 @@ final class WearVersionTracker {
                 changed = true;
             }
         }
-
-        String normalized = validOrEmpty(rawBandApp);
         if (!normalized.isEmpty()) {
             if (!normalized.equals(store.get(key))) {
                 store.put(key, normalized);
