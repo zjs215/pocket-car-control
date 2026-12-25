@@ -82,6 +82,11 @@ final class WatchDashboardViews {
         void onNoBondedDevices();
         default String localTextScaleOverride() { return WatchProtocol.SCALE_AUTO; }
         default void onLocalTextScaleChanged(String scaleToken) {}
+        default List<WatchProtocol.VehicleOption> availableVehicles() { return List.of(); }
+        default String activeVehicleId() { return ""; }
+        default boolean canSwitchVehicles() { return false; }
+        default void onSwitchVehicleRequested(String targetVehicleId, String targetName) {}
+        default void onCycleNextVehicleRequested() {}
     }
 
     record ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
@@ -191,6 +196,8 @@ final class WatchDashboardViews {
     private Switch hapticsSwitch;
     private Switch twoPageSwitch;
     private TextView phoneTargetView;
+    private LinearLayout vehicleSwitchBox;
+    private TextView vehicleSwitchSummaryView;
     private LinearLayout diagnosticsBox;
 
     private LinearLayout confirmScreen;
@@ -464,6 +471,10 @@ final class WatchDashboardViews {
     }
 
     VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand, JSONObject dial) {
+        return applyVehicle(vehicle, cached, optionalStatusBrand, dial, false);
+    }
+
+    VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand, JSONObject dial, boolean twoWheel) {
         applyDial(dial);
         boolean ready = WatchProtocol.hasVehicleData(vehicle);
         String hero = WatchProtocol.heroDisplay(vehicle, dial);
@@ -484,7 +495,7 @@ final class WatchDashboardViews {
             totalHeroGhostView.setVisibility(View.GONE);
             totalHeroUnitView.setVisibility(View.GONE);
         }
-        WatchProtocol.EnergyBreakdown energy = WatchProtocol.energyBreakdown(vehicle, dial);
+        WatchProtocol.EnergyBreakdown energy = WatchProtocol.energyBreakdown(vehicle, dial, twoWheel);
         boolean breakdownVisible = energy.showsBreakdown();
         electricSummary.setVisibility(breakdownVisible && energy.showElectric() ? View.VISIBLE : View.GONE);
         fuelSummary.setVisibility(breakdownVisible && energy.showFuel() ? View.VISIBLE : View.GONE);
@@ -503,7 +514,7 @@ final class WatchDashboardViews {
         currentMotionLabel = nextMotion;
         String updated = vehicle == null ? "" : vehicle.optString("updatedLabel");
         String nextUpdated = updated.isEmpty() ? "等待车况" : (cached ? "上次 " : "") + updated;
-        String singleRange = WatchProtocol.singleScreenRangeSummary(vehicle, dial);
+        String singleRange = WatchProtocol.singleScreenRangeSummary(vehicle, dial, twoWheel);
         return new VehicleDisplayResult(ready, nextMotion, nextUpdated, singleRange);
     }
 
@@ -592,8 +603,23 @@ final class WatchDashboardViews {
 
     void renderMeta(MetaState state) {
         currentMotionLabel = state.motionLabel();
-        vehicleNameView.setText(state.vehicleName());
-        if (singleVehicleNameView != null) singleVehicleNameView.setText(state.vehicleName());
+        boolean switchable = host.canSwitchVehicles();
+        String titleDisplay = WatchProtocol.formatDisplayTitle(state.vehicleName(), switchable);
+        vehicleNameView.setText(titleDisplay);
+        vehicleNameView.setClickable(switchable);
+        vehicleNameView.setLongClickable(switchable);
+        if (singleVehicleNameView != null) {
+            singleVehicleNameView.setText(titleDisplay);
+            singleVehicleNameView.setClickable(switchable);
+            singleVehicleNameView.setLongClickable(switchable);
+        }
+        if (vehicleSwitchBox != null && vehicleSwitchSummaryView != null) {
+            List<WatchProtocol.VehicleOption> opts = host.availableVehicles();
+            vehicleSwitchBox.setVisibility(switchable ? View.VISIBLE : View.GONE);
+            if (switchable) {
+                vehicleSwitchSummaryView.setText("当前：" + state.vehicleName() + "（共 " + opts.size() + " 辆）");
+            }
+        }
         String readingTime = state.updatedLabel();
         if (!state.linked() && !readingTime.equals("等待车况") && !readingTime.startsWith("上次 ")) {
             readingTime = "上次 " + readingTime;
@@ -939,6 +965,42 @@ final class WatchDashboardViews {
         }
     }
 
+    void chooseVehicleDialog() {
+        List<WatchProtocol.VehicleOption> options = host.availableVehicles();
+        if (options.size() < 2) return;
+        String activeId = host.activeVehicleId();
+        String[] labels = new String[options.size()];
+        for (int i = 0; i < options.size(); i++) {
+            labels[i] = options.get(i).pickerLabel(activeId);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(themeStyles.dialogContext(activity))
+                .setTitle("切换车辆")
+                .setItems(labels, (d, index) -> {
+                    if (index >= 0 && index < options.size()) {
+                        WatchProtocol.VehicleOption target = options.get(index);
+                        host.onSwitchVehicleRequested(target.id(), target.name());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        ThemeDialogs.bindRotaryScroll(dialog, null);
+    }
+
+    private void bindVehicleTitleSwitchInteractions(TextView titleView) {
+        titleView.setOnClickListener(v -> {
+            if (host.canSwitchVehicles()) {
+                chooseVehicleDialog();
+            }
+        });
+        titleView.setOnLongClickListener(v -> {
+            if (!host.canSwitchVehicles()) return false;
+            host.onCycleNextVehicleRequested();
+            return true;
+        });
+        titleView.setClickable(false);
+        titleView.setLongClickable(false);
+    }
+
     private void chooseTextScale() {
         String[] tokens = {
                 WatchProtocol.SCALE_AUTO,
@@ -1120,6 +1182,18 @@ final class WatchDashboardViews {
         settingsContent.addView(text("设置", 21, 18, INK, true));
         settingsContent.addView(text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 12, 11, MUTED, false));
+        vehicleSwitchBox = new LinearLayout(activity);
+        vehicleSwitchBox.setOrientation(LinearLayout.VERTICAL);
+        bindSurface(vehicleSwitchBox, META, 12);
+        vehicleSwitchBox.setPadding(r(10), r(8), r(10), r(8));
+        vehicleSwitchBox.addView(text("切换车辆", 14, 13, INK, true));
+        vehicleSwitchSummaryView = text("", 12, 11, MUTED, false);
+        vehicleSwitchBox.addView(vehicleSwitchSummaryView);
+        vehicleSwitchBox.setOnClickListener(view -> chooseVehicleDialog());
+        vehicleSwitchBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams vsParams = new LinearLayout.LayoutParams(-1, -2);
+        vsParams.topMargin = r(10);
+        settingsContent.addView(vehicleSwitchBox, vsParams);
         LinearLayout themeBox = new LinearLayout(activity);
         themeBox.setOrientation(LinearLayout.VERTICAL);
         bindSurface(themeBox, META, 12);
@@ -1326,6 +1400,7 @@ final class WatchDashboardViews {
         vehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameView.setGravity(Gravity.CENTER);
         if (roundScreen) vehicleNameView.setMaxWidth(r(196));
+        bindVehicleTitleSwitchInteractions(vehicleNameView);
         mileageHeroGroup.addView(vehicleNameView, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout heroNumRow = new LinearLayout(activity);
@@ -1544,6 +1619,7 @@ final class WatchDashboardViews {
         singleVehicleNameView.setGravity(Gravity.CENTER);
         if (roundScreen) singleVehicleNameView.setMaxWidth(r(196));
         singleVehicleNameView.setVisibility(View.GONE);
+        bindVehicleTitleSwitchInteractions(singleVehicleNameView);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-2, -2);
         nameParams.topMargin = r(4);
         page.addView(singleVehicleNameView, nameParams);

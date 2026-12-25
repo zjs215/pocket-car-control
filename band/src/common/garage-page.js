@@ -91,9 +91,49 @@ function assetRequest(type) {
   return type === 'car_image' || type === 'control_icon' || type === THEME_ASSET
 }
 
+const SWITCH_VEHICLE_FEATURE = 'switch_vehicle'
+const CONFIRM_VEHICLE_SWITCH_FEATURE = 'confirm_vehicle_switch'
+const TIER3_CONFIRM_SENTINEL = '__confirm_vehicle_switch__'
+const VEHICLE_ID_RE = /^[A-Za-z0-9_-]{3,48}$/
+
 const REQUEST_FEATURES = {
   refresh: 'refresh', prepare: 'confirm', execute: 'confirm', cancel: 'cancel', car_image: 'car_image',
-  control_icon: 'control_icons', open_phone: 'open_phone'
+  control_icon: 'control_icons', open_phone: 'open_phone',
+  switch_vehicle: SWITCH_VEHICLE_FEATURE, confirm_vehicle_switch: SWITCH_VEHICLE_FEATURE
+}
+
+function parseWireVehicles(raw, activeId) {
+  if (!Array.isArray(raw) || raw.length < 2) return []
+  const seen = {}
+  const out = []
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i]
+    if (!item || typeof item !== 'object') continue
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!VEHICLE_ID_RE.test(id) || seen[id]) continue
+    seen[id] = true
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 16) : '我的座驾'
+    const type = item.type === 'two_wheel' ? 'two_wheel' : 'car'
+    const metric = typeof item.metric === 'string' ? item.metric.trim().slice(0, 16) : ''
+    const guard = typeof item.guard === 'string' ? item.guard.trim() : ''
+    const isActive = !!(activeId && activeId === id)
+    const tags = []
+    tags.push(type === 'two_wheel' ? '两轮' : '汽车')
+    if (metric) tags.push(metric)
+    if (guard === 'tier2_fused') tags.push('异车熔断')
+    else if (guard === 'tier3_confirm') tags.push('待确认')
+    out.push({
+      id,
+      name,
+      type,
+      metric,
+      guard,
+      active: isActive,
+      badgeText: isActive ? '当前' : '切换',
+      subtitle: tags.join(' · ')
+    })
+  }
+  return out.length >= 2 ? out : []
 }
 const WINDOW_ACTIONS = ['window_vent', 'window_open']
 const SWITCH_LABELS = { li_remote: '授权驾驶', li_frunk: '前备厢', li_left: '左侧滑门', li_right: '右侧滑门', li_wheel: '方向盘加热', climate: '空调', heat: '升温', cool: '降温', purify: '净化', defrost: '除霜', engine: '发动机', charge_port: '充电口', sunroof: '天窗', sentry: '哨兵' }
@@ -375,6 +415,12 @@ export function createGaragePage(options = {}) {
     controlsPullProgress: 0,
     refreshing: false,
     vehicleName: DEFAULT_VEHICLE_NAME,
+    vehicleId: '',
+    vehicleType: 'car',
+    vehicleGuard: '',
+    vehicles: [],
+    vehiclePickerOpen: false,
+    switchingVehicleId: '',
     dialScale: 'M',
     showSettings: true,
     brand: 'GALAXY',
@@ -435,6 +481,18 @@ export function createGaragePage(options = {}) {
   computed: {
     appVersionText() {
       return '当前版本 ' + manifest.versionName + '（#' + manifest.versionCode + '）'
+    },
+    canSwitchVehicles() {
+      return !!(this.linked && Array.isArray(this.vehicles) && this.vehicles.length >= 2
+        && this.supportsRequest(SWITCH_VEHICLE_FEATURE))
+    },
+    vehicleTitleDisplay() {
+      if (!this.vehicleName) return ''
+      return this.canSwitchVehicles ? (this.vehicleName + ' ▾') : this.vehicleName
+    },
+    vehicleSwitchSummary() {
+      const count = Array.isArray(this.vehicles) ? this.vehicles.length : 0
+      return '当前：' + (this.vehicleName || DEFAULT_VEHICLE_NAME) + '（共 ' + count + ' 辆）'
     },
     isCircularShell() {
       return this.isCircularProfile()
@@ -884,21 +942,49 @@ export function createGaragePage(options = {}) {
     })
   },
 
+  carImageCacheKey() {
+    return this.vehicleId ? (this.brand + '#' + this.vehicleId) : this.brand
+  },
+
+  lookupCarImageEntry() {
+    const entries = this.carImageCache && this.carImageCache.entries
+    if (!entries) return { key: this.brand, entry: null }
+    const key = this.carImageCacheKey()
+    if (entries[key]) return { key, entry: entries[key] }
+    if (key !== this.brand) {
+      const prefix = this.brand + '#'
+      const allKeys = Object.keys(entries)
+      let hasScopedSibling = false
+      for (let i = 0; i < allKeys.length; i++) {
+        if (allKeys[i].indexOf(prefix) === 0) {
+          hasScopedSibling = true
+          break
+        }
+      }
+      if (!hasScopedSibling && entries[this.brand]) {
+        return { key: this.brand, entry: entries[this.brand] }
+      }
+    }
+    return { key, entry: null }
+  },
+
   syncActiveCachedCarImage() {
-    const entry = this.carImageCache && this.carImageCache.entries && this.carImageCache.entries[this.brand]
-    this.cachedCarImage = entry ? { uri: entry.uri, hash: entry.hash, brand: this.brand } : null
+    const found = this.lookupCarImageEntry()
+    this.cachedCarImage = found.entry ? { uri: found.entry.uri, hash: found.entry.hash, brand: found.key } : null
   },
 
   resolveCarImageCache() {
     if (this.destroyed) return
     this.syncActiveCachedCarImage()
     if (this.carImageHash) return
-    const cached = this.carImageCache.entries[this.brand]
+    const found = this.lookupCarImageEntry()
+    const cached = found.entry
+    const hitKey = found.key
     if (cached && this.failedCarImageHash !== cached.hash) {
-      const idx = this.carImageCache.order.indexOf(this.brand)
+      const idx = this.carImageCache.order.indexOf(hitKey)
       if (idx >= 0 && idx !== this.carImageCache.order.length - 1) {
         this.carImageCache.order.splice(idx, 1)
-        this.carImageCache.order.push(this.brand)
+        this.carImageCache.order.push(hitKey)
       }
       this.carImageHash = cached.hash
       this.carImageUri = cached.uri
@@ -913,7 +999,8 @@ export function createGaragePage(options = {}) {
       return
     }
     const partial = this.carImageCache.partial
-    if (this.imageSync && partial && partial.brand === this.brand
+    const cacheKey = this.carImageCacheKey()
+    if (this.imageSync && partial && (partial.brand === cacheKey || partial.brand === this.brand)
         && partial.hash === this.imageSync.hash && partial.total === this.imageSync.total
         && this.imageSync.chunks.length === 0) {
       this.imageSync.chunks = partial.chunks.slice()
@@ -923,9 +1010,9 @@ export function createGaragePage(options = {}) {
   onCarImageError() {
     if (!this.carImageSrc) return
     if (this.carImageFromCache) {
-      // A missing cache file can be recovered from the next status reply, even if its hash has not changed.
-      delete this.carImageCache.entries[this.brand]
-      const idx = this.carImageCache.order.indexOf(this.brand)
+      const found = this.lookupCarImageEntry()
+      delete this.carImageCache.entries[found.key]
+      const idx = this.carImageCache.order.indexOf(found.key)
       if (idx >= 0) this.carImageCache.order.splice(idx, 1)
       persistCarImageCache(this.carImageCache)
       this.cachedCarImage = null
@@ -1145,6 +1232,10 @@ export function createGaragePage(options = {}) {
     readSnapshot((snapshot, value) => {
       if (this.destroyed || this.hasReply || this.compatibilityNotice) return
       const brand = this.normalizeBrand(snapshot.brand)
+      if (typeof snapshot.vehicleId === 'string' && snapshot.vehicleId.trim()) {
+        this.vehicleId = snapshot.vehicleId.trim()
+      }
+      this.vehicleType = snapshot.vehicleType === 'two_wheel' ? 'two_wheel' : 'car'
       this.externalBrandName = this.displayBrandName(snapshot.brandName)
       if (this.brand !== brand) {
         this.brand = brand
@@ -2012,7 +2103,7 @@ export function createGaragePage(options = {}) {
 
   onHide() {
     if (this.imageSync && this.imageSync.chunks.length > 0 && this.imageSync.chunks.length < this.imageSync.total) {
-      saveCarImageCheckpoint(this.carImageCache, this.brand, this.imageSync)
+      saveCarImageCheckpoint(this.carImageCache, this.carImageCacheKey(), this.imageSync)
     }
     this.stopSession()
     this.scheduleAutoExit()
@@ -2063,6 +2154,10 @@ export function createGaragePage(options = {}) {
     }
     if (this.waitingUnlockToken) {
       this.cancelWaitingUnlock()
+      return true
+    }
+    if (this.vehiclePickerOpen) {
+      this.closeVehiclePicker()
       return true
     }
     if (this.setupGuideOpen) {
@@ -2289,8 +2384,88 @@ export function createGaragePage(options = {}) {
   },
 
   toggleRange() {
-    if (this.confirmTitle || !this.rangeBreakdown.length) return
+    if (this.confirmTitle || this.vehiclePickerOpen || !this.rangeBreakdown.length) return
+    if (this.suppressRangeToggleUntil && Date.now() < this.suppressRangeToggleUntil) {
+      this.suppressRangeToggleUntil = 0
+      return
+    }
     this.showTotalRange = !this.showTotalRange
+  },
+
+  onVehicleTitleClick(event) {
+    if (!this.canSwitchVehicles || this.confirmTitle) return
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+    this.suppressRangeToggleUntil = Date.now() + 450
+    this.openVehiclePicker()
+  },
+
+  onVehicleTitleLongPress(event) {
+    if (!this.canSwitchVehicles || this.confirmTitle || this.busy || this.switchingVehicleId) return
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+    this.suppressRangeToggleUntil = Date.now() + 600
+    const list = this.vehicles || []
+    if (list.length < 2) return
+    let idx = 0
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === this.vehicleId) {
+        idx = i
+        break
+      }
+    }
+    const next = list[(idx + 1) % list.length]
+    if (next) this.requestSwitchVehicle(next.id, next.name)
+  },
+
+  openVehiclePicker() {
+    if (!this.canSwitchVehicles || this.confirmTitle) return
+    this.cancelHold()
+    this.clearControlsPull()
+    this.vehiclePickerOpen = true
+  },
+
+  closeVehiclePicker() {
+    this.vehiclePickerOpen = false
+    this.scheduleFocusActive()
+  },
+
+  selectVehicleFromPicker(targetId) {
+    if (!targetId) return
+    let targetName = ''
+    for (let i = 0; i < (this.vehicles || []).length; i++) {
+      if (this.vehicles[i].id === targetId) {
+        targetName = this.vehicles[i].name
+        break
+      }
+    }
+    this.vehiclePickerOpen = false
+    if (this.settingsOpen) {
+      this.settingsOpen = false
+      this.themeEditorOpen = false
+    }
+    this.requestSwitchVehicle(targetId, targetName)
+  },
+
+  requestSwitchVehicle(targetId, targetName) {
+    if (!targetId || this.busy || this.confirmTitle) return
+    if (!this.linked || !this.handshakeComplete) {
+      this.showToast('请先连接手机后切换车辆')
+      this.vibrateFailure()
+      return
+    }
+    if (targetId === this.vehicleId) {
+      this.showToast('当前已是「' + (targetName || this.vehicleName) + '」')
+      return
+    }
+    this.cancelHold()
+    this.switchingVehicleId = targetId
+    this.available = []
+    this.updateRows()
+    this.vibrateShort()
+    this.showToast('正在切换至「' + (targetName || '目标车辆') + '」…')
+    this.request(SWITCH_VEHICLE_FEATURE, '', targetId)
+    if (!this.pending || this.pending.type !== SWITCH_VEHICLE_FEATURE) {
+      this.switchingVehicleId = ''
+    }
   },
 
   onWatchPageChange(event) {
@@ -2388,7 +2563,7 @@ export function createGaragePage(options = {}) {
   },
 
   canChargeAction(action) {
-    if (!action || this.busy || this.confirmTitle) return false
+    if (!action || this.busy || this.switchingVehicleId || this.vehicleGuard === 'tier3_confirm' || this.confirmTitle) return false
     if (!this.linked || this.controlPending || this.mapped.indexOf(action) < 0) return false
     if (blocksControl(action, this.lynkControlLabels, this.controlStates)) return false
     if (this.mode === 'live' && !this.available.includes(action)
@@ -2524,10 +2699,22 @@ export function createGaragePage(options = {}) {
   },
 
   select(action, fromLongPress = false) {
+    if (this.switchingVehicleId) {
+      this.showToast('正在切换车辆，请稍候…')
+      return
+    }
     if (this.busy || this.confirmTitle) return
     if (!this.linked) {
       this.showToast('请先连接手机')
       this.vibrateFailure()
+      return
+    }
+    if (this.vehicleGuard === 'tier3_confirm' && this.vehicleId) {
+      this.clearToast()
+      this.confirmAction = action || 'lock'
+      this.confirmToken = TIER3_CONFIRM_SENTINEL
+      this.confirmIcon = actionIcon('lock', 'unlock', '', false)
+      this.confirmTitle = '确认官方App已切至「' + (this.vehicleName || '该车') + '」？'
       return
     }
     if (this.controlPending) {
@@ -2567,6 +2754,16 @@ export function createGaragePage(options = {}) {
 
   executeConfirmed(command, skipPulse = false) {
     if (!this.confirmToken) return
+    if (this.confirmToken === TIER3_CONFIRM_SENTINEL) {
+      const targetVid = this.vehicleId
+      this.clearConfirmation()
+      if (!skipPulse) this.vibrateShort()
+      if (targetVid) {
+        this.showToast('正在确认车辆切换…')
+        this.request(CONFIRM_VEHICLE_SWITCH_FEATURE, '', targetVid)
+      }
+      return
+    }
     const action = this.confirmAction
     const token = this.confirmToken
     this.clearConfirmation()
@@ -2578,6 +2775,10 @@ export function createGaragePage(options = {}) {
   cancel() {
     const token = this.confirmToken
     this.clearConfirmation()
+    if (token === TIER3_CONFIRM_SENTINEL) {
+      this.showToast('已取消')
+      return
+    }
     if (token) this.showToast('已取消操作')
     if (token && this.linked && this.connection && this.supportsRequest('cancel')) {
       this.sendRequest({ v: PROTOCOL, id: this.nextId(), type: 'cancel', token })
@@ -2639,7 +2840,11 @@ export function createGaragePage(options = {}) {
     }
     if (type === THEME_ASSET) Object.assign(request, themeRequest(this.themeSync))
     if (action) request.action = action
-    if (token) request.token = token
+    if (type === SWITCH_VEHICLE_FEATURE || type === CONFIRM_VEHICLE_SWITCH_FEATURE) {
+      request.vehicleId = token
+    } else if (token) {
+      request.token = token
+    }
     if (type === 'execute' && this.features) {
       if (this.features.includes(COMPACT_EXECUTE_ACK)) request.compactAck = true
       if (this.features.includes(WAITING_UNLOCK_FEATURE)) request.supportsWaitingUnlock = true
@@ -2660,6 +2865,13 @@ export function createGaragePage(options = {}) {
       if (type === 'hello') this.finishHello()
       else if (type === THEME_ASSET) this.retryThemeChunk()
       else if (assetRequest(type)) this.failAssetSync(type)
+      else if (type === SWITCH_VEHICLE_FEATURE || type === CONFIRM_VEHICLE_SWITCH_FEATURE) {
+        this.switchingVehicleId = ''
+        this.clearRequest()
+        this.vibrateFailure()
+        this.showToast('连接超时，未切换车辆')
+        this.scheduleStatus()
+      }
       else this.disconnect('手机回复超时，请检查连接', 'timeout')
     }, type === 'hello' ? HELLO_TIMEOUT_MS : waitsForRefresh ? 13000 : 8000)
     this.sendRequest(request)
@@ -2718,10 +2930,10 @@ export function createGaragePage(options = {}) {
     return typeof name === 'string' && name.length <= 24 && name.trim() ? name.trim() : '车辆'
   },
 
-  applyBrand(value, name) {
+  applyBrand(value, name, forceVehicleReset = false) {
     const brand = this.normalizeBrand(value)
     this.externalBrandName = this.displayBrandName(name)
-    if (brand === this.brand) {
+    if (!forceVehicleReset && brand === this.brand) {
       if (!this.carImageHash) this.resolveCarImageCache()
       return
     }
@@ -2782,7 +2994,10 @@ export function createGaragePage(options = {}) {
     }
     if (reply && reply.v === PROTOCOL && reply.type === 'config') {
       const hasBrand = typeof reply.brand === 'string' && reply.brand.length > 0
-      const brandChanged = hasBrand && this.normalizeBrand(reply.brand) !== this.brand
+      const pushedVid = typeof reply.vehicleId === 'string' ? reply.vehicleId.trim() : ''
+      const sameBrandVidChanged = !!(pushedVid && this.vehicleId && pushedVid !== this.vehicleId)
+      const brandChanged = (hasBrand && this.normalizeBrand(reply.brand) !== this.brand) || sameBrandVidChanged
+      if (pushedVid) this.vehicleId = pushedVid
       if (brandChanged) {
         this.cancelHold()
         if (this.pending && this.pending.type !== 'hello') {
@@ -2791,7 +3006,7 @@ export function createGaragePage(options = {}) {
         }
       }
       if (hasBrand) {
-        this.applyBrand(reply.brand, reply.brandName)
+        this.applyBrand(reply.brand, reply.brandName, sameBrandVidChanged)
       }
       const prevThemeReport = !LITE ? JSON.stringify(this.themeSyncReport()) : ''
       const prevThemeSync = this.themeSync
@@ -2844,6 +3059,12 @@ export function createGaragePage(options = {}) {
     if (request.type === 'hello') {
       if (reply.type === 'hello-reply' && typeof reply.v === 'number' && typeof reply.protocol === 'number') {
         this.recordEvent('recv', request, 'hello-reply')
+        if (typeof reply.vehicleId === 'string' && reply.vehicleId.trim()) {
+          this.vehicleId = reply.vehicleId.trim()
+        }
+        if (reply.vehicleType === 'two_wheel' || reply.vehicleType === 'car') {
+          this.vehicleType = reply.vehicleType
+        }
         this.applyBrand(reply.brand, reply.brandName)
         this.finishHello(reply)
       }
@@ -2886,11 +3107,11 @@ export function createGaragePage(options = {}) {
       const completedHash = this.imageSync.hash
       const base64Text = this.imageSync.chunks.join('')
       this.imageSync = null
-      const imageBrand = this.brand
-      const previousUri = imageBrand === this.brand ? this.carImageUri : ''
+      const imageKey = this.carImageCacheKey()
+      const previousUri = imageKey === this.carImageCacheKey() ? this.carImageUri : ''
       saveCarImage(completedHash, base64Text, this.carImageCache, previousUri, (uri, savedHash) => {
-        if (this.destroyed || imageBrand !== this.brand) return
-        this.cachedCarImage = { uri, hash: savedHash, brand: imageBrand }
+        if (this.destroyed || imageKey !== this.carImageCacheKey()) return
+        this.cachedCarImage = { uri, hash: savedHash, brand: imageKey }
         this.carImageHash = savedHash
         this.carImageUri = uri
         this.carImageSrc = uri
@@ -2898,7 +3119,7 @@ export function createGaragePage(options = {}) {
         this.failedCarImageHash = ''
         this.carImageFailureHash = ''
         this.carImageFailureCount = 0
-      }, imageBrand)
+      }, imageKey)
       this.continueAssetSync()
       return
     }
@@ -2946,7 +3167,14 @@ export function createGaragePage(options = {}) {
     if (reply.mode !== 'demo' && reply.mode !== 'live') return
     this.recordEvent('recv', request)
     this.reconnectAttempt = 0
-    this.applyBrand(reply.brand, reply.brandName)
+    const nextVid = typeof reply.vehicleId === 'string' ? reply.vehicleId.trim() : ''
+    const sameBrandVidChanged = !!(nextVid && this.vehicleId && nextVid !== this.vehicleId)
+    if (nextVid) this.vehicleId = nextVid
+    this.vehicleType = reply.vehicleType === 'two_wheel' ? 'two_wheel' : 'car'
+    this.vehicleGuard = typeof reply.vehicleGuard === 'string' ? reply.vehicleGuard.trim() : ''
+    this.vehicles = parseWireVehicles(reply.vehicles, this.vehicleId)
+    this.switchingVehicleId = ''
+    this.applyBrand(reply.brand, reply.brandName, sameBrandVidChanged)
     this.refreshBeforePrepare = typeof reply.refreshBeforePrepare === 'boolean'
       ? reply.refreshBeforePrepare : ['LIXIANG', 'CHANGAN'].includes(this.brand)
     this.receiveTheme(reply.theme)
@@ -3018,7 +3246,8 @@ export function createGaragePage(options = {}) {
     if (this.homePhase !== previousHomePhase) this.scheduleFocusActive()
     if (this.mode === 'live') {
       const snapshot = vehicle.updatedAt > 0
-        ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, brandName: this.externalBrandName, mapped: this.mapped,
+        ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, brandName: this.externalBrandName,
+          vehicleId: this.vehicleId, vehicleType: this.vehicleType, mapped: this.mapped,
           vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
         this.dial ? { dial: this.dial } : {},
         this.brand === 'LYNKCO' ? { controlStates: this.controlStates } : {}))
@@ -3066,6 +3295,7 @@ export function createGaragePage(options = {}) {
     } else if (request.type !== 'status') {
       const dispatched = (request.type === 'execute' && reply.status === 'dispatched')
         || (request.type === 'open_phone' && (reply.status === 'opened' || reply.status === 'notified'))
+        || ((request.type === SWITCH_VEHICLE_FEATURE || request.type === CONFIRM_VEHICLE_SWITCH_FEATURE) && reply.status === 'ready')
       let message = reply.message
       if (this.controlPending && (this.phoneConfirmation || reply.status !== 'dispatched')) {
         message = this.controlNotice || '正在同步车况'
@@ -3080,7 +3310,9 @@ export function createGaragePage(options = {}) {
       this.clearToast()
       if (!this.controlPending || this.phoneConfirmation) this.showToast(this.controlNotice)
     }
-    if ((request.type === 'status' || request.type === 'refresh') && !this.controlPending && !this.confirmTitle) {
+    if ((request.type === 'status' || request.type === 'refresh'
+        || request.type === SWITCH_VEHICLE_FEATURE || request.type === CONFIRM_VEHICLE_SWITCH_FEATURE)
+        && !this.controlPending && !this.confirmTitle) {
       if (request.themeSync) {
         const progress = this.themeSyncReport()
         if (progress[1] !== 'syncing' && (progress[0] !== request.themeSync[0] || progress[1] !== request.themeSync[1])) {
@@ -3093,8 +3325,10 @@ export function createGaragePage(options = {}) {
       const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
       if (reply.noCarImage === true && !imageHash) {
         this.imageSync = null
-        const cachedEntry = this.carImageCache.entries[this.brand]
-        const hasBrandPartial = this.carImageCache.partial && this.carImageCache.partial.brand === this.brand
+        const found = this.lookupCarImageEntry()
+        const cachedEntry = found.entry
+        const hasBrandPartial = this.carImageCache.partial
+          && (this.carImageCache.partial.brand === found.key || this.carImageCache.partial.brand === this.brand)
         if (this.carImageSrc || this.carImageHash || cachedEntry || hasBrandPartial) {
           const staleUri = this.carImageUri || (cachedEntry && cachedEntry.uri) || ''
           this.carImageHash = ''
@@ -3102,7 +3336,7 @@ export function createGaragePage(options = {}) {
           this.carImageSrc = ''
           this.carImageFromCache = false
           this.cachedCarImage = null
-          clearCachedCarImage(this.carImageCache, this.brand, staleUri)
+          clearCachedCarImage(this.carImageCache, found.key, staleUri)
         }
       } else if (this.supportsRequest('car_image') && imageHash && imageChunks > 0
           && imageHash !== this.carImageHash && imageHash !== this.failedCarImageHash) {
@@ -3110,11 +3344,13 @@ export function createGaragePage(options = {}) {
           this.imageSync.paused = false
         } else {
           const partial = this.carImageCache.partial
-          const resumedChunks = partial && partial.brand === this.brand
+          const cacheKey = this.carImageCacheKey()
+          const resumedChunks = partial && (partial.brand === cacheKey || partial.brand === this.brand)
             && partial.hash === imageHash && partial.total === imageChunks
             ? partial.chunks.slice() : []
-          if (partial && partial.brand === this.brand && (partial.hash !== imageHash || partial.total !== imageChunks)) {
-            saveCarImageCheckpoint(this.carImageCache, this.brand, null)
+          if (partial && (partial.brand === cacheKey || partial.brand === this.brand)
+              && (partial.hash !== imageHash || partial.total !== imageChunks)) {
+            saveCarImageCheckpoint(this.carImageCache, cacheKey, null)
           }
           this.imageSync = { hash: imageHash, total: imageChunks, chunks: resumedChunks, paused: false }
         }
@@ -3359,7 +3595,7 @@ export function createGaragePage(options = {}) {
     if (this.electric !== '—') {
       readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricPercent })
     }
-    if (this.fuel !== '—') {
+    if (this.vehicleType !== 'two_wheel' && this.fuel !== '—') {
       readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelPercent })
     }
     this.rangeBreakdown = readings

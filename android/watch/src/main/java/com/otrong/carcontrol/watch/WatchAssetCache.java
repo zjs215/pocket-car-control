@@ -309,6 +309,20 @@ final class WatchAssetCache {
         }
     }
 
+    static String carCacheKey(String brand, String vehicleId) {
+        String safeBrand = (brand == null || brand.isEmpty()) ? "GALAXY" : brand;
+        String safeVid = vehicleId == null ? "" : vehicleId.trim();
+        return safeVid.isEmpty() ? safeBrand : (safeBrand + "#" + safeVid);
+    }
+
+    boolean clearCachedCarImageForVehicle(String brand, String vehicleId) {
+        boolean cleared = clearCachedCarImageForBrand(carCacheKey(brand, vehicleId));
+        if (vehicleId != null && !vehicleId.trim().isEmpty()) {
+            cleared = clearCachedCarImageForBrand(brand) || cleared;
+        }
+        return cleared;
+    }
+
     boolean clearCachedCarImageForBrand(String brand) {
         resetImageSync();
         boolean cleared = !carImageHash.isEmpty();
@@ -363,6 +377,10 @@ final class WatchAssetCache {
     }
 
     CompletedCarImage finishCarImageSync(String brand) {
+        return finishCarImageSync(brand, "");
+    }
+
+    CompletedCarImage finishCarImageSync(String brand, String vehicleId) {
         String completedHash = imageSyncHash;
         String joined = String.join("", imageSyncChunks);
         resetImageSync();
@@ -377,10 +395,10 @@ final class WatchAssetCache {
             try (FileOutputStream out = new FileOutputStream(target)) {
                 out.write(png);
             }
-            String activeBrand = (brand == null || brand.isEmpty()) ? "GALAXY" : brand;
+            String cacheKey = carCacheKey(brand, vehicleId);
             LinkedHashMap<String, CachedCarEntry> index = readCarImageIndex();
             List<String> stalePaths = recordBrandCarEntry(
-                    index, activeBrand, completedHash, target.getAbsolutePath(), MAX_CAR_IMAGE_BRANDS);
+                    index, cacheKey, completedHash, target.getAbsolutePath(), MAX_CAR_IMAGE_BRANDS);
             for (String stalePath : stalePaths) {
                 //noinspection ResultOfMethodCallIgnored
                 new File(stalePath).delete();
@@ -400,13 +418,31 @@ final class WatchAssetCache {
     }
 
     Bitmap loadCachedCarImage(String brand) {
+        return loadCachedCarImage(brand, "");
+    }
+
+    Bitmap loadCachedCarImage(String brand, String vehicleId) {
         if (brand == null || brand.isEmpty()) return null;
         LinkedHashMap<String, CachedCarEntry> index = readCarImageIndex();
-        CachedCarEntry entry = index.get(brand);
+        String key = carCacheKey(brand, vehicleId);
+        CachedCarEntry entry = index.get(key);
+        if (entry == null && !key.equals(brand)) {
+            boolean hasVehicleScopedSibling = false;
+            String prefix = brand + "#";
+            for (String existingKey : index.keySet()) {
+                if (existingKey != null && existingKey.startsWith(prefix)) {
+                    hasVehicleScopedSibling = true;
+                    break;
+                }
+            }
+            if (!hasVehicleScopedSibling) {
+                entry = index.get(brand);
+            }
+        }
         if (entry == null) return null;
         File file = new File(entry.path());
         if (!file.isFile()) {
-            index.remove(brand);
+            index.remove(key);
             writeCarImageIndex(index);
             return null;
         }

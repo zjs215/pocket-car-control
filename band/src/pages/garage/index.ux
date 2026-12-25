@@ -18,7 +18,7 @@
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
-            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}">{{ vehicleName }}</text>
+            <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="vehicle-motion-tag" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ motionDotColor }}"></div>
               <text class="{{ ui.motion + themeMuted }}">{{ motion }}</text>
@@ -107,7 +107,7 @@
     </scroll>
     <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}">
       <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
-        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}">{{ vehicleName }}</text>
+        <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
           <text class="{{ 'round-total' + (hasRealCarImage ? '' : ' round-total-no-car') + dialRoundTotalScale }}">续航 {{ total }}{{ total === '—' ? '' : totalUnit }}</text>
@@ -158,7 +158,7 @@
          focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}">
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{ 'square-model' + dialSquareModelScale + themeInk }}">{{ vehicleName }}</text>
+          <text class="{{ 'square-model' + dialSquareModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
           <div class="square-utility square-refresh" @click="refresh">
             <image class="square-icon" src="{{ themeIconPath + 'refresh.png' }}"></image>
             <text class="{{ 'square-refresh-text' + themeMuted }}">{{ refreshText }}</text>
@@ -243,14 +243,14 @@
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
-            <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}">{{ vehicleName }}</text>
+            <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="watch-connection" @click="refresh">
               <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
               <text class="watch-connection-text">{{ modeLabel }}</text>
             </div>
           </div>
           <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
-            <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}">{{ vehicleName }}</text>
+            <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="watch-hero-num-row">
               <text class="{{ watchHomeUi.heroUnitGhost }}">{{ totalUnit || '\u00a0km' }}</text>
               <text class="{{ watchHomeUi.hero + (hasRealCarImage ? '' : ' watch-hero-no-car' + (layoutProfile === 'rect' || layoutProfile === 'capsule' ? ' watch-hero-tall-no-car' : '')) + dialWatchHeroScale }}">{{ total }}</text>
@@ -342,6 +342,19 @@
         <div class="{{ watchPage === 1 ? 'watch-pager-dot watch-pager-active' : 'watch-pager-dot' }}" @click="setWatchPage(1)"></div>
       </div>
     </stack>
+    <scroll id="vehiclePickerScroll" class="{{ 'vehicle-picker-overlay' + (themeDay ? ' vehicle-picker-overlay-day' : '') }}" scroll-y="true" focusable="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
+      <div class="{{ 'vehicle-picker-sheet' + (layoutProfile === 'circle' ? ' vehicle-picker-sheet-dial' : (layoutProfile === 'capsule' ? ' vehicle-picker-sheet-capsule' : '')) }}">
+        <text class="{{ 'vehicle-picker-title' + themeInk }}">切换车辆</text>
+        <div class="{{ 'vehicle-picker-row' + ($item.active ? (themeDay ? ' vehicle-picker-row-active-day' : ' vehicle-picker-row-active') : (themeDay ? ' vehicle-picker-row-day' : '')) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+          <div class="{{ layoutProfile === 'capsule' ? 'vehicle-picker-copy vehicle-picker-copy-wide' : 'vehicle-picker-copy' }}">
+            <text class="{{ 'vehicle-picker-name' + themeInk }}">{{ $item.name }}</text>
+            <text class="{{ 'vehicle-picker-sub' + themeMuted }}">{{ $item.subtitle }}</text>
+          </div>
+          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : '') }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
+        </div>
+        <text class="{{ 'vehicle-picker-close' + themeInk + themeControl }}" @click="closeVehiclePicker">返回</text>
+      </div>
+    </scroll>
     <div class="{{ 'guide-overlay' + themeStage }}" if="{{ setupGuideOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="{{ 'guide-card' + themeControl }}">
         <text class="{{ 'guide-title' + themeInk }}">手机端设置指引</text>
@@ -370,6 +383,10 @@
       <div class="{{ ui.settingsScreen }}">
         <text class="{{ ui.settingsTitle + themeInk }}">设置</text>
         <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ appVersionText }}</text>
+        <div class="{{ ui.diagnostics + ' theme-settings-entry' + themeControl }}" if="{{ canSwitchVehicles }}" @click="openVehiclePicker">
+          <text class="{{ ui.diagnosticsTitle + themeInk }}">切换车辆</text>
+          <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ vehicleSwitchSummary }}</text>
+        </div>
         <div class="{{ ui.diagnostics + ' theme-settings-entry' + themeControl }}" if="{{ canEditTheme }}" @click="openThemeEditor">
           <text class="{{ ui.diagnosticsTitle + themeInk }}">外观主题</text>
           <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ themeSummary }}</text>
