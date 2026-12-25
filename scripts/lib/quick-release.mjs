@@ -433,6 +433,59 @@ export function buildQuickReleasePlan({
   };
 }
 
+
+export const VERSION_ONLY_ALLOWED_FILES = Object.freeze([
+  'CHANGELOG.md',
+  'android/app/build.gradle',
+  'android/watch/build.gradle',
+  'android/installer/build.gradle',
+  'band/src/manifest.json',
+  'band/lite-version.json',
+  'band/package.json',
+  'vivo/watch/src/manifest.json',
+  'vivo/watch/package.json',
+]);
+
+const GRADLE_VERSION_DIFF_RE = /^[+-]\s*(versionCode\s+\d+|versionName\s+'[^']+')\s*$/;
+const JSON_VERSION_DIFF_RE = /^[+-]\s*"(versionName|versionCode|version)"\s*:\s*("[^"]*"|\d+),?\s*$/;
+
+/**
+ * Determine whether a git diff contains ONLY version metadata / CHANGELOG.md changes.
+ * Returns { versionOnly: boolean, reason: string, files: string[] }.
+ */
+export function isVersionMetadataOnlyChange({ files, diffByFile = {} }) {
+  const list = Array.isArray(files) ? files.map((f) => String(f).trim()).filter(Boolean) : [];
+  if (list.length === 0) {
+    return { versionOnly: false, reason: 'no_changed_files', files: [] };
+  }
+  const allowed = new Set(VERSION_ONLY_ALLOWED_FILES);
+  const disallowed = list.filter((f) => !allowed.has(f));
+  if (disallowed.length > 0) {
+    return {
+      versionOnly: false,
+      reason: `non_version_file:${disallowed[0]}`,
+      files: list,
+    };
+  }
+  for (const file of list) {
+    if (file === 'CHANGELOG.md') continue;
+    const diff = String(diffByFile[file] ?? '');
+    const changedLines = diff
+      .split(/\r?\n/)
+      .filter((line) => (line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---')));
+    if (changedLines.length === 0) {
+      return { versionOnly: false, reason: `missing_diff:${file}`, files: list };
+    }
+    const lineRe = file.endsWith('.gradle') ? GRADLE_VERSION_DIFF_RE : JSON_VERSION_DIFF_RE;
+    for (const line of changedLines) {
+      if (!lineRe.test(line)) {
+        return { versionOnly: false, reason: `non_version_hunk:${file}`, files: list };
+      }
+    }
+  }
+  return { versionOnly: true, reason: 'version_metadata_only', files: list };
+}
+
 function parseCliArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -517,6 +570,34 @@ function runCli() {
     return;
   }
 
+  if (subcmd === 'check-version-only') {
+    const base = args.base;
+    const head = args.head || 'HEAD';
+    if (!base) {
+      throw new Error('check-version-only 需要传入 --base <ref>');
+    }
+    const filesRaw = execFileSync('git', ['diff', '--name-only', `${base}...${head}`], {
+      cwd: args.root || process.cwd(),
+      encoding: 'utf8',
+    });
+    const files = filesRaw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const diffByFile = {};
+    for (const file of files) {
+      if (file === 'CHANGELOG.md') continue;
+      diffByFile[file] = execFileSync('git', ['diff', '-U0', `${base}...${head}`, '--', file], {
+        cwd: args.root || process.cwd(),
+        encoding: 'utf8',
+      });
+    }
+    const result = isVersionMetadataOnlyChange({ files, diffByFile });
+    const outPath = args['github-output'] || process.env.GITHUB_OUTPUT;
+    if (outPath) {
+      fs.appendFileSync(outPath, `version_only=${result.versionOnly ? 'true' : 'false'}\n`, 'utf8');
+    }
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
   if (subcmd === 'verify-sums') {
     const sumPath = args.file || path.join(args.dir || '.', 'SHA256SUMS.txt');
     const entries = verifyChecksumsFile(sumPath);
@@ -524,7 +605,7 @@ function runCli() {
     return;
   }
 
-  throw new Error('用法: node scripts/lib/quick-release.mjs <plan|bump|verify-sums> [options]');
+  throw new Error('用法: node scripts/lib/quick-release.mjs <plan|bump|verify-sums|check-version-only> [options]');
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

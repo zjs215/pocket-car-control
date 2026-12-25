@@ -39,3 +39,10 @@
 - 确认目标 GitHub Release 已创建且含完整安装包与 `SHA256SUMS.txt`。
 - 若启用官网同步，确认 `release-cf.yml` 完成并核验 `https://otrong.com/api/releases` 与 `https://car.otrong.com/latest.json`（及 `vivo/latest.json`）。
 - 本地校验脚本与单测：`node --test scripts/test-quick-release.mjs`。
+
+## 纯版本号 PR 的 CI 加速（保持必过检查 `build` 为绿）
+
+`Protect main` 规则集将 `build` 设为必过状态检查（required status check）。为避免纯升号 / `CHANGELOG.md` PR（如 `release/*`）重复耗时约 7–8 分钟重跑完整 Android/穿戴构建，`.github/workflows/build.yml` 在 `pull_request` 事件下调用 `quick-release.mjs check-version-only` 进行严格判定：
+
+- **仅当**全部改动文件严格限定在 `CHANGELOG.md` 与各通道版本文件白名单内，且非 `CHANGELOG.md` 文件的每一行 diff **仅修改** `versionCode` / `versionName` / `"version"` 时，跳过重型 Android SDK 安装与 `build.ps1` 构建，仅运行秒级 Node 校验单测并正常报告 `build` = `success`。
+- 涉及任何代码、依赖、权限、构建配置或 `push` 到 `main` 时，仍完整执行全量 `Build and test`，不削弱任何检查。

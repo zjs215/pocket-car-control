@@ -19,6 +19,7 @@ import {
   readChannelVersionFromDir,
   verifyChecksumsFile,
   buildQuickReleasePlan,
+  isVersionMetadataOnlyChange,
 } from './lib/quick-release.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -277,4 +278,66 @@ test('CLI plan dry-run works on real repository without modifying files', () => 
   assert.equal(plan.sourceVersion, '0.10.4');
   assert.equal(plan.targetTag, 'phone-v99.0.0');
   assert.ok(plan.targetVersionCode > plan.latestVersionCode);
+});
+
+test('isVersionMetadataOnlyChange allows pure version/CHANGELOG bumps and rejects any code or dependency diff', () => {
+  const ok = isVersionMetadataOnlyChange({
+    files: ['android/app/build.gradle', 'band/src/manifest.json', 'CHANGELOG.md'],
+    diffByFile: {
+      'android/app/build.gradle': [
+        '--- a/android/app/build.gradle',
+        '+++ b/android/app/build.gradle',
+        '@@ -10,2 +10,2 @@',
+        '-        versionCode 235',
+        '+        versionCode 236',
+        "-        versionName '0.10.5'",
+        "+        versionName '0.10.6'",
+      ].join('\n'),
+      'band/src/manifest.json': [
+        '--- a/band/src/manifest.json',
+        '+++ b/band/src/manifest.json',
+        '@@ -3,2 +3,2 @@',
+        '-  "versionName": "0.9.6",',
+        '+  "versionName": "0.9.7",',
+        '-  "versionCode": 160,',
+        '+  "versionCode": 161,',
+      ].join('\n'),
+    },
+  });
+  assert.equal(ok.versionOnly, true);
+
+  const nonAllowedFile = isVersionMetadataOnlyChange({
+    files: ['android/app/build.gradle', 'android/app/src/main/java/Foo.java'],
+    diffByFile: {},
+  });
+  assert.equal(nonAllowedFile.versionOnly, false);
+  assert.match(nonAllowedFile.reason, /^non_version_file:/);
+
+  const gradleDepChange = isVersionMetadataOnlyChange({
+    files: ['android/app/build.gradle'],
+    diffByFile: {
+      'android/app/build.gradle': [
+        '-        versionCode 235',
+        '+        versionCode 236',
+        "+        implementation 'com.example:lib:1.0'",
+      ].join('\n'),
+    },
+  });
+  assert.equal(gradleDepChange.versionOnly, false);
+  assert.match(gradleDepChange.reason, /^non_version_hunk:/);
+
+  const jsonExtraKey = isVersionMetadataOnlyChange({
+    files: ['band/src/manifest.json'],
+    diffByFile: {
+      'band/src/manifest.json': [
+        '-  "minPlatformVersion": 1,',
+        '+  "minPlatformVersion": 2,',
+      ].join('\n'),
+    },
+  });
+  assert.equal(jsonExtraKey.versionOnly, false);
+  assert.match(jsonExtraKey.reason, /^non_version_hunk:/);
+
+  const empty = isVersionMetadataOnlyChange({ files: [], diffByFile: {} });
+  assert.equal(empty.versionOnly, false);
 });
