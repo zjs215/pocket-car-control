@@ -1082,3 +1082,213 @@ test('charging ETA phrases use purple motion dot and survive minimal dial meta w
   assert.equal(renders.at(-1).motionDotColor, '#8999a6')
   ctrl.onDestroy()
 })
+
+test('multi-vehicle garage picker, transition control lock, two-wheel fuel bar suppression, and Tier-3 switch confirmation work end-to-end', () => {
+  const h = createHarness({ appVersion: '0.9.0', appVersionCode: 10 })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    phoneApp: '0.10.2',
+    protocol: 1,
+    brand: 'DEEPAL_EXTERNAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_s07',
+    vehicleType: 'car',
+    features: ['confirm', 'cancel', 'refresh', 'band_display', 'compact_execute_ack', 'switch_vehicle']
+  })
+
+  // 1. Single-vehicle status reply -> zero multi-car UI clutter
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL_EXTERNAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_s07',
+    vehicleType: 'car',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'trunk'],
+    available: ['lock', 'trunk'],
+    vehicle: { totalKm: 480, electricKm: 180, electricPercent: 80, fuelKm: 300, fuelPercent: 60, updatedAt: 1700002000000 }
+  })
+  assert.equal(h.getRender().canSwitchVehicles, false)
+  assert.equal(h.getRender().vehicleTitleDisplay, '深蓝 S07')
+  assert.equal(h.controller.openVehiclePicker(), false)
+
+  // 2. Multi-vehicle status reply (4-wheel car + 2-wheel Ninebot scooter + twin Deepal)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: 'st_multi',
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL_EXTERNAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_s07',
+    vehicleType: 'car',
+    vehicleName: '深蓝 S07',
+    mapped: ['lock', 'trunk'],
+    available: ['lock', 'trunk'],
+    vehicles: [
+      { id: 'veh_s07', name: '深蓝 S07', type: 'car', metric: '480 km' },
+      { id: 'veh_ninebot', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
+      { id: 'veh_s07_twin', name: '家里 S07', type: 'car', metric: '410 km', guard: 'tier3_confirm' }
+    ],
+    vehicle: { totalKm: 480, electricKm: 180, electricPercent: 80, fuelKm: 300, fuelPercent: 60, updatedAt: 1700002000000 }
+  })
+
+  let st = h.getRender()
+  assert.equal(st.canSwitchVehicles, true)
+  assert.equal(st.vehicleTitleDisplay, '深蓝 S07 ▾')
+  assert.equal(st.vehicleSwitchSummary, '深蓝 S07（共 3 辆）')
+  assert.equal(st.vehicles.length, 3)
+  assert.equal(st.vehicles[0].active, true)
+  assert.equal(st.vehicles[1].subtitle, '两轮 · 68 km')
+  assert.equal(st.vehicles[2].subtitle, '四轮 · 410 km · 待确认车型')
+
+  // Opening settings & switching to vehicle picker closes settings cleanly
+  h.controller.openSettings()
+  assert.equal(h.getRender().settingsOpen, true)
+  assert.equal(h.controller.openVehiclePicker(), true)
+  assert.equal(h.getRender().vehiclePickerOpen, true)
+  assert.equal(h.getRender().settingsOpen, false)
+
+  // Selecting current active vehicle closes picker without wire traffic
+  const beforeNoop = h.outbound.length
+  assert.equal(h.controller.selectVehicle('veh_s07'), false)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+  assert.equal(h.outbound.length, beforeNoop)
+
+  // 3. Switch to two-wheel scooter -> transition lock blocks control dispatch & absorbs mid-switch config push
+  h.controller.openVehiclePicker()
+  assert.equal(h.controller.selectVehicle('veh_ninebot'), true)
+  const switchReq = h.outbound.at(-1)
+  assert.equal(switchReq.type, 'switch_vehicle')
+  assert.equal(switchReq.vehicleId, 'veh_ninebot')
+  assert.equal(h.getRender().switchingVehicleId, 'veh_ninebot')
+  assert.equal(h.getRender().slots[0].ready, false)
+  assert.equal(h.getRender().slots[0].hint, '切换中')
+
+  const countDuringLock = h.outbound.length
+  h.controller.tapSlot('lock')
+  assert.equal(h.outbound.length, countDuringLock, 'must block control prepare during vehicle switch')
+  assert.equal(h.getRender().toastText, '正在切换车辆，请稍候')
+
+  // Phone switchToVehicle broadcasts config push right before switch_vehicle reply
+  h.controller.onPhoneMessage({
+    v: 1,
+    type: 'config',
+    brand: 'NINEBOT',
+    brandName: '九号出行',
+    vehicleId: 'veh_ninebot',
+    vehicleType: 'two_wheel'
+  })
+  assert.equal(h.outbound.length, countDuringLock, 'mid-switch config push must not emit redundant status')
+
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: switchReq.id,
+    type: 'reply',
+    status: 'ready',
+    message: '已切换至九号 M95c',
+    brand: 'NINEBOT',
+    brandName: '九号出行',
+    vehicleId: 'veh_ninebot',
+    vehicleType: 'two_wheel',
+    vehicleName: '九号 M95c',
+    mapped: ['lock', 'trunk'],
+    available: ['lock', 'trunk'],
+    vehicles: [
+      { id: 'veh_s07', name: '深蓝 S07', type: 'car', metric: '480 km' },
+      { id: 'veh_ninebot', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
+      { id: 'veh_s07_twin', name: '家里 S07', type: 'car', metric: '410 km', guard: 'tier3_confirm' }
+    ],
+    vehicle: {
+      electricKm: 68,
+      electricPercent: 86,
+      fuelKm: 999,
+      fuelPercent: 50,
+      motion: '已设防',
+      updatedAt: 1700002050000,
+      updatedLabel: '刚刚'
+    }
+  })
+
+  st = h.getRender()
+  assert.equal(st.switchingVehicleId, '')
+  assert.equal(st.vehicleId, 'veh_ninebot')
+  assert.equal(st.vehicleType, 'two_wheel')
+  assert.equal(st.toastText, '已切换至九号 M95c')
+  assert.equal(st.energyItems.length, 1, 'two_wheel vehicle must never render fuel energy bar')
+  assert.equal(st.energyItems[0].id, 'electric')
+
+  // 4. Long-press quick cycle advances to Tier-3 twin vehicle and enforces confirm_vehicle_switch
+  assert.equal(h.controller.cycleNextVehicle(), true)
+  const cycleReq = h.outbound.at(-1)
+  assert.equal(cycleReq.type, 'switch_vehicle')
+  assert.equal(cycleReq.vehicleId, 'veh_s07_twin')
+
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: cycleReq.id,
+    type: 'reply',
+    status: 'ready',
+    message: '已切换至家里 S07',
+    brand: 'DEEPAL_EXTERNAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_s07_twin',
+    vehicleType: 'car',
+    vehicleGuard: 'tier3_confirm',
+    vehicleName: '家里 S07',
+    mapped: ['lock'],
+    available: [],
+    controlNotice: '请在官方 App 确认当前车辆后解除锁定',
+    vehicles: [
+      { id: 'veh_s07', name: '深蓝 S07', type: 'car', metric: '480 km' },
+      { id: 'veh_ninebot', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
+      { id: 'veh_s07_twin', name: '家里 S07', type: 'car', metric: '410 km', guard: 'tier3_confirm' }
+    ],
+    vehicle: { totalKm: 410, electricPercent: 72, updatedAt: 1700002080000, updatedLabel: '12:00' }
+  })
+
+  assert.equal(h.getRender().vehicleGuard, 'tier3_confirm')
+  assert.equal(h.getRender().slots[0].hint, '点此确认车型')
+
+  // Tapping locked control slot opens Tier-3 vehicle confirmation overlay
+  h.controller.tapSlot('lock')
+  assert.equal(h.getRender().confirmVisible, true)
+  assert.equal(h.getRender().confirmActionLabel, '确认当前车型')
+
+  h.controller.confirmExecute()
+  const cfmReq = h.outbound.at(-1)
+  assert.equal(cfmReq.type, 'confirm_vehicle_switch')
+  assert.equal(cfmReq.vehicleId, 'veh_s07_twin')
+
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: cfmReq.id,
+    type: 'reply',
+    status: 'ready',
+    message: '已确认切换至家里 S07',
+    brand: 'DEEPAL_EXTERNAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_s07_twin',
+    vehicleType: 'car',
+    vehicleName: '家里 S07',
+    mapped: ['lock'],
+    available: ['lock'],
+    vehicles: [
+      { id: 'veh_s07', name: '深蓝 S07', type: 'car', metric: '480 km' },
+      { id: 'veh_ninebot', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
+      { id: 'veh_s07_twin', name: '家里 S07', type: 'car', metric: '410 km' }
+    ],
+    vehicle: { totalKm: 410, electricPercent: 72, updatedAt: 1700002090000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.getRender().confirmVisible, false)
+  assert.equal(h.getRender().vehicleGuard, '')
+  assert.equal(h.getRender().slots[0].ready, true)
+})

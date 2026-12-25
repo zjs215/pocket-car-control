@@ -8,6 +8,8 @@ export const PHONE_CONFIRM_POLL_MS = 2500
 export const REQUEST_TIMEOUT_MS = 9500
 export const HOLD_STEP_MS = 140
 export const HOLD_STEPS = 5
+export const TIER3_CONFIRM_TOKEN = '__tier3_confirm_vehicle_switch__'
+export const TIER3_CONFIRM_ACTION = '__confirm_vehicle_switch__'
 
 export const ACTIONS = [
   ['lock', '车锁'],
@@ -38,6 +40,8 @@ export const ACTIONS = [
   ['lynk_ccqk', '功能4']
 ]
 
+const VEHICLE_ID_RE = /^[A-Za-z0-9_-]{3,48}$/
+const MAX_GARAGE_VEHICLES = 6
 const WINDOW_ACTIONS = ['window_vent', 'window_open']
 const SWITCH_LABELS = {
   li_remote: '授权驾驶',
@@ -59,6 +63,56 @@ const SWITCH_LABELS = {
 const BUILTIN_REQUIRED_STATUS = ['GALAXY', 'GEELY']
 const UNLOCKED_MOTION = /车锁未关|未上锁|未锁车|未闭锁|车门未锁/
 const ALERT_MOTION_RE = /未驻车|未停车|未关|未闭|未锁|开启|打开|已开|充电|充满|快充|慢充|超充|补能|已插枪|行驶|驾驶|移动|异常|故障|告警|警告/
+
+export function isValidVehicleId(value) {
+  return typeof value === 'string' && VEHICLE_ID_RE.test(value)
+}
+
+export function normalizeVehicleType(value) {
+  return value === 'two_wheel' ? 'two_wheel' : 'car'
+}
+
+export function normalizeVehicleGuard(value) {
+  return value === 'tier2_fused' || value === 'tier3_confirm' ? value : ''
+}
+
+function buildVehicleSubtitle(type, metric, guard) {
+  const parts = [type === 'two_wheel' ? '两轮' : '四轮']
+  if (metric) parts.push(metric)
+  if (guard === 'tier2_fused') parts.push('防串车保护')
+  else if (guard === 'tier3_confirm') parts.push('待确认车型')
+  return parts.join(' · ')
+}
+
+export function parseWearVehicleList(rawList, activeId, switchingId) {
+  if (!Array.isArray(rawList) || rawList.length < 2) return []
+  const out = []
+  const seen = {}
+  for (let i = 0; i < rawList.length && out.length < MAX_GARAGE_VEHICLES; i++) {
+    const item = rawList[i]
+    if (!item || typeof item !== 'object' || !isValidVehicleId(item.id) || seen[item.id]) continue
+    seen[item.id] = true
+    const name = typeof item.name === 'string' && item.name.trim()
+      ? item.name.trim().slice(0, 16)
+      : '我的座驾'
+    const type = normalizeVehicleType(item.type)
+    const brandId = typeof item.brand === 'string' ? item.brand : ''
+    const metric = typeof item.metric === 'string' ? item.metric.trim().slice(0, 18) : ''
+    const guard = normalizeVehicleGuard(item.guard)
+    out.push({
+      id: item.id,
+      name: name,
+      type: type,
+      brand: brandId,
+      metric: metric,
+      guard: guard,
+      subtitle: buildVehicleSubtitle(type, metric, guard),
+      active: !!activeId && item.id === activeId,
+      switching: !!switchingId && item.id === switchingId
+    })
+  }
+  return out.length >= 2 ? out : []
+}
 
 export function maxHomeActions(brand, dial) {
   if (brand === 'JIYUE') return 5
@@ -155,16 +209,17 @@ function isExecutionSuccessStatus(status) {
   return status === 'dispatched' || status === 'waiting_unlock' || status === 'triggered' || status === 'ok' || status === 'ready'
 }
 
-export function formatVehicleDisplay(rawVehicle, brand, dial) {
+export function formatVehicleDisplay(rawVehicle, brand, dial, vehicleType) {
   const data = rawVehicle && typeof rawVehicle === 'object' ? rawVehicle : {}
+  const isTwoWheel = vehicleType === 'two_wheel'
   const totalKm = validKm(data.totalKm)
   const rawElectricKm = validKm(data.electricKm)
   const electricKm = rawElectricKm !== null
     ? rawElectricKm
     : (dial && typeof dial === 'object' ? validKm(dial.evKm) : null)
-  const fuelKm = validKm(data.fuelKm)
+  const fuelKm = isTwoWheel ? null : validKm(data.fuelKm)
   const electricPercent = validPercent(data.electricPercent)
-  const fuelPercent = validPercent(data.fuelPercent)
+  const fuelPercent = isTwoWheel ? null : validPercent(data.fuelPercent)
   const showBars = !(dial && dial.bars === false)
 
   let heroValue = '—'
@@ -199,7 +254,7 @@ export function formatVehicleDisplay(rawVehicle, brand, dial) {
       hasBar: electricPercent !== null
     })
   }
-  if (showBars && (fuelKm !== null || fuelPercent !== null)) {
+  if (showBars && !isTwoWheel && (fuelKm !== null || fuelPercent !== null)) {
     const label = fuelKm !== null
       ? ('油 ' + fuelKm + ' km' + (fuelPercent !== null ? ' · ' + fuelPercent + '%' : ''))
       : ('油量 ' + fuelPercent + '%')
@@ -282,6 +337,16 @@ export function createWearGarageSession(options) {
   const notConnectedToast = cfg.notConnectedToast || '请先连接手机端口袋车控'
   const disconnectedConfirmToast = cfg.disconnectedConfirmToast || '连接已断开，操作已取消'
 
+  if (typeof view.vehicleId !== 'string') view.vehicleId = ''
+  if (typeof view.vehicleType !== 'string') view.vehicleType = 'car'
+  if (typeof view.vehicleGuard !== 'string') view.vehicleGuard = ''
+  if (!Array.isArray(view.vehicles)) view.vehicles = []
+  if (typeof view.canSwitchVehicles !== 'boolean') view.canSwitchVehicles = false
+  if (typeof view.vehicleTitleDisplay !== 'string') view.vehicleTitleDisplay = view.vehicleName || '我的座驾'
+  if (typeof view.vehicleSwitchSummary !== 'string') view.vehicleSwitchSummary = ''
+  if (typeof view.vehiclePickerOpen !== 'boolean') view.vehiclePickerOpen = false
+  if (typeof view.switchingVehicleId !== 'string') view.switchingVehicleId = ''
+
   let seq = 1
   let visible = false
   let handshakeDone = false
@@ -298,11 +363,13 @@ export function createWearGarageSession(options) {
   let features = ['confirm', 'cancel', 'refresh']
   let brand = ''
   let brandName = ''
+  let vehicleId = isValidVehicleId(view.vehicleId) ? view.vehicleId : ''
+  let vehicleType = normalizeVehicleType(view.vehicleType)
+  let vehicleGuard = normalizeVehicleGuard(view.vehicleGuard)
+  let vehicles = view.vehicles
+  let switchingVehicleId = ''
   let pendingReq = null
   let autoExecuteAction = ''
-  let lastSentExecuteToken = ''
-  let waitingUnlockToken = ''
-  let waitingUnlockTimer = null
   let requestTimer = null
   let pollTimer = null
   let toastTimer = null
@@ -330,6 +397,36 @@ export function createWearGarageSession(options) {
     return id
   }
 
+  function syncVehiclesActiveState() {
+    if (vehicles.length < 2) {
+      if (vehicles.length !== 0) vehicles = []
+      if (view.vehicles !== vehicles) view.vehicles = vehicles
+      return
+    }
+    let changed = false
+    for (let i = 0; i < vehicles.length; i++) {
+      const item = vehicles[i]
+      const nextActive = !!vehicleId && item.id === vehicleId
+      const nextSwitching = !!switchingVehicleId && item.id === switchingVehicleId
+      if (item.active !== nextActive || item.switching !== nextSwitching) {
+        changed = true
+        break
+      }
+    }
+    if (changed) {
+      const nextList = []
+      for (let i = 0; i < vehicles.length; i++) {
+        const src = vehicles[i]
+        nextList.push(Object.assign({}, src, {
+          active: !!vehicleId && src.id === vehicleId,
+          switching: !!switchingVehicleId && src.id === switchingVehicleId
+        }))
+      }
+      vehicles = nextList
+    }
+    view.vehicles = vehicles
+  }
+
   function activeThemeConfig() {
     if (isLite) return classicTheme
     return followPhoneTheme ? phoneTheme : localTheme
@@ -351,6 +448,24 @@ export function createWearGarageSession(options) {
     view.textScale = dialConfig && (dialConfig.scale === 'S' || dialConfig.scale === 'L') ? dialConfig.scale : 'M'
     view.hapticsEnabled = hapticsEnabled
     view.longPressEnabled = triggerMode === 'long_press'
+
+    const canSwitch = vehicles.length >= 2
+    view.vehicleId = vehicleId
+    view.vehicleType = vehicleType
+    view.vehicleGuard = vehicleGuard
+    view.switchingVehicleId = switchingVehicleId
+    view.canSwitchVehicles = canSwitch
+    if (!canSwitch && view.vehiclePickerOpen) {
+      view.vehiclePickerOpen = false
+    }
+    const baseTitle = view.vehicleName || '我的座驾'
+    view.vehicleTitleDisplay = canSwitch
+      ? (switchingVehicleId ? (baseTitle + ' · 切换中') : (baseTitle + ' ▾'))
+      : baseTitle
+    view.vehicleSwitchSummary = canSwitch
+      ? (baseTitle + '（共 ' + String(vehicles.length) + ' 辆）')
+      : baseTitle
+
     refreshPlatformAppearance({
       activeTheme: activeTheme,
       followPhoneTheme: followPhoneTheme,
@@ -400,6 +515,14 @@ export function createWearGarageSession(options) {
   function applyCachedSnapshotObject(parsed) {
     if (!parsed || typeof parsed !== 'object' || handshakeDone) return false
     if (typeof parsed.brand === 'string' && parsed.brand) brand = parsed.brand
+    if (isValidVehicleId(parsed.vehicleId)) {
+      vehicleId = parsed.vehicleId
+      view.vehicleId = vehicleId
+    }
+    if (typeof parsed.vehicleType === 'string') {
+      vehicleType = normalizeVehicleType(parsed.vehicleType)
+      view.vehicleType = vehicleType
+    }
     if (typeof parsed.vehicleName === 'string' && parsed.vehicleName.trim()) {
       view.vehicleName = parsed.vehicleName.trim().slice(0, 24)
     }
@@ -410,7 +533,7 @@ export function createWearGarageSession(options) {
         return typeof id === 'string' && parsed.mapped.indexOf(id) === idx && isKnownAction(id)
       }).slice(0, maxHomeActions(brand, dialConfig))
     }
-    const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig)
+    const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig, vehicleType)
     if (!formatted.hasReading) return false
     hasVehicleReading = true
     view.heroValue = formatted.heroValue
@@ -424,14 +547,17 @@ export function createWearGarageSession(options) {
 
   function saveCachedSnapshot(vehicleObj) {
     if (!vehicleObj) return
-    onSaveSnapshot({
+    const record = {
       brand: brand,
       vehicleName: view.vehicleName,
+      vehicleType: vehicleType,
       mapped: mappedActions,
       controlLabels: lynkLabels,
       dial: dialConfig,
       vehicle: vehicleObj
-    })
+    }
+    if (vehicleId) record.vehicleId = vehicleId
+    onSaveSnapshot(record)
   }
 
   function pulseShort() {
@@ -505,6 +631,21 @@ export function createWearGarageSession(options) {
     view.executing = false
   }
 
+  function openTier3SwitchConfirmation() {
+    clearHold()
+    view.vehiclePickerOpen = false
+    view.confirmVisible = true
+    view.confirmAction = TIER3_CONFIRM_ACTION
+    view.confirmActionLabel = '确认当前车型'
+    view.confirmTitle = '确认当前是' + (view.vehicleName || '该车辆') + '？'
+    view.confirmBody = '同品牌多车无法自动区分车况，确认官方 App 已切至该车后解除锁定'
+    view.confirmToken = TIER3_CONFIRM_TOKEN
+    view.confirmIcon = resolveConfirmIcon('lock', 'lock', '', false, view.themeDay)
+    view.executing = false
+    pulseShort()
+    emit()
+  }
+
   function rebuildSlots() {
     refreshAppearanceState()
     const online = isTransportOnline() && handshakeDone
@@ -519,11 +660,14 @@ export function createWearGarageSession(options) {
       const dir = controlDirections[action] || ''
       const label = formatControlLabel(action, dir, lynkLabels)
       const state = controlStates[action] || ''
-      const isAvailable = online && !controlPending && availableActions.indexOf(action) !== -1
+      const isAvailable = online && !controlPending && !switchingVehicleId && availableActions.indexOf(action) !== -1
       const isLoading = state === 'loading' || (view.executing && view.confirmAction === action)
       const blocked = blockedReasons[action] || ''
       let hint = ''
       if (isLoading) hint = '执行中'
+      else if (switchingVehicleId) hint = '切换中'
+      else if (online && vehicleGuard === 'tier3_confirm') hint = '点此确认车型'
+      else if (online && vehicleGuard === 'tier2_fused') hint = '防串车保护'
       else if (phoneConfirmation) hint = '待手机确认'
       else if (state === 'state_unknown' || (state === 'unknown' && action.indexOf('lynk_') !== 0)) hint = '状态未知'
       else if (!online) hint = '未连接'
@@ -548,14 +692,18 @@ export function createWearGarageSession(options) {
     view.slotRows = groupSlotRows(rows)
 
     if (view.confirmVisible && view.confirmAction) {
-      const activeDir = controlDirections[view.confirmAction] || ''
-      view.confirmIcon = resolveConfirmIcon(
-        view.confirmAction,
-        activeDir,
-        lynkLabels[view.confirmAction] || '',
-        dedicatedUnlock,
-        view.themeDay
-      )
+      if (view.confirmAction === TIER3_CONFIRM_ACTION) {
+        view.confirmIcon = resolveConfirmIcon('lock', 'lock', '', false, view.themeDay)
+      } else {
+        const activeDir = controlDirections[view.confirmAction] || ''
+        view.confirmIcon = resolveConfirmIcon(
+          view.confirmAction,
+          activeDir,
+          lynkLabels[view.confirmAction] || '',
+          dedicatedUnlock,
+          view.themeDay
+        )
+      }
     }
 
     const readOnlyNotice = controlNotice === '当前品牌仅支持读取车况'
@@ -604,11 +752,19 @@ export function createWearGarageSession(options) {
       autoExecuteAction = ''
       view.refreshing = false
       view.executing = false
+      if (switchingVehicleId) {
+        switchingVehicleId = ''
+        view.switchingVehicleId = ''
+        syncVehiclesActiveState()
+      }
       const handledByAdapter = !!onRequestTimeout(effectiveTimeout)
       rebuildSlots()
       if (handledByAdapter) {
         showToast('蓝牙连接已断开，正在等待手机自动重连')
-      } else if (timedOut && (timedOut.type === 'prepare' || timedOut.type === 'execute' || timedOut.type === 'refresh')) {
+      } else if (timedOut && timedOut.type === 'switch_vehicle') {
+        pulseFailure()
+        showToast('切换车辆超时，请重试')
+      } else if (timedOut && (timedOut.type === 'prepare' || timedOut.type === 'execute' || timedOut.type === 'refresh' || timedOut.type === 'confirm_vehicle_switch')) {
         pulseFailure()
         showToast(timedOut.type === 'execute' ? '未收到手机回执，请核对车辆状态' : '手机响应超时，请重试')
       } else {
@@ -632,7 +788,7 @@ export function createWearGarageSession(options) {
       : (phoneConfirmation ? PHONE_CONFIRM_POLL_MS : statusPollMs)
     pollTimer = schedule(function () {
       pollTimer = null
-      if (!visible || !isTransportOnline() || !handshakeDone || pendingReq || view.confirmVisible) {
+      if (!visible || !isTransportOnline() || !handshakeDone || pendingReq || view.confirmVisible || view.vehiclePickerOpen) {
         scheduleStatusPoll()
         return
       }
@@ -717,14 +873,41 @@ export function createWearGarageSession(options) {
   function applyStatePayload(msg) {
     if (typeof msg.brand === 'string') brand = msg.brand
     if (typeof msg.brandName === 'string') brandName = msg.brandName
+    if (isValidVehicleId(msg.vehicleId)) {
+      vehicleId = msg.vehicleId
+      view.vehicleId = vehicleId
+    }
+    if (typeof msg.vehicleType === 'string') {
+      vehicleType = normalizeVehicleType(msg.vehicleType)
+      view.vehicleType = vehicleType
+    }
     applyRemoteSettings(msg)
+
+    const hasStateSnapshot = Array.isArray(msg.mapped) || Array.isArray(msg.available) || !!msg.vehicle
+    if (typeof msg.vehicleGuard === 'string') {
+      vehicleGuard = normalizeVehicleGuard(msg.vehicleGuard)
+      view.vehicleGuard = vehicleGuard
+    } else if (hasStateSnapshot) {
+      vehicleGuard = ''
+      view.vehicleGuard = ''
+    }
+
+    if (Array.isArray(msg.vehicles)) {
+      vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
+      view.vehicles = vehicles
+    } else if (hasStateSnapshot) {
+      vehicles = []
+      view.vehicles = vehicles
+    } else {
+      syncVehiclesActiveState()
+    }
 
     if (typeof msg.vehicleName === 'string' && msg.vehicleName.trim()) {
       view.vehicleName = msg.vehicleName.trim().slice(0, 24)
     }
     let vehicleToPersist = null
     if (msg.vehicle && typeof msg.vehicle === 'object') {
-      const formatted = formatVehicleDisplay(msg.vehicle, brand, dialConfig)
+      const formatted = formatVehicleDisplay(msg.vehicle, brand, dialConfig, vehicleType)
       if (formatted.hasReading) hasVehicleReading = true
       view.heroValue = formatted.heroValue
       view.heroUnit = formatted.heroUnit
@@ -732,10 +915,9 @@ export function createWearGarageSession(options) {
       view.motion = formatted.motion
       view.isCached = !!msg.vehicleCached
       view.updatedText = (view.isCached ? '缓存 · ' : '') + formatted.updatedLabel
-      if (formatted.hasReading) vehicleToPersist = msg.vehicle
+      if (formatted.hasReading && !vehicleGuard) vehicleToPersist = msg.vehicle
     }
 
-    const hasStateSnapshot = Array.isArray(msg.mapped) || Array.isArray(msg.available) || !!msg.vehicle
     const limit = maxHomeActions(brand, dialConfig)
     if (Array.isArray(msg.tapActions)) {
       tapActions = msg.tapActions.filter(function (id) { return typeof id === 'string' && isKnownAction(id) })
@@ -794,7 +976,7 @@ export function createWearGarageSession(options) {
     waitingUnlockCancelToken = (typeof token === 'string' && token.length === 36)
       ? token : '00000000-0000-4000-8000-6c6f636b6564'
     view.waitingUnlockCancelable = true
-    waitingUnlockExpireTimer = schedule(() => {
+    waitingUnlockExpireTimer = schedule(function () {
       waitingUnlockCancelToken = ''
       waitingUnlockExpireTimer = null
       view.waitingUnlockCancelable = false
@@ -854,13 +1036,38 @@ export function createWearGarageSession(options) {
     if (msg.type === 'config') {
       const hasBrand = typeof msg.brand === 'string' && msg.brand.length > 0
       const brandChanged = hasBrand && msg.brand !== brand
+      const hasIncomingVehicleId = isValidVehicleId(msg.vehicleId)
+      const vehicleChanged = hasIncomingVehicleId && !!vehicleId && msg.vehicleId !== vehicleId
+      const awaitingSwitchReply = !!(pendingReq && pendingReq.type === 'switch_vehicle')
       const prevRev = dialConfig && typeof dialConfig.rev === 'number' ? dialConfig.rev : -1
-      if (brandChanged) {
+
+      if (hasIncomingVehicleId) {
+        vehicleId = msg.vehicleId
+        view.vehicleId = vehicleId
+      }
+      if (typeof msg.vehicleType === 'string') {
+        vehicleType = normalizeVehicleType(msg.vehicleType)
+        view.vehicleType = vehicleType
+      }
+      if (Array.isArray(msg.vehicles)) {
+        vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
+        view.vehicles = vehicles
+      } else {
+        syncVehiclesActiveState()
+      }
+
+      if (brandChanged || vehicleChanged) {
         clearHold()
         autoExecuteAction = ''
-        brand = msg.brand
-        brandName = typeof msg.brandName === 'string' ? msg.brandName : ''
-        if (pendingReq && pendingReq.type !== 'hello') {
+        if (hasBrand) brand = msg.brand
+        brandName = typeof msg.brandName === 'string' ? msg.brandName : brandName
+        if (typeof msg.vehicleType !== 'string' && brandChanged) {
+          vehicleType = 'car'
+          view.vehicleType = 'car'
+        }
+        vehicleGuard = normalizeVehicleGuard(msg.vehicleGuard)
+        view.vehicleGuard = vehicleGuard
+        if (!awaitingSwitchReply && pendingReq && pendingReq.type !== 'hello') {
           clearPendingRequest()
         }
         clearConfirmOverlay()
@@ -874,10 +1081,13 @@ export function createWearGarageSession(options) {
         lynkLabels = {}
         phoneConfirmation = false
         controlPending = false
-        controlNotice = '正在同步' + (brandName || '车辆') + '车况…'
+        const nextTitle = (typeof msg.vehicleName === 'string' && msg.vehicleName.trim())
+          ? msg.vehicleName.trim().slice(0, 24)
+          : (brandName || '我的座驾')
+        controlNotice = '正在同步' + (nextTitle || '车辆') + '车况…'
         hasVehicleReading = false
         dialConfig = null
-        view.vehicleName = brandName || '我的座驾'
+        view.vehicleName = nextTitle
         view.heroValue = '--'
         view.heroUnit = 'km'
         view.energyItems = []
@@ -890,8 +1100,11 @@ export function createWearGarageSession(options) {
       applyRemoteSettings(msg)
       rebuildSlots()
       emit()
+      if (awaitingSwitchReply) {
+        return
+      }
       const dialChanged = !!(msg.dial && typeof msg.dial === 'object' && msg.dial.rev !== prevRev)
-      if (brandChanged && isTransportOnline() && handshakeDone) {
+      if ((brandChanged || vehicleChanged) && isTransportOnline() && handshakeDone) {
         requestStatus()
       } else if (dialChanged && isTransportOnline() && handshakeDone && !pendingReq && !view.confirmVisible) {
         requestStatus()
@@ -907,6 +1120,11 @@ export function createWearGarageSession(options) {
     if (msg.error) {
       autoExecuteAction = ''
       view.executing = false
+      if (switchingVehicleId) {
+        switchingVehicleId = ''
+        view.switchingVehicleId = ''
+        syncVehiclesActiveState()
+      }
       pulseFailure()
       showToast('手机处理异常 (' + String(msg.error) + ')')
       rebuildSlots()
@@ -919,6 +1137,18 @@ export function createWearGarageSession(options) {
       compatibilityError = checkCompatibility(msg)
       if (typeof msg.brand === 'string') brand = msg.brand
       if (typeof msg.brandName === 'string') brandName = msg.brandName
+      if (isValidVehicleId(msg.vehicleId)) {
+        vehicleId = msg.vehicleId
+        view.vehicleId = vehicleId
+      }
+      if (typeof msg.vehicleType === 'string') {
+        vehicleType = normalizeVehicleType(msg.vehicleType)
+        view.vehicleType = vehicleType
+      }
+      if (Array.isArray(msg.vehicles)) {
+        vehicles = parseWearVehicleList(msg.vehicles, vehicleId, switchingVehicleId)
+        view.vehicles = vehicles
+      }
       if (Array.isArray(msg.features)) features = msg.features.slice()
       applyRemoteSettings(msg)
       handshakeDone = !compatibilityError
@@ -947,7 +1177,12 @@ export function createWearGarageSession(options) {
     }
 
     if (msg.type === 'reply') {
+      if (active && active.type === 'switch_vehicle') {
+        switchingVehicleId = ''
+        view.switchingVehicleId = ''
+      }
       applyStatePayload(msg)
+      syncVehiclesActiveState()
       const status = msg.status || ''
       if (status === 'confirm' && typeof msg.token === 'string' && msg.token.length === 36) {
         const actionId = (active && active.action) || (typeof msg.action === 'string' ? msg.action : '')
@@ -995,6 +1230,30 @@ export function createWearGarageSession(options) {
         scheduleStatusPoll(postExecuteSyncMs)
         return
       }
+      if (active && active.type === 'switch_vehicle') {
+        clearConfirmOverlay()
+        if (status === 'ready' || status === 'ok') {
+          pulseShort()
+          showToast(msg.message || ('已切换至' + view.vehicleName))
+        } else {
+          pulseFailure()
+          showToast(msg.message || '切换车辆未完成')
+        }
+        scheduleStatusPoll()
+        return
+      }
+      if (active && active.type === 'confirm_vehicle_switch') {
+        clearConfirmOverlay()
+        if (status === 'ready' || status === 'ok') {
+          pulseShort()
+          showToast(msg.message || ('已确认切换至' + view.vehicleName))
+        } else {
+          pulseFailure()
+          showToast(msg.message || '车型确认未完成')
+        }
+        scheduleStatusPoll()
+        return
+      }
       if (active && active.type === 'prepare' && status !== 'confirm') {
         pulseFailure()
         showToast(msg.message || '当前不可执行该操作')
@@ -1022,13 +1281,19 @@ export function createWearGarageSession(options) {
     clearPendingRequest()
     handshakeDone = false
     view.connectionOnline = false
+    view.vehiclePickerOpen = false
+    if (switchingVehicleId) {
+      switchingVehicleId = ''
+      view.switchingVehicleId = ''
+      syncVehiclesActiveState()
+    }
     clearConfirmOverlay()
   }
 
   function cancelActiveConfirmation(sendCancelPacket) {
     const token = view.confirmToken
     clearConfirmOverlay()
-    if (sendCancelPacket && token && token.length === 36 && isTransportOnline() && features.indexOf('cancel') !== -1) {
+    if (sendCancelPacket && token && token !== TIER3_CONFIRM_TOKEN && token.length === 36 && isTransportOnline() && features.indexOf('cancel') !== -1) {
       sendCancelWirePayload({ v: PROTOCOL_VERSION, id: nextId('cancel'), type: 'cancel', token: token })
     }
     rebuildSlots()
@@ -1046,6 +1311,12 @@ export function createWearGarageSession(options) {
     clearHold()
     autoExecuteAction = ''
     stopStatusPoll()
+    view.vehiclePickerOpen = false
+    if (switchingVehicleId) {
+      switchingVehicleId = ''
+      view.switchingVehicleId = ''
+      syncVehiclesActiveState()
+    }
     if (view.confirmVisible) cancelActiveConfirmation(true)
     clearPendingRequest()
     releaseKeepScreenOn()
@@ -1057,7 +1328,7 @@ export function createWearGarageSession(options) {
   }
 
   function triggerAuthenticatedRefresh() {
-    if (pendingReq || view.executing) return
+    if (pendingReq || view.executing || switchingVehicleId) return
     view.refreshing = true
     emit()
     if (features.indexOf('refresh') !== -1) {
@@ -1073,7 +1344,7 @@ export function createWearGarageSession(options) {
       showToast(notConnectedToast)
       return false
     }
-    if (pendingReq || view.executing || view.confirmVisible) return false
+    if (pendingReq || view.executing || view.confirmVisible || switchingVehicleId) return false
     if (features.indexOf('open_phone') !== -1) {
       return sendRequest({ v: PROTOCOL_VERSION, id: nextId('open'), type: 'open_phone' }, REQUEST_TIMEOUT_MS)
     }
@@ -1082,12 +1353,116 @@ export function createWearGarageSession(options) {
     return true
   }
 
+  function openVehiclePicker() {
+    renewKeepScreenOn()
+    clearHold()
+    if (vehicles.length < 2) return false
+    if (!isTransportOnline() || !handshakeDone) {
+      showToast(notConnectedToast)
+      return false
+    }
+    if (switchingVehicleId) {
+      showToast('正在切换车辆，请稍候')
+      return false
+    }
+    view.vehiclePickerOpen = true
+    view.settingsOpen = false
+    view.themeEditorOpen = false
+    emit()
+    return true
+  }
+
+  function closeVehiclePicker() {
+    renewKeepScreenOn()
+    if (!view.vehiclePickerOpen) return
+    view.vehiclePickerOpen = false
+    emit()
+  }
+
+  function selectVehicle(targetId) {
+    renewKeepScreenOn()
+    clearHold()
+    if (!isValidVehicleId(targetId)) return false
+    if (!isTransportOnline() || !handshakeDone) {
+      view.vehiclePickerOpen = false
+      showToast(notConnectedToast)
+      return false
+    }
+    if (targetId === vehicleId && !switchingVehicleId) {
+      if (view.vehiclePickerOpen) {
+        view.vehiclePickerOpen = false
+        emit()
+      }
+      return false
+    }
+    if (switchingVehicleId || pendingReq || view.executing) {
+      showToast('正在切换车辆，请稍候')
+      return false
+    }
+    let found = null
+    for (let i = 0; i < vehicles.length; i++) {
+      if (vehicles[i].id === targetId) {
+        found = vehicles[i]
+        break
+      }
+    }
+    if (vehicles.length > 0 && !found) return false
+
+    view.vehiclePickerOpen = false
+    clearConfirmOverlay()
+    clearWaitingUnlockToken()
+    switchingVehicleId = targetId
+    view.switchingVehicleId = targetId
+    view.refreshing = true
+    syncVehiclesActiveState()
+    rebuildSlots()
+    emit()
+    return sendRequest({
+      v: PROTOCOL_VERSION,
+      id: nextId('switch'),
+      type: 'switch_vehicle',
+      vehicleId: targetId
+    }, REQUEST_TIMEOUT_MS)
+  }
+
+  function cycleNextVehicle() {
+    renewKeepScreenOn()
+    clearHold()
+    if (vehicles.length < 2) return false
+    if (!isTransportOnline() || !handshakeDone) {
+      showToast(notConnectedToast)
+      return false
+    }
+    if (switchingVehicleId || pendingReq || view.executing) {
+      showToast('正在切换车辆，请稍候')
+      return false
+    }
+    let currentIdx = -1
+    for (let i = 0; i < vehicles.length; i++) {
+      if (vehicles[i].id === vehicleId) {
+        currentIdx = i
+        break
+      }
+    }
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % vehicles.length : 0
+    pulseShort()
+    return selectVehicle(vehicles[nextIdx].id)
+  }
+
   function dispatchPrepare(actionId, autoExec) {
     if (!actionId || !isTransportOnline() || !handshakeDone) {
       showToast(notConnectedToast)
       return false
     }
+    if (switchingVehicleId) {
+      showToast('正在切换车辆，请稍候')
+      return false
+    }
     if (pendingReq || view.executing || view.confirmVisible) return false
+    if (vehicleGuard === 'tier3_confirm') {
+      openTier3SwitchConfirmation()
+      return false
+    }
     if (phoneConfirmation) {
       showToast('请在手机弹窗中确认上一项操作')
       return false
@@ -1113,6 +1488,14 @@ export function createWearGarageSession(options) {
 
   function tapSlot(actionId) {
     renewKeepScreenOn()
+    if (switchingVehicleId) {
+      showToast('正在切换车辆，请稍候')
+      return
+    }
+    if (isTransportOnline() && handshakeDone && vehicleGuard === 'tier3_confirm') {
+      openTier3SwitchConfirmation()
+      return
+    }
     if (triggerMode === 'long_press') {
       if (!isTransportOnline() || !handshakeDone) {
         showToast(notConnectedToast)
@@ -1134,7 +1517,11 @@ export function createWearGarageSession(options) {
     renewKeepScreenOn()
     if (triggerMode !== 'long_press') return
     clearHold()
-    if (!actionId || !isTransportOnline() || !handshakeDone || pendingReq || view.executing || view.confirmVisible) {
+    if (!actionId || !isTransportOnline() || !handshakeDone || pendingReq || view.executing || view.confirmVisible || switchingVehicleId) {
+      return
+    }
+    if (vehicleGuard === 'tier3_confirm') {
+      openTier3SwitchConfirmation()
       return
     }
     if (availableActions.indexOf(actionId) === -1) return
@@ -1177,6 +1564,17 @@ export function createWearGarageSession(options) {
       showToast(disconnectedConfirmToast)
       return
     }
+    if (view.confirmToken === TIER3_CONFIRM_TOKEN) {
+      view.executing = true
+      emit()
+      sendRequest({
+        v: PROTOCOL_VERSION,
+        id: nextId('cfmsw'),
+        type: 'confirm_vehicle_switch',
+        vehicleId: vehicleId
+      }, REQUEST_TIMEOUT_MS)
+      return
+    }
     sendExecuteToken(view.confirmAction, view.confirmToken)
   }
 
@@ -1202,6 +1600,7 @@ export function createWearGarageSession(options) {
     if (isLite) return
     renewKeepScreenOn()
     clearHold()
+    view.vehiclePickerOpen = false
     view.settingsOpen = true
     view.themeEditorOpen = false
     emit()
@@ -1313,6 +1712,10 @@ export function createWearGarageSession(options) {
     clearToastTimer: clearToastTimer,
     triggerAuthenticatedRefresh: triggerAuthenticatedRefresh,
     requestOpenPhone: requestOpenPhone,
+    openVehiclePicker: openVehiclePicker,
+    closeVehiclePicker: closeVehiclePicker,
+    selectVehicle: selectVehicle,
+    cycleNextVehicle: cycleNextVehicle,
     tapSlot: tapSlot,
     holdStart: holdStart,
     holdCancel: holdCancel,

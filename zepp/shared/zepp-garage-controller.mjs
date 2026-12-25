@@ -21,9 +21,12 @@ import {
   PHONE_CONFIRM_POLL_MS,
   PROTOCOL_VERSION,
   REQUEST_TIMEOUT_MS,
+  TIER3_CONFIRM_ACTION,
+  TIER3_CONFIRM_TOKEN,
   createWearGarageSession,
   formatControlLabel,
   formatVehicleDisplay,
+  parseWearVehicleList,
   resolveControlDirections
 } from './wear-session-core.mjs'
 
@@ -35,8 +38,11 @@ export {
   PHONE_CONFIRM_POLL_MS,
   PROTOCOL_VERSION,
   REQUEST_TIMEOUT_MS,
+  TIER3_CONFIRM_ACTION,
+  TIER3_CONFIRM_TOKEN,
   formatControlLabel,
   formatVehicleDisplay,
+  parseWearVehicleList,
   resolveControlDirections
 }
 
@@ -97,7 +103,16 @@ export function createZeppGarageController(options) {
     showTitle: true,
     showSettings: true,
     textScale: 'M',
+    vehicleId: '',
+    vehicleType: 'car',
+    vehicleGuard: '',
+    vehicles: [],
+    canSwitchVehicles: false,
     vehicleName: '我的座驾',
+    vehicleTitleDisplay: '我的座驾',
+    vehicleSwitchSummary: '我的座驾',
+    vehiclePickerOpen: false,
+    switchingVehicleId: '',
     connectionText: '连接中',
     connectionOnline: false,
     heroValue: '—',
@@ -469,6 +484,7 @@ export function createZeppGarageController(options) {
     session.renewKeepScreenOn()
     view.settingsOpen = false
     view.themeEditorOpen = false
+    view.vehiclePickerOpen = false
     if (bridge && typeof bridge.request === 'function') {
       bridge.request({ method: 'BRIDGE_UNPAIR' }).then(function () {
         transitionBridgeState('unpaired')
@@ -492,6 +508,10 @@ export function createZeppGarageController(options) {
     tapPairingAction: tapPairingAction,
     tapRefresh: tapRefresh,
     tapOpenPhone: tapOpenPhone,
+    openVehiclePicker: session.openVehiclePicker,
+    closeVehiclePicker: session.closeVehiclePicker,
+    selectVehicle: session.selectVehicle,
+    cycleNextVehicle: session.cycleNextVehicle,
     tapSlot: session.tapSlot,
     holdStart: session.holdStart,
     holdCancel: session.holdCancel,

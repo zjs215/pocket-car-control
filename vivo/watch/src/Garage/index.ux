@@ -7,11 +7,11 @@
     <!-- 1. Square / Rectangular Single-Screen Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div
       class="{{themeDay ? 'square-shell shell-day' : (themeArt ? 'square-shell shell-night' : 'square-shell shell-classic')}}"
-      if="{{!settingsOpen && !useTwoPage && !isRound}}"
+      if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && !isRound}}"
     >
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{(themeDay ? 'square-model ink-day' : 'square-model') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
+          <text class="{{(themeDay ? 'square-model ink-day' : 'square-model') + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
           <div class="square-refresh" onclick="onTapRefresh">
             <image class="square-sm-icon" src="{{themeIconDir + 'refresh.png'}}"></image>
             <text class="{{themeDay ? 'square-refresh-text muted-day' : 'square-refresh-text'}}">{{refreshing ? '正在同步车况…' : updatedText}}</text>
@@ -114,9 +114,9 @@
     <!-- 2. Round Watch Single-Screen Dial Shell (vivo WATCH 3 / 5 / 6) -->
     <div
       class="{{themeDay ? 'round-shell shell-photo-day' : (themeArt ? 'round-shell shell-photo-night' : 'round-shell shell-classic')}}"
-      if="{{!settingsOpen && !useTwoPage && isRound}}"
+      if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && isRound}}"
     >
-      <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
+      <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
       <image class="round-car" if="{{showCarImage && roundCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
 
       <div class="round-summary" if="{{!needsSetupCard}}">
@@ -200,19 +200,19 @@
     <!-- 3. Two-Page Vertical Swiper Shell ("双屏显示") -->
     <div
       class="{{themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic')}}"
-      if="{{!settingsOpen && useTwoPage}}"
+      if="{{!vehiclePickerOpen && !settingsOpen && useTwoPage}}"
     >
       <swiper
         class="watch-swiper"
         vertical="true"
         indicator="true"
-        enableswipe="{{!confirmVisible}}"
+        enableswipe="{{!confirmVisible && !vehiclePickerOpen}}"
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
         <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
-            <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}">{{vehicleName}}</text>
+            <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
               <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
               <text class="tp-conn-text">{{connectionText}}</text>
@@ -220,7 +220,7 @@
           </div>
 
           <div class="tp-hero-header">
-            <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}">{{vehicleName}}</text>
+            <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-num-row">
               <text class="{{'tp-hero-num' + (textScale === 'S' ? ' scale-tp-hero-s' : (textScale === 'L' ? ' scale-tp-hero-l' : ''))}}">{{heroValue}}</text>
               <text class="tp-hero-unit" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -297,11 +297,16 @@
     <!-- 4. Settings List (supports watch crown rotation natively) -->
     <list
       class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
-      if="{{settingsOpen && !themeEditorOpen}}"
+      if="{{!vehiclePickerOpen && settingsOpen && !themeEditorOpen}}"
     >
       <list-item type="st-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">设置</text>
         <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">{{versionText}}</text>
+      </list-item>
+
+      <list-item type="st-vehicle" class="{{themeDay ? 'st-card surface-day' : 'st-card'}}" if="{{canSwitchVehicles}}" onclick="onOpenVehiclePicker">
+        <text class="{{themeDay ? 'st-card-title ink-day' : 'st-card-title'}}">切换车辆</text>
+        <text class="{{themeDay ? 'st-card-sub muted-day' : 'st-card-sub'}}">{{vehicleSwitchSummary}}</text>
       </list-item>
 
       <list-item type="st-theme" class="{{themeDay ? 'st-card surface-day' : 'st-card'}}" onclick="onOpenThemeEditor">
@@ -346,7 +351,7 @@
     <!-- 5. Appearance Theme Picker List -->
     <list
       class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
-      if="{{settingsOpen && themeEditorOpen}}"
+      if="{{!vehiclePickerOpen && settingsOpen && themeEditorOpen}}"
     >
       <list-item type="th-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">外观主题</text>
@@ -401,6 +406,37 @@
       <list-item type="th-foot" class="st-footer-space"></list-item>
     </list>
 
+    <!-- 5b. Multi-Vehicle Picker List (supports watch crown rotation natively) -->
+    <list
+      class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
+      if="{{vehiclePickerOpen}}"
+    >
+      <list-item type="vp-head" class="st-header">
+        <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">切换车辆</text>
+        <text class="{{themeDay ? 'st-version muted-day' : 'st-version'}}">{{vehicleSwitchSummary}}</text>
+      </list-item>
+
+      <list-item
+        type="vp-car"
+        for="{{car in vehicles}}"
+        class="{{car.active ? 'vp-card st-choice-active' : (themeDay ? 'vp-card surface-day' : 'vp-card')}}"
+        onclick="onSelectVehicle(car.id)"
+      >
+        <div class="vp-card-main">
+          <text class="{{car.active ? 'st-choice-text' : (themeDay ? 'st-choice-text ink-day' : 'st-choice-text')}}">{{car.name}}</text>
+          <text class="{{car.active ? 'vp-card-sub vp-card-sub-active' : (themeDay ? 'vp-card-sub muted-day' : 'vp-card-sub')}}">{{car.subtitle}}</text>
+        </div>
+        <text class="{{car.active ? 'st-choice-tag' : (themeDay ? 'st-choice-tag muted-day' : 'st-choice-tag')}}">{{car.switching ? '切换中…' : (car.active ? '当前' : '切换')}}</text>
+      </list-item>
+
+      <list-item type="vp-back" class="{{themeDay ? 'st-back-btn surface-day' : 'st-back-btn'}}" onclick="onCloseVehiclePicker">
+        <image class="square-sm-icon" src="{{themeIconDir + 'back.png'}}"></image>
+        <text class="{{themeDay ? 'st-back-text ink-day' : 'st-back-text'}}">返回</text>
+      </list-item>
+
+      <list-item type="vp-foot" class="st-footer-space"></list-item>
+    </list>
+
     <!-- 6. Translucent Confirmation Overlay (aligned with original 腕上车控) -->
     <div class="confirm-overlay" if="{{confirmVisible}}">
       <div class="{{(isRound ? 'confirm-card confirm-card-round' : 'confirm-card') + (themeDay ? ' confirm-card-day' : '')}}">
@@ -452,7 +488,12 @@ export default {
     showTitle: true,
     showSettings: true,
     textScale: 'M',
+    vehicles: [],
+    canSwitchVehicles: false,
     vehicleName: '我的座驾',
+    vehicleTitleDisplay: '我的座驾',
+    vehicleSwitchSummary: '我的座驾',
+    vehiclePickerOpen: false,
     connectionText: '等待连接',
     connectionOnline: false,
     heroValue: '—',
@@ -534,7 +575,12 @@ export default {
         if (page.showTitle !== state.showTitle) page.showTitle = state.showTitle
         if (page.showSettings !== state.showSettings) page.showSettings = state.showSettings
         if (page.textScale !== state.textScale) page.textScale = state.textScale
+        syncArray('vehicles', state.vehicles)
+        if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
+        if (page.vehicleTitleDisplay !== state.vehicleTitleDisplay) page.vehicleTitleDisplay = state.vehicleTitleDisplay
+        if (page.vehicleSwitchSummary !== state.vehicleSwitchSummary) page.vehicleSwitchSummary = state.vehicleSwitchSummary
+        if (page.vehiclePickerOpen !== state.vehiclePickerOpen) page.vehiclePickerOpen = state.vehiclePickerOpen
         if (page.connectionText !== state.connectionText) page.connectionText = state.connectionText
         if (page.connectionOnline !== state.connectionOnline) page.connectionOnline = state.connectionOnline
         if (page.heroValue !== state.heroValue) page.heroValue = state.heroValue
@@ -603,6 +649,26 @@ export default {
 
   onTapRefresh() {
     if (this._session) this._session.tapRefresh()
+  },
+
+  onTapVehicleTitle() {
+    if (this._session && this.canSwitchVehicles) this._session.openVehiclePicker()
+  },
+
+  onLongPressVehicleTitle() {
+    if (this._session && this.canSwitchVehicles) this._session.cycleNextVehicle()
+  },
+
+  onOpenVehiclePicker() {
+    if (this._session) this._session.openVehiclePicker()
+  },
+
+  onCloseVehiclePicker() {
+    if (this._session) this._session.closeVehiclePicker()
+  },
+
+  onSelectVehicle(targetId) {
+    if (this._session) this._session.selectVehicle(targetId)
   },
 
   onTapEmptySetup() {
@@ -1956,6 +2022,38 @@ export default {
   color: #8be5c2;
   font-size: 18px;
   lines: 1;
+}
+
+.vp-card {
+  width: 100%;
+  height: 86px;
+  margin-bottom: 10px;
+  padding: 0 18px;
+  border-radius: 18px;
+  border-width: 1px;
+  border-color: #263846;
+  background-color: #172530;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vp-card-main {
+  width: 248px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.vp-card-sub {
+  margin-top: 4px;
+  color: #a8bcc8;
+  font-size: 17px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.vp-card-sub-active {
+  color: #c3f0de;
 }
 
 .th-mode-row {

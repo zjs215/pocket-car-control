@@ -1,10 +1,10 @@
 <template>
   <stack class="page">
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
-    <div class="square-shell" if="{{!useTwoPage && !isRound}}">
+    <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}">
       <div class="square-header">
         <div class="square-identity">
-          <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
+          <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
           <div class="square-refresh" onclick="onTapRefresh">
             <image class="square-sm-icon" src="/common/images/refresh.png"></image>
             <text class="square-refresh-text">{{refreshing ? '正在同步车况…' : updatedText}}</text>
@@ -93,8 +93,8 @@
     </div>
 
     <!-- 2. Round Watch Single-Screen Lite Shell (vivo WATCH 3 / 5 / 6 / iQOO WATCH) -->
-    <div class="round-shell" if="{{!useTwoPage && isRound}}">
-      <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}">{{vehicleName}}</text>
+    <div class="round-shell" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}">
+      <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
 
       <div class="round-summary" if="{{!needsSetupCard}}">
         <text class="{{'round-total' + (textScale === 'S' ? ' scale-rd-total-s' : (textScale === 'L' ? ' scale-rd-total-l' : ''))}}">续航 {{heroValue}}{{heroUnit ? ' ' + heroUnit : ''}}</text>
@@ -169,18 +169,18 @@
     </div>
 
     <!-- 3. Two-Page Vertical Swiper Lite Shell (synced from phone "双屏显示") -->
-    <div class="twopage-shell" if="{{useTwoPage}}">
+    <div class="twopage-shell" if="{{!vehiclePickerOpen && useTwoPage}}">
       <swiper
         class="watch-swiper"
         vertical="true"
         indicator="true"
-        enableswipe="{{!confirmVisible}}"
+        enableswipe="{{!confirmVisible && !vehiclePickerOpen}}"
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
         <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
-            <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}">{{vehicleName}}</text>
+            <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{(showTitle || canSwitchVehicles) && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
               <div class="{{connectionOnline ? 'status-dot dot-online' : 'status-dot'}}"></div>
               <text class="tp-conn-text">{{connectionText}}</text>
@@ -188,7 +188,7 @@
           </div>
 
           <div class="tp-hero-header">
-            <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{showTitle && isRound}}">{{vehicleName}}</text>
+            <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{(showTitle || canSwitchVehicles) && isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-num-row">
               <text class="{{'tp-hero-num' + (textScale === 'S' ? ' scale-tp-hero-s' : (textScale === 'L' ? ' scale-tp-hero-l' : ''))}}">{{heroValue}}</text>
               <text class="tp-hero-unit" if="{{heroUnit}}">{{heroUnit}}</text>
@@ -254,6 +254,27 @@
       </swiper>
     </div>
 
+    <!-- 3b. Solid Opaque Multi-Vehicle Picker Overlay (zero list nodes, zero alpha blending) -->
+    <div class="{{isRound ? 'vp-lite-overlay vp-lite-round' : 'vp-lite-overlay'}}" if="{{vehiclePickerOpen}}">
+      <text class="vp-lite-title">切换车辆</text>
+      <div class="vp-lite-rows">
+        <div
+          for="{{car in vehicles}}"
+          class="{{car.active ? 'vp-lite-item vp-lite-item-active' : 'vp-lite-item'}}"
+          onclick="onSelectVehicle(car.id)"
+        >
+          <div class="vp-lite-copy">
+            <text class="vp-lite-name">{{car.name}}</text>
+            <text class="vp-lite-sub">{{car.subtitle}}</text>
+          </div>
+          <text class="{{car.active ? 'vp-lite-tag vp-lite-tag-active' : 'vp-lite-tag'}}">{{car.switching ? '切换中' : (car.active ? '当前' : '切换')}}</text>
+        </div>
+      </div>
+      <div class="vp-lite-close" onclick="onCloseVehiclePicker">
+        <text class="vp-lite-close-text">返回</text>
+      </div>
+    </div>
+
     <!-- 4. Solid Opaque Confirmation Overlay (zero full-screen alpha blending) -->
     <div class="confirm-overlay" if="{{confirmVisible}}">
       <div class="{{isRound ? 'confirm-card confirm-card-round' : 'confirm-card'}}">
@@ -292,7 +313,11 @@ export default {
     watchPage: 0,
     showTitle: true,
     textScale: 'M',
+    vehicles: [],
+    canSwitchVehicles: false,
     vehicleName: '我的座驾',
+    vehicleTitleDisplay: '我的座驾',
+    vehiclePickerOpen: false,
     connectionText: '等待连接',
     connectionOnline: false,
     heroValue: '—',
@@ -351,7 +376,11 @@ export default {
         if (page.watchPage !== state.watchPage) page.watchPage = state.watchPage
         if (page.showTitle !== state.showTitle) page.showTitle = state.showTitle
         if (page.textScale !== state.textScale) page.textScale = state.textScale
+        syncArray('vehicles', state.vehicles)
+        if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
+        if (page.vehicleTitleDisplay !== state.vehicleTitleDisplay) page.vehicleTitleDisplay = state.vehicleTitleDisplay
+        if (page.vehiclePickerOpen !== state.vehiclePickerOpen) page.vehiclePickerOpen = state.vehiclePickerOpen
         if (page.connectionText !== state.connectionText) page.connectionText = state.connectionText
         if (page.connectionOnline !== state.connectionOnline) page.connectionOnline = state.connectionOnline
         if (page.heroValue !== state.heroValue) page.heroValue = state.heroValue
@@ -411,6 +440,22 @@ export default {
 
   onTapRefresh() {
     if (this._session) this._session.tapRefresh()
+  },
+
+  onTapVehicleTitle() {
+    if (this._session && this.canSwitchVehicles) this._session.openVehiclePicker()
+  },
+
+  onLongPressVehicleTitle() {
+    if (this._session && this.canSwitchVehicles) this._session.cycleNextVehicle()
+  },
+
+  onCloseVehiclePicker() {
+    if (this._session) this._session.closeVehiclePicker()
+  },
+
+  onSelectVehicle(targetId) {
+    if (this._session) this._session.selectVehicle(targetId)
   },
 
   onTapEmptySetup() {
@@ -1404,6 +1449,104 @@ export default {
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
+}
+
+/* 3b. Opaque Multi-Vehicle Picker Overlay */
+.vp-lite-overlay {
+  width: 100%;
+  height: 100%;
+  padding: 20px 24px 20px;
+  background-color: #0b141e;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vp-lite-round {
+  padding: 32px 44px 28px;
+}
+
+.vp-lite-title {
+  color: #f4faf8;
+  font-size: 26px;
+  font-weight: bold;
+  lines: 1;
+}
+
+.vp-lite-rows {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.vp-lite-item {
+  width: 100%;
+  height: 56px;
+  margin-top: 6px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border-width: 1px;
+  border-color: #263846;
+  background-color: #162430;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vp-lite-item-active {
+  border-color: #62cba0;
+  background-color: #193c36;
+}
+
+.vp-lite-copy {
+  width: 244px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.vp-lite-name {
+  color: #f4faf8;
+  font-size: 20px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.vp-lite-sub {
+  color: #a8bcc8;
+  font-size: 15px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.vp-lite-tag {
+  color: #a8bcc8;
+  font-size: 16px;
+  lines: 1;
+}
+
+.vp-lite-tag-active {
+  color: #8be5c2;
+  font-weight: bold;
+}
+
+.vp-lite-close {
+  width: 210px;
+  height: 50px;
+  margin-top: 6px;
+  border-radius: 25px;
+  border-width: 1px;
+  border-color: #2a3c4a;
+  background-color: #1d2f3c;
+  align-items: center;
+  justify-content: center;
+}
+
+.vp-lite-close-text {
+  color: #f4faf8;
+  font-size: 20px;
+  font-weight: bold;
+  lines: 1;
 }
 
 /* 4. Opaque Confirmation Overlay */
