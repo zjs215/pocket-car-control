@@ -457,9 +457,7 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         boolean deepalMedium = "car_app_widget_medium".equals(layout);
         boolean zhijiNormal = "vehicle_widget_normal".equals(layout);
-        boolean validOwner = owner != null ? visible.test(owner.panel()) && !visible.test(owner.loading())
-                : !vehicleName.isEmpty() ? !vehicle.isEmpty() && !isDashPlaceholder(vehicle) && !vehicle.matches("无车辆|选择我的车辆")
-                : controls != null && visible.test(controls.vehicleContainer());
+        boolean validOwner = isValidOwner(vehicle, text, visible);
         if (!validOwner || visible.test(login) || (tradCar && visible.test("layout_no_car"))
                 || noCars.stream().anyMatch(visible) || UNAVAILABLE.matcher(status).find()) {
             return VehicleStatus.EMPTY;
@@ -715,12 +713,12 @@ record BrandPack(String id, String name, int version, String packageName, String
                 || noCars.stream().anyMatch(visible)) {
             return "login_or_nocar_overlay";
         }
-        if (owner == null && !vehicleName.isEmpty()
-                && (vehicle == null || vehicle.isEmpty() || isDashPlaceholder(vehicle) || vehicle.matches("无车辆|选择我的车辆"))) {
-            return "vehicle_name_placeholder";
-        }
-        if (owner == null && vehicleName.isEmpty() && controls != null && !visible.test(controls.vehicleContainer())) {
+        if (owner == null && controls != null && !visible.test(controls.vehicleContainer())
+                && (vehicleName.isEmpty() || vehicle == null || vehicle.trim().isEmpty())) {
             return "vehicle_container_hidden";
+        }
+        if (owner == null && !vehicleName.isEmpty() && !isValidOwner(vehicle, text, visible)) {
+            return "vehicle_name_placeholder";
         }
         if (!status.isEmpty() && UNAVAILABLE.matcher(status).find()) return "status_unavailable";
         String label = firstText(text, times);
@@ -738,6 +736,47 @@ record BrandPack(String id, String name, int version, String packageName, String
             }
         }
         return "energy_empty";
+    }
+
+    private boolean isValidOwner(String vehicle, Function<String, String> text, Predicate<String> visible) {
+        if (owner != null) {
+            return visible.test(owner.panel()) && !visible.test(owner.loading());
+        }
+        if (!vehicleName.isEmpty()) {
+            String trimmed = vehicle == null ? "" : vehicle.trim();
+            if (isDashPlaceholder(trimmed) || LiAuto.isExplicitUnboundName(trimmed)) return false;
+            if (!trimmed.isEmpty()) return true;
+            return controls != null && visible.test(controls.vehicleContainer()) && hasOwnerTelemetryEvidence(text);
+        }
+        return controls != null && visible.test(controls.vehicleContainer());
+    }
+
+    private boolean hasOwnerTelemetryEvidence(Function<String, String> text) {
+        for (String timeField : times) {
+            String t = text.apply(timeField);
+            if (t == null) continue;
+            String trimmed = t.trim();
+            if ("05-12 12:45".equals(trimmed) || "03-15 12:00".equals(trimmed)) continue;
+            if (!WidgetTree.isTimeLoadingText(trimmed)
+                    && !WidgetTree.isTransientTimeTipText(trimmed)
+                    && WidgetTree.hasDigitOrRelativeTimeEvidence(trimmed)) {
+                return true;
+            }
+        }
+        if (!total.isEmpty() && WidgetTree.hasDigitOrRelativeTimeEvidence(text.apply(total))) return true;
+        for (String field : electrics) {
+            if (WidgetTree.hasDigitOrRelativeTimeEvidence(text.apply(field))) return true;
+        }
+        for (String field : batteries) {
+            if (WidgetTree.hasDigitOrRelativeTimeEvidence(text.apply(field))) return true;
+        }
+        for (String field : fuels) {
+            if (WidgetTree.hasDigitOrRelativeTimeEvidence(text.apply(field))) return true;
+        }
+        for (String field : fuelPercentFields) {
+            if (WidgetTree.hasDigitOrRelativeTimeEvidence(text.apply(field))) return true;
+        }
+        return false;
     }
 
     private static WidgetReadings.Distance firstKilometerDistance(
