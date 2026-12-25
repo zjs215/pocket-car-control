@@ -703,7 +703,7 @@ record BrandPack(String id, String name, int version, String packageName, String
             return "login_or_nocar_overlay";
         }
         if (owner == null && controls != null && !visible.test(controls.vehicleContainer())
-                && (vehicleName.isEmpty() || (LiAuto.isBlankOrPlaceholderName(vehicle) && !LiAuto.isExplicitUnboundName(vehicle)))) {
+                && (vehicleName.isEmpty() || vehicle == null || vehicle.trim().isEmpty())) {
             return "vehicle_container_hidden";
         }
         if (owner == null && !vehicleName.isEmpty() && !isValidOwner(vehicle, text, visible)) {
@@ -732,8 +732,9 @@ record BrandPack(String id, String name, int version, String packageName, String
             return visible.test(owner.panel()) && !visible.test(owner.loading());
         }
         if (!vehicleName.isEmpty()) {
-            if (LiAuto.isExplicitUnboundName(vehicle)) return false;
-            if (!LiAuto.isBlankOrPlaceholderName(vehicle)) return true;
+            String trimmed = vehicle == null ? "" : vehicle.trim();
+            if (isDashPlaceholder(trimmed) || LiAuto.isExplicitUnboundName(trimmed)) return false;
+            if (!trimmed.isEmpty()) return true;
             return controls != null && visible.test(controls.vehicleContainer()) && hasOwnerTelemetryEvidence(text);
         }
         return controls != null && visible.test(controls.vehicleContainer());

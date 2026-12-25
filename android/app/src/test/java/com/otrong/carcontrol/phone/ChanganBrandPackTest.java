@@ -348,7 +348,21 @@ public final class ChanganBrandPackTest {
                 bars -> null,
                 now, shanghai, true));
 
-        // Explicit unbound labels ("选择我的车辆" / "无车辆") must NEVER bypass via telemetry digits
+        // Explicit dash placeholder ("--") must also stay rejected even if stale digits exist
+        var dashedName = new java.util.HashMap<>(phevBlankName);
+        dashedName.put("tv_car_name", "--");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                k -> dashedName.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true));
+        assertEquals("vehicle_name_placeholder", pack.diagnoseEmpty(
+                k -> dashedName.getOrDefault(k, ""),
+                boundVisible::contains,
+                bars -> null,
+                now, shanghai, true));
+
+                // Explicit unbound labels ("选择我的车辆" / "无车辆") must NEVER bypass via telemetry digits
         var explicitUnbound = new java.util.HashMap<>(phevBlankName);
         explicitUnbound.put("tv_car_name", "选择我的车辆");
         assertEquals(VehicleStatus.EMPTY, pack.read(
