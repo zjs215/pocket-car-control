@@ -160,10 +160,7 @@ function compatibilityMessage(reply) {
   if (reply.v !== PROTOCOL || reply.protocol !== PROTOCOL) return '请将手机和手环更新到配套版本'
   const phone = versionParts(reply.phoneApp)
   if (!phone) return ''
-  const band = versionParts(manifest.versionName)
   const minimum = versionParts(MIN_PHONE_APP)
-  if (phone[0] > band[0]) return '请更新手环端到配套版本'
-  if (phone[0] < band[0]) return '请更新手机端到配套版本'
   for (let i = 0; i < minimum.length; i++) {
     if (phone[i] < minimum[i]) return '请更新手机端到配套版本'
     if (phone[i] > minimum[i]) break

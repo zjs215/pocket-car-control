@@ -96,10 +96,15 @@ test('a ready link negotiates before the first read and records the advertised c
 })
 
 test('an explicit mismatch stops polling and shows a persistent upgrade message', () => {
+  for (const phoneApp of ['0.8.1', '0.10.9', '1.0.0']) {
+    const okLink = start()
+    okLink.hello({ phoneApp })
+    assert.equal(okLink.page.compatibilityNotice, '')
+    assert.equal(okLink.page.handshakeComplete, true)
+  }
   for (const [overrides, message] of [
     [{ protocol: 2 }, '请将手机和手环更新到配套版本'],
     [{ v: 2 }, '请将手机和手环更新到配套版本'],
-    [{ phoneApp: '1.0.0' }, '请更新手环端到配套版本'],
     [{ phoneApp: '0.0.9' }, '请更新手机端到配套版本']
   ]) {
     const link = start()
