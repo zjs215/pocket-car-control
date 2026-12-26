@@ -295,6 +295,18 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
+            // A parking note must not displace a departure warning or control evidence.
+            JSONObject reading = reply.optJSONObject("vehicle");
+            if (reading != null && reading.has("parking")) {
+                JSONObject parking = reading.optJSONObject("parking");
+                if (parking != null && parking.remove("note") != null) {
+                    text = reply.toString();
+                    if (fits(text)) return text;
+                }
+                reading.remove("parking");
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (reply.remove("departureGuard") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
@@ -302,13 +314,6 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, false)) {
                 text = reply.toString();
                 if (fits(text)) return text;
-            }
-            JSONObject reading = reply.optJSONObject("vehicle");
-            if (reading != null && reading.has("parking")) {
-                JSONObject parking = reading.optJSONObject("parking");
-                if (parking != null && parking.remove("note") != null && fits(reply.toString())) return reply.toString();
-                reading.remove("parking");
-                if (fits(reply.toString())) return reply.toString();
             }
             if (reply.remove("lockedQueueRemainingMs") != null | reply.remove("lockedQueueId") != null) {
                 text = reply.toString();

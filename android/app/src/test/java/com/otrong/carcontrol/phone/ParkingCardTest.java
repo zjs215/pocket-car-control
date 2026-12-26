@@ -39,6 +39,28 @@ public class ParkingCardTest {
         assertEquals("unlock", parsed.getJSONObject("controlDirections").getString("lock"));
     }
 
+    @Test public void budgetPreservesDepartureWarningAndTrimsLandmarkBeforeSpot() throws Exception {
+        for (boolean fitsSpot : new boolean[]{true, false}) {
+            JSONObject vehicle = new JSONObject();
+            JSONObject reply = new JSONObject().put("vehicle", vehicle).put("vehicleId", "car_01")
+                    .put("departureGuard", "离车后车窗未关").put("fill", "");
+            JSONObject spot = first.wire();
+            spot.remove("note");
+            if (fitsSpot) vehicle.put("parking", spot);
+            int free = BandMessage.MAX_BYTES - reply.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            reply.put("fill", new String(new char[free]).replace((char) 0, 'x'));
+            vehicle.put("parking", first.wire());
+            JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())));
+            assertEquals("离车后车窗未关", sent.getString("departureGuard"));
+            JSONObject reading = sent.getJSONObject("vehicle");
+            assertEquals(fitsSpot, reading.has("parking"));
+            if (fitsSpot) {
+                assertEquals("B2 C-058", reading.getJSONObject("parking").getString("spot"));
+                assertFalse(reading.getJSONObject("parking").has("note"));
+            }
+        }
+    }
+
     @Test public void signFormatsPreserveLeadingZeroesAndDoNotGuessOneOfSeveralBays() {
         var expected = new ParkingSigns.Candidate("B2", "C", "058");
         assertEquals(expected, ParkingSigns.parse("Ｂ２－Ｃ－０５８").get(0));
