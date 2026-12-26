@@ -382,6 +382,15 @@ export function createWatchMailbox(maxQueue) {
     inbound.reset()
   }
 
+  function downgradeToLegacyAtt() {
+    if (sessionMaxAttBytes !== MAX_ATT_BYTES) {
+      sessionMaxAttBytes = MAX_ATT_BYTES
+      repacketizeQueuedMessages(MAX_ATT_BYTES)
+    }
+    mtuNegotiated = false
+    return readNextPacket()
+  }
+
   function clearAll() {
     queue.length = 0
     standby = false
@@ -395,6 +404,7 @@ export function createWatchMailbox(maxQueue) {
     markClosing,
     setStandby,
     resetSession,
+    downgradeToLegacyAtt,
     clearAll,
     isClosing: function () { return closing },
     isStandby: function () { return standby },

@@ -130,9 +130,13 @@ record VehicleIdentityAnchor(
         if (raw == null) return "";
         String trimmed = raw.trim();
         if (trimmed.isEmpty()) return "";
-        // Accept full signature ("ver:ts:px_xxxx" or "ver:px_xxxx") or raw token ("px_xxxx" / hash).
+        // Accept full signature ("ver:ts:px_xxxx" or "ver:px_xxxx") or raw token ("px_xxxx" / hash),
+        // while rejecting non-image generic-key fallback tokens ("card_<id>" / "veh_<name>").
         int colon = trimmed.lastIndexOf(':');
         String token = colon >= 0 ? trimmed.substring(colon + 1).trim() : trimmed;
+        if (token.startsWith("card_") || token.startsWith("veh_")) {
+            return "";
+        }
         return token;
     }
 
@@ -194,6 +198,28 @@ record VehicleIdentityAnchor(
             boolean hasSystemConfigure,
             boolean switchConfirmedForSession,
             String officialAppName) {
+        return evaluate(
+                sameBrandVehicleCount,
+                hasIdenticalSiblingOnSameBrand,
+                liveOfficialVehicleText,
+                livePixelFingerprint,
+                liveCompatibleFingerprints,
+                hasSystemConfigure,
+                switchConfirmedForSession,
+                officialAppName,
+                false);
+    }
+
+    Evaluation evaluate(
+            int sameBrandVehicleCount,
+            boolean hasIdenticalSiblingOnSameBrand,
+            String liveOfficialVehicleText,
+            String livePixelFingerprint,
+            Set<String> liveCompatibleFingerprints,
+            boolean hasSystemConfigure,
+            boolean switchConfirmedForSession,
+            String officialAppName,
+            boolean singleVehicleGarage) {
         String appLabel = (officialAppName == null || officialAppName.isBlank()) ? "官方 App" : officialAppName.trim();
 
         // Tier 1: Per-widget independent car selection (info.configure != null).
@@ -212,7 +238,13 @@ record VehicleIdentityAnchor(
         boolean modelMismatch = !this.modelText.isEmpty()
                 && !liveModel.isEmpty()
                 && !this.modelText.equals(liveModel);
-        boolean pxMismatch = !this.pixelFingerprint.isEmpty()
+        // In a 1-vehicle garage (totalVehicles <= 1, sameBrandVehicleCount <= 1), official App upgrades
+        // (e.g. Geely Galaxy 2.0.0 new 3D car artwork), door/trunk/charging state renders, or v1->v2
+        // migrated Bluetooth-key signatures can shift px_ without any multi-vehicle crossover risk.
+        // Only trigger Tier 2 circuit-breaking on pxMismatch when >= 2 vehicles exist in the garage.
+        boolean enforcePxMismatch = !(singleVehicleGarage && sameBrandVehicleCount < 2);
+        boolean pxMismatch = enforcePxMismatch
+                && !this.pixelFingerprint.isEmpty()
                 && !livePx.isEmpty()
                 && !matchesFingerprint(this.pixelFingerprint, livePx, liveCompatibleFingerprints);
 

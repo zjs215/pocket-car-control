@@ -95,6 +95,7 @@ final class BlueOsWatchLink implements WearTransport {
     static final long PASSIVE_BOUND_WAKE_COOLDOWN_MS = 6_000L;
     static final int REQUESTED_BLE_MTU = 247;
     static final long MTU_NEGOTIATION_TIMEOUT_MS = 800L;
+    static final long FAST_LEGACY_MTU_FALLBACK_RETRY_MS = 350L;
     static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     static final long FAST_POLL_MS = 260L;
     static final long IDLE_POLL_MS = 1_200L;
@@ -221,6 +222,9 @@ final class BlueOsWatchLink implements WearTransport {
     private boolean sessionActivationStarted;
     private int negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
     private boolean peerConfirmedDynamicMtu;
+    private boolean dynamicMtuDisabledForTarget;
+    private boolean sessionAttemptedDynamicMtu;
+    private boolean sessionReceivedValidWatchFrame;
     private boolean mailboxNotifyActive;
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
@@ -453,6 +457,27 @@ final class BlueOsWatchLink implements WearTransport {
         return peerConfirmedDynamicMtu
                 ? BlueOsBleFrames.clampMaxAttBytes(negotiatedLinkAttBytes)
                 : BlueOsBleFrames.MAX_ATT_BYTES;
+    }
+
+    static boolean shouldAttemptDynamicMtu(boolean dynamicMtuDisabledForTarget) {
+        return !dynamicMtuDisabledForTarget;
+    }
+
+    static boolean shouldFallbackToLegacy20BMtu(boolean sessionAttemptedDynamicMtu,
+                                                boolean sessionReceivedValidWatchFrame,
+                                                String failureReasonCode) {
+        if (!sessionAttemptedDynamicMtu || sessionReceivedValidWatchFrame) {
+            return false;
+        }
+        if (failureReasonCode == null || failureReasonCode.isEmpty()) {
+            return false;
+        }
+        return "mtu_negotiation_timeout".equals(failureReasonCode)
+                || "att_timeout".equals(failureReasonCode)
+                || "att_dispatch_failed".equals(failureReasonCode)
+                || "peer_disconnected".equals(failureReasonCode)
+                || failureReasonCode.startsWith("write_status_")
+                || failureReasonCode.startsWith("read_status_");
     }
 
     static long computeReconnectDelayMs(int consecutiveFailures, boolean watchBye,
@@ -708,6 +733,7 @@ final class BlueOsWatchLink implements WearTransport {
                 .apply();
         lastConnectedBleAddress = "";
         currentAttemptAddress = "";
+        dynamicMtuDisabledForTarget = false;
         lastGattCacheRefreshMs = 0L;
         lastActiveScanEndMs = 0L;
         lastSessionConnectedMs = 0L;
@@ -1337,6 +1363,8 @@ final class BlueOsWatchLink implements WearTransport {
         sessionActivationStarted = false;
         negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
         peerConfirmedDynamicMtu = false;
+        sessionAttemptedDynamicMtu = false;
+        sessionReceivedValidWatchFrame = false;
         mailboxNotifyActive = false;
         connectingViaScanDevice = viaScan;
         currentAttemptTargetBleConnected = targetBleConnected;
@@ -1675,18 +1703,37 @@ final class BlueOsWatchLink implements WearTransport {
                     if (claimedUnnamedPeer) {
                         logEvent("unnamed_rpa_claimed", false);
                     }
-                    // Negotiate larger MTU ONLY after confirming 腕上车控's MAILBOX_UUID is online.
-                    setStatus("蓝河手表服务已就绪，正在协商高速通道…");
+                    // Negotiate larger MTU ONLY after confirming 腕上车控's MAILBOX_UUID is online
+                    // and only while the target watch has not required legacy 20B compatibility fallback
+                    // (e.g. vivo WATCH GT RTOS BLE stacks where ATT_EXCHANGE_MTU_REQ or >20B ATT stalls).
                     boolean mtuStarted = false;
-                    try {
-                        mtuStarted = client.requestMtu(REQUESTED_BLE_MTU);
-                    } catch (RuntimeException ignored) {
+                    if (shouldAttemptDynamicMtu(dynamicMtuDisabledForTarget)) {
+                        setStatus("蓝河手表服务已就绪，正在协商高速通道…");
+                        try {
+                            mtuStarted = client.requestMtu(REQUESTED_BLE_MTU);
+                        } catch (RuntimeException ignored) {
+                        }
                     }
                     if (mtuStarted) {
+                        sessionAttemptedDynamicMtu = true;
                         cancelMtuFallbackTask();
                         Runnable fallback = () -> {
                             mtuFallbackTask = null;
-                            activateMailboxSessionOnce(sessionGen, client, found);
+                            if (!active || generation != sessionGen || client != gatt || sessionActivationStarted) {
+                                return;
+                            }
+                            // Do NOT write resetFrame onto a BluetoothGatt whose native ATT bearer still has
+                            // an unanswered ATT_EXCHANGE_MTU_REQ (which locks native ATT for 30s and triggers
+                            // 10s att_timeout). Lock legacy 20B mode and immediately reconnect cleanly.
+                            dynamicMtuDisabledForTarget = true;
+                            consecutiveConnectFailures = 0;
+                            logEvent("mtu_timeout_fallback_20b", false);
+                            teardownGatt("mtu_negotiation_timeout", false);
+                            setStatus("正在切换蓝河兼容通道连接…");
+                            if (active && hasTarget()) {
+                                main.removeCallbacks(autoRetryTask);
+                                main.postDelayed(autoRetryTask, FAST_LEGACY_MTU_FALLBACK_RETRY_MS);
+                            }
                         };
                         mtuFallbackTask = fallback;
                         main.postDelayed(fallback, MTU_NEGOTIATION_TIMEOUT_MS);
@@ -1858,6 +1905,9 @@ final class BlueOsWatchLink implements WearTransport {
 
     private void handleIncomingPacket(int sessionGen, byte[] rawValue) {
         BlueOsBleFrames.WatchRxAssembler.Step step = rxAssembler.onReadPacket(rawValue);
+        if (step.status() != BlueOsBleFrames.WatchRxAssembler.Status.INVALID) {
+            sessionReceivedValidWatchFrame = true;
+        }
         if (step.watchMtuNegotiated()
                 && negotiatedLinkAttBytes > BlueOsBleFrames.MAX_ATT_BYTES
                 && !peerConfirmedDynamicMtu) {
@@ -2008,12 +2058,26 @@ final class BlueOsWatchLink implements WearTransport {
 
     private void onSessionFailed(int sessionGen, String reasonCode, String nextStatus, boolean allowRetry) {
         if (generation != sessionGen) return;
-        consecutiveConnectFailures++;
+        boolean triggerLegacyMtuFallback = !dynamicMtuDisabledForTarget
+                && shouldFallbackToLegacy20BMtu(
+                        sessionAttemptedDynamicMtu, sessionReceivedValidWatchFrame, reasonCode);
+        if (triggerLegacyMtuFallback) {
+            dynamicMtuDisabledForTarget = true;
+            consecutiveConnectFailures = 0;
+            logEvent("mtu_att_fallback_20b", false);
+        } else {
+            consecutiveConnectFailures++;
+        }
         teardownGatt(reasonCode, true);
-        setStatus(nextStatus);
+        setStatus(triggerLegacyMtuFallback ? "正在切换蓝河兼容通道重连…" : nextStatus);
         startWakeScanIfPermitted();
         if (allowRetry && active && hasTarget()) {
-            scheduleAutoRetry(false);
+            if (triggerLegacyMtuFallback) {
+                main.removeCallbacks(autoRetryTask);
+                main.postDelayed(autoRetryTask, FAST_LEGACY_MTU_FALLBACK_RETRY_MS);
+            } else {
+                scheduleAutoRetry(false);
+            }
         }
     }
 
