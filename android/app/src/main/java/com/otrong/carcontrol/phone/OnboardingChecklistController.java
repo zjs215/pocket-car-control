@@ -167,7 +167,7 @@ final class OnboardingChecklistController {
         } else if (standalonePhoneConfirmed) {
             s4Sub = STANDALONE_PHONE_READY_SUBTITLE;
         } else {
-            s4Sub = "支持小米手环 8 Pro–11、REDMI Watch 4–6、小米 / 华为 / vivo / 华米表及米家语音";
+            s4Sub = "前往「" + WearableCardModel.FIRST_CONNECT_GUIDE_PATH + "」配对（支持小米 / 华为 / vivo / 华米表及米家语音）";
         }
 
         int completed = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s3 ? 1 : 0) + (s4 ? 1 : 0);

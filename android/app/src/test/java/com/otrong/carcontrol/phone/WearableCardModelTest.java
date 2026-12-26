@@ -8,6 +8,8 @@ import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class WearableCardModelTest {
@@ -192,5 +194,72 @@ public final class WearableCardModelTest {
                         WearDeviceMode.XIAOMI_VELA, pendingLatest, "0.8.0", false, "", false, ""));
         assertFalse(WearableCardModel.isDeviceTileHighlighted(
                 WearDeviceMode.XIAOMI_VELA, pendingLatest, "0.8.0", false, false, false));
+    }
+
+    @Test public void firstConnectGuideUsesExactDeviceAndConnectionPathAndPairsWithBlueOsBanner() {
+        assertEquals("穿戴设备 → 设备与连接", WearableCardModel.FIRST_CONNECT_GUIDE_PATH);
+        assertEquals("操作路径：穿戴设备 → 设备与连接", WearableCardModel.DEVICE_AND_CONNECTION_BREADCRUMB);
+        assertTrue(WearableCardModel.BLUEOS_INSTALL_GUIDE_MESSAGE.contains("穿戴设备 → 设备与连接"));
+        assertFalse(WearableCardModel.BLUEOS_INSTALL_GUIDE_MESSAGE.contains("穿藏设备"));
+
+        // Hidden when already connected or when installer handshake banner is visible.
+        assertNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.AUTO, true, false, "", false, false, ""));
+        assertNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.AUTO, false, true, "", false, false, "vivo WATCH 6 C5F"));
+
+        // AUTO without detected BlueOS watch guides user directly to 设备与连接.
+        WearableCardModel.FirstConnectGuide autoGeneric = WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.AUTO, false, false, "", false, false, "");
+        assertNotNull(autoGeneric);
+        assertFalse(autoGeneric.highlightBlueOsBanner());
+        assertTrue(autoGeneric.title().contains("穿戴设备 → 设备与连接"));
+        assertEquals(3, autoGeneric.steps().length);
+        assertTrue(autoGeneric.steps()[0].contains("设备与连接"));
+
+        // AUTO with paired BlueOS watch coordinates cleanly with one-tap switch CTA.
+        WearableCardModel.FirstConnectGuide autoBlueOs = WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.AUTO, false, false, "", false, false, "vivo WATCH 6 C5F");
+        assertNotNull(autoBlueOs);
+        assertTrue(autoBlueOs.highlightBlueOsBanner());
+        assertTrue(autoBlueOs.title().contains("穿戴设备 → 设备与连接"));
+        assertTrue(autoBlueOs.steps()[0].contains("vivo WATCH 6 C5F"));
+        assertTrue(autoBlueOs.steps()[1].contains("一键切换蓝河直连"));
+        assertTrue(autoBlueOs.steps()[1].contains("穿戴设备 → 设备与连接"));
+
+        // Mode-specific unbound guides hide once target is bound or wear version exists.
+        assertNotNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.BLUEOS, false, false, "", false, false, ""));
+        assertNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.BLUEOS, false, false, "", true, false, ""));
+        assertNotNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.ZEPP_OS, false, false, "", false, false, ""));
+        assertNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.ZEPP_OS, false, false, "", false, true, ""));
+        assertNotNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.XIAOMI_VELA, false, false, "", false, false, ""));
+        assertNull(WearableCardModel.resolveFirstConnectGuide(
+                WearDeviceMode.XIAOMI_VELA, false, false, "0.9.8", false, false, ""));
+    }
+
+    @Test public void autoDetectedBlueOsWatchNamePairsCleanlyWithHardwareScanFilterSuffixStripping() {
+        String pairedName = "vivo WATCH 6 C5F";
+        String stripped = BlueOsWatchLink.shortenedBleAdvWatchName(pairedName);
+        assertEquals("vivo WATCH 6", stripped);
+        assertTrue(BlueOsWatchLink.matchesBoundWatchName(pairedName, stripped));
+
+        List<BlueOsWatchLink.WakeFilterSpec> specs = BlueOsWatchLink.buildExtendedWakeScanFilterSpecs(
+                "C4:12:34:56:CD:03", "6A:11:22:33:44:55", pairedName);
+        boolean hasFull = false;
+        boolean hasStripped = false;
+        for (int i = 0; i < specs.size(); i++) {
+            BlueOsWatchLink.WakeFilterSpec spec = specs.get(i);
+            if (spec.kind() == BlueOsWatchLink.WakeFilterKind.DEVICE_NAME) {
+                if (pairedName.equals(spec.value())) hasFull = true;
+                if (stripped.equals(spec.value())) hasStripped = true;
+            }
+        }
+        assertTrue(hasFull);
+        assertTrue(hasStripped);
     }
 }

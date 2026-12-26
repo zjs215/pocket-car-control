@@ -76,6 +76,11 @@ final class WearableSectionController {
     private Switch serviceSwitch;
     private TextView connectedDevices;
     private TextView handshakeBannerView;
+    private LinearLayout firstConnectGuideCard;
+    private TextView firstConnectGuideTitle;
+    private TextView firstConnectGuideSteps;
+    private TextView firstConnectGuideHint;
+    private boolean firstConnectGuideBlueOsHighlight;
     private Button wearInstallerButton;
     private Button connection;
     private Button notificationKeepAliveHint;
@@ -186,6 +191,27 @@ final class WearableSectionController {
         });
         handshakeBannerView.setVisibility(View.GONE);
         ui.add(bandPanel, handshakeBannerView, 8);
+
+        firstConnectGuideCard = ui.column();
+        firstConnectGuideCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        firstConnectGuideCard.setFocusable(true);
+        firstConnectGuideCard.setOnClickListener(view -> openDeviceManagementDialog());
+        firstConnectGuideTitle = ui.text("", 13, PhoneUiKit.MINT, true);
+        firstConnectGuideCard.addView(firstConnectGuideTitle);
+        firstConnectGuideSteps = ui.text("", 12, PhoneUiKit.INK, false);
+        firstConnectGuideSteps.setLineSpacing(ui.dp(3), 1f);
+        ui.add(firstConnectGuideCard, firstConnectGuideSteps, 5);
+        LinearLayout guideFooter = ui.row();
+        guideFooter.setGravity(Gravity.CENTER_VERTICAL);
+        firstConnectGuideHint = ui.text("", 12, PhoneUiKit.MINT, true);
+        guideFooter.addView(firstConnectGuideHint, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView guideChevron = ui.text("›", 16, PhoneUiKit.MINT, false);
+        guideChevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        guideFooter.addView(guideChevron);
+        ui.add(firstConnectGuideCard, guideFooter, 6);
+        ui.themeStyles().bind(firstConnectGuideCard, (view, palette) -> styleFirstConnectGuideCard(palette));
+        firstConnectGuideCard.setVisibility(View.GONE);
+        ui.add(bandPanel, firstConnectGuideCard, 8);
 
         connection = ui.button("启动通信", this::toggleService);
         ui.add(bandPanel, connection, 10);
@@ -482,6 +508,35 @@ final class WearableSectionController {
         view.setTextColor(fg);
     }
 
+    private void styleFirstConnectGuideCard(ThemeStyles.Palette palette) {
+        if (firstConnectGuideCard == null) return;
+        boolean day = palette == ThemeStyles.DAY;
+        int bg;
+        int border;
+        int accent;
+        if (firstConnectGuideBlueOsHighlight) {
+            bg = day ? 0xffdcf5ec : 0xff163831;
+            border = day ? 0xff369b7b : 0xff4ea98e;
+            accent = day ? 0xff115e46 : PhoneUiKit.MINT;
+        } else {
+            bg = PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
+            border = day ? 0xff9ec5dc : 0xff2f5268;
+            accent = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
+        }
+        GradientDrawable box = ui.rounded(bg, 12);
+        box.setStroke(ui.dp(1), border);
+        firstConnectGuideCard.setBackground(box);
+        if (firstConnectGuideTitle != null) {
+            firstConnectGuideTitle.setTextColor(accent);
+        }
+        if (firstConnectGuideSteps != null) {
+            firstConnectGuideSteps.setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, palette));
+        }
+        if (firstConnectGuideHint != null) {
+            firstConnectGuideHint.setTextColor(accent);
+        }
+    }
+
     boolean handleInstallerReturnIntent(Intent intent) {
         if (intent == null || !intent.getBooleanExtra(WearInstallerLink.EXTRA_VERIFY_WEARABLE, false)) {
             return false;
@@ -656,25 +711,49 @@ final class WearableSectionController {
             interactionTile.setContentDescription(interTitle + "，" + interSummary);
         }
 
+        boolean blueOsBoundForCard = app.link.hasBlueOsTarget();
+        boolean zeppBoundForCard = app.link.hasZeppTarget();
+        String detectedBlueOsName = (mode == WearDeviceMode.AUTO && !blueOsBoundForCard && !hasConnectedDevice)
+                ? detectedPairedBlueOsSummary() : "";
+        boolean detectedUnboundBlueOs = !detectedBlueOsName.isEmpty();
+        boolean handshakeVisible = handshakeBannerView != null
+                && handshakeBannerView.getVisibility() == View.VISIBLE;
+        WearableCardModel.FirstConnectGuide guide = WearableCardModel.resolveFirstConnectGuide(
+                mode,
+                hasConnectedDevice,
+                handshakeVisible,
+                wearSnap.effectiveVersion(),
+                blueOsBoundForCard,
+                zeppBoundForCard,
+                detectedBlueOsName);
+        if (firstConnectGuideCard != null) {
+            if (guide == null) {
+                firstConnectGuideCard.setVisibility(View.GONE);
+            } else {
+                firstConnectGuideBlueOsHighlight = guide.highlightBlueOsBanner();
+                firstConnectGuideTitle.setText(guide.title());
+                firstConnectGuideSteps.setText(String.join("\n", guide.steps()));
+                firstConnectGuideHint.setText(guide.actionHint());
+                styleFirstConnectGuideCard(currentPhonePalette());
+                firstConnectGuideCard.setContentDescription(
+                        guide.title() + "，" + String.join("，", guide.steps()) + "，" + guide.actionHint());
+                firstConnectGuideCard.setVisibility(View.VISIBLE);
+            }
+        }
+
         if (deviceTile != null) {
-            boolean blueOsBound = app.link.hasBlueOsTarget();
-            boolean zeppBound = app.link.hasZeppTarget();
             boolean zeppPending = app.link.hasPendingZeppPair();
-            boolean detectedUnboundBlueOs = mode == WearDeviceMode.AUTO
-                    && !blueOsBound
-                    && !hasConnectedDevice
-                    && !detectedPairedBlueOsSummary().isEmpty();
             String devSummary = WearableCardModel.deviceTileSummary(
                     mode,
                     wearSnap,
                     latestWear,
-                    blueOsBound,
-                    blueOsBound ? app.link.blueOsTargetSummary() : "",
-                    zeppBound,
-                    zeppBound ? app.link.zeppTargetSummary() : "",
+                    blueOsBoundForCard,
+                    blueOsBoundForCard ? app.link.blueOsTargetSummary() : "",
+                    zeppBoundForCard,
+                    zeppBoundForCard ? app.link.zeppTargetSummary() : "",
                     detectedUnboundBlueOs);
-            boolean highlighted = WearableCardModel.isDeviceTileHighlighted(
-                    mode, wearSnap, latestWear, blueOsBound, zeppBound, zeppPending, detectedUnboundBlueOs);
+            boolean highlighted = guide != null || WearableCardModel.isDeviceTileHighlighted(
+                    mode, wearSnap, latestWear, blueOsBoundForCard, zeppBoundForCard, zeppPending, detectedUnboundBlueOs);
             deviceTileSummary.setText(devSummary);
             deviceTile.setActivated(highlighted);
             if (highlighted != deviceTileHighlighted) {
@@ -987,6 +1066,10 @@ final class WearableSectionController {
 
         final AlertDialog[] holder = new AlertDialog[1];
 
+        TextView pathHint = ui.text(WearableCardModel.DEVICE_AND_CONNECTION_BREADCRUMB, 12, PhoneUiKit.MINT, true);
+        pathHint.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+        ui.add(root, pathHint, 0);
+
         // 1. Live Connection & Service Card
         LinearLayout connCard = buildDialogSectionCard();
         connCard.addView(ui.text("穿戴通信状态", 14, PhoneUiKit.INK, true));
@@ -999,7 +1082,7 @@ final class WearableSectionController {
         ui.add(connCard, connToggleBtn, 10);
         Button modalAuthorizeBtn = ui.button("授权小米设备通信", () -> app.link.authorize());
         ui.add(connCard, modalAuthorizeBtn, 8);
-        ui.add(root, connCard, 0);
+        ui.add(root, connCard, 8);
 
         // 2. Wearable Device Mode Card
         LinearLayout modeCard = buildDialogSectionCard();
