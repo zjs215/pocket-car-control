@@ -90,6 +90,7 @@ export function createZeppGarageController(options) {
     pairingTitle: '正在连接手机…',
     pairingHint: '请确认手机 Zepp 与口袋车控正在运行',
     pairingActionLabel: '重试连接',
+    pureTextMode: true,
     useTwoPage: false,
     watchPage: 0,
     themeDay: false,
@@ -272,6 +273,10 @@ export function createZeppGarageController(options) {
       }).catch(function () {})
     },
     refreshPlatformAppearance: function (ctx) {
+      // Pure-text single-screen Zepp layout: always keep single screen active.
+      view.pureTextMode = true
+      view.useTwoPage = false
+      view.watchPage = 0
       const variant = resolveThemeVariant(ctx.activeTheme, nowDateFn())
       const isDay = ctx.activeTheme.themeId !== 'classic' && variant === 'day'
       view.themeDay = isDay
@@ -522,7 +527,12 @@ export function createZeppGarageController(options) {
     holdCancel: session.holdCancel,
     confirmExecute: session.confirmExecute,
     dismissConfirm: session.dismissConfirm,
-    setWatchPage: session.setWatchPage,
+    setWatchPage: function () {
+      view.pureTextMode = true
+      view.useTwoPage = false
+      view.watchPage = 0
+      session.emit()
+    },
     openSettings: session.openSettings,
     closeSettings: session.closeSettings,
     openThemeEditor: session.openThemeEditor,
@@ -531,7 +541,12 @@ export function createZeppGarageController(options) {
     selectLocalThemeMode: session.selectLocalThemeMode,
     setHapticsEnabled: session.setHapticsEnabled,
     setLongPressEnabled: session.setLongPressEnabled,
-    setTwoPageEnabled: session.setTwoPageEnabled,
+    setTwoPageEnabled: function () {
+      view.pureTextMode = true
+      view.useTwoPage = false
+      view.watchPage = 0
+      session.emit()
+    },
     unpairFromPhone: unpairFromPhone,
     getState: function () { return Object.assign({}, view) }
   }
