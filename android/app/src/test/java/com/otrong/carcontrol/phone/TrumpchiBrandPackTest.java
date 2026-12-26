@@ -314,6 +314,101 @@ public final class TrumpchiBrandPackTest {
         assertEquals(ActionRouter.VoiceRoute.CONFIRMATION_PAGE, ActionRouter.classifyVoice(oppo, trumpchi));
     }
 
+    @Test
+    public void verifiesSignedTrumpchiV2AndAg2zFuelCarNonNumericRangeControlOnlyFallback() throws Exception {
+        byte[] signedV2 = Files.readAllBytes(brandPacksDir().resolve("trumpchi-v2.brandpack"));
+        BrandPack pack = BrandPackStore.verified(signedV2);
+        assertTrue(pack.hasVerifiedPayload());
+        assertEquals("TRUMPCHI", pack.id());
+        assertEquals(2, pack.version());
+        assertEquals(203, pack.minPhoneVersionCode());
+        assertEquals("6.3.2", pack.officialVersionName());
+        assertEquals(600302L, pack.officialVersion());
+        assertEquals("trumpchi/v2/icon.webp", pack.icon().path());
+        assertEquals(BrandPack.parse(loadTrumpchiJson(), pack.payloadSha256()), pack);
+
+        // Trusts official 6.3.2 (MATCHED) as well as 6.3.1 / 6.3.0 / 6.2.4 with identical GAC Trumpchi certificate
+        assertEquals(BrandPack.OfficialStatus.MATCHED,
+                pack.evaluateOfficialState(true, true, 600302L, "6.3.2").status());
+        assertTrue(pack.evaluateOfficialState(true, true, 600301L, "6.3.1").trusted());
+        assertTrue(pack.evaluateOfficialState(true, true, 600300L, "6.3.0").trusted());
+        assertTrue(pack.evaluateOfficialState(true, true, 600204L, "6.2.4").trusted());
+
+        long now = LocalDateTime.of(2026, 12, 27, 0, 40, 0).atZone(SHANGHAI).toInstant().toEpochMilli();
+        final Map<String, String> ag2zTexts = new HashMap<String, String>();
+        ag2zTexts.put("tv_remain_voyage_course", "无");
+        ag2zTexts.put("tv_refresh_time", "12-27 00:35");
+        final Set<String> ag2zVisible = new HashSet<String>(java.util.Arrays.asList(
+                "root_view", "rr_back_ground", "iv_car_img", "ll_km", "ll_refresh",
+                "iv_01", "iv_02", "iv_03", "iv_04"));
+
+        // 1. 4x2 SecondWidget with tv_remain_voyage_course="无" (AG2Z-snap.json) returns valid control-only status
+        VehicleStatus controlOnly4x2 = pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override public String apply(String k) { return ag2zTexts.containsKey(k) ? ag2zTexts.get(k) : ""; }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override public boolean test(String id) { return ag2zVisible.contains(id); }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override public Integer apply(List<String> bars) { return null; }
+                },
+                now, SHANGHAI, true);
+        assertFalse(VehicleStatus.EMPTY.equals(controlOnly4x2));
+        assertNull(controlOnly4x2.totalKm());
+        assertEquals("广汽传祺车控", controlOnly4x2.motion());
+        assertEquals("12-27 00:35", controlOnly4x2.updatedLabel());
+        assertTrue(controlOnly4x2.updatedAt() > 0L);
+
+        // 2. 4x4 FirstWidget with parking address preserves address in motion field when range is "无"
+        ag2zTexts.put("tv_address", "广州市番禺区化龙镇");
+        VehicleStatus controlOnly4x4 = pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override public String apply(String k) { return ag2zTexts.containsKey(k) ? ag2zTexts.get(k) : ""; }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override public boolean test(String id) { return ag2zVisible.contains(id); }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override public Integer apply(List<String> bars) { return null; }
+                },
+                now, SHANGHAI, true);
+        assertFalse(VehicleStatus.EMPTY.equals(controlOnly4x4));
+        assertEquals("广州市番禺区化龙镇", controlOnly4x4.motion());
+
+        // 3. Dash placeholder "--", loading spinner, missing control slots, or layout_empty must STILL return EMPTY
+        final Map<String, String> dashTexts = new HashMap<String, String>(ag2zTexts);
+        dashTexts.put("tv_remain_voyage_course", "--");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override public String apply(String k) { return dashTexts.containsKey(k) ? dashTexts.get(k) : ""; }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override public boolean test(String id) { return ag2zVisible.contains(id); }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override public Integer apply(List<String> bars) { return null; }
+                },
+                now, SHANGHAI, true));
+
+        final Set<String> loadingVisible = new HashSet<String>(ag2zVisible);
+        loadingVisible.add("refresh_progress");
+        assertEquals(VehicleStatus.EMPTY, pack.read(
+                new java.util.function.Function<String, String>() {
+                    @Override public String apply(String k) { return ag2zTexts.containsKey(k) ? ag2zTexts.get(k) : ""; }
+                },
+                new java.util.function.Predicate<String>() {
+                    @Override public boolean test(String id) { return loadingVisible.contains(id); }
+                },
+                new java.util.function.Function<List<String>, Integer>() {
+                    @Override public Integer apply(List<String> bars) { return null; }
+                },
+                now, SHANGHAI, true));
+
+        // 4. SnapshotRedactor preserves "引擎" label in SAFE_CJK_PHRASES instead of masking to <CN:2>
+        assertEquals("引擎", SnapshotRedactor.redactText("引擎"));
+    }
+
     /** Renders a thin-stroke padlock matching Trumpchi's 11px (at 48x48) / 42px (at 108x108) right-shackle gap. */
     private static int[] renderThinTrumpchiPadlock(int size, boolean closed) {
         int[] px = new int[size * size];

@@ -28,17 +28,24 @@ public final class FourNewBrandPacksTest {
     private static BrandPack verifySignedAndAssets(String slug, String expectedId, String expectedName,
                                                    String expectedPkg, String expectedProvider,
                                                    long expectedCode, boolean expectedForeground) throws Exception {
+        return verifySignedAndAssets(slug, 1, expectedId, expectedName, expectedPkg, expectedProvider, expectedCode, expectedForeground);
+    }
+
+    private static BrandPack verifySignedAndAssets(String slug, int expectedVersion, String expectedId, String expectedName,
+                                                   String expectedPkg, String expectedProvider,
+                                                   long expectedCode, boolean expectedForeground) throws Exception {
         Path dir = brandPacks();
-        byte[] icon = Files.readAllBytes(dir.resolve("assets/" + slug + "/v1/icon.webp"));
+        String verDir = "v" + expectedVersion;
+        byte[] icon = Files.readAllBytes(dir.resolve("assets/" + slug + "/" + verDir + "/icon.webp"));
         BrandIcons.ImageInfo iconInfo = BrandIcons.header(icon);
         assertEquals("image/webp", iconInfo.mimeType());
         assertEquals(256, iconInfo.width());
         assertEquals(256, iconInfo.height());
 
-        byte[] preview = Files.readAllBytes(dir.resolve("assets/" + slug + "/v1/preview.webp"));
+        byte[] preview = Files.readAllBytes(dir.resolve("assets/" + slug + "/" + verDir + "/preview.webp"));
         assertEquals("image/webp", BrandIcons.header(preview).mimeType());
 
-        Path signed = dir.resolve(slug + "-v1.brandpack");
+        Path signed = dir.resolve(slug + "-v" + expectedVersion + ".brandpack");
         assertTrue(Files.isRegularFile(signed));
         byte[] signedBytes = Files.readAllBytes(signed);
         String kid = new JSONObject(new String(signedBytes, StandardCharsets.UTF_8)).getString("kid");
@@ -50,7 +57,7 @@ public final class FourNewBrandPacksTest {
                 verified);
         assertEquals(expectedId, verified.id());
         assertEquals(expectedName, verified.name());
-        assertEquals(1, verified.version());
+        assertEquals(expectedVersion, verified.version());
         assertEquals(203, verified.minPhoneVersionCode());
         assertEquals(expectedPkg, verified.packageName());
         assertEquals(expectedProvider, verified.provider());
@@ -61,7 +68,9 @@ public final class FourNewBrandPacksTest {
     }
 
     @Test public void mercedesPackValidatesHostObservedTelemetryRelativeSyncRegexesAndVoice() throws Exception {
-        BrandPack pack = verifySignedAndAssets("mercedes", "MERCEDES", "梅赛德斯-奔驰",
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("mercedes-v1.brandpack")));
+        assertEquals(1, legacyV1.version());
+        BrandPack pack = verifySignedAndAssets("mercedes", 2, "MERCEDES", "梅赛德斯-奔驰",
                 "com.daimler.ris.mercedesme.cn.android",
                 "com.daimler.mycar.screen.appwidget.MBLargeAppWidget", 3357L, true);
         BrandConfig config = new BrandConfig(pack);
@@ -116,6 +125,67 @@ public final class FourNewBrandPacksTest {
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
                 icons.get("remote_control_cn_lock_open"));
         assertNull(icons.get("shortcut_vehicle_lock"));
+        // MBLargeAppWidget YHA2-snap.json bottom 4 icon-only *_shadow deeplink buttons (p1..p4)
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                icons.get("shortcut_vehicle_lock_shadow"));
+        assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", null),
+                icons.get("shortcut_windows_shadow"));
+        WidgetIcons.Match flashShadow = icons.get("remote_control_flash_shadow");
+        assertNotNull(flashShadow);
+        assertEquals(CarAction.FIND, flashShadow.action());
+        assertEquals("闪灯", flashShadow.variantLabel());
+        WidgetIcons.Match hornShadow = icons.get("remote_control_horn_shadow");
+        assertNotNull(hornShadow);
+        assertEquals(CarAction.FIND, hornShadow.action());
+        assertEquals("鸣笛", hornShadow.variantLabel());
+
+        // Digest16 fallback matches all 4 real YHA2-snap.json fingerprints including distinct 闪灯 / 鸣笛 variant labels
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                WidgetIcons.matchMercedesLargeDigest16("0000000003e00ff00ff80c180ff00ff80ff80ff80ff80ff80ff807f000000000:0016320f13160600"));
+        assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", null),
+                WidgetIcons.matchMercedesLargeDigest16("000000000000000003fc07fe1ffe3ffe7ffe3ffe3ffe3ffe1ffe000000000000:0003192301010300"));
+        WidgetIcons.Match digestFlash = WidgetIcons.matchMercedesLargeDigest16(
+                "0000000000800df87ffc7dfe7fff7fff7fff7fff7fff7dfe7ffc78f000000000:0027636121276700");
+        assertNotNull(digestFlash);
+        assertEquals("闪灯", digestFlash.variantLabel());
+        WidgetIcons.Match digestHorn = WidgetIcons.matchMercedesLargeDigest16(
+                "000000000000000000008000e000ffffffffffffec06c7fe03fc000000000000:000080e0b1910000");
+        assertNotNull(digestHorn);
+        assertEquals("鸣笛", digestHorn.variantLabel());
+
+        // Dual FIND slots (p3=闪灯 + p4=鸣笛) coexist side-by-side via companion action LI_LEFT -> canonical FIND
+        Map<CarAction, BrandAdapter.Control> live = new java.util.LinkedHashMap<CarAction, BrandAdapter.Control>();
+        CarAction p3Slot = GalaxyWidgets.resolveSlotAction(config, CarAction.FIND, null, "闪灯", live);
+        assertEquals(CarAction.FIND, p3Slot);
+        live.put(p3Slot, new BrandAdapter.Control(new BrandAdapter.Target(
+                BrandConfig.Brand.EXTERNAL, 7, 1L, "app_widget_large_iv_deeplink_p3", "fp3", "闪灯", "", null, null, 1L), "", "", "闪灯", null));
+        CarAction p4Slot = GalaxyWidgets.resolveSlotAction(config, CarAction.FIND, null, "鸣笛", live);
+        assertEquals(CarAction.LI_LEFT, p4Slot);
+        assertEquals(CarAction.FIND, config.canonicalControlAction(p4Slot));
+
+        // Pixel nearMatch / alphaMatch must replace the stored Match key when a lower-cost FIND variant wins
+        int[] flashPixels = new int[48 * 48];
+        int[] hornPixels = new int[48 * 48];
+        for (int y = 8; y < 18; y++) {
+            for (int x = 8; x < 40; x++) {
+                flashPixels[y * 48 + x] = 0xffffffff;
+            }
+        }
+        for (int y = 28; y < 40; y++) {
+            for (int x = 14; x < 34; x++) {
+                hornPixels[y * 48 + x] = 0xffffffff;
+            }
+        }
+        List<Map.Entry<WidgetIcons.Match, int[]>> findRefs = java.util.Arrays.asList(
+                new java.util.AbstractMap.SimpleImmutableEntry<WidgetIcons.Match, int[]>(flashShadow, flashPixels),
+                new java.util.AbstractMap.SimpleImmutableEntry<WidgetIcons.Match, int[]>(hornShadow, hornPixels));
+        WidgetIcons.Match wonNear = WidgetIcons.nearMatchForPixels(hornPixels, findRefs);
+        assertNotNull(wonNear);
+        assertEquals("鸣笛", wonNear.variantLabel());
+        WidgetIcons.Match wonAlpha = WidgetIcons.alphaMatchForPixels(hornPixels, findRefs, false);
+        assertNotNull(wonAlpha);
+        assertEquals("鸣笛", wonAlpha.variantLabel());
+
         assertEquals("辅助加热", MiHomeVoice.commandLabel(config.namespace, MiHomeVoice.Command.HEAT));
         assertEquals(14, MiHomeVoice.commands(config.namespace).length);
     }
