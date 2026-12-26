@@ -839,3 +839,62 @@ test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jump
   assert.equal(ctrl.getState().settingsOpen, false)
   ctrl.onDestroy()
 })
+
+test('pages/index.js uses pure-text single-screen rendering with zero widget.IMG or image assets', () => {
+  const indexSource = fs.readFileSync(path.join(__dirname, '..', 'pages', 'index.js'), 'utf8')
+  assert.equal(indexSource.includes('widget.IMG'), false, 'watch UI must not render widget.IMG')
+  assert.equal(/\.png\b/i.test(indexSource), false, 'watch UI must not reference .png icon/car assets')
+  assert.equal(indexSource.includes('renderStatusEchoBox'), true, 'watch UI should echo status as text')
+  assert.equal(indexSource.includes('renderControlTextButtons'), true, 'watch UI should render text action buttons')
+})
+
+test('Zepp controller locks single-screen pure-text mode even when phone sends twoPage bandDisplay', async () => {
+  let latestView = null
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.2.0',
+    appVersionCode: 2,
+    deviceName: 'Amazfit Balance',
+    deviceSource: 8519936,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') return { ok: true, state: 'paired' }
+        if (req.method === 'BAND_MESSAGE') {
+          const parsed = JSON.parse(req.payload)
+          if (parsed.type === 'hello') {
+            return {
+              ok: true,
+              messages: [{
+                type: 'config',
+                v: 1,
+                id: parsed.id,
+                bandDisplay: { twoPage: true, revision: 9 },
+                vehicleName: '测试车'
+              }]
+            }
+          }
+          return { ok: true, messages: [] }
+        }
+        return { ok: true }
+      }
+    },
+    onRender(view) {
+      latestView = view
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise((r) => setTimeout(r, 30))
+
+  assert.equal(latestView.pureTextMode, true)
+  assert.equal(latestView.useTwoPage, false)
+  assert.equal(latestView.watchPage, 0)
+
+  ctrl.setTwoPageEnabled(true)
+  ctrl.setWatchPage(1)
+  assert.equal(latestView.pureTextMode, true)
+  assert.equal(latestView.useTwoPage, false)
+  assert.equal(latestView.watchPage, 0)
+
+  ctrl.onDestroy()
+})
