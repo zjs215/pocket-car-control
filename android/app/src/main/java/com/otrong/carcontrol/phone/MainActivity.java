@@ -141,6 +141,7 @@ public final class MainActivity extends Activity {
     private TextView cockpitAutoRevealTag;
     private Button lynkSample;
     private TextView officialUpgradeBanner;
+    private TextView parkingCard;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
     private TextView homeBrand;
@@ -721,6 +722,7 @@ public final class MainActivity extends Activity {
         if (probeSandbox != null) probeSandbox.onHostResumed();
         runtimeLogs.startWifiMonitoring();
         ledger.refresh();
+        updateParkingCard();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
         if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
@@ -1181,6 +1183,15 @@ public final class MainActivity extends Activity {
         officialUpgradeBanner.setOnClickListener(view -> showOfficialUpgradeAlertDialog());
         officialUpgradeBanner.setVisibility(View.GONE);
         add(screen, officialUpgradeBanner, 8);
+        parkingCard = text("", 14, INK, true);
+        parkingCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+        parkingCard.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
+                .putExtra("owner", app.activeVehicleId())));
+        themeStyles.bind(parkingCard, (view, palette) -> {
+            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffe9f4f0 : 0xff183736, 14));
+            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff13544a : 0xffc5eee4);
+        });
+        add(screen, parkingCard, 8);
 
         lynkSample = button("查看领克卡片采样", this::showLynkSample);
         lynkSample.setVisibility(View.GONE);
@@ -1875,6 +1886,7 @@ public final class MainActivity extends Activity {
         recentControls.setVisibility(latest.isEmpty() ? View.GONE : View.VISIBLE);
         recentControls.setText(latest.isEmpty() ? "" : latest + "　查看记录 ›");
         runtimeLogs.refreshWifiHintIfThresholdChanged();
+        updateParkingCard();
         runtimeLogs.updateLogs();
         voiceSection.updateVoiceControls();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
@@ -3049,6 +3061,16 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("知道了", null)
                 .show();
+    }
+
+    private void updateParkingCard() {
+        if (parkingCard == null) return;
+        String owner = app.activeVehicleId();
+        ParkingCard saved = ParkingCard.read(this, owner);
+        parkingCard.setVisibility(owner.isEmpty() || app.needsBrandSelection() ? View.GONE : View.VISIBLE);
+        String label = saved == null ? "停车记忆卡　·　拍照或手填车位　›"
+                : "停车　" + saved.description() + "　›\n" + saved.time() + " 记录";
+        if (!label.contentEquals(parkingCard.getText())) parkingCard.setText(label);
     }
 
     private void showRecentControls() {

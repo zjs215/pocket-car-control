@@ -303,6 +303,13 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 text = reply.toString();
                 if (fits(text)) return text;
             }
+            JSONObject reading = reply.optJSONObject("vehicle");
+            if (reading != null && reading.has("parking")) {
+                JSONObject parking = reading.optJSONObject("parking");
+                if (parking != null && parking.remove("note") != null && fits(reply.toString())) return reply.toString();
+                reading.remove("parking");
+                if (fits(reply.toString())) return reply.toString();
+            }
             if (reply.remove("lockedQueueRemainingMs") != null | reply.remove("lockedQueueId") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;

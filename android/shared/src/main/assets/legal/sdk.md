@@ -8,6 +8,10 @@
 
 当前发行包未集成任何第三方广告、统计分析、消息推送或崩溃监控 SDK。以下为各端实际引用的第三方 SDK、开源组件与服务端基础设施：
 
+## Google ML Kit 文字识别（手机端）
+- 用途为停车记忆卡的拍照识别，随包提供中文识别模型，照片及识别结果在本机处理。
+- SDK 可能向 Google 发送运行性能及使用指标。详见 https://developers.google.com/ml-kit/terms 。
+
 1. 小米 Wearable SDK（xms-wearable-lib_1.4_release.aar）
 - 引入端：Android 手机端（构建脚本从官方样例获取校验，不随源码入库）
 - 用途：通过小米穿戴 App 建立手机与小米手环/手表的本地通信通道
