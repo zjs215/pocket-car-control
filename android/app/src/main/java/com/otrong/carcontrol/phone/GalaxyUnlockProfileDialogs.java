@@ -220,7 +220,7 @@ final class GalaxyUnlockProfileDialogs {
         Runnable render = () -> {
             int minutes = wash.minutes();
             duration.setText("洗车时长 · " + (minutes == 0 ? "手动恢复" : minutes + " 分钟"));
-            toggle.setText(wash.state() > 0 ? "结束洗车模式" : "开启洗车模式");
+            toggle.setText(washSettingsToggleLabel(wash.state()));
         };
         duration.setOnClickListener(v -> {
             int selected = 1;
@@ -232,15 +232,23 @@ final class GalaxyUnlockProfileDialogs {
             }).setNegativeButton("取消", null).show();
         });
         toggle.setOnClickListener(v -> {
-            if (wash.active()) wash.resume();
-            else if ("开启洗车模式".contentEquals(toggle.getText())) wash.start();
+            long currentState = wash.state();
+            if (currentState > 0L) wash.resume();
+            else if (currentState == GalaxyWashMode.WAIT_FOR_EXIT) wash.clear();
+            else wash.start();
             render.run();
             onChanged.run();
         });
         render.run();
         add(parent, duration, 10);
         add(parent, toggle, 4);
-        add(parent, summary("暂停口袋车控的自动解闭锁，不改变当前锁态。结束后需先确认远离，再靠近才自动解锁。修改时长下次生效。"), 3);
+        add(parent, summary("暂停口袋车控的自动解闭锁（适用于洗车、保养、露营驻留），也可在蓝牙钥匙常驻监测通知栏一键开启；结束后需先确认远离再恢复靠近解锁。"), 3);
+    }
+
+    static String washSettingsToggleLabel(long washState) {
+        if (washState > 0L) return "结束洗车模式";
+        if (washState == GalaxyWashMode.WAIT_FOR_EXIT) return "立即恢复靠近解锁";
+        return "开启洗车模式";
     }
 
     private void addNetworkSuppressionSection(LinearLayout keyWake, GarageApp app) {

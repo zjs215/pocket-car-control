@@ -553,7 +553,7 @@ final class BluetoothKeyPanelController {
                     && (step != MainActivity.KeyStep.CARD || !host.isWidgetBindPending()));
 
             long washState = app.washMode == null ? 0L : app.washMode.state();
-            boolean showWashQuick = bound && (monitoring || washState != 0L);
+            boolean showWashQuick = shouldShowQuickWashBanner(bound, washState);
             washQuickBtn.setVisibility(showWashQuick ? View.VISIBLE : View.GONE);
             if (showWashQuick) {
                 int washMins = app.washMode == null ? GalaxyWashMode.DEFAULT_MINUTES : app.washMode.minutes();
@@ -804,6 +804,10 @@ final class BluetoothKeyPanelController {
         }
         renderIfReady();
         startKeyMonitoring(backend, galaxy);
+    }
+
+    static boolean shouldShowQuickWashBanner(boolean bound, long washState) {
+        return bound && washState != 0L;
     }
 
     private void toggleQuickWashPause(Backend backend, GalaxyProximity galaxy) {

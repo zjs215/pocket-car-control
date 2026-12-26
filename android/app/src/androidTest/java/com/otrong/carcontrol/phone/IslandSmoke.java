@@ -29,11 +29,7 @@ final class IslandSmoke {
 
     private static PendingIntent close(Notification n, int count) {
         if (n == null || n.actions == null || n.actions.length != count) throw new AssertionError("actions");
-        if (count == 3) {
-            check(n, 2, "洗车");
-            if (n.deleteIntent == null) throw new AssertionError("no system dismiss");
-            return n.deleteIntent;
-        }
+        if (n.deleteIntent == null) throw new AssertionError("no system dismiss");
         var action = n.actions[count - 1];
         if (!"× 本轮不再显示".contentEquals(action.title) || !action.actionIntent.isImmutable()
                 || !action.actionIntent.isService()) throw new AssertionError("dismiss");
@@ -84,8 +80,9 @@ final class IslandSmoke {
             Thread.sleep(500);
             if (island.dismiss(context, closeIntent, 1) || dismiss.equals(close(active(manager), 3))) throw new AssertionError("old dismiss intent");
             var start = island.washIntent(context);
-            if (island.consumeWash(start, 2, 0) || !island.consumeWash(start, 1, 0)
-                    || island.consumeWash(start, 1, 0)) throw new AssertionError("wash session or replay");
+            if (island.consumeWash(start, 2, 0) || island.consumeWash(start, 1, 0)) {
+                throw new AssertionError("idle live notice must not expose wash start");
+            }
             long end = GalaxyWashMode.deadline(30, System.currentTimeMillis());
             island.update(context, Band.NEAR, -65, "自动解闭锁已暂停", "", true, 1, end);
             Thread.sleep(800);
