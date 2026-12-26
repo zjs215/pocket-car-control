@@ -37,8 +37,8 @@ android {
         applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
-        versionCode 97
-        versionName '0.9.3'
+        versionCode 98
+        versionName '0.9.4'
     }
 
     if (installerStore.isFile()) {
