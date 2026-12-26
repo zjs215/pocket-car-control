@@ -56,6 +56,7 @@ public final class WatchProtocolContractTest {
 
         JSONObject helloReply = phone.getJSONObject("helloReply");
         assertEquals("", WatchProtocol.compatibilityMessage(helloReply, "0.7.7"));
+        assertEquals("", WatchProtocol.compatibilityMessage(helloReply, "1.0.0"));
 
         JSONObject hybridCase = phone.getJSONObject("statusReadyHybrid");
         JSONObject hybrid = hybridCase.getJSONObject("payload");

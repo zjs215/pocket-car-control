@@ -177,8 +177,14 @@ public final class WatchProtocolTest {
                 new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "0.1.23"), "0.1.23"));
         assertEquals("请更新手机端到配套版本", WatchProtocol.compatibilityMessage(
                 new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "0.1.10"), "0.1.23"));
+        assertEquals("", WatchProtocol.compatibilityMessage(
+                new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "1.0.0"), "0.9.8"));
+        assertEquals("", WatchProtocol.compatibilityMessage(
+                new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "0.10.8"), "1.0.0"));
         assertEquals("请更新手表端到配套版本", WatchProtocol.compatibilityMessage(
-                new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "1.0.0"), "0.1.23"));
+                new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "2.0.0"), "1.0.0"));
+        assertEquals("请更新手机端到配套版本", WatchProtocol.compatibilityMessage(
+                new JSONObject().put("v", 1).put("protocol", 1).put("phoneApp", "1.0.0"), "2.0.0"));
 
         Map<String, String> directions = WatchProtocol.readControlDirections(
                 new JSONObject().put("lock", "unlock").put("window_vent", "close").put("climate", "open"), null);

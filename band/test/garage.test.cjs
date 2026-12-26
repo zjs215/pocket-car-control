@@ -409,7 +409,7 @@ test('an explicit mismatch stops polling and shows a persistent upgrade message'
   for (const [overrides, message] of [
     [{ protocol: 2 }, '请将手机和手环更新到配套版本'],
     [{ v: 2 }, '请将手机和手环更新到配套版本'],
-    [{ phoneApp: '1.0.0' }, '请更新手环端到配套版本'],
+    [{ phoneApp: '2.0.0' }, '请更新手环端到配套版本'],
     [{ phoneApp: '0.1.9' }, '请更新手机端到配套版本']
   ]) {
     const link = start()
