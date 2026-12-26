@@ -2297,8 +2297,9 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
   assert.equal(circle.page.circleTwoPage, true)
   assert.equal(circle.page.twoPageChecked, true)
   assert.equal(circle.page.useTwoPageShell, true)
+  assert.equal(circle.page.canSyncBandDisplay(), true)
 
-  circle.hello({ bandDisplay: { twoPage: false, revision: 3 } })
+  circle.hello({ features: ['confirm', 'cancel', 'refresh', 'band_display'], bandDisplay: { twoPage: false, revision: 3 } })
   circle.reply({
     brand: 'LYNKCO',
     mapped: ['lynk_window', 'lynk_unlock', 'lynk_kjck'],
@@ -2307,24 +2308,32 @@ test('circular screen supports trio 3-button row, 2x2 quad, and optional single-
     controlLabels: { lynk_window: '车窗', lynk_unlock: '车锁', lynk_kjck: '后备箱' },
     vehicle: { updatedAt: 1700000000000, updatedLabel: '11/26 20:01' }
   })
-  assert.equal(circle.page.useTwoPageShell, true)
+  assert.equal(circle.page.circleTwoPage, false)
+  assert.equal(circle.page.useTwoPageShell, false)
+  assert.equal(circle.page.displayRevision, 3)
   assert.equal(circle.page.displayRows.length, 1)
   assert.equal(circle.page.displayRows[0].first.label, '车窗')
   assert.equal(circle.page.displayRows[0].second.label, '车锁')
   assert.equal(circle.page.displayRows[0].third.label, '后备箱')
   assert.equal(circle.page.displayRows[0].first.watchOrbSizeStyle, 'watch-orb-trio')
+  assert.deepEqual(JSON.parse(storage.get('circle-two-page')), { twoPage: false, revision: 3, pending: false })
 
   circle.page.openSettings()
+  circle.page.changeTwoPage({ checked: true })
+  assert.equal(circle.page.circleTwoPage, true)
+  assert.equal(circle.page.twoPageChecked, true)
+  assert.equal(circle.page.useTwoPageShell, true)
+  assert.equal(circle.page.displayPending, true)
+  assert.deepEqual(JSON.parse(storage.get('circle-two-page')), { twoPage: true, revision: 3, pending: true })
   circle.page.changeTwoPage({ checked: false })
   assert.equal(circle.page.circleTwoPage, false)
-  assert.equal(circle.page.twoPageChecked, false)
   assert.equal(circle.page.useTwoPageShell, false)
-  assert.equal(storage.get('circle-two-page'), 'off')
   circle.page.closeSettings()
 
   const reopened = start({ native })
   assert.equal(reopened.page.circleTwoPage, false)
   assert.equal(reopened.page.useTwoPageShell, false)
+  assert.equal(reopened.page.displayRevision, 3)
 
   reopened.hello({ features: ['confirm', 'cancel', 'refresh'] })
   reopened.reply({

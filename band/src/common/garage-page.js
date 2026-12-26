@@ -1100,12 +1100,12 @@ export function createGaragePage(options = {}) {
   },
 
   canSyncBandDisplay() {
-    return this.layoutProfile === 'rect' || (!LITE && this.layoutProfile === 'capsule')
+    return this.layoutProfile === 'rect' || (!LITE && (this.layoutProfile === 'capsule' || this.isCircularProfile()))
   },
 
   updateHomeLayoutReady() {
     if (!this.layoutResolved || (!(this.snapshotChecked && this.carImageChecked) && !this.layoutAssetsExpired)) return
-    if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) return
+    if (!this.isCircularProfile() && this.canSyncBandDisplay() && !this.rectTwoPageLoaded) return
     if (!LITE && this.isCircularProfile() && !this.circleTwoPageLoaded) return
     clearTimeout(this.layoutReadyTimer)
     this.homeLayoutReady = true
@@ -1930,7 +1930,7 @@ export function createGaragePage(options = {}) {
 
   loadCircleTwoPageSetting() {
     if (this.circleTwoPageLoaded || this.circleDisplayTimer !== null) {
-      if (LITE && this.layoutResolved && this.deferredDisplay) {
+      if (this.layoutResolved && this.deferredDisplay) {
         const value = this.deferredDisplay
         this.deferredDisplay = null
         this.receiveBandDisplay(value)
@@ -1939,14 +1939,15 @@ export function createGaragePage(options = {}) {
     }
     const loaded = value => {
       if (this.circleTwoPageLoaded || this.destroyed) return
-      const saved = LITE ? parseThemeStorage(value) : null
+      const saved = parseThemeStorage(value)
       if (saved && typeof saved.twoPage === 'boolean' && isNonNegativeInt(saved.revision)) {
         this.displayRevision = saved.revision
+        if (!LITE) this.displayPending = saved.pending === true
         this.applyCircleTwoPage(saved.twoPage)
       } else {
         this.applyCircleTwoPage(value !== 'off')
       }
-      if (LITE && this.deferredDisplay) {
+      if (this.deferredDisplay) {
         const deferred = this.deferredDisplay
         this.deferredDisplay = null
         this.receiveBandDisplay(deferred)
@@ -1959,7 +1960,7 @@ export function createGaragePage(options = {}) {
     } catch (_) {
       loaded('')
     }
-    if (LITE && !this.circleTwoPageLoaded && this.deferredDisplay) {
+    if (!this.circleTwoPageLoaded && this.deferredDisplay) {
       const deferred = this.deferredDisplay
       this.deferredDisplay = null
       this.receiveBandDisplay(deferred)
@@ -1990,8 +1991,11 @@ export function createGaragePage(options = {}) {
   },
 
   saveCircleDisplay(enabled) {
-    if (LITE && this.displayRevision > 0) {
-      this.storeTheme(CIRCLE_TWO_PAGE_KEY, { twoPage: enabled, revision: this.displayRevision })
+    if (this.displayRevision > 0 || (!LITE && this.displayPending)) {
+      const payload = LITE
+        ? { twoPage: enabled, revision: this.displayRevision }
+        : { twoPage: enabled, revision: this.displayRevision, pending: this.displayPending }
+      this.storeTheme(CIRCLE_TWO_PAGE_KEY, payload)
       return
     }
     try {
@@ -2002,12 +2006,16 @@ export function createGaragePage(options = {}) {
     }
   },
 
-  changeCircleTwoPage(enabled) {
+  changeCircleTwoPage(enabled, fromPhone = false) {
     if (!this.isCircularProfile()) return
     const unchanged = this.circleTwoPageLoaded && this.circleTwoPage === enabled
     if (!unchanged) this.applyCircleTwoPage(enabled)
-    else if (!LITE) return
+    else if (!LITE && !fromPhone) return
+    if (!LITE && !fromPhone) this.displayPending = true
     this.saveCircleDisplay(enabled)
+    if (!LITE && !fromPhone && this.linked && !this.pending && this.features && this.features.includes(BAND_DISPLAY_FEATURE)) {
+      this.syncStatus()
+    }
   },
 
   applyTwoPage(enabled) {
@@ -2038,18 +2046,45 @@ export function createGaragePage(options = {}) {
 
   receiveBandDisplay(value, sent) {
     if (!validBandDisplay(value)) return
-    if (LITE && this.layoutResolved && this.layoutProfile === 'circle') {
-      if (value.revision === 0) {
-        if (this.displayRevision > 0) {
-          this.displayRevision = 0
-          this.changeCircleTwoPage(true)
-        }
+    if (this.layoutResolved && this.isCircularProfile() && (LITE || this.canSyncBandDisplay())) {
+      if (!this.circleTwoPageLoaded) {
+        this.deferredDisplay = value
         return
       }
-      if (value.revision < this.displayRevision) return
-      if (this.circleTwoPageLoaded && value.revision === this.displayRevision && value.twoPage === this.circleTwoPage) return
+      if (LITE) {
+        if (value.revision === 0) {
+          if (this.displayRevision > 0) {
+            this.displayRevision = 0
+            this.changeCircleTwoPage(true, true)
+          }
+          return
+        }
+        if (value.revision < this.displayRevision) return
+        if (value.revision === this.displayRevision && value.twoPage === this.circleTwoPage) return
+        this.displayRevision = value.revision
+        this.changeCircleTwoPage(value.twoPage, true)
+        return
+      }
+      const revision = this.displayRevision
+      if (value.revision === 0 && revision > 0) {
+        this.displayRevision = 0
+        this.displayPending = true
+        this.saveCircleDisplay(this.circleTwoPage)
+        return
+      }
+      if (value.revision < revision) return
+      if (this.displayPending) {
+        if (!sent && value.revision === revision) return
+        if (sent && sent.twoPage !== this.circleTwoPage && (value.revision === revision || value.twoPage === sent.twoPage)) {
+          this.displayRevision = value.revision
+          this.saveCircleDisplay(this.circleTwoPage)
+          return
+        }
+      }
+      if (!this.displayPending && value.revision === revision && value.twoPage === this.circleTwoPage) return
+      this.displayPending = false
       this.displayRevision = value.revision
-      this.changeCircleTwoPage(value.twoPage)
+      this.changeCircleTwoPage(value.twoPage, true)
       return
     }
     if (this.layoutResolved && !this.canSyncBandDisplay()) return
@@ -2994,7 +3029,10 @@ export function createGaragePage(options = {}) {
     }
     if (type === 'status' && !LITE && this.canSyncBandDisplay() && this.displayPending
         && this.features && this.features.includes(BAND_DISPLAY_FEATURE)) {
-      request.bandDisplay = { twoPage: this.rectTwoPage, revision: this.displayRevision }
+      request.bandDisplay = {
+        twoPage: this.isCircularProfile() ? this.circleTwoPage : this.rectTwoPage,
+        revision: this.displayRevision
+      }
     }
     if (type === 'status' && this.supportsRequest('control_icon')) {
       request.themeDay = this.themeDay
