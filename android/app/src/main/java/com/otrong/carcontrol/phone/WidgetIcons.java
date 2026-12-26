@@ -100,6 +100,15 @@ final class WidgetIcons {
             new Match(CarAction.CLIMATE, "", ControlDirection.OPEN),
             "00000000018005a00db01198300c200c2004200c300c10180c3007e000000000:002a2b4141611308",
             new Match(CarAction.CLIMATE, "", ControlDirection.CLOSE));
+    private static final Map<String, Match> MERCEDES_LARGE_DIGEST16 = Map.of(
+            "0000000003e00ff00ff80c180ff00ff80ff80ff80ff80ff80ff807f000000000:0016320f13160600",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "000000000000000003fc07fe1ffe3ffe7ffe3ffe3ffe3ffe1ffe000000000000:0003192301010300",
+            new Match(CarAction.WINDOW_OPEN, ""),
+            "0000000000800df87ffc7dfe7fff7fff7fff7fff7fff7dfe7ffc78f000000000:0027636121276700",
+            new Match(CarAction.FIND, "", null, "闪灯"),
+            "000000000000000000008000e000ffffffffffffec06c7fe03fc000000000000:000080e0b1910000",
+            new Match(CarAction.FIND, "", null, "鸣笛"));
     private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
             "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -213,6 +222,9 @@ final class WidgetIcons {
             if ("FENGYUNXING".equals(config.id)) {
                 return matchRenderedDigest16(drawable, FENGYUNXING_4X2_DIGEST16, true);
             }
+            if ("MERCEDES".equals(config.id)) {
+                return matchRenderedDigest16(drawable, MERCEDES_LARGE_DIGEST16);
+            }
             if ("QIANKUN".equals(config.id)) {
                 return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
             }
@@ -264,6 +276,10 @@ final class WidgetIcons {
 
     static Match matchFengyunxing4x2Digest16(String digest16) {
         return matchDigest16AllowingDirectionalPair(digest16, FENGYUNXING_4X2_DIGEST16);
+    }
+
+    static Match matchMercedesLargeDigest16(String digest16) {
+        return matchDigest16(digest16, MERCEDES_LARGE_DIGEST16);
     }
 
     static Match matchQiankun4x4Digest16(String digest16) {
@@ -626,6 +642,10 @@ final class WidgetIcons {
             }
             Long prior = costs.get(ref.getKey());
             if (prior == null || cost < prior) {
+                if (prior != null) {
+                    costs.remove(ref.getKey());
+                    bestRefs.remove(ref.getKey());
+                }
                 costs.put(ref.getKey(), cost);
                 bestRefs.put(ref.getKey(), reference);
             }
@@ -724,6 +744,10 @@ final class WidgetIcons {
             }
             Long prior = costs.get(ref.getKey());
             if (prior == null || cost < prior) {
+                if (prior != null) {
+                    costs.remove(ref.getKey());
+                    bestRefs.remove(ref.getKey());
+                }
                 costs.put(ref.getKey(), cost);
                 bestRefs.put(ref.getKey(), target);
             }

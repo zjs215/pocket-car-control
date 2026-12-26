@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "MERCEDES",
   "name": "梅赛德斯-奔驰",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "1.72.3",
   "packageName": "com.daimler.ris.mercedesme.cn.android",
@@ -11,10 +11,10 @@
   "certificate": "668272b9d2ce2626f69551d6c386ef3c3ee7990d18b81314a0202cdeec580509",
   "layout": "layout_app_widget_large_size",
   "icon": {
-    "path": "mercedes/v1/icon.webp",
+    "path": "mercedes/v2/icon.webp",
     "sha256": "f5b81e9daa45e09705495b0ed1b680670a86d9167ecdb78d1a2fc5135898b556"
   },
-  "changeNotes": "新增梅赛德斯-奔驰 1.72.3 5x3 桌面车控小组件（MBLargeAppWidget）试装适配（需跳转官方 App 执行）：支持续航、电量/油量百分比、充电剩余时间与实车图同步，支持车锁、空调预调温、辅助加热、发动机、车窗、天窗、寻车七项车控、语音与快捷磁贴。",
+  "changeNotes": "升级梅赛德斯-奔驰 1.72.3（3357）5x3 桌面小组件（MBLargeAppWidget）适配：补齐底部快捷槽位带投影纯图标资源（车锁、车窗、闪灯、鸣笛、预调温、辅助加热、发动机、天窗）识别，支持闪灯与鸣笛双寻车槽位并存（需跳转官方 App 执行）。",
   "fields": {
     "vehicleImage": "app_widget_large_iv_valid_vehicle",
     "login": "app_widget_large_tv_default_title",
@@ -66,7 +66,9 @@
         "label": "车锁",
         "unlock": [
           "remote_control_cn_lock_closed",
-          "remote_control_lock"
+          "remote_control_lock",
+          "shortcut_vehicle_lock_shadow",
+          "widget_remote_control_lock"
         ],
         "lock": [
           "remote_control_cn_lock_open",
@@ -78,7 +80,10 @@
         "label": "空调",
         "tap": [
           "remote_control_cn_precond",
-          "remote_control_precondition"
+          "remote_control_precond_shadow",
+          "remote_control_precondition",
+          "remote_control_precondition_running",
+          "widget_remote_control_precondition"
         ]
       },
       {
@@ -86,21 +91,26 @@
         "label": "辅助加热",
         "tap": [
           "remote_control_cn_auxheat",
-          "shortcut_aux_heating"
+          "shortcut_aux_heating",
+          "shortcut_aux_heating_shadow",
+          "widget_remote_control_auxheat"
         ]
       },
       {
         "id": "engine",
         "label": "发动机",
         "open": [
-          "remote_control_engine_off"
+          "remote_control_engine_off",
+          "widget_remote_control_engine_off"
         ],
         "close": [
           "remote_control_engine_on"
         ],
         "tap": [
           "remote_control_cn_engine",
+          "remote_control_engine_shadow",
           "shortcut_engine",
+          "shortcut_engine_shadow",
           "shortcut_ignition"
         ]
       },
@@ -116,6 +126,11 @@
           "remote_control_cn_window_ventilating",
           "remote_control_windows_open",
           "remote_control_windows_ventilate"
+        ],
+        "tap": [
+          "shortcut_windows_shadow",
+          "widget_remote_control_windows",
+          "remote_control_windows"
         ]
       },
       {
@@ -126,6 +141,11 @@
         ],
         "close": [
           "remote_control_cn_sunroof_open"
+        ],
+        "tap": [
+          "shortcut_sunroof_shadow",
+          "widget_remote_control_sunroof",
+          "remote_control_sunroof"
         ]
       },
       {
@@ -135,8 +155,13 @@
           "remote_control_cn_flash",
           "remote_control_cn_horn",
           "remote_control_flash",
+          "remote_control_flash_shadow",
           "remote_control_horn",
-          "shortcut_vehicle_finder"
+          "remote_control_horn_shadow",
+          "shortcut_vehicle_finder",
+          "shortcut_vehicle_finder_shadow",
+          "widget_remote_control_flash",
+          "widget_remote_control_horn"
         ]
       }
     ],

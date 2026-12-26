@@ -27,12 +27,12 @@
 - [东风奕派 v1](yipai-v1.brandpack)
 - [极狐 v2](arcfox-v2.brandpack)
 - [广汽埃安 v1](aion-v1.brandpack)
-- [广汽传祺 v1](trumpchi-v1.brandpack)
+- [广汽传祺 v2](trumpchi-v2.brandpack)
 - [上汽大众 v1](svw-v1.brandpack)
 - [极越汽车 v4](jiyue-v4.brandpack)
 - [五菱汽车 v1](wuling-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [梅赛德斯-奔驰 v1](mercedes-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
+- [梅赛德斯-奔驰 v2](mercedes-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [别克 v1](buick-v1.brandpack)
 - [星途汽车 v1](exeed-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [东风日产 v1](nissan-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
@@ -247,11 +247,11 @@
 
 支持纯电续航（`tv_mileage` + `tv_mileage_unit`）、电量百分比（`tv_show_progress`）与电量进度条（`p_bar_charge`）、分钟精度更新时间兼刷新胶囊（`tv_refresh`）以及功能配置入口（`iv_edit_capability`）回读，并在切换至未登录/未绑车空态布局（`middle_app_empty_widget` / `vgContainer` / `tv_start_hyper`「开启埃安便捷生活」）或 `--` 占位时自动拦截。右侧车控区采用 `GridView`（`gv_feature` + `ActionButtonListService` 集合子项 `fl_btn_bg` / `iv_img`），由手机端引擎按集合索引展开槽位并通过 `AdapterView.performItemClick` 触发 `PendingIntentTemplate` 广播，识别十项车控：车锁（`ic_lock_open` / `ic_lock_close`）、空调、车窗、透气模式、后备箱、天窗、远程启动（启动/下电）、一键备车、杀毒净化与寻车（含闪灯/鸣笛），排除电池管理、查看车况、遥控泊车与一键救援等前台页面入口；接入米家语音（`AION_EXTERNAL`）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `0a9f1e55cade8a0a8e36570b67391e1f5b23e4655d450446f213a3b884a6e66d`。
 
-## 广汽传祺 v1
+## 广汽传祺 v2
 
-官方 App 6.3.0（600300，`com.cloudy.component`，同时兼容 6.2.4 等同签名版本），支持官方 4×2 车控微件 `com.ds.widget.ui.widget.SecondWidget`（布局 `widget_second`，同时兼容 4×4 `widget_first`）；不要绑定无车控按钮的 2×2 `ThirdWidget`。建议在系统多任务锁定「**广汽传祺**」App 后台运行以保持 `second_update_status` 与 `click_event_4_4` 后台广播静默响应，也可点击卡片右上侧六边形设置按钮（`iv_setting`）拉起官方「组件设置」（`WidgetSettingActivity`）自定义卡片背景与四个快捷车控槽位。
+官方 App 6.3.2（600302，`com.cloudy.component`，同时兼容 6.3.0 / 6.3.1 / 6.2.4 等同签名版本），支持官方 4×2 车控微件 `com.ds.widget.ui.widget.SecondWidget`（布局 `widget_second`，同时兼容 4×4 `widget_first`）；不要绑定无车控按钮的 2×2 `ThirdWidget`。建议在系统多任务锁定「**广汽传祺**」App 后台运行以保持 `second_update_status` 与 `click_event_4_4` 后台广播静默响应，也可点击卡片右上侧六边形设置按钮（`iv_setting`）拉起官方「组件设置」（`WidgetSettingActivity`）自定义卡片背景与四个快捷车控槽位。
 
-支持续航里程（`tv_remain_voyage_course`）、分钟精度更新时间（`tv_refresh_time`）兼刷新触发区（`ll_refresh` / `refresh_progress`）、实车图片（`iv_car_img`）以及 4×4 停车位置（`tv_address`）回读，并在未登录/未绑车空态层（`layout_empty`「开启您的传祺之旅」可见或 `rr_back_ground` 隐藏）及 `--` 占位时自动拦截。右侧四槽 `icon_buttons`（`iv_01..04` / `icon_01..04` / `progress_01..04` / `tv_01..04`，前缀 `ic_widget_`）结合 13 张透明动作图标与明确方向文字标签识别七项车控：独立解锁（`ic_widget_unlock`）、独立上锁（`ic_widget_lock`）、空调（`ic_widget_air_ice` 制冷 / `ic_widget_air_hot` 制热 / `ic_widget_air_close` 关空调）、发动机（`ic_widget_engine_open` 启动 / `ic_widget_engine_close` 熄火）、后备箱（`ic_widget_hatch_open` / `ic_widget_hatch_close`）、车窗（`ic_widget_window_open` / `ic_widget_window_close`）与寻车（`ic_widget_horn` 鸣笛 / `ic_widget_light` 闪灯），排除 XML 模板白底静态占位图（`ic_widget_control_icon_*`）；接入米家语音（`TRUMPCHI_EXTERNAL` 共 16 条分方向与通用口令）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `5b6d24594def20700c289f470e99b38645e70df72b23e3096bb7a2b787a41894`。
+支持续航里程（`tv_remain_voyage_course`，纯燃油或未上报续航车型显示 `无 km` 时自动切换为无续航直控车况）、分钟精度更新时间（`tv_refresh_time`）兼刷新触发区（`ll_refresh` / `refresh_progress`）、实车图片（`iv_car_img`）以及 4×4 停车位置（`tv_address`）回读，并在未登录/未绑车空态层（`layout_empty`「开启您的传祺之旅」可见或 `rr_back_ground` 隐藏）及 `--` 占位时自动拦截。右侧四槽 `icon_buttons`（`iv_01..04` / `icon_01..04` / `progress_01..04` / `tv_01..04`，前缀 `ic_widget_`）结合 13 张透明动作图标与明确方向文字标签识别七项车控：独立解锁（`ic_widget_unlock`）、独立上锁（`ic_widget_lock`）、空调（`ic_widget_air_ice` 制冷 / `ic_widget_air_hot` 制热 / `ic_widget_air_close` 关空调）、发动机（`ic_widget_engine_open` 启动 / `ic_widget_engine_close` 熄火）、后备箱（`ic_widget_hatch_open` / `ic_widget_hatch_close`）、车窗（`ic_widget_window_open` / `ic_widget_window_close`）与寻车（`ic_widget_horn` 鸣笛 / `ic_widget_light` 闪灯），排除 XML 模板白底静态占位图（`ic_widget_control_icon_*`）；接入米家语音（`TRUMPCHI_EXTERNAL` 共 16 条分方向与通用口令）、OPPO 小布确认页、系统快捷磁贴及通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `5b6d24594def20700c289f470e99b38645e70df72b23e3096bb7a2b787a41894`。
 
 ## 上汽大众 v1
 
@@ -271,11 +271,11 @@
 
 官方 App 3.2.97（26121701，`com.jetour.traveller`），支持官方 4×2 桌面车控小组件 `com.jetour.traveller.androidwidget.MyWidgetProviderM`（布局 `my_widget_layout_m`，同时兼容 4×4 `my_widget_layout_l`）；不要绑定无车控按钮的 2×2 `MyWidgetProviderS`。支持车辆名称（`car_name`）、实车图片（`iv_car`）、综合续航（`car_number` + `car_unit`）、燃油与山海混动/纯电车型的油电分项续航与双百分比/进度条（`car_number1` + `car_oil` + `progress_oil`、`car_electric_km` + `car_electric` + `progress_electric`，并兼容紧凑单能源行 `car_oil_compact` / `car_electric_compact`）、车况告警（`car_warning`）及分钟精度更新时间（`car_time`）回读，并在未登录层（`ll_unlogin`）或无车层（`ll_nocar`）可见时自动拦截。底部胶囊四槽 `icon_buttons`（`car_action1..4` + `car_pb1..4`）识别车锁、空调、发动机、车窗、天窗与寻车六项车控，接入米家语音（`JETOUR_EXTERNAL` 共 15 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `70b10e925619c61534ca4ca8e71e6008b7e8208885b72a1cb920c8c9635fdac6`（与奇瑞同源厂商证书）。
 
-## 梅赛德斯-奔驰 v1（需跳转官方 App 执行）
+## 梅赛德斯-奔驰 v2（需跳转官方 App 执行）
 
 > **使用条件标记（`foregroundLaunch: true`）**：梅赛德斯-奔驰官方大号小组件通过深链（`RemoteControlDeeplinkHandler`）拉起官方 App 执行远程车控。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合米家/小布语音或系统快捷磁贴**即可顺畅控车。
 
-官方 App 1.72.3（3357，`com.daimler.ris.mercedesme.cn.android`），支持官方 5×3 大号车况车控小组件 `com.daimler.mycar.screen.appwidget.MBLargeAppWidget`（布局 `layout_app_widget_large_size`）；不要绑定 `app_widget_medium_*` 独立 ID 前缀的 5×2 `MBMediumAppWidget` 或无车控按钮的 2×2 `MBSmallAppWidget`。官方组件将车型名渲染为位图写入 `ImageView`（`app_widget_large_iv_vehicle_model`），由引擎通过车主状态组容器（`app_widget_large_rl_vehicle_status_group`）判定在线车况并自动拦截未登录/未绑车引导层（`app_widget_large_tv_default_title` / `app_widget_large_btn_bottom`）；同步续航里程（`app_widget_large_widget_tv_range`）、电量或油量百分比（`app_widget_large_widget_tv_tank`）、充电剩余时间（`app_widget_large_tv_end_of_charge`）与实车渲染图（`app_widget_large_iv_valid_vehicle`），采用 `timePolicy: "host_observed"` 记录宿主观测同步时间以兼容存量手机端（同时手机端 `BrandPack` 原生扩展 `15 分钟以前从车辆上同步` / `最近已从车辆上同步` 等相对同步时间格式）。底部五槽 `icon_buttons`（`app_widget_large_iv_deeplink_p1..p5`）按矢量轮廓识别车锁（`ic_remote_control_cn_lock_closed` / `_open`，自动排除无状态页面入口 `ic_shortcut_vehicle_lock`）、空调预调温、辅助加热、发动机、车窗、天窗与闪灯鸣笛寻车七项车控，接入米家语音（`MERCEDES_EXTERNAL` 共 14 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `668272b9d2ce2626f69551d6c386ef3c3ee7990d18b81314a0202cdeec580509`。
+官方 App 1.72.3（3357，`com.daimler.ris.mercedesme.cn.android`），支持官方 5×3 大号车况车控小组件 `com.daimler.mycar.screen.appwidget.MBLargeAppWidget`（布局 `layout_app_widget_large_size`）；不要绑定 `app_widget_medium_*` 独立 ID 前缀的 5×2 `MBMediumAppWidget` 或无车控按钮的 2×2 `MBSmallAppWidget`。官方组件将车型名渲染为位图写入 `ImageView`（`app_widget_large_iv_vehicle_model`），由引擎通过车主状态组容器（`app_widget_large_rl_vehicle_status_group`）判定在线车况并自动拦截未登录/未绑车引导层（`app_widget_large_tv_default_title` / `app_widget_large_btn_bottom`）；同步续航里程（`app_widget_large_widget_tv_range`）、电量或油量百分比（`app_widget_large_widget_tv_tank`）、充电剩余时间（`app_widget_large_tv_end_of_charge`）与实车渲染图（`app_widget_large_iv_valid_vehicle`），采用 `timePolicy: "host_observed"` 记录宿主观测同步时间以兼容存量手机端（同时手机端 `BrandPack` 原生扩展 `15 分钟以前从车辆上同步` / `最近已从车辆上同步` 等相对同步时间格式）。底部五槽 `icon_buttons`（`app_widget_large_iv_deeplink_p1..p5`）按矢量轮廓与 16×16 摘要双重识别带投影快捷图标集（`ic_shortcut_vehicle_lock_shadow` / `ic_shortcut_windows_shadow` / `ic_remote_control_flash_shadow` / `ic_remote_control_horn_shadow` 等，自动排除无投影页面入口 `ic_shortcut_vehicle_lock`）及 `ic_remote_control_cn_*` 状态图标，覆盖车锁、空调预调温、辅助加热、发动机、车窗、天窗与闪灯/鸣笛双寻车槽位并存共七项车控，接入米家语音（`MERCEDES_EXTERNAL` 共 14 条指令）、OPPO 小布确认页与系统快捷磁贴。官方 App 签名证书 SHA-256 为 `668272b9d2ce2626f69551d6c386ef3c3ee7990d18b81314a0202cdeec580509`。
 
 ## 别克 v1
 
