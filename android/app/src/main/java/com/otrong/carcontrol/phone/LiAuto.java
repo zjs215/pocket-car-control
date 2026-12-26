@@ -189,8 +189,23 @@ final class LiAuto {
                    Map<String, WidgetIcons.Match> textMatches,
                    Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
                    boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
+                   Map<CarAction, Set<ControlDirection>> foregroundLaunchDirections,
                    Set<CarAction> statelessTapActions,
                    ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+        Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
+                String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
+                String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
+                Map<String, CarAction> labels, Map<String, WidgetIcons.Match> icons,
+                Map<String, WidgetIcons.Match> textMatches,
+                Map<CarAction, String> actionLabels, List<String> loading, boolean minutePrecision,
+                boolean foregroundLaunch, Set<CarAction> foregroundLaunchActions,
+                Set<CarAction> statelessTapActions,
+                ConfirmOverlay confirmOverlay, DoubleTapConfirm doubleTapConfirm) {
+            this(profile, vehicleContainer, alternateLayout, alternateLayouts, refresh, refreshViews,
+                    settings, settingsViews, iconPrefix, prompt, slots, slotLabels, labels, icons,
+                    textMatches, actionLabels, loading, minutePrecision, foregroundLaunch, foregroundLaunchActions,
+                    Map.of(), statelessTapActions, confirmOverlay, doubleTapConfirm);
+        }
         Profile(String profile, String vehicleContainer, String alternateLayout, List<String> alternateLayouts,
                 String refresh, List<String> refreshViews, String settings, List<String> settingsViews, String iconPrefix,
                 String prompt, List<BrandConfig.Slot> slots, Map<String, String> slotLabels,
@@ -243,12 +258,29 @@ final class LiAuto {
         }
 
         boolean hasActionLevelForegroundRules() {
-            return foregroundLaunchActions != null && !foregroundLaunchActions.isEmpty();
+            return (foregroundLaunchActions != null && !foregroundLaunchActions.isEmpty())
+                    || (foregroundLaunchDirections != null && !foregroundLaunchDirections.isEmpty());
+        }
+
+        boolean hasDirectionalForegroundRule(CarAction action) {
+            if (action == null || foregroundLaunchDirections == null) return false;
+            Set<ControlDirection> dirs = foregroundLaunchDirections.get(action);
+            return dirs != null && !dirs.isEmpty();
         }
 
         boolean requiresForegroundForAction(CarAction action) {
             return foregroundLaunch
                     || (action != null && foregroundLaunchActions != null && foregroundLaunchActions.contains(action));
+        }
+
+        boolean requiresForegroundForAction(CarAction action, ControlDirection direction) {
+            if (requiresForegroundForAction(action)) return true;
+            if (action == null || foregroundLaunchDirections == null) return false;
+            Set<ControlDirection> dirs = foregroundLaunchDirections.get(action);
+            if (dirs == null || dirs.isEmpty()) return false;
+            // Conservative fallback: when button direction is unknown on a direction-gated slot,
+            // treat as requiring foreground rather than risking a silent misfire.
+            return direction == null || dirs.contains(direction);
         }
 
         WidgetIcons.Match matchTextLabel(String rawLabel) {
@@ -464,7 +496,7 @@ final class LiAuto {
                 throw new JSONException("无效的前台跳转配置");
             }
             boolean foregroundLaunch = value.optBoolean("foregroundLaunch", false);
-            Set<CarAction> foregroundLaunchActions = parseForegroundLaunchActions(
+            ParsedForegroundRules fgRules = parseForegroundLaunchRules(
                     value, actionLabels.keySet(), vehicleType);
             ConfirmOverlay confirmOverlay = value.has("confirmOverlay") && !value.isNull("confirmOverlay")
                     ? ConfirmOverlay.parse(value.getJSONObject("confirmOverlay"), actionLabels.keySet(), vehicleType)
@@ -481,34 +513,66 @@ final class LiAuto {
                     Collections.unmodifiableMap(new LinkedHashMap<>(textMatches)),
                     Collections.unmodifiableMap(new LinkedHashMap<>(actionLabels)),
                     value.has("loading") ? resources(value, "loading") : List.of(), "minute".equals(timePrecision),
-                    foregroundLaunch, foregroundLaunchActions, Collections.unmodifiableSet(statelessTapActions),
+                    foregroundLaunch, fgRules.actions(), fgRules.directions(),
+                    Collections.unmodifiableSet(statelessTapActions),
                     confirmOverlay, doubleTapConfirm);
         }
 
-        private static Set<CarAction> parseForegroundLaunchActions(
+        private record ParsedForegroundRules(
+                Set<CarAction> actions,
+                Map<CarAction, Set<ControlDirection>> directions) {}
+
+        private static ParsedForegroundRules parseForegroundLaunchRules(
                 JSONObject value,
                 Set<CarAction> declaredActions,
                 VehicleType vehicleType) throws JSONException {
             if (!value.has("foregroundLaunchActions") || value.isNull("foregroundLaunchActions")) {
-                return Set.of();
+                return new ParsedForegroundRules(Set.of(), Map.of());
             }
             Object raw = value.get("foregroundLaunchActions");
             if (!(raw instanceof org.json.JSONArray arr)) {
                 throw new JSONException("无效的前台跳转动作配置");
             }
-            Set<CarAction> parsed = java.util.EnumSet.noneOf(CarAction.class);
+            Set<CarAction> parsedActions = java.util.EnumSet.noneOf(CarAction.class);
+            Map<CarAction, Set<ControlDirection>> parsedDirections = new LinkedHashMap<>();
             for (int i = 0; i < arr.length(); i++) {
                 Object item = arr.get(i);
-                if (!(item instanceof String actionId) || actionId.isBlank()) {
+                if (!(item instanceof String rawSpec) || rawSpec.isBlank()) {
                     throw new JSONException("无效的前台跳转动作配置");
                 }
-                CarAction action = CarAction.fromBrandPackActionId(actionId.trim(), vehicleType);
-                if (action == null || !declaredActions.contains(action)) {
-                    throw new JSONException("前台跳转动作未在 actions 中声明: " + actionId);
+                String spec = rawSpec.trim();
+                int colon = spec.indexOf(':');
+                if (colon < 0) {
+                    CarAction action = CarAction.fromBrandPackActionId(spec, vehicleType);
+                    if (action == null || !declaredActions.contains(action)) {
+                        throw new JSONException("前台跳转动作未在 actions 中声明: " + rawSpec);
+                    }
+                    parsedActions.add(action);
+                } else {
+                    String actionPart = spec.substring(0, colon).trim();
+                    String dirPart = spec.substring(colon + 1).trim().toLowerCase(java.util.Locale.ROOT);
+                    CarAction action = CarAction.fromBrandPackActionId(actionPart, vehicleType);
+                    if (action == null || !declaredActions.contains(action)) {
+                        throw new JSONException("前台跳转动作未在 actions 中声明: " + rawSpec);
+                    }
+                    ControlDirection dir = ControlDirection.fromId(dirPart);
+                    boolean validTwoWheelTrunk = vehicleType == VehicleType.TWO_WHEEL
+                            && action == CarAction.TRUNK
+                            && (dir == ControlDirection.OPEN || dir == ControlDirection.CLOSE);
+                    if (dir == null || (!action.acceptsDirection(dir) && !validTwoWheelTrunk)) {
+                        throw new JSONException("前台跳转动作方向无效: " + rawSpec);
+                    }
+                    parsedDirections.computeIfAbsent(action, k -> java.util.EnumSet.noneOf(ControlDirection.class))
+                            .add(dir);
                 }
-                parsed.add(action);
             }
-            return Collections.unmodifiableSet(parsed);
+            Map<CarAction, Set<ControlDirection>> frozenDirs = new LinkedHashMap<>();
+            for (Map.Entry<CarAction, Set<ControlDirection>> e : parsedDirections.entrySet()) {
+                frozenDirs.put(e.getKey(), Collections.unmodifiableSet(e.getValue()));
+            }
+            return new ParsedForegroundRules(
+                    Collections.unmodifiableSet(parsedActions),
+                    Collections.unmodifiableMap(frozenDirs));
         }
 
         private static boolean supportsOpenClose(CarAction action) {

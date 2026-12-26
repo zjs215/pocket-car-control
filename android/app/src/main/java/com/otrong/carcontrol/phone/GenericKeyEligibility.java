@@ -25,7 +25,7 @@ final class GenericKeyEligibility {
         if (brand.isTwoWheel()) {
             return LockMode.NONE;
         }
-        if (brand.controls != null && brand.controls.foregroundLaunch()) {
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) {
             return LockMode.NONE;
         }
         if (brand == BrandConfig.GEELY || brand == BrandConfig.ZEEKR) {
@@ -74,9 +74,16 @@ final class GenericKeyEligibility {
     }
 
     static boolean blockedByForegroundLaunch(BrandConfig brand, ConfirmationCoordinator confirmations) {
+        return blockedByForegroundLaunch(
+                brand, confirmations != null && confirmations.foregroundLaunchEnabled());
+    }
+
+    static boolean blockedByForegroundLaunch(BrandConfig brand, boolean userForegroundSwitchEnabled) {
         if (brand == null || brand.controls == null) return false;
-        return brand.controls.foregroundLaunch()
-                || (confirmations != null && confirmations.foregroundLaunchEnabled());
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) return true;
+        // When a brand declares fine-grained action rules (e.g. only trunk requires foreground),
+        // enabling the foreground permission switch does NOT block verified background lock/unlock.
+        return userForegroundSwitchEnabled && !brand.controls.hasActionLevelForegroundRules();
     }
 
     enum UnavailableReason {
@@ -122,7 +129,7 @@ final class GenericKeyEligibility {
                         + "，未丢失。\n")
                 : "";
 
-        if (brand.controls != null && brand.controls.foregroundLaunch()) {
+        if (ForegroundLaunchPolicy.brandRequiresForegroundForLockOrUnlock(brand)) {
             return new UnavailableGuidance(
                     UnavailableReason.FOREGROUND_LAUNCH_REQUIRED,
                     "暂不支持后台无感 · 需前台执行",

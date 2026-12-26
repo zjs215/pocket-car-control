@@ -15,9 +15,14 @@ final class MiHomeVoiceStatus {
     }
 
     enum ControlStage {
-        BLOCKED("已拦截", true), CONFIRM("已请求确认", false),
-        DISPATCHED("已转交官方", false), READ_BACK("已回读车况", false),
-        UNKNOWN("转交结果未知", true), CANCELLED("已取消", false);
+        BLOCKED("已拦截", true),
+        WAITING_UNLOCK("待手机解锁", false),
+        AWAITING_CONFIRM("待车主确认", false),
+        CONFIRM("已请求确认", false),
+        DISPATCHED("已转交官方", false),
+        READ_BACK("已回读车况", false),
+        UNKNOWN("转交结果未知", true),
+        CANCELLED("已取消", false);
 
         final String label;
         final boolean warning;

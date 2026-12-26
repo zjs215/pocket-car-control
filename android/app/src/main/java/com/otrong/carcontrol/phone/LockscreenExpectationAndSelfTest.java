@@ -279,12 +279,21 @@ final class LockscreenExpectationAndSelfTest {
                                           CarAction action,
                                           ControlDirection direction,
                                           boolean harmonyNextContainer) {
-        if (brand == null) {
-            return harmonyNextContainer ? BehaviorTier.HARMONY_NEXT_CONTAINER : BehaviorTier.SILENT_BACKGROUND;
+        if (harmonyNextContainer) {
+            return BehaviorTier.HARMONY_NEXT_CONTAINER;
         }
-        boolean globalFg = brand.controls != null && brand.controls.foregroundLaunch();
-        Set<CarAction> fgActions = brand.controls == null ? Set.of() : brand.controls.foregroundLaunchActions();
-        return resolveActionTier(brand.id, globalFg, fgActions, action, direction, harmonyNextContainer);
+        if (brand == null) {
+            return BehaviorTier.SILENT_BACKGROUND;
+        }
+        ForegroundLaunchPolicy.ExecutionDecision decision =
+                ForegroundLaunchPolicy.resolveExecution(brand, action, direction, true);
+        if (decision.officialAppConfirm()) {
+            return BehaviorTier.OFFICIAL_APP_CONFIRM;
+        }
+        if (decision.declaredForeground()) {
+            return BehaviorTier.RELAY_UNLOCK;
+        }
+        return BehaviorTier.SILENT_BACKGROUND;
     }
 
     static BehaviorTier resolveActionTier(String brandId,

@@ -8,21 +8,30 @@ import android.os.Handler;
 import android.os.Looper;
 
 /**
- * Minimal translucent relay Activity used for {@code foregroundLaunch} vehicle commands triggered
- * while the phone keyguard is locked, plus an isolated {@code EXTRA_DRY_RUN} 15-second lockscreen
- * self-test mode that never touches {@link ActionRouter} or {@link GalaxyWidgets}.
+ * Minimal translucent relay and post-unlock direct confirmation Activity used for
+ * {@code foregroundLaunch} vehicle commands triggered while the phone keyguard is locked, plus an
+ * isolated {@code EXTRA_DRY_RUN} 15-second lockscreen self-test mode that never touches
+ * {@link ActionRouter} or {@link GalaxyWidgets}.
  *
- * <p>Uses modern {@link #setShowWhenLocked(boolean)} and {@link #setTurnScreenOn(boolean)} flags
- * together with {@link KeyguardManager#requestDismissKeyguard} so wearable Bluetooth Smart Lock
- * (0-step) or face/fingerprint unlock (1-step) can smoothly clear the keyguard and execute the
- * queued official widget control exactly once. Automatically finishes after
- * {@link ForegroundLaunchPolicy#RELAY_TIMEOUT_MS} so it can never linger on screen.
+ * <p>Also handles direct {@link PendingIntent#getActivity} notification taps ({@code MODE_RELAY_UNLOCK}
+ * and {@code MODE_CONFIRM_POST_UNLOCK}) bound to a one-time {@code slotId}, completely avoiding
+ * Android 12+ notification broadcast trampolines when launching the official vehicle app.
  */
 public final class LockscreenRelayActivity extends Activity {
+    static final String EXTRA_RELAY_MODE = "com.otrong.carcontrol.phone.RELAY_MODE";
+    static final String EXTRA_SLOT_ID = LockedActionQueue.EXTRA_SLOT_ID;
+    static final String EXTRA_EXPLICIT_NOTICE_TAP = "com.otrong.carcontrol.phone.EXPLICIT_NOTICE_TAP";
+    static final String MODE_RELAY_UNLOCK = "relay_unlock";
+    static final String MODE_CONFIRM_POST_UNLOCK = "confirm_post_unlock";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean settled;
     private boolean dryRun;
     private long dryRunSessionId;
+    private String relayMode = MODE_RELAY_UNLOCK;
+    private long targetSlotId;
+    private boolean explicitNoticeTap;
+
     private final Runnable timeoutTask = () -> {
         if (!settled && !isFinishing() && !isDestroyed()) {
             settled = true;
@@ -31,7 +40,7 @@ public final class LockscreenRelayActivity extends Activity {
             } else {
                 GarageApp app = (GarageApp) getApplication();
                 if (app.actions != null) {
-                    app.actions.onLockscreenRelayTimeout();
+                    app.actions.onLockscreenRelayTimeout(targetSlotId);
                 }
             }
             finish();
@@ -46,6 +55,14 @@ public final class LockscreenRelayActivity extends Activity {
         dryRun = incoming != null && incoming.getBooleanExtra(LockscreenExpectationAndSelfTest.EXTRA_DRY_RUN, false);
         dryRunSessionId = incoming == null
                 ? 0L : incoming.getLongExtra(LockscreenExpectationAndSelfTest.EXTRA_DRY_RUN_SESSION_ID, 0L);
+        if (incoming != null) {
+            String rawMode = incoming.getStringExtra(EXTRA_RELAY_MODE);
+            if (rawMode != null && !rawMode.isEmpty()) {
+                relayMode = rawMode;
+            }
+            targetSlotId = incoming.getLongExtra(EXTRA_SLOT_ID, 0L);
+            explicitNoticeTap = incoming.getBooleanExtra(EXTRA_EXPLICIT_NOTICE_TAP, false);
+        }
 
         setShowWhenLocked(true);
         setTurnScreenOn(true);
@@ -70,12 +87,12 @@ public final class LockscreenRelayActivity extends Activity {
 
             @Override
             public void onDismissCancelled() {
-                completeCancelled(app, "未完成锁屏解锁");
+                completeUserCancelled(app, "车主已取消锁屏解锁");
             }
 
             @Override
             public void onDismissError() {
-                completeCancelled(app, "系统暂不允许自动拉起解锁界面");
+                completeSystemBlocked(app, "系统暂不允许自动拉起解锁界面");
             }
         });
     }
@@ -94,7 +111,11 @@ public final class LockscreenRelayActivity extends Activity {
         boolean deferFinish = false;
         try {
             if (app.actions != null) {
-                deferFinish = app.actions.onLockscreenRelayUnlocked(this);
+                if (MODE_CONFIRM_POST_UNLOCK.equals(relayMode)) {
+                    deferFinish = app.actions.onUserConfirmedQueuedAction(this, targetSlotId);
+                } else {
+                    deferFinish = app.actions.onLockscreenRelayUnlocked(this, targetSlotId, explicitNoticeTap);
+                }
             }
         } finally {
             if (deferFinish) {
@@ -111,7 +132,7 @@ public final class LockscreenRelayActivity extends Activity {
         }
     }
 
-    private void completeCancelled(GarageApp app, String reason) {
+    private void completeUserCancelled(GarageApp app, String reason) {
         if (settled || isFinishing() || isDestroyed()) return;
         settled = true;
         handler.removeCallbacks(timeoutTask);
@@ -122,7 +143,24 @@ public final class LockscreenRelayActivity extends Activity {
             return;
         }
         if (app.actions != null) {
-            app.actions.onLockscreenRelayCancelled(reason);
+            app.actions.onLockscreenRelayUserCancelled(targetSlotId, reason);
+        }
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
+    private void completeSystemBlocked(GarageApp app, String reason) {
+        if (settled || isFinishing() || isDestroyed()) return;
+        settled = true;
+        handler.removeCallbacks(timeoutTask);
+        if (dryRun) {
+            LockscreenExpectationAndSelfTest.onDryRunRelayCancelledOrTimeout(dryRunSessionId);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        if (app.actions != null) {
+            app.actions.onLockscreenRelaySystemBlocked(targetSlotId, reason);
         }
         finish();
         overridePendingTransition(0, 0);

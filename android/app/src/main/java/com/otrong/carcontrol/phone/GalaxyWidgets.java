@@ -390,9 +390,15 @@ class GalaxyWidgets implements BrandAdapter {
 
     private boolean allowForegroundLaunchClick;
     private volatile boolean sawActivityIntentSender;
+    private volatile ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind =
+            ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
 
     boolean sawActivityIntentSender() {
         return sawActivityIntentSender;
+    }
+
+    ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind() {
+        return lastClickTargetKind;
     }
 
     private final class WidgetClickContext extends ContextWrapper {
@@ -401,6 +407,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         @Override public void startActivity(Intent intent) {
+            lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY;
             if (allowForegroundLaunchClick) {
                 sawActivityIntentSender = true;
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
@@ -413,6 +420,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         @Override public void startActivity(Intent intent, Bundle options) {
+            lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY;
             if (allowForegroundLaunchClick) sawActivityIntentSender = true;
             super.startActivity(intent, allowForegroundLaunchClick
                     ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
@@ -422,8 +430,11 @@ class GalaxyWidgets implements BrandAdapter {
         @Override public void startIntentSender(IntentSender intent, Intent fillInIntent,
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
+            ForegroundLaunchPolicy.ClickTargetKind kind =
+                    ForegroundLaunchPolicy.classifyIntentSender(intent);
+            lastClickTargetKind = kind;
             if (allowForegroundLaunchClick) {
-                if (ForegroundLaunchPolicy.isActivityIntentSender(intent)) {
+                if (kind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                     sawActivityIntentSender = true;
                 }
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
@@ -439,7 +450,10 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags,
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
-            if (allowForegroundLaunchClick && ForegroundLaunchPolicy.isActivityIntentSender(intent)) {
+            ForegroundLaunchPolicy.ClickTargetKind kind =
+                    ForegroundLaunchPolicy.classifyIntentSender(intent);
+            lastClickTargetKind = kind;
+            if (allowForegroundLaunchClick && kind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
                 sawActivityIntentSender = true;
             }
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
@@ -2516,6 +2530,7 @@ class GalaxyWidgets implements BrandAdapter {
         boolean previous = allowForegroundLaunchClick;
         allowForegroundLaunchClick = allowForegroundLaunch;
         sawActivityIntentSender = false;
+        lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
         try {
             return WidgetTree.performViewOrAdapterItemClick(targetView);
         } finally {

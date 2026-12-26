@@ -142,18 +142,60 @@ final class ActionRouter {
         return separateButtons ? "已点按官方小组件，等待官方状态回执" : "已点按官方小组件，等待锁态回读";
     }
 
-    private record Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
-                            LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
-                            ControlDirection phoneLockDirection, ControlDirection targetDirection, LegacyEntry entry,
-                            boolean foregroundLaunch, boolean foregroundWakeAttempt,
-                            String initialDetail) {
+    enum CoreDispatchStage {
+        WAITING_UNLOCK(BandMessage.WAITING_UNLOCK_FEATURE),
+        AWAITING_USER_CONFIRM("awaiting_confirm"),
+        DISPATCHED("dispatched"),
+        VERIFIED("verified"),
+        SATISFIED("satisfied"),
+        BLOCKED("blocked"),
+        UNKNOWN("unknown");
+
+        final String code;
+
+        CoreDispatchStage(String code) {
+            this.code = code;
+        }
+    }
+
+    enum ReadBackVerdict {
+        NO_UPDATE,
+        VEHICLE_MISMATCH,
+        REFRESHED_PENDING_VERIFY,
+        VERIFIED_TARGET_STATE
+    }
+
+    record LockedQueueWireSnapshot(long queueId, long remainingMs, String stage) {}
+
+    static String toLegacyWearExecuteReplyState(boolean supportsWaitingUnlock, String coreState) {
+        if (BandMessage.WAITING_UNLOCK_FEATURE.equals(coreState) && !supportsWaitingUnlock) {
+            return CoreDispatchStage.DISPATCHED.code;
+        }
+        return coreState;
+    }
+
+    record Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
+                    LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
+                    ControlDirection phoneLockDirection, ControlDirection targetDirection, LegacyEntry entry,
+                    boolean foregroundLaunch, boolean foregroundWakeAttempt,
+                    String initialDetail, String vehicleId, long initialReadingUpdatedAt) {
+        Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
+                 LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
+                 ControlDirection phoneLockDirection, ControlDirection targetDirection, LegacyEntry entry,
+                 boolean foregroundLaunch, boolean foregroundWakeAttempt,
+                 String initialDetail) {
+            this(cardId, widgetRevision, dispatchedWall, action, slot, targetKey, lynkAttempt, voice,
+                    phoneLockDirection, targetDirection, entry, foregroundLaunch, foregroundWakeAttempt,
+                    initialDetail, "", 0L);
+        }
+
         Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
                  LegacyLynkConfirmation.Attempt lynkAttempt, VoiceObservation voice,
                  ControlDirection phoneLockDirection, LegacyEntry entry,
                  boolean foregroundLaunch, boolean foregroundWakeAttempt,
                  String initialDetail) {
             this(cardId, widgetRevision, dispatchedWall, action, slot, targetKey, lynkAttempt, voice,
-                    phoneLockDirection, null, entry, foregroundLaunch, foregroundWakeAttempt, initialDetail);
+                    phoneLockDirection, null, entry, foregroundLaunch, foregroundWakeAttempt, initialDetail, "", 0L);
         }
 
         Dispatch(int cardId, long widgetRevision, long dispatchedWall, CarAction action, String slot, String targetKey,
@@ -185,6 +227,7 @@ final class ActionRouter {
         boolean confirmationSubmitted;
         boolean sawNonFailureDetail;
         String observedOfficialFailure = "";
+        ReadBackVerdict readBackVerdict = ReadBackVerdict.NO_UPDATE;
 
         PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
             this.dispatch = dispatch;
@@ -238,30 +281,62 @@ final class ActionRouter {
     }
 
     private String activeWearLockedQueueToken = "";
+    private long activeWearLockedQueueSlotId = -1L;
+
+    LockedQueueWireSnapshot activeLockedQueueSnapshot() {
+        long now = SystemClock.elapsedRealtime();
+        LockedActionQueue.QueuedContinuation slot = lockedQueue.peek(now);
+        if (slot == null) return null;
+        return new LockedQueueWireSnapshot(
+                slot.id(),
+                slot.remainingMillis(now),
+                slot.awaitingPostUnlockConfirm() ? "awaiting_confirm" : BandMessage.WAITING_UNLOCK_FEATURE);
+    }
 
     void cancel(WearTransport.Session session, String token) {
+        cancelFromWear(session, token, false);
+    }
+
+    LockedActionQueue.CancelOutcome cancelFromWear(WearTransport.Session session, BandMessage request) {
+        if (request == null) return null;
+        return cancelFromWear(session, request.token(), request.wantsCancelAck());
+    }
+
+    private LockedActionQueue.CancelOutcome cancelFromWear(
+            WearTransport.Session session, String token, boolean forceQueueOutcome) {
         confirmations.cancel(session, token);
-        if (liPending != null && session.equals(liPending.session()) && liPending.token().equals(token))
+        if (liPending != null && session.equals(liPending.session()) && liPending.token().equals(token)) {
             finishLi(liPending, false);
-        if (BandMessage.LOCKED_QUEUE_CANCEL_TOKEN.equals(token)
-                || (token != null && !token.isEmpty() && token.equals(activeWearLockedQueueToken))) {
-            activeWearLockedQueueToken = "";
-            LockedActionQueue.QueuedContinuation cancelled = lockedQueue.clear();
-            if (cancelled != null) {
-                unregisterLockedQueueReceiverAndDismissNotice();
-                app.note("穿戴端已取消锁屏待续发车控", cancelled.appName() + " · " + cancelled.action().label, false);
-            }
         }
+        boolean matchesBoundToken = token != null && !token.isEmpty() && token.equals(activeWearLockedQueueToken);
+        boolean isSentinelQueueCancel = BandMessage.LOCKED_QUEUE_CANCEL_TOKEN.equals(token);
+        if (!matchesBoundToken && !isSentinelQueueCancel && !forceQueueOutcome) {
+            return null;
+        }
+        long targetSlotId = matchesBoundToken
+                ? activeWearLockedQueueSlotId
+                : (activeWearLockedQueueSlotId > 0L ? activeWearLockedQueueSlotId : 0L);
+        LockedActionQueue.CancelOutcome outcome =
+                lockedQueue.cancelForWear(targetSlotId, SystemClock.elapsedRealtime());
+        if (outcome.status() == LockedActionQueue.CancelStatus.CANCELLED && outcome.continuation() != null) {
+            activeWearLockedQueueToken = "";
+            clearQueuedObserveMeta(outcome.continuation().id());
+            unregisterLockedQueueReceiverAndDismissNotice();
+            app.note("穿戴端已取消锁屏待续发车控",
+                    outcome.continuation().appName() + " · " + outcome.continuation().actionLabel(), false);
+        }
+        return outcome;
     }
 
     private String resolveWearExecuteReplyState(BandMessage request, String dispatchState) {
-        if ("dispatched".equals(dispatchState) && lockedQueue.peek(SystemClock.elapsedRealtime()) != null) {
+        LockedActionQueue.QueuedContinuation queued = lockedQueue.peek(SystemClock.elapsedRealtime());
+        if ((BandMessage.WAITING_UNLOCK_FEATURE.equals(dispatchState) || "dispatched".equals(dispatchState))
+                && queued != null) {
             activeWearLockedQueueToken = request.token();
-            if (request.supportsWaitingUnlock()) {
-                return BandMessage.WAITING_UNLOCK_FEATURE;
-            }
+            activeWearLockedQueueSlotId = queued.id();
+            return toLegacyWearExecuteReplyState(request.supportsWaitingUnlock(), BandMessage.WAITING_UNLOCK_FEATURE);
         }
-        return dispatchState;
+        return toLegacyWearExecuteReplyState(request.supportsWaitingUnlock(), dispatchState);
     }
 
     static boolean canCompleteSecondTap(boolean hasControls,
@@ -284,9 +359,11 @@ final class ActionRouter {
         String appName = externalCarApp();
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
-        boolean brandDeclaresForeground = hasControls && app.brand.controls.foregroundLaunch();
-        boolean foregroundLaunch = hasControls && confirmations.foregroundLaunchEnabled();
-        boolean gateRequired = ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch);
+        ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
+                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+        boolean brandDeclaresForeground = execDecision.declaredForeground();
+        boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
+        boolean gateRequired = execDecision.requiresForegroundGate();
         boolean screenInteractive = gateRequired && app.widgets.isScreenInteractive();
         boolean keyguardLocked = gateRequired && app.widgets.isKeyguardLocked();
         boolean foregroundWakeAttempt = ForegroundLaunchPolicy.needsDispatchWakeAttempt(
@@ -300,8 +377,11 @@ final class ActionRouter {
                     && app.widgets.confirmLi(pending.action(), pending.target(), foregroundLaunch)) {
                 clicked = true;
                 handledConfirmation = pending.target().cardId();
-                if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
-                        foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE)) {
+                ForegroundLaunchPolicy.ClickTargetKind secondClickKind = app.widgets == null
+                        ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
+                        : app.widgets.lastClickTargetKind();
+                if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
+                        foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE, secondClickKind)) {
                     scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
                 }
                 String note = foregroundLaunch
@@ -367,9 +447,11 @@ final class ActionRouter {
         String appName = externalCarApp();
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
-        boolean brandDeclaresForeground = hasControls && app.brand.controls.foregroundLaunch();
-        boolean foregroundLaunch = hasControls && confirmations.foregroundLaunchEnabled();
-        boolean gateRequired = ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch);
+        ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
+                app.brand, pending.action(), pending.target().direction(), confirmations.foregroundLaunchEnabled());
+        boolean brandDeclaresForeground = execDecision.declaredForeground();
+        boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
+        boolean gateRequired = execDecision.requiresForegroundGate();
         boolean screenInteractive = gateRequired && app.widgets.isScreenInteractive();
         boolean keyguardLocked = gateRequired && app.widgets.isKeyguardLocked();
         if (!canCompleteSecondTap(hasControls, app.isArmed(), pending.entryReady().getAsBoolean(),
@@ -397,8 +479,11 @@ final class ActionRouter {
                     || (outcome == GalaxyWidgets.SecondTapOutcome.WAIT_SLOT_LOADING && timedOut)) {
                 dispatched = true;
                 if (outcome == GalaxyWidgets.SecondTapOutcome.CLICKED_SECOND_TAP) {
-                    if (ForegroundLaunchPolicy.shouldActivelyLaunchOfficialApp(
-                            foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE)) {
+                    ForegroundLaunchPolicy.ClickTargetKind doubleTapKind = app.widgets == null
+                            ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
+                            : app.widgets.lastClickTargetKind();
+                    if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
+                            foregroundLaunch, true, pending.entry() == LegacyEntry.QUICK_TILE, doubleTapKind)) {
                         scheduleOfficialAppForegroundLaunch(app.brand.packageName, appName, pending.action());
                     }
                     String function = ControlDispatches.function(pending.action(), pending.target(), "");
@@ -511,18 +596,47 @@ final class ActionRouter {
             List<PendingControl> flights = inFlight.snapshot();
             if (!flights.isEmpty()) {
                 Map<CarAction, BrandAdapter.Control> current = app.activeBrand().resolve();
+                VehicleStatus liveReading = app.widgets.read();
+                String activeVehId = app.activeVehicleId();
                 for (PendingControl flight : flights) {
                     Dispatch sent = flight.dispatch;
                     if (sent.cardId() != id) continue;
-                    boolean updated = sent.entry() == LegacyEntry.LYNK_PROXIMITY
-                            ? lynkLockReadBack(sent)
-                            : sent.entry() == LegacyEntry.GENERIC_PROXIMITY
-                                    ? genericLockReadBack(sent)
-                                    : targetChanged(current.get(sent.action()), sent);
-                    if (updated) {
-                        finishControlObservation(flight, true);
-                    } else if (flight.clicked) {
-                        String currentDetail = app.widgets.read().motion();
+                    if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
+                        if (lynkLockReadBack(sent)) {
+                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
+                            finishControlObservation(flight, true);
+                            continue;
+                        }
+                    } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
+                        if (genericLockReadBack(sent)) {
+                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
+                            finishControlObservation(flight, true);
+                            continue;
+                        }
+                    } else {
+                        ReadBackVerdict verdict = evaluateReadBack(
+                                current.get(sent.action()),
+                                sent,
+                                activeVehId,
+                                liveReading.updatedAt(),
+                                liveReading.motion(),
+                                app.widgets.hasValidReading(sent.cardId()));
+                        if (verdict == ReadBackVerdict.VEHICLE_MISMATCH) {
+                            inFlight.remove(flight.function, flight);
+                            main.removeCallbacks(flight.timeout);
+                            continue;
+                        }
+                        if (verdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
+                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
+                            finishControlObservation(flight, true);
+                            continue;
+                        }
+                        if (verdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY) {
+                            flight.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+                        }
+                    }
+                    if (flight.clicked) {
+                        String currentDetail = liveReading.motion();
                         String failure = extractOfficialControlFailure(currentDetail);
                         if (failure.isEmpty()) {
                             flight.sawNonFailureDetail = true;
@@ -633,7 +747,7 @@ final class ActionRouter {
             String title = control.target().title();
             Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                     + " result=direct_refresh");
-            confirmLi(app.brand, action, control, LegacyEntry.MI_HOME, app::miHomeReady,
+            confirmLi(app.brand, action, control, LegacyEntry.MI_HOME, title, app::miHomeReady,
                     (state, note) -> reportMiHomeResult(title, new DispatchResult(state, note)));
             return;
         } else if (app.brand.ownerButtons != null) {
@@ -645,19 +759,35 @@ final class ActionRouter {
         }
         Log.i(TAG, "event=dispatch_result id=" + id + " type=voice action=" + action.id
                 + " result=" + result.state());
-        if (!"dispatched".equals(result.state())) {
+        if (!"dispatched".equals(result.state())
+                && !BandMessage.WAITING_UNLOCK_FEATURE.equals(result.state())) {
             recordDispatch(LegacyEntry.MI_HOME.name(), action.id, result.state(), result.note());
         }
         reportMiHomeResult(proposal.label(), result);
     }
 
+    static ControlStage mapMiHomeControlStage(String dispatchState) {
+        if (dispatchState == null) return ControlStage.UNKNOWN;
+        return switch (dispatchState) {
+            case BandMessage.WAITING_UNLOCK_FEATURE -> ControlStage.WAITING_UNLOCK;
+            case "awaiting_confirm" -> ControlStage.AWAITING_CONFIRM;
+            case "confirm", "phone_confirm" -> ControlStage.CONFIRM;
+            case "dispatched", "satisfied" -> ControlStage.DISPATCHED;
+            case "verified" -> ControlStage.READ_BACK;
+            case "blocked" -> ControlStage.BLOCKED;
+            default -> ControlStage.UNKNOWN;
+        };
+    }
+
     private void reportMiHomeResult(String title, DispatchResult result) {
-        switch (result.state()) {
-            case "dispatched" -> app.reportMiHomeControl(title, ControlStage.DISPATCHED, "");
-            case "confirm" -> app.reportMiHomeControl(title, ControlStage.CONFIRM, result.note());
-            case "blocked" -> app.reportMiHomeControl(title, ControlStage.BLOCKED, result.note());
-            default -> app.reportMiHomeControl(title, ControlStage.UNKNOWN, "请到" + app.brand.appName + " App 查看");
-        }
+        ControlStage stage = mapMiHomeControlStage(result.state());
+        String detail = switch (stage) {
+            case DISPATCHED -> "satisfied".equals(result.state()) ? result.note() : "";
+            case UNKNOWN -> (result.note() == null || result.note().isEmpty())
+                    ? ("请到" + app.brand.appName + " App 查看") : result.note();
+            default -> result.note();
+        };
+        app.reportMiHomeControl(title, stage, detail);
     }
 
     record ResolvedVoiceControl(CarAction action, BrandAdapter.Control control) {}
@@ -853,9 +983,13 @@ final class ActionRouter {
     }
 
     private boolean isUnnecessaryForegroundLaunch() {
-        return app.brand.controls != null
-                && !app.brand.controls.foregroundLaunch()
-                && confirmations.foregroundLaunchEnabled();
+        return isUnnecessaryForegroundLaunch(null, null);
+    }
+
+    private boolean isUnnecessaryForegroundLaunch(CarAction action, ControlDirection direction) {
+        return ForegroundLaunchPolicy.resolveExecution(
+                app.brand, action, direction, confirmations.foregroundLaunchEnabled())
+                .unnecessaryUserForegroundOverride();
     }
 
     void prepare(WearTransport.Session session, BandMessage request) {
@@ -1032,6 +1166,12 @@ final class ActionRouter {
 
     private void confirmLi(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
                            LegacyEntry entry, BooleanSupplier entryReady, GalaxyWidgets.RefreshResult result) {
+        confirmLi(brand, action, selected, entry, null, entryReady, result);
+    }
+
+    private void confirmLi(BrandConfig brand, CarAction action, BrandAdapter.Control selected,
+                           LegacyEntry entry, String voiceTitle, BooleanSupplier entryReady,
+                           GalaxyWidgets.RefreshResult result) {
         if (app.brand != brand || brand.controls == null || selected == null || !selected.equals(control(action))) {
             result.accept("blocked", "车控按钮已变化，请重新选择");
             return;
@@ -1048,12 +1188,12 @@ final class ActionRouter {
                 result.accept("blocked", notice.isEmpty() ? ("正在同步" + brandName + "车况") : notice);
                 return;
             }
-            dispatchLi(new AuthorizedTarget(entry, null, action, selected.target(), null, null),
+            dispatchLi(new AuthorizedTarget(entry, null, action, selected.target(), null, voiceTitle),
                     "", entryReady, result);
             return;
         }
         refreshLi(action, selected, entryReady,
-                target -> dispatchLi(new AuthorizedTarget(entry, null, action, target, null, null),
+                target -> dispatchLi(new AuthorizedTarget(entry, null, action, target, null, voiceTitle),
                         "", entryReady, result), result);
     }
 
@@ -1206,7 +1346,7 @@ final class ActionRouter {
                 return;
             }
             DispatchResult sent = dispatchOwnerControl(authorized);
-            receipt(session, request, sent.state(), sent.note());
+            receipt(session, request, resolveWearExecuteReplyState(request, sent.state()), sent.note());
             return;
         }
         DispatchResult result = dispatchControl(authorized);
@@ -1219,7 +1359,7 @@ final class ActionRouter {
             }
             note = "已发送「" + command + "」";
         }
-        receipt(session, request, result.state(), note);
+        receipt(session, request, resolveWearExecuteReplyState(request, result.state()), note);
     }
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
@@ -1910,7 +2050,8 @@ if (app.brand.externalControl())
     }
 
     private DispatchResult executeDispatchControl(AuthorizedTarget authorized) {
-        boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME && app.brand.controls == null;
+        boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME
+                && authorized.voiceTitle() != null && !authorized.voiceTitle().isEmpty();
         GalaxyProximity proximity = app.loadedCarKey();
         boolean sourceReady = switch (authorized.entry()) {
             case MI_HOME -> app.miHomeReady();
@@ -1968,12 +2109,14 @@ if (app.brand.externalControl())
                     ? authorized.proximityDirection() : target.direction();
             default -> null;
         };
-        boolean brandDeclaresForeground = app.brand.controls != null && app.brand.controls.foregroundLaunch();
-        boolean foregroundLaunch = app.brand.controls != null && confirmations.foregroundLaunchEnabled();
-        boolean unnecessaryForegroundLaunch = foregroundLaunch && !brandDeclaresForeground;
-        boolean perActionOfficialConfirm = requiresPerActionOfficialAppConfirmation(app.brand, action, target);
+        ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
+                app.brand, action, target.direction(), confirmations.foregroundLaunchEnabled());
+        boolean brandDeclaresForeground = execDecision.declaredForeground();
+        boolean foregroundLaunch = execDecision.effectiveForegroundLaunch();
+        boolean unnecessaryForegroundLaunch = execDecision.unnecessaryUserForegroundOverride();
+        boolean perActionOfficialConfirm = execDecision.officialAppConfirm();
         boolean foregroundWakeAttempt = false;
-        if (ForegroundLaunchPolicy.requiresForegroundGate(brandDeclaresForeground, foregroundLaunch)) {
+        if (execDecision.requiresForegroundGate()) {
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
@@ -1983,12 +2126,13 @@ if (app.brand.externalControl())
         } else if (perActionOfficialConfirm) {
             foregroundWakeAttempt = !app.widgets.isScreenInteractive() || app.widgets.isKeyguardLocked();
         }
+        VehicleStatus preReading = app.widgets.read();
         Dispatch dispatch = new Dispatch(target.cardId(), target.revision(), System.currentTimeMillis(), action,
                 target.slot(), target.key(), attempt, voice,
                 phoneLock, target.direction(), authorized.entry(),
                 foregroundLaunch || perActionOfficialConfirm, foregroundWakeAttempt,
-                app.widgets.read().motion());
-        boolean deferUntilUnlocked = foregroundLaunch || perActionOfficialConfirm;
+                preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
+        boolean deferUntilUnlocked = execDecision.deferUntilUnlocked();
         if (ForegroundLaunchPolicy.shouldDeferClickUntilUnlocked(
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
@@ -2000,7 +2144,7 @@ if (app.brand.externalControl())
             }
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(app.brand.packageName));
-            enqueueLockedContinuation(
+            LockedActionQueue.QueuedContinuation slot = enqueueLockedContinuation(
                     app.brand.id,
                     app.activeVehicleId(),
                     app.brand.packageName,
@@ -2014,7 +2158,7 @@ if (app.brand.externalControl())
                     new QueuedObserveMeta(authorized.entry(), voice, phoneLock, function, exclusive));
             PowerManager.WakeLock relayWakeLock = acquireForegroundWakeLock();
             try {
-                tryLaunchLockscreenRelay();
+                tryLaunchLockscreenRelay(slot == null ? 0L : slot.id());
             } finally {
                 if (relayWakeLock != null) {
                     scheduleReleaseWakeLock(relayWakeLock);
@@ -2029,7 +2173,7 @@ if (app.brand.externalControl())
             }
             confirmations.clearWearable();
             confirmations.clearMiHome();
-            return new DispatchResult("dispatched",
+            return new DispatchResult(CoreDispatchStage.WAITING_UNLOCK.code,
                     LockedActionQueue.queuedDispatchNote(
                             externalCarApp(), action, twoWheel, riskTier, highRiskMode, unnecessaryForegroundLaunch));
         }
@@ -2079,31 +2223,23 @@ if (app.brand.externalControl())
                 }
             }
         }
+        ForegroundLaunchPolicy.ClickTargetKind clickKind = app.widgets == null
+                ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
+                : app.widgets.lastClickTargetKind();
         if (!app.brand.requiresSecondTap(action)) {
-            boolean sawActivity = app.widgets != null && app.widgets.sawActivityIntentSender();
             if (ForegroundLaunchPolicy.shouldSupplementLauncherIntent(
-                    foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE, sawActivity)) {
+                    foregroundLaunch, clicked, authorized.entry() == LegacyEntry.QUICK_TILE, clickKind)) {
                 scheduleOfficialAppForegroundLaunch(app.brand.packageName, externalCarApp(), action);
             }
             observeControl(dispatch, function, exclusive, true);
         }
         confirmations.clearWearable();
         confirmations.clearMiHome();
-        boolean queuedForUnlock = deferUntilUnlocked
-                && authorized.entry() != LegacyEntry.QUICK_TILE
-                && app.widgets != null
-                && app.widgets.isKeyguardLocked();
-        String note = queuedForUnlock
-                ? LockedActionQueue.queuedDispatchNote(
-                        externalCarApp(),
-                        action,
-                        app.brand.isTwoWheel(),
-                        LockedActionQueue.classifyRisk(action, target.direction(), app.brand.isTwoWheel()),
-                        confirmations.highRiskLockscreenMode(),
-                        unnecessaryForegroundLaunch)
-                : foregroundLaunch
-                ? ForegroundLaunchPolicy.dispatchedNote(
-                        externalCarApp(), foregroundWakeAttempt, unnecessaryForegroundLaunch)
+        String note = foregroundLaunch
+                ? (clickKind == ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN
+                        ? ForegroundLaunchPolicy.unknownClickTargetNote(externalCarApp())
+                        : ForegroundLaunchPolicy.dispatchedNote(
+                                externalCarApp(), foregroundWakeAttempt, unnecessaryForegroundLaunch))
                 : perActionOfficialConfirm
                 ? perActionOfficialConfirmationNote(externalCarApp(), action, target)
                 : switch (authorized.entry()) {
@@ -2129,10 +2265,8 @@ if (app.brand.externalControl())
                                                             CarAction action,
                                                             BrandAdapter.Target target) {
         return brand != null
-                && "XIAOMI".equals(brand.id)
-                && action == CarAction.LOCK
-                && target != null
-                && target.direction() == ControlDirection.UNLOCK;
+                && ForegroundLaunchPolicy.requiresXiaomiOfficialConfirm(
+                        brand.id, action, target == null ? null : target.direction());
     }
 
     static String perActionOfficialConfirmationNote(String appName,
@@ -2165,18 +2299,17 @@ if (app.brand.externalControl())
         if (launchIntent == null) return;
         boolean keyguardLocked = app.widgets != null && app.widgets.isKeyguardLocked();
         if (keyguardLocked) {
-            enqueueLockedContinuation(
+            // Official widget button was ALREADY clicked once before the screen re-locked within 180ms:
+            // queue a launch-only continuation that NEVER clicks the widget button a second time.
+            enqueueLockedLaunchOnlyContinuation(
                     app.brand.id,
                     app.activeVehicleId(),
                     packageName,
                     appName,
                     action,
-                    null,
                     app.brand.isTwoWheel(),
-                    confirmations.highRiskLockscreenMode(),
-                    isUnnecessaryForegroundLaunch(),
-                    launchIntent,
-                    null);
+                    isUnnecessaryForegroundLaunch(action, null),
+                    launchIntent);
             return;
         }
         boolean canLaunchFromBackground = app.phoneVisible() || ForegroundLaunchPolicy.canDrawOverlays(app);
@@ -2196,22 +2329,23 @@ if (app.brand.externalControl())
         }
     }
 
-    private void enqueueLockedContinuation(String brandId,
-                                           String vehicleId,
-                                           String packageName,
-                                           String appName,
-                                           CarAction action,
-                                           ControlDirection expectedDirection,
-                                           boolean twoWheel,
-                                           LockedActionQueue.HighRiskMode highRiskMode,
-                                           boolean canDisableInAuthSettings,
-                                           Intent launchIntent,
-                                           QueuedObserveMeta observeMeta) {
+    private LockedActionQueue.QueuedContinuation enqueueLockedContinuation(
+            String brandId,
+            String vehicleId,
+            String packageName,
+            String appName,
+            CarAction action,
+            ControlDirection expectedDirection,
+            boolean twoWheel,
+            LockedActionQueue.HighRiskMode highRiskMode,
+            boolean canDisableInAuthSettings,
+            Intent launchIntent,
+            QueuedObserveMeta observeMeta) {
         long nowElapsed = SystemClock.elapsedRealtime();
         LockedActionQueue.QueuedContinuation slot =
                 lockedQueue.enqueue(brandId, vehicleId, packageName, appName, action,
                         expectedDirection, twoWheel, highRiskMode, canDisableInAuthSettings, nowElapsed);
-        if (slot == null) return;
+        if (slot == null) return null;
         queuedObserveSlotId = slot.id();
         queuedObserveMeta = observeMeta;
         ensureLockedQueueReceiverRegistered();
@@ -2222,6 +2356,30 @@ if (app.brand.externalControl())
                 LockedActionQueue.queuedDispatchNote(
                         slot.appName(), action, twoWheel, slot.riskTier(), highRiskMode, slot.canDisableInAuthSettings()),
                 false);
+        return slot;
+    }
+
+    private LockedActionQueue.QueuedContinuation enqueueLockedLaunchOnlyContinuation(
+            String brandId,
+            String vehicleId,
+            String packageName,
+            String appName,
+            CarAction action,
+            boolean twoWheel,
+            boolean canDisableInAuthSettings,
+            Intent launchIntent) {
+        long nowElapsed = SystemClock.elapsedRealtime();
+        LockedActionQueue.QueuedContinuation slot =
+                lockedQueue.enqueueLaunchOnly(brandId, vehicleId, packageName, appName, action,
+                        twoWheel, canDisableInAuthSettings, nowElapsed);
+        if (slot == null) return null;
+        ensureLockedQueueReceiverRegistered();
+        scheduleSlotExpirationCheck(slot.id(), LockedActionQueue.L2_TTL_MS + 150L);
+        postLockedContinuationNotice(slot, launchIntent);
+        app.note("已点按小组件 · 待解锁打开" + slot.appName(),
+                "解锁后将仅打开" + slot.appName() + "界面，不会重复点击车控按钮",
+                false);
+        return slot;
     }
 
     private void scheduleSlotExpirationCheck(long slotId, long delayMs) {
@@ -2248,12 +2406,13 @@ if (app.brand.externalControl())
             @Override public void onReceive(android.content.Context context, Intent intent) {
                 if (intent == null || intent.getAction() == null) return;
                 String act = intent.getAction();
+                long slotId = intent.getLongExtra(LockedActionQueue.EXTRA_SLOT_ID, 0L);
                 if (LockedActionQueue.ACTION_CANCEL_QUEUED.equals(act)) {
-                    clearLockedContinuationQueue(true);
+                    cancelLockedContinuationSlot(slotId, true);
                 } else if (LockedActionQueue.ACTION_CONFIRM_QUEUED.equals(act)) {
-                    onUserConfirmedQueuedAction();
+                    onUserConfirmedQueuedAction(null, slotId);
                 } else if (Intent.ACTION_USER_PRESENT.equals(act)) {
-                    onUserUnlockedForQueuedAction(null);
+                    onUserUnlockedForQueuedAction(null, 0L, false);
                 }
             }
         };
@@ -2269,22 +2428,37 @@ if (app.brand.externalControl())
         lockedQueueReceiver = receiver;
     }
 
-    private boolean onUserUnlockedForQueuedAction(Activity relayCaller) {
+    private boolean onUserUnlockedForQueuedAction(Activity relayCaller, long expectedSlotId, boolean explicitNoticeTap) {
+        long nowElapsed = SystemClock.elapsedRealtime();
         LockedActionQueue.PollOutcome outcome = lockedQueue.pollOnUnlock(
-                SystemClock.elapsedRealtime(), app.brand.id, app.activeVehicleId(), app.isArmed());
+                nowElapsed, app.brand.id, app.activeVehicleId(), app.isArmed(), expectedSlotId, explicitNoticeTap);
         if (outcome.status() == LockedActionQueue.PollStatus.AWAITING_POST_UNLOCK_CONFIRM
                 && outcome.continuation() != null) {
             LockedActionQueue.QueuedContinuation awaiting = outcome.continuation();
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(awaiting.packageName()));
-            scheduleSlotExpirationCheck(awaiting.id(), LockedActionQueue.L3_TTL_MS + 150L);
-            postPostUnlockConfirmNotice(awaiting, launchIntent);
-            app.note("手机已解锁 · 待确认高风险车控",
-                    "请在 20 秒内点击通知「确认执行」以触发「" + awaiting.actionLabel() + "」", false);
+            long ttlMs = Math.max(1_000L, awaiting.remainingMillis(nowElapsed));
+            scheduleSlotExpirationCheck(awaiting.id(), ttlMs + 150L);
+            boolean posted = postPostUnlockConfirmNotice(awaiting, launchIntent);
+            QueuedObserveMeta meta = (queuedObserveSlotId == awaiting.id()) ? queuedObserveMeta : null;
+            if (meta != null && meta.voice() != null) {
+                app.reportMiHomeControl(meta.voice().title(), ControlStage.AWAITING_CONFIRM,
+                        "请在有效期内点击通知确认执行「" + awaiting.actionLabel() + "」");
+            }
+            if (posted) {
+                app.note("手机已解锁 · 待车主确认车控",
+                        "请在 " + awaiting.remainingSeconds(nowElapsed) + " 秒内点击通知「确认执行」以触发「"
+                                + awaiting.actionLabel() + "」",
+                        false);
+            } else {
+                app.note("通知权限未开启 · 待确认车控将到期作废",
+                        "未能展示「" + awaiting.actionLabel() + "」确认通知，将在到期后自动作废",
+                        true);
+            }
             return false;
         }
         if (outcome.status() == LockedActionQueue.PollStatus.NONE) {
-            if (lockedQueue.peek(SystemClock.elapsedRealtime()) == null) {
+            if (lockedQueue.peek(nowElapsed) == null) {
                 unregisterLockedQueueReceiverAndDismissNotice();
             }
             return false;
@@ -2305,24 +2479,34 @@ if (app.brand.externalControl())
         return executeResumedQueuedContinuation(outcome.continuation(), relayCaller);
     }
 
-    private void onUserConfirmedQueuedAction() {
+    boolean onUserConfirmedQueuedAction(Activity relayCaller, long expectedSlotId) {
         KeyguardManager km = app.getSystemService(KeyguardManager.class);
         if (km != null && (km.isKeyguardLocked() || km.isDeviceLocked())) {
-            tryLaunchLockscreenRelay();
-            return;
+            tryLaunchLockscreenRelay(expectedSlotId);
+            return false;
         }
         LockedActionQueue.PollOutcome outcome = lockedQueue.confirmPostUnlock(
-                SystemClock.elapsedRealtime(), app.brand.id, app.activeVehicleId(), app.isArmed());
+                expectedSlotId, SystemClock.elapsedRealtime(), app.brand.id, app.activeVehicleId(), app.isArmed());
+        if (outcome.status() == LockedActionQueue.PollStatus.NONE) {
+            if (lockedQueue.peek(SystemClock.elapsedRealtime()) == null) {
+                unregisterLockedQueueReceiverAndDismissNotice();
+            }
+            return false;
+        }
         unregisterLockedQueueReceiverAndDismissNotice();
         if (outcome.status() == LockedActionQueue.PollStatus.VEHICLE_MISMATCH && outcome.continuation() != null) {
             clearQueuedObserveMeta(outcome.continuation().id());
             app.note("锁屏车控续发已中止",
                     "激活车辆已切换，已自动放弃执行「" + outcome.continuation().actionLabel() + "」", true);
-            return;
+            return false;
         }
         if (outcome.status() == LockedActionQueue.PollStatus.READY_TO_RESUME && outcome.continuation() != null) {
-            executeResumedQueuedContinuation(outcome.continuation(), null);
+            return executeResumedQueuedContinuation(outcome.continuation(), relayCaller);
         }
+        if (outcome.continuation() != null) {
+            clearQueuedObserveMeta(outcome.continuation().id());
+        }
+        return false;
     }
 
     private void clearQueuedObserveMeta(long slotId) {
@@ -2335,6 +2519,22 @@ if (app.brand.externalControl())
     private boolean executeResumedQueuedContinuation(LockedActionQueue.QueuedContinuation slot, Activity relayCaller) {
         QueuedObserveMeta meta = (queuedObserveSlotId == slot.id()) ? queuedObserveMeta : null;
         clearQueuedObserveMeta(slot.id());
+
+        Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
+                app.getPackageManager().getLaunchIntentForPackage(slot.packageName()));
+
+        // P0-2 safety invariant: if the widget button was ALREADY clicked before a 180ms re-lock,
+        // resume ONLY launches the official foreground page and NEVER clicks the widget button again.
+        if (!slot.shouldClickWidget()) {
+            lockedQueue.markDispatched(slot.id());
+            if (activeWearLockedQueueSlotId == slot.id()) {
+                activeWearLockedQueueToken = "";
+            }
+            postLockedReceiptStageNotice(
+                    LockedActionQueue.ReceiptStage.HANDED_OFF,
+                    slot.appName(), slot.actionLabel(), "", launchIntent, CONTROL_WAIT_MS + 3_000L);
+            return launchOfficialAppAfterResume(slot, launchIntent, relayCaller);
+        }
 
         BrandAdapter.Control current = app.widgets == null ? null : control(slot.action());
         if (!isControlUsable(current)) {
@@ -2359,6 +2559,7 @@ if (app.brand.externalControl())
             return false;
         }
 
+        VehicleStatus preResumeReading = app.widgets.read();
         Dispatch resumedDispatch = new Dispatch(
                 currentTarget.cardId(),
                 currentTarget.revision(),
@@ -2373,13 +2574,17 @@ if (app.brand.externalControl())
                 meta == null ? LegacyEntry.WEAR : meta.entry(),
                 true,
                 true,
-                app.widgets.read().motion());
+                preResumeReading.motion(),
+                app.activeVehicleId(),
+                preResumeReading.updatedAt());
 
         boolean clicked = false;
-        boolean sawActivity = false;
+        ForegroundLaunchPolicy.ClickTargetKind clickKind = ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
         try {
             clicked = app.widgets.clickAuthorizedControl(slot.action(), currentTarget, false, true);
-            sawActivity = clicked && app.widgets.sawActivityIntentSender();
+            if (clicked && app.widgets != null) {
+                clickKind = app.widgets.lastClickTargetKind();
+            }
         } catch (RuntimeException ignored) {
         }
 
@@ -2387,6 +2592,15 @@ if (app.brand.externalControl())
             app.note("手机已解锁 · 待确认",
                     "未找到可点击的官方按钮，请在" + slot.appName() + "中核对「" + slot.actionLabel() + "」", true);
             return false;
+        }
+
+        lockedQueue.markDispatched(slot.id());
+        if (activeWearLockedQueueSlotId == slot.id()) {
+            activeWearLockedQueueToken = "";
+        }
+        if (meta != null && meta.voice() != null) {
+            app.reportMiHomeControl(meta.voice().title(), ControlStage.DISPATCHED,
+                    "已解锁并转交" + slot.appName());
         }
 
         if (slot.action() == CarAction.LOCK || slot.action() == CarAction.UNLOCK
@@ -2411,8 +2625,6 @@ if (app.brand.externalControl())
             }
         }
 
-        Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
-                app.getPackageManager().getLaunchIntentForPackage(slot.packageName()));
         if (!app.brand.requiresSecondTap(slot.action())) {
             String fn = (meta != null && meta.function() != null && !meta.function().isEmpty())
                     ? meta.function() : slot.action().id;
@@ -2423,11 +2635,21 @@ if (app.brand.externalControl())
                 LockedActionQueue.ReceiptStage.HANDED_OFF,
                 slot.appName(), slot.actionLabel(), "", launchIntent, CONTROL_WAIT_MS + 3_000L);
 
-        if (sawActivity) {
+        if (clickKind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
             app.note("手机已解锁 · 已单次转交车控",
                     "已通过官方小组件打开" + slot.appName() + "执行「" + slot.actionLabel() + "」，正在核对车况回传", false);
             return false;
         }
+        if (clickKind == ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN) {
+            app.note("手机已解锁 · 已触发官方小组件",
+                    ForegroundLaunchPolicy.unknownClickTargetNote(slot.appName()), false);
+            return false;
+        }
+        return launchOfficialAppAfterResume(slot, launchIntent, relayCaller);
+    }
+
+    private boolean launchOfficialAppAfterResume(
+            LockedActionQueue.QueuedContinuation slot, Intent launchIntent, Activity relayCaller) {
         main.postDelayed(() -> {
             try {
                 if (launchIntent == null) return;
@@ -2466,15 +2688,32 @@ if (app.brand.externalControl())
         return relayCaller != null;
     }
 
-    private void clearLockedContinuationQueue(boolean logUserCancel) {
-        LockedActionQueue.QueuedContinuation cleared = lockedQueue.clear();
-        if (cleared != null) {
-            clearQueuedObserveMeta(cleared.id());
+    private void cancelLockedContinuationSlot(long expectedSlotId, boolean logUserCancel) {
+        LockedActionQueue.QueuedContinuation cleared = expectedSlotId > 0L
+                ? lockedQueue.cancelIfMatches(expectedSlotId)
+                : lockedQueue.clear();
+        if (cleared == null) {
+            if (lockedQueue.peek(SystemClock.elapsedRealtime()) == null) {
+                unregisterLockedQueueReceiverAndDismissNotice();
+            }
+            return;
         }
+        if (activeWearLockedQueueSlotId == cleared.id()) {
+            activeWearLockedQueueToken = "";
+        }
+        QueuedObserveMeta meta = (queuedObserveSlotId == cleared.id()) ? queuedObserveMeta : null;
+        clearQueuedObserveMeta(cleared.id());
         unregisterLockedQueueReceiverAndDismissNotice();
-        if (logUserCancel && cleared != null) {
+        if (meta != null && meta.voice() != null) {
+            app.reportMiHomeControl(meta.voice().title(), ControlStage.CANCELLED, "车主已取消锁屏待续发");
+        }
+        if (logUserCancel) {
             app.note("已取消锁屏待续发车控", cleared.appName() + " · " + cleared.actionLabel(), false);
         }
+    }
+
+    private void clearLockedContinuationQueue(boolean logUserCancel) {
+        cancelLockedContinuationSlot(0L, logUserCancel);
     }
 
     private void unregisterLockedQueueReceiverAndDismissNotice() {
@@ -2491,26 +2730,53 @@ if (app.brand.externalControl())
         }
     }
 
+    private static Notification.Action buildLockedQueueNoticeAction(
+            String title, PendingIntent pendingIntent, boolean requireAuthentication) {
+        Notification.Action.Builder builder = new Notification.Action.Builder(null, title, pendingIntent);
+        if (requireAuthentication && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAuthenticationRequired(true);
+        }
+        return builder.build();
+    }
+
+    private PendingIntent buildRelayActivityPendingIntent(
+            long slotId, String mode, boolean explicitTap, int requestCodeOffset) {
+        Intent relay = new Intent(app, LockscreenRelayActivity.class)
+                .setData(android.net.Uri.parse("pcc://locked-relay/" + mode + "/" + slotId))
+                .putExtra(LockscreenRelayActivity.EXTRA_RELAY_MODE, mode)
+                .putExtra(LockscreenRelayActivity.EXTRA_SLOT_ID, slotId)
+                .putExtra(LockscreenRelayActivity.EXTRA_EXPLICIT_NOTICE_TAP, explicitTap)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        Bundle creatorBalOptions = ForegroundLaunchPolicy.pendingIntentCreatorBackgroundActivityLaunchOptions();
+        return PendingIntent.getActivity(
+                app,
+                LOCKED_QUEUE_NOTICE + requestCodeOffset,
+                relay,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
+                creatorBalOptions);
+    }
+
+    private PendingIntent buildCancelSlotBroadcastPendingIntent(long slotId) {
+        Intent cancelIntent = new Intent(LockedActionQueue.ACTION_CANCEL_QUEUED)
+                .setData(android.net.Uri.parse("pcc://locked-cancel/" + slotId))
+                .setPackage(app.getPackageName())
+                .putExtra(LockedActionQueue.EXTRA_SLOT_ID, slotId);
+        return PendingIntent.getBroadcast(
+                app,
+                LOCKED_QUEUE_NOTICE + 100,
+                cancelIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
     private void postLockedContinuationNotice(LockedActionQueue.QueuedContinuation slot, Intent launchIntent) {
         try {
             NotificationManager manager = app.getSystemService(NotificationManager.class);
             if (manager == null || !manager.areNotificationsEnabled()) return;
             manager.createNotificationChannel(new NotificationChannel(
                     FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
-            Bundle creatorBalOptions = ForegroundLaunchPolicy.pendingIntentCreatorBackgroundActivityLaunchOptions();
-            PendingIntent openOfficial = launchIntent == null ? null : PendingIntent.getActivity(
-                    app,
-                    LOCKED_QUEUE_NOTICE,
-                    launchIntent,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
-                    creatorBalOptions);
-            Intent cancelIntent = new Intent(LockedActionQueue.ACTION_CANCEL_QUEUED)
-                    .setPackage(app.getPackageName());
-            PendingIntent cancelPending = PendingIntent.getBroadcast(
-                    app,
-                    LOCKED_QUEUE_NOTICE + 100,
-                    cancelIntent,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent unlockAndContinue = buildRelayActivityPendingIntent(
+                    slot.id(), LockscreenRelayActivity.MODE_RELAY_UNLOCK, true, 102);
+            PendingIntent cancelPending = buildCancelSlotBroadcastPendingIntent(slot.id());
             String bodyText = LockedActionQueue.notificationBody(
                     slot.appName(), slot.riskTier(), slot.highRiskMode(), slot.canDisableInAuthSettings());
             Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
@@ -2519,54 +2785,48 @@ if (app.brand.externalControl())
                             slot.appName(), slot.action(), slot.twoWheel(), slot.riskTier(), slot.highRiskMode()))
                     .setContentText(bodyText)
                     .setStyle(new Notification.BigTextStyle().bigText(bodyText))
-                    .addAction(new Notification.Action.Builder(null, "取消续发", cancelPending).build())
+                    .setContentIntent(unlockAndContinue)
+                    .addAction(buildLockedQueueNoticeAction("解锁并继续", unlockAndContinue, true))
+                    .addAction(buildLockedQueueNoticeAction("取消续发", cancelPending, false))
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
                     .setTimeoutAfter(slot.riskTier().ttlMs);
-            if (openOfficial != null) {
-                builder.setContentIntent(openOfficial);
-            }
             manager.notify(LOCKED_QUEUE_NOTICE, builder.build());
         } catch (RuntimeException failed) {
             Log.w(TAG, "locked continuation notice failed: " + failed.getMessage());
         }
     }
 
-    private void postPostUnlockConfirmNotice(LockedActionQueue.QueuedContinuation slot, Intent launchIntent) {
+    private boolean postPostUnlockConfirmNotice(LockedActionQueue.QueuedContinuation slot, Intent launchIntent) {
         try {
             NotificationManager manager = app.getSystemService(NotificationManager.class);
-            if (manager == null || !manager.areNotificationsEnabled()) return;
+            if (manager == null || !manager.areNotificationsEnabled()) return false;
             manager.createNotificationChannel(new NotificationChannel(
                     FOREGROUND_LAUNCH_CHANNEL, "车控前台跳转", NotificationManager.IMPORTANCE_HIGH));
-            Intent confirmIntent = new Intent(LockedActionQueue.ACTION_CONFIRM_QUEUED)
-                    .setPackage(app.getPackageName());
-            PendingIntent confirmPending = PendingIntent.getBroadcast(
-                    app,
-                    LOCKED_QUEUE_NOTICE + 101,
-                    confirmIntent,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Intent cancelIntent = new Intent(LockedActionQueue.ACTION_CANCEL_QUEUED)
-                    .setPackage(app.getPackageName());
-            PendingIntent cancelPending = PendingIntent.getBroadcast(
-                    app,
-                    LOCKED_QUEUE_NOTICE + 100,
-                    cancelIntent,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            // Direct PendingIntent.getActivity into LockscreenRelayActivity avoids Android 12+
+            // Notification Trampoline BAL blocks and consumes slot.id() strictly once.
+            PendingIntent confirmPending = buildRelayActivityPendingIntent(
+                    slot.id(), LockscreenRelayActivity.MODE_CONFIRM_POST_UNLOCK, true, 101);
+            PendingIntent cancelPending = buildCancelSlotBroadcastPendingIntent(slot.id());
             String confirmBodyText = LockedActionQueue.postUnlockConfirmBody(slot);
+            String title = LockedActionQueue.postUnlockConfirmTitle(slot, app.vehicleName());
+            long timeoutMs = Math.max(3_000L, slot.remainingMillis(SystemClock.elapsedRealtime()));
             Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage)
-                    .setContentTitle(LockedActionQueue.postUnlockConfirmTitle(slot))
+                    .setContentTitle(title)
                     .setContentText(confirmBodyText)
                     .setStyle(new Notification.BigTextStyle().bigText(confirmBodyText))
                     .setContentIntent(confirmPending)
-                    .addAction(new Notification.Action.Builder(null, "确认执行", confirmPending).build())
-                    .addAction(new Notification.Action.Builder(null, "取消", cancelPending).build())
+                    .addAction(buildLockedQueueNoticeAction("确认执行", confirmPending, true))
+                    .addAction(buildLockedQueueNoticeAction("取消", cancelPending, false))
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
-                    .setTimeoutAfter(LockedActionQueue.L3_TTL_MS);
+                    .setTimeoutAfter(timeoutMs);
             manager.notify(LOCKED_QUEUE_NOTICE, builder.build());
+            return true;
         } catch (RuntimeException failed) {
             Log.w(TAG, "post-unlock confirm notice failed: " + failed.getMessage());
+            return false;
         }
     }
 
@@ -2634,28 +2894,74 @@ if (app.brand.externalControl())
     }
 
     void onLockscreenRelayUnlocked() {
-        onUserUnlockedForQueuedAction(null);
+        onUserUnlockedForQueuedAction(null, 0L, false);
     }
 
     boolean onLockscreenRelayUnlocked(Activity relayCaller) {
-        return onUserUnlockedForQueuedAction(relayCaller);
+        return onUserUnlockedForQueuedAction(relayCaller, 0L, false);
+    }
+
+    boolean onLockscreenRelayUnlocked(Activity relayCaller, long slotId, boolean explicitNoticeTap) {
+        return onUserUnlockedForQueuedAction(relayCaller, slotId, explicitNoticeTap);
+    }
+
+    void onLockscreenRelayUserCancelled(long slotId, String reason) {
+        LockedActionQueue.QueuedContinuation cancelled = lockedQueue.onRelayInterrupted(
+                LockedActionQueue.RelayInterruption.USER_CANCELLED, slotId, SystemClock.elapsedRealtime());
+        if (cancelled != null) {
+            if (activeWearLockedQueueSlotId == cancelled.id()) {
+                activeWearLockedQueueToken = "";
+            }
+            QueuedObserveMeta meta = (queuedObserveSlotId == cancelled.id()) ? queuedObserveMeta : null;
+            clearQueuedObserveMeta(cancelled.id());
+            unregisterLockedQueueReceiverAndDismissNotice();
+            if (meta != null && meta.voice() != null) {
+                app.reportMiHomeControl(meta.voice().title(), ControlStage.CANCELLED, "车主已取消锁屏解锁");
+            }
+            app.note("已取消锁屏车控续发",
+                    (reason == null ? "车主已取消锁屏解锁" : reason)
+                            + "，已作废「" + cancelled.actionLabel() + "」",
+                    false);
+        }
+    }
+
+    void onLockscreenRelaySystemBlocked(long slotId, String reason) {
+        LockedActionQueue.QueuedContinuation remaining = lockedQueue.onRelayInterrupted(
+                LockedActionQueue.RelayInterruption.SYSTEM_BLOCKED, slotId, SystemClock.elapsedRealtime());
+        String note = remaining != null && remaining.explicitContinueRequired()
+                ? "系统拦截自动拉起解锁，有效期内请点锁屏通知「解锁并继续」确认执行"
+                : (reason == null ? "系统暂不允许自动拉起解锁界面，可点锁屏通知续发" : reason);
+        app.note("自动解锁中继受系统限制", note, false);
     }
 
     void onLockscreenRelayCancelled(String reason) {
-        app.note("锁屏解锁已取消", reason == null ? "等待有效期内手动解锁续发" : reason, false);
+        onLockscreenRelayUserCancelled(0L, reason);
     }
 
     void onLockscreenRelayTimeout() {
-        app.note("自动解锁中继超时", "12 秒内未完成解锁，有效期内手动解锁仍可续发", false);
+        onLockscreenRelayTimeout(0L);
     }
 
-    private void tryLaunchLockscreenRelay() {
+    void onLockscreenRelayTimeout(long slotId) {
+        LockedActionQueue.QueuedContinuation remaining = lockedQueue.onRelayInterrupted(
+                LockedActionQueue.RelayInterruption.RELAY_TIMEOUT, slotId, SystemClock.elapsedRealtime());
+        String detail = remaining != null && remaining.explicitContinueRequired()
+                ? "12 秒内未完成解锁；敏感操作需点击通知「解锁并继续」或解锁后确认，普通解锁不会自动执行"
+                : "12 秒内未完成解锁，有效期内手动解锁或点通知仍可续发";
+        app.note("自动解锁中继超时", detail, false);
+    }
+
+    private void tryLaunchLockscreenRelay(long slotId) {
         try {
             Intent relay = new Intent(app, LockscreenRelayActivity.class)
+                    .putExtra(LockscreenRelayActivity.EXTRA_RELAY_MODE, LockscreenRelayActivity.MODE_RELAY_UNLOCK)
+                    .putExtra(LockscreenRelayActivity.EXTRA_SLOT_ID, slotId)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             app.startActivity(relay, ForegroundLaunchPolicy.backgroundActivityLaunchOptions());
         } catch (RuntimeException blocked) {
             Log.w(TAG, "lockscreen relay launch blocked: " + blocked.getMessage());
+            lockedQueue.onRelayInterrupted(
+                    LockedActionQueue.RelayInterruption.SYSTEM_BLOCKED, slotId, SystemClock.elapsedRealtime());
         }
     }
 
@@ -2996,7 +3302,10 @@ if (app.brand.externalControl())
                 app.appendEvent(title, hint, true);
                 app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
             }
-        } else if (finished.foregroundLaunch() && widgetUpdated && !timedOut) {
+        } else if (finished.foregroundLaunch()
+                && widgetUpdated
+                && !timedOut
+                && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
             String appName = externalCarApp();
             String actionLabel = LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel());
             String verifiedNote = LockedActionQueue.receiptTitle(
@@ -3010,22 +3319,31 @@ if (app.brand.externalControl())
                     5_000L);
             if (voice == null) app.setResult(verifiedNote);
             else app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, verifiedNote);
-        } else if (voice != null && (pending.exclusive || widgetUpdated)
-                && app.widgets.hasValidReading(finished.cardId())
-                && app.widgets.read().updatedAt() > voice.previousReadingAt()) {
-            app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片返回新车况");
-        } else if (finished.foregroundLaunch() && timedOut) {
+        } else if (voice != null
+                && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
+                && app.widgets.hasValidReading(finished.cardId())) {
+            app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, "官方卡片已确认目标状态");
+        } else if (finished.foregroundLaunch()
+                && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
             String appName = externalCarApp();
-            String note = ForegroundLaunchPolicy.timeoutNote(appName, finished.foregroundWakeAttempt());
+            String actionLabel = LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel());
+            LockedActionQueue.ReceiptStage receiptStage =
+                    pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY
+                            ? LockedActionQueue.ReceiptStage.HANDED_OFF_PENDING_VERIFY
+                            : LockedActionQueue.ReceiptStage.UNVERIFIED_TIMEOUT;
+            String note = LockedActionQueue.receiptTitle(receiptStage, appName, actionLabel, "");
             postLockedReceiptStageNotice(
-                    LockedActionQueue.ReceiptStage.UNVERIFIED_TIMEOUT,
+                    receiptStage,
                     appName,
-                    LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel()),
+                    actionLabel,
                     "",
                     officialLaunchIntentForCurrentBrand(),
                     15_000L);
             if (voice == null) app.setResult(note);
             else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
+        } else if (voice != null
+                && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
+            app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, "已转交，结果待核对");
         } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
             if (!lynkObservationCurrent(pending)) return;
             if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
@@ -3146,11 +3464,70 @@ if (app.brand.externalControl())
         return ActionDispatchLedger.keyOf(session, request.id());
     }
 
-    private static boolean targetChanged(BrandAdapter.Control updated, Dispatch dispatched) {
-        if (updated == null || !updated.ready()) return false;
+    private static Boolean parseExplicitMotionLockState(String motion) {
+        if (motion == null || motion.isEmpty()) return null;
+        if (motion.contains("未锁") || motion.contains("未上锁")
+                || motion.contains("未闭锁") || motion.contains("已解锁")) {
+            return Boolean.FALSE;
+        }
+        if (motion.contains("已锁") || motion.contains("已上锁") || motion.contains("已闭锁")) {
+            return Boolean.TRUE;
+        }
+        return null;
+    }
+
+    static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
+                                            Dispatch dispatched,
+                                            String currentVehicleId,
+                                            long currentReadingUpdatedAt,
+                                            String currentMotionText,
+                                            boolean hasValidReading) {
+        if (dispatched == null) return ReadBackVerdict.NO_UPDATE;
+        if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) {
+            return ReadBackVerdict.VEHICLE_MISMATCH;
+        }
+        if (updated == null || !updated.ready()) return ReadBackVerdict.NO_UPDATE;
         BrandAdapter.Target target = updated.target();
-        return target.cardId() == dispatched.cardId() && target.slot().equals(dispatched.slot())
-                && !target.key().equals(dispatched.targetKey());
+        if (target == null
+                || target.cardId() != dispatched.cardId()
+                || !target.slot().equals(dispatched.slot())) {
+            return ReadBackVerdict.NO_UPDATE;
+        }
+        boolean revisionAdvanced = target.revision() > dispatched.widgetRevision();
+        boolean slotKeyChanged = !target.key().equals(dispatched.targetKey());
+        boolean readingAdvanced = hasValidReading
+                && currentReadingUpdatedAt > 0L
+                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
+        if (!slotKeyChanged && !readingAdvanced && !revisionAdvanced) {
+            return ReadBackVerdict.NO_UPDATE;
+        }
+        boolean timestampRegressed = hasValidReading
+                && dispatched.initialReadingUpdatedAt() > 0L
+                && currentReadingUpdatedAt > 0L
+                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt();
+        if (timestampRegressed) {
+            return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+        }
+        // 1. Stateful single-button toggle: verify actual direction flip (not merely icon/title loading redraw).
+        if (dispatched.targetDirection() != null
+                && !updated.statelessTap()
+                && target.direction() != null
+                && target.direction() != dispatched.targetDirection()) {
+            return ReadBackVerdict.VERIFIED_TARGET_STATE;
+        }
+        // 2. Dedicated separate lock/unlock buttons: verify fresh reading motion explicitly matches target.
+        if (readingAdvanced && (dispatched.action() == CarAction.LOCK || dispatched.action() == CarAction.UNLOCK)) {
+            ControlDirection desired = dispatched.action() == CarAction.UNLOCK
+                    ? ControlDirection.UNLOCK : dispatched.targetDirection();
+            Boolean locked = parseExplicitMotionLockState(currentMotionText);
+            if (desired == ControlDirection.LOCK && Boolean.TRUE.equals(locked)) {
+                return ReadBackVerdict.VERIFIED_TARGET_STATE;
+            }
+            if (desired == ControlDirection.UNLOCK && Boolean.FALSE.equals(locked)) {
+                return ReadBackVerdict.VERIFIED_TARGET_STATE;
+            }
+        }
+        return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
     }
 
     private void receipt(WearTransport.Session session, BandMessage request, String state, String note) {
