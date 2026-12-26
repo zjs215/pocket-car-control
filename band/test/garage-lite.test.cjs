@@ -1298,3 +1298,140 @@ test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and 
   link.page.onOverlaySwipe({ direction: 'right' })
   assert.equal(link.page.vehiclePickerOpen, false)
 })
+
+test('Lite honors cancel_ack three-state receipts, 5s timeout, disconnect fallback, and dynamic waiting_unlock remainingMs', () => {
+  const baseStatus = {
+    brand: 'CHERY',
+    brandName: '奇瑞汽车',
+    brandControls: true,
+    mapped: ['lock'],
+    available: ['lock'],
+    controlDirections: { lock: 'unlock' },
+    vehicle: { totalKm: 420 }
+  }
+
+  function makeArmedLite(token, remainingMs = 20000, queueId = 101) {
+    const link = startLite({ alreadyOpen: true })
+    link.hello({
+      features: ['confirm', 'cancel', 'cancel_ack', 'refresh', 'compact_execute_ack', 'waiting_unlock'],
+      brand: 'CHERY',
+      brandName: '奇瑞汽车'
+    })
+    link.reply(baseStatus)
+    link.page.select('lock')
+    const prep = link.sent.at(-1).data
+    assert.equal(prep.type, 'prepare')
+    link.reply({
+      ...baseStatus,
+      status: 'confirm',
+      confirmationRequired: true,
+      action: 'lock',
+      token,
+      message: '解锁'
+    })
+    link.page.execute()
+    const exec = link.sent.at(-1).data
+    assert.equal(exec.type, 'execute')
+    link.receive({
+      v: 1,
+      id: exec.id,
+      type: 'execute_ack',
+      status: 'waiting_unlock',
+      remainingMs,
+      queueId,
+      message: '等待手机解锁'
+    })
+    if (link.page.pending && link.page.pending.type === 'status') {
+      link.receive({
+        v: 1,
+        id: link.page.pending.id,
+        type: 'reply',
+        mode: 'live',
+        status: 'ready',
+        ...baseStatus,
+        lockedQueueRemainingMs: remainingMs,
+        lockedQueueId: queueId
+      })
+    }
+    return link
+  }
+
+  // 1) cancelled ack
+  {
+    const tok = '11111111-2222-4333-8444-555555555555'
+    const link = makeArmedLite(tok, 20000, 101)
+    assert.equal(link.page.waitingUnlockToken, tok)
+    assert.equal(link.page.onBackPress(), true)
+    const cancel = link.sent.at(-1).data
+    assert.equal(cancel.type, 'cancel')
+    assert.equal(cancel.ack, true)
+    assert.equal(link.page.toastText, '正在取消…')
+    link.receive({ v: 1, id: cancel.id, type: 'cancel_ack', status: 'cancelled', message: '已取消锁屏待续发' })
+    assert.equal(link.page.toastText, '已取消锁屏待续发')
+  }
+
+  // 2) already_dispatched ack
+  {
+    const link = makeArmedLite('22222222-3333-4444-8555-666666666666', 30000, 102)
+    assert.equal(link.page.onBackPress(), true)
+    const cancel = link.sent.at(-1).data
+    link.receive({ v: 1, id: cancel.id, type: 'cancel_ack', status: 'already_dispatched' })
+    assert.equal(link.page.toastText, '指令已转交官方 App，无法撤回')
+  }
+
+  // 3) expired ack
+  {
+    const link = makeArmedLite('33333333-4444-4555-8666-777777777777', 30000, 103)
+    assert.equal(link.page.onBackPress(), true)
+    const cancel = link.sent.at(-1).data
+    link.receive({ v: 1, id: cancel.id, type: 'cancel_ack', status: 'expired' })
+    assert.equal(link.page.toastText, '锁屏待续发已过期或已结束')
+  }
+
+  // 4) 5s ack timeout -> '取消未送达，请在手机核对'
+  {
+    const link = makeArmedLite('44444444-5555-4666-8777-888888888888', 20000, 104)
+    assert.equal(link.page.onBackPress(), true)
+    assert.equal(link.page.toastText, '正在取消…')
+    link.advance(5000)
+    assert.equal(link.page.toastText, '取消未送达，请在手机核对')
+  }
+
+  // 5) Dynamic 20s remainingMs expires at 20s instead of hardcoded 60s
+  {
+    const tok = '55555555-6666-4777-8888-999999999999'
+    const link = makeArmedLite(tok, 20000, 105)
+    // Reply to intermediate 12s poll so connection stays live while testing 20s TTL
+    link.advance(12000)
+    if (link.page.pending && link.page.pending.type === 'status') {
+      link.receive({
+        v: 1,
+        id: link.page.pending.id,
+        type: 'reply',
+        mode: 'live',
+        status: 'ready',
+        ...baseStatus,
+        lockedQueueRemainingMs: 8000,
+        lockedQueueId: 105
+      })
+    }
+    link.advance(7999)
+    assert.equal(link.page.waitingUnlockToken, tok)
+    link.advance(1)
+    assert.equal(link.page.waitingUnlockToken, '')
+  }
+
+  // 6) Status reply lockedQueueRemainingMs = 0 clears waitingUnlockToken immediately
+  {
+    const tok = '66666666-7777-4888-8999-aaaaaaaaaaaa'
+    const link = makeArmedLite(tok, 30000, 106)
+    assert.equal(link.page.waitingUnlockToken, tok)
+    link.page.syncStatus()
+    link.reply({
+      ...baseStatus,
+      lockedQueueRemainingMs: 0,
+      lockedQueueId: 0
+    })
+    assert.equal(link.page.waitingUnlockToken, '')
+  }
+})

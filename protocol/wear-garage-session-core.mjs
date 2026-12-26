@@ -1014,43 +1014,93 @@ export function createWearGarageSession(options) {
         }
       }
     }
+    if (hasStateSnapshot && waitingUnlockCancelToken && features.indexOf('cancel_ack') !== -1) {
+      const remMs = typeof msg.lockedQueueRemainingMs === 'number' ? msg.lockedQueueRemainingMs : 0
+      const activeQid = typeof msg.lockedQueueId === 'number' ? Math.round(msg.lockedQueueId) : 0
+      if (remMs > 0 && (!waitingUnlockQueueId || !activeQid || activeQid === waitingUnlockQueueId)) {
+        armWaitingUnlockToken(waitingUnlockCancelToken, remMs, activeQid || waitingUnlockQueueId)
+      } else {
+        clearWaitingUnlockToken()
+      }
+    }
     if (vehicleToPersist) saveCachedSnapshot(vehicleToPersist)
     rebuildSlots()
   }
 
   let lastExecuteToken = ''
   let waitingUnlockCancelToken = ''
+  let waitingUnlockQueueId = 0
   let waitingUnlockExpireTimer = null
+  let pendingCancelReqId = ''
+  let pendingCancelTimer = null
 
-  function armWaitingUnlockToken(token) {
+  function normalizeWaitingUnlockMs(rawMs) {
+    if (typeof rawMs === 'number' && isFinite(rawMs) && rawMs > 0) {
+      return Math.max(1000, Math.min(120000, Math.round(rawMs)))
+    }
+    return 60000
+  }
+
+  function clearPendingWaitingCancel() {
+    cancelSchedule(pendingCancelTimer)
+    pendingCancelTimer = null
+    pendingCancelReqId = ''
+  }
+
+  function armWaitingUnlockToken(token, remainingMs, queueId) {
     cancelSchedule(waitingUnlockExpireTimer)
     waitingUnlockCancelToken = (typeof token === 'string' && token.length === 36)
       ? token : '00000000-0000-4000-8000-6c6f636b6564'
+    waitingUnlockQueueId = (typeof queueId === 'number' && isFinite(queueId) && queueId > 0)
+      ? Math.round(queueId) : 0
     view.waitingUnlockCancelable = true
+    const ttlMs = normalizeWaitingUnlockMs(remainingMs)
     waitingUnlockExpireTimer = schedule(function () {
       waitingUnlockCancelToken = ''
+      waitingUnlockQueueId = 0
       waitingUnlockExpireTimer = null
       view.waitingUnlockCancelable = false
       emit()
-    }, 60000)
+    }, ttlMs)
   }
 
   function clearWaitingUnlockToken() {
     cancelSchedule(waitingUnlockExpireTimer)
     waitingUnlockExpireTimer = null
     waitingUnlockCancelToken = ''
+    waitingUnlockQueueId = 0
     view.waitingUnlockCancelable = false
   }
 
   function cancelWaitingUnlock() {
+    if (pendingCancelReqId) return true
     const token = waitingUnlockCancelToken
     if (!token) return false
     clearWaitingUnlockToken()
-    if (isTransportOnline() && features.indexOf('cancel') !== -1) {
-      sendCancelWirePayload({ v: PROTOCOL_VERSION, id: nextId('cancel'), type: 'cancel', token: token })
+    if (!isTransportOnline() || features.indexOf('cancel') === -1) {
+      pulseFailure()
+      showToast('取消未送达，请在手机核对')
+      emit()
+      return true
     }
+    if (features.indexOf('cancel_ack') !== -1) {
+      const reqId = nextId('cancel')
+      pendingCancelReqId = reqId
+      showToast('正在取消…')
+      emit()
+      pendingCancelTimer = schedule(function () {
+        if (pendingCancelReqId !== reqId) return
+        clearPendingWaitingCancel()
+        pulseFailure()
+        showToast('取消未送达，请在手机核对')
+        emit()
+      }, 5000)
+      sendCancelWirePayload({ v: PROTOCOL_VERSION, id: reqId, type: 'cancel', token: token, ack: true })
+      return true
+    }
+    sendCancelWirePayload({ v: PROTOCOL_VERSION, id: nextId('cancel'), type: 'cancel', token: token })
     pulseShort()
-    showToast('已取消手机锁屏待续发操作')
+    showToast('已发送取消请求，请在手机核对')
     emit()
     scheduleStatusPoll(postExecuteSyncMs)
     return true
@@ -1170,6 +1220,25 @@ export function createWearGarageSession(options) {
     }
 
     if (!visible || !isTransportOnline()) return
+
+    if (msg.type === 'cancel_ack') {
+      if (!pendingCancelReqId || msg.id !== pendingCancelReqId) return
+      clearPendingWaitingCancel()
+      if (msg.status === 'cancelled') {
+        pulseShort()
+        showToast(msg.message || '已取消锁屏待续发')
+      } else if (msg.status === 'already_dispatched') {
+        pulseFailure()
+        showToast(msg.message || '指令已转交官方 App，无法撤回')
+      } else {
+        pulseFailure()
+        showToast(msg.message || '锁屏待续发已过期或已结束')
+      }
+      emit()
+      scheduleStatusPoll(postExecuteSyncMs)
+      return
+    }
+
     const active = pendingReq
     const matched = !!active && msg.id === active.id
     if (!matched) {
@@ -1246,7 +1315,7 @@ export function createWearGarageSession(options) {
     if (msg.type === 'execute_ack') {
       autoExecuteAction = ''
       clearConfirmOverlay()
-      if (msg.status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken)
+      if (msg.status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken, msg.remainingMs, msg.queueId)
       else clearWaitingUnlockToken()
       const ok = isExecutionSuccessStatus(msg.status)
       if (ok) pulseShort()
@@ -1311,7 +1380,7 @@ export function createWearGarageSession(options) {
       }
       if (active && active.type === 'execute') {
         clearConfirmOverlay()
-        if (status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken)
+        if (status === 'waiting_unlock') armWaitingUnlockToken(lastExecuteToken, msg.remainingMs, msg.queueId)
         else clearWaitingUnlockToken()
         const ok = isExecutionSuccessStatus(status)
         if (ok) pulseShort()
@@ -1366,7 +1435,13 @@ export function createWearGarageSession(options) {
 
   function resetHandshakeAndTransientState() {
     statusMisses = 0
+    const hadPendingCancel = !!pendingCancelReqId
+    clearPendingWaitingCancel()
     clearHold()
+    if (hadPendingCancel) {
+      pulseFailure()
+      showToast('取消未送达，请在手机核对')
+    }
     autoExecuteAction = ''
     stopStatusPoll()
     clearPendingRequest()

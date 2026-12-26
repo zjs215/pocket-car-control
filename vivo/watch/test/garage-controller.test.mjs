@@ -1605,3 +1605,111 @@ test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage d
   assert.equal(h.getRender().holdingAction, '')
   assert.equal(h.getRender().vehiclePickerOpen, true)
 })
+
+test('lockedQueueRemainingMs status sync clears or extends waitingUnlockCancelable and cancel_ack handles mid-flight disconnect', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  const helloReq = h.outbound.at(-1)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: helloReq.id,
+    type: 'hello-reply',
+    phoneApp: '0.10.9',
+    protocol: 1,
+    features: ['confirm', 'cancel', 'cancel_ack', 'refresh', 'compact_execute_ack', 'waiting_unlock'],
+    brand: 'CHERY',
+    brandName: '奇瑞汽车',
+    trigger: 'dialog',
+    haptics: true
+  })
+  const initStatus = h.outbound.at(-1)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: initStatus.id,
+    type: 'reply',
+    status: 'ready',
+    mode: 'live',
+    brand: 'CHERY',
+    brandName: '奇瑞汽车',
+    mapped: ['lock'],
+    available: ['lock'],
+    controlDirections: { lock: 'unlock' },
+    vehicle: { totalKm: 420 }
+  })
+
+  // Queue waiting_unlock with 20s remainingMs & queueId 51
+  h.controller.tapSlot('lock')
+  const prep = h.outbound.at(-1)
+  const tok = '77777777-8888-4999-8aaa-bbbbbbbbbbbb'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: prep.id,
+    type: 'reply',
+    status: 'confirm',
+    action: 'lock',
+    token: tok,
+    message: '解锁'
+  })
+  h.controller.confirmExecute()
+  const exec = h.outbound.at(-1)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: exec.id,
+    type: 'execute_ack',
+    status: 'waiting_unlock',
+    remainingMs: 20000,
+    queueId: 51,
+    message: '等待手机解锁'
+  })
+  assert.equal(h.getRender().waitingUnlockCancelable, true)
+
+  // Status poll returns lockedQueueRemainingMs = 0 (phone already unlocked/expired) -> clears cancelable state
+  const pollStatus = h.outbound.at(-1)
+  if (pollStatus.type === 'status') {
+    h.controller.onPhoneMessage({
+      v: 1,
+      id: pollStatus.id,
+      type: 'reply',
+      status: 'ready',
+      mode: 'live',
+      brand: 'CHERY',
+      lockedQueueRemainingMs: 0,
+      lockedQueueId: 0,
+      mapped: ['lock'],
+      available: ['lock'],
+      controlDirections: { lock: 'unlock' },
+      vehicle: { totalKm: 420 }
+    })
+    assert.equal(h.getRender().waitingUnlockCancelable, false)
+  }
+
+  // Re-arm and disconnect mid-flight while waiting for cancel_ack -> reports undelivered immediately
+  h.controller.tapSlot('lock')
+  const prep2 = h.outbound.at(-1)
+  const tok2 = '88888888-9999-4aaa-8bbb-cccccccccccc'
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: prep2.id,
+    type: 'reply',
+    status: 'confirm',
+    action: 'lock',
+    token: tok2,
+    message: '解锁'
+  })
+  h.controller.confirmExecute()
+  const exec2 = h.outbound.at(-1)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: exec2.id,
+    type: 'execute_ack',
+    status: 'waiting_unlock',
+    remainingMs: 20000,
+    queueId: 52,
+    message: '等待手机解锁'
+  })
+  h.controller.dismissConfirm()
+  assert.equal(h.getRender().toastText, '正在取消…')
+  h.controller.onConnectionChange(false)
+  assert.equal(h.getRender().toastText, '取消未送达，请在手机核对')
+})
