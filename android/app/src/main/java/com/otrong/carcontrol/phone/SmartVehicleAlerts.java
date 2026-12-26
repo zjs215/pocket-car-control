@@ -62,7 +62,8 @@ final class SmartVehicleAlerts {
     private static final String CARD = PREFIX + "pendingCard";
     private static final String DEPARTURE = PREFIX + "pendingAt";
     private static final String MIGRATED = PREFIX + "vehicleScopesV1";
-    private Departure lastCheck;
+    private static final String CHECKED = PREFIX + "checkedAt";
+    private static final String UNCONFIRMED = PREFIX + "unconfirmedAt";
 
     record Departure(String owner, int card, long time) {
         boolean matches(String current, int primaryCard, long now, int delayMinutes) {
@@ -109,7 +110,8 @@ final class SmartVehicleAlerts {
     private final SharedPreferences prefs;
     private final Handler main;
     private final Runnable inProcessDepartureCheck = this::runScheduledDepartureCheck;
-    private final Runnable releaseTempWidgetListen = this::finishTempWidgetListen;
+    private final Runnable releaseTempWidgetListen = this::onReviewTimeout;
+    private final Runnable expire = this::expireReview;
     private boolean tempWidgetListening;
     private boolean unlockedNoticePosted;
     private boolean lowBatteryNoticePosted;
@@ -416,7 +418,7 @@ final class SmartVehicleAlerts {
         if (prefs.getBoolean(key(currentScope(), "review"), false)) return "同品牌多车，请为本车重新确认离车提醒";
         if (!cfg.anyEnabled()) return "已关闭";
         List<String> parts = new ArrayList<>();
-        if (cfg.unlockedEnabled()) parts.add("离车 " + cfg.delayMinutes() + " 分钟未锁");
+        if (cfg.unlockedEnabled()) parts.add("离车 " + cfg.delayMinutes() + " 分钟核对锁和门窗");
         if (cfg.lowBatteryEnabled()) parts.add("≤" + cfg.lowBatteryThreshold() + "% 未插枪");
         return "已开启：" + String.join(" · ", parts);
     }
@@ -440,7 +442,8 @@ final class SmartVehicleAlerts {
         if (!cfg.anyEnabled() || !matchesDevice(device, cfg)) return;
 
         if (currentScope().isEmpty() || app.widgets == null || app.widgets.primary() == null) return;
-        finishTempWidgetListen();
+        cancelPendingCheck(true);
+        dismissNotifications(true, true);
         long nowWall = System.currentTimeMillis();
         prefs.edit().putString(OWNER, currentScope()).putInt(CARD, app.widgets.primary().id)
                 .putLong(DEPARTURE, nowWall).apply();
@@ -448,6 +451,8 @@ final class SmartVehicleAlerts {
         scheduleAlarm(delayMs);
         main.removeCallbacks(inProcessDepartureCheck);
         main.postDelayed(inProcessDepartureCheck, delayMs);
+        main.postDelayed(expire, ACTIVE_DEPARTURE_WINDOW_MS + 1);
+        app.changed();
     }
 
     @SuppressLint("MissingPermission")
@@ -457,6 +462,7 @@ final class SmartVehicleAlerts {
         if (!matchesDevice(device, cfg)) return;
         cancelPendingCheck(true);
         dismissNotifications(true, true);
+        app.changed();
     }
 
     void onDepartureAlarmFired() {
@@ -472,75 +478,92 @@ final class SmartVehicleAlerts {
                 && departure.matches(currentScope(), app.widgets.primary().id, System.currentTimeMillis(), cfg.delayMinutes());
     }
 
-    void onAppStateChanged() {
-        if (app.needsBrandSelection() || app.widgets == null || app.widgets.primary() == null) return;
-        Config cfg = currentConfig();
-        Departure departure = pending();
-        boolean withinActiveWindow = due(departure, cfg);
+    private boolean matchesActiveCard(Departure round) {
+        return !app.needsBrandSelection() && app.widgets != null && app.widgets.primary() != null
+                && round.card() == app.widgets.primary().id && round.owner().equals(currentScope());
+    }
 
-        if (!unlockedNoticePosted && !lowBatteryNoticePosted && !withinActiveWindow) {
+    DepartureGuard.Report currentReport() {
+        if (!prefs.contains(DEPARTURE) || tempWidgetListening) return null;
+        Departure round = pending();
+        Config cfg = currentConfig();
+        if (prefs.getLong(CHECKED, 0) != round.time() || !due(round, cfg)) return null;
+        return inspect(cfg, round);
+    }
+
+    private DepartureGuard.Report inspect(Config cfg, Departure round) {
+        boolean trusted = app.evaluateActiveAntiCrossover().allowCacheWrite();
+        VehicleStatus status = trusted ? app.widgets.read() : VehicleStatus.EMPTY;
+        BrandAdapter.Control lock = trusted ? app.widgets.resolve().get(CarAction.LOCK) : null;
+        ControlDirection direction = lock == null || lock.target() == null ? null : lock.target().direction();
+        boolean observed = (app.brand.pack != null && app.brand.pack.hostObservedTime())
+                || (status.updatedLabel() != null && status.updatedLabel().startsWith("同步于 "));
+        return DepartureGuard.inspect(cfg, app.vehicleName(), status, direction, trusted && app.vehiclePluggedIn(),
+                observed, round.time(), System.currentTimeMillis());
+    }
+
+    void onAppStateChanged() {
+        if (!prefs.contains(DEPARTURE)) return;
+        Departure round = pending();
+        if (!matchesActiveCard(round) || !currentConfig().anyEnabled()
+                || System.currentTimeMillis() - round.time() > ACTIVE_DEPARTURE_WINDOW_MS) {
+            cancelPendingCheck(true);
+            dismissNotifications(true, true);
             return;
         }
-        Evaluation eval = evaluateLiveWidget(cfg, withinActiveWindow ? departure.time() : 0L);
-        if (eval.resolvedUnlocked() && unlockedNoticePosted) {
-            dismissNotifications(true, false);
-        }
-        if (eval.resolvedLowBattery() && lowBatteryNoticePosted) {
-            dismissNotifications(false, true);
-        }
-        if (withinActiveWindow) {
-            dispatchNoticesIfNeeded(departure.owner(), eval, false);
+        DepartureGuard.Report report = currentReport();
+        if (report == null) return;
+        Evaluation eval = report.notices();
+        if (report.fresh()) {
+            if (prefs.getLong(UNCONFIRMED, 0) == round.time()) {
+                dismissNotifications(true, false);
+                prefs.edit().remove(UNCONFIRMED).apply();
+            }
+            if (eval.resolvedUnlocked() && unlockedNoticePosted) dismissNotifications(true, false);
+            if (eval.resolvedLowBattery() && lowBatteryNoticePosted) dismissNotifications(false, true);
+            dispatchNoticesIfNeeded(round.owner(), eval);
+        } else if (prefs.getLong(UNCONFIRMED, 0) != round.time()) {
+            prefs.edit().putLong(UNCONFIRMED, round.time()).apply();
+            AlertNotice notice = new AlertNotice(app.vehicleName() + "离车待核对",
+                    report.brief() + "，请打开小组件核对。", "dep:" + round.time());
+            postSystemNotification(UNLOCK_ALERT_NOTIFICATION_ID, notice);
+            app.appendEvent(notice.title(), notice.body(), true);
         }
     }
 
     private void runScheduledDepartureCheck() {
-        if (app.needsBrandSelection() || app.widgets == null || app.widgets.primary() == null) {
-            clearPendingDepartureTimestamp();
-            return;
-        }
+        Departure round = pending();
         Config cfg = currentConfig();
-        if (!cfg.anyEnabled()) {
-            clearPendingDepartureTimestamp();
-            return;
-        }
-        Departure departure = pending();
-        if (!due(departure, cfg) || departure.equals(lastCheck)) return;
-        lastCheck = departure;
-        if (isConfiguredCarAudioConnectedNow(cfg)) {
+        if (!matchesActiveCard(round) || !cfg.anyEnabled() || isConfiguredCarAudioConnectedNow(cfg)) {
             cancelPendingCheck(true);
+            dismissNotifications(true, true);
             return;
         }
-
-        boolean canSilentRefresh = !app.brand.readOnly()
-                && !GenericKeyEligibility.blockedByForegroundLaunch(
-                        app.brand, app.actions == null ? null : app.actions.confirmations)
-                && app.widgets.hasRefreshButton()
-                && app.actions != null;
-
-        if (canSilentRefresh) {
-            beginTempWidgetListen();
-            app.actions.refresh((state, note) -> {
-                if (!departure.equals(pending())) return;
-                finishTempWidgetListen();
-                if (!due(departure, cfg) || !cfg.equals(currentConfig())) return;
-                Evaluation eval = evaluateLiveWidget(cfg, departure.time());
-                dispatchNoticesIfNeeded(departure.owner(), eval, true);
-            });
-        } else {
-            Evaluation eval = evaluateLiveWidget(cfg, departure.time());
-            dispatchNoticesIfNeeded(departure.owner(), eval, true);
+        if (!due(round, cfg)) return;
+        long checked = prefs.getLong(CHECKED, 0L);
+        if (checked == round.time()) {
+            // An alarm may arrive after the in-process timer or a process restart.
+            if (!tempWidgetListening) onAppStateChanged();
+            return;
         }
+        boolean allowed = !app.brand.readOnly() && app.actions != null
+                && !GenericKeyEligibility.blockedByForegroundLaunch(app.brand, app.actions.confirmations)
+                && app.widgets.hasRefreshButton() && app.evaluateActiveAntiCrossover().allowCacheWrite();
+        boolean refresh = DepartureGuard.canRefresh(round, checked, allowed, inspect(cfg, round).fresh());
+        prefs.edit().putLong(CHECKED, round.time()).apply();
+        if (!refresh) {
+            app.changed();
+            return;
+        }
+        beginTempWidgetListen();
+        app.actions.refresh((state, note) -> {
+            if (!tempWidgetListening || !round.equals(pending())) return;
+            finishTempWidgetListen();
+            if (due(round, cfg) && cfg.equals(currentConfig())) app.changed();
+        });
     }
 
-    private Evaluation evaluateLiveWidget(Config cfg, long departureAtMs) {
-        VehicleStatus status = app.widgets.read();
-        Map<CarAction, BrandAdapter.Control> controls = app.widgets.resolve();
-        BrandAdapter.Control lock = controls.get(CarAction.LOCK);
-        ControlDirection lockDir = (lock != null && lock.target() != null) ? lock.target().direction() : null;
-        return evaluate(cfg, app.vehicleName(), status, lockDir, app.vehiclePluggedIn(), departureAtMs);
-    }
-
-    private void dispatchNoticesIfNeeded(String brandId, Evaluation eval, boolean logToRunEvents) {
+    private void dispatchNoticesIfNeeded(String brandId, Evaluation eval) {
         if (eval == null) return;
         if (eval.unlockedAlert() != null) {
             String lastStamp = prefs.getString(key(brandId, "lastUnlockAlertStamp"), "");
@@ -549,11 +572,7 @@ final class SmartVehicleAlerts {
                 if (postSystemNotification(UNLOCK_ALERT_NOTIFICATION_ID, eval.unlockedAlert())) {
                     unlockedNoticePosted = true;
                 }
-                if (logToRunEvents) {
-                    app.note(eval.unlockedAlert().title(), eval.unlockedAlert().body(), true);
-                } else {
-                    app.appendEvent(eval.unlockedAlert().title(), eval.unlockedAlert().body(), true);
-                }
+                app.appendEvent(eval.unlockedAlert().title(), eval.unlockedAlert().body(), true);
             }
         }
         if (eval.lowBatteryAlert() != null) {
@@ -563,11 +582,7 @@ final class SmartVehicleAlerts {
                 if (postSystemNotification(LOW_BATTERY_ALERT_NOTIFICATION_ID, eval.lowBatteryAlert())) {
                     lowBatteryNoticePosted = true;
                 }
-                if (logToRunEvents) {
-                    app.note(eval.lowBatteryAlert().title(), eval.lowBatteryAlert().body(), true);
-                } else {
-                    app.appendEvent(eval.lowBatteryAlert().title(), eval.lowBatteryAlert().body(), true);
-                }
+                app.appendEvent(eval.lowBatteryAlert().title(), eval.lowBatteryAlert().body(), true);
             }
         }
     }
@@ -621,6 +636,16 @@ final class SmartVehicleAlerts {
         if (lowBattery) lowBatteryNoticePosted = false;
     }
 
+    private void expireReview() {
+        if (prefs.contains(DEPARTURE)) app.changed();
+    }
+
+    private void onReviewTimeout() {
+        if (!tempWidgetListening) return;
+        finishTempWidgetListen();
+        app.changed();
+    }
+
     private void beginTempWidgetListen() {
         if (app.widgets == null) return;
         tempWidgetListening = true;
@@ -649,6 +674,7 @@ final class SmartVehicleAlerts {
     }
 
     private void cancelPendingCheck(boolean clearStoredTimestamp) {
+        main.removeCallbacks(expire);
         main.removeCallbacks(inProcessDepartureCheck);
         finishTempWidgetListen();
         AlarmManager alarm = app.getSystemService(AlarmManager.class);
@@ -664,8 +690,7 @@ final class SmartVehicleAlerts {
     }
 
     private void clearPendingDepartureTimestamp() {
-        prefs.edit().remove(OWNER).remove(CARD).remove(DEPARTURE).apply();
-        lastCheck = null;
+        prefs.edit().remove(OWNER).remove(CARD).remove(DEPARTURE).remove(CHECKED).remove(UNCONFIRMED).apply();
     }
 
     private PendingIntent departureAlarmPendingIntent(int flags) {
@@ -742,7 +767,7 @@ final class SmartVehicleAlerts {
         scroll.addView(container, new ScrollView.LayoutParams(-1, -2));
 
         ui.add(container, ui.text(
-                "仅在车载蓝牙音频断开后延迟单次复核小组件读数，纯本地运行、零后台轮询耗电、零云端上传。",
+                "车载蓝牙断开后按下方选项检查本车，最多尝试一次静默刷新。15 分钟内可在首页查看结果，重连或切车后结束。没有新车况时提醒核对，守护不会自动操作车辆。",
                 13, PhoneUiKit.MUTED, false), 0);
 
         LinearLayout unlockRow = ui.row();
@@ -841,7 +866,7 @@ final class SmartVehicleAlerts {
         });
 
         dialogs.builder()
-                .setTitle(app.vehicleName() + " · 离车主动提醒")
+                .setTitle(app.vehicleName() + " · 智能离车守护")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> {
@@ -863,7 +888,7 @@ final class SmartVehicleAlerts {
                         dismissNotifications(true, true);
                     }
                     syncManifestReceiver();
-                    app.note("离车主动提醒设置已保存", settingsSubtitle(), false);
+                    app.note("智能离车守护设置已保存", settingsSubtitle(), false);
                     if (onSaved != null) onSaved.run();
                 })
                 .show();

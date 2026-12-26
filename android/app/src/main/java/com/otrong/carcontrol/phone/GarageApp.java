@@ -2675,6 +2675,10 @@ public final class GarageApp extends Application {
                 .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
                 .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", effectiveReading.json());
+        DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
+        if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
+            response.put("departureGuard", departure.wrist());
+        }
         if (!activeVehId.isEmpty()) {
             response.put("vehicleId", activeVehId);
         }

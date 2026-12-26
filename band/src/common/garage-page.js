@@ -3496,6 +3496,9 @@ export function createGaragePage(options = {}) {
     }
     const previousHomePhase = this.homePhase
     this.showVehicle(vehicle)
+    if (!cachedVehicle && typeof reply.departureGuard === 'string' && reply.departureGuard.trim()) {
+      this.motion = reply.departureGuard.trim()
+    }
     this.vehicleReceived = true
     this.finishStartupDisplay()
     if (this.homePhase === 'ready' || this.mapped.length > 0) this.setupGuideOpen = false

@@ -155,6 +155,7 @@ public final class MainActivity extends Activity {
     private TextView controlStatus;
     private TextView pendingConfirmationBanner;
     private TextView recentControls;
+    private TextView departureCard;
     private LinearLayout controlPanel;
     private TextView mappingStatus;
     private TextView lynkIconStatus;
@@ -1149,6 +1150,15 @@ public final class MainActivity extends Activity {
         pendingConfirmationBanner.setVisibility(View.GONE);
         add(screen, pendingConfirmationBanner, 8);
 
+        departureCard = text("", 14, INK, true);
+        departureCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        departureCard.setVisibility(View.GONE);
+        departureCard.setOnClickListener(view -> showDepartureGuard());
+        themeStyles.bind(departureCard, (view, palette) -> {
+            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffedf3fc : 0xff233245, 12));
+            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff254567 : 0xffdceaff);
+        });
+        add(screen, departureCard, 8);
         recentControls = text("", 13, INK, false);
         recentControls.setPadding(dp(14), dp(12), dp(14), dp(12));
         recentControls.setVisibility(View.GONE);
@@ -1857,6 +1867,9 @@ public final class MainActivity extends Activity {
         boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
         if (showReadOnlySummary) updateReadOnlyStatus();
+        DepartureGuard.Report report = app.smartAlerts().currentReport();
+        departureCard.setVisibility(report == null ? View.GONE : View.VISIBLE);
+        departureCard.setText(report == null ? "" : "智能离车守护　›\n" + report.brief() + "\n" + report.detail());
         String latest = card == null || app.brand.readOnly() ? "" : app.actions.recentControls(true);
         recentControls.setVisibility(latest.isEmpty() ? View.GONE : View.VISIBLE);
         recentControls.setText(latest.isEmpty() ? "" : latest + "　查看记录 ›");
@@ -3046,6 +3059,20 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("刷新核对", (dialog, which) -> {
                     if (vehicle.equals(app.activeVehicleId())) refreshCockpitReading();
                     else toast("当前车辆已切换，请重新查看");
+                })
+                .setNegativeButton("关闭", null).show();
+    }
+
+    private void showDepartureGuard() {
+        String owner = app.activeVehicleId();
+        DepartureGuard.Report report = app.smartAlerts().currentReport();
+        if (report == null) return;
+        dialogs.builder().setTitle("智能离车守护 · " + app.vehicleName())
+                .setMessage(report.brief() + "\n" + report.detail() + "\n\n检查结果来自官方小组件，请以实际车况为准。")
+                .setPositiveButton("刷新核对", (dialog, which) -> {
+                    if (owner.equals(app.activeVehicleId()) && app.smartAlerts().currentReport() != null) {
+                        refreshCockpitReading();
+                    } else toast("本轮守护已结束");
                 })
                 .setNegativeButton("关闭", null).show();
     }
