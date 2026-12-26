@@ -1080,6 +1080,20 @@ final class WearableSectionController {
         TextView connDevicesText = ui.text("", 13, PhoneUiKit.INK, false);
         connDevicesText.setLineSpacing(ui.dp(2), 1f);
         ui.add(connCard, connDevicesText, 3);
+        TextView connDiagnosisText = ui.text("", 12, PhoneUiKit.MUTED, false);
+        connDiagnosisText.setLineSpacing(ui.dp(2), 1f);
+        connDiagnosisText.setVisibility(View.GONE);
+        ui.add(connCard, connDiagnosisText, 6);
+        final String[] companionQuickPkg = {""};
+        final String[] companionQuickLabel = {"小米运动健康"};
+        Button companionQuickActionBtn = ui.button("", () -> {
+            if (!companionQuickPkg[0].isEmpty()) {
+                VendorKeepAlive.openPackageApplicationDetails(
+                        activity, companionQuickPkg[0], companionQuickLabel[0], toast);
+            }
+        });
+        companionQuickActionBtn.setVisibility(View.GONE);
+        ui.add(connCard, companionQuickActionBtn, 8);
         Button connToggleBtn = ui.button("", this::toggleService);
         ui.add(connCard, connToggleBtn, 10);
         Button modalAuthorizeBtn = ui.button("授权小米设备通信", () -> app.link.authorize());
@@ -1157,6 +1171,39 @@ final class WearableSectionController {
             connStatusText.setText(WearableCardModel.headerStatusText(app.link.status(), running, installedWear));
             connDevicesText.setText(devices.isEmpty() ? "当前暂无活跃连接设备" : String.join("\n", devices));
             connDevicesText.setVisibility(View.VISIBLE);
+            WearConnectionDiagnostics.Diagnosis liveDiag = running
+                    ? WearConnectionDiagnostics.collectAndEvaluate(
+                    activity,
+                    mode,
+                    running,
+                    devices,
+                    app.link.status(),
+                    app.link.canAuthorize(),
+                    app.link.isAuthorizing(),
+                    wearSnap)
+                    : null;
+            if (liveDiag != null && liveDiag.hasModalGuidance()) {
+                String diagCopy = liveDiag.detail().trim().isEmpty()
+                        ? ("定位提示：" + liveDiag.headline())
+                        : ("定位提示：" + liveDiag.headline() + "\n" + liveDiag.detail());
+                connDiagnosisText.setText(diagCopy);
+                connDiagnosisText.setVisibility(View.VISIBLE);
+            } else {
+                connDiagnosisText.setVisibility(View.GONE);
+            }
+            if (liveDiag != null
+                    && !liveDiag.quickActionPackage().isEmpty()
+                    && !liveDiag.quickActionButtonLabel().isEmpty()) {
+                companionQuickPkg[0] = liveDiag.quickActionPackage();
+                companionQuickLabel[0] = liveDiag.quickActionAppName().isEmpty()
+                        ? "小米运动健康" : liveDiag.quickActionAppName();
+                companionQuickActionBtn.setText(liveDiag.quickActionButtonLabel());
+                companionQuickActionBtn.setActivated(true);
+                companionQuickActionBtn.setVisibility(View.VISIBLE);
+            } else {
+                companionQuickPkg[0] = "";
+                companionQuickActionBtn.setVisibility(View.GONE);
+            }
             connToggleBtn.setText(running ? "停止穿戴通信" : "启动穿戴通信");
             connToggleBtn.setActivated(!running);
 

@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -473,6 +474,15 @@ final class WearLink {
             xiaomi.setPreferBluetoothWatch(discovery != null && discovery.prefersWatch());
             xiaomi.setPendingAutoLaunchGate(
                     () -> WearVersionTracker.consumeAutoLaunchPendingVela(WearVersionTracker.prefsStore(prefs)));
+            xiaomi.setEmptyNodesDiagnosisSupplier(() -> WearConnectionDiagnostics.collectAndEvaluate(
+                    context,
+                    deviceMode(),
+                    true,
+                    Collections.<String>emptyList(),
+                    "等待手环连接",
+                    false,
+                    false,
+                    wearVersionSnapshot()));
         }
         transport.connect();
     }

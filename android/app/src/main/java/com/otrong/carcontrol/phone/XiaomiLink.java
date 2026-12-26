@@ -36,6 +36,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 final class XiaomiLink implements WearTransport {
     private static final String TAG = "XiaomiLink";
@@ -187,10 +188,11 @@ final class XiaomiLink implements WearTransport {
     private String lastCheckError = "";
     private String lastNodeSignature = "";
     private List<String> connectedDevices = List.of();
-    private boolean emptyNodesLogged;
+    private String lastEmptyNodesSignature = "";
     private static final String VELA_ENTRY_PATH = "/garage";
     private boolean preferBluetoothWatch;
     private BooleanSupplier pendingAutoLaunchGate = () -> false;
+    private Supplier<WearConnectionDiagnostics.Diagnosis> emptyNodesDiagnosisSupplier;
     private WearDeviceMode deviceMode = WearDeviceMode.AUTO;
     private boolean parkedWithoutService;
     private boolean bindWaitTimedOut;
@@ -212,6 +214,10 @@ final class XiaomiLink implements WearTransport {
 
     void setPendingAutoLaunchGate(BooleanSupplier gate) {
         this.pendingAutoLaunchGate = gate == null ? () -> false : gate;
+    }
+
+    void setEmptyNodesDiagnosisSupplier(Supplier<WearConnectionDiagnostics.Diagnosis> supplier) {
+        this.emptyNodesDiagnosisSupplier = supplier;
     }
 
     void tryLaunchPendingWearApp() {
@@ -486,7 +492,7 @@ final class XiaomiLink implements WearTransport {
         lastListenerError = "";
         lastResetDetail = "";
         lastNodeSignature = "";
-        emptyNodesLogged = false;
+        lastEmptyNodesSignature = "";
         immediateSlotClearRetried = false;
         if (!listenerPending && listener != null && listenerRetiring) {
             retiredListener = listener;
@@ -918,16 +924,28 @@ final class XiaomiLink implements WearTransport {
         if (verifiedAppsChanged) onChange.run();
         if (current.isEmpty()) {
             lastNodeSignature = "";
-            if (!emptyNodesLogged
-                    && (deviceMode == WearDeviceMode.XIAOMI_VELA || deviceMode == WearDeviceMode.AUTO)) {
-                emptyNodesLogged = true;
-                diagnostics.log("小米运动健康暂未返回已连接设备",
-                        "请确认穿戴设备在小米运动健康内已连接，并关闭表盘自定义工具等占连应用", false);
+            if (deviceMode == WearDeviceMode.XIAOMI_VELA || deviceMode == WearDeviceMode.AUTO) {
+                WearConnectionDiagnostics.Diagnosis diag = emptyNodesDiagnosisSupplier == null
+                        ? null : emptyNodesDiagnosisSupplier.get();
+                if (diag != null && !diag.logTitle().trim().isEmpty()) {
+                    String sig = diag.signature();
+                    if (!sig.equals(lastEmptyNodesSignature)) {
+                        lastEmptyNodesSignature = sig;
+                        String body = diag.headline().trim().isEmpty()
+                                ? diag.detail()
+                                : (diag.headline() + " — " + diag.detail());
+                        diagnostics.log(diag.logTitle(), body, diag.warning());
+                    }
+                } else if (lastEmptyNodesSignature.isEmpty()) {
+                    lastEmptyNodesSignature = "DEFAULT_EMPTY";
+                    diagnostics.log("小米运动健康暂未返回已连接设备",
+                            "请确认穿戴设备在小米运动健康内已连接，并关闭表盘自定义工具等占连应用", false);
+                }
             }
             setStatus("等待手环连接");
             return;
         }
-        emptyNodesLogged = false;
+        lastEmptyNodesSignature = "";
         labels.sort(String::compareTo);
         String signature = String.join(", ", labels);
         if (!signature.equals(lastNodeSignature)) {
