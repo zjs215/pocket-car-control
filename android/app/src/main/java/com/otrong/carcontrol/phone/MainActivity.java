@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
     private TextView readOnlyStatus;
     private TextView controlStatus;
     private TextView pendingConfirmationBanner;
+    private TextView recentControls;
     private LinearLayout controlPanel;
     private TextView mappingStatus;
     private TextView lynkIconStatus;
@@ -1148,6 +1149,16 @@ public final class MainActivity extends Activity {
         pendingConfirmationBanner.setVisibility(View.GONE);
         add(screen, pendingConfirmationBanner, 8);
 
+        recentControls = text("", 13, INK, false);
+        recentControls.setPadding(dp(14), dp(12), dp(14), dp(12));
+        recentControls.setVisibility(View.GONE);
+        recentControls.setOnClickListener(view -> showRecentControls());
+        themeStyles.bind(recentControls, (view, palette) -> {
+            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffedf3fc : 0xff233245, 12));
+            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff254567 : 0xffdceaff);
+        });
+        add(screen, recentControls, 8);
+
         officialUpgradeBanner = text("", 13, INK, true);
         officialUpgradeBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
         themeStyles.bind(officialUpgradeBanner, (view, palette) -> {
@@ -1846,6 +1857,9 @@ public final class MainActivity extends Activity {
         boolean showReadOnlySummary = card != null && app.brand.readOnly() && !showCockpit;
         readOnlyStatus.setVisibility(showReadOnlySummary ? View.VISIBLE : View.GONE);
         if (showReadOnlySummary) updateReadOnlyStatus();
+        String latest = card == null || app.brand.readOnly() ? "" : app.actions.recentControls(true);
+        recentControls.setVisibility(latest.isEmpty() ? View.GONE : View.VISIBLE);
+        recentControls.setText(latest.isEmpty() ? "" : latest + "　查看记录 ›");
         runtimeLogs.refreshWifiHintIfThresholdChanged();
         runtimeLogs.updateLogs();
         voiceSection.updateVoiceControls();
@@ -3021,6 +3035,19 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("知道了", null)
                 .show();
+    }
+
+    private void showRecentControls() {
+        String vehicle = app.activeVehicleId();
+        String history = app.actions.recentControls(false);
+        if (history.isEmpty()) return;
+        dialogs.builder().setTitle("最近车控 · " + app.vehicleName())
+                .setMessage(history + "\n\n本次运行中最多展示本车最近 5 次记录。请以实际车况为准。")
+                .setPositiveButton("刷新核对", (dialog, which) -> {
+                    if (vehicle.equals(app.activeVehicleId())) refreshCockpitReading();
+                    else toast("当前车辆已切换，请重新查看");
+                })
+                .setNegativeButton("关闭", null).show();
     }
 
     private void refreshCockpitReading() {

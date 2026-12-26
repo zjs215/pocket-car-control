@@ -223,6 +223,7 @@ final class ActionRouter {
         final GenericKeyAutomation.Run genericRun;
         final long manualSequence;
         final long diagTraceId;
+        final ControlReceipts.Entry receipt;
         boolean sharedConfirmation;
         boolean confirmationSubmitted;
         boolean sawNonFailureDetail;
@@ -239,6 +240,13 @@ final class ActionRouter {
             this.clicked = clicked;
             this.sawNonFailureDetail = extractOfficialControlFailure(dispatch.initialDetail()).isEmpty();
             this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
+            String vehicle = dispatch.vehicleId();
+            if (vehicle == null || vehicle.isBlank()) vehicle = app.activeVehicleId();
+            ControlDirection direction = dispatch.targetDirection() != null
+                    ? dispatch.targetDirection() : dispatch.phoneLockDirection();
+            receipt = receipts.begin(vehicle, dispatch.dispatchedWall(),
+                    receiptLabel(dispatch.entry(), dispatch.action(), direction),
+                    clicked ? ControlReceipts.Stage.WAITING : ControlReceipts.Stage.UNKNOWN);
         }
     }
     record DispatchResult(String state, String note) {}
@@ -256,6 +264,27 @@ final class ActionRouter {
     final ConfirmationCoordinator confirmations;
     private final LegacyLynkConfirmation legacyLynk;
     private final ControlDispatches<PendingControl> inFlight = new ControlDispatches<>();
+    private final ControlReceipts receipts = new ControlReceipts();
+
+    String recentControls(boolean latestOnly) {
+        return receipts.render(app.activeVehicleId(), latestOnly);
+    }
+
+    private String receiptLabel(LegacyEntry entry, CarAction action, ControlDirection direction) {
+        String source = entry == null ? "手机" : switch (entry) {
+            case MI_HOME -> "米家";
+            case WEAR -> "穿戴";
+            case PHONE_KEY -> "手机";
+            case QUICK_ISLAND -> "快捷入口";
+            case QUICK_TILE -> "快捷开关";
+            case PHONE_WIDGET -> "桌面组件";
+            case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "蓝牙钥匙";
+        };
+        String label = LockedActionQueue.actionDisplayLabel(action, app.brand.isTwoWheel());
+        if (direction == ControlDirection.LOCK) label = "上锁";
+        if (direction == ControlDirection.UNLOCK) label = "解锁";
+        return source + " · " + label;
+    }
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
 
@@ -548,7 +577,10 @@ final class ActionRouter {
 
     void onBrandChanged() {
         resetLi();
-        for (PendingControl pending : inFlight.snapshot()) main.removeCallbacks(pending.timeout);
+        for (PendingControl pending : inFlight.snapshot()) {
+            main.removeCallbacks(pending.timeout);
+            pending.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
+        }
         inFlight.clear();
         ledger.clearReceipts();
         ledger.clearEffectiveLockState();
@@ -623,6 +655,7 @@ final class ActionRouter {
                                 app.widgets.hasValidReading(sent.cardId()));
                         if (verdict == ReadBackVerdict.VEHICLE_MISMATCH) {
                             inFlight.remove(flight.function, flight);
+                            flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
                             main.removeCallbacks(flight.timeout);
                             continue;
                         }
@@ -2186,6 +2219,8 @@ if (app.brand.externalControl())
             clicked = app.widgets.clickAuthorizedControl(
                     action, target, authorized.allowStaleLock(), foregroundLaunch || perActionOfficialConfirm);
             if (!clicked) {
+                receipts.begin(app.activeVehicleId(), System.currentTimeMillis(),
+                        receiptLabel(authorized.entry(), action, dispatch.targetDirection()), ControlReceipts.Stage.BLOCKED);
                 recordImmediateBlockedMicroTrace(authorized.entry(), action, target == null ? "" : target.slot(),
                         foregroundLaunch, "官方按钮当前不可点击");
                 return new DispatchResult("blocked", "官方按钮当前不可点击");
@@ -2194,6 +2229,9 @@ if (app.brand.externalControl())
             if (!exclusive || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
                     || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY) {
                 observeControl(dispatch, function, exclusive, false);
+            } else {
+                receipts.begin(app.activeVehicleId(), dispatch.dispatchedWall(),
+                        receiptLabel(dispatch.entry(), action, dispatch.targetDirection()), ControlReceipts.Stage.UNKNOWN);
             }
             return new DispatchResult("unknown", "转交结果未知，请到" + app.brand.appName + " App 查看");
         } finally {
@@ -3229,6 +3267,12 @@ if (app.brand.externalControl())
         if (!inFlight.remove(pending.function, pending)) return;
         main.removeCallbacks(pending.timeout);
         completeControlMicroTrace(pending, confirming, widgetUpdated, timedOut);
+        if (!confirming || pending.confirmationSubmitted || pending.sharedConfirmation) {
+            pending.receipt.finish(ControlReceipts.outcome(confirming, pending.confirmationSubmitted,
+                    !pending.observedOfficialFailure.isEmpty(),
+                    pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE,
+                    widgetUpdated, timedOut));
+        }
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {
@@ -3243,6 +3287,7 @@ if (app.brand.externalControl())
             if (pending.clicked && app.brand == BrandConfig.LYNKCO && finished.lynkAttempt() != null) {
                 String fallback = legacyLynk.submit(finished.cardId(), handledConfirmation, finished.lynkAttempt());
                 if (fallback.isEmpty()) {
+                    pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
                     handledConfirmation = finished.cardId();
                     if (finished.entry() == LegacyEntry.LYNK_PROXIMITY
                             || finished.entry() == LegacyEntry.QUICK_ISLAND) {
@@ -3259,6 +3304,7 @@ if (app.brand.externalControl())
                 app.appendEvent("领克仍需手机确认", fallback, true);
             }
             String note = ControlPause.PHONE_CONFIRM.message.replace("银河", app.brand.name);
+            pending.receipt.finish(ControlReceipts.Stage.CONFIRM);
             if (voice == null) app.setResult(note);
             else app.reportMiHomeControl(voice.title(), ControlStage.CONFIRM, note);
         } else if (!pending.observedOfficialFailure.isEmpty()) {
