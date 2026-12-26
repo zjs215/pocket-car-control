@@ -431,8 +431,10 @@ final class WatchProtocol {
         int[] watch = versionParts(watchVersion);
         int[] minimum = versionParts(MIN_PHONE_APP);
         if (watch != null) {
-            if (phone[0] > watch[0]) return "请更新手表端到配套版本";
-            if (phone[0] < watch[0]) return "请更新手机端到配套版本";
+            int phoneEra = protocolEra(phone[0]);
+            int watchEra = protocolEra(watch[0]);
+            if (phoneEra > watchEra) return "请更新手表端到配套版本";
+            if (phoneEra < watchEra) return "请更新手机端到配套版本";
         }
         if (minimum != null) {
             for (int i = 0; i < minimum.length; i++) {
@@ -441,6 +443,10 @@ final class WatchProtocol {
             }
         }
         return "";
+    }
+
+    private static int protocolEra(int major) {
+        return major <= 1 ? 1 : major;
     }
 
     static int[] versionParts(String value) {

@@ -156,14 +156,24 @@ function versionParts(value) {
   return match ? match.slice(1).map(Number) : null
 }
 
+function protocolEra(major) {
+  // BandMessage protocol v1 spans 0.x (from MIN_PHONE_APP 0.1.14) and 1.x GA harmoniously;
+  // major >= 2 is reserved for breaking app-era upgrades.
+  return major <= 1 ? 1 : major
+}
+
 function compatibilityMessage(reply) {
   if (reply.v !== PROTOCOL || reply.protocol !== PROTOCOL) return '请将手机和手环更新到配套版本'
   const phone = versionParts(reply.phoneApp)
   if (!phone) return ''
   const band = versionParts(manifest.versionName)
   const minimum = versionParts(MIN_PHONE_APP)
-  if (phone[0] > band[0]) return '请更新手环端到配套版本'
-  if (phone[0] < band[0]) return '请更新手机端到配套版本'
+  if (band) {
+    const phoneEra = protocolEra(phone[0])
+    const bandEra = protocolEra(band[0])
+    if (phoneEra > bandEra) return '请更新手环端到配套版本'
+    if (phoneEra < bandEra) return '请更新手机端到配套版本'
+  }
   for (let i = 0; i < minimum.length; i++) {
     if (phone[i] < minimum[i]) return '请更新手机端到配套版本'
     if (phone[i] > minimum[i]) break
