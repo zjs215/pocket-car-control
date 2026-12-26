@@ -62,6 +62,9 @@ public final class LynkKeyService extends Service {
                 if (broadcast != null) broadcast.resetStaleRestarts();
                 MiHomeNotificationListener.recoverIfNeeded(app);
             }
+            if (state == BluetoothAdapter.STATE_OFF) {
+                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.BLUETOOTH, SystemClock.elapsedRealtime());
+            }
             if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
         }
     };

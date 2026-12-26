@@ -26,6 +26,7 @@ import java.util.function.IntConsumer;
 
 /** Default BLE + ACL implementation of {@link CarTransport} filtered to a single bound address. */
 final class BleCarTransport implements CarTransport {
+    private final Object scanTiming = new Object();
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
@@ -194,6 +195,7 @@ final class BleCarTransport implements CarTransport {
 
             @Override public void onScanFailed(int code) {
                 if (scanCallback != this) return;
+                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.SCAN_ERROR, SystemClock.elapsedRealtime());
                 stopScanning();
                 error.accept(code);
             }
@@ -201,6 +203,7 @@ final class BleCarTransport implements CarTransport {
         var settings = new ScanSettings.Builder().setScanMode(mode).setReportDelay(0).build();
         try {
             scanner.startScan(scanFilters(address, reconnectName), settings, scanCallback);
+            if (scanCallback != null) KeyRuntimeHistory.INSTANCE.scan(scanTiming, mode);
         } catch (RuntimeException failed) {
             stopScanning();
             throw failed;
@@ -327,6 +330,7 @@ final class BleCarTransport implements CarTransport {
 
     @SuppressLint("MissingPermission")
     void stopScanning() {
+        KeyRuntimeHistory.INSTANCE.stop(scanTiming);
         ScanCallback old = scanCallback;
         scanCallback = null;
         if (scanner != null && old != null) {

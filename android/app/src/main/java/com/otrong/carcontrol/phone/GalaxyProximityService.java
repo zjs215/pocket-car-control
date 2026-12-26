@@ -111,6 +111,7 @@ public final class GalaxyProximityService extends Service {
     private boolean bondFromAdvertisement;
     private boolean fastScan;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
+    private final Object scanTiming = new Object();
     private boolean scanModePinned;
     private long scanModePinnedUntilMs;
     private long fastScanUntil;
@@ -538,6 +539,9 @@ public final class GalaxyProximityService extends Service {
                 consecutiveStaleRestarts = 0;
                 MiHomeNotificationListener.recoverIfNeeded(app);
             }
+            if (state == BluetoothAdapter.STATE_OFF) {
+                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.BLUETOOTH, SystemClock.elapsedRealtime());
+            }
             if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) requestEvaluation();
             return;
         }
@@ -776,6 +780,7 @@ public final class GalaxyProximityService extends Service {
             scanner.startScan(
                     BleCarTransport.galaxyScanFilters(selected.address(), reconnectName, !hardwareScanFilterFallback),
                     settings, attempt);
+            if (callback == attempt) KeyRuntimeHistory.INSTANCE.scan(scanTiming, desiredMode);
             if (firstStart && callback == attempt) {
                 app.note("银河自动车锁监测已启动", "等待已绑定钥匙的蓝牙样本", false);
             }
@@ -793,6 +798,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void scheduleScanRecovery(int errorCode, boolean switching, boolean previousFast, int previousMode) {
+        KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.SCAN_ERROR, SystemClock.elapsedRealtime());
         stopActiveScan();
         if (switching) {
             scanModePinned = true;
@@ -829,6 +835,7 @@ public final class GalaxyProximityService extends Service {
 
     @SuppressLint("MissingPermission")
     private void stopActiveScan() {
+        KeyRuntimeHistory.INSTANCE.stop(scanTiming);
         ScanCallback old = callback;
         callback = null;
         if (scanner == null || old == null) return;

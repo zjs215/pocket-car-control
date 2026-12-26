@@ -35,6 +35,7 @@ final class GalaxyConnectedRssi {
     private final Runnable onStateChanged;
     private final GalaxyKeyBondProbe bondProbe = new GalaxyKeyBondProbe();
     private BluetoothGatt gatt;
+    private final Object rangeTiming = new Object();
     private boolean connected;
     private boolean checkingOriginalBond;
     private long readySince = -1;
@@ -59,6 +60,9 @@ final class GalaxyConnectedRssi {
                     return;
                 }
                 connected = true;
+                if (context instanceof android.app.Service) {
+                    KeyRuntimeHistory.INSTANCE.change(rangeTiming, KeyRuntimeHistory.Mode.RANGE, SystemClock.elapsedRealtime());
+                }
                 authRejectBackoffUntil = -1L;
                 consecutiveReadFailures = 0;
                 lastReadAt = -1;
@@ -305,6 +309,7 @@ final class GalaxyConnectedRssi {
     private void close() {
         BluetoothGatt old = gatt;
         gatt = null;
+        KeyRuntimeHistory.INSTANCE.stop(rangeTiming);
         connected = false;
         checkingOriginalBond = false;
         bondProbe.encryptionChanged(false);

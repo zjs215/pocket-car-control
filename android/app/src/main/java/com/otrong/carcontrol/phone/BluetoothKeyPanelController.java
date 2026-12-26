@@ -450,6 +450,11 @@ final class BluetoothKeyPanelController {
         Button configure = ui.button("自动车锁方案", () -> showUnlockProfiles(backend, proximity), true);
         configure.setVisibility(View.GONE);
         ui.add(card, configure, 4);
+        ui.add(card, ui.button("蓝牙钥匙运行明细", () -> dialogs.builder()
+                .setTitle("蓝牙钥匙运行明细")
+                .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
+                        android.os.SystemClock.elapsedRealtime()))
+                .setPositiveButton("关闭", null).show(), true), 4);
 
         masterSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (renderingKeySwitches) return;
