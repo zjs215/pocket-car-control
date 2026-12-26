@@ -384,6 +384,10 @@
     <scroll id="settingsScroll" class="{{ ui.scrollPage + ' theme-settings-scroll' + themeStage }}" scroll-y="true" focusable="true" if="{{ settingsOpen && !themeEditorOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="{{ ui.settingsScreen }}">
         <text class="{{ ui.settingsTitle + themeInk }}">设置</text>
+        <div class="{{ ui.diagnostics + ' theme-settings-entry' + themeControl }}" if="{{ parkingSpot }}">
+          <text class="{{ ui.diagnosticsTitle + themeInk }}">停车 {{ parkingSpot }}</text>
+          <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ parkingDetail }}</text>
+        </div>
         <text class="{{ ui.diagnosticsLine + themeMuted }}">{{ appVersionText }}</text>
         <div class="{{ ui.diagnostics + ' theme-settings-entry' + themeControl }}" if="{{ canSwitchVehicles }}" @click="openVehiclePicker">
           <text class="{{ ui.diagnosticsTitle + themeInk }}">切换车辆</text>

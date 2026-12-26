@@ -948,7 +948,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if ("hello-reply".equals(reply.optString("type")) && reply.has("v") && reply.has("protocol")) {
                 recordEvent("recv", request, "hello-reply");
                 String helloVid = reply.optString("vehicleId", "").trim();
-                if (!helloVid.isEmpty()) vehicleId = helloVid;
+                if (!helloVid.isEmpty()) {
+                    boolean switched = !vehicleId.isEmpty() && !helloVid.equals(vehicleId);
+                    vehicleId = helloVid;
+                    if (switched) applyVehicleSwitchReset(reply.optString("brand"), reply.optString("brandName"));
+                }
                 if (reply.has("vehicleType")) {
                     vehicleType = "two_wheel".equals(reply.optString("vehicleType")) ? "two_wheel" : "car";
                 }
@@ -1115,6 +1119,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             vehicleName = nextName.isEmpty() ? DEFAULT_VEHICLE_NAME : nextName;
         }
         JSONObject vehicle = reply.optJSONObject("vehicle");
+        ParkingDisplay parking = "live".equals(mode) ? ParkingDisplay.from(vehicle, replyVid) : null;
+        views.setParking(parking);
         lockUnlocked = !cachedVehicle && WatchProtocol.isVehicleUnlocked(
                 reply.optString("lockState"), vehicle == null ? "" : vehicle.optString("motion"));
         applyVehicle(vehicle, cachedVehicle);
@@ -1122,9 +1128,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if (!cachedVehicle && !departure.isEmpty()) motionLabel = departure;
         vehicleReceived = true;
         main.removeCallbacks(startupTimeoutTask);
-        if ("live".equals(mode) && vehicle != null && vehicle.optLong("updatedAt") > 0) {
+        if ("live".equals(mode) && vehicle != null && (vehicle.optLong("updatedAt") > 0 || parking != null)) {
             try {
                 JSONObject snapshot = new JSONObject(vehicle.toString());
+                if (parking == null) snapshot.remove("parking");
                 snapshot.put("brand", brand).put("brandName", externalBrandName)
                         .put("vehicleId", vehicleId).put("vehicleType", vehicleType);
                 snapshot.put("mapped", new JSONArray(mapped));
@@ -1145,7 +1152,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 }
             } catch (JSONException ignored) {
             }
-        } else if ("live".equals(mode) && externalBrand() && !storedSnapshot.isEmpty()) {
+        } else if ("live".equals(mode) && !storedSnapshot.isEmpty()
+                && (externalBrand() || storedSnapshot.contains("\"parking\""))) {
             storedSnapshot = "";
             prefs.edit().remove(SNAPSHOT_KEY).apply();
         }
@@ -1597,6 +1605,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
+        views.setParking(null);
         vehicleName = DEFAULT_VEHICLE_NAME;
         applyVehicle(null, true);
     }
@@ -1613,7 +1622,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         if (raw.isEmpty() || hasReply) return;
         try {
             JSONObject snapshot = new JSONObject(raw);
-            if (snapshot.optLong("updatedAt") <= 0) return;
+            ParkingDisplay parked = ParkingDisplay.from(snapshot, snapshot.optString("vehicleId", ""));
+            if (snapshot.optLong("updatedAt") <= 0 && parked == null) return;
+            views.setParking(parked);
             brand = normalizeBrand(snapshot.optString("brand"));
             vehicleId = snapshot.optString("vehicleId", "").trim();
             vehicleType = "two_wheel".equals(snapshot.optString("vehicleType")) ? "two_wheel" : "car";

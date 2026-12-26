@@ -55,10 +55,11 @@
             </div>
           </div>
         </div>
+        <text class="parking-line" if="{{ parkingSpot && !needsLiteSetupCard && !compatibilityNotice }}">P {{ parkingSpot }} · {{ parkingDetail }}</text>
         <text class="{{ ui.empty }}" if="{{ compatibilityNotice }}">{{ compatibilityNotice }}</text>
         <div class="{{ 'setup-card' + (layoutProfile === 'capsule' ? ' setup-card-capsule' : '') }}" if="{{ needsLiteSetupCard }}">
           <text class="{{ 'setup-card-title' + (layoutProfile === 'capsule' ? ' setup-card-title-capsule' : '') }}">{{ homeStatusMessage }}</text>
-          <text class="{{ 'setup-card-hint' + (layoutProfile === 'capsule' ? ' setup-card-hint-capsule' : '') }}">{{ emptyLabel }}</text>
+          <text class="{{ 'setup-card-hint' + (layoutProfile === 'capsule' ? ' setup-card-hint-capsule' : '') }}">{{ parkingSpot ? parkingDetail : emptyLabel }}</text>
           <div class="{{ 'setup-card-actions' + (layoutProfile === 'capsule' ? ' setup-card-actions-capsule' : '') }}">
             <text class="{{ 'setup-btn-primary' + (layoutProfile === 'capsule' ? ' setup-btn-capsule' : '') }}" @click="onSetupPrimaryClick">{{ setupPrimaryText }}</text>
             <text class="{{ 'setup-btn-secondary' + (layoutProfile === 'capsule' ? ' setup-btn-capsule setup-btn-gap-capsule' : '') }}" @click="onSetupSecondaryClick">{{ linked ? '刷新同步' : '设置指引' }}</text>
@@ -238,6 +239,13 @@ export default createGaragePage({ lite: true, redirectToRound: redirectToLiteRou
 </script>
 
 <style>
+  .parking-line {
+    width: 96%;
+    color: #9cdecb;
+    font-size: 15px;
+    text-align: center;
+    margin-top: 5px;
+  }
   @import '../../common/garage-base.css';
 
   .confirm-overlay {

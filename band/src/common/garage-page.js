@@ -1,4 +1,4 @@
-import { rangeText, readSnapshot, writeSnapshot } from './snapshot.js'
+import { rangeText, readSnapshot, writeSnapshot, parkingFor } from './snapshot.js'
 import { actionIcon } from './action-icons.js'
 import { THEME_ASSET, THEME_SYNC_FEATURE, THEME_CHUNK_RETRIES, acceptThemeChunk, createThemeTransfer, readOnlineTheme,
   sameOnlineTheme, saveThemeImage, themeRequest, validThemeToken } from './online-theme.js'
@@ -429,6 +429,8 @@ export function createGaragePage(options = {}) {
     refreshing: false,
     vehicleName: DEFAULT_VEHICLE_NAME,
     vehicleId: '',
+    parkingSpot: '',
+    parkingDetail: '',
     vehicleType: 'car',
     vehicleGuard: '',
     vehicles: [],
@@ -552,11 +554,13 @@ export function createGaragePage(options = {}) {
     },
     homeStatusMessage() {
       if (this.compatibilityNotice) return this.compatibilityNotice
+      if (this.parkingSpot) return '停车 ' + this.parkingSpot
       if (this.modeLabel === '已连接' || this.modeLabel === '演示') return '手机已连接 · 待绑车'
       if (this.modeLabel === '待连接') return '正在连接手机…'
       return '未连上手机端'
     },
     homeStatusDetail() {
+      if (this.parkingSpot && !this.compatibilityNotice) return this.parkingDetail
       if (this.compatibilityNotice) return '请将手机与穿戴端升级至配套版本'
       if (this.modeLabel === '已连接' || this.modeLabel === '演示') {
         return this.controlNotice || ('请在手机「口袋车控」添加' + this.brandName() + '组件后同步')
@@ -720,6 +724,7 @@ export function createGaragePage(options = {}) {
       if (this.controlPending) return '同步中…'
       if (this.refreshing) return '正在刷新…'
       if (this.busy && this.pending && this.pending.type !== 'hello') return '请稍候…'
+      if (this.parkingSpot && (!this.linked || !this.hasReply)) return 'P ' + this.parkingSpot
       return this.updated
     }
   },
@@ -1245,9 +1250,25 @@ export function createGaragePage(options = {}) {
     }, attempt === 0 ? 0 : 1000 * Math.pow(2, attempt - 1))
   },
 
+  displayParking(vehicle, owner) {
+    const parking = parkingFor(vehicle, owner)
+    this.parkingSpot = parking ? parking.spot : ''
+    this.parkingDetail = parking ? parking.time + (parking.note ? ' · ' + parking.note : '') : ''
+  },
+
+  acceptHelloVehicle(id) {
+    if (this.vehicleId && id !== this.vehicleId) {
+      this.displayParking(null, '')
+      this.storedSnapshot = ''
+      writeSnapshot('', () => {})
+    }
+    this.vehicleId = id
+  },
+
   loadSnapshot() {
     readSnapshot((snapshot, value) => {
       if (this.destroyed || this.hasReply || this.compatibilityNotice) return
+      if (this.vehicleId && snapshot.vehicleId && snapshot.vehicleId !== this.vehicleId) return
       const brand = this.normalizeBrand(snapshot.brand)
       if (typeof snapshot.vehicleId === 'string' && snapshot.vehicleId.trim()) {
         this.vehicleId = snapshot.vehicleId.trim()
@@ -1273,6 +1294,7 @@ export function createGaragePage(options = {}) {
         this.vehicleName = normalizeVehicleName(snapshot.vehicleName)
       }
       this.lockUnlocked = isVehicleUnlocked(snapshot.lockState, snapshot.motion)
+      this.displayParking(snapshot, snapshot.vehicleId)
       this.showVehicle(snapshot)
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
@@ -3183,6 +3205,7 @@ export function createGaragePage(options = {}) {
     this.iconSync = null
     this.storedSnapshot = null
     writeSnapshot("", () => {})
+    this.displayParking(null, '')
     this.vehicleName = DEFAULT_VEHICLE_NAME
     this.vehicleReceived = false
     this.showVehicle({})
@@ -3212,7 +3235,7 @@ export function createGaragePage(options = {}) {
       const pushedVid = typeof reply.vehicleId === 'string' ? reply.vehicleId.trim() : ''
       const sameBrandVidChanged = !!(pushedVid && this.vehicleId && pushedVid !== this.vehicleId)
       const brandChanged = (hasBrand && this.normalizeBrand(reply.brand) !== this.brand) || sameBrandVidChanged
-      if (pushedVid) this.vehicleId = pushedVid
+      if (pushedVid) this.acceptHelloVehicle(pushedVid)
       if (brandChanged) {
         this.cancelHold()
         if (this.pending && this.pending.type !== 'hello') {
@@ -3268,7 +3291,7 @@ export function createGaragePage(options = {}) {
       this.timedOutHelloId = ''
       this.recordEvent('recv', { id: reply.id, type: 'hello' }, 'hello-reply:late')
       if (typeof reply.vehicleId === 'string' && reply.vehicleId.trim()) {
-        this.vehicleId = reply.vehicleId.trim()
+        this.acceptHelloVehicle(reply.vehicleId.trim())
       }
       if (reply.vehicleType === 'two_wheel' || reply.vehicleType === 'car') {
         this.vehicleType = reply.vehicleType
@@ -3317,7 +3340,7 @@ export function createGaragePage(options = {}) {
       if (reply.type === 'hello-reply' && typeof reply.v === 'number' && typeof reply.protocol === 'number') {
         this.recordEvent('recv', request, 'hello-reply')
         if (typeof reply.vehicleId === 'string' && reply.vehicleId.trim()) {
-          this.vehicleId = reply.vehicleId.trim()
+          this.acceptHelloVehicle(reply.vehicleId.trim())
         }
         if (reply.vehicleType === 'two_wheel' || reply.vehicleType === 'car') {
           this.vehicleType = reply.vehicleType
@@ -3495,6 +3518,7 @@ export function createGaragePage(options = {}) {
       this.vehicleName = normalizeVehicleName(reply.vehicleName)
     }
     const previousHomePhase = this.homePhase
+    this.displayParking(this.mode === 'live' ? vehicle : null, nextVid)
     this.showVehicle(vehicle)
     if (!cachedVehicle && typeof reply.departureGuard === 'string' && reply.departureGuard.trim()) {
       this.motion = reply.departureGuard.trim()
@@ -3505,8 +3529,10 @@ export function createGaragePage(options = {}) {
     if (this.homePhase === 'ready') this.clearVehicleWait()
     if (this.homePhase !== previousHomePhase) this.scheduleFocusActive()
     if (this.mode === 'live') {
-      const snapshot = vehicle.updatedAt > 0
-        ? JSON.stringify(Object.assign({}, vehicle, { brand: this.brand, brandName: this.externalBrandName,
+      const cacheReading = Object.assign({}, vehicle)
+      if (!this.parkingSpot) delete cacheReading.parking
+      const snapshot = vehicle.updatedAt > 0 || this.parkingSpot
+        ? JSON.stringify(Object.assign({}, cacheReading, { brand: this.brand, brandName: this.externalBrandName,
           vehicleId: this.vehicleId, vehicleType: this.vehicleType, mapped: this.mapped,
           vehicleName: this.vehicleName, controlLabels: this.lynkControlLabels },
         this.dial ? { dial: this.dial } : {},

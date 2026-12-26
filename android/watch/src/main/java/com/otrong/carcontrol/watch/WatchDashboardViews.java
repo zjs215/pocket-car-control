@@ -211,6 +211,8 @@ final class WatchDashboardViews {
     private LinearLayout startupScreen;
     private TextView startupMessage;
     private TextView startupSubtitle;
+    private TextView parkingDetails;
+    private ParkingDisplay parking;
     private ImageView startupLogo;
     private TextView startupOpenPhone;
     private LinearLayout startupActionRow;
@@ -661,7 +663,10 @@ final class WatchDashboardViews {
                     : !unavailable ? "腕上车控"
                     : state.linked() ? "手机已连接 · 待绑车"
                     : !state.connectionError().isEmpty() ? state.connectionError() : "未连上手机端");
-            if (unavailable && !hasCompatNotice) {
+            if (parking != null && !hasCompatNotice) {
+                startupSubtitle.setText("停车 " + parking.spot());
+                startupSubtitle.setVisibility(View.VISIBLE);
+            } else if (unavailable && !hasCompatNotice) {
                 startupSubtitle.setText(state.linked()
                         ? ("请在手机「口袋车控」添加" + brandLabel + "组件")
                         : "在手机打开「口袋车控」绑定车辆后即可抬腕控车");
@@ -709,6 +714,12 @@ final class WatchDashboardViews {
         host.onNavigationStateChanged();
     }
 
+    void setParking(ParkingDisplay value) {
+        parking = value;
+        parkingDetails.setText(value == null ? "" : value.detail());
+        parkingDetails.setVisibility(value == null ? View.GONE : View.VISIBLE);
+    }
+
     void renderMeta(MetaState state) {
         currentMotionLabel = state.motionLabel();
         boolean switchable = host.canSwitchVehicles();
@@ -730,8 +741,9 @@ final class WatchDashboardViews {
                 vehicleSwitchSummaryView.setText("当前：" + state.vehicleName() + "（共 " + opts.size() + " 辆）");
             }
         }
-        String readingTime = state.updatedLabel();
-        if (!state.linked() && !readingTime.equals("等待车况") && !readingTime.startsWith("上次 ")) {
+        boolean offlineSpot = parking != null && !state.linked();
+        String readingTime = offlineSpot ? "P " + parking.spot() : state.updatedLabel();
+        if (!offlineSpot && !state.linked() && !readingTime.equals("等待车况") && !readingTime.startsWith("上次 ")) {
             readingTime = "上次 " + readingTime;
         }
         String refreshText = state.syncing() ? "同步中…" : state.phoneConfirmation() ? "请在手机确认"
@@ -745,7 +757,7 @@ final class WatchDashboardViews {
         String pullText = homePager.pullRefreshText();
         controlsRefreshView.setText(pullText.isEmpty() ? refreshText : pullText);
         if (singleRefreshView != null) {
-            singleRefreshView.setText(state.linked() ? refreshText : state.modeLabel() + " · " + refreshText);
+            singleRefreshView.setText(state.linked() || offlineSpot ? refreshText : state.modeLabel() + " · " + refreshText);
         }
         if (singleRangeView != null) {
             singleRangeView.setText(state.singleRangeSummary());
@@ -1450,6 +1462,12 @@ final class WatchDashboardViews {
         settingsScroll.addView(settingsContent, new ScrollView.LayoutParams(-1, -2));
 
         settingsContent.addView(text("设置", 21, 18, INK, true));
+        parkingDetails = text("", 17, 15, MINT, true);
+        parkingDetails.setSingleLine(false);
+        parkingDetails.setMaxLines(6);
+        parkingDetails.setVisibility(View.GONE);
+        parkingDetails.setPadding(0, u(12, 8), 0, u(12, 8));
+        settingsContent.addView(parkingDetails);
         settingsContent.addView(text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 12, 11, MUTED, false));
         vehicleSwitchBox = new LinearLayout(activity);
