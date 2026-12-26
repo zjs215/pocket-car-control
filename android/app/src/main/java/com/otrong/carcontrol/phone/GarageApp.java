@@ -87,6 +87,7 @@ public final class GarageApp extends Application {
     private CustomCarImageStore customCarImages;
     private CrashRecoveryStore crashRecovery;
     private volatile OfficialAppUpgradeDetector.UpgradeAlert activeOfficialUpgradeAlert;
+    private Boolean lastObservedVehiclePlugged;
     GalaxyWashMode washMode;
     private ModuleSettings modules;
     private Runnable observer;
@@ -2238,6 +2239,13 @@ public final class GarageApp extends Application {
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
         evaluateOfficialAppUpgradeHealth();
         actions.onWidgetChange(id);
+        boolean nowPlugged = vehiclePluggedIn();
+        if (lastObservedVehiclePlugged == null || lastObservedVehiclePlugged != nowPlugged) {
+            lastObservedVehiclePlugged = nowPlugged;
+            if (carKey != null) carKey.recheckMonitoring();
+            if (lynkKey.run() != null) lynkKey.recheckMonitoring();
+            if (genericKey.run() != null) genericKey.recheckMonitoring();
+        }
         tryResumeKeyMonitoring();
         changed();
     }

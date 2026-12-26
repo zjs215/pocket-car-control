@@ -72,10 +72,14 @@ final class GalaxyUnlockLocation {
         });
     }
 
-    void stop() {
+    void cancelInFlight() {
         CancellationSignal signal = inFlight;
         inFlight = null;
         if (signal != null) signal.cancel();
+    }
+
+    void stop() {
+        cancelInFlight();
         latest = null;
         nextStartAt = 0;
     }

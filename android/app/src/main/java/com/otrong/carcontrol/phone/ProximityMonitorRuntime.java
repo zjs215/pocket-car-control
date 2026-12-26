@@ -72,6 +72,7 @@ final class ProximityMonitorRuntime {
     private long nextWakeRenewAtMs;
 
     private GalaxyUnlockLocation location;
+    private GalaxyUnlockProfiles.Point stickyPluggedLocation;
     private boolean locationForeground;
     private boolean triedLocationForeground;
 
@@ -102,6 +103,7 @@ final class ProximityMonitorRuntime {
         chargingSuppressions = 0L;
         networkPaused = false;
         networkSuppressions = 0L;
+        stickyPluggedLocation = null;
     }
 
     boolean carAudioConnected() { return carAudio.connected(); }
@@ -300,17 +302,27 @@ final class ProximityMonitorRuntime {
         return !smartSuppression && network.blocksAutomation(networkSuppressionEnabled, ssids, minDbm);
     }
 
+    private void refreshNetworkIfNeeded(GarageApp app) {
+        if (app != null && app.networkSuppressionEnabled()
+                && (app.phoneVisible() || !network.snapshot().hasSsid())) {
+            network.refresh(app);
+        }
+    }
+
     boolean automationBlockedByEnvironment(GarageApp app) {
+        refreshNetworkIfNeeded(app);
         return charging.blocksAutomation(app.pauseKeyWhileCharging()) || strictNetworkPause(app);
     }
 
     boolean syncWashEnvironmentState(GarageApp app) {
+        refreshNetworkIfNeeded(app);
         chargingPaused = charging.blocksAutomation(app.pauseKeyWhileCharging());
         networkPaused = strictNetworkPause(app);
         return !chargingPaused && !networkPaused;
     }
 
     GateEvaluation evaluateEnvironment(GarageApp app, boolean lockEnabled, boolean lockInProgress, long nowElapsedMs) {
+        refreshNetworkIfNeeded(app);
         return evaluateEnvironment(
                 app.pauseKeyWhileCharging(),
                 app.smartNetworkSuppression(),
@@ -395,14 +407,75 @@ final class ProximityMonitorRuntime {
         return location;
     }
 
+    void cancelInFlightLocationOnly() {
+        if (location != null) location.cancelInFlight();
+    }
+
+    GalaxyUnlockProfiles.Point effectivePlugPauseLocation(boolean vehiclePlugged) {
+        GalaxyUnlockProfiles.Point live = location == null ? null : location.current();
+        if (!vehiclePlugged) {
+            stickyPluggedLocation = null;
+            return live;
+        }
+        if (live != null) {
+            stickyPluggedLocation = live;
+            return live;
+        }
+        return stickyPluggedLocation;
+    }
+
     void stopLocation() {
         if (location != null) location.stop();
     }
 
     void resetLocationState() {
         stopLocation();
+        stickyPluggedLocation = null;
         locationForeground = false;
         triedLocationForeground = false;
+    }
+
+    /**
+     * Promotes the foreground service bitmask to include {@code FOREGROUND_SERVICE_TYPE_LOCATION}
+     * while the app UI is visible when Wi-Fi suppression is configured (without activating GPS
+     * providers), so Android 11+ continues delivering unredacted Wi-Fi SSIDs after screen-off
+     * even when {@code evaluateEnvironment} returns early into {@code PAUSED_NETWORK} or {@code HOME}.
+     */
+    void syncLocationForegroundForSuppression(Service service,
+                                              GarageApp app,
+                                              int noticeId,
+                                              Supplier<Notification> notificationSupplier) {
+        if (service == null || app == null || !app.networkSuppressionEnabled()
+                || app.networkSuppressionSsids().isEmpty()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !GalaxyUnlockLocation.allowed(service)) {
+            return;
+        }
+        ensureLocationForegroundIfVisible(service, app, noticeId, notificationSupplier);
+    }
+
+    private boolean ensureLocationForegroundIfVisible(Service service,
+                                                      GarageApp app,
+                                                      int noticeId,
+                                                      Supplier<Notification> notificationSupplier) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
+        if (locationForeground) return true;
+        if (app == null || !app.phoneVisible()) {
+            triedLocationForeground = false;
+            return false;
+        }
+        if (triedLocationForeground) return false;
+        triedLocationForeground = true;
+        try {
+            service.startForeground(noticeId, notificationSupplier.get(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                            | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            locationForeground = true;
+            return true;
+        } catch (SecurityException | IllegalStateException unavailable) {
+            return false;
+        }
     }
 
     void syncLocationTracking(Service service, GarageApp app, int noticeId,
@@ -420,24 +493,13 @@ final class ProximityMonitorRuntime {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !(unlockPlaces || lockPlaces)
                 || !GalaxyUnlockLocation.allowed(service)) {
             location.stop();
-            triedLocationForeground = false;
+            if (app == null || !app.networkSuppressionEnabled() || app.networkSuppressionSsids().isEmpty()) {
+                triedLocationForeground = false;
+            }
             return;
         }
-        if (!locationForeground) {
-            if (!app.phoneVisible()) {
-                triedLocationForeground = false;
-                return;
-            }
-            if (triedLocationForeground) return;
-            triedLocationForeground = true;
-            try {
-                service.startForeground(noticeId, notificationSupplier.get(),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                                | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-                locationForeground = true;
-            } catch (SecurityException | IllegalStateException unavailable) {
-                return;
-            }
+        if (!ensureLocationForegroundIfVisible(service, app, noticeId, notificationSupplier)) {
+            return;
         }
         LocalDateTime time = LocalDateTime.now();
         boolean activePlaces = (unlockPlaces && (preparingUnlockWindow || profiles.hasActivePlaces(time, ControlDirection.UNLOCK)))

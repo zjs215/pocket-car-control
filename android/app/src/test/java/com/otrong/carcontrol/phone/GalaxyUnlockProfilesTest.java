@@ -231,6 +231,53 @@ public final class GalaxyUnlockProfilesTest {
         assertEquals(beforeJump.plusMinutes(30).toInstant(), GalaxyUnlockProfiles.nextWindowChange(List.of(place), beforeJump));
     }
 
+    @Test public void allEnabledPlansPausedByPlugHandlesGpsIndependentAndMatchedPlaceScenarios() {
+        GalaxyUnlockProfiles.Actions pausedDefault =
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false, false, true);
+        GalaxyUnlockProfiles.Actions unpausedDefault =
+                new GalaxyUnlockProfiles.Actions(true, -75, true, -85, false, false, false);
+        GalaxyUnlockProfiles.Actions disabledDefault =
+                new GalaxyUnlockProfiles.Actions(false, -75, false, -85, false, false, false);
+
+        GalaxyUnlockProfiles.Profile homePaused = new GalaxyUnlockProfiles.Profile(
+                "home", "家里", AREA,
+                new GalaxyUnlockProfiles.Actions(true, -72, true, -84, false, false, true),
+                java.util.Collections.emptyList(), "", true);
+        GalaxyUnlockProfiles.Profile officeUnpaused = new GalaxyUnlockProfiles.Profile(
+                "office", "公司", new GalaxyUnlockProfiles.Point(31.0, 121.0, 100),
+                new GalaxyUnlockProfiles.Actions(true, -72, true, -84, false, false, false),
+                java.util.Collections.emptyList(), "", true);
+
+        // 1. Vehicle not plugged in -> never paused by plug.
+        assertFalse(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                pausedDefault, java.util.Collections.singletonList(homePaused),
+                false, true, true, null, MONDAY_NOON));
+
+        // 2. Default disabled + only active place pauses when plugged -> true even when GPS location is null!
+        assertTrue(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                disabledDefault, java.util.Collections.singletonList(homePaused),
+                true, true, true, null, MONDAY_NOON));
+
+        // 3. Default pauses when plugged + all places pause when plugged -> true even when GPS location is null!
+        assertTrue(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                pausedDefault, java.util.Collections.singletonList(homePaused),
+                true, true, true, null, MONDAY_NOON));
+
+        // 4. Mixed places (home pauses when plugged, office does not):
+        //    - At home (AREA): paused -> true
+        assertTrue(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                disabledDefault, java.util.Arrays.asList(homePaused, officeUnpaused),
+                true, true, true, AREA, MONDAY_NOON));
+        //    - At office: not paused -> false
+        assertFalse(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                disabledDefault, java.util.Arrays.asList(homePaused, officeUnpaused),
+                true, true, true, officeUnpaused.point(), MONDAY_NOON));
+        //    - Unpaused default when outside home -> false
+        assertFalse(GalaxyUnlockProfiles.allEnabledPlansPausedByPlug(
+                unpausedDefault, java.util.Collections.singletonList(homePaused),
+                true, true, true, null, MONDAY_NOON));
+    }
+
     private static GalaxyUnlockProfiles.Choice choose(List<GalaxyUnlockProfiles.Profile> profiles,
                                                       GalaxyUnlockProfiles.Point location, LocalDateTime time) {
         return GalaxyUnlockProfiles.choose(profiles, GalaxyUnlockProfiles.fallback(-70), location, time);

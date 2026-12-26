@@ -382,6 +382,7 @@ public final class GenericKeyService extends Service {
         boolean lockPending = pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()
                 || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK);
+        runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
         var env = runtime.evaluateEnvironment(app, run.lock(), lockPending, nowCheck);
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForEnvironment(env, true);
@@ -412,7 +413,14 @@ public final class GenericKeyService extends Service {
         main.removeCallbacks(tick);
         if (!app.genericKey.current(run)) return;
         long nowElapsed = SystemClock.elapsedRealtime();
-        boolean activeRanging = !runtime.arbiter.home() && (gattConnected
+        boolean passiveStandby = isPassiveStandby(time.toLocalDateTime());
+        boolean connectedDwell = !passiveStandby && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                screenOn,
+                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                screenOffSinceMs,
+                nowElapsed);
+        boolean activeRanging = !runtime.arbiter.home() && !passiveStandby && (gattConnected
                 || runtime.carAudioConnected()
                 || pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture()
@@ -420,7 +428,7 @@ public final class GenericKeyService extends Service {
         boolean awayIdle = isAwayIdle(nowElapsed);
         boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
-                activeRanging, awayIdle || interactiveAwayIdle, runtime.arbiter.home());
+                activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
         long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
                 ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
@@ -432,6 +440,16 @@ public final class GenericKeyService extends Service {
         return (engine != null && engine.observed() != null)
                 || pendingGattDisconnectLock != null
                 || runtime.hasPendingCarAudioDeparture();
+    }
+
+    private boolean isPassiveStandby(LocalDateTime localTime) {
+        if (runtime.arbiter.home() || profiles == null || run == null) return false;
+        boolean unlockActive = run.unlock() && profiles.canUnlockAt(localTime);
+        boolean lockActive = run.lock();
+        boolean allPausedByPlug = profiles.allEnabledPlansPausedByPlug(
+                unlockActive, lockActive, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), localTime);
+        return GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
+                screenOn, hasPendingProximityProposal(), unlockActive || lockActive, allPausedByPlug);
     }
 
     private boolean isAwayIdle(long nowElapsed) {
@@ -516,9 +534,13 @@ public final class GenericKeyService extends Service {
         BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
         boolean btOff = btAdapter == null || !btAdapter.isEnabled();
 
+        boolean passiveStandby = isPassiveStandby(LocalDateTime.now());
         if (btOff) {
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             stopConnectedRssi();
+        } else if (passiveStandby) {
+            stopConnectedRssi();
+            broadcast.update(now, true, false, true, false, this::recordBroadcast);
         } else {
             boolean connectedRssiFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
                     && SOURCE_CONNECTION.equals(activeSampleSource) && engine.sampleFresh(now);
@@ -550,11 +572,15 @@ public final class GenericKeyService extends Service {
             hideQuickControlNotice();
         }
 
-        runtime.syncLocationTracking(
-                this, app, NOTICE_ID, this::notification, profiles,
-                run.unlock(), run.lock(), false,
-                inVehiclePresence || engine.sampleFresh(now),
-                home, true);
+        if (passiveStandby) {
+            runtime.cancelInFlightLocationOnly();
+        } else {
+            runtime.syncLocationTracking(
+                    this, app, NOTICE_ID, this::notification, profiles,
+                    run.unlock(), run.lock(), false,
+                    inVehiclePresence || engine.sampleFresh(now),
+                    home, true);
+        }
         engine.syncUnlockSelection(profiles.selectionRevision());
         evaluate(now);
     }
@@ -633,9 +659,16 @@ public final class GenericKeyService extends Service {
         }
         connectedRssi.setProbeMode(probing);
         connectedRssi.setAutoConnect(passiveAutoConnect);
-        boolean sustainedNearInCar = runtime.carAudioConnected()
-                || (!runtime.arbiter.home()
-                        && engine.unlockConsumedForVisit()
+        boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                screenOn,
+                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                hasPendingProximityProposal(),
+                screenOffSinceMs,
+                now);
+        boolean sustainedNearInCar = runtime.arbiter.home()
+                || connectedDwell
+                || runtime.carAudioConnected()
+                || (engine.unlockConsumedForVisit()
                         && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
                                 == GalaxyProximityPolicy.Band.NEAR);
         connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(sustainedNearInCar));
@@ -887,13 +920,14 @@ public final class GenericKeyService extends Service {
             if (!app.genericKey.current(run)) return;
         }
 
-        if (engine.sampleFresh(now)
-                || engine.observed() != null
-                || (gattConnected && connectedRssi != null && connectedRssi.measuring())
-                || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
-                || probePolicy.hasPendingNearYield(now)
-                || pendingGattDisconnectLock != null
-                || runtime.hasPendingCarAudioDeparture()) {
+        if (!isPassiveStandby(time)
+                && (engine.sampleFresh(now)
+                        || engine.observed() != null
+                        || (gattConnected && connectedRssi != null && connectedRssi.measuring())
+                        || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
+                        || probePolicy.hasPendingNearYield(now)
+                        || pendingGattDisconnectLock != null
+                        || runtime.hasPendingCarAudioDeparture())) {
             keepAwakeForRanging(now);
         } else {
             releaseWake();
