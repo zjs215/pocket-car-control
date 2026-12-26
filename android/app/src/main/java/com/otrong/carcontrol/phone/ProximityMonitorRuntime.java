@@ -344,6 +344,7 @@ final class ProximityMonitorRuntime {
             boolean entered = !chargingPaused;
             chargingPaused = true;
             long sequence = entered ? ++chargingSuppressions : chargingSuppressions;
+            if (entered) KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.CHARGING, nowElapsedMs);
             return new GateEvaluation(GateOutcome.PAUSED_CHARGING, entered, false, "", CHARGING_PAUSED_STATUS, sequence);
         }
         chargingPaused = false;
@@ -359,6 +360,7 @@ final class ProximityMonitorRuntime {
             boolean entered = !networkPaused;
             networkPaused = true;
             long sequence = entered ? ++networkSuppressions : networkSuppressions;
+            if (entered) KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.NETWORK, nowElapsedMs);
             return new GateEvaluation(GateOutcome.PAUSED_NETWORK, entered, homeChanged, ssid,
                     networkPausedStatus(ssid), sequence);
         }

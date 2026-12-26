@@ -37,6 +37,7 @@ final class GenericKeyBroadcast {
     private boolean activeWideFallback;
     private boolean legacyOnlyFallback;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
+    private final Object scanTiming = new Object();
     private boolean fast;
     private long retryAt;
     private long lastSeen = -1L;
@@ -196,6 +197,7 @@ final class GenericKeyBroadcast {
 
             @Override public void onScanFailed(int errorCode) {
                 if (scanCallback != this) return;
+                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.SCAN_ERROR, SystemClock.elapsedRealtime());
                 if (!legacyOnlyFallback && errorCode == ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED) {
                     legacyOnlyFallback = true;
                 }
@@ -208,6 +210,7 @@ final class GenericKeyBroadcast {
             this.scanner = leScanner;
             this.scanCallback = callback;
             startHardwareFilteredScan(adapter, leScanner, filters, desiredMode, callback);
+            if (scanCallback == callback) KeyRuntimeHistory.INSTANCE.scan(scanTiming, desiredMode);
             scanStartedAt = now;
             error = "";
             state = fast ? GalaxyProximity.ScanState.FAST
@@ -303,6 +306,7 @@ final class GenericKeyBroadcast {
 
     @SuppressLint("MissingPermission")
     void stopScanning() {
+        KeyRuntimeHistory.INSTANCE.stop(scanTiming);
         ScanCallback old = scanCallback;
         BluetoothLeScanner oldScanner = scanner;
         scanCallback = null;
