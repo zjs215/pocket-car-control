@@ -416,9 +416,39 @@ final class BluetoothKeyPanelController {
         Button officialAppKeepAliveHint = ui.button("", this::showOfficialAppKeepAliveGuide);
         officialAppKeepAliveHint.setVisibility(View.GONE);
         ui.add(card, officialAppKeepAliveHint, 8);
+        LinearLayout quickToggleRow = ui.row();
+        Button unlockPill = buildQuickTogglePill("靠近解锁", "靠近自动解锁", () -> {
+            if (renderingKeySwitches) return;
+            boolean nextVal = !source.get().unlock();
+            setProximityDirectionEnabled(backend, proximity, ControlDirection.UNLOCK, nextVal);
+            renderKeyPanel.run();
+        });
+        Button lockPill = buildQuickTogglePill("离开上锁", "离开自动上锁", () -> {
+            if (renderingKeySwitches) return;
+            boolean nextVal = !source.get().lock();
+            setProximityDirectionEnabled(backend, proximity, ControlDirection.LOCK, nextVal);
+            renderKeyPanel.run();
+        });
+        Button noticePill = buildQuickTogglePill("近距通知", "近距离车锁通知", () -> {
+            if (renderingKeySwitches) return;
+            boolean nextVal = !source.get().quickNotice();
+            setNearQuickNoticeSwitchEnabled(backend, proximity, nextVal);
+            if (nextVal) {
+                host.toast("已开启近距车锁通知（靠近可展开通知控锁，操作前需解锁手机）");
+            }
+            renderKeyPanel.run();
+        });
+        LinearLayout.LayoutParams pillLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams pillLp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        pillLp2.setMarginStart(ui.dp(6));
+        LinearLayout.LayoutParams pillLp3 = new LinearLayout.LayoutParams(0, -2, 1f);
+        pillLp3.setMarginStart(ui.dp(6));
+        quickToggleRow.addView(unlockPill, pillLp1);
+        quickToggleRow.addView(lockPill, pillLp2);
+        quickToggleRow.addView(noticePill, pillLp3);
+        ui.add(card, quickToggleRow, 8);
+
         LinearLayout switches = ui.column();
-        switches.setPadding(ui.dp(12), ui.dp(2), ui.dp(12), ui.dp(2));
-        ui.bindSurface(switches, PhoneUiKit.CONTROL, 14);
         if (backend == Backend.GENERIC) {
             ui.addSettingsRow(switches, "钥匙规则与关联车机", "车旁 3 步向导、更换钥匙或车载音响防误锁", this::configureGenericKey);
         } else if (backend == Backend.GALAXY) {
@@ -429,34 +459,34 @@ final class BluetoothKeyPanelController {
                     this::configureLynkKey);
         }
         ui.addSettingsRow(switches, "自动车锁方案", "地点、时段和控锁设置", () -> showUnlockProfiles(backend, proximity));
-        Switch unlock = addProximitySwitch(switches, "靠近自动解锁", backend, proximity, ControlDirection.UNLOCK);
-        View divider = new View(activity);
-        ui.themeStyles().bind(divider, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
-        Switch lock = addProximitySwitch(switches, "离开自动上锁", backend, proximity, ControlDirection.LOCK);
-        View divider2 = new View(activity);
-        ui.themeStyles().bind(divider2, (view, palette) -> view.setBackgroundColor(
-                palette == null ? 0x254fd0b7 : (palette.border() & 0x00ffffff) | 0x65000000));
-        switches.addView(divider2, new LinearLayout.LayoutParams(-1, ui.dp(1)));
-        Switch finalQuickNotice = addNearQuickNoticeSwitch(switches, backend, proximity);
-        ui.add(card, switches, 10);
+        ui.add(card, switches, 2);
         LinearLayout.LayoutParams switchesBounds = (LinearLayout.LayoutParams) switches.getLayoutParams();
 
         Button next = ui.button("", () -> runKeyAction(backend, proximity));
         ui.add(card, next, 10);
         Button washQuickBtn = ui.button("", () -> toggleQuickWashPause(backend, proximity), true);
+        washQuickBtn.setMinimumHeight(ui.dp(38));
+        washQuickBtn.setMinHeight(ui.dp(38));
         washQuickBtn.setVisibility(View.GONE);
-        ui.add(card, washQuickBtn, 6);
-        Button configure = ui.button("自动车锁方案", () -> showUnlockProfiles(backend, proximity), true);
-        configure.setVisibility(View.GONE);
-        ui.add(card, configure, 4);
-        ui.add(card, ui.button("蓝牙钥匙演练", () -> showRehearsal(backend, proximity), true), 4);
-        ui.add(card, ui.button("蓝牙钥匙运行明细", () -> dialogs.builder()
+        ui.add(card, washQuickBtn, 4);
+
+        LinearLayout utilityRow = ui.row();
+        Button rehearsalBtn = ui.button("蓝牙钥匙演练", () -> showRehearsal(backend, proximity), true);
+        rehearsalBtn.setMinimumHeight(ui.dp(38));
+        rehearsalBtn.setMinHeight(ui.dp(38));
+        Button historyBtn = ui.button("蓝牙钥匙运行明细", () -> dialogs.builder()
                 .setTitle("蓝牙钥匙运行明细")
                 .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
                         android.os.SystemClock.elapsedRealtime()))
-                .setPositiveButton("关闭", null).show(), true), 4);
+                .setPositiveButton("关闭", null).show(), true);
+        historyBtn.setMinimumHeight(ui.dp(38));
+        historyBtn.setMinHeight(ui.dp(38));
+        LinearLayout.LayoutParams utilLp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams utilLp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        utilLp2.setMarginStart(ui.dp(6));
+        utilityRow.addView(rehearsalBtn, utilLp1);
+        utilityRow.addView(historyBtn, utilLp2);
+        ui.add(card, utilityRow, 4);
 
         masterSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (renderingKeySwitches) return;
@@ -526,6 +556,10 @@ final class BluetoothKeyPanelController {
             updateKeyText(status, detail);
             status.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
             masterSwitch.setVisibility(bound ? View.VISIBLE : View.GONE);
+            String switchDesc = masterSwitchContentDescription(bound, monitoring);
+            if (!TextUtils.equals(masterSwitch.getContentDescription(), switchDesc)) {
+                masterSwitch.setContentDescription(switchDesc);
+            }
             boolean showBatteryHint = monitoring && !VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
             keepAliveHint.setVisibility(showBatteryHint ? View.VISIBLE : View.GONE);
 
@@ -543,11 +577,7 @@ final class BluetoothKeyPanelController {
                     : (canSwitchSilent ? "切换为后台静默控车" : step.action);
             updateKeyText(next, actionLabel);
             next.setActivated(step != MainActivity.KeyStep.MONITORING);
-            boolean showAction = missingOfficialApp
-                    || step == MainActivity.KeyStep.CARD
-                    || step == MainActivity.KeyStep.AUTHORIZATION
-                    || step == MainActivity.KeyStep.KEY
-                    || bound;
+            boolean showAction = shouldShowPrimaryActionButton(step, missingOfficialApp, genericFgBlocked);
             next.setVisibility(showAction ? View.VISIBLE : View.GONE);
             next.setEnabled((!genericFgBlocked || canSwitchSilent)
                     && (step != MainActivity.KeyStep.CARD || !host.isWidgetBindPending()));
@@ -560,9 +590,10 @@ final class BluetoothKeyPanelController {
                 updateKeyText(washQuickBtn,
                         KeySetupAdvisor.washQuickButtonLabel(washState, washMins, System.currentTimeMillis()));
             }
-            configure.setVisibility(View.GONE);
+            quickToggleRow.setVisibility(bound ? View.VISIBLE : View.GONE);
             switches.setVisibility(bound ? View.VISIBLE : View.GONE);
-            int switchesTopMargin = ui.dp(collapsed ? 6 : 10);
+            utilityRow.setVisibility(shouldShowUtilityFooter(bound) ? View.VISIBLE : View.GONE);
+            int switchesTopMargin = ui.dp(2);
             if (switchesBounds.topMargin != switchesTopMargin) {
                 switchesBounds.topMargin = switchesTopMargin;
                 switches.setLayoutParams(switchesBounds);
@@ -570,9 +601,9 @@ final class BluetoothKeyPanelController {
             renderingKeySwitches = true;
             try {
                 masterSwitch.setChecked(monitoring);
-                unlock.setChecked(bound && unlockOn);
-                lock.setChecked(bound && lockOn);
-                if (finalQuickNotice != null) finalQuickNotice.setChecked(bound && quickNoticeOn);
+                syncQuickTogglePill(unlockPill, "靠近解锁", bound && unlockOn);
+                syncQuickTogglePill(lockPill, "离开上锁", bound && lockOn);
+                syncQuickTogglePill(noticePill, "近距通知", bound && quickNoticeOn);
             } finally {
                 renderingKeySwitches = false;
             }
@@ -692,53 +723,85 @@ final class BluetoothKeyPanelController {
         if (!TextUtils.equals(view.getText(), next)) view.setText(next);
     }
 
-    private Switch addProximitySwitch(LinearLayout content, String label, Backend backend,
-                                      GalaxyProximity proximity, ControlDirection direction) {
-        LinearLayout line = ui.row();
-        line.addView(ui.text(label, 15, PhoneUiKit.INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-        Switch toggle = ui.styledSwitch(label);
-        toggle.setOnCheckedChangeListener((button, checked) -> {
-            if (renderingKeySwitches) return;
-            switch (backend) {
-                case LYNK -> { if (app.brand == BrandConfig.LYNKCO) app.lynkKey.setEnabled(direction, checked); }
-                case GALAXY -> { if (proximity != null && app.loadedCarKey() == proximity) proximity.setEnabled(direction, checked); }
-                case GENERIC -> { if (app.genericKey.supportedForCurrentBrand()) app.genericKey.setEnabled(direction, checked); }
-            }
-        });
-        line.addView(toggle, new LinearLayout.LayoutParams(-2, ui.dp(48)));
-        ui.add(content, line, 0);
-        return toggle;
+    static boolean shouldShowPrimaryActionButton(
+            MainActivity.KeyStep step,
+            boolean missingOfficialApp,
+            boolean genericFgBlocked) {
+        if (missingOfficialApp || genericFgBlocked) return true;
+        return step == MainActivity.KeyStep.CARD
+                || step == MainActivity.KeyStep.AUTHORIZATION
+                || step == MainActivity.KeyStep.KEY;
     }
 
-    private Switch addNearQuickNoticeSwitch(LinearLayout content, Backend backend, GalaxyProximity proximity) {
-        LinearLayout line = ui.row();
-        line.addView(ui.text("近距离车锁通知", 15, PhoneUiKit.INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-        Switch toggle = ui.styledSwitch("近距离车锁通知");
-        toggle.setOnCheckedChangeListener((button, checked) -> {
-            if (renderingKeySwitches) return;
-            switch (backend) {
-                case GALAXY -> {
-                    if (proximity != null && app.loadedCarKey() == proximity) {
-                        proximity.setNearQuickNoticeEnabled(checked);
-                    }
-                }
-                case LYNK -> {
-                    if (app.brand == BrandConfig.LYNKCO) {
-                        app.lynkKey.setNearQuickNoticeEnabled(checked);
-                    }
-                }
-                case GENERIC -> {
-                    if (app.genericKey.supportedForCurrentBrand()) {
-                        app.genericKey.setNearQuickNoticeEnabled(checked);
-                    }
+    static String masterSwitchContentDescription(boolean bound, boolean monitoring) {
+        if (!bound) return "启用蓝牙钥匙监测";
+        return monitoring ? "停止监测" : "启用监测";
+    }
+
+    static String quickActionPillLabel(String shortTitle, boolean enabled) {
+        return shortTitle + (enabled ? " · 开" : " · 关");
+    }
+
+    static boolean shouldShowUtilityFooter(boolean bound) {
+        return bound;
+    }
+
+    private Button buildQuickTogglePill(String shortTitle, String accessibilityLabel, Runnable onToggle) {
+        Button pill = ui.button(quickActionPillLabel(shortTitle, false), onToggle);
+        pill.setContentDescription(accessibilityLabel);
+        pill.setSingleLine(true);
+        pill.setEllipsize(TextUtils.TruncateAt.END);
+        pill.setTextSize(12.5f);
+        pill.setMinimumHeight(ui.dp(40));
+        pill.setMinHeight(ui.dp(40));
+        pill.setPadding(ui.dp(6), ui.dp(5), ui.dp(6), ui.dp(5));
+        return pill;
+    }
+
+    private static void syncQuickTogglePill(Button pill, String shortTitle, boolean enabled) {
+        if (pill == null) return;
+        updateKeyText(pill, quickActionPillLabel(shortTitle, enabled));
+        pill.setActivated(enabled);
+    }
+
+    private void setProximityDirectionEnabled(
+            Backend backend, GalaxyProximity proximity, ControlDirection direction, boolean checked) {
+        switch (backend) {
+            case LYNK -> {
+                if (app.brand == BrandConfig.LYNKCO) app.lynkKey.setEnabled(direction, checked);
+            }
+            case GALAXY -> {
+                if (proximity != null && app.loadedCarKey() == proximity) {
+                    proximity.setEnabled(direction, checked);
                 }
             }
-        });
-        line.addView(toggle, new LinearLayout.LayoutParams(-2, ui.dp(48)));
-        ui.add(content, line, 0);
-        ui.add(content, ui.text("蓝牙范围内持续显示，靠近后展开通知可上锁、解锁。操作前需要解锁手机。"
-                + (Build.VERSION.SDK_INT >= 36 ? "支持实况通知。" : ""), 12, PhoneUiKit.MUTED, false), 2);
-        return toggle;
+            case GENERIC -> {
+                if (app.genericKey.supportedForCurrentBrand()) {
+                    app.genericKey.setEnabled(direction, checked);
+                }
+            }
+        }
+    }
+
+    private void setNearQuickNoticeSwitchEnabled(
+            Backend backend, GalaxyProximity proximity, boolean checked) {
+        switch (backend) {
+            case GALAXY -> {
+                if (proximity != null && app.loadedCarKey() == proximity) {
+                    proximity.setNearQuickNoticeEnabled(checked);
+                }
+            }
+            case LYNK -> {
+                if (app.brand == BrandConfig.LYNKCO) {
+                    app.lynkKey.setNearQuickNoticeEnabled(checked);
+                }
+            }
+            case GENERIC -> {
+                if (app.genericKey.supportedForCurrentBrand()) {
+                    app.genericKey.setNearQuickNoticeEnabled(checked);
+                }
+            }
+        }
     }
 
     private void runKeyAction(Backend backend, GalaxyProximity galaxy) {

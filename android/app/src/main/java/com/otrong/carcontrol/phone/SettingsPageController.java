@@ -73,6 +73,7 @@ final class SettingsPageController {
         void showLockGuide();
         void showNotificationKeepAliveGuide();
         void reopenOnboardingChecklist();
+        void openRuntimeLogs();
         void checkForUpdates();
     }
 
@@ -85,6 +86,7 @@ final class SettingsPageController {
     private final Host host;
 
     private final List<HomeFeature> homeFeatureOrder;
+    private TextView classicOrderTitleView;
     private ReorderableRows homeFeatureSettings;
     private LinearLayout homeFeaturesContainer;
     private Map<HomeFeature, View> homeFeaturePanels;
@@ -305,7 +307,8 @@ final class SettingsPageController {
         ui.add(homeDisplayGroup, buildLedgerDisplaySetting(), 8);
         ui.addSettingsRow(homeDisplayGroup, "虚拟演示座驾", "免绑车体验高清座舱、模拟车况与控车反馈",
                 () -> DemoCockpitController.showPreviewDialog(activity, app, dialogs, ui, null));
-        ui.add(homeDisplayGroup, ui.text("经典直屏模块显示与拖拽排序", 13, PhoneUiKit.MUTED, false), 10);
+        classicOrderTitleView = ui.text("经典直屏模块显示与拖拽排序", 13, PhoneUiKit.MUTED, false);
+        ui.add(homeDisplayGroup, classicOrderTitleView, 10);
         homeFeatureSettings = new ReorderableRows(activity, scroll, this::moveHomeFeature);
         ui.add(homeDisplayGroup, homeFeatureSettings, 6);
         for (HomeFeature feature : homeFeatureOrder) {
@@ -353,6 +356,10 @@ final class SettingsPageController {
         lockGuideStatus = ui.addSettingsRow(background, "应用锁定引导", "", host::showLockGuide);
         reclaimDiagStatus = ui.addSettingsRow(background, "通知监听与受限解锁", notificationAccessSubtitle(false),
                 host::showNotificationKeepAliveGuide);
+        ui.addSettingsRow(background, "运行日志", "查看实时车控、蓝牙与穿戴通信事件记录",
+                host::openRuntimeLogs);
+
+        syncClassicModuleOrderVisibility(HomeLayoutMode.fromPreferences(homeDisplay));
 
         LinearLayout about = ui.addSettingsGroup(fields, AppNotices.SUPPORT_GROUP_TITLE, 12);
         updateVersionStatus = ui.addSettingsRow(about, "检查更新", currentVersionSubtitle(),
@@ -426,6 +433,16 @@ final class SettingsPageController {
         host.onHomeLayoutModeChanged(mode);
     }
 
+    static boolean shouldShowClassicModuleOrderSettings(HomeLayoutMode.Mode mode) {
+        return mode == HomeLayoutMode.Mode.CLASSIC;
+    }
+
+    private void syncClassicModuleOrderVisibility(HomeLayoutMode.Mode active) {
+        int vis = shouldShowClassicModuleOrderSettings(active) ? View.VISIBLE : View.GONE;
+        if (classicOrderTitleView != null) classicOrderTitleView.setVisibility(vis);
+        if (homeFeatureSettings != null) homeFeatureSettings.setVisibility(vis);
+    }
+
     void refreshLayoutModeButtons() {
         HomeLayoutMode.Mode active = HomeLayoutMode.fromPreferences(homeDisplay);
         boolean threeTab = active == HomeLayoutMode.Mode.THREE_TAB;
@@ -434,6 +451,7 @@ final class SettingsPageController {
         if (layoutModeHintView != null) {
             layoutModeHintView.setText(layoutModeHint(active));
         }
+        syncClassicModuleOrderVisibility(active);
     }
 
     private View buildNativeCockpitDisplaySetting() {

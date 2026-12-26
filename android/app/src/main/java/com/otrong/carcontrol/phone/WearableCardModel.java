@@ -44,7 +44,11 @@ final class WearableCardModel {
     }
 
     static boolean shouldShowPrimaryStartCta(boolean serviceRunning) {
-        return !serviceRunning;
+        return shouldShowPrimaryStartCta(serviceRunning, false);
+    }
+
+    static boolean shouldShowPrimaryStartCta(boolean serviceRunning, boolean handshakeBannerVisible) {
+        return !serviceRunning && handshakeBannerVisible;
     }
 
     static boolean shouldShowTopLevelInstallerCta(WearDeviceMode mode,
