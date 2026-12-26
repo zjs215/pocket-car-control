@@ -885,6 +885,8 @@ final class LedgerUi {
      * Borderless translucent category badge used in the editor amount pod,
      * timeline transaction rows, and electronic receipt sheet.
      */
+    // The host uses platform Theme.Material and manually tints the badge. AppCompat is transitive via OCR.
+    @android.annotation.SuppressLint("AppCompatCustomView")
     final class CategoryBadge extends ImageView {
         private LedgerEntry.Category category;
         private ThemeStyles.Palette palette;

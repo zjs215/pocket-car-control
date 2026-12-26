@@ -69,6 +69,13 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/GarageTheme">
         <activity android:name=".MainActivity" android:exported="false" />
+        <activity android:name=".ParkingActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <receiver android:name=".ParkingReminder" android:exported="false" />
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.parking" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/parking_camera_paths" />
+        </provider>
         <activity-alias
             android:name=".BrandImportLink"
             android:exported="true"

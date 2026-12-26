@@ -295,6 +295,18 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
+            // A parking note must not displace a departure warning or control evidence.
+            JSONObject reading = reply.optJSONObject("vehicle");
+            if (reading != null && reading.has("parking")) {
+                JSONObject parking = reading.optJSONObject("parking");
+                if (parking != null && parking.remove("note") != null) {
+                    text = reply.toString();
+                    if (fits(text)) return text;
+                }
+                reading.remove("parking");
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (reply.remove("departureGuard") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;

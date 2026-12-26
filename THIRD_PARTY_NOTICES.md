@@ -35,6 +35,8 @@
 
 ## 协议与合规声明
 
+停车识别采用 [Google ML Kit Text Recognition Chinese 16.0.1](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) 的随包模型，适用 [ML Kit 条款](https://developers.google.com/ml-kit/terms)。系统相机临时文件通过 AndroidX Core 1.13.1 的 FileProvider 授权访问。
+
 - 用户协议：`android/shared/src/main/assets/legal/terms.md` · https://otrong.com/terms
 - 隐私协议：`android/shared/src/main/assets/legal/privacy.md` · https://otrong.com/privacy
 - 第三方 SDK 清单：`android/shared/src/main/assets/legal/sdk.md` · https://otrong.com/sdk

@@ -440,6 +440,7 @@ final class SmartVehicleAlerts {
         if (app.needsBrandSelection()) return;
         Config cfg = currentConfig();
         if (!cfg.anyEnabled() || !matchesDevice(device, cfg)) return;
+        ParkingReminder.offer(app);
 
         if (currentScope().isEmpty() || app.widgets == null || app.widgets.primary() == null) return;
         cancelPendingCheck(true);

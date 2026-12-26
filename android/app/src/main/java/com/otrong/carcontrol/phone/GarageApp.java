@@ -705,6 +705,9 @@ public final class GarageApp extends Application {
         detachBoundWidgetForRemovedVehicle(target, wasActive);
         boolean removed = vehicleProfiles.removeVehicle(target.vehicleId(), customCarImages);
         if (!removed) return false;
+        ParkingReminder.schedule(this, targetVehicleId, 0);
+        ParkingCard.save(this, targetVehicleId, null);
+        ParkingCard.prefs(this).edit().remove("offer." + targetVehicleId).apply();
         String nextActiveId = vehicleProfiles.activeVehicleId();
         appendEvent("已从车库移除座驾", target.displayName(), false);
         if (wasActive && !nextActiveId.isEmpty()) {
@@ -2692,6 +2695,8 @@ public final class GarageApp extends Application {
         }
         if (!activeVehId.isEmpty()) {
             response.put("vehicleId", activeVehId);
+            ParkingCard parking = ParkingCard.read(this, activeVehId);
+            if (parking != null) response.getJSONObject("vehicle").put("parking", parking.wire());
         }
         String activeGuard = WearVehicleSwitchProtocol.guardToken(antiCrossover);
         if (!activeGuard.isEmpty()) {

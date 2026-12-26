@@ -44,6 +44,7 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetTree tree = new WidgetTree(BRAND);
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
+    private boolean parkingSmoke;
     private Bundle themeSmoke;
     private boolean cacheSmoke;
     private boolean tileIconsSmoke;
@@ -74,11 +75,23 @@ public final class LynkCardInstrumentation extends Instrumentation {
         brandCenterSmoke = arguments != null && "true".equals(arguments.getString("brandCenter"));
         brandPackPath = arguments == null ? null : arguments.getString("brandPackPath");
         if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
+        parkingSmoke = arguments != null && "true".equals(arguments.getString("parking"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        if (parkingSmoke) {
+            try {
+                ParkingSmoke.run(getTargetContext());
+                result.putString("stream", "\nPASS offline parking OCR and camera cleanup\n");
+                finish(Activity.RESULT_OK, result);
+            } catch (Throwable failure) {
+                result.putString("stream", "\nFAIL parking OCR " + failure + "\n");
+                finish(Activity.RESULT_CANCELED, result);
+            }
+            return;
+        }
         if (brandPackSmoke && brandPackPath != null) {
             Activity setup = startActivitySync(new Intent(getTargetContext(), MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
