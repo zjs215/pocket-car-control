@@ -20,7 +20,7 @@ try {
     if ($Variant -eq 'Release') {
         & .\gradlew.bat :app:assembleRelease :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintRelease :watch:assembleRelease :watch:testDebugUnitTest :watch:testReleaseUnitTest :watch:lintRelease
     } else {
-        & .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :watch:assembleDebug :app:testDebugUnitTest :watch:lintDebug
+        & .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :watch:assembleDebug :watch:testDebugUnitTest :watch:lintDebug
     }
     if ($LASTEXITCODE -ne 0) { throw 'Android build or tests failed.' }
 } finally {
