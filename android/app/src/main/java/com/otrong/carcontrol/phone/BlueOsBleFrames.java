@@ -24,8 +24,10 @@ final class BlueOsBleFrames {
 
     static final int PROTOCOL_VERSION = 1;
     static final int MAX_ATT_BYTES = 20;
+    static final int MAX_NEGOTIATED_ATT_BYTES = 244;
     static final int HEADER_BYTES = 4;
     static final int MAX_CHUNK_DATA = 16;
+    static final int MAX_NEGOTIATED_CHUNK_DATA = MAX_NEGOTIATED_ATT_BYTES - HEADER_BYTES;
     static final int CRC_BYTES = 2;
     static final int MAX_MESSAGE_BYTES = BandMessage.MAX_BYTES;
     static final int MAX_CHUNKS = 129;
@@ -43,7 +45,18 @@ final class BlueOsBleFrames {
     static final int RX_PARTIAL = 0x01;
     static final int RX_DELIVERED = 0x02;
     static final int RX_STANDBY_FLAG = 0x10;
+    static final int RX_MTU_NEGOTIATED_FLAG = 0x40;
     static final int RX_CRC_ERROR = 0xEE;
+
+    static int clampMaxAttBytes(int rawAttBytes) {
+        if (rawAttBytes <= MAX_ATT_BYTES) return MAX_ATT_BYTES;
+        return Math.min(MAX_NEGOTIATED_ATT_BYTES, rawAttBytes);
+    }
+
+    static int attBytesFromMtu(int mtu) {
+        if (mtu <= 23) return MAX_ATT_BYTES;
+        return clampMaxAttBytes(mtu - 3);
+    }
 
     private static final byte[] MAGIC_TAG = {'P', 'C', 'C', '1'};
 
@@ -93,14 +106,28 @@ final class BlueOsBleFrames {
     }
 
     static byte[] buildPhoneResetFrame() {
-        return new byte[]{(byte) TYPE_PHONE_RESET, (byte) PROTOCOL_VERSION, 0, 0};
+        return buildPhoneResetFrame(0);
+    }
+
+    static byte[] buildPhoneResetFrame(int requestedMaxAttBytes) {
+        int encodedAtt = requestedMaxAttBytes > MAX_ATT_BYTES
+                ? (clampMaxAttBytes(requestedMaxAttBytes) & 0xFF) : 0;
+        return new byte[]{(byte) TYPE_PHONE_RESET, (byte) PROTOCOL_VERSION, (byte) encodedAtt, 0};
     }
 
     static List<byte[]> packetizePhoneMessage(int msgId, String text) {
-        return packetize(TYPE_PHONE_CHUNK, msgId, text);
+        return packetize(TYPE_PHONE_CHUNK, msgId, text, MAX_ATT_BYTES);
+    }
+
+    static List<byte[]> packetizePhoneMessage(int msgId, String text, int maxAttBytes) {
+        return packetize(TYPE_PHONE_CHUNK, msgId, text, maxAttBytes);
     }
 
     static List<byte[]> packetize(int typeByte, int msgId, String text) {
+        return packetize(typeByte, msgId, text, MAX_ATT_BYTES);
+    }
+
+    static List<byte[]> packetize(int typeByte, int msgId, String text, int maxAttBytes) {
         if (typeByte != TYPE_WATCH_CHUNK && typeByte != TYPE_PHONE_CHUNK) {
             throw new IllegalArgumentException("Unsupported chunk frame type");
         }
@@ -116,11 +143,12 @@ final class BlueOsBleFrames {
         framed[payload.length] = (byte) ((crc >>> 8) & 0xFF);
         framed[payload.length + 1] = (byte) (crc & 0xFF);
 
-        int totalChunks = (framed.length + MAX_CHUNK_DATA - 1) / MAX_CHUNK_DATA;
+        int chunkCap = clampMaxAttBytes(maxAttBytes) - HEADER_BYTES;
+        int totalChunks = (framed.length + chunkCap - 1) / chunkCap;
         List<byte[]> chunks = new ArrayList<>(totalChunks);
         for (int index = 0; index < totalChunks; index++) {
-            int start = index * MAX_CHUNK_DATA;
-            int end = Math.min(framed.length, start + MAX_CHUNK_DATA);
+            int start = index * chunkCap;
+            int end = Math.min(framed.length, start + chunkCap);
             int sliceLen = end - start;
             byte[] packet = new byte[HEADER_BYTES + sliceLen];
             packet[0] = (byte) typeByte;
@@ -143,16 +171,31 @@ final class BlueOsBleFrames {
                     && rxState != RX_CRC_ERROR
                     && (rxState & RX_STANDBY_FLAG) != 0;
         }
+
+        boolean isMtuNegotiated() {
+            return type == TYPE_WATCH_IDLE
+                    && rxState != RX_CRC_ERROR
+                    && (rxState & RX_MTU_NEGOTIATED_FLAG) != 0;
+        }
     }
 
     record ChunkFrame(int type, int msgId, int index, int total, byte[] data) implements ParsedFrame {}
 
     record CursorFrame(int msgId, int cursor) implements ParsedFrame {}
 
-    record ResetFrame(int version) implements ParsedFrame {}
+    record ResetFrame(int version, int requestedMaxAttBytes) implements ParsedFrame {
+        ResetFrame(int version) {
+            this(version, 0);
+        }
+    }
 
     static ParsedFrame parse(byte[] bytes) {
-        if (bytes == null || bytes.length < HEADER_BYTES || bytes.length > MAX_ATT_BYTES) return null;
+        return parse(bytes, MAX_NEGOTIATED_ATT_BYTES);
+    }
+
+    static ParsedFrame parse(byte[] bytes, int maxAllowedAttBytes) {
+        int allowedAtt = clampMaxAttBytes(maxAllowedAttBytes);
+        if (bytes == null || bytes.length < HEADER_BYTES || bytes.length > allowedAtt) return null;
         int type = bytes[0] & 0xFF;
         if (type == TYPE_WATCH_IDLE || type == TYPE_WATCH_BYE) {
             if (bytes.length != 8 || (bytes[1] & 0xFF) != PROTOCOL_VERSION) return null;
@@ -169,15 +212,21 @@ final class BlueOsBleFrames {
         }
         if (type == TYPE_PHONE_RESET) {
             if (bytes.length != 4 || (bytes[1] & 0xFF) != PROTOCOL_VERSION) return null;
-            return new ResetFrame(bytes[1] & 0xFF);
+            int rawReq = bytes[2] & 0xFF;
+            int requested = rawReq > MAX_ATT_BYTES ? clampMaxAttBytes(rawReq) : 0;
+            return new ResetFrame(bytes[1] & 0xFF, requested);
         }
         if (type == TYPE_WATCH_CHUNK || type == TYPE_PHONE_CHUNK) {
             int msgId = bytes[1] & 0xFF;
             int index = bytes[2] & 0xFF;
             int total = bytes[3] & 0xFF;
             int dataLen = bytes.length - HEADER_BYTES;
-            if (msgId == 0 || total < 1 || total > MAX_CHUNKS || index >= total || dataLen < 1) return null;
-            if (index < total - 1 && dataLen != MAX_CHUNK_DATA) return null;
+            int allowedChunkData = allowedAtt - HEADER_BYTES;
+            if (msgId == 0 || total < 1 || total > MAX_CHUNKS || index >= total
+                    || dataLen < 1 || dataLen > allowedChunkData) {
+                return null;
+            }
+            if (index < total - 1 && dataLen < MAX_CHUNK_DATA) return null;
             return new ChunkFrame(type, msgId, index, total, Arrays.copyOfRange(bytes, HEADER_BYTES, bytes.length));
         }
         return null;
@@ -197,19 +246,26 @@ final class BlueOsBleFrames {
     static final class WatchRxAssembler {
         enum Status { IDLE, BYE, NEED_CHUNK, COMPLETE, CORRUPT, INVALID }
 
-        record Step(Status status, int msgId, int nextCursor, byte[] payload, boolean watchStandby) {
+        record Step(Status status, int msgId, int nextCursor, byte[] payload,
+                    boolean watchStandby, boolean watchMtuNegotiated) {
             Step(Status status, int msgId, int nextCursor, byte[] payload) {
-                this(status, msgId, nextCursor, payload, false);
+                this(status, msgId, nextCursor, payload, false, false);
+            }
+
+            Step(Status status, int msgId, int nextCursor, byte[] payload, boolean watchStandby) {
+                this(status, msgId, nextCursor, payload, watchStandby, false);
             }
         }
 
         private int activeMsgId;
         private int activeTotal;
+        private int activeStride;
         private byte[][] parts;
 
         void reset() {
             activeMsgId = 0;
             activeTotal = 0;
+            activeStride = 0;
             parts = null;
         }
 
@@ -218,7 +274,8 @@ final class BlueOsBleFrames {
             if (frame == null) return new Step(Status.INVALID, 0, 0, null);
             if (frame instanceof StatusFrame status) {
                 reset();
-                return new Step(status.isBye() ? Status.BYE : Status.IDLE, 0, 0, null, status.isStandby());
+                return new Step(status.isBye() ? Status.BYE : Status.IDLE, 0, 0, null,
+                        status.isStandby(), status.isMtuNegotiated());
             }
             if (!(frame instanceof ChunkFrame chunk) || chunk.type() != TYPE_WATCH_CHUNK) {
                 return new Step(Status.INVALID, 0, 0, null);
@@ -226,8 +283,17 @@ final class BlueOsBleFrames {
             if (chunk.msgId() != activeMsgId || chunk.total() != activeTotal || parts == null) {
                 activeMsgId = chunk.msgId();
                 activeTotal = chunk.total();
+                activeStride = 0;
                 parts = new byte[activeTotal][];
             }
+            int dataLen = chunk.data().length;
+            if (chunk.index() < chunk.total() - 1) {
+                if (activeStride == 0) activeStride = dataLen;
+                else if (dataLen != activeStride) return new Step(Status.INVALID, 0, 0, null);
+            } else if (activeStride > 0 && dataLen > activeStride) {
+                return new Step(Status.INVALID, 0, 0, null);
+            }
+            boolean largePacketObserved = raw.length > MAX_ATT_BYTES;
             parts[chunk.index()] = chunk.data();
             int nextMissing = -1;
             for (int i = 0; i < activeTotal; i++) {
@@ -237,7 +303,7 @@ final class BlueOsBleFrames {
                 }
             }
             if (nextMissing != -1) {
-                return new Step(Status.NEED_CHUNK, activeMsgId, nextMissing, null);
+                return new Step(Status.NEED_CHUNK, activeMsgId, nextMissing, null, false, largePacketObserved);
             }
 
             int totalBytes = 0;
@@ -264,7 +330,7 @@ final class BlueOsBleFrames {
             if (!isValidUtf8(payload)) {
                 return new Step(Status.CORRUPT, msgId, CURSOR_DONE, null);
             }
-            return new Step(Status.COMPLETE, msgId, CURSOR_DONE, payload);
+            return new Step(Status.COMPLETE, msgId, CURSOR_DONE, payload, false, largePacketObserved);
         }
 
         private static boolean isValidUtf8(byte[] bytes) {

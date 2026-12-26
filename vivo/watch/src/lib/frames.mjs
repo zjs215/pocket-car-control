@@ -5,8 +5,10 @@ export const MAILBOX_UUID = 'c7a45201-6b3e-4d91-a812-5f0e9c3d4b10'
 
 export const PROTOCOL_VERSION = 1
 export const MAX_ATT_BYTES = 20
+export const MAX_NEGOTIATED_ATT_BYTES = 244
 export const HEADER_BYTES = 4
 export const MAX_CHUNK_DATA = 16
+export const MAX_NEGOTIATED_CHUNK_DATA = MAX_NEGOTIATED_ATT_BYTES - HEADER_BYTES
 export const CRC_BYTES = 2
 export const MAX_MESSAGE_BYTES = 2048
 export const MAX_CHUNKS = 129
@@ -24,7 +26,16 @@ export const RX_IDLE = 0x00
 export const RX_PARTIAL = 0x01
 export const RX_DELIVERED = 0x02
 export const RX_STANDBY_FLAG = 0x10
+export const RX_MTU_NEGOTIATED_FLAG = 0x40
 export const RX_CRC_ERROR = 0xee
+
+export function clampMaxAttBytes(rawAttBytes) {
+  if (typeof rawAttBytes !== 'number' || !(rawAttBytes > MAX_ATT_BYTES)) {
+    return MAX_ATT_BYTES
+  }
+  const floored = Math.floor(rawAttBytes)
+  return floored > MAX_NEGOTIATED_ATT_BYTES ? MAX_NEGOTIATED_ATT_BYTES : floored
+}
 
 const MAGIC_TAG = [0x50, 0x43, 0x43, 0x31] // "PCC1"
 
@@ -63,11 +74,14 @@ export function buildPhoneCursorFrame(msgId, cursorOrDone) {
   ])
 }
 
-export function buildPhoneResetFrame() {
-  return new Uint8Array([TYPE_PHONE_RESET, PROTOCOL_VERSION, 0x00, 0x00])
+export function buildPhoneResetFrame(requestedMaxAttBytes) {
+  const encodedAtt = (typeof requestedMaxAttBytes === 'number' && requestedMaxAttBytes > MAX_ATT_BYTES)
+    ? (clampMaxAttBytes(requestedMaxAttBytes) & 0xff)
+    : 0x00
+  return new Uint8Array([TYPE_PHONE_RESET, PROTOCOL_VERSION, encodedAtt, 0x00])
 }
 
-export function packetizeMessage(typeByte, msgId, text) {
+export function packetizeMessage(typeByte, msgId, text, maxAttBytes) {
   if (typeByte !== TYPE_WATCH_CHUNK && typeByte !== TYPE_PHONE_CHUNK) {
     throw new Error('Unsupported chunk frame type')
   }
@@ -83,11 +97,12 @@ export function packetizeMessage(typeByte, msgId, text) {
   framed[payload.length] = (crc >> 8) & 0xff
   framed[payload.length + 1] = crc & 0xff
 
-  const totalChunks = Math.ceil(framed.length / MAX_CHUNK_DATA)
+  const chunkCap = clampMaxAttBytes(maxAttBytes) - HEADER_BYTES
+  const totalChunks = Math.ceil(framed.length / chunkCap)
   const chunks = []
   for (let index = 0; index < totalChunks; index++) {
-    const start = index * MAX_CHUNK_DATA
-    const end = Math.min(framed.length, start + MAX_CHUNK_DATA)
+    const start = index * chunkCap
+    const end = Math.min(framed.length, start + chunkCap)
     const sliceLen = end - start
     const packet = new Uint8Array(HEADER_BYTES + sliceLen)
     packet[0] = typeByte
@@ -102,10 +117,13 @@ export function packetizeMessage(typeByte, msgId, text) {
   return chunks
 }
 
-export function parseFrame(rawInput) {
+export function parseFrame(rawInput, maxAllowedAttBytes) {
   if (!rawInput) return null
   const bytes = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput)
-  if (bytes.length < HEADER_BYTES || bytes.length > MAX_ATT_BYTES) return null
+  const allowedAtt = typeof maxAllowedAttBytes === 'number' && maxAllowedAttBytes >= MAX_ATT_BYTES
+    ? clampMaxAttBytes(maxAllowedAttBytes)
+    : MAX_NEGOTIATED_ATT_BYTES
+  if (bytes.length < HEADER_BYTES || bytes.length > allowedAtt) return null
   const type = bytes[0]
   if (type === TYPE_WATCH_IDLE || type === TYPE_WATCH_BYE) {
     if (bytes.length !== 8 || bytes[1] !== PROTOCOL_VERSION) return null
@@ -132,15 +150,18 @@ export function parseFrame(rawInput) {
   }
   if (type === TYPE_PHONE_RESET) {
     if (bytes.length !== 4 || bytes[1] !== PROTOCOL_VERSION) return null
-    return { type, version: bytes[1] }
+    const rawReq = bytes[2] & 0xff
+    const requestedMaxAttBytes = rawReq > MAX_ATT_BYTES ? clampMaxAttBytes(rawReq) : 0
+    return { type, version: bytes[1], requestedMaxAttBytes }
   }
   if (type === TYPE_WATCH_CHUNK || type === TYPE_PHONE_CHUNK) {
     const msgId = bytes[1]
     const index = bytes[2]
     const total = bytes[3]
     const dataLen = bytes.length - HEADER_BYTES
-    if (msgId == 0 || total < 1 || total > MAX_CHUNKS || index >= total || dataLen < 1) return null
-    if (index < total - 1 && dataLen !== MAX_CHUNK_DATA) return null
+    const allowedChunkData = allowedAtt - HEADER_BYTES
+    if (msgId == 0 || total < 1 || total > MAX_CHUNKS || index >= total || dataLen < 1 || dataLen > allowedChunkData) return null
+    if (index < total - 1 && dataLen < MAX_CHUNK_DATA) return null
     return {
       type,
       msgId,
@@ -155,12 +176,14 @@ export function parseFrame(rawInput) {
 export function createChunkAssembler(expectedType) {
   let activeMsgId = 0
   let activeTotal = 0
+  let activeStride = 0
   let parts = null
   let receivedCount = 0
 
   function reset() {
     activeMsgId = 0
     activeTotal = 0
+    activeStride = 0
     parts = null
     receivedCount = 0
   }
@@ -172,9 +195,17 @@ export function createChunkAssembler(expectedType) {
       if (parsed.msgId !== activeMsgId || parsed.total !== activeTotal) {
         activeMsgId = parsed.msgId
         activeTotal = parsed.total
+        activeStride = 0
         parts = new Array(parsed.total)
         receivedCount = 0
       }
+    }
+    const dataLen = parsed.data.length
+    if (parsed.index < parsed.total - 1) {
+      if (activeStride === 0) activeStride = dataLen
+      else if (dataLen !== activeStride) return { status: 'invalid', msgId: 0 }
+    } else if (activeStride > 0 && dataLen > activeStride) {
+      return { status: 'invalid', msgId: 0 }
     }
     if (!parts[parsed.index]) {
       parts[parsed.index] = parsed.data
@@ -229,6 +260,8 @@ export function createWatchMailbox(maxQueue) {
   let nextTxId = 1
   let closing = false
   let standby = false
+  let sessionMaxAttBytes = MAX_ATT_BYTES
+  let mtuNegotiated = false
   let rxState = RX_IDLE
   let lastRxMsgId = 0
   const inbound = createChunkAssembler(TYPE_PHONE_CHUNK)
@@ -239,21 +272,31 @@ export function createWatchMailbox(maxQueue) {
     return id
   }
 
+  function repacketizeQueuedMessages(nextMaxAttBytes) {
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i]
+      item.chunks = packetizeMessage(TYPE_WATCH_CHUNK, item.msgId, item.text, nextMaxAttBytes)
+      item.cursor = 0
+    }
+  }
+
   function enqueue(text) {
     if (closing) return 0
     const id = allocateMsgId()
-    const chunks = packetizeMessage(TYPE_WATCH_CHUNK, id, text)
+    const chunks = packetizeMessage(TYPE_WATCH_CHUNK, id, text, sessionMaxAttBytes)
     if (queue.length >= limit) queue.shift()
-    queue.push({ msgId: id, chunks, cursor: 0 })
+    queue.push({ msgId: id, text, chunks, cursor: 0 })
     return id
   }
 
   function readNextPacket() {
     if (closing) return buildByeFrame()
     if (queue.length === 0) {
-      const effectiveRxState = (standby && rxState !== RX_CRC_ERROR)
-        ? (rxState | RX_STANDBY_FLAG)
-        : rxState
+      let effectiveRxState = rxState
+      if (rxState !== RX_CRC_ERROR) {
+        if (standby) effectiveRxState |= RX_STANDBY_FLAG
+        if (mtuNegotiated) effectiveRxState |= RX_MTU_NEGOTIATED_FLAG
+      }
       return buildIdleFrame(effectiveRxState, lastRxMsgId)
     }
     const head = queue[0]
@@ -262,14 +305,24 @@ export function createWatchMailbox(maxQueue) {
   }
 
   function handleWrite(rawPacket) {
-    const parsed = parseFrame(rawPacket)
+    const parsed = parseFrame(rawPacket, sessionMaxAttBytes > MAX_ATT_BYTES ? sessionMaxAttBytes : MAX_NEGOTIATED_ATT_BYTES)
     if (!parsed) return { kind: 'invalid' }
     if (parsed.type === TYPE_PHONE_RESET) {
       closing = false
       inbound.reset()
       rxState = RX_IDLE
-      if (queue.length > 0) queue[0].cursor = 0
-      return { kind: 'reset' }
+      const nextAtt = parsed.requestedMaxAttBytes > MAX_ATT_BYTES
+        ? clampMaxAttBytes(parsed.requestedMaxAttBytes)
+        : MAX_ATT_BYTES
+      const nextNegotiated = parsed.requestedMaxAttBytes > MAX_ATT_BYTES
+      if (nextAtt !== sessionMaxAttBytes) {
+        sessionMaxAttBytes = nextAtt
+        repacketizeQueuedMessages(sessionMaxAttBytes)
+      } else if (queue.length > 0) {
+        queue[0].cursor = 0
+      }
+      mtuNegotiated = nextNegotiated
+      return { kind: 'reset', maxAttBytes: sessionMaxAttBytes }
     }
     if (parsed.type === TYPE_PHONE_CURSOR) {
       if (queue.length > 0 && queue[0].msgId === parsed.msgId) {
@@ -319,8 +372,14 @@ export function createWatchMailbox(maxQueue) {
     closing = false
     rxState = RX_IDLE
     lastRxMsgId = 0
+    if (sessionMaxAttBytes !== MAX_ATT_BYTES) {
+      sessionMaxAttBytes = MAX_ATT_BYTES
+      repacketizeQueuedMessages(MAX_ATT_BYTES)
+    } else if (queue.length > 0) {
+      queue[0].cursor = 0
+    }
+    mtuNegotiated = false
     inbound.reset()
-    if (queue.length > 0) queue[0].cursor = 0
   }
 
   function clearAll() {
@@ -339,6 +398,8 @@ export function createWatchMailbox(maxQueue) {
     clearAll,
     isClosing: function () { return closing },
     isStandby: function () { return standby },
+    maxAttBytes: function () { return sessionMaxAttBytes },
+    isMtuNegotiated: function () { return mtuNegotiated },
     pendingCount: function () { return queue.length }
   }
 }

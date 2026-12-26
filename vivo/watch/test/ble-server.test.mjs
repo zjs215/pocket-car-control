@@ -18,13 +18,16 @@ import {
 import {
   ADVERTISE_DATA,
   ADVERTISE_SETTING,
+  CCCD_UUID,
   BACKGROUND_PEER_SILENCE_DISCONNECT_MS,
   DISCONNECT_READVERTISE_MS,
+  MANUAL_PULSE_COOLDOWN_MS,
   HEALTH_INTERVAL_MS,
   PEER_SILENCE_DISCONNECT_MS,
   RESUME_STALE_SESSION_MS,
   READVERTISE_AFTER_MS,
   REOPEN_AFTER_MS,
+  createAppBleHost,
   createBleMailboxServer,
   isMailboxGattRequest
 } from '../src/lib/ble-server-core.mjs'
@@ -43,9 +46,12 @@ function createFakeBleEnvironment(options = {}) {
 
   let readCb = null
   let writeCb = null
+  let descReadCb = null
+  let descWriteCb = null
   let connCb = null
   let lastResponse = null
   let advertiseCount = 0
+  const notifications = []
 
   const gattInstance = {
     addService(svc) {
@@ -74,6 +80,15 @@ function createFakeBleEnvironment(options = {}) {
     unsubscribeCharacteristicRead() { readCb = null },
     subscribeCharacteristicWrite(obj) { writeCb = obj.callback },
     unsubscribeCharacteristicWrite() { writeCb = null },
+    subscribeDescriptorRead(obj) { descReadCb = obj.callback },
+    unsubscribeDescriptorRead() { descReadCb = null },
+    subscribeDescriptorWrite(obj) { descWriteCb = obj.callback },
+    unsubscribeDescriptorWrite() { descWriteCb = null },
+    notifyCharacteristicChanged(deviceId, notifySpec) {
+      notifications.push({ deviceId, notifySpec })
+      events.push(['notify', deviceId, new Uint8Array(notifySpec.characteristicValue).length])
+      return true
+    },
     subscribeConnectStateChange(obj) { connCb = obj.callback },
     unsubscribeConnectStateChange() { connCb = null },
     sendResponse(resp) {
@@ -132,6 +147,23 @@ function createFakeBleEnvironment(options = {}) {
     advance,
     events,
     advertisements,
+    notifications,
+    phoneWriteDescriptor(bytes, transId = 3, characteristicUuid = MAILBOX_UUID, serviceUuid = SERVICE_UUID, deviceId = 'AA:BB:CC:DD:EE:FF') {
+      lastResponse = null
+      if (!descWriteCb) return null
+      const copy = new Uint8Array(bytes)
+      descWriteCb({
+        deviceId,
+        transId,
+        offset: 0,
+        needRsp: true,
+        value: copy.buffer,
+        descriptorUuid: CCCD_UUID,
+        characteristicUuid,
+        serviceUuid
+      })
+      return lastResponse
+    },
     getAddedServiceSpec: () => addedServiceSpec,
     getAdvertiseCount: () => advertiseCount,
     triggerConnectUsingTransId(deviceId, stateCode) {
@@ -475,4 +507,122 @@ test('resumeForeground drops zombie connected state when vivo Health holds ACL o
   assert.equal(server.isConnected(), false)
   assert.equal(env.getAdvertiseCount(), advBeforeTimeout + 1)
   server.close()
+})
+
+test('app-level BLE host preserves active GattServer across page unmount and tears down cleanly on app shutdown', () => {
+  const env = createFakeBleEnvironment()
+  const host = createAppBleHost({
+    ble: env.ble,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+
+  assert.equal(host.boot(), true)
+  assert.equal(host.hasServer(), true)
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  const page1Messages = []
+  const page1Conn = []
+  const page1 = host.attachPageSession({
+    onMessage(t) { page1Messages.push(t) },
+    onConnectionChange(online) { page1Conn.push(online) }
+  })
+  assert.equal(env.getAdvertiseCount(), 1, 'attaching page session must not duplicate startAdvertising')
+
+  env.phoneWrite(buildPhoneResetFrame(), 1, true)
+  assert.equal(page1.isConnected(), true)
+  assert.deepEqual(page1Conn, [true])
+
+  // Simulate Garage page unmount (onDestroy -> pageTransport.close()): keeps GattServer open in standby
+  page1.close()
+  assert.equal(host.hasServer(), true)
+  assert.equal(env.events.some(e => e[0] === 'close'), false, 'page unmount must not close app-level GattServer')
+
+  // Re-mounting page attaches seamlessly to existing connected session
+  const page2Messages = []
+  const page2 = host.attachPageSession({
+    onMessage(t) { page2Messages.push(t) }
+  })
+  assert.equal(page2.isConnected(), true)
+  page2.resumeForeground()
+  assert.equal(page2.isInBackground(), false)
+
+  // App-level shutdown (app.ux onDestroy) closes GattServer cleanly
+  host.shutdown()
+  assert.equal(host.hasServer(), false)
+  assert.equal(env.events.some(e => e[0] === 'close'), true)
+})
+
+test('opt-in enableNotify filters vivo Health CCCD writes strictly by MAILBOX_UUID and pushes notifications', () => {
+  const env = createFakeBleEnvironment()
+  const server = createBleMailboxServer({
+    ble: env.ble,
+    enableNotify: true,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+
+  assert.equal(server.start(), true)
+  const spec = env.getAddedServiceSpec()
+  assert.equal(spec.characteristics[0].descriptors.length, 1)
+  assert.equal(spec.characteristics[0].descriptors[0].descriptorUuid, CCCD_UUID)
+
+  // vivo Health CCCD write on its own characteristic MUST be ignored (zero sendResponse!)
+  const healthDescResp = env.phoneWriteDescriptor([0x01, 0x00], 701, VIVO_HEALTH_CHAR, VIVO_HEALTH_SERVICE, '11:22:33:44:55:66')
+  assert.equal(healthDescResp, null)
+  assert.equal(server.isNotifySubscribed(), false)
+
+  // Pocket Car Control connects with 244B dynamic MTU and enables CCCD notifications on MAILBOX_UUID
+  env.phoneWrite(buildPhoneResetFrame(244), 10, true, MAILBOX_UUID, SERVICE_UUID, 'AA:BB:CC:DD:EE:FF')
+  assert.equal(server.sessionMaxAttBytes(), 244)
+  const ownDescResp = env.phoneWriteDescriptor([0x01, 0x00], 702, MAILBOX_UUID, SERVICE_UUID, 'AA:BB:CC:DD:EE:FF')
+  assert.equal(ownDescResp.status, 0)
+  assert.equal(server.isNotifySubscribed(), true)
+
+  server.sendJson({ v: 1, id: 'hello_n1', type: 'hello', bandApp: '0.9.0' })
+  assert.equal(env.notifications.length, 1)
+  assert.equal(env.notifications[0].deviceId, 'AA:BB:CC:DD:EE:FF')
+  const pushed = new Uint8Array(env.notifications[0].notifySpec.characteristicValue)
+  assert.ok(pushed.length > 20, 'single notified packet carries full >20B hello frame')
+
+  server.close()
+})
+
+test('pulseReconnect emits debounced wakeup advertisements within 30s window and resets stale half-open sessions', () => {
+  const env = createFakeBleEnvironment()
+  const host = createAppBleHost({
+    ble: env.ble,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+  const page = host.attachPageSession({})
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  // Rapid tap within MANUAL_PULSE_COOLDOWN_MS (2.5s) is debounced so shared BLE controller is never spammed
+  env.advance(1000)
+  assert.equal(page.pulseReconnect(), false)
+  assert.equal(env.getAdvertiseCount(), 1)
+
+  // Tapping refresh after >= 2.5s (well inside READVERTISE_AFTER_MS = 30s) emits an immediate wakeup pulse
+  env.advance(MANUAL_PULSE_COOLDOWN_MS)
+  assert.equal(page.pulseReconnect(), true)
+  assert.equal(env.getAdvertiseCount(), 2)
+
+  // While actively connected with fresh phone traffic, pulseReconnect never drops the live session
+  env.phoneWrite(buildPhoneResetFrame(244), 21, true)
+  assert.equal(page.isConnected(), true)
+  env.advance(3000)
+  assert.equal(page.pulseReconnect(), false)
+  assert.equal(page.isConnected(), true)
+
+  // If vivo Health held ACL open after phone app went silent (>= RESUME_STALE_SESSION_MS), pulseReconnect recovers immediately
+  env.advance(RESUME_STALE_SESSION_MS)
+  assert.equal(page.pulseReconnect(), true)
+  assert.equal(page.isConnected(), false)
+  assert.equal(env.getAdvertiseCount(), 3)
+
+  host.shutdown()
 })

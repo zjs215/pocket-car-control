@@ -660,6 +660,10 @@ final class WearableSectionController {
             boolean blueOsBound = app.link.hasBlueOsTarget();
             boolean zeppBound = app.link.hasZeppTarget();
             boolean zeppPending = app.link.hasPendingZeppPair();
+            boolean detectedUnboundBlueOs = mode == WearDeviceMode.AUTO
+                    && !blueOsBound
+                    && !hasConnectedDevice
+                    && !detectedPairedBlueOsSummary().isEmpty();
             String devSummary = WearableCardModel.deviceTileSummary(
                     mode,
                     wearSnap,
@@ -667,9 +671,10 @@ final class WearableSectionController {
                     blueOsBound,
                     blueOsBound ? app.link.blueOsTargetSummary() : "",
                     zeppBound,
-                    zeppBound ? app.link.zeppTargetSummary() : "");
+                    zeppBound ? app.link.zeppTargetSummary() : "",
+                    detectedUnboundBlueOs);
             boolean highlighted = WearableCardModel.isDeviceTileHighlighted(
-                    mode, wearSnap, latestWear, blueOsBound, zeppBound, zeppPending);
+                    mode, wearSnap, latestWear, blueOsBound, zeppBound, zeppPending, detectedUnboundBlueOs);
             deviceTileSummary.setText(devSummary);
             deviceTile.setActivated(highlighted);
             if (highlighted != deviceTileHighlighted) {
@@ -1252,20 +1257,31 @@ final class WearableSectionController {
                 .show();
     }
 
+    private String detectedPairedBlueOsSummary() {
+        List<BlueOsWatchLink.Candidate> likely = BlueOsWatchLink.likelyBondedBlueOsCandidates(activity);
+        if (likely.isEmpty()) return "";
+        if (likely.size() == 1) {
+            String rawName = likely.get(0).name();
+            return (rawName == null || rawName.trim().isEmpty()) ? likely.get(0).displayLabel() : rawName.trim();
+        }
+        return likely.size() + " 台已配对蓝河手表";
+    }
+
     private void updateBlueOsWatchUi(WearDeviceMode mode, boolean serviceRunning, boolean hasConnectedDevice) {
         if (blueOsWatchButton == null || blueOsWatchStatus == null) return;
         boolean bound = app.link.hasBlueOsTarget();
+        String detectedSummary = (mode == WearDeviceMode.AUTO && !bound && !hasConnectedDevice)
+                ? detectedPairedBlueOsSummary() : "";
         boolean showTopCta = WearableCardModel.shouldShowTopLevelBlueOsCta(
-                mode, bound, serviceRunning, hasConnectedDevice);
+                mode, bound, serviceRunning, hasConnectedDevice, detectedSummary);
         if (!showTopCta) {
             blueOsWatchButton.setVisibility(View.GONE);
             blueOsWatchStatus.setVisibility(View.GONE);
             return;
         }
         blueOsWatchButton.setVisibility(View.VISIBLE);
-        blueOsWatchButton.setText(bound
-                ? "蓝河手表 · " + app.link.blueOsTargetSummary()
-                : "选择要连接的蓝河手表");
+        blueOsWatchButton.setText(WearableCardModel.topLevelBlueOsButtonText(
+                mode, bound, bound ? app.link.blueOsTargetSummary() : "", detectedSummary));
         blueOsWatchButton.setActivated(!bound);
         String statusText = app.link.blueOsStatus();
         blueOsWatchStatus.setText(statusText);
@@ -1390,6 +1406,29 @@ final class WearableSectionController {
     }
 
     private void openBlueOsWatchMenu() {
+        if (app.wearDeviceMode() == WearDeviceMode.AUTO && !app.link.hasBlueOsTarget()) {
+            if (!canConnectBluetooth()) {
+                app.setWearDeviceMode(WearDeviceMode.BLUEOS);
+                requestBlueOsBluetoothPermissions();
+                return;
+            }
+            List<BlueOsWatchLink.Candidate> likely = BlueOsWatchLink.likelyBondedBlueOsCandidates(activity);
+            app.setWearDeviceMode(WearDeviceMode.BLUEOS);
+            if (likely.size() == 1) {
+                BlueOsWatchLink.Candidate chosen = likely.get(0);
+                app.link.bindBlueOsWatch(chosen.address(), chosen.name());
+                toast.accept("已切换为蓝河手表模式并绑定 " + chosen.displayLabel() + "，请在手表打开「腕上车控」");
+                if (!app.hasService()) {
+                    requestWearCommunication();
+                } else if (Build.VERSION.SDK_INT >= 31 && !canScanBluetooth()) {
+                    activity.requestPermissions(
+                            new String[]{Manifest.permission.BLUETOOTH_SCAN}, bluetoothRequestCode);
+                }
+                return;
+            }
+            showBlueOsWatchPicker();
+            return;
+        }
         if (!canConnectBluetooth()) {
             requestBlueOsBluetoothPermissions();
             return;

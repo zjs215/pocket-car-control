@@ -6,7 +6,7 @@ import storage from '@blueos.storage.storage'
 import vibrator from '@blueos.hardware.vibrator.vibrator'
 import brightness from '@blueos.hardware.display.brightness'
 import manifest from '../manifest.json'
-import { createBleMailboxServer } from './ble-server-core.mjs'
+import { createAppBleHost } from './ble-server-core.mjs'
 import { createGarageController } from './garage-controller.mjs'
 import { IS_LITE_BUILD } from './lite-flag.mjs'
 
@@ -57,6 +57,16 @@ const brightnessAdapter = {
   }
 }
 
+const appBleHost = createAppBleHost({ ble: bluetooth })
+
+export function bootAppBleHost() {
+  return appBleHost.boot()
+}
+
+export function shutdownAppBleHost() {
+  appBleHost.shutdown()
+}
+
 export function createWatchAppSession(onRender, hostHooks) {
   let controller = null
   const missing = checkRuntimeCapabilities()
@@ -69,23 +79,20 @@ export function createWatchAppSession(onRender, hostHooks) {
     : (typeof hooks.appVersionCode === 'number' ? hooks.appVersionCode : 0)
   const isLite = typeof hooks.lite === 'boolean' ? hooks.lite : IS_LITE_BUILD
 
-  const bleServer = createBleMailboxServer({
-    ble: bluetooth,
-    hooks: {
-      onMessage: function (text) {
-        if (controller) controller.onPhoneMessage(text)
-      },
-      onConnectionChange: function (isOnline) {
-        if (controller) controller.onConnectionChange(isOnline)
-      },
-      onSessionReset: function () {
-        if (controller) controller.onSessionReset()
-      }
+  const pageTransport = appBleHost.attachPageSession({
+    onMessage: function (text) {
+      if (controller) controller.onPhoneMessage(text)
+    },
+    onConnectionChange: function (isOnline) {
+      if (controller) controller.onConnectionChange(isOnline)
+    },
+    onSessionReset: function () {
+      if (controller) controller.onSessionReset()
     }
   })
 
   controller = createGarageController({
-    transport: bleServer,
+    transport: pageTransport,
     storage: storageAdapter,
     haptics: hapticsAdapter,
     brightness: brightnessAdapter,
@@ -102,6 +109,8 @@ export function createWatchAppSession(onRender, hostHooks) {
     }
   })
 
-  bleServer.start()
+  if (pageTransport.isConnected()) {
+    controller.onConnectionChange(true)
+  }
   return controller
 }

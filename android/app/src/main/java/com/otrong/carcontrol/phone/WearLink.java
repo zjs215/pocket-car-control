@@ -222,6 +222,13 @@ final class WearLink {
         }
     }
 
+    void onHostUiForeground() {
+        BlueOsWatchLink blueOs = blueOs();
+        if (blueOs != null) {
+            blueOs.onHostUiForeground();
+        }
+    }
+
     boolean hasZeppTarget() {
         return !prefs.getString(ZeppLoopbackLink.PREF_TOKEN, "").trim().isEmpty();
     }

@@ -8,8 +8,11 @@ import { crc16Ccitt, decodeUtf8, encodeUtf8 } from '../src/lib/utf8.mjs'
 import {
   CURSOR_DONE,
   MAX_ATT_BYTES,
+  MAX_NEGOTIATED_ATT_BYTES,
   MAX_MESSAGE_BYTES,
   RX_DELIVERED,
+  RX_MTU_NEGOTIATED_FLAG,
+  buildPhoneResetFrame,
   TYPE_PHONE_CHUNK,
   TYPE_WATCH_BYE,
   TYPE_WATCH_CHUNK,
@@ -128,4 +131,65 @@ test('cross-language BLE wire vectors match fixture byte-for-byte', () => {
     assert.deepEqual(watchChunks, item.watchChunksHex)
     assert.deepEqual(phoneChunks, item.phoneChunksHex)
   }
+})
+
+test('dynamic MTU negotiation upgrades chunk size up to 244B while preserving 20B compatibility with legacy peers', () => {
+  const largeStatus = JSON.stringify({
+    v: 1,
+    id: 'st_99',
+    type: 'reply',
+    status: 'ready',
+    brand: 'CHANGAN',
+    brandName: '长安引力域',
+    vehicleName: '长安 UNI-Z 智电 iDD',
+    mapped: ['lock', 'unlock', 'climate_toggle', 'find'],
+    available: ['lock', 'unlock', 'climate_toggle', 'find'],
+    note: '共享链路大分片减压回归_' + '车况正常_'.repeat(60)
+  })
+
+  const legacyChunks = packetizeMessage(TYPE_PHONE_CHUNK, 11, largeStatus)
+  const fastChunks = packetizeMessage(TYPE_PHONE_CHUNK, 11, largeStatus, MAX_NEGOTIATED_ATT_BYTES)
+  assert.ok(legacyChunks.length >= 60)
+  assert.ok(
+    fastChunks.length <= 5 && fastChunks.length * 10 < legacyChunks.length,
+    '244B ATT payload must cut chunk count by >90%'
+  )
+
+  const rx = createChunkAssembler(TYPE_PHONE_CHUNK)
+  for (let i = 0; i < fastChunks.length - 1; i++) {
+    assert.equal(rx.accept(fastChunks[i]).status, 'partial')
+  }
+  const done = rx.accept(fastChunks[fastChunks.length - 1])
+  assert.equal(done.status, 'complete')
+  assert.equal(done.text, largeStatus)
+
+  // Mailbox queued BEFORE phone reset re-packetizes automatically when phone negotiates 244B
+  const mailbox = createWatchMailbox(4)
+  mailbox.enqueue(largeStatus)
+  assert.equal(mailbox.readNextPacket().length, MAX_ATT_BYTES, 'defaults to 20B before RESET negotiation')
+
+  const resetRes = mailbox.handleWrite(buildPhoneResetFrame(244))
+  assert.equal(resetRes.kind, 'reset')
+  assert.equal(resetRes.maxAttBytes, 244)
+  assert.equal(mailbox.isMtuNegotiated(), true)
+  assert.equal(mailbox.readNextPacket().length, MAX_NEGOTIATED_ATT_BYTES, 'repacketizes queued head to 244B')
+
+  const watchRx = createChunkAssembler(TYPE_WATCH_CHUNK)
+  let step = watchRx.accept(mailbox.readNextPacket())
+  while (step.status === 'partial') {
+    mailbox.handleWrite(buildPhoneCursorFrame(1, step.nextIndex))
+    step = watchRx.accept(mailbox.readNextPacket())
+  }
+  assert.equal(step.status, 'complete')
+  assert.equal(step.text, largeStatus)
+  mailbox.handleWrite(buildPhoneCursorFrame(1, CURSOR_DONE))
+
+  const negotiatedIdle = parseFrame(mailbox.readNextPacket())
+  assert.equal(negotiatedIdle.type, TYPE_WATCH_IDLE)
+  assert.notEqual(negotiatedIdle.rxState & RX_MTU_NEGOTIATED_FLAG, 0)
+
+  // Legacy 0-arg RESET drops back to 20B cleanly
+  mailbox.handleWrite(buildPhoneResetFrame())
+  assert.equal(mailbox.maxAttBytes(), MAX_ATT_BYTES)
+  assert.equal(mailbox.isMtuNegotiated(), false)
 })
