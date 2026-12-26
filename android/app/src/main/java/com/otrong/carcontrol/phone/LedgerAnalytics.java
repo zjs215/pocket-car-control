@@ -12,10 +12,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Pure-JVM analytics, unit-price telemetry, day timeline grouping, keypad sanitization,
- * and lossless charge-tag codec for Car Ledger 2.0.
+ * and lossless charge/fuel tag codecs for Car Ledger 2.0.
  */
 final class LedgerAnalytics {
     static final String KEY_BACKSPACE = "BACKSPACE";
@@ -25,6 +27,8 @@ final class LedgerAnalytics {
     private static final String TAG_FAST_CHARGE_ALT = "[快充]";
     private static final String TAG_HOME_CHARGE = "[家充]";
     private static final String TAG_FULL_CHARGE = "[充满]";
+    private static final Pattern PEAK_VALLEY_TAG_PATTERN =
+            Pattern.compile("^\\[峰谷\\s+([0-9]+(?:\\.[0-9]{1,3})?)/([0-9]+(?:\\.[0-9]{1,3})?)]");
 
     record MonthPoint(YearMonth month, long cents, int count) {}
 
@@ -45,7 +49,36 @@ final class LedgerAnalytics {
 
     record DayGroup(LocalDate date, String headerLabel, long dayCents, int count, List<LedgerEntry> entries) {}
 
-    record ParsedChargeNote(boolean fastCharge, boolean homeCharge, boolean fullCharge, String cleanNote) {}
+    record ParsedChargeNote(
+            boolean fastCharge,
+            boolean homeCharge,
+            boolean fullCharge,
+            BigDecimal peakKwh,
+            BigDecimal valleyKwh,
+            String cleanNote) {
+
+        boolean hasPeakValley() {
+            return (peakKwh != null && peakKwh.signum() > 0)
+                    || (valleyKwh != null && valleyKwh.signum() > 0);
+        }
+
+        boolean hasBothPeakAndValley() {
+            return peakKwh != null && peakKwh.signum() > 0
+                    && valleyKwh != null && valleyKwh.signum() > 0;
+        }
+
+        boolean hasPeakOnly() {
+            return peakKwh != null && peakKwh.signum() > 0
+                    && (valleyKwh == null || valleyKwh.signum() <= 0);
+        }
+
+        boolean hasValleyOnly() {
+            return valleyKwh != null && valleyKwh.signum() > 0
+                    && (peakKwh == null || peakKwh.signum() <= 0);
+        }
+    }
+
+    record ParsedFuelNote(LedgerPricing.FuelGrade fuelGrade, String cleanNote) {}
 
     private LedgerAnalytics() {}
 
@@ -245,12 +278,14 @@ final class LedgerAnalytics {
 
     static ParsedChargeNote parseChargeNote(String rawNote) {
         if (rawNote == null || rawNote.isEmpty()) {
-            return new ParsedChargeNote(false, false, false, "");
+            return new ParsedChargeNote(false, false, false, null, null, "");
         }
         String rest = rawNote.trim();
         boolean fast = false;
         boolean home = false;
         boolean full = false;
+        BigDecimal peak = null;
+        BigDecimal valley = null;
         boolean matched = true;
         while (matched) {
             matched = false;
@@ -270,15 +305,33 @@ final class LedgerAnalytics {
                 full = true;
                 rest = rest.substring(TAG_FULL_CHARGE.length()).trim();
                 matched = true;
+            } else {
+                Matcher m = PEAK_VALLEY_TAG_PATTERN.matcher(rest);
+                if (m.find()) {
+                    peak = LedgerPricing.parsePositiveQuantityLenient(m.group(1));
+                    valley = LedgerPricing.parsePositiveQuantityLenient(m.group(2));
+                    rest = rest.substring(m.end()).trim();
+                    matched = true;
+                }
             }
         }
         if (fast && home) {
             home = false;
         }
-        return new ParsedChargeNote(fast, home, full, rest);
+        return new ParsedChargeNote(fast, home, full, peak, valley, rest);
     }
 
     static String composeChargeNote(boolean fastCharge, boolean homeCharge, boolean fullCharge, String cleanNote) {
+        return composeChargeNote(fastCharge, homeCharge, fullCharge, null, null, cleanNote);
+    }
+
+    static String composeChargeNote(
+            boolean fastCharge,
+            boolean homeCharge,
+            boolean fullCharge,
+            BigDecimal peakKwh,
+            BigDecimal valleyKwh,
+            String cleanNote) {
         StringBuilder prefix = new StringBuilder();
         if (fastCharge) {
             prefix.append(TAG_FAST_CHARGE);
@@ -287,6 +340,15 @@ final class LedgerAnalytics {
         }
         if (fullCharge) {
             prefix.append(TAG_FULL_CHARGE);
+        }
+        boolean hasPeak = peakKwh != null && peakKwh.signum() > 0;
+        boolean hasValley = valleyKwh != null && valleyKwh.signum() > 0;
+        if (hasPeak || hasValley) {
+            prefix.append("[峰谷 ")
+                    .append(hasPeak ? LedgerPricing.plain(peakKwh) : "0")
+                    .append('/')
+                    .append(hasValley ? LedgerPricing.plain(valleyKwh) : "0")
+                    .append(']');
         }
         String body = cleanNote == null ? "" : cleanNote.trim();
         if (prefix.length() == 0) {
@@ -302,14 +364,68 @@ final class LedgerAnalytics {
         return combined;
     }
 
+    static String formatPeakValleySpec(ParsedChargeNote parsed) {
+        if (parsed == null || !parsed.hasPeakValley()) {
+            return null;
+        }
+        if (parsed.hasBothPeakAndValley()) {
+            return "峰 " + LedgerPricing.plain(parsed.peakKwh())
+                    + " kWh · 谷 " + LedgerPricing.plain(parsed.valleyKwh()) + " kWh";
+        }
+        if (parsed.hasPeakOnly()) {
+            return "峰电 " + LedgerPricing.plain(parsed.peakKwh()) + " kWh";
+        }
+        return "谷电 " + LedgerPricing.plain(parsed.valleyKwh()) + " kWh";
+    }
+
+    static ParsedFuelNote parseFuelNote(String rawNote) {
+        if (rawNote == null || rawNote.isEmpty()) {
+            return new ParsedFuelNote(null, "");
+        }
+        String trimmed = rawNote.trim();
+        for (LedgerPricing.FuelGrade grade : LedgerPricing.FuelGrade.values()) {
+            if (trimmed.startsWith(grade.noteTag)) {
+                String rest = trimmed.substring(grade.noteTag.length()).trim();
+                return new ParsedFuelNote(grade, rest);
+            }
+        }
+        return new ParsedFuelNote(null, rawNote);
+    }
+
+    static String composeFuelNote(LedgerPricing.FuelGrade fuelGrade, String cleanNote) {
+        String body = cleanNote == null ? "" : cleanNote.trim();
+        if (fuelGrade == null) {
+            return body;
+        }
+        if (body.isEmpty()) {
+            return fuelGrade.noteTag;
+        }
+        String combined = fuelGrade.noteTag + " " + body;
+        if (combined.length() > LedgerEntry.MAX_NOTE) {
+            return combined.substring(0, LedgerEntry.MAX_NOTE);
+        }
+        return combined;
+    }
+
     static List<String> extractBadges(LedgerEntry entry) {
-        List<String> badges = new ArrayList<>(3);
+        List<String> badges = new ArrayList<>(4);
         if (entry.category() == LedgerEntry.Category.CHARGE) {
             ParsedChargeNote parsed = parseChargeNote(entry.note());
             if (parsed.fastCharge()) badges.add("超充");
             if (parsed.homeCharge()) badges.add("家充");
+            if (parsed.hasBothPeakAndValley()) {
+                badges.add("峰谷电");
+            } else if (parsed.hasPeakOnly()) {
+                badges.add("峰电");
+            } else if (parsed.hasValleyOnly() && !parsed.homeCharge()) {
+                badges.add("谷电");
+            }
             if (parsed.fullCharge()) badges.add("充满");
         } else if (entry.category() == LedgerEntry.Category.FUEL) {
+            ParsedFuelNote fuelParsed = parseFuelNote(entry.note());
+            if (fuelParsed.fuelGrade() != null) {
+                badges.add(fuelParsed.fuelGrade().shortLabel);
+            }
             if (entry.fullTank()) badges.add("已加满");
             if (entry.lowFuel()) badges.add("亮红灯");
         }
@@ -322,6 +438,10 @@ final class LedgerAnalytics {
         }
         if (entry.category() == LedgerEntry.Category.CHARGE) {
             return parseChargeNote(entry.note()).cleanNote();
+        }
+        if (entry.category() == LedgerEntry.Category.FUEL) {
+            ParsedFuelNote parsedFuel = parseFuelNote(entry.note());
+            return parsedFuel.fuelGrade() != null ? parsedFuel.cleanNote() : entry.note().trim();
         }
         return entry.note().trim();
     }

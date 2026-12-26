@@ -211,9 +211,9 @@ public class LedgerAnalyticsTest {
                 "ic_ledger_bolt.xml", "ic_ledger_home_plug.xml", "ic_ledger_battery_full.xml",
                 "ic_ledger_gauge_full.xml", "ic_ledger_low_fuel.xml", "ic_ledger_discount.xml",
                 "ic_ledger_backspace.xml", "ic_ledger_calendar.xml", "ic_ledger_arrow_next.xml",
-                "ic_ledger_forward.xml"
+                "ic_ledger_forward.xml", "ic_ledger_settings.xml"
         };
-        assertEquals(23, iconFiles.length);
+        assertEquals(24, iconFiles.length);
 
         Path dir = resolveAppPath("src/main/res/drawable");
         var dbf = DocumentBuilderFactory.newInstance();
@@ -334,7 +334,9 @@ public class LedgerAnalyticsTest {
                 "⌫", "⇥", "▾", "‹", "›"
         };
         Path javaDir = resolveAppPath("src/main/java/com/otrong/carcontrol/phone");
-        for (String sourceFile : new String[]{"LedgerEditor.java", "LedgerScreen.java", "LedgerUi.java"}) {
+        for (String sourceFile : new String[]{
+                "LedgerEditor.java", "LedgerScreen.java", "LedgerUi.java",
+                "LedgerPricing.java", "LedgerSettingsSheet.java", "LedgerChargeSessionTracker.java"}) {
             String source = readUtf8(javaDir.resolve(sourceFile));
             for (String token : forbiddenTokens) {
                 assertFalse(sourceFile + " must not contain Emoji/glyph: " + token, source.contains(token));

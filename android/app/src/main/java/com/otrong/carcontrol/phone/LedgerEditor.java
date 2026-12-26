@@ -22,9 +22,12 @@ import android.window.OnBackInvokedDispatcher;
 
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -33,52 +36,115 @@ final class LedgerEditor {
         void submit(LedgerEntry entry, boolean edit, Runnable saved, Consumer<String> failed);
     }
 
-    private enum KeypadSlot { AMOUNT, QUANTITY, DISCOUNT }
+    interface OpenSettings {
+        void open(
+                LedgerPricing.FuelGrade preferredGrade,
+                LedgerSettingsSheet.Slot initialSlot,
+                Consumer<LedgerPricing.Config> onUpdated);
+    }
+
+    record EditorContext(
+            LedgerPricing.Config pricing,
+            VehicleStatus liveVehicleStatus,
+            LedgerChargeSessionTracker.PrefillSuggestion plugSuggestion,
+            Runnable markPlugSuggestionConsumed,
+            OpenSettings openSettings) {
+        static final EditorContext EMPTY = new EditorContext(
+                LedgerPricing.Config.EMPTY, VehicleStatus.EMPTY, null, null, null);
+    }
+
+    private enum KeypadSlot {
+        AMOUNT,
+        QUANTITY,
+        DISCOUNT,
+        PEAK_KWH,
+        VALLEY_KWH,
+        CHARGE_START_PCT,
+        CHARGE_END_PCT,
+        FUEL_START_PCT,
+        FUEL_END_PCT
+    }
 
     private final LedgerUi ui;
     private final LedgerEntry original;
+    private final EditorContext editorContext;
     private final Save save;
     private final Dialog dialog;
     private final EnumMap<LedgerEntry.Category, LedgerUi.CategoryTileView> categories =
             new EnumMap<>(LedgerEntry.Category.class);
+    private final EnumMap<LedgerPricing.FuelGrade, Button> fuelGradeChips =
+            new EnumMap<>(LedgerPricing.FuelGrade.class);
 
     private final LinearLayout sheet, fields, amountPod, slotRow, chargeSceneRow, fuelSceneRow, keypadPanel;
+    private final LinearLayout chargeCalcPanel, plugBannerRow, fuelCalcPanel;
     private final LedgerUi.CategoryBadge heroBadge;
     private final TextView heroCategoryTitle, unitPriceBadge, amountView, errorView;
     private final LinearLayout amountSlotCard, quantitySlotCard, discountSlotCard;
     private final TextView amountSlotLabel, amountSlotValue;
     private final TextView quantitySlotLabel, quantitySlotValue;
     private final TextView discountSlotLabel, discountSlotValue;
-    private final Button nextSlotButton;
 
+    private final TextView plugBannerTextView, chargeRateSummaryView, chargeCalcHintView;
+    private final Button clearPlugBannerBtn, liveChargePctBtn, openChargeSettingsBtn;
+    private final LinearLayout peakSlotCard, valleySlotCard, chargeStartPctCard, chargeEndPctCard;
+    private final TextView peakSlotLabel, peakSlotValue, valleySlotLabel, valleySlotValue;
+    private final TextView chargeStartPctLabel, chargeStartPctValue, chargeEndPctLabel, chargeEndPctValue;
+
+    private final TextView fuelRateSummaryView, fuelCalcHintView;
+    private final Button liveFuelPctBtn, openFuelSettingsBtn;
+    private final LinearLayout fuelStartPctCard, fuelEndPctCard;
+    private final TextView fuelStartPctLabel, fuelStartPctValue, fuelEndPctLabel, fuelEndPctValue;
+
+    private final Button nextSlotButton;
     private final Button fastChargeChip, homeChargeChip, fullChargeChip;
     private final Button fullTankChip, lowFuelChip;
     private final Button todayChip, yesterdayChip, dateButton, savedButton, nextButton;
     private final EditText odometer, note;
 
+    private LedgerPricing.Config pricing;
     private UUID id;
     private LedgerEntry.Category category;
     private LocalDateTime when;
     private String amount = "";
     private String quantityText = "";
     private String discountText = "";
+    private String peakKwhText = "";
+    private String valleyKwhText = "";
+    private String chargeStartPctText = "";
+    private String chargeEndPctText = "";
+    private String fuelStartPctText = "";
+    private String fuelEndPctText = "";
+    private LedgerPricing.FuelGrade selectedFuelGrade;
+    private boolean fuelGradeExplicit;
     private KeypadSlot activeSlot = KeypadSlot.AMOUNT;
+
+    private boolean amountAutoCalculated;
+    private String autoCalcBadgeOverride;
+    private boolean plugPrefillActive;
+    private String activePlugBannerText = "";
 
     private boolean fastCharge, homeCharge, fullCharge;
     private boolean fullTank, lowFuel;
     private final boolean initialFastCharge, initialHomeCharge, initialFullCharge;
+    private final String initialPeakKwhText, initialValleyKwhText;
+    private final LedgerPricing.FuelGrade initialFuelGrade;
     private final String initialCleanNote;
 
-    private boolean slotChanged, dateChanged, categoryChanged, flagsChanged, saving;
+    private boolean userTouched, saving;
 
     LedgerEditor(
             LedgerUi ui,
             LedgerEntry original,
             LedgerEntry.Category preferredCategory,
+            EditorContext contextInfo,
             Save save,
             Runnable dismissed) {
         this.ui = ui;
         this.original = original;
+        this.editorContext = contextInfo == null ? EditorContext.EMPTY : contextInfo;
+        this.pricing = this.editorContext.pricing() == null
+                ? LedgerPricing.Config.EMPTY
+                : this.editorContext.pricing();
         this.save = save;
 
         LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
@@ -91,19 +157,32 @@ final class LedgerEditor {
         quantityText = original == null ? "" : LedgerEntry.decimal(original.quantity());
         discountText = original == null || original.discountCents() == null
                 ? "" : LedgerEntry.amount(original.discountCents());
+        selectedFuelGrade = pricing.activeFuelGrade();
 
         if (original != null && original.category() == LedgerEntry.Category.CHARGE) {
             LedgerAnalytics.ParsedChargeNote parsed = LedgerAnalytics.parseChargeNote(original.note());
             fastCharge = parsed.fastCharge();
             homeCharge = parsed.homeCharge();
             fullCharge = parsed.fullCharge();
+            peakKwhText = parsed.peakKwh() == null ? "" : LedgerPricing.plain(parsed.peakKwh());
+            valleyKwhText = parsed.valleyKwh() == null ? "" : LedgerPricing.plain(parsed.valleyKwh());
             initialCleanNote = parsed.cleanNote();
+        } else if (original != null && original.category() == LedgerEntry.Category.FUEL) {
+            LedgerAnalytics.ParsedFuelNote parsedFuel = LedgerAnalytics.parseFuelNote(original.note());
+            if (parsedFuel.fuelGrade() != null) {
+                selectedFuelGrade = parsedFuel.fuelGrade();
+                fuelGradeExplicit = true;
+            }
+            initialCleanNote = parsedFuel.fuelGrade() != null ? parsedFuel.cleanNote() : original.note();
         } else {
             initialCleanNote = original == null ? "" : original.note();
         }
         initialFastCharge = fastCharge;
         initialHomeCharge = homeCharge;
         initialFullCharge = fullCharge;
+        initialPeakKwhText = peakKwhText;
+        initialValleyKwhText = valleyKwhText;
+        initialFuelGrade = selectedFuelGrade;
         fullTank = original != null && original.fullTank();
         lowFuel = original != null && original.lowFuel();
 
@@ -124,6 +203,12 @@ final class LedgerEditor {
         LinearLayout header = ui.row();
         TextView title = ui.heading(original == null ? "记一笔" : "编辑账目", 19.5f);
         ui.weight(header, title, 0);
+        if (editorContext.openSettings() != null) {
+            Button settingsBtn = ui.mutedButton("账本设置", 0, this::openSettingsFromHeader);
+            settingsBtn.setMinHeight(ui.dp(36));
+            settingsBtn.setMinimumHeight(ui.dp(36));
+            header.addView(settingsBtn);
+        }
         Button closeBtn = ui.mutedButton("取消", 0, this::requestClose);
         closeBtn.setMinHeight(ui.dp(36));
         closeBtn.setMinimumHeight(ui.dp(36));
@@ -138,7 +223,7 @@ final class LedgerEditor {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // 1. Borderless Neutral Tonal Hero Amount Pod (category badge accent + crisp INK display)
+        // 1. Borderless Neutral Tonal Hero Amount Pod
         amountPod = ui.column();
         amountPod.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
         LinearLayout podTop = ui.row();
@@ -159,7 +244,7 @@ final class LedgerEditor {
         ui.clickable(amountPod, 20, () -> focusKeypadSlot(KeypadSlot.AMOUNT));
         ui.add(fields, amountPod, 6);
 
-        // 2. 3-Slot Shared Keypad Focus Strip (Zero IME bounce for Amount / kWh or L / Discount)
+        // 2. 3-Slot Shared Keypad Focus Strip (Amount / kWh or L / Discount)
         slotRow = ui.row();
         amountSlotLabel = ui.text("实付 (¥)", 10.8f, LedgerUi.Tone.MUTED, false);
         amountSlotValue = ui.text("0.00", 14.5f, LedgerUi.Tone.INK, true);
@@ -182,27 +267,170 @@ final class LedgerEditor {
         ui.weight(slotRow, discountSlotCard, 6);
         ui.add(fields, slotRow, 6);
 
+        // 2B. Charge Peak/Valley & Battery Percentage Auto-Calculation Panel
+        chargeCalcPanel = ui.column();
+        plugBannerRow = ui.row();
+        plugBannerRow.setPadding(ui.dp(11), ui.dp(6), ui.dp(8), ui.dp(6));
+        plugBannerRow.setVisibility(View.GONE);
+        plugBannerTextView = ui.text("", 11.4f, LedgerUi.Tone.CHARGE, true);
+        ui.weight(plugBannerRow, plugBannerTextView, 0);
+        clearPlugBannerBtn = ui.mutedButton("清除", 0, this::clearPlugPrefill);
+        clearPlugBannerBtn.setMinHeight(ui.dp(26));
+        clearPlugBannerBtn.setMinimumHeight(ui.dp(26));
+        clearPlugBannerBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), ui.dp(1));
+        clearPlugBannerBtn.setTextSize(11f);
+        plugBannerRow.addView(clearPlugBannerBtn);
+        ui.add(chargeCalcPanel, plugBannerRow, 0);
+
+        LinearLayout chargeCalcHeader = ui.row();
+        chargeRateSummaryView = ui.text("", 11.1f, LedgerUi.Tone.MUTED, false);
+        chargeRateSummaryView.setSingleLine(true);
+        ui.weight(chargeCalcHeader, chargeRateSummaryView, 0);
+        liveChargePctBtn = ui.mutedButton("", 0, this::applyLiveBatteryPercent);
+        liveChargePctBtn.setMinHeight(ui.dp(28));
+        liveChargePctBtn.setMinimumHeight(ui.dp(28));
+        liveChargePctBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), ui.dp(1));
+        liveChargePctBtn.setTextSize(11.1f);
+        liveChargePctBtn.setVisibility(View.GONE);
+        chargeCalcHeader.addView(liveChargePctBtn);
+
+        openChargeSettingsBtn = ui.button("单价与容量", LedgerUi.Action.QUIET, () -> openSettingsSheet(
+                null,
+                !pricing.hasAnyElecPrice() ? LedgerSettingsSheet.Slot.PEAK_ELEC : LedgerSettingsSheet.Slot.BATTERY_KWH));
+        openChargeSettingsBtn.setMinHeight(ui.dp(28));
+        openChargeSettingsBtn.setMinimumHeight(ui.dp(28));
+        openChargeSettingsBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(4), ui.dp(1));
+        openChargeSettingsBtn.setTextSize(11.3f);
+        if (editorContext.openSettings() == null) openChargeSettingsBtn.setVisibility(View.GONE);
+        chargeCalcHeader.addView(openChargeSettingsBtn);
+        ui.add(chargeCalcPanel, chargeCalcHeader, 2);
+
+        LinearLayout peakValleyRow = ui.row();
+        peakSlotLabel = ui.text("峰电 (kWh)", 10.6f, LedgerUi.Tone.MUTED, false);
+        peakSlotLabel.setCompoundDrawablePadding(ui.dp(3.5f));
+        peakSlotLabel.setGravity(Gravity.CENTER_VERTICAL);
+        peakSlotValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        peakSlotCard = buildSlotCard(peakSlotLabel, peakSlotValue, () -> focusKeypadSlot(KeypadSlot.PEAK_KWH));
+
+        valleySlotLabel = ui.text("谷电 (kWh)", 10.6f, LedgerUi.Tone.MUTED, false);
+        valleySlotLabel.setCompoundDrawablePadding(ui.dp(3.5f));
+        valleySlotLabel.setGravity(Gravity.CENTER_VERTICAL);
+        valleySlotValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        valleySlotCard = buildSlotCard(valleySlotLabel, valleySlotValue, () -> focusKeypadSlot(KeypadSlot.VALLEY_KWH));
+
+        ui.weight(peakValleyRow, peakSlotCard, 0);
+        ui.weight(peakValleyRow, valleySlotCard, 6);
+        ui.add(chargeCalcPanel, peakValleyRow, 3);
+
+        LinearLayout chargePctRow = ui.row();
+        chargeStartPctLabel = ui.text("起始电量 (%)", 10.6f, LedgerUi.Tone.MUTED, false);
+        chargeStartPctValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        chargeStartPctCard = buildSlotCard(chargeStartPctLabel, chargeStartPctValue,
+                () -> focusKeypadSlot(KeypadSlot.CHARGE_START_PCT));
+
+        chargeEndPctLabel = ui.text("结束电量 (%)", 10.6f, LedgerUi.Tone.MUTED, false);
+        chargeEndPctValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        chargeEndPctCard = buildSlotCard(chargeEndPctLabel, chargeEndPctValue,
+                () -> focusKeypadSlot(KeypadSlot.CHARGE_END_PCT));
+
+        ui.weight(chargePctRow, chargeStartPctCard, 0);
+        ui.weight(chargePctRow, chargeEndPctCard, 6);
+        ui.add(chargeCalcPanel, chargePctRow, 5);
+
+        chargeCalcHintView = ui.text("", 11.1f, LedgerUi.Tone.ACCENT, false);
+        chargeCalcHintView.setVisibility(View.GONE);
+        ui.add(chargeCalcPanel, chargeCalcHintView, 4);
+        ui.add(fields, chargeCalcPanel, 5);
+
+        // 2C. Fuel Grade, Unit Price & Tank Percentage Auto-Calculation Panel
+        fuelCalcPanel = ui.column();
+        LinearLayout fuelCalcHeader = ui.row();
+        fuelRateSummaryView = ui.text("", 11.1f, LedgerUi.Tone.MUTED, false);
+        fuelRateSummaryView.setSingleLine(true);
+        ui.weight(fuelCalcHeader, fuelRateSummaryView, 0);
+
+        liveFuelPctBtn = ui.mutedButton("", 0, this::applyLiveFuelPercent);
+        liveFuelPctBtn.setMinHeight(ui.dp(28));
+        liveFuelPctBtn.setMinimumHeight(ui.dp(28));
+        liveFuelPctBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), ui.dp(1));
+        liveFuelPctBtn.setTextSize(11.1f);
+        liveFuelPctBtn.setVisibility(View.GONE);
+        fuelCalcHeader.addView(liveFuelPctBtn);
+
+        openFuelSettingsBtn = ui.button("油价与油箱", LedgerUi.Action.QUIET, () -> openSettingsSheet(
+                selectedFuelGrade,
+                !pricing.hasFuelPrice(selectedFuelGrade)
+                        ? LedgerSettingsSheet.Slot.FUEL_PRICE
+                        : LedgerSettingsSheet.Slot.FUEL_TANK_L));
+        openFuelSettingsBtn.setMinHeight(ui.dp(28));
+        openFuelSettingsBtn.setMinimumHeight(ui.dp(28));
+        openFuelSettingsBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(4), ui.dp(1));
+        openFuelSettingsBtn.setTextSize(11.3f);
+        if (editorContext.openSettings() == null) openFuelSettingsBtn.setVisibility(View.GONE);
+        fuelCalcHeader.addView(openFuelSettingsBtn);
+        ui.add(fuelCalcPanel, fuelCalcHeader, 2);
+
+        LinearLayout fuelGradeRow = ui.row();
+        LedgerPricing.FuelGrade[] allGrades = LedgerPricing.FuelGrade.values();
+        for (int i = 0; i < allGrades.length; i++) {
+            LedgerPricing.FuelGrade g = allGrades[i];
+            Button chip = ui.sceneCapsuleChip(g.shortLabel, 0, LedgerEntry.Category.FUEL, () -> selectFuelGrade(g));
+            fuelGradeChips.put(g, chip);
+            ui.weight(fuelGradeRow, chip, i == 0 ? 0 : 5);
+        }
+        ui.add(fuelCalcPanel, fuelGradeRow, 3);
+
+        LinearLayout fuelPctRow = ui.row();
+        fuelStartPctLabel = ui.text("加油前 (%)", 10.6f, LedgerUi.Tone.MUTED, false);
+        fuelStartPctValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        fuelStartPctCard = buildSlotCard(fuelStartPctLabel, fuelStartPctValue,
+                () -> focusKeypadSlot(KeypadSlot.FUEL_START_PCT));
+
+        fuelEndPctLabel = ui.text("加油后 (%)", 10.6f, LedgerUi.Tone.MUTED, false);
+        fuelEndPctValue = ui.text("可选", 13.8f, LedgerUi.Tone.INK, true);
+        fuelEndPctCard = buildSlotCard(fuelEndPctLabel, fuelEndPctValue,
+                () -> focusKeypadSlot(KeypadSlot.FUEL_END_PCT));
+
+        ui.weight(fuelPctRow, fuelStartPctCard, 0);
+        ui.weight(fuelPctRow, fuelEndPctCard, 6);
+        ui.add(fuelCalcPanel, fuelPctRow, 5);
+
+        fuelCalcHintView = ui.text("", 11.1f, LedgerUi.Tone.ACCENT, false);
+        fuelCalcHintView.setVisibility(View.GONE);
+        ui.add(fuelCalcPanel, fuelCalcHintView, 4);
+        ui.add(fields, fuelCalcPanel, 5);
+
         // 3. 5x2 Category Grid with Borderless 30dp Medallion Pedestals (CHARGE #1)
         addCategories(fields);
 
-        // 4. Category-Specific Quick Scene Capsules (borderless single-line glass pills)
+        // 4. Category-Specific Quick Scene Capsules
         chargeSceneRow = ui.row();
         fastChargeChip = ui.sceneCapsuleChip("快充/超充", R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE, () -> {
             fastCharge = !fastCharge;
             if (fastCharge) homeCharge = false;
-            flagsChanged = true;
+            userTouched = true;
             syncSceneChips();
+            updateSlotTexts();
         });
         homeChargeChip = ui.sceneCapsuleChip("家充谷电", R.drawable.ic_ledger_home_plug, LedgerEntry.Category.CHARGE, () -> {
             homeCharge = !homeCharge;
-            if (homeCharge) fastCharge = false;
-            flagsChanged = true;
+            if (homeCharge) {
+                fastCharge = false;
+                onHomeValleyActivated();
+            }
+            userTouched = true;
             syncSceneChips();
+            updateSlotTexts();
         });
         fullChargeChip = ui.sceneCapsuleChip("充至满电", R.drawable.ic_ledger_battery_full, LedgerEntry.Category.CHARGE, () -> {
             fullCharge = !fullCharge;
-            flagsChanged = true;
+            userTouched = true;
+            if (fullCharge && !chargeStartPctText.isEmpty() && chargeEndPctText.isEmpty()) {
+                chargeEndPctText = "100";
+                recalculateFromChargePercentage();
+            }
             syncSceneChips();
+            updateSlotTexts();
         });
         ui.weight(chargeSceneRow, fastChargeChip, 0);
         ui.weight(chargeSceneRow, homeChargeChip, 5);
@@ -212,19 +440,24 @@ final class LedgerEditor {
         fuelSceneRow = ui.row();
         fullTankChip = ui.sceneCapsuleChip("已加满", R.drawable.ic_ledger_gauge_full, LedgerEntry.Category.FUEL, () -> {
             fullTank = !fullTank;
-            flagsChanged = true;
+            userTouched = true;
+            if (fullTank && !fuelStartPctText.isEmpty() && fuelEndPctText.isEmpty()) {
+                fuelEndPctText = "100";
+                recalculateFromFuelPercentage();
+            }
             syncSceneChips();
+            updateSlotTexts();
         });
         lowFuelChip = ui.sceneCapsuleChip("亮红灯", R.drawable.ic_ledger_low_fuel, LedgerEntry.Category.FUEL, () -> {
             lowFuel = !lowFuel;
-            flagsChanged = true;
+            userTouched = true;
             syncSceneChips();
         });
         ui.weight(fuelSceneRow, fullTankChip, 0);
         ui.weight(fuelSceneRow, lowFuelChip, 6);
         ui.add(fields, fuelSceneRow, 6);
 
-        // 5. Quick Date Bar (aligned with HyperOS Blue accent)
+        // 5. Quick Date Bar
         LinearLayout dateRow = ui.row();
         todayChip = ui.chip("今天", () -> setQuickDate(LocalDate.now()));
         todayChip.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
@@ -243,7 +476,7 @@ final class LedgerEditor {
         ui.weight(dateRow, dateButton, 5);
         ui.add(fields, dateRow, 6);
 
-        // 6. Compact Odometer & Note Row (borderless frosted inputs; opens system keyboard only when tapped)
+        // 6. Compact Odometer & Note Row
         LinearLayout extraInputs = ui.row();
         odometer = input("里程 km (选填)", original == null ? "" : LedgerEntry.decimal(original.odometer()), true);
         note = input("备注（如站点、电卡，选填）", initialCleanNote, false);
@@ -254,7 +487,7 @@ final class LedgerEditor {
         extraInputs.addView(note, noteLp);
         ui.add(fields, extraInputs, 6);
 
-        // 7. Borderless Tonal Numeric Keypad with Muted Collapse & HyperOS Blue Slot Advance Pill
+        // 7. Borderless Tonal Numeric Keypad
         keypadPanel = ui.column();
         LinearLayout keypadToolbar = ui.row();
         LinearLayout hideWrap = ui.row();
@@ -293,12 +526,171 @@ final class LedgerEditor {
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         }
 
+        // Apply automatic plug-in SOC pre-fill for new charging records when available
+        if (original == null && category == LedgerEntry.Category.CHARGE && editorContext.plugSuggestion() != null) {
+            applyInitialPlugSuggestion(editorContext.plugSuggestion());
+        }
+
         ui.theme.bind(amountPod, (v, palette) -> styleHeroPodAndSlots(palette));
         updateCategory();
         syncSceneChips();
         updateDateChips();
         updateSlotTexts();
-        focusKeypadSlot(KeypadSlot.AMOUNT);
+        focusKeypadSlot(resolveDefaultInitialSlot());
+    }
+
+    private KeypadSlot resolveDefaultInitialSlot() {
+        if (original != null) {
+            return KeypadSlot.AMOUNT;
+        }
+        if (category == LedgerEntry.Category.CHARGE && plugPrefillActive && chargeEndPctText.isEmpty()) {
+            return KeypadSlot.CHARGE_END_PCT;
+        }
+        if (category == LedgerEntry.Category.FUEL && pricing.hasFuelPrice(selectedFuelGrade) && amount.isEmpty()) {
+            return KeypadSlot.QUANTITY;
+        }
+        return KeypadSlot.AMOUNT;
+    }
+
+    private void applyInitialPlugSuggestion(LedgerChargeSessionTracker.PrefillSuggestion suggestion) {
+        plugPrefillActive = true;
+        activePlugBannerText = suggestion.bannerText();
+        chargeStartPctText = String.valueOf(suggestion.startPercent());
+        if (suggestion.endPercent() != null && suggestion.endPercent() > suggestion.startPercent()) {
+            chargeEndPctText = String.valueOf(suggestion.endPercent());
+            if (suggestion.endPercent() == 100) {
+                fullCharge = true;
+            }
+            recalculateFromChargePercentage();
+        }
+    }
+
+    private void clearPlugPrefill() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        plugPrefillActive = false;
+        activePlugBannerText = "";
+        chargeStartPctText = "";
+        chargeEndPctText = "";
+        peakKwhText = "";
+        valleyKwhText = "";
+        quantityText = "";
+        if (amountAutoCalculated) {
+            amount = "";
+            amountAutoCalculated = false;
+            autoCalcBadgeOverride = null;
+        }
+        updateSlotTexts();
+    }
+
+    private void applyLiveBatteryPercent() {
+        VehicleStatus st = editorContext.liveVehicleStatus();
+        if (st == null || st.electricPercent() == null) return;
+        int soc = st.electricPercent();
+        if (soc < 0 || soc > 100) return;
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        userTouched = true;
+
+        BigDecimal start = LedgerPricing.parsePositiveQuantityLenient(chargeStartPctText);
+        boolean startValidZero = "0".equals(chargeStartPctText.trim());
+        if (activeSlot == KeypadSlot.CHARGE_START_PCT
+                || (chargeStartPctText.isEmpty() && activeSlot != KeypadSlot.CHARGE_END_PCT)) {
+            chargeStartPctText = String.valueOf(soc);
+            focusKeypadSlot(KeypadSlot.CHARGE_END_PCT);
+        } else if ((start != null && BigDecimal.valueOf(soc).compareTo(start) > 0) || startValidZero) {
+            chargeEndPctText = String.valueOf(soc);
+            if (soc == 100) fullCharge = true;
+        } else {
+            chargeEndPctText = String.valueOf(soc);
+        }
+        recalculateFromChargePercentage();
+        syncSceneChips();
+        updateSlotTexts();
+    }
+
+    private void applyLiveFuelPercent() {
+        VehicleStatus st = editorContext.liveVehicleStatus();
+        if (st == null || st.fuelPercent() == null) return;
+        int pct = st.fuelPercent();
+        if (pct < 0 || pct > 100) return;
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        userTouched = true;
+
+        if (activeSlot == KeypadSlot.FUEL_START_PCT
+                || (fuelStartPctText.isEmpty() && activeSlot != KeypadSlot.FUEL_END_PCT)) {
+            fuelStartPctText = String.valueOf(pct);
+            focusKeypadSlot(KeypadSlot.FUEL_END_PCT);
+        } else {
+            fuelEndPctText = String.valueOf(pct);
+            if (pct == 100) fullTank = true;
+        }
+        recalculateFromFuelPercentage();
+        syncSceneChips();
+        updateSlotTexts();
+    }
+
+    private void openSettingsFromHeader() {
+        if (category == LedgerEntry.Category.FUEL) {
+            openSettingsSheet(selectedFuelGrade, LedgerSettingsSheet.Slot.FUEL_PRICE);
+        } else {
+            openSettingsSheet(null, LedgerSettingsSheet.Slot.PEAK_ELEC);
+        }
+    }
+
+    private void openSettingsSheet(LedgerPricing.FuelGrade preferredGrade, LedgerSettingsSheet.Slot initialSlot) {
+        if (editorContext.openSettings() == null) return;
+        editorContext.openSettings().open(preferredGrade, initialSlot, updated -> {
+            this.pricing = updated == null ? LedgerPricing.Config.EMPTY : updated;
+            if (!fuelGradeExplicit) {
+                selectedFuelGrade = this.pricing.activeFuelGrade();
+            }
+            recalculateAfterPricingConfigUpdate();
+            syncSceneChips();
+            updateSlotTexts();
+        });
+    }
+
+    private void recalculateAfterPricingConfigUpdate() {
+        if (category == LedgerEntry.Category.CHARGE) {
+            if (!chargeStartPctText.isEmpty() && !chargeEndPctText.isEmpty()) {
+                recalculateFromChargePercentage();
+            } else if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
+                recalculateFromPeakValley();
+            }
+        } else if (category == LedgerEntry.Category.FUEL) {
+            if (!fuelStartPctText.isEmpty() && !fuelEndPctText.isEmpty()) {
+                recalculateFromFuelPercentage();
+            } else if (!quantityText.isEmpty() && (original == null || amountAutoCalculated || amount.isEmpty())) {
+                recalculateFuelAmountFromQuantity();
+            }
+        }
+    }
+
+    private void selectFuelGrade(LedgerPricing.FuelGrade grade) {
+        if (selectedFuelGrade != grade || !fuelGradeExplicit) {
+            sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            selectedFuelGrade = grade;
+            fuelGradeExplicit = true;
+            userTouched = true;
+            if (!quantityText.isEmpty() && (original == null || amountAutoCalculated || amount.isEmpty())) {
+                recalculateFuelAmountFromQuantity();
+            }
+            updateSlotTexts();
+        }
+    }
+
+    private void onHomeValleyActivated() {
+        if (!chargeStartPctText.isEmpty() && !chargeEndPctText.isEmpty() && pricing.hasBatteryCapacity()) {
+            recalculateFromChargePercentage();
+            return;
+        }
+        if (peakKwhText.isEmpty() && valleyKwhText.isEmpty()) {
+            if (!quantityText.isEmpty()) {
+                valleyKwhText = quantityText;
+                recalculateFromPeakValley();
+            } else if (pricing.hasValleyElecPrice()) {
+                focusKeypadSlot(KeypadSlot.VALLEY_KWH);
+            }
+        }
     }
 
     void show() {
@@ -328,6 +720,17 @@ final class LedgerEditor {
         if (slot == KeypadSlot.QUANTITY && !category.hasQuantity()) {
             slot = KeypadSlot.AMOUNT;
         }
+        if ((slot == KeypadSlot.PEAK_KWH
+                || slot == KeypadSlot.VALLEY_KWH
+                || slot == KeypadSlot.CHARGE_START_PCT
+                || slot == KeypadSlot.CHARGE_END_PCT)
+                && category != LedgerEntry.Category.CHARGE) {
+            slot = KeypadSlot.AMOUNT;
+        }
+        if ((slot == KeypadSlot.FUEL_START_PCT || slot == KeypadSlot.FUEL_END_PCT)
+                && category != LedgerEntry.Category.FUEL) {
+            slot = KeypadSlot.AMOUNT;
+        }
         activeSlot = slot;
         odometer.clearFocus();
         note.clearFocus();
@@ -337,26 +740,33 @@ final class LedgerEditor {
     }
 
     private void advanceKeypadSlot() {
-        if (activeSlot == KeypadSlot.AMOUNT) {
-            focusKeypadSlot(category.hasQuantity() ? KeypadSlot.QUANTITY : KeypadSlot.DISCOUNT);
-        } else if (activeSlot == KeypadSlot.QUANTITY) {
-            focusKeypadSlot(KeypadSlot.DISCOUNT);
-        } else {
-            focusKeypadSlot(KeypadSlot.AMOUNT);
+        switch (activeSlot) {
+            case CHARGE_START_PCT -> focusKeypadSlot(KeypadSlot.CHARGE_END_PCT);
+            case CHARGE_END_PCT -> focusKeypadSlot(KeypadSlot.PEAK_KWH);
+            case PEAK_KWH -> focusKeypadSlot(KeypadSlot.VALLEY_KWH);
+            case VALLEY_KWH -> focusKeypadSlot(KeypadSlot.DISCOUNT);
+            case FUEL_START_PCT -> focusKeypadSlot(KeypadSlot.FUEL_END_PCT);
+            case FUEL_END_PCT -> focusKeypadSlot(KeypadSlot.DISCOUNT);
+            case AMOUNT -> focusKeypadSlot(category.hasQuantity() ? KeypadSlot.QUANTITY : KeypadSlot.DISCOUNT);
+            case QUANTITY -> focusKeypadSlot(KeypadSlot.DISCOUNT);
+            case DISCOUNT -> focusKeypadSlot(KeypadSlot.AMOUNT);
         }
     }
 
     private void syncNextSlotButton() {
-        String nextLabel;
-        if (activeSlot == KeypadSlot.AMOUNT) {
-            nextLabel = category.hasQuantity()
+        String nextLabel = switch (activeSlot) {
+            case CHARGE_START_PCT -> "填结束%";
+            case CHARGE_END_PCT -> "填峰电";
+            case PEAK_KWH -> "填谷电";
+            case VALLEY_KWH -> "填优惠";
+            case FUEL_START_PCT -> "填加油后%";
+            case FUEL_END_PCT -> "填优惠";
+            case AMOUNT -> category.hasQuantity()
                     ? ("填" + (category == LedgerEntry.Category.CHARGE ? "充电量" : "加油量"))
                     : "填优惠";
-        } else if (activeSlot == KeypadSlot.QUANTITY) {
-            nextLabel = "填优惠";
-        } else {
-            nextLabel = "回实付";
-        }
+            case QUANTITY -> "填优惠";
+            case DISCOUNT -> "回实付";
+        };
         nextSlotButton.setText(nextLabel);
     }
 
@@ -374,6 +784,10 @@ final class LedgerEditor {
                 0));
         amountView.setTextColor(amount.isEmpty() ? colors.muted() : colors.ink());
 
+        int chargeColor = LedgerEntry.Category.CHARGE.colorForDay(day);
+        plugBannerRow.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
+                chargeColor, day, glass, false, ui.dp(14), density));
+
         styleSingleSlot(amountSlotCard, amountSlotLabel, amountSlotValue,
                 0, activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), focusAccent, colors, day, glass, density);
         int qtyIcon = category == LedgerEntry.Category.CHARGE ? R.drawable.ic_ledger_bolt : R.drawable.ic_ledger_fuel;
@@ -382,6 +796,34 @@ final class LedgerEditor {
         styleSingleSlot(discountSlotCard, discountSlotLabel, discountSlotValue,
                 R.drawable.ic_ledger_discount, activeSlot == KeypadSlot.DISCOUNT, discountText.isEmpty(),
                 focusAccent, colors, day, glass, density);
+
+        styleSingleSlot(peakSlotCard, peakSlotLabel, peakSlotValue,
+                R.drawable.ic_ledger_bolt, activeSlot == KeypadSlot.PEAK_KWH, peakKwhText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+        styleSingleSlot(valleySlotCard, valleySlotLabel, valleySlotValue,
+                R.drawable.ic_ledger_home_plug, activeSlot == KeypadSlot.VALLEY_KWH, valleyKwhText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+        styleSingleSlot(chargeStartPctCard, chargeStartPctLabel, chargeStartPctValue,
+                0, activeSlot == KeypadSlot.CHARGE_START_PCT, chargeStartPctText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+        styleSingleSlot(chargeEndPctCard, chargeEndPctLabel, chargeEndPctValue,
+                0, activeSlot == KeypadSlot.CHARGE_END_PCT, chargeEndPctText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+
+        styleSingleSlot(fuelStartPctCard, fuelStartPctLabel, fuelStartPctValue,
+                0, activeSlot == KeypadSlot.FUEL_START_PCT, fuelStartPctText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+        styleSingleSlot(fuelEndPctCard, fuelEndPctLabel, fuelEndPctValue,
+                0, activeSlot == KeypadSlot.FUEL_END_PCT, fuelEndPctText.isEmpty(),
+                focusAccent, colors, day, glass, density);
+
+        for (Map.Entry<LedgerPricing.FuelGrade, Button> e : fuelGradeChips.entrySet()) {
+            Button btn = e.getValue();
+            boolean sel = e.getKey() == selectedFuelGrade;
+            btn.setActivated(sel);
+            btn.setSelected(sel);
+            ui.styleSceneCapsule(btn, 0, LedgerEntry.Category.FUEL, rawPalette);
+        }
 
         unitPriceBadge.setTextColor(catColor);
         unitPriceBadge.setBackground(LedgerUi.FrostedGlassPodDrawable.badge(
@@ -438,12 +880,28 @@ final class LedgerEditor {
                 LedgerUi.CategoryTileView tile = ui.categoryTile(value.shortLabel(), value, () -> {
                     if (category != value) {
                         sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        categoryChanged = true;
+                        userTouched = true;
                         if (category.hasQuantity()) {
                             quantityText = "";
+                            peakKwhText = "";
+                            valleyKwhText = "";
+                            chargeStartPctText = "";
+                            chargeEndPctText = "";
+                            fuelStartPctText = "";
+                            fuelEndPctText = "";
+                            if (amountAutoCalculated) {
+                                amount = "";
+                                amountAutoCalculated = false;
+                                autoCalcBadgeOverride = null;
+                            }
                         }
                         category = value;
-                        if (!category.hasQuantity() && activeSlot == KeypadSlot.QUANTITY) {
+                        if (category == LedgerEntry.Category.FUEL
+                                && original == null
+                                && amount.isEmpty()
+                                && pricing.hasFuelPrice(selectedFuelGrade)) {
+                            activeSlot = KeypadSlot.QUANTITY;
+                        } else if (!isSlotValidForCategory(activeSlot)) {
                             activeSlot = KeypadSlot.AMOUNT;
                         }
                         updateCategory();
@@ -457,6 +915,15 @@ final class LedgerEditor {
         }
     }
 
+    private boolean isSlotValidForCategory(KeypadSlot slot) {
+        return switch (slot) {
+            case AMOUNT, DISCOUNT -> true;
+            case QUANTITY -> category.hasQuantity();
+            case PEAK_KWH, VALLEY_KWH, CHARGE_START_PCT, CHARGE_END_PCT -> category == LedgerEntry.Category.CHARGE;
+            case FUEL_START_PCT, FUEL_END_PCT -> category == LedgerEntry.Category.FUEL;
+        };
+    }
+
     private void updateCategory() {
         categories.forEach((type, tile) -> tile.setTileSelected(type == category));
         heroBadge.setCategory(category);
@@ -468,8 +935,12 @@ final class LedgerEditor {
             String qLabel = category == LedgerEntry.Category.CHARGE ? "充电量 (kWh)" : "加油量 (L)";
             quantitySlotLabel.setText(qLabel);
         }
-        chargeSceneRow.setVisibility(category == LedgerEntry.Category.CHARGE ? View.VISIBLE : View.GONE);
-        fuelSceneRow.setVisibility(category == LedgerEntry.Category.FUEL ? View.VISIBLE : View.GONE);
+        boolean isCharge = category == LedgerEntry.Category.CHARGE;
+        boolean isFuel = category == LedgerEntry.Category.FUEL;
+        chargeCalcPanel.setVisibility(isCharge ? View.VISIBLE : View.GONE);
+        fuelCalcPanel.setVisibility(isFuel ? View.VISIBLE : View.GONE);
+        chargeSceneRow.setVisibility(isCharge ? View.VISIBLE : View.GONE);
+        fuelSceneRow.setVisibility(isFuel ? View.VISIBLE : View.GONE);
         syncNextSlotButton();
         styleHeroPodAndSlots(ui.currentPalette());
     }
@@ -518,7 +989,7 @@ final class LedgerEditor {
                 : InputType.TYPE_CLASS_TEXT);
         field.setMaxLines(1);
         field.setSingleLine(true);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(numeric ? 12 : LedgerEntry.MAX_NOTE - 24)});
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(numeric ? 12 : LedgerEntry.MAX_NOTE - 48)});
         ui.dialogs.styleInput(field);
         field.setMinHeight(ui.dp(42));
         field.setMinimumHeight(ui.dp(42));
@@ -538,7 +1009,7 @@ final class LedgerEditor {
 
     private void setQuickDate(LocalDate target) {
         when = LocalDateTime.of(target, when.toLocalTime());
-        dateChanged = true;
+        userTouched = true;
         updateDateChips();
     }
 
@@ -558,7 +1029,7 @@ final class LedgerEditor {
     private void pickWhen() {
         MiuixDateTimeSheet.showDateTimePicker(ui.dialogs, "选择记账时间", when, picked -> {
             when = picked;
-            dateChanged = true;
+            userTouched = true;
             updateDateChips();
         });
     }
@@ -595,32 +1066,242 @@ final class LedgerEditor {
     }
 
     private void clearActiveSlot() {
-        slotChanged = true;
-        switch (activeSlot) {
-            case AMOUNT -> amount = "";
-            case QUANTITY -> quantityText = "";
-            case DISCOUNT -> discountText = "";
-        }
+        userTouched = true;
+        applySlotMutation(activeSlot, "");
         updateSlotTexts();
     }
 
     private void enter(String key) {
-        boolean threeDecimals = activeSlot == KeypadSlot.QUANTITY;
         String current = switch (activeSlot) {
             case AMOUNT -> amount;
             case QUANTITY -> quantityText;
             case DISCOUNT -> discountText;
+            case PEAK_KWH -> peakKwhText;
+            case VALLEY_KWH -> valleyKwhText;
+            case CHARGE_START_PCT -> chargeStartPctText;
+            case CHARGE_END_PCT -> chargeEndPctText;
+            case FUEL_START_PCT -> fuelStartPctText;
+            case FUEL_END_PCT -> fuelEndPctText;
         };
-        String next = LedgerAnalytics.applyKeypadKey(current, key, threeDecimals);
+        boolean isPercent = activeSlot == KeypadSlot.CHARGE_START_PCT
+                || activeSlot == KeypadSlot.CHARGE_END_PCT
+                || activeSlot == KeypadSlot.FUEL_START_PCT
+                || activeSlot == KeypadSlot.FUEL_END_PCT;
+        boolean threeDecimals = activeSlot == KeypadSlot.QUANTITY
+                || activeSlot == KeypadSlot.PEAK_KWH
+                || activeSlot == KeypadSlot.VALLEY_KWH;
+        String next = isPercent
+                ? LedgerPricing.applyPercentKeypadKey(current, key)
+                : LedgerAnalytics.applyKeypadKey(current, key, threeDecimals);
         if (next == null) return;
-        slotChanged = true;
-        switch (activeSlot) {
-            case AMOUNT -> amount = next;
-            case QUANTITY -> quantityText = next;
-            case DISCOUNT -> discountText = next;
-        }
+        userTouched = true;
+        applySlotMutation(activeSlot, next);
         updateSlotTexts();
         errorView.setVisibility(View.GONE);
+    }
+
+    private void applySlotMutation(KeypadSlot slot, String next) {
+        switch (slot) {
+            case AMOUNT -> {
+                amount = next;
+                amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+            }
+            case QUANTITY -> {
+                quantityText = next;
+                if (category == LedgerEntry.Category.CHARGE) {
+                    chargeStartPctText = "";
+                    chargeEndPctText = "";
+                    if (homeCharge && pricing.hasValleyElecPrice() && peakKwhText.isEmpty()) {
+                        valleyKwhText = next;
+                        recalculateFromPeakValley();
+                    } else {
+                        peakKwhText = "";
+                        valleyKwhText = "";
+                        autoCalcBadgeOverride = null;
+                    }
+                } else if (category == LedgerEntry.Category.FUEL) {
+                    fuelStartPctText = "";
+                    fuelEndPctText = "";
+                    recalculateFuelAmountFromQuantity();
+                }
+            }
+            case DISCOUNT -> {
+                discountText = next;
+                if (amountAutoCalculated) {
+                    if (category == LedgerEntry.Category.FUEL) {
+                        recalculateFuelAmountFromQuantity();
+                    } else if (category == LedgerEntry.Category.CHARGE) {
+                        recalculateFromPeakValley();
+                    }
+                }
+            }
+            case PEAK_KWH -> {
+                peakKwhText = next;
+                fastCharge = false;
+                syncSceneChips();
+                reconcilePeakValleyEdit(true);
+            }
+            case VALLEY_KWH -> {
+                valleyKwhText = next;
+                fastCharge = false;
+                syncSceneChips();
+                reconcilePeakValleyEdit(false);
+            }
+            case CHARGE_START_PCT -> {
+                chargeStartPctText = next;
+                recalculateFromChargePercentage();
+            }
+            case CHARGE_END_PCT -> {
+                chargeEndPctText = next;
+                if ("100".equals(next)) {
+                    fullCharge = true;
+                    syncSceneChips();
+                }
+                recalculateFromChargePercentage();
+            }
+            case FUEL_START_PCT -> {
+                fuelStartPctText = next;
+                recalculateFromFuelPercentage();
+            }
+            case FUEL_END_PCT -> {
+                fuelEndPctText = next;
+                if ("100".equals(next)) {
+                    fullTank = true;
+                    syncSceneChips();
+                }
+                recalculateFromFuelPercentage();
+            }
+        }
+    }
+
+    private void reconcilePeakValleyEdit(boolean editedPeak) {
+        LedgerPricing.QuantityCalcResult pctRes = LedgerPricing.computeQuantityFromPercent(
+                chargeStartPctText, chargeEndPctText, pricing.batteryCapacityKwh(), "电池度数");
+        if (pctRes.valid() && pctRes.quantity() != null) {
+            LedgerPricing.PeakValleySplit split = LedgerPricing.adjustRemainderForFixedTotal(
+                    pctRes.quantity(), editedPeak ? peakKwhText : valleyKwhText, editedPeak);
+            if (split != null) {
+                peakKwhText = split.peakKwhText();
+                valleyKwhText = split.valleyKwhText();
+                recalculateFromPeakValley();
+                return;
+            }
+            chargeStartPctText = "";
+            chargeEndPctText = "";
+        }
+        recalculateFromPeakValley();
+    }
+
+    private void recalculateFromChargePercentage() {
+        LedgerPricing.QuantityCalcResult res = LedgerPricing.computeQuantityFromPercent(
+                chargeStartPctText, chargeEndPctText, pricing.batteryCapacityKwh(), "电池度数");
+        if (!res.valid() || res.quantity() == null) {
+            if (chargeStartPctText.isEmpty() || chargeEndPctText.isEmpty()) {
+                if (amountAutoCalculated) {
+                    peakKwhText = "";
+                    valleyKwhText = "";
+                    quantityText = "";
+                    amount = "";
+                    amountAutoCalculated = false;
+                    autoCalcBadgeOverride = null;
+                }
+            }
+            return;
+        }
+        quantityText = LedgerPricing.plain(res.quantity());
+        if (fastCharge) {
+            peakKwhText = "";
+            valleyKwhText = "";
+            autoCalcBadgeOverride = null;
+            return;
+        }
+        LedgerPricing.PeakValleySplit split = LedgerPricing.allocatePercentTotalToPeakValley(
+                res.quantity(),
+                peakKwhText,
+                valleyKwhText,
+                pricing.peakElecPrice(),
+                pricing.valleyElecPrice(),
+                false,
+                homeCharge);
+        peakKwhText = split.peakKwhText();
+        valleyKwhText = split.valleyKwhText();
+        if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
+            recalculateFromPeakValley();
+        }
+    }
+
+    private void recalculateFromPeakValley() {
+        LedgerPricing.AutoCalcResult calc = LedgerPricing.computePeakValleyCharge(
+                peakKwhText,
+                valleyKwhText,
+                pricing.peakElecPrice(),
+                pricing.valleyElecPrice(),
+                discountText);
+        if (calc.totalQuantity() != null && calc.totalQuantity().signum() > 0) {
+            quantityText = LedgerPricing.plain(calc.totalQuantity());
+        } else if (peakKwhText.isEmpty() && valleyKwhText.isEmpty()) {
+            if (chargeStartPctText.isEmpty() && chargeEndPctText.isEmpty()) {
+                quantityText = "";
+            }
+            if (amountAutoCalculated) {
+                amount = "";
+                amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+            }
+            return;
+        }
+        if (calc.active()) {
+            amount = calc.formattedAmount();
+            amountAutoCalculated = true;
+            String liveUnit = LedgerAnalytics.formatLiveUnitPrice(LedgerEntry.Category.CHARGE, amount, quantityText);
+            boolean both = !peakKwhText.isEmpty() && !valleyKwhText.isEmpty();
+            String prefix = both ? "峰谷算费" : (!valleyKwhText.isEmpty() ? "谷电算费" : "峰电算费");
+            autoCalcBadgeOverride = liveUnit != null ? (prefix + " · " + liveUnit) : prefix;
+        }
+    }
+
+    private void recalculateFromFuelPercentage() {
+        LedgerPricing.QuantityCalcResult res = LedgerPricing.computeQuantityFromPercent(
+                fuelStartPctText, fuelEndPctText, pricing.fuelTankCapacityLiters(), "油箱容积");
+        if (!res.valid() || res.quantity() == null) {
+            if ((fuelStartPctText.isEmpty() || fuelEndPctText.isEmpty()) && amountAutoCalculated) {
+                quantityText = "";
+                amount = "";
+                amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+            }
+            return;
+        }
+        quantityText = LedgerPricing.plain(res.quantity());
+        recalculateFuelAmountFromQuantity();
+    }
+
+    private void recalculateFuelAmountFromQuantity() {
+        BigDecimal price = pricing.fuelPrice(selectedFuelGrade);
+        if (price == null || price.signum() <= 0) {
+            if (amountAutoCalculated) {
+                amount = "";
+                amountAutoCalculated = false;
+            }
+            autoCalcBadgeOverride = null;
+            return;
+        }
+        if (quantityText.trim().isEmpty()) {
+            if (amountAutoCalculated) {
+                amount = "";
+                amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+            }
+            return;
+        }
+        LedgerPricing.AutoCalcResult calc = LedgerPricing.computeFuelAmount(quantityText, price, discountText);
+        if (calc.active()) {
+            amount = calc.formattedAmount();
+            amountAutoCalculated = true;
+            fuelGradeExplicit = true;
+            autoCalcBadgeOverride = selectedFuelGrade.shortLabel + " · ¥" + LedgerPricing.plain(price) + "/L 自动算费";
+        }
     }
 
     private void updateSlotTexts() {
@@ -636,9 +1317,79 @@ final class LedgerEditor {
         }
         discountSlotValue.setText(discountText.isEmpty() ? "可选" : "¥" + discountText);
 
-        String liveUnit = LedgerAnalytics.formatLiveUnitPrice(category, amount, quantityText);
-        if (liveUnit != null) {
-            unitPriceBadge.setText(liveUnit);
+        // Charge auto-calc panel texts
+        if (plugPrefillActive && !activePlugBannerText.isEmpty()) {
+            plugBannerTextView.setText(activePlugBannerText);
+            plugBannerRow.setVisibility(View.VISIBLE);
+        } else {
+            plugBannerRow.setVisibility(View.GONE);
+        }
+
+        chargeRateSummaryView.setText(pricing.formatChargeSummary());
+        VehicleStatus live = editorContext.liveVehicleStatus();
+        if (!plugPrefillActive && live != null && live.electricPercent() != null
+                && live.electricPercent() >= 0 && live.electricPercent() <= 100) {
+            liveChargePctBtn.setText("当前 " + live.electricPercent() + "%");
+            liveChargePctBtn.setVisibility(View.VISIBLE);
+        } else {
+            liveChargePctBtn.setVisibility(View.GONE);
+        }
+
+        peakSlotLabel.setText(pricing.hasPeakElecPrice()
+                ? ("峰电 (¥" + LedgerPricing.plain(pricing.peakElecPrice()) + ")")
+                : "峰电 (kWh)");
+        valleySlotLabel.setText(pricing.hasValleyElecPrice()
+                ? ("谷电 (¥" + LedgerPricing.plain(pricing.valleyElecPrice()) + ")")
+                : "谷电 (kWh)");
+        peakSlotValue.setText(peakKwhText.isEmpty() ? "可选" : peakKwhText + " kWh");
+        valleySlotValue.setText(valleyKwhText.isEmpty() ? "可选" : valleyKwhText + " kWh");
+        chargeStartPctValue.setText(chargeStartPctText.isEmpty() ? "可选" : chargeStartPctText + "%");
+        chargeEndPctValue.setText(chargeEndPctText.isEmpty() ? "可选" : chargeEndPctText + "%");
+
+        String chargeHint = resolveChargeInlineHint();
+        if (chargeHint != null) {
+            chargeCalcHintView.setText(chargeHint);
+            chargeCalcHintView.setVisibility(View.VISIBLE);
+        } else {
+            chargeCalcHintView.setVisibility(View.GONE);
+        }
+
+        // Fuel auto-calc panel texts
+        BigDecimal selFuelPrice = pricing.fuelPrice(selectedFuelGrade);
+        String fuelSummary = selectedFuelGrade.shortLabel
+                + (selFuelPrice != null ? (" ¥" + LedgerPricing.plain(selFuelPrice) + "/L") : " 油价未设")
+                + (pricing.hasFuelTankCapacity()
+                        ? (" · 油箱 " + LedgerPricing.plain(pricing.fuelTankCapacityLiters()) + " L")
+                        : " · 油箱未设");
+        fuelRateSummaryView.setText(fuelSummary);
+        if (live != null && live.fuelPercent() != null
+                && live.fuelPercent() >= 0 && live.fuelPercent() <= 100) {
+            liveFuelPctBtn.setText("当前 " + live.fuelPercent() + "%");
+            liveFuelPctBtn.setVisibility(View.VISIBLE);
+        } else {
+            liveFuelPctBtn.setVisibility(View.GONE);
+        }
+        for (Map.Entry<LedgerPricing.FuelGrade, Button> e : fuelGradeChips.entrySet()) {
+            LedgerPricing.FuelGrade g = e.getKey();
+            BigDecimal gp = pricing.fuelPrice(g);
+            e.getValue().setText(gp != null ? (g.shortLabel + "·" + LedgerPricing.plain(gp)) : g.shortLabel);
+        }
+        fuelStartPctValue.setText(fuelStartPctText.isEmpty() ? "可选" : fuelStartPctText + "%");
+        fuelEndPctValue.setText(fuelEndPctText.isEmpty() ? "可选" : fuelEndPctText + "%");
+
+        String fuelHint = resolveFuelInlineHint();
+        if (fuelHint != null) {
+            fuelCalcHintView.setText(fuelHint);
+            fuelCalcHintView.setVisibility(View.VISIBLE);
+        } else {
+            fuelCalcHintView.setVisibility(View.GONE);
+        }
+
+        String badgeText = amountAutoCalculated && autoCalcBadgeOverride != null
+                ? autoCalcBadgeOverride
+                : LedgerAnalytics.formatLiveUnitPrice(category, amount, quantityText);
+        if (badgeText != null) {
+            unitPriceBadge.setText(badgeText);
             unitPriceBadge.setVisibility(View.VISIBLE);
         } else {
             unitPriceBadge.setVisibility(View.GONE);
@@ -646,16 +1397,55 @@ final class LedgerEditor {
         styleHeroPodAndSlots(ui.currentPalette());
     }
 
+    private String resolveChargeInlineHint() {
+        if (!chargeStartPctText.isEmpty() && !chargeEndPctText.isEmpty()) {
+            LedgerPricing.QuantityCalcResult pctRes = LedgerPricing.computeQuantityFromPercent(
+                    chargeStartPctText, chargeEndPctText, pricing.batteryCapacityKwh(), "电池度数");
+            if (pctRes.hint() != null) {
+                return pctRes.hint();
+            }
+        }
+        if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
+            LedgerPricing.AutoCalcResult pvRes = LedgerPricing.computePeakValleyCharge(
+                    peakKwhText, valleyKwhText, pricing.peakElecPrice(), pricing.valleyElecPrice(), discountText);
+            if (pvRes.warning() != null) {
+                return pvRes.warning();
+            }
+        }
+        return null;
+    }
+
+    private String resolveFuelInlineHint() {
+        if (!fuelStartPctText.isEmpty() && !fuelEndPctText.isEmpty()) {
+            LedgerPricing.QuantityCalcResult pctRes = LedgerPricing.computeQuantityFromPercent(
+                    fuelStartPctText, fuelEndPctText, pricing.fuelTankCapacityLiters(), "油箱容积");
+            if (pctRes.hint() != null) {
+                return pctRes.hint();
+            }
+        }
+        return null;
+    }
+
     private void persist(boolean keepOpen) {
         if (saving) return;
         LedgerEntry entry;
+        boolean consumePlugOnSuccess = category == LedgerEntry.Category.CHARGE && plugPrefillActive;
         try {
             String normalizedAmt = amount.endsWith(".") ? amount + "0" : amount;
             String normalizedQty = quantityText.endsWith(".") ? quantityText + "0" : quantityText;
             String normalizedDisc = discountText.endsWith(".") ? discountText + "0" : discountText;
-            String finalNote = category == LedgerEntry.Category.CHARGE
-                    ? LedgerAnalytics.composeChargeNote(fastCharge, homeCharge, fullCharge, value(note))
-                    : value(note).trim();
+            String finalNote;
+            if (category == LedgerEntry.Category.CHARGE) {
+                BigDecimal peakVal = LedgerPricing.parsePositiveQuantityLenient(peakKwhText);
+                BigDecimal valleyVal = LedgerPricing.parsePositiveQuantityLenient(valleyKwhText);
+                finalNote = LedgerAnalytics.composeChargeNote(
+                        fastCharge, homeCharge, fullCharge, peakVal, valleyVal, value(note));
+            } else if (category == LedgerEntry.Category.FUEL) {
+                boolean recordGrade = fuelGradeExplicit || pricing.hasFuelPrice(selectedFuelGrade);
+                finalNote = LedgerAnalytics.composeFuelNote(recordGrade ? selectedFuelGrade : null, value(note));
+            } else {
+                finalNote = value(note).trim();
+            }
 
             entry = new LedgerEntry(
                     id,
@@ -674,6 +1464,9 @@ final class LedgerEditor {
         }
         setSaving(true);
         save.submit(entry, original != null, () -> {
+            if (consumePlugOnSuccess && editorContext.markPlugSuggestionConsumed() != null) {
+                editorContext.markPlugSuggestionConsumed().run();
+            }
             if (!dialog.isShowing()) return;
             if (!keepOpen) {
                 dialog.dismiss();
@@ -684,16 +1477,28 @@ final class LedgerEditor {
             amount = "";
             quantityText = "";
             discountText = "";
+            peakKwhText = "";
+            valleyKwhText = "";
+            chargeStartPctText = "";
+            chargeEndPctText = "";
+            fuelStartPctText = "";
+            fuelEndPctText = "";
+            amountAutoCalculated = false;
+            autoCalcBadgeOverride = null;
+            plugPrefillActive = false;
+            activePlugBannerText = "";
             odometer.setText("");
             note.setText("");
             fastCharge = homeCharge = fullCharge = false;
             fullTank = lowFuel = false;
+            fuelGradeExplicit = false;
+            selectedFuelGrade = pricing.activeFuelGrade();
             when = LocalDateTime.now().withSecond(0).withNano(0);
-            slotChanged = dateChanged = categoryChanged = flagsChanged = false;
+            userTouched = false;
             syncSceneChips();
             updateDateChips();
             updateSlotTexts();
-            focusKeypadSlot(KeypadSlot.AMOUNT);
+            focusKeypadSlot(resolveDefaultInitialSlot());
         }, problem -> {
             setSaving(false);
             showError(problem);
@@ -714,16 +1519,24 @@ final class LedgerEditor {
 
     private void requestClose() {
         if (saving) return;
-        boolean changed = slotChanged || dateChanged || categoryChanged || flagsChanged || (original == null
-                ? !amount.isEmpty() || !quantityText.isEmpty() || !discountText.isEmpty()
-                        || !value(odometer).isEmpty() || !value(note).trim().isEmpty()
-                : !value(odometer).equals(LedgerEntry.decimal(original.odometer()))
-                        || !value(note).trim().equals(initialCleanNote)
-                        || fastCharge != initialFastCharge
-                        || homeCharge != initialHomeCharge
-                        || fullCharge != initialFullCharge
-                        || fullTank != original.fullTank()
-                        || lowFuel != original.lowFuel());
+        boolean changed;
+        if (original == null) {
+            changed = userTouched
+                    || !value(odometer).isEmpty()
+                    || !value(note).trim().isEmpty();
+        } else {
+            changed = userTouched
+                    || !value(odometer).equals(LedgerEntry.decimal(original.odometer()))
+                    || !value(note).trim().equals(initialCleanNote)
+                    || fastCharge != initialFastCharge
+                    || homeCharge != initialHomeCharge
+                    || fullCharge != initialFullCharge
+                    || !Objects.equals(peakKwhText, initialPeakKwhText)
+                    || !Objects.equals(valleyKwhText, initialValleyKwhText)
+                    || (category == LedgerEntry.Category.FUEL && fuelGradeExplicit && selectedFuelGrade != initialFuelGrade)
+                    || fullTank != original.fullTank()
+                    || lowFuel != original.lowFuel();
+        }
         if (!changed) {
             dialog.dismiss();
         } else {

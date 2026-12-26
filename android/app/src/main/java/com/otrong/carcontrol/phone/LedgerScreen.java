@@ -4,7 +4,9 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -60,6 +62,7 @@ final class LedgerScreen {
 
     private final LedgerUi ui;
     private final LedgerStore store;
+    private final SharedPreferences homeDisplayPrefs;
     private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
     private final LinearLayout homeChargeInline;
     private final FrameLayout page, sceneLayer;
@@ -79,8 +82,11 @@ final class LedgerScreen {
     private final Button monthSelector, importButton, exportButton;
     private final View floatingButton;
 
+    private final TextView pricingChargeSummaryView, pricingFuelSummaryView;
+
     private ThemeStyles.Palette activeHeaderPalette;
     private LedgerEditor editor;
+    private LedgerSettingsSheet settingsSheet;
     private Dialog receiptDialog;
     private ValueAnimator totalAnimator;
     private long displayedMonthCents = -1L;
@@ -97,6 +103,7 @@ final class LedgerScreen {
     LedgerScreen(Activity activity, ThemeStyles styles, ThemeDialogs dialogs, Runnable open, Runnable close) {
         ui = new LedgerUi(activity, styles, dialogs);
         store = new LedgerStore(activity);
+        homeDisplayPrefs = activity.getSharedPreferences("home_display", Context.MODE_PRIVATE);
         floatingButton = ui.addButton("记一笔", FAB_SIZE_DP, () -> openEditor(null, LedgerEntry.Category.CHARGE));
         floatingButton.setElevation(ui.dp(6));
         floatingButton.setVisibility(View.GONE);
@@ -213,10 +220,17 @@ final class LedgerScreen {
         pageTitleView = ui.heading("用车账本", 19.5f);
         toolbarRow.addView(pageTitleView, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
+        LinearLayout rightActions = ui.row();
+        ImageButton topSettingsBtn = ui.circleGlassButton(
+                R.drawable.ic_ledger_settings, "账本设置", () -> openSettingsSheet(null, null, null));
+        rightActions.addView(topSettingsBtn, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
         Button topAddPill = ui.glowPillButton(
                 "记一笔", R.drawable.ic_ledger_add, false, true,
                 () -> openEditor(null, LedgerEntry.Category.CHARGE));
-        toolbarRow.addView(topAddPill, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams topAddBounds = new LinearLayout.LayoutParams(-2, -2);
+        topAddBounds.setMarginStart(ui.dp(6));
+        rightActions.addView(topAddPill, topAddBounds);
+        toolbarRow.addView(rightActions, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
         headerColumn.addView(toolbarRow, new LinearLayout.LayoutParams(-1, ui.dp(50)));
 
         headerDivider = new View(activity);
@@ -330,6 +344,29 @@ final class LedgerScreen {
 
         timelineContainer = ui.column();
         ui.add(scrollContent, timelineContainer, 4);
+
+        // Pricing & Vehicle Capacity Settings Panel
+        LinearLayout pricingPanel = ui.panel(false);
+        LinearLayout pricingHeader = ui.row();
+        ui.weight(pricingHeader, ui.heading("油电单价与车辆容量", 15.5f), 0);
+        Button openPricingBtn = ui.glowPillButton(
+                "账本设置", R.drawable.ic_ledger_settings, false,
+                () -> openSettingsSheet(null, null, null));
+        pricingHeader.addView(openPricingBtn);
+        ui.add(pricingPanel, pricingHeader, 0);
+
+        LinearLayout pricingInset = ui.insetPanel();
+        pricingChargeSummaryView = ui.text("", 12.2f, LedgerUi.Tone.INK, false);
+        pricingFuelSummaryView = ui.text("", 12.2f, LedgerUi.Tone.INK, false);
+        ui.add(pricingInset, pricingChargeSummaryView, 0);
+        ui.add(pricingInset, pricingFuelSummaryView, 5);
+        ui.clickable(pricingInset, 18, () -> openSettingsSheet(null, null, null));
+        ui.add(pricingPanel, pricingInset, 8);
+        ui.add(pricingPanel, ui.text(
+                "支持按峰谷电度数、燃油升数或起始/结束百分比自动计算金额；插枪充电时自动记录起始电量",
+                11.6f, LedgerUi.Tone.MUTED, false), 6);
+        ui.add(scrollContent, pricingPanel, 14);
+        refreshPricingSummaryCard();
 
         // CSV Import & Export Panel
         LinearLayout transfer = ui.panel(false);
@@ -448,12 +485,14 @@ final class LedgerScreen {
             topBlurView.setFallbackBaseColor(LedgerUi.colors(activeHeaderPalette).background());
             syncHeaderScroll();
             page.requestApplyInsets();
+            refreshPricingSummaryCard();
             refreshMonth();
         }
     }
 
     void refresh() {
         refreshHome();
+        refreshPricingSummaryCard();
         if (pageOpen) refreshMonth();
     }
 
@@ -484,6 +523,7 @@ final class LedgerScreen {
         destroyed = true;
         if (totalAnimator != null) totalAnimator.cancel();
         if (editor != null) editor.dismiss();
+        if (settingsSheet != null) settingsSheet.dismiss();
         if (receiptDialog != null && receiptDialog.isShowing()) receiptDialog.dismiss();
         WORK.execute(store::close);
     }
@@ -807,12 +847,95 @@ final class LedgerScreen {
         filterChips.addView(chip, bounds);
     }
 
+    private GarageApp garageApp() {
+        return ui.activity.getApplication() instanceof GarageApp g ? g : null;
+    }
+
+    private String currentPricingVehicleScope() {
+        GarageApp g = garageApp();
+        if (g == null) return "";
+        String activeId = g.activeVehicleId();
+        if (activeId != null && !activeId.isEmpty()) {
+            return activeId;
+        }
+        return g.brand != null ? g.brand.id : "";
+    }
+
+    private String currentSessionTrackerScope() {
+        GarageApp g = garageApp();
+        if (g == null) return "default";
+        return LedgerChargeSessionTracker.resolveScope(
+                g.activeVehicleId(), g.brand != null ? g.brand.id : "");
+    }
+
+    private String currentVehicleDisplayName() {
+        GarageApp g = garageApp();
+        if (g == null) return "";
+        VehicleProfile vp = g.activeVehicleProfile();
+        return vp != null ? vp.displayName() : "";
+    }
+
+    private VehicleStatus currentLiveVehicleStatus() {
+        GarageApp g = garageApp();
+        if (g == null) return VehicleStatus.EMPTY;
+        return g.cockpitEffectiveReading(g.evaluateActiveAntiCrossover());
+    }
+
+    private LedgerPricing.Config loadPricingConfig() {
+        return LedgerPricing.load(homeDisplayPrefs, currentPricingVehicleScope());
+    }
+
+    private void refreshPricingSummaryCard() {
+        if (pricingChargeSummaryView == null || pricingFuelSummaryView == null) return;
+        LedgerPricing.Config cfg = loadPricingConfig();
+        pricingChargeSummaryView.setText("充电配置 · " + cfg.formatChargeSummary());
+        pricingFuelSummaryView.setText("加油配置 · " + cfg.formatFuelSummary());
+    }
+
+    private void openSettingsSheet(
+            LedgerPricing.FuelGrade preferredGrade,
+            LedgerSettingsSheet.Slot initialSlot,
+            Consumer<LedgerPricing.Config> onUpdated) {
+        if (settingsSheet != null) {
+            settingsSheet.dismiss();
+        }
+        LedgerPricing.Config current = loadPricingConfig();
+        settingsSheet = new LedgerSettingsSheet(
+                ui,
+                current,
+                currentVehicleDisplayName(),
+                preferredGrade,
+                initialSlot,
+                updated -> {
+                    LedgerPricing.save(homeDisplayPrefs, currentPricingVehicleScope(), updated);
+                    refreshPricingSummaryCard();
+                    if (onUpdated != null) {
+                        onUpdated.accept(updated);
+                    }
+                    toast("已保存账本设置");
+                },
+                () -> settingsSheet = null);
+        settingsSheet.show();
+    }
+
     private void openEditor(LedgerEntry entry, LedgerEntry.Category preferredCategory) {
         if (editor != null) return;
         LedgerEntry.Category initial = preferredCategory != null
                 ? preferredCategory
                 : (filter != null ? filter : LedgerEntry.Category.CHARGE);
-        editor = new LedgerEditor(ui, entry, initial, (record, edit, saved, failed) ->
+        VehicleStatus liveStatus = currentLiveVehicleStatus();
+        String trackerScope = currentSessionTrackerScope();
+        LedgerChargeSessionTracker.PrefillSuggestion plugPrefill = entry == null
+                ? LedgerChargeSessionTracker.readSuggestion(
+                        ui.activity, trackerScope, liveStatus, System.currentTimeMillis())
+                : null;
+        LedgerEditor.EditorContext editorContext = new LedgerEditor.EditorContext(
+                loadPricingConfig(),
+                liveStatus,
+                plugPrefill,
+                () -> LedgerChargeSessionTracker.markConsumed(ui.activity, trackerScope),
+                this::openSettingsSheet);
+        editor = new LedgerEditor(ui, entry, initial, editorContext, (record, edit, saved, failed) ->
                 run(() -> {
                     store.save(record, edit);
                     return record;
@@ -885,6 +1008,12 @@ final class LedgerScreen {
         });
 
         int specRows = 0;
+        if (entry.category() == LedgerEntry.Category.FUEL) {
+            LedgerAnalytics.ParsedFuelNote parsedFuel = LedgerAnalytics.parseFuelNote(entry.note());
+            if (parsedFuel.fuelGrade() != null) {
+                specRows += addSpecRow(specCard, "燃油标号", parsedFuel.fuelGrade().fullLabel, specRows > 0);
+            }
+        }
         if (entry.quantity() != null) {
             specRows += addSpecRow(specCard,
                     entry.category() == LedgerEntry.Category.CHARGE ? "补能电量" : "加油升数",
@@ -893,6 +1022,12 @@ final class LedgerScreen {
             String unitPrice = LedgerAnalytics.formatEntryUnitPrice(entry.category(), entry.cents(), entry.quantity());
             if (unitPrice != null) {
                 specRows += addSpecRow(specCard, "折算单价", unitPrice, true);
+            }
+        }
+        if (entry.category() == LedgerEntry.Category.CHARGE) {
+            String pvSpec = LedgerAnalytics.formatPeakValleySpec(LedgerAnalytics.parseChargeNote(entry.note()));
+            if (pvSpec != null) {
+                specRows += addSpecRow(specCard, "峰谷明细", pvSpec, specRows > 0);
             }
         }
         if (entry.discountCents() != null && entry.discountCents() > 0) {

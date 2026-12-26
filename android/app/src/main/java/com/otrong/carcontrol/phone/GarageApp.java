@@ -2261,6 +2261,8 @@ public final class GarageApp extends Application {
             if (lynkKey.run() != null) lynkKey.recheckMonitoring();
             if (genericKey.run() != null) genericKey.recheckMonitoring();
         }
+        LedgerChargeSessionTracker.observeFromApp(
+                this, cockpitEffectiveReading(evaluateActiveAntiCrossover()), nowPlugged, System.currentTimeMillis());
         tryResumeKeyMonitoring();
         changed();
     }
