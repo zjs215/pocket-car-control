@@ -1610,6 +1610,19 @@ test('departure warning is display-only and disappears on the next normal or cac
   assert.equal(link.page.motion, '已上锁')
 })
 
+test('parking note survives a cold start without manufacturing vehicle telemetry and clears on the next reply', () => {
+  const vehicle = { updatedAt: 0, parking: { spot: 'B2 C-058', at: 1800000000000, note: '3 号梯' } }
+  const stored = new Map([['vehicle-snapshot', JSON.stringify({ ...vehicle, vehicleId: 'car_a' })]])
+  const link = start(hapticsFixture(stored))
+  assert.equal(link.page.parkingSpot, 'B2 C-058')
+  assert.equal(link.page.vehicleReady, false)
+  assert.match(link.page.parkingDetail, /3 号梯/)
+  link.hello({ vehicleId: 'car_a' })
+  link.reply({ vehicleId: 'car_a', vehicle: { totalKm: 120, updatedAt: 1800000000001 } })
+  assert.equal(link.page.parkingSpot, '')
+  assert.equal(JSON.parse(stored.get('vehicle-snapshot')).parking, undefined)
+})
+
 test('square startup keeps the displayed time through hello and cache-to-live status', () => {
   const vehicle = { updatedAt: 1700000000000, updatedLabel: '11-29 19:20', totalKm: 520 }
   const fixture = hapticsFixture(new Map([['vehicle-snapshot', JSON.stringify(vehicle)]]))

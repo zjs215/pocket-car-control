@@ -23,7 +23,7 @@ export function readSnapshot(onRead, onDone) {
           } catch (_) {
             snapshot = null
           }
-          if (snapshot && snapshot.updatedAt > 0) onRead(snapshot, value)
+          if (snapshot && (snapshot.updatedAt > 0 || parkingFor(snapshot, snapshot.vehicleId))) onRead(snapshot, value)
         }
         finish()
       },
@@ -33,6 +33,17 @@ export function readSnapshot(onRead, onDone) {
     // Render the first screen even when storage is unavailable.
     finish()
   }
+}
+
+export function parkingFor(vehicle, owner) {
+  const card = vehicle && vehicle.parking
+  if (typeof owner !== 'string' || !owner.trim() || !card || typeof card.spot !== 'string'
+    || !card.spot.trim() || card.spot.length > 20 || typeof card.at !== 'number'
+    || !(card.at > 0 && card.at < 10000000000000)) return null
+  const when = new Date(card.at)
+  const pad = n => (n < 10 ? '0' : '') + n
+  const time = pad(when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes())
+  return { spot: card.spot.trim(), note: typeof card.note === 'string' ? card.note.slice(0, 18) : '', time }
 }
 
 export function writeSnapshot(value, onFailure) {

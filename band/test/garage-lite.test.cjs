@@ -122,6 +122,20 @@ function startLite(options = {}) {
   return { page, sent, routed, stored, pulses, timersCount: () => timers.size, advance, receive, hello, reply }
 }
 
+test('Lite persists a car-bound parking spot and removes it on a same-brand hello switch', () => {
+  const online = startLite()
+  online.hello({ vehicleId: 'car_a' })
+  online.reply({ vehicleId: 'car_a', vehicle: { totalKm: 221, updatedAt: 1800000000000,
+    parking: { spot: 'B2 C-058', at: 1800000000000 } } })
+  const raw = online.stored.get('vehicle-snapshot')
+  const offline = startLite({ stored: { 'vehicle-snapshot': raw } })
+  assert.equal(offline.page.parkingSpot, 'B2 C-058')
+  assert.equal(offline.page.refreshText, 'P B2 C-058')
+  offline.hello({ vehicleId: 'car_b' })
+  assert.equal(offline.page.parkingSpot, '')
+  assert.equal(offline.stored.get('vehicle-snapshot'), '')
+})
+
 function startLiteRound(options = {}) {
   return startLite({ ...options, route: 'round' })
 }
