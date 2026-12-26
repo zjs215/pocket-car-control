@@ -98,7 +98,8 @@ final class MiHomeVoice implements VoiceAdapter {
     static boolean enabled(String namespace, Command command) {
         if (!"LYNKCO_V1".equals(namespace) && command.isLynkExtendedDirectional()) return false;
         if (BrandConfig.JIYUE_NAMESPACE.equals(namespace)) return switch (command) {
-            case TEST, LOCK, UNLOCK, TRUNK, FIND, WINDOW_VENT, WINDOW_CLOSE,
+            case TEST, LOCK, UNLOCK, CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    TRUNK, FIND, WINDOW_VENT, WINDOW_CLOSE,
                     TRUNK_OPEN, TRUNK_CLOSE, CHARGE_PORT_OPEN, CHARGE_PORT_CLOSE -> true;
             default -> false;
         };
