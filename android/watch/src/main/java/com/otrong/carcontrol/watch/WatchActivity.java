@@ -53,7 +53,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private static final String PHONE_ADDR_KEY = "preferred-phone-address";
     private static final String THEME_ASSET = WatchThemeController.THEME_ASSET;
 
-    private record PendingRequest(String id, String type, String action, String controlDirection, String command) {}
+    private record PendingRequest(String id, String type, String action, String controlDirection, String command,
+                                  String vehicleId) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ConnectionEventLog events = new ConnectionEventLog(this::saveEvents);
@@ -663,7 +664,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         main.removeCallbacks(pollTask);
 
         String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
-        PendingRequest req = new PendingRequest(id, type, action, direction, command);
+        PendingRequest req = new PendingRequest(id, type, action, direction, command, vehicleId);
         pending = req;
         renderMeta();
 
@@ -686,6 +687,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 request.put(WearThemeSync.FIELD, themeController.themeSyncReport().json());
             }
             if ("prepare".equals(type)) request.put("brand", brand);
+            if (("prepare".equals(type) || "execute".equals(type)) && !req.vehicleId().isEmpty()) {
+                request.put("vehicleId", req.vehicleId());
+            }
             if ("execute".equals(type) && features != null) {
                 if (features.contains(WatchProtocol.COMPACT_EXECUTE_ACK)) {
                     request.put("compactAck", true);
@@ -1036,6 +1040,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 && !available.contains(request.action());
 
         if ("prepare".equals(request.type()) && "confirm".equals(status) && request.action().equals(replyAction)
+                && (request.vehicleId().isEmpty() || request.vehicleId().equals(vehicleId))
                 && !directionChanged && !lynkTargetUnavailable && token.length() == 36 && !message.isEmpty()) {
             clearToast();
             confirmAction = request.action();
