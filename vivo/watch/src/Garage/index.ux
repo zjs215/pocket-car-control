@@ -8,7 +8,7 @@
     <div
       class="{{themeDay ? 'square-shell shell-day' : (themeArt ? 'square-shell shell-night' : 'square-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && !isRound}}"
-      onswipe="onHomeSwipe"
+      ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
       <div class="square-header">
         <div class="square-identity">
@@ -116,7 +116,7 @@
     <div
       class="{{themeDay ? 'round-shell shell-photo-day' : (themeArt ? 'round-shell shell-photo-night' : 'round-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && isRound}}"
-      onswipe="onHomeSwipe"
+      ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
       <image class="round-car" if="{{showCarImage && roundCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
@@ -203,7 +203,7 @@
     <div
       class="{{themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && useTwoPage}}"
-      onswipe="onHomeSwipe"
+      ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
       <swiper
         class="watch-swiper"
@@ -694,13 +694,16 @@ export default {
     return false
   },
 
-  onHomeSwipe(evt) {
-    if (!this._session || !evt) return
-    if (evt.direction === 'left') {
-      this._session.handleHomeLeftSwipe()
-    } else if (!this.useTwoPage && (evt.direction === 'up' || evt.direction === 'down')) {
-      this._session.handleSinglePageVerticalSwipe(evt.direction)
-    }
+  onHomeTouchStart(evt) {
+    if (this._session) this._session.onHomeTouchStart(evt)
+  },
+
+  onHomeTouchEnd(evt) {
+    if (this._session) this._session.onHomeTouchEnd(evt)
+  },
+
+  onHomeTouchCancel() {
+    if (this._session) this._session.onHomeTouchCancel()
   },
 
   onOverlaySwipe(evt) {

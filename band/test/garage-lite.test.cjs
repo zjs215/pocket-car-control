@@ -1290,13 +1290,32 @@ test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and 
     controlDirections: { lock: 'lock', climate: 'open' },
     vehicle: { totalKm: 1200, updatedAt: 1700001505000 }
   })
-  link.page.onHomeScrollSwipe({ direction: 'left' })
+  // Home screen must NOT bind @swipe on any visible node so Vela native right-swipe-to-watchface works
+  const homeNodes = walk([link.page.template(link.page)])
+  assert.equal(homeNodes.some(n => n.events && n.events.swipe), false)
+  assert.equal(link.page.onBackPress(), false)
+
+  // Right-swipe and left-edge start are ignored by JS touch recognizer so system back exits cleanly
+  link.page.onHomeScrollTouchStart({ touches: [{ identifier: 0, clientX: 16, clientY: 200 }] })
+  assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 180, clientY: 202 }] }), false)
+  link.page.onHomeScrollTouchStart({ touches: [{ identifier: 0, clientX: 80, clientY: 200 }] })
+  assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 220, clientY: 204 }] }), false)
+  assert.equal(link.page.vehiclePickerOpen, false)
+
+  // Left-swipe via touchstart + touchend opens pre-focused vehicle picker
+  link.page.onHomeScrollTouchStart({ touches: [{ identifier: 0, clientX: 260, clientY: 200 }] })
+  assert.equal(link.page.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 140, clientY: 205 }] }), true)
   assert.equal(link.page.vehiclePickerOpen, true)
   assert.equal(link.page.pickerFocusId, 'veh_2')
   assert.equal(link.page.vehicles[1].badgeText, '下一辆')
   assert.equal(link.page.openSettingsFromPicker(), false)
   link.page.onOverlaySwipe({ direction: 'right' })
   assert.equal(link.page.vehiclePickerOpen, false)
+  for (const rel of ['../src/pages/garage/lite.ux', '../src/pages/garage/lite-round.ux']) {
+    const raw = readFileSync(path.join(__dirname, rel), 'utf8')
+    assert.equal(raw.includes('onHomeScrollSwipe'), false)
+    assert.equal(raw.includes('onFixedSingleHomeSwipe'), false)
+  }
 })
 
 test('Lite honors cancel_ack three-state receipts, 5s timeout, disconnect fallback, and dynamic waiting_unlock remainingMs', () => {

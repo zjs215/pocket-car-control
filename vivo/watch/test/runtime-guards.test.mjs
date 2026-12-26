@@ -140,3 +140,20 @@ test('Garage/index.ux binds dynamic versionText without hardcoding version numbe
   const runtimeText = fs.readFileSync(path.join(srcRoot, 'lib/runtime.js'), 'utf8')
   assert.equal(runtimeText.includes("import manifest from '../manifest.json'"), true, 'runtime.js must import manifest.json')
 })
+
+test('BlueOS Standard and Lite home shells avoid onswipe/@swipe so native right-swipe-to-desktop works', () => {
+  for (const rel of ['Garage/index.ux', 'Garage/lite.ux']) {
+    const text = fs.readFileSync(path.join(srcRoot, rel), 'utf8')
+    const templateBlock = text.split('<template>')[1].split('</template>')[0]
+    assert.equal(text.includes('onHomeSwipe'), false, `${rel} must not bind legacy onHomeSwipe`)
+    for (const shellClass of ['square-shell', 'round-shell', 'twopage-shell']) {
+      const idx = templateBlock.indexOf(shellClass)
+      assert.ok(idx >= 0, `${rel} missing ${shellClass}`)
+      const openTagEnd = templateBlock.indexOf('>', idx)
+      const tagSlice = templateBlock.slice(idx, openTagEnd)
+      assert.equal(/\b(?:onswipe|@swipe)\s*=/.test(tagSlice), false, `${rel} ${shellClass} must not bind swipe event`)
+      assert.equal(tagSlice.includes('ontouchstart="onHomeTouchStart"'), true, `${rel} ${shellClass} must bind ontouchstart`)
+      assert.equal(tagSlice.includes('ontouchend="onHomeTouchEnd"'), true, `${rel} ${shellClass} must bind ontouchend`)
+    }
+  }
+})

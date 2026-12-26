@@ -162,5 +162,17 @@ public final class WatchVehicleSwitchTest {
         assertFalse(WatchProtocol.shouldInterceptBack(false, false, false, true, 0));
         assertTrue(WatchProtocol.shouldInterceptBack(false, true, false, true, 0));
         assertTrue(WatchProtocol.shouldInterceptBack(false, true, false, false, 0));
+
+        // Left-edge right-swipe exits on Page 0 / Single-Page, navigates back on Page 1, and ignores non-edge or diagonal drags
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.EXIT_ACTIVITY,
+                WatchProtocol.resolveHomeEdgeRightSwipe(false, 24f, 96f, 18f, 36, 72));
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NAVIGATE_BACK,
+                WatchProtocol.resolveHomeEdgeRightSwipe(true, 24f, 96f, 18f, 36, 72));
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NONE,
+                WatchProtocol.resolveHomeEdgeRightSwipe(false, 48f, 96f, 18f, 36, 72));
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NONE,
+                WatchProtocol.resolveHomeEdgeRightSwipe(false, 20f, 60f, 10f, 36, 72));
+        assertEquals(WatchProtocol.EdgeRightSwipeOutcome.NONE,
+                WatchProtocol.resolveHomeEdgeRightSwipe(false, 20f, 90f, 60f, 36, 72));
     }
 }

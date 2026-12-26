@@ -441,7 +441,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             float dx = event.getX() - swipeStartX;
             float rawDy = event.getY() - swipeStartY;
             float dy = Math.abs(rawDy);
-            if (!confirmTitle.isEmpty() || vehiclePickerOpen || settingsOpen) {
+            if (!confirmTitle.isEmpty() || !waitingUnlockToken.isEmpty() || vehiclePickerOpen || settingsOpen) {
                 if (dx > views.scalePx(42) && dx > dy * 1.6f) {
                     swipeTriggered = true;
                     swipeTracking = false;
@@ -491,11 +491,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                         return true;
                     }
                 }
-                if (!hasBackTarget() && swipeStartX <= views.scalePx(36) && dx > views.scalePx(72) && dx > dy * 1.8f) {
+                WatchProtocol.EdgeRightSwipeOutcome rightOutcome = WatchProtocol.resolveHomeEdgeRightSwipe(
+                        hasBackTarget(), swipeStartX, dx, dy, views.scalePx(36), views.scalePx(72));
+                if (rightOutcome != WatchProtocol.EdgeRightSwipeOutcome.NONE) {
                     swipeTriggered = true;
                     swipeTracking = false;
+                    dispatchCancelToSuper(event);
                     views.cancelActiveHold();
-                    finish();
+                    if (rightOutcome == WatchProtocol.EdgeRightSwipeOutcome.NAVIGATE_BACK) {
+                        handleBackNavigation();
+                    } else {
+                        finish();
+                    }
                     return true;
                 }
             }
