@@ -224,6 +224,16 @@ final class MiHomeVoice implements VoiceAdapter {
                     ENGINE, FIND -> true;
             default -> false;
         };
+        if (BrandConfig.FENGSHEN_NAMESPACE.equals(namespace)) return switch (command) {
+            case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
+                    TRUNK, TRUNK_OPEN, TRUNK_CLOSE,
+                    CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,
+                    COOL, HEAT, DEFROST,
+                    WINDOW_TOGGLE, WINDOW_OPEN, WINDOW_CLOSE,
+                    SUNROOF, ENGINE, ENGINE_OPEN, ENGINE_CLOSE,
+                    SENTRY, FIND -> true;
+            default -> false;
+        };
         if (BrandConfig.ARCFOX_NAMESPACE.equals(namespace)) return switch (command) {
             case TEST, LOCK_TOGGLE, LOCK, UNLOCK,
                     CLIMATE, CLIMATE_OPEN, CLIMATE_CLOSE,

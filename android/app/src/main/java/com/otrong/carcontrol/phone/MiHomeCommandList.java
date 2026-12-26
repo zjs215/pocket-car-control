@@ -142,6 +142,12 @@ final class MiHomeCommandList {
             case ENGINE -> "远程启动";
             default -> command.label;
         };
+        if (BrandConfig.FENGSHEN_NAMESPACE.equals(brand.namespace)) return switch (command) {
+            case ENGINE -> "远程启动";
+            case ENGINE_OPEN -> "开启远程启动";
+            case ENGINE_CLOSE -> "关闭远程启动";
+            default -> command.label;
+        };
         if (BrandConfig.JIYUE_NAMESPACE.equals(brand.namespace)) return switch (command) {
             case TRUNK -> "切换尾门";
             case WINDOW_VENT -> "车窗透气";

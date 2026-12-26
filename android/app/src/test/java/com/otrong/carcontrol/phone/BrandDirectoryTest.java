@@ -114,7 +114,7 @@ public final class BrandDirectoryTest {
         assertTrue(sectionById.get("saic").totalCount() >= 7);
         assertEquals(5, sectionById.get("chery").totalCount());
         assertEquals(4, sectionById.get("changan").totalCount());
-        assertEquals(5, sectionById.get("dongfeng").totalCount());
+        assertEquals(6, sectionById.get("dongfeng").totalCount());
         assertEquals(3, sectionById.get("faw").totalCount());
         assertEquals(3, sectionById.get("gac").totalCount());
         assertEquals(3, sectionById.get("nio").totalCount());
@@ -204,6 +204,9 @@ public final class BrandDirectoryTest {
         assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "飞凡"));
         assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "com.saicmotor.r"));
         assertEquals(Set.of("feifan"), searchSlugs(builtIns, catalog, "F7"));
+        assertEquals(Set.of("fengshen"), searchSlugs(builtIns, catalog, "东风风神"));
+        assertEquals(Set.of("fengshen"), searchSlugs(builtIns, catalog, "com.dfcyc.app.dffs"));
+        assertEquals(Set.of("fengshen"), searchSlugs(builtIns, catalog, "皓瀚"));
         assertEquals(Set.of("roewe"), searchSlugs(builtIns, catalog, "荣威"));
     }
 

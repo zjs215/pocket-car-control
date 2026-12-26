@@ -546,6 +546,10 @@ final class WidgetIcons {
             candidates.add("off_def");
         } else if ("find".equals(key)) {
             candidates.add("off_find");
+        } else if ("ic_remote_boot".equals(key)) {
+            candidates.add("ic_ready_car");
+        } else if ("ic_remote_boot_on".equals(key)) {
+            candidates.add("ic_ready_car_on");
         }
         return candidates;
     }

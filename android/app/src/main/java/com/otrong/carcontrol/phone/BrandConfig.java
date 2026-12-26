@@ -332,6 +332,7 @@ final class BrandConfig {
     static final String HONGQI_NAMESPACE = "HONGQI_EXTERNAL";
     static final String ICAR_NAMESPACE = "ICAR_EXTERNAL";
     static final String YIPAI_NAMESPACE = "YIPAI_EXTERNAL";
+    static final String FENGSHEN_NAMESPACE = "FENGSHEN_EXTERNAL";
     static final String ARCFOX_NAMESPACE = "ARCFOX_EXTERNAL";
     static final String AION_NAMESPACE = "AION_EXTERNAL";
     static final String TRUMPCHI_NAMESPACE = "TRUMPCHI_EXTERNAL";
