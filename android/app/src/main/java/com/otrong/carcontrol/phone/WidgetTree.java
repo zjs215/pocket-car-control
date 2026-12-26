@@ -703,9 +703,14 @@ final class WidgetTree {
             if (!usableImage && labelMatch == null) continue;
             ImageView image = usableImage ? (ImageView) icon : null;
             try {
-                WidgetIcons.Match match = labelMatch != null
-                        ? labelMatch
-                        : (image != null ? icons.identify(image, providerVersion, activeSlotView) : null);
+                boolean needsIconLookup = labelMatch == null
+                        || (labelMatch.direction() == null
+                                && labelMatch.lockState().isEmpty()
+                                && labelMatch.variantLabel().isEmpty());
+                WidgetIcons.Match iconMatch = (needsIconLookup && image != null)
+                        ? icons.identify(image, providerVersion, activeSlotView)
+                        : null;
+                WidgetIcons.Match match = mergeSlotLabelAndIconMatch(labelMatch, iconMatch);
                 if (config.controls != null) {
                     if (config.controls.isIconButtons()) {
                         if (match == null) continue;
@@ -763,6 +768,19 @@ final class WidgetTree {
             buttons.removeIf(this::recognizedLock);
         }
         return buttons;
+    }
+
+    static WidgetIcons.Match mergeSlotLabelAndIconMatch(
+            WidgetIcons.Match labelMatch, WidgetIcons.Match iconMatch) {
+        if (labelMatch == null) return iconMatch;
+        if (iconMatch != null
+                && iconMatch.action() == labelMatch.action()
+                && labelMatch.direction() == null
+                && labelMatch.lockState().isEmpty()
+                && labelMatch.variantLabel().isEmpty()) {
+            return iconMatch;
+        }
+        return labelMatch;
     }
 
     static ControlDirection effectiveLockDirection(WidgetIcons.Match match) {

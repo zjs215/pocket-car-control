@@ -435,12 +435,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             toast.accept("当前小组件暂无可分配的车控按键");
             return;
         }
+        java.util.Map<CarAction, BrandAdapter.Control> liveControls =
+                lastApp.widgets == null ? java.util.Collections.emptyMap() : lastApp.widgets.resolve();
         String[] labels = new String[candidates.size()];
         for (int i = 0; i < candidates.size(); i++) {
             CarAction a = candidates.get(i);
-            labels[i] = lastApp.brand != null && lastApp.brand.isTwoWheel()
-                    ? VehicleType.TWO_WHEEL.sanitizeActionLabel(a, a.label)
-                    : a.label;
+            labels[i] = WearDialStudioModel.resolveBaseActionLabel(lastApp.brand, a, liveControls);
         }
         dialogs.builder()
                 .setTitle("选择背屏快捷槽位 " + (slotIndex + 1))

@@ -75,6 +75,7 @@ class GalaxyWidgets implements BrandAdapter {
         final HostedView view;
         final List<Binding> bindings;
         private Map<String, CarAction> lastMapped = Map.of();
+        private Map<String, String> lastSlotLabels = Map.of();
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private final VehiclePlugState plug = new VehiclePlugState();
@@ -1440,8 +1441,15 @@ class GalaxyWidgets implements BrandAdapter {
         Map<CarAction, Control> result = new LinkedHashMap<>();
         boolean loading = effectiveCardLoading(card);
         if (loading || tree.confirmationVisible(card.view)) {
-            Control paused = loading ? new Control(null, "加载中", "loading", "") : WAITING_FOR_WIDGET;
-            for (CarAction action : card.lastMapped.values()) result.put(action, paused);
+            for (Map.Entry<String, CarAction> entry : card.lastMapped.entrySet()) {
+                String preservedLabel = card.lastSlotLabels.getOrDefault(entry.getKey(), "");
+                Control paused = loading
+                        ? new Control(null, "加载中", "loading", preservedLabel)
+                        : (preservedLabel.isEmpty()
+                                ? WAITING_FOR_WIDGET
+                                : new Control(null, WAITING_FOR_WIDGET_REASON, "", preservedLabel));
+                result.put(entry.getValue(), paused);
+            }
             return result;
         }
 
@@ -1565,7 +1573,11 @@ class GalaxyWidgets implements BrandAdapter {
             if (promotedCompanion) {
                 Control primarySlot = live.get(baseAction);
                 if (primarySlot != null && primarySlot.slotLabel().isEmpty()) {
-                    String primaryLabel = resolveDirectionalSlotLabel(config, baseAction, primarySlot.displayDirection(), true);
+                    String primaryLabel = baseAction == CarAction.FIND
+                            ? (primarySlot.target() != null && !primarySlot.target().title().isEmpty()
+                                    ? primarySlot.target().title()
+                                    : config.defaultActionLabel(baseAction))
+                            : resolveDirectionalSlotLabel(config, baseAction, primarySlot.displayDirection(), true);
                     if (!primaryLabel.isEmpty()) {
                         live.put(baseAction, new Control(primarySlot.target(), primarySlot.blockedReason(),
                                 primarySlot.slotState(), primaryLabel, primarySlot.displayDirection(),
@@ -1578,6 +1590,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
         if (!duplicateOwnerActions.isEmpty()) {
             card.lastMapped = Map.of();
+            card.lastSlotLabels = Map.of();
             return Collections.emptyMap();
         }
 
@@ -1588,6 +1601,7 @@ class GalaxyWidgets implements BrandAdapter {
             card.overlaySettleUntilElapsed = 0L;
         }
         Map<String, CarAction> mapped = new LinkedHashMap<>();
+        Map<String, String> slotLabels = new LinkedHashMap<>();
         for (String slot : config.slots) {
             CarAction action = liveSlots.get(slot);
             Control control;
@@ -1603,19 +1617,25 @@ class GalaxyWidgets implements BrandAdapter {
                                 tree.slotVisibleWithoutClickTarget(card.view, slot))) {
                     continue;
                 }
-                control = new Control(null, "加载中", "loading", "");
+                String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
+                control = new Control(null, "加载中", "loading", preservedLabel);
             } else {
                 action = card.lastMapped.get(slot);
                 if (action == null || live.containsKey(action) || !tree.slotVisible(card.view, slot)) continue;
+                String preservedLabel = card.lastSlotLabels.getOrDefault(slot, "");
                 control = tree.slotLoading(card.view, slot)
-                        ? new Control(null, "加载中", "loading", "")
-                        : new Control(null, "状态未知，请在官方 App 核对", "unknown", "");
+                        ? new Control(null, "加载中", "loading", preservedLabel)
+                        : new Control(null, "状态未知，请在官方 App 核对", "unknown", preservedLabel);
             }
             if (duplicateOwnerActions.contains(action)) continue;
             mapped.put(slot, action);
+            if (control != null && !control.slotLabel().isEmpty()) {
+                slotLabels.put(slot, control.slotLabel());
+            }
             result.put(action, control);
         }
         card.lastMapped = mapped;
+        card.lastSlotLabels = slotLabels;
         blockLoadingFunctions(result);
         return result;
     }

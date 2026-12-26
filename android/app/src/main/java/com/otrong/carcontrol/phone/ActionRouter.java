@@ -52,6 +52,16 @@ final class ActionRouter {
             this.status = status;
             this.message = message;
         }
+
+        String messageForBrand(String brandName) {
+            if (message.isEmpty()) return "";
+            String resolved = (brandName == null || brandName.trim().isEmpty()) ? "官方" : brandName.trim();
+            return message.replace("银河", resolved);
+        }
+
+        String messageForBrand(BrandConfig brand) {
+            return messageForBrand(brand == null ? null : brand.name);
+        }
     }
 
     enum VoiceRoute { REJECTED, TEST, CONFIRMATION_PAGE, LEGACY_MI_HOME_CONTROL }
@@ -280,10 +290,20 @@ final class ActionRouter {
             case PHONE_WIDGET -> "桌面组件";
             case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "蓝牙钥匙";
         };
-        String label = LockedActionQueue.actionDisplayLabel(action, app.brand.isTwoWheel());
+        String label = resolvedLockscreenActionLabel(action, null);
         if (direction == ControlDirection.LOCK) label = "上锁";
         if (direction == ControlDirection.UNLOCK) label = "解锁";
         return source + " · " + label;
+    }
+
+    private String resolvedLockscreenActionLabel(CarAction action, BrandAdapter.Target target) {
+        BrandConfig brand = app.brand;
+        BrandAdapter.Control ctrl = app.widgets == null || action == null ? null : control(action);
+        String slotLabel = ctrl != null && !ctrl.slotLabel().isEmpty()
+                ? ctrl.slotLabel()
+                : (target != null && brand != null && brand.canonicalControlAction(action) == CarAction.FIND
+                        ? target.title() : "");
+        return LockedActionQueue.actionDisplayLabel(brand, action, slotLabel);
     }
     private boolean confirmationVisible;
     private int handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
@@ -1456,7 +1476,7 @@ final class ActionRouter {
         QuickTiles.ResolvedTile resolved = QuickTiles.resolveTile(app.brand, app.activeBrand().resolve(), action);
         BrandAdapter.Control control = resolved == null ? null : resolved.control();
         if (control == null) {
-            return new DispatchResult("blocked", action.label + " 未在官方小组件映射");
+            return new DispatchResult("blocked", app.brand.defaultActionLabel(action) + " 未在官方小组件映射");
         }
         if (!isControlUsable(control)) {
             return new DispatchResult("blocked", control.blockedReason());
@@ -2126,7 +2146,7 @@ if (app.brand.externalControl())
                 || lynkRequiresExclusive(target, authorized.expected());
         String function = ControlDispatches.function(action, target, "");
         ControlPause pause = controlPause(function, exclusive);
-        if (pause != ControlPause.NONE) return new DispatchResult(pause.status, pause.message.replace("银河", app.brand.name));
+        if (pause != ControlPause.NONE) return new DispatchResult(pause.status, pause.messageForBrand(app.brand));
         if (action == CarAction.LOCK) {
             if (proximity != null && authorized.entry() != LegacyEntry.PROXIMITY) {
                 proximity.onOtherLockAction();
@@ -2183,10 +2203,11 @@ if (app.brand.externalControl())
                 deferUntilUnlocked, authorized.entry() == LegacyEntry.QUICK_TILE, app.widgets.isKeyguardLocked())) {
             boolean twoWheel = app.brand.isTwoWheel();
             LockedActionQueue.RiskTier riskTier =
-                    LockedActionQueue.classifyRisk(action, target.direction(), twoWheel);
+                    LockedActionQueue.classifyRisk(app.brand, action, target.direction());
+            String displayActionLabel = resolvedLockscreenActionLabel(action, target);
             LockedActionQueue.HighRiskMode highRiskMode = confirmations.highRiskLockscreenMode();
             if (LockedActionQueue.shouldBlockInUnlockedOnlyMode(riskTier, highRiskMode, true)) {
-                return new DispatchResult("blocked", LockedActionQueue.unlockedOnlyBlockedHint(action, twoWheel));
+                return new DispatchResult("blocked", LockedActionQueue.unlockedOnlyBlockedHint(displayActionLabel));
             }
             Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
                     app.getPackageManager().getLaunchIntentForPackage(app.brand.packageName));
@@ -2198,6 +2219,8 @@ if (app.brand.externalControl())
                     action,
                     target.direction(),
                     twoWheel,
+                    riskTier,
+                    displayActionLabel,
                     highRiskMode,
                     unnecessaryForegroundLaunch,
                     launchIntent,
@@ -2220,8 +2243,8 @@ if (app.brand.externalControl())
             confirmations.clearWearable();
             confirmations.clearMiHome();
             return new DispatchResult(CoreDispatchStage.WAITING_UNLOCK.code,
-                    LockedActionQueue.queuedDispatchNote(
-                            externalCarApp(), action, twoWheel, riskTier, highRiskMode, unnecessaryForegroundLaunch));
+                    LockedActionQueue.queuedDispatchNoteForLabel(
+                            externalCarApp(), displayActionLabel, riskTier, highRiskMode, unnecessaryForegroundLaunch));
         }
         boolean backgroundCpuHold = !foregroundWakeAttempt && !app.widgets.isScreenInteractive();
         PowerManager.WakeLock wakeLock = foregroundWakeAttempt
@@ -2388,6 +2411,8 @@ if (app.brand.externalControl())
             CarAction action,
             ControlDirection expectedDirection,
             boolean twoWheel,
+            LockedActionQueue.RiskTier riskTier,
+            String displayActionLabel,
             LockedActionQueue.HighRiskMode highRiskMode,
             boolean canDisableInAuthSettings,
             Intent launchIntent,
@@ -2395,7 +2420,8 @@ if (app.brand.externalControl())
         long nowElapsed = SystemClock.elapsedRealtime();
         LockedActionQueue.QueuedContinuation slot =
                 lockedQueue.enqueue(brandId, vehicleId, packageName, appName, action,
-                        expectedDirection, twoWheel, highRiskMode, canDisableInAuthSettings, nowElapsed);
+                        expectedDirection, twoWheel, highRiskMode, canDisableInAuthSettings,
+                        riskTier, displayActionLabel, nowElapsed);
         if (slot == null) return null;
         queuedObserveSlotId = slot.id();
         queuedObserveMeta = observeMeta;
@@ -2404,8 +2430,8 @@ if (app.brand.externalControl())
 
         postLockedContinuationNotice(slot, launchIntent);
         app.note("已挂入 " + slot.riskTier().ttlSeconds() + " 秒解锁续发队列",
-                LockedActionQueue.queuedDispatchNote(
-                        slot.appName(), action, twoWheel, slot.riskTier(), highRiskMode, slot.canDisableInAuthSettings()),
+                LockedActionQueue.queuedDispatchNoteForLabel(
+                        slot.appName(), slot.actionLabel(), slot.riskTier(), highRiskMode, slot.canDisableInAuthSettings()),
                 false);
         return slot;
     }
@@ -2832,8 +2858,7 @@ if (app.brand.externalControl())
                     slot.appName(), slot.riskTier(), slot.highRiskMode(), slot.canDisableInAuthSettings());
             Notification.Builder builder = new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage)
-                    .setContentTitle(LockedActionQueue.notificationTitle(
-                            slot.appName(), slot.action(), slot.twoWheel(), slot.riskTier(), slot.highRiskMode()))
+                    .setContentTitle(LockedActionQueue.notificationTitle(slot))
                     .setContentText(bodyText)
                     .setStyle(new Notification.BigTextStyle().bigText(bodyText))
                     .setContentIntent(unlockAndContinue)
@@ -2929,7 +2954,7 @@ if (app.brand.externalControl())
                     launchIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
                     creatorBalOptions);
-            String actionLabel = LockedActionQueue.actionDisplayLabel(action, app.brand != null && app.brand.isTwoWheel());
+            String actionLabel = resolvedLockscreenActionLabel(action, null);
             manager.notify(FOREGROUND_LAUNCH_NOTICE, new Notification.Builder(app, FOREGROUND_LAUNCH_CHANNEL)
                     .setSmallIcon(R.drawable.ic_garage)
                     .setContentTitle("点此打开" + appName + "完成「" + actionLabel + "」")
@@ -3258,7 +3283,7 @@ if (app.brand.externalControl())
     private boolean replyIfControlPending(WearTransport.Session session, BandMessage request, BrandAdapter.Control control) {
         ControlPause pause = manualControlPause(request.action(), control);
         if (pause == ControlPause.NONE) return false;
-        String note = pause.message.replace("银河", app.brand.name);
+        String note = pause.messageForBrand(app.brand);
         if ("execute".equals(request.type())) dispatchReply(session, request, pause.status, note);
         else app.reply(session, request, pause.status, note);
         return true;
@@ -3316,7 +3341,7 @@ if (app.brand.externalControl())
                 }
                 app.appendEvent("领克仍需手机确认", fallback, true);
             }
-            String note = ControlPause.PHONE_CONFIRM.message.replace("银河", app.brand.name);
+            String note = ControlPause.PHONE_CONFIRM.messageForBrand(app.brand);
             pending.receipt.finish(ControlReceipts.Stage.CONFIRM);
             if (voice == null) app.setResult(note);
             else app.reportMiHomeControl(voice.title(), ControlStage.CONFIRM, note);
@@ -3351,7 +3376,7 @@ if (app.brand.externalControl())
                 postLockedReceiptStageNotice(
                         LockedActionQueue.ReceiptStage.OFFICIAL_FAILURE,
                         appName,
-                        LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel()),
+                        resolvedLockscreenActionLabel(finished.action(), null),
                         pending.observedOfficialFailure,
                         officialLaunchIntentForCurrentBrand(),
                         20_000L);
@@ -3366,7 +3391,7 @@ if (app.brand.externalControl())
                 && !timedOut
                 && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
             String appName = externalCarApp();
-            String actionLabel = LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel());
+            String actionLabel = resolvedLockscreenActionLabel(finished.action(), null);
             String verifiedNote = LockedActionQueue.receiptTitle(
                     LockedActionQueue.ReceiptStage.VERIFIED_BY_WIDGET, appName, actionLabel, "");
             postLockedReceiptStageNotice(
@@ -3385,7 +3410,7 @@ if (app.brand.externalControl())
         } else if (finished.foregroundLaunch()
                 && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
             String appName = externalCarApp();
-            String actionLabel = LockedActionQueue.actionDisplayLabel(finished.action(), app.brand.isTwoWheel());
+            String actionLabel = resolvedLockscreenActionLabel(finished.action(), null);
             LockedActionQueue.ReceiptStage receiptStage =
                     pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY
                             ? LockedActionQueue.ReceiptStage.HANDED_OFF_PENDING_VERIFY
@@ -3645,7 +3670,7 @@ if (app.brand.externalControl())
         manager.notify(CONFIRM_NOTICE, new Notification.Builder(app, CONFIRM_CHANNEL)
                 .setSmallIcon(R.drawable.ic_garage)
                 .setContentTitle(app.getString(R.string.app_name))
-                .setContentText(ControlPause.PHONE_CONFIRM.message.replace("银河", app.brand.name))
+                .setContentText(ControlPause.PHONE_CONFIRM.messageForBrand(app.brand))
                 .setContentIntent(openNotification)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
@@ -3693,7 +3718,7 @@ if (app.brand.externalControl())
 
     String liveControlNotice(ControlPause pause, boolean requireWearService) {
         String base = ControlPolicy.liveControlNotice(
-                pause == ControlPause.NONE ? "" : pause.message.replace("银河", app.brand.name),
+                pause == ControlPause.NONE ? "" : pause.messageForBrand(app.brand),
                 requireWearService,
                 app.hasService(),
                 app.isArmed());
@@ -3737,7 +3762,7 @@ if (app.brand.externalControl())
             return;
         }
         if (inFlight.block(null, true) != ControlDispatches.Block.NONE) {
-            result.accept("cached", ControlPause.DISPATCH.message);
+            result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
         app.widgets.refresh(result);

@@ -481,22 +481,26 @@ final class WearDialStudioModel {
         if (isUnverifiedLynkAction(action, liveControls)) {
             return lynkSlotOrdinalName(action) + " · 待标记识别";
         }
+        CarAction canonical = brand == null ? action : brand.canonicalControlAction(action);
         BrandAdapter.Control ctrl = liveControls == null ? null : liveControls.get(action);
         if (ctrl != null && ctrl.slotLabel() != null) {
             String liveLabel = ctrl.slotLabel().trim();
             if (!liveLabel.isEmpty() && !WearDialConfig.isReservedPlaceholderLabel(liveLabel)) {
-                return brand != null ? brand.vehicleType().sanitizeActionLabel(action, liveLabel) : liveLabel;
+                return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, liveLabel) : liveLabel;
             }
         }
         if (brand != null && brand.controls != null && brand.controls.isIconButtons()) {
             String mapped = brand.controls.actionLabels().get(action);
+            if (mapped == null || mapped.trim().isEmpty()) {
+                mapped = brand.controls.actionLabels().get(canonical);
+            }
             if (mapped != null && !mapped.trim().isEmpty()) {
-                String compact = compactActionLabel(action, mapped.trim());
-                return brand.vehicleType().sanitizeActionLabel(action, compact);
+                String compact = compactActionLabel(canonical, mapped.trim());
+                return brand.vehicleType().sanitizeActionLabel(canonical, compact);
             }
         }
-        String compact = compactActionLabel(action, action.label);
-        return brand != null ? brand.vehicleType().sanitizeActionLabel(action, compact) : compact;
+        String compact = compactActionLabel(canonical, canonical.label);
+        return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, compact) : compact;
     }
 
     private static String compactActionLabel(CarAction action, String fallback) {

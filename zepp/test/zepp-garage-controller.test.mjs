@@ -1,4 +1,4 @@
-import { resolveMotionDotColor } from '../shared/appearance.mjs'
+import { resolveActionIcon, resolveMotionDotColor } from '../shared/appearance.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -915,4 +915,10 @@ test('Zepp controller locks single-screen pure-text mode even when phone sends t
   assert.equal(latestView.watchPage, 0)
 
   ctrl.onDestroy()
+})
+
+test('Zepp resolves promoted find companion li_left to find glyph while keeping sliding door fallback', () => {
+  assert.equal(resolveActionIcon('li_left', '', '闪灯', false, false), 'icons/find.png')
+  assert.equal(resolveActionIcon('li_left', '', '喇叭', false, true), 'day-icons/find.png')
+  assert.equal(resolveActionIcon('li_left', 'open', '左侧滑门', false, false), 'icons/window_open.png')
 })
