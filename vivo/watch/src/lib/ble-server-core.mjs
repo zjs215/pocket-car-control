@@ -310,16 +310,31 @@ export function createBleMailboxServer(options) {
           if (!mailbox.isClosing()) {
             markConnected(req.deviceId || '')
           }
-          const packet = mailbox.readNextPacket()
+          let packet = mailbox.readNextPacket()
+          let sent = false
           try {
-            server.sendResponse({
+            sent = server.sendResponse({
               deviceId: req.deviceId || connectedDeviceId || '',
               transId: typeof req.transId === 'number' ? req.transId : 0,
               status: 0,
               offset: typeof req.offset === 'number' ? req.offset : 0,
               value: toExactArrayBuffer(packet)
-            })
-          } catch (_e) {}
+            }) !== false
+          } catch (_e) {
+            sent = false
+          }
+          if (!sent && packet && packet.byteLength > 20 && typeof mailbox.downgradeToLegacyAtt === 'function') {
+            packet = mailbox.downgradeToLegacyAtt()
+            try {
+              server.sendResponse({
+                deviceId: req.deviceId || connectedDeviceId || '',
+                transId: typeof req.transId === 'number' ? req.transId : 0,
+                status: 0,
+                offset: typeof req.offset === 'number' ? req.offset : 0,
+                value: toExactArrayBuffer(packet)
+              })
+            } catch (_e2) {}
+          }
         },
         fail: function (_data, code) {
           lastError = '读回调订阅异常: ' + String(code)

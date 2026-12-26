@@ -626,3 +626,62 @@ test('pulseReconnect emits debounced wakeup advertisements within 30s window and
 
   host.shutdown()
 })
+
+test('synchronously downgrades >20B ATT read response to legacy 20B chunks when vivo WATCH GT sendResponse rejects oversized buffers', () => {
+  for (const failureMode of ['throw', 'return_false']) {
+    const env = createFakeBleEnvironment()
+    const rawGatt = env.ble.BLE.createGattServer()
+    env.events.length = 0
+    const origSendResponse = rawGatt.sendResponse.bind(rawGatt)
+    rawGatt.sendResponse = function (resp) {
+      if (resp && resp.value && new Uint8Array(resp.value).length > 20) {
+        if (failureMode === 'throw') throw new Error('BlueOS GattServer fixed 20B buffer limit')
+        return false
+      }
+      origSendResponse(resp)
+      return true
+    }
+
+    const server = createBleMailboxServer({
+      ble: env.ble,
+      schedule: env.schedule,
+      cancelSchedule: env.cancelSchedule,
+      now: env.now
+    })
+    assert.equal(server.start(), true)
+
+    // Phone negotiates 244B dynamic MTU and watch enqueues a >100B hello payload
+    env.phoneWrite(buildPhoneResetFrame(244), 10, true)
+    assert.equal(server.sessionMaxAttBytes(), 244)
+    const helloJson = JSON.stringify({
+      v: 1,
+      id: 'hello_gt',
+      type: 'hello',
+      bandApp: '1.0.0',
+      features: ['refresh', 'confirm', 'cancel', 'open_phone']
+    })
+    server.sendJson(helloJson)
+
+    // First phone ATT read hits >20B sendResponse rejection -> synchronously downgrades to 20B and returns chunk 0!
+    const firstChunk = env.phoneRead(11)
+    assert.ok(firstChunk, 'must not leave Android readCharacteristic hanging without sendResponse (' + failureMode + ')')
+    assert.equal(firstChunk.length, 20)
+    assert.equal(server.sessionMaxAttBytes(), 20)
+
+    const rx = createChunkAssembler(TYPE_WATCH_CHUNK)
+    let res = rx.accept(firstChunk)
+    assert.equal(res.status, 'partial')
+    let cursor = 1
+    while (res.status === 'partial') {
+      env.phoneWrite(buildPhoneCursorFrame(firstChunk[1], cursor), 20 + cursor, true)
+      const nextChunk = env.phoneRead(50 + cursor)
+      assert.ok(nextChunk && nextChunk.length <= 20)
+      res = rx.accept(nextChunk)
+      cursor += 1
+    }
+    assert.equal(res.status, 'complete')
+    assert.equal(res.text, helloJson)
+
+    server.close()
+  }
+})

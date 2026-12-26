@@ -772,6 +772,8 @@ final class VehicleProfileStore {
                     true,
                     "");
         }
+        List<VehicleProfile> allVehicles = listVehicles();
+        boolean singleVehicleGarage = allVehicles.size() <= 1;
         List<VehicleProfile> sameBrand = listVehiclesForBrand(vehicle.brandId());
         boolean hasIdenticalSibling = false;
         for (VehicleProfile sibling : sameBrand) {
@@ -782,7 +784,8 @@ final class VehicleProfileStore {
             }
         }
         String appName = brand == null ? "官方 App" : brand.appName;
-        return vehicle.identityAnchor().evaluate(
+        VehicleIdentityAnchor currentAnchor = vehicle.identityAnchor();
+        VehicleIdentityAnchor.Evaluation eval = currentAnchor.evaluate(
                 sameBrand.size(),
                 hasIdenticalSibling,
                 liveOfficialVehicleText,
@@ -790,7 +793,23 @@ final class VehicleProfileStore {
                 liveCompatibleFingerprints,
                 hasSystemConfigure,
                 isTwinSwitchConfirmed(vehicle.vehicleId()),
-                appName);
+                appName,
+                singleVehicleGarage);
+        // Auto-heal drifted px_ car artwork anchor on a single-vehicle garage so a stale v1-migrated
+        // signature or official App 2.0.0 artwork update refreshes cleanly in storage.
+        if (singleVehicleGarage && sameBrand.size() < 2 && eval.verdict() == VehicleIdentityAnchor.VerdictKind.ALLOW) {
+            String normalizedLivePx = VehicleIdentityAnchor.normalizePixelFingerprint(livePixelFingerprint);
+            if (!normalizedLivePx.isEmpty() && !normalizedLivePx.equals(currentAnchor.pixelFingerprint())) {
+                String nextModel = !currentAnchor.modelText().isEmpty()
+                        ? currentAnchor.modelText()
+                        : VehicleIdentityAnchor.normalizeModelText(liveOfficialVehicleText);
+                recalibrateIdentityAnchor(
+                        vehicle.vehicleId(),
+                        new VehicleIdentityAnchor(nextModel, normalizedLivePx, hasSystemConfigure || currentAnchor.systemConfigurable()),
+                        System.currentTimeMillis());
+            }
+        }
+        return eval;
     }
 
     VehicleIdentityAnchor.ProtectionDescriptor describeVehicleProtection(
@@ -1259,7 +1278,9 @@ final class VehicleProfileStore {
                 }
             }
 
-            VehicleIdentityAnchor anchor = VehicleIdentityAnchor.capture("", armedSig, false);
+            // Do not seed anti-crossover pixelFingerprint from legacy v1 Bluetooth-key signatures
+            // (which may contain pre-px SHA hashes, older official App renders, or card_<id> tokens).
+            VehicleIdentityAnchor anchor = VehicleIdentityAnchor.EMPTY;
             VehicleProfile profile = new VehicleProfile(
                     vehicleId,
                     brandId,
