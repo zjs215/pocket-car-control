@@ -243,6 +243,8 @@ final class QuickTiles {
 
         private String displayedKey;
         private QuickSettingsTilePolicy.Request pending;
+        private CarAction lastDispatchAction;
+        private ControlDirection lastTargetDirection;
         private boolean refreshPending;
         private final Runnable render = () -> {
             refreshPending = false;
@@ -293,6 +295,10 @@ final class QuickTiles {
                 refreshTile();
                 return;
             }
+            ResolvedTile resolvedForPolicy = resolveTile(app.brand, app.activeBrand().resolve(), action);
+            lastDispatchAction = (resolvedForPolicy != null && resolvedForPolicy.dispatchAction() != null)
+                    ? resolvedForPolicy.dispatchAction() : action;
+            lastTargetDirection = control.target().direction();
             var request = new QuickSettingsTilePolicy.Request(action, control.target(), android.os.SystemClock.elapsedRealtime());
             pending = request;
             BrandConfig brand = app.brand;
@@ -326,7 +332,23 @@ final class QuickTiles {
         }
 
         private void reportResult(GarageApp app, ActionRouter.DispatchResult result) {
-            feedbackSubtitle = result.note();
+            CarAction effectiveAction = lastDispatchAction == null ? action : lastDispatchAction;
+            ForegroundLaunchPolicy.ExecutionDecision execDecision = ForegroundLaunchPolicy.resolveExecution(
+                    app.brand,
+                    effectiveAction,
+                    lastTargetDirection,
+                    app.actions.confirmations.foregroundLaunchEnabled());
+            ForegroundLaunchPolicy.ClickTargetKind clickKind = app.widgets == null
+                    ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
+                    : app.widgets.lastClickTargetKind();
+            String effectiveNote = result.note();
+            if (execDecision.effectiveForegroundLaunch()
+                    && "dispatched".equals(result.state())
+                    && clickKind == ForegroundLaunchPolicy.ClickTargetKind.UNKNOWN) {
+                effectiveNote = ForegroundLaunchPolicy.unknownClickTargetNote(app.brand.appName);
+                app.note("控制中心 · " + action.label, effectiveNote, false);
+            }
+            feedbackSubtitle = effectiveNote;
             if ("blocked".equals(result.state()) || "unknown".equals(result.state())) {
                 app.note("控制中心 · " + action.label, result.note(), true);
             }
@@ -335,7 +357,7 @@ final class QuickTiles {
             main.removeCallbacksAndMessages(null);
             if (app.brand.controls != null
                     && ForegroundLaunchPolicy.shouldCollapseAndLaunchFromQuickTile(
-                            app.actions.confirmations.foregroundLaunchEnabled(), result.state())) {
+                            execDecision.effectiveForegroundLaunch(), result.state(), clickKind)) {
                 String targetPackage = app.brand.packageName;
                 main.postDelayed(() -> collapseAndLaunchOfficialApp(app, targetPackage),
                         ForegroundLaunchPolicy.POST_CLICK_LAUNCH_DELAY_MS);

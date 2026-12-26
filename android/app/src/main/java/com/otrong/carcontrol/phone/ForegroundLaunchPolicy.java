@@ -48,6 +48,71 @@ final class ForegroundLaunchPolicy {
         LOCKED
     }
 
+    /** Classifies what target component an official widget button click actually invoked. */
+    enum ClickTargetKind {
+        DIRECT_ACTIVITY,
+        BACKGROUND_COMPONENT,
+        UNKNOWN
+    }
+
+    /**
+     * Unified execution requirement for a {@code (brand, action, direction)} tuple shared across
+     * authorization settings, wearables, voice, Quick Settings tiles, and Generic Bluetooth Key.
+     *
+     * <p>Separates "must launch foreground" ({@code declaredForeground}) from "user allowed
+     * foreground jump" ({@code userSwitchEnabled}). When a brand declares fine-grained action or
+     * direction rules ({@code hasActionLevelForegroundRules() && !brandGlobalForeground}), enabling
+     * the permission switch unlocks the foreground-required actions while keeping verified
+     * background actions silent on the lockscreen.
+     */
+    record ExecutionDecision(
+            boolean declaredForeground,
+            boolean officialAppConfirm,
+            boolean effectiveForegroundLaunch,
+            boolean unnecessaryUserForegroundOverride) {
+
+        boolean requiresForegroundGate() {
+            return declaredForeground || effectiveForegroundLaunch;
+        }
+
+        boolean deferUntilUnlocked() {
+            return effectiveForegroundLaunch || officialAppConfirm;
+        }
+    }
+
+    static boolean requiresXiaomiOfficialConfirm(String brandId, CarAction action, ControlDirection direction) {
+        return "XIAOMI".equals(brandId)
+                && (action == CarAction.UNLOCK
+                        || (action == CarAction.LOCK && direction == ControlDirection.UNLOCK));
+    }
+
+    static ExecutionDecision resolveExecution(BrandConfig brand,
+                                              CarAction action,
+                                              ControlDirection direction,
+                                              boolean userForegroundSwitchEnabled) {
+        if (brand == null) {
+            return new ExecutionDecision(false, false, false, false);
+        }
+        boolean officialConfirm = requiresXiaomiOfficialConfirm(brand.id, action, direction);
+        if (brand.controls == null) {
+            return new ExecutionDecision(false, officialConfirm, false, false);
+        }
+        boolean brandGlobal = brand.controls.foregroundLaunch();
+        boolean hasFineRules = brand.controls.hasActionLevelForegroundRules();
+        boolean declared = brand.controls.requiresForegroundForAction(action, direction);
+        boolean manualGlobalOverride = !brandGlobal && !hasFineRules && userForegroundSwitchEnabled;
+        boolean effectiveFg = (declared && userForegroundSwitchEnabled) || manualGlobalOverride;
+        return new ExecutionDecision(declared, officialConfirm, effectiveFg, manualGlobalOverride);
+    }
+
+    static boolean brandRequiresForegroundForLockOrUnlock(BrandConfig brand) {
+        if (brand == null || brand.controls == null) return false;
+        if (brand.controls.foregroundLaunch()) return true;
+        return brand.controls.requiresForegroundForAction(CarAction.LOCK, ControlDirection.LOCK)
+                || brand.controls.requiresForegroundForAction(CarAction.LOCK, ControlDirection.UNLOCK)
+                || brand.controls.requiresForegroundForAction(CarAction.UNLOCK, ControlDirection.UNLOCK);
+    }
+
     private ForegroundLaunchPolicy() {}
 
     static boolean defaultEnabled() {
@@ -113,12 +178,37 @@ final class ForegroundLaunchPolicy {
                                                   boolean widgetClicked,
                                                   boolean delegatedToQuickTile,
                                                   boolean sawActivityIntentSender) {
+        return shouldSupplementLauncherIntent(
+                foregroundLaunchEnabled,
+                widgetClicked,
+                delegatedToQuickTile,
+                sawActivityIntentSender ? ClickTargetKind.DIRECT_ACTIVITY : ClickTargetKind.BACKGROUND_COMPONENT);
+    }
+
+    static boolean shouldSupplementLauncherIntent(boolean foregroundLaunchEnabled,
+                                                  boolean widgetClicked,
+                                                  boolean delegatedToQuickTile,
+                                                  ClickTargetKind clickKind) {
         return shouldActivelyLaunchOfficialApp(foregroundLaunchEnabled, widgetClicked, delegatedToQuickTile)
-                && !sawActivityIntentSender;
+                && clickKind == ClickTargetKind.BACKGROUND_COMPONENT;
     }
 
     static boolean shouldCollapseAndLaunchFromQuickTile(boolean foregroundLaunchEnabled, String dispatchState) {
-        return foregroundLaunchEnabled && "dispatched".equals(dispatchState);
+        return shouldCollapseAndLaunchFromQuickTile(
+                foregroundLaunchEnabled, dispatchState, ClickTargetKind.BACKGROUND_COMPONENT);
+    }
+
+    static boolean shouldCollapseAndLaunchFromQuickTile(boolean foregroundLaunchEnabled,
+                                                        String dispatchState,
+                                                        ClickTargetKind clickKind) {
+        return foregroundLaunchEnabled
+                && "dispatched".equals(dispatchState)
+                && clickKind == ClickTargetKind.BACKGROUND_COMPONENT;
+    }
+
+    static String unknownClickTargetNote(String appName) {
+        String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
+        return "已触发官方小组件，请在" + name + "界面核对结果";
     }
 
     static boolean shouldPromptOverlayPermissionOnSave(boolean launchSettingChanged,
@@ -207,6 +297,33 @@ final class ForegroundLaunchPolicy {
         return Boolean.TRUE.equals(pendingIntentIsActivity);
     }
 
+    static ClickTargetKind classifyPendingIntentTarget(Boolean pendingIntentIsActivity, int sdkInt) {
+        if (sdkInt < Build.VERSION_CODES.S || pendingIntentIsActivity == null) {
+            return ClickTargetKind.UNKNOWN;
+        }
+        return pendingIntentIsActivity ? ClickTargetKind.DIRECT_ACTIVITY : ClickTargetKind.BACKGROUND_COMPONENT;
+    }
+
+    static ClickTargetKind classifyIntentSender(IntentSender sender) {
+        if (sender == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return ClickTargetKind.UNKNOWN;
+        }
+        Parcel parcel = Parcel.obtain();
+        try {
+            IntentSender.writeIntentSenderOrNullToParcel(sender, parcel);
+            parcel.setDataPosition(0);
+            PendingIntent pendingIntent = PendingIntent.readPendingIntentOrNullFromParcel(parcel);
+            if (pendingIntent == null) {
+                return ClickTargetKind.UNKNOWN;
+            }
+            return classifyPendingIntentTarget(pendingIntent.isActivity(), Build.VERSION.SDK_INT);
+        } catch (RuntimeException ignored) {
+            return ClickTargetKind.UNKNOWN;
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     /**
      * Checks whether a widget {@link IntentSender} intercepted in {@code Context.startIntentSender}
      * actually launches an {@link Activity} (vs. {@code PendingIntent.getBroadcast} /
@@ -214,20 +331,7 @@ final class ForegroundLaunchPolicy {
      * {@code Context.startIntentSender}).
      */
     static boolean isActivityIntentSender(IntentSender sender) {
-        if (sender == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return false;
-        }
-        Parcel parcel = Parcel.obtain();
-        try {
-            IntentSender.writeIntentSenderOrNullToParcel(sender, parcel);
-            parcel.setDataPosition(0);
-            PendingIntent pendingIntent = PendingIntent.readPendingIntentOrNullFromParcel(parcel);
-            return isActivityPendingIntent(pendingIntent != null ? pendingIntent.isActivity() : null);
-        } catch (RuntimeException ignored) {
-            return false;
-        } finally {
-            parcel.recycle();
-        }
+        return classifyIntentSender(sender) == ClickTargetKind.DIRECT_ACTIVITY;
     }
 
     static boolean canDrawOverlays(Context context) {

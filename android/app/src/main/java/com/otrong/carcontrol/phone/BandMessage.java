@@ -73,7 +73,12 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     static final int MAX_BYTES = WatchFraming.MAX_FRAME_BYTES;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String WAITING_UNLOCK_FEATURE = "waiting_unlock";
+    static final String CANCEL_ACK_FEATURE = "cancel_ack";
     static final String LOCKED_QUEUE_CANCEL_TOKEN = "00000000-0000-4000-8000-6c6f636b6564";
+
+    boolean wantsCancelAck() {
+        return "cancel".equals(type) && compactAck;
+    }
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String THEME_ASSET_FEATURE = "theme_asset";
     static final String OPEN_PHONE_FEATURE = "open_phone";
@@ -210,7 +215,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                         Boolean.TRUE.equals(input.opt("compactAck")),
                         Boolean.TRUE.equals(input.opt("supportsWaitingUnlock")),
                         null, null, null, "", false);
-            case "cancel": return token.length() != 36 ? null : new BandMessage(id, type, null, token, null);
+            case "cancel":
+                return token.length() != 36 ? null
+                        : new BandMessage(id, type, null, token, null, "", -1, "", null,
+                        Boolean.TRUE.equals(input.opt("ack")) || Boolean.TRUE.equals(input.opt("compactAck")));
             case THEME_ASSET_FEATURE:
                 String themeId = input.optString("themeId");
                 int revision = input.optInt("version", -1);
@@ -250,7 +258,23 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
     }
 
     static JSONObject executeAck(String id, String status, String message) throws JSONException {
-        return envelope(id, "execute_ack").put("status", status).put("message", message);
+        return executeAck(id, status, message, 0L, 0L);
+    }
+
+    static JSONObject executeAck(String id, String status, String message, long remainingMs, long queueId)
+            throws JSONException {
+        JSONObject ack = envelope(id, "execute_ack").put("status", status).put("message", message);
+        if (WAITING_UNLOCK_FEATURE.equals(status) && remainingMs > 0L) {
+            ack.put("remainingMs", remainingMs);
+            if (queueId > 0L) ack.put("queueId", queueId);
+        }
+        return ack;
+    }
+
+    static JSONObject cancelAck(String id, String status, String message, long queueId) throws JSONException {
+        JSONObject ack = envelope(id, "cancel_ack").put("status", status).put("message", message);
+        if (queueId > 0L) ack.put("queueId", queueId);
+        return ack;
     }
 
     static JSONObject helloReply(String id, String phoneApp) throws JSONException {
@@ -265,6 +289,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             String text = reply.toString();
             if (fits(text)) return text;
             if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, false)) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
+            if (reply.remove("lockedQueueRemainingMs") != null | reply.remove("lockedQueueId") != null) {
                 text = reply.toString();
                 if (fits(text)) return text;
             }

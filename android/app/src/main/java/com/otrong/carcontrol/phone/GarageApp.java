@@ -2391,7 +2391,8 @@ public final class GarageApp extends Application {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json(), false);
                     }
                         hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
-                                .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
+                                .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE)
+                                .put(BandMessage.SWITCH_VEHICLE_FEATURE);
                         return hello;
                     });
                 }
@@ -2439,7 +2440,7 @@ public final class GarageApp extends Application {
                     else if ("prepare".equals(request.type())) actions.prepare(session, request);
                     else actions.execute(session, request);
                 }
-                case "cancel" -> actions.cancel(session, request.token());
+                case "cancel" -> handleWearCancelRequest(session, request);
                 case "car_image" -> sendCarImageChunk(session, request);
                 case "control_icon" -> sendControlIconChunk(session, request);
                 case BandMessage.THEME_ASSET_FEATURE -> sendThemeAssetChunk(session, request);
@@ -2449,6 +2450,18 @@ public final class GarageApp extends Application {
             }
         } catch (JSONException invalid) {
             Log.w(TAG, "Invalid band message");
+        }
+    }
+
+    private void handleWearCancelRequest(WearTransport.Session session, BandMessage request) {
+        LockedActionQueue.CancelOutcome outcome = actions.cancelFromWear(session, request);
+        if (outcome != null && request.wantsCancelAck()) {
+            String status = outcome.wearReplyStatus();
+            String msg = outcome.wearReplyMessage();
+            diagnosticProbes.wearWireRing().recordOutbound(
+                    System.currentTimeMillis(), session, "cancel_ack:" + status, "req=cancel · " + msg);
+            sendReply(session, request.id(),
+                    () -> BandMessage.cancelAck(request.id(), status, msg, outcome.queueId()));
         }
     }
 
@@ -2519,10 +2532,22 @@ public final class GarageApp extends Application {
         if ("refresh".equals(request.type())) {
             note(note, "手环刷新", !"refreshed".equals(state));
         }
+        ActionRouter.LockedQueueWireSnapshot queueSnap =
+                BandMessage.WAITING_UNLOCK_FEATURE.equals(state) && actions != null
+                        ? actions.activeLockedQueueSnapshot() : null;
+        long remMs = queueSnap == null ? 0L : queueSnap.remainingMs();
+        long qId = queueSnap == null ? 0L : queueSnap.queueId();
         if ("execute".equals(request.type()) && request.compactAck()) {
-            sendReply(session, request.id(), () -> BandMessage.executeAck(request.id(), state, note));
+            sendReply(session, request.id(), () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
         } else {
-            send(session, request.id(), () -> BandMessage.reply(request.id(), state, note));
+            send(session, request.id(), () -> {
+                JSONObject r = BandMessage.reply(request.id(), state, note);
+                if (remMs > 0L) {
+                    r.put("remainingMs", remMs);
+                    if (qId > 0L) r.put("queueId", qId);
+                }
+                return r;
+            });
         }
     }
 
@@ -2658,6 +2683,11 @@ public final class GarageApp extends Application {
             }
         }
 
+        ActionRouter.LockedQueueWireSnapshot activeLocked = actions.activeLockedQueueSnapshot();
+        if (activeLocked != null && activeLocked.remainingMs() > 0L) {
+            response.put("lockedQueueId", activeLocked.queueId())
+                    .put("lockedQueueRemainingMs", activeLocked.remainingMs());
+        }
         boolean switchStateCheck = actions.confirmations.switchStateCheckEnabled();
         if (!switchStateCheck) response.put("switchStateCheck", false);
         if (brand.external()) response.put("brandControls", !brand.readOnly())
@@ -2790,7 +2820,7 @@ public final class GarageApp extends Application {
         if (!liteSession) {
             features.put(ThemeConfig.FEATURE);
         }
-        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
+        features.put(BandDisplay.FEATURE).put(BandMessage.COMPACT_EXECUTE_ACK).put(BandMessage.OPEN_PHONE_FEATURE).put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE).put(BandMessage.SWITCH_VEHICLE_FEATURE);
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");
