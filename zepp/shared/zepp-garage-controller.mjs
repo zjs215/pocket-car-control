@@ -159,7 +159,7 @@ export function createZeppGarageController(options) {
       view.needsPairingCard = false
       return
     }
-    const hasCachedHero = view.heroValue !== '—' || view.energyItems.length > 0
+    const hasCachedHero = view.heroValue !== '—' || view.energyItems.length > 0 || !!view.parkingSpot
     if (bridgeState === 'checking') {
       view.needsPairingCard = !hasCachedHero
       view.pairingTitle = '正在连接手机…'
