@@ -110,6 +110,7 @@
 
 .model {
   width: 182px;
+  height: 36px;
   color: #e1edec;
   font-size: 26px;
   font-weight: bold;
@@ -744,8 +745,10 @@
 
 .watch-model {
   width: 100%;
-  height: 26px;
-  max-width: 196px;
+  height: 32px;
+  max-width: 212px;
+  padding-left: 8px;
+  padding-right: 8px;
   color: #eef4ff;
   font-size: 20px;
   font-weight: bold;
@@ -1414,9 +1417,37 @@
   lines: 1;
 }
 
+.vehicle-picker-row-focus {
+  border-width: 2px;
+  border-color: #5ca8e6;
+  background-color: #1d3247;
+}
+
+.vehicle-picker-row-focus-day {
+  border-width: 2px;
+  border-color: #2f7ec0;
+  background-color: #e4f0fa;
+}
+
 .vehicle-picker-badge-active {
   background-color: #2a7c66;
   color: #f4faf8;
+}
+
+.vehicle-picker-badge-focus {
+  background-color: #255a87;
+  color: #eaf6ff;
+}
+
+.vehicle-picker-settings {
+  width: 100%;
+  height: 46px;
+  margin-top: 12px;
+  border-radius: 16px;
+  background-color: #1f3344;
+  color: #e6f1f5;
+  font-size: 18px;
+  text-align: center;
 }
 
 .vehicle-picker-close {

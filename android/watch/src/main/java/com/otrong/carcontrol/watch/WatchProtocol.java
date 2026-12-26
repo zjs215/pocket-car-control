@@ -85,9 +85,9 @@ final class WatchProtocol {
         return out.size() >= 2 ? List.copyOf(out) : List.of();
     }
 
-    static VehicleOption nextCycleVehicle(List<VehicleOption> options, String currentVehicleId) {
+    static VehicleOption resolveRelativeVehicle(List<VehicleOption> options, String currentVehicleId, int stepOffset) {
         if (options == null || options.size() < 2) return null;
-        int currentIdx = 0;
+        int currentIdx = -1;
         if (currentVehicleId != null && !currentVehicleId.isEmpty()) {
             for (int i = 0; i < options.size(); i++) {
                 if (currentVehicleId.equals(options.get(i).id())) {
@@ -96,7 +96,15 @@ final class WatchProtocol {
                 }
             }
         }
-        return options.get((currentIdx + 1) % options.size());
+        int delta = stepOffset == 0 ? 1 : stepOffset;
+        int baseIdx = currentIdx >= 0 ? currentIdx : 0;
+        int size = options.size();
+        int targetIdx = ((baseIdx + delta) % size + size) % size;
+        return options.get(targetIdx);
+    }
+
+    static VehicleOption nextCycleVehicle(List<VehicleOption> options, String currentVehicleId) {
+        return resolveRelativeVehicle(options, currentVehicleId, 1);
     }
 
     static String formatDisplayTitle(String vehicleName, boolean canSwitch) {
@@ -131,10 +139,66 @@ final class WatchProtocol {
                 || (dx * dx + dy * dy) > (float) safeSlop * safeSlop;
     }
 
+    static final int GESTURE_HOLD_LOCK_PROGRESS = 35;
+
+    enum HomeGestureAction {
+        NONE,
+        OPEN_VEHICLE_PICKER_NEXT,
+        OPEN_VEHICLE_PICKER_PREV,
+        OPEN_SETTINGS
+    }
+
     static int holdProgressLevel(long elapsedMs) {
         if (elapsedMs <= 0L) return 1500;
         if (elapsedMs >= HOLD_DURATION_MS) return 10_000;
         return Math.min(10_000, 1500 + Math.round(8500f * elapsedMs / HOLD_DURATION_MS));
+    }
+
+    static int holdProgressPercent(int clipLevel) {
+        if (clipLevel <= 0) return 0;
+        if (clipLevel >= 10_000) return 100;
+        return Math.round(clipLevel / 100f);
+    }
+
+    static boolean isHomeGestureBlocked(boolean homeVisible, boolean hasConfirm,
+                                        boolean vehiclePickerOpen, boolean settingsOpen,
+                                        boolean busy, boolean controlPending,
+                                        boolean switchingVehicle, int holdProgressPercent) {
+        return !homeVisible || hasConfirm || vehiclePickerOpen || settingsOpen
+                || busy || controlPending || switchingVehicle
+                || holdProgressPercent >= GESTURE_HOLD_LOCK_PROGRESS;
+    }
+
+    static HomeGestureAction resolveHomeLeftSwipe(boolean homeVisible, boolean hasConfirm,
+                                                  boolean vehiclePickerOpen, boolean settingsOpen,
+                                                  boolean busy, boolean controlPending,
+                                                  boolean switchingVehicle, int holdProgressPercent,
+                                                  boolean canSwitchVehicles) {
+        if (isHomeGestureBlocked(homeVisible, hasConfirm, vehiclePickerOpen, settingsOpen,
+                busy, controlPending, switchingVehicle, holdProgressPercent)) {
+            return HomeGestureAction.NONE;
+        }
+        return canSwitchVehicles
+                ? HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT
+                : HomeGestureAction.OPEN_SETTINGS;
+    }
+
+    static HomeGestureAction resolveSinglePageVerticalSwipe(boolean homeVisible, boolean twoPageShell,
+                                                            boolean hasConfirm, boolean vehiclePickerOpen,
+                                                            boolean settingsOpen, boolean busy,
+                                                            boolean controlPending, boolean switchingVehicle,
+                                                            int holdProgressPercent, boolean canSwitchVehicles,
+                                                            float dy) {
+        if (twoPageShell || !canSwitchVehicles || dy == 0f) {
+            return HomeGestureAction.NONE;
+        }
+        if (isHomeGestureBlocked(homeVisible, hasConfirm, vehiclePickerOpen, settingsOpen,
+                busy, controlPending, switchingVehicle, holdProgressPercent)) {
+            return HomeGestureAction.NONE;
+        }
+        return dy < 0f
+                ? HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT
+                : HomeGestureAction.OPEN_VEHICLE_PICKER_PREV;
     }
 
     static boolean shouldAutoExecutePrepare(Object confirmationRequired, boolean fromLongPress,
@@ -864,6 +928,11 @@ final class WatchProtocol {
     }
 
     static boolean shouldInterceptBack(boolean hasConfirm, boolean settingsOpen, boolean twoPageShell, int currentPage) {
-        return hasConfirm || settingsOpen || (twoPageShell && currentPage > 0);
+        return shouldInterceptBack(hasConfirm, false, settingsOpen, twoPageShell, currentPage);
+    }
+
+    static boolean shouldInterceptBack(boolean hasConfirm, boolean vehiclePickerOpen,
+                                       boolean settingsOpen, boolean twoPageShell, int currentPage) {
+        return hasConfirm || vehiclePickerOpen || settingsOpen || (twoPageShell && currentPage > 0);
     }
 }

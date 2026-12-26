@@ -1255,3 +1255,46 @@ test('Lite applies bandDisplay, vehicleName, and in-flight status preemption on 
   assert.equal(entries.includes('common/images/settings.png'), true)
   assert.equal(entries.includes('common/images/back.png'), false)
 })
+
+test('Lite left-swipe opens pre-focused vehicle picker for multi-car fleets and ignores settings fallback on single-car fleets', () => {
+  const link = startLite({
+    deviceInfo: { screenWidth: 336, screenHeight: 480, screenShape: 'rect' }
+  })
+  link.hello({ features: ['confirm', 'cancel', 'refresh', 'switch_vehicle'] })
+  link.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_1',
+    vehicleName: '星耀8',
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 1200, updatedAt: 1700001500000 }
+  })
+  // Single car in Lite: no settings screen exists -> left swipe safely returns false
+  assert.equal(link.page.handleHomeLeftSwipe(), false)
+  assert.equal(link.page.vehiclePickerOpen, false)
+
+  link.page.syncStatus()
+  link.reply({
+    brand: 'GALAXY',
+    brandName: '吉利银河',
+    vehicleId: 'veh_1',
+    vehicleName: '星耀8',
+    vehicles: [
+      { id: 'veh_1', name: '星耀8', type: 'car', metric: '1200 km' },
+      { id: 'veh_2', name: '九号 F90M', type: 'two_wheel', metric: '65 km' }
+    ],
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 1200, updatedAt: 1700001505000 }
+  })
+  link.page.onHomeScrollSwipe({ direction: 'left' })
+  assert.equal(link.page.vehiclePickerOpen, true)
+  assert.equal(link.page.pickerFocusId, 'veh_2')
+  assert.equal(link.page.vehicles[1].badgeText, '下一辆')
+  assert.equal(link.page.openSettingsFromPicker(), false)
+  link.page.onOverlaySwipe({ direction: 'right' })
+  assert.equal(link.page.vehiclePickerOpen, false)
+})

@@ -8,6 +8,7 @@
     <div
       class="{{themeDay ? 'square-shell shell-day' : (themeArt ? 'square-shell shell-night' : 'square-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && !isRound}}"
+      onswipe="onHomeSwipe"
     >
       <div class="square-header">
         <div class="square-identity">
@@ -115,6 +116,7 @@
     <div
       class="{{themeDay ? 'round-shell shell-photo-day' : (themeArt ? 'round-shell shell-photo-night' : 'round-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && isRound}}"
+      onswipe="onHomeSwipe"
     >
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
       <image class="round-car" if="{{showCarImage && roundCarImage}}" src="{{roundCarImage}}" onclick="onTapRefresh"></image>
@@ -201,6 +203,7 @@
     <div
       class="{{themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && useTwoPage}}"
+      onswipe="onHomeSwipe"
     >
       <swiper
         class="watch-swiper"
@@ -298,6 +301,7 @@
     <list
       class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
       if="{{!vehiclePickerOpen && settingsOpen && !themeEditorOpen}}"
+      onswipe="onOverlaySwipe"
     >
       <list-item type="st-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">设置</text>
@@ -352,6 +356,7 @@
     <list
       class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
       if="{{!vehiclePickerOpen && settingsOpen && themeEditorOpen}}"
+      onswipe="onOverlaySwipe"
     >
       <list-item type="th-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">外观主题</text>
@@ -410,6 +415,7 @@
     <list
       class="{{isRound ? (themeDay ? 'settings-list settings-round settings-day' : 'settings-list settings-round') : (themeDay ? 'settings-list settings-day' : 'settings-list')}}"
       if="{{vehiclePickerOpen}}"
+      onswipe="onOverlaySwipe"
     >
       <list-item type="vp-head" class="st-header">
         <text class="{{themeDay ? 'st-title ink-day' : 'st-title'}}">切换车辆</text>
@@ -419,14 +425,19 @@
       <list-item
         type="vp-car"
         for="{{car in vehicles}}"
-        class="{{car.active ? 'vp-card st-choice-active' : (themeDay ? 'vp-card surface-day' : 'vp-card')}}"
+        class="{{car.active ? 'vp-card st-choice-active' : (car.focused ? (themeDay ? 'vp-card vp-card-focus-day' : 'vp-card vp-card-focus') : (themeDay ? 'vp-card surface-day' : 'vp-card'))}}"
         onclick="onSelectVehicle(car.id)"
       >
         <div class="vp-card-main">
           <text class="{{car.active ? 'st-choice-text' : (themeDay ? 'st-choice-text ink-day' : 'st-choice-text')}}">{{car.name}}</text>
           <text class="{{car.active ? 'vp-card-sub vp-card-sub-active' : (themeDay ? 'vp-card-sub muted-day' : 'vp-card-sub')}}">{{car.subtitle}}</text>
         </div>
-        <text class="{{car.active ? 'st-choice-tag' : (themeDay ? 'st-choice-tag muted-day' : 'st-choice-tag')}}">{{car.switching ? '切换中…' : (car.active ? '当前' : '切换')}}</text>
+        <text class="{{car.active ? 'st-choice-tag' : (car.focused ? 'st-choice-tag vp-tag-focus' : (themeDay ? 'st-choice-tag muted-day' : 'st-choice-tag'))}}">{{car.switching ? '切换中…' : (car.active ? '当前' : (car.focused ? '下一辆' : '切换'))}}</text>
+      </list-item>
+
+      <list-item type="vp-settings" class="{{themeDay ? 'st-back-btn surface-day' : 'st-back-btn'}}" onclick="onOpenSettingsFromPicker">
+        <image class="square-sm-icon" src="{{themeIconDir + 'settings.png'}}"></image>
+        <text class="{{themeDay ? 'st-back-text ink-day' : 'st-back-text'}}">进入设置</text>
       </list-item>
 
       <list-item type="vp-back" class="{{themeDay ? 'st-back-btn surface-day' : 'st-back-btn'}}" onclick="onCloseVehiclePicker">
@@ -661,6 +672,45 @@ export default {
 
   onOpenVehiclePicker() {
     if (this._session) this._session.openVehiclePicker()
+  },
+
+  onBackPress() {
+    if (this.confirmVisible) {
+      if (this._session) this._session.dismissConfirm()
+      return true
+    }
+    if (this.vehiclePickerOpen) {
+      if (this._session) this._session.closeVehiclePicker()
+      return true
+    }
+    if (this.themeEditorOpen) {
+      if (this._session) this._session.closeThemeEditor()
+      return true
+    }
+    if (this.settingsOpen) {
+      if (this._session) this._session.closeSettings()
+      return true
+    }
+    return false
+  },
+
+  onHomeSwipe(evt) {
+    if (!this._session || !evt) return
+    if (evt.direction === 'left') {
+      this._session.handleHomeLeftSwipe()
+    } else if (!this.useTwoPage && (evt.direction === 'up' || evt.direction === 'down')) {
+      this._session.handleSinglePageVerticalSwipe(evt.direction)
+    }
+  },
+
+  onOverlaySwipe(evt) {
+    if (evt && evt.direction === 'right') {
+      this.onBackPress()
+    }
+  },
+
+  onOpenSettingsFromPicker() {
+    if (this._session) this._session.openSettingsFromPicker()
   },
 
   onCloseVehiclePicker() {
@@ -2295,4 +2345,30 @@ export default {
 .scale-tp-hero-l { font-size: 82px; }
 .scale-tp-cell-s { font-size: 19px; }
 .scale-tp-cell-l { font-size: 25px; }
+.vp-card-focus {
+  border-width: 2px;
+  border-color: #6cb4ee;
+  background-color: #1f334b;
+}
+
+.vp-card-focus-day {
+  border-width: 2px;
+  border-color: #2f7ec0;
+  background-color: #e4f0fa;
+}
+
+.vp-tag-focus {
+  color: #82c8ff;
+  font-weight: bold;
+}
+
+.square-model,
+.round-name,
+.tp-model-left,
+.tp-model-center {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
 </style>

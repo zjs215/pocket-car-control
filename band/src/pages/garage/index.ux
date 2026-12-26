@@ -14,7 +14,7 @@
         <text class="{{ 'startup-button' + themeInk + themeControl }}" @click="openSettings">设置</text>
       </div>
     </div>
-    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}">
+    <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}" @swipe="onHomeScrollSwipe">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -105,7 +105,7 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}">
+    <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}" @swipe="onFixedSingleHomeSwipe">
       <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
         <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
@@ -155,7 +155,7 @@
     </div>
     <div id="flatSingleShell"
          class="{{ 'square-shell' + (hasRealCarImage ? '' : ' square-shell-no-car') + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
-         focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}">
+         focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}" @swipe="onFixedSingleHomeSwipe">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{ 'square-model' + dialSquareModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
@@ -239,7 +239,7 @@
         <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
       </div>
     </div>
-    <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}">
+    <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}" @swipe="onHomeScrollSwipe">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
@@ -345,13 +345,14 @@
     <scroll id="vehiclePickerScroll" class="{{ 'vehicle-picker-overlay' + (themeDay ? ' vehicle-picker-overlay-day' : '') }}" scroll-y="true" focusable="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="{{ 'vehicle-picker-sheet' + (layoutProfile === 'circle' ? ' vehicle-picker-sheet-dial' : (layoutProfile === 'capsule' ? ' vehicle-picker-sheet-capsule' : '')) }}">
         <text class="{{ 'vehicle-picker-title' + themeInk }}">切换车辆</text>
-        <div class="{{ 'vehicle-picker-row' + ($item.active ? (themeDay ? ' vehicle-picker-row-active-day' : ' vehicle-picker-row-active') : (themeDay ? ' vehicle-picker-row-day' : '')) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+        <div class="{{ 'vehicle-picker-row' + ($item.active ? (themeDay ? ' vehicle-picker-row-active-day' : ' vehicle-picker-row-active') : ($item.focused ? (themeDay ? ' vehicle-picker-row-focus-day' : ' vehicle-picker-row-focus') : (themeDay ? ' vehicle-picker-row-day' : ''))) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
           <div class="{{ layoutProfile === 'capsule' ? 'vehicle-picker-copy vehicle-picker-copy-wide' : 'vehicle-picker-copy' }}">
             <text class="{{ 'vehicle-picker-name' + themeInk }}">{{ $item.name }}</text>
             <text class="{{ 'vehicle-picker-sub' + themeMuted }}">{{ $item.subtitle }}</text>
           </div>
-          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : '') }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
+          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : ($item.focused ? ' vehicle-picker-badge-focus' : '')) }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
         </div>
+        <text class="{{ 'vehicle-picker-settings' + themeInk + themeControl }}" @click="openSettingsFromPicker">进入设置</text>
         <text class="{{ 'vehicle-picker-close' + themeInk + themeControl }}" @click="closeVehiclePicker">返回</text>
       </div>
     </scroll>
@@ -2135,7 +2136,7 @@ export default createGaragePage({ lite: false })
 }
 
   .round-name {
-  width: 170px;
+  width: 196px;
   height: 21px;
   font-size: 15px;
   font-weight: bold;

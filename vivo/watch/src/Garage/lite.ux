@@ -1,7 +1,7 @@
 <template>
   <stack class="page">
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
-    <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}">
+    <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" onswipe="onHomeSwipe">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
@@ -93,7 +93,7 @@
     </div>
 
     <!-- 2. Round Watch Single-Screen Lite Shell (vivo WATCH 3 / 5 / 6 / iQOO WATCH) -->
-    <div class="round-shell" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}">
+    <div class="round-shell" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" onswipe="onHomeSwipe">
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
 
       <div class="round-summary" if="{{!needsSetupCard}}">
@@ -169,7 +169,7 @@
     </div>
 
     <!-- 3. Two-Page Vertical Swiper Lite Shell (synced from phone "双屏显示") -->
-    <div class="twopage-shell" if="{{!vehiclePickerOpen && useTwoPage}}">
+    <div class="twopage-shell" if="{{!vehiclePickerOpen && useTwoPage}}" onswipe="onHomeSwipe">
       <swiper
         class="watch-swiper"
         vertical="true"
@@ -255,19 +255,19 @@
     </div>
 
     <!-- 3b. Solid Opaque Multi-Vehicle Picker Overlay (zero list nodes, zero alpha blending) -->
-    <div class="{{isRound ? 'vp-lite-overlay vp-lite-round' : 'vp-lite-overlay'}}" if="{{vehiclePickerOpen}}">
+    <div class="{{isRound ? 'vp-lite-overlay vp-lite-round' : 'vp-lite-overlay'}}" if="{{vehiclePickerOpen}}" onswipe="onOverlaySwipe">
       <text class="vp-lite-title">切换车辆</text>
       <div class="vp-lite-rows">
         <div
           for="{{car in vehicles}}"
-          class="{{car.active ? 'vp-lite-item vp-lite-item-active' : 'vp-lite-item'}}"
+          class="{{car.active ? 'vp-lite-item vp-lite-item-active' : (car.focused ? 'vp-lite-item vp-lite-item-focus' : 'vp-lite-item')}}"
           onclick="onSelectVehicle(car.id)"
         >
           <div class="vp-lite-copy">
             <text class="vp-lite-name">{{car.name}}</text>
             <text class="vp-lite-sub">{{car.subtitle}}</text>
           </div>
-          <text class="{{car.active ? 'vp-lite-tag vp-lite-tag-active' : 'vp-lite-tag'}}">{{car.switching ? '切换中' : (car.active ? '当前' : '切换')}}</text>
+          <text class="{{car.active ? 'vp-lite-tag vp-lite-tag-active' : (car.focused ? 'vp-lite-tag vp-lite-tag-focus' : 'vp-lite-tag')}}">{{car.switching ? '切换中' : (car.active ? '当前' : (car.focused ? '下一辆' : '切换'))}}</text>
         </div>
       </div>
       <div class="vp-lite-close" onclick="onCloseVehiclePicker">
@@ -448,6 +448,33 @@ export default {
 
   onLongPressVehicleTitle() {
     if (this._session && this.canSwitchVehicles) this._session.cycleNextVehicle()
+  },
+
+  onBackPress() {
+    if (this.confirmVisible) {
+      if (this._session) this._session.dismissConfirm()
+      return true
+    }
+    if (this.vehiclePickerOpen) {
+      if (this._session) this._session.closeVehiclePicker()
+      return true
+    }
+    return false
+  },
+
+  onHomeSwipe(evt) {
+    if (!this._session || !evt) return
+    if (evt.direction === 'left') {
+      this._session.handleHomeLeftSwipe()
+    } else if (!this.useTwoPage && (evt.direction === 'up' || evt.direction === 'down')) {
+      this._session.handleSinglePageVerticalSwipe(evt.direction)
+    }
+  },
+
+  onOverlaySwipe(evt) {
+    if (evt && evt.direction === 'right') {
+      this.onBackPress()
+    }
   },
 
   onCloseVehiclePicker() {
@@ -1714,4 +1741,23 @@ export default {
 .scale-tp-hero-l { font-size: 84px; }
 .scale-tp-cell-s { font-size: 19px; }
 .scale-tp-cell-l { font-size: 25px; }
+.vp-lite-item-focus {
+  border-width: 2px;
+  border-color: #6cb4ee;
+  background-color: #192c42;
+}
+
+.vp-lite-tag-focus {
+  color: #82c8ff;
+}
+
+.square-model,
+.round-name,
+.tp-model-left,
+.tp-model-center {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
 </style>

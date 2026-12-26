@@ -129,6 +129,7 @@ function parseWireVehicles(raw, activeId) {
       metric,
       guard,
       active: isActive,
+      focused: false,
       badgeText: isActive ? '当前' : '切换',
       subtitle: tags.join(' · ')
     })
@@ -430,9 +431,11 @@ export function createGaragePage(options = {}) {
     vehicleGuard: '',
     vehicles: [],
     vehiclePickerOpen: false,
+    pickerFocusId: '',
     switchingVehicleId: '',
     dialScale: 'M',
     showSettings: true,
+    gestureSettingsOverride: false,
     brand: 'GALAXY',
     externalBrandName: '',
     refreshBeforePrepare: false,
@@ -1436,6 +1439,7 @@ export function createGaragePage(options = {}) {
 
   closeSettings() {
     this.settingsOpen = false
+    this.gestureSettingsOverride = false
     this.scheduleFocusActive()
   },
 
@@ -2436,16 +2440,121 @@ export function createGaragePage(options = {}) {
     if (next) this.requestSwitchVehicle(next.id, next.name)
   },
 
-  openVehiclePicker() {
-    if (!this.canSwitchVehicles || this.confirmTitle) return
+  resolveRelativeVehicleId(stepOffset = 1) {
+    const list = Array.isArray(this.vehicles) ? this.vehicles : []
+    if (list.length < 2) return ''
+    let currentIdx = -1
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === this.vehicleId) {
+        currentIdx = i
+        break
+      }
+    }
+    const delta = (typeof stepOffset === 'number' && stepOffset !== 0) ? Math.trunc(stepOffset) : 1
+    const baseIdx = currentIdx >= 0 ? currentIdx : 0
+    const targetIdx = ((baseIdx + delta) % list.length + list.length) % list.length
+    return list[targetIdx] ? list[targetIdx].id : ''
+  },
+
+  syncVehiclePickerFocus(focusId) {
+    const targetFocus = typeof focusId === 'string' ? focusId : ''
+    this.pickerFocusId = targetFocus
+    if (!Array.isArray(this.vehicles) || this.vehicles.length < 2) return
+    const nextList = []
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const item = this.vehicles[i]
+      const isActive = !!(this.vehicleId && item.id === this.vehicleId)
+      const isFocused = !!(targetFocus && item.id === targetFocus && !isActive)
+      nextList.push(Object.assign({}, item, {
+        active: isActive,
+        focused: isFocused,
+        badgeText: isActive ? '当前' : (isFocused ? '下一辆' : '切换')
+      }))
+    }
+    this.vehicles = nextList
+  },
+
+  openVehiclePicker(focusOffset = 1) {
+    if (!this.canSwitchVehicles || this.confirmTitle) return false
     this.cancelHold()
     this.clearControlsPull()
+    const offset = typeof focusOffset === 'number' && focusOffset !== 0 ? focusOffset : 1
+    this.syncVehiclePickerFocus(this.resolveRelativeVehicleId(offset))
     this.vehiclePickerOpen = true
+    return true
   },
 
   closeVehiclePicker() {
     this.vehiclePickerOpen = false
+    this.syncVehiclePickerFocus('')
     this.scheduleFocusActive()
+  },
+
+  openSettingsFromPicker() {
+    if (LITE || this.confirmTitle) return false
+    this.vehiclePickerOpen = false
+    this.syncVehiclePickerFocus('')
+    this.gestureSettingsOverride = true
+    this.vibrateShort()
+    this.openSettings()
+    if (!this.settingsOpen) this.gestureSettingsOverride = false
+    return this.settingsOpen
+  },
+
+  isHomeGestureBlocked() {
+    if (this.confirmTitle || this.vehiclePickerOpen || this.settingsOpen || this.themeEditorOpen || this.setupGuideOpen) {
+      return true
+    }
+    if (this.busy || this.controlPending || this.switchingVehicleId) return true
+    if (this.holdingAction && this.holdProgress >= 35) return true
+    return false
+  },
+
+  handleHomeLeftSwipe() {
+    if (this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
+    this.cancelHold()
+    this.clearControlsPull()
+    this.suppressTileClickUntil = Date.now() + 500
+    this.suppressRangeToggleUntil = Date.now() + 500
+    if (this.canSwitchVehicles && this.handshakeComplete) {
+      this.vibrateShort()
+      return this.openVehiclePicker(1)
+    }
+    if (!LITE) {
+      this.gestureSettingsOverride = true
+      this.vibrateShort()
+      this.openSettings()
+      if (!this.settingsOpen) this.gestureSettingsOverride = false
+      return !!this.settingsOpen
+    }
+    return false
+  },
+
+  handleSinglePageVerticalSwipe(direction) {
+    if (this.homePhase !== 'ready' || this.useTwoPageShell || this.isHomeGestureBlocked()) return false
+    if (!this.canSwitchVehicles || !this.handshakeComplete) return false
+    this.cancelHold()
+    this.clearControlsPull()
+    this.suppressTileClickUntil = Date.now() + 500
+    this.suppressRangeToggleUntil = Date.now() + 500
+    const offset = direction === 'down' ? -1 : 1
+    this.vibrateShort()
+    return this.openVehiclePicker(offset)
+  },
+
+  onHomeScrollSwipe(event) {
+    if (event && event.direction === 'left') {
+      this.handleHomeLeftSwipe()
+    }
+  },
+
+  onFixedSingleHomeSwipe(event) {
+    if (!event) return
+    if (event.direction === 'left') {
+      this.handleHomeLeftSwipe()
+    } else if (event.direction === 'up' || event.direction === 'down') {
+      this.handleSinglePageVerticalSwipe(event.direction)
+    }
   },
 
   selectVehicleFromPicker(targetId) {
@@ -2458,6 +2567,7 @@ export function createGaragePage(options = {}) {
       }
     }
     this.vehiclePickerOpen = false
+    this.syncVehiclePickerFocus('')
     if (this.settingsOpen) {
       this.settingsOpen = false
       this.themeEditorOpen = false
@@ -3583,7 +3693,8 @@ export function createGaragePage(options = {}) {
     this.dial = dial
     this.dialScale = dial.scale === 'S' || dial.scale === 'L' ? dial.scale : 'M'
     this.showSettings = dial.settings !== false
-    if (!this.showSettings && this.settingsOpen && this.homePhase === 'ready') {
+    if (this.showSettings) this.gestureSettingsOverride = false
+    if (!this.showSettings && !this.gestureSettingsOverride && this.settingsOpen && this.homePhase === 'ready') {
       this.settingsOpen = false
       this.themeEditorOpen = false
     }
