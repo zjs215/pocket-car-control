@@ -1,0 +1,1071 @@
+package com.otrong.carcontrol.phone;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.os.Build;
+
+import dalvik.system.DexClassLoader;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
+
+/**
+ * Self-hosted on-demand offline OCR resource pack manager and dynamic loader (Scheme A).
+ *
+ * <p>Lifecycle:
+ * <ol>
+ *   <li>Fetch {@code https://car.otrong.com/ocr/latest.json} (fallback {@code otrong.com}).</li>
+ *   <li>Match device ABI ({@code arm64-v8a}) and {@code minPhoneVersionCode}.</li>
+ *   <li>Stream download {@code .ocrpack} (capped at 24 MiB, safely under Cloudflare Pages 25 MiB limit)
+ *       with progress reporting and cancellation support.</li>
+ *   <li>Verify exact byte size and constant-time SHA-256 digest before extraction.</li>
+ *   <li>Extract into {@code getNoBackupFilesDir()/parking-ocr/current/} with Zip-Slip / Zip-Bomb guards,
+ *       immediately mark {@code classes.dex} and {@code .so} files read-only (Android 14+ targetSdk 35 W^X),
+ *       and persist {@code installed.json} with verified {@code dexSha256} and {@code nativeSha256}.</li>
+ *   <li>Load {@code entryClass#recognize(Context, File, Bitmap)} via {@link DexClassLoader}, and support
+ *       one-tap cache cleanup to reclaim private storage at any time.</li>
+ * </ol>
+ */
+final class ParkingOcrEngine {
+    static final String PRIMARY_MANIFEST_URL = "https://car.otrong.com/ocr/latest.json";
+    static final String FALLBACK_MANIFEST_URL = "https://otrong.com/ocr/latest.json";
+    static final String DEFAULT_ENTRY_CLASS = "com.otrong.carcontrol.ocr.OcrPackEntry";
+    static final String REQUIRED_ABI = "arm64-v8a";
+
+    static final int MAX_MANIFEST_BYTES = 128 * 1024;
+    /** Strictly under Cloudflare Pages 25 MiB per-file limit. */
+    static final long MAX_PACK_BYTES = 24L * 1024L * 1024L;
+    static final long MAX_UNPACKED_BYTES = 48L * 1024L * 1024L;
+    static final int MAX_ARCHIVE_ENTRIES = 64;
+
+    private static final String DIR_ROOT = "parking-ocr";
+    private static final String DIR_CURRENT = "current";
+    private static final String FILE_INSTALLED_META = "installed.json";
+    private static final String FILE_CLASSES_DEX = "classes.dex";
+    private static final int METADATA_TIMEOUT_SECONDS = 15;
+    private static final int DOWNLOAD_TIMEOUT_SECONDS = 120;
+
+    private static final Pattern ENGINE_ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9._-]{1,31}");
+    private static final Pattern VERSION_PATTERN = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
+    private static final Pattern ABI_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{1,23}");
+    private static final Pattern CLASS_NAME_PATTERN =
+            Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)+");
+
+    private static final Object LOADER_LOCK = new Object();
+    private static volatile CachedBridge cachedBridge;
+    private static volatile ParkingOcrProvider customOverrideProvider;
+
+    enum FailureKind {
+        OFFLINE_OR_TIMEOUT,
+        NOT_PUBLISHED_YET,
+        UNSUPPORTED_ABI,
+        PHONE_UPGRADE_REQUIRED,
+        INTEGRITY_FAILED,
+        CANCELLED,
+        OTHER
+    }
+
+    static final class OcrEngineException extends IOException {
+        final FailureKind kind;
+
+        OcrEngineException(FailureKind kind, String message) {
+            super(message);
+            this.kind = kind;
+        }
+
+        OcrEngineException(FailureKind kind, String message, Throwable cause) {
+            super(message, cause);
+            this.kind = kind;
+        }
+    }
+
+    interface ProgressListener {
+        void onStage(String statusText, int percent, long downloadedBytes, long totalBytes);
+    }
+
+    static final class ManifestSpec {
+        final String engineId;
+        final String version;
+        final int minPhoneVersionCode;
+        final String abi;
+        final long size;
+        final String sha256;
+        final String downloadUrl;
+        final String entryClass;
+
+        ManifestSpec(String engineId,
+                     String version,
+                     int minPhoneVersionCode,
+                     String abi,
+                     long size,
+                     String sha256,
+                     String downloadUrl,
+                     String entryClass) {
+            this.engineId = engineId;
+            this.version = version;
+            this.minPhoneVersionCode = minPhoneVersionCode;
+            this.abi = abi;
+            this.size = size;
+            this.sha256 = sha256;
+            this.downloadUrl = downloadUrl;
+            this.entryClass = entryClass;
+        }
+    }
+
+    static final class InstalledPack {
+        final String engineId;
+        final String version;
+        final String abi;
+        final String packSha256;
+        final String dexSha256;
+        final String nativeSha256;
+        final String entryClass;
+        final long installedBytes;
+        final long installedAtMs;
+        final File packDir;
+
+        InstalledPack(String engineId,
+                      String version,
+                      String abi,
+                      String packSha256,
+                      String dexSha256,
+                      String nativeSha256,
+                      String entryClass,
+                      long installedBytes,
+                      long installedAtMs,
+                      File packDir) {
+            this.engineId = engineId;
+            this.version = version;
+            this.abi = abi;
+            this.packSha256 = packSha256;
+            this.dexSha256 = dexSha256;
+            this.nativeSha256 = nativeSha256;
+            this.entryClass = entryClass;
+            this.installedBytes = installedBytes;
+            this.installedAtMs = installedAtMs;
+            this.packDir = packDir;
+        }
+
+        File dexFile() {
+            return new File(packDir, FILE_CLASSES_DEX);
+        }
+
+        File nativeLibDir() {
+            return new File(new File(packDir, "lib"), abi);
+        }
+
+        File modelsDir() {
+            File sub = new File(packDir, "models");
+            return sub.isDirectory() ? sub : packDir;
+        }
+    }
+
+    private static final class CachedBridge {
+        final String key;
+        final DexClassLoader loader;
+        final Method recognizeMethod;
+
+        CachedBridge(String key, DexClassLoader loader, Method recognizeMethod) {
+            this.key = key;
+            this.loader = loader;
+            this.recognizeMethod = recognizeMethod;
+        }
+    }
+
+    private static final ParkingOcrProvider DEFAULT_ON_DEMAND_PROVIDER = new ParkingOcrProvider() {
+        @Override
+        public String id() {
+            return "on-demand-ocrpack";
+        }
+
+        @Override
+        public boolean isReady(Context context) {
+            return context != null && readInstalled(context) != null;
+        }
+
+        @Override
+        public String recognizeText(Context context, Bitmap bitmap) throws Exception {
+            if (context == null || bitmap == null) {
+                throw new OcrEngineException(FailureKind.OTHER, "识别输入无效");
+            }
+            InstalledPack installed = readInstalled(context);
+            if (installed == null) {
+                throw new OcrEngineException(FailureKind.OTHER, "离线识别引擎尚未安装或缓存已损坏");
+            }
+            Method method = resolveBridgeMethod(context.getApplicationContext(), installed);
+            Object raw = method.invoke(null, context.getApplicationContext(), installed.modelsDir(), bitmap);
+            return raw == null ? "" : raw.toString();
+        }
+    };
+
+    private ParkingOcrEngine() {}
+
+    static ParkingOcrProvider activeProvider() {
+        ParkingOcrProvider override = customOverrideProvider;
+        return override != null ? override : DEFAULT_ON_DEMAND_PROVIDER;
+    }
+
+    static void setCustomOverrideProviderForTesting(ParkingOcrProvider provider) {
+        customOverrideProvider = provider;
+    }
+
+    static boolean isReady(Context context) {
+        return activeProvider().isReady(context);
+    }
+
+    static File engineRoot(Context context) {
+        return new File(context.getNoBackupFilesDir(), DIR_ROOT);
+    }
+
+    static InstalledPack readInstalled(Context context) {
+        if (context == null) return null;
+        return readInstalled(engineRoot(context));
+    }
+
+    static InstalledPack readInstalled(File rootDir) {
+        if (rootDir == null) return null;
+        File currentDir = new File(rootDir, DIR_CURRENT);
+        File metaFile = new File(currentDir, FILE_INSTALLED_META);
+        File dexFile = new File(currentDir, FILE_CLASSES_DEX);
+        if (!metaFile.isFile() || !dexFile.isFile() || metaFile.length() > MAX_MANIFEST_BYTES) {
+            return null;
+        }
+        try {
+            JSONObject meta = new JSONObject(readUtf8File(metaFile, MAX_MANIFEST_BYTES));
+            String engineId = meta.optString("engineId", "").trim();
+            String version = meta.optString("version", "").trim();
+            String abi = meta.optString("abi", "").trim();
+            String packSha256 = normalizeSha256(meta.optString("packSha256", ""));
+            String dexSha256 = normalizeSha256(meta.optString("dexSha256", ""));
+            String nativeSha256 = normalizeSha256(meta.optString("nativeSha256", ""));
+            String entryClass = meta.optString("entryClass", DEFAULT_ENTRY_CLASS).trim();
+            long installedAtMs = meta.optLong("installedAtMs", 0L);
+
+            if (!ENGINE_ID_PATTERN.matcher(engineId).matches()
+                    || !VERSION_PATTERN.matcher(version).matches()
+                    || !ABI_PATTERN.matcher(abi).matches()
+                    || packSha256.isEmpty()
+                    || dexSha256.isEmpty()
+                    || nativeSha256.isEmpty()
+                    || !CLASS_NAME_PATTERN.matcher(entryClass).matches()) {
+                return null;
+            }
+            // Android 14+ (targetSdk >= 34) requires dynamically loaded DEX and native libs to be read-only.
+            hardenExtractedFilesReadOnly(currentDir);
+            String actualDexSha = sha256Hex(dexFile);
+            if (!verifySha256(actualDexSha, dexSha256)) {
+                return null;
+            }
+            String actualNativeSha = computeNativeLibsSha256(new File(new File(currentDir, "lib"), abi));
+            if (!verifySha256(actualNativeSha, nativeSha256)) {
+                return null;
+            }
+            long bytes = directoryBytes(currentDir);
+            return new InstalledPack(
+                    engineId, version, abi, packSha256, dexSha256, nativeSha256,
+                    entryClass, bytes, installedAtMs, currentDir);
+        } catch (IOException | JSONException corrupted) {
+            return null;
+        }
+    }
+
+    static long clearCache(Context context) {
+        if (context == null) return 0L;
+        return clearCache(engineRoot(context));
+    }
+
+    static long clearCache(File rootDir) {
+        synchronized (LOADER_LOCK) {
+            cachedBridge = null;
+        }
+        if (rootDir == null || !rootDir.exists()) return 0L;
+        long bytes = directoryBytes(rootDir);
+        deleteRecursively(rootDir);
+        return bytes;
+    }
+
+    static boolean supportsAbi(String[] deviceAbis, String targetAbi) {
+        if (deviceAbis == null || targetAbi == null || targetAbi.isEmpty()) return false;
+        for (String abi : deviceAbis) {
+            if (targetAbi.equals(abi)) return true;
+        }
+        return false;
+    }
+
+    static boolean supportsArm64(String[] deviceAbis) {
+        return supportsAbi(deviceAbis, REQUIRED_ABI);
+    }
+
+    static ManifestSpec parseManifest(String jsonText,
+                                      String[] deviceAbis,
+                                      int currentPhoneVersionCode) throws OcrEngineException {
+        if (jsonText == null || jsonText.trim().isEmpty()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "离线识别引擎清单为空");
+        }
+        try {
+            JSONObject root = new JSONObject(jsonText);
+            int schema = root.optInt("schema", -1);
+            if (schema != 1) {
+                throw new OcrEngineException(FailureKind.PHONE_UPGRADE_REQUIRED, "不支持的识别引擎清单版本");
+            }
+            List<JSONObject> candidates = new ArrayList<JSONObject>();
+            JSONArray packages = root.optJSONArray("packages");
+            if (packages != null && packages.length() > 0) {
+                if (packages.length() > 16) {
+                    throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎清单条目过多");
+                }
+                for (int i = 0; i < packages.length(); i++) {
+                    JSONObject item = packages.optJSONObject(i);
+                    if (item != null) candidates.add(item);
+                }
+            } else {
+                candidates.add(root);
+            }
+
+            boolean sawAbiMismatch = false;
+            boolean sawVersionTooNew = false;
+            for (JSONObject item : candidates) {
+                ManifestSpec spec = parseSingleSpec(root, item);
+                if (!supportsAbi(deviceAbis, spec.abi)) {
+                    sawAbiMismatch = true;
+                    continue;
+                }
+                if (spec.minPhoneVersionCode > currentPhoneVersionCode) {
+                    sawVersionTooNew = true;
+                    continue;
+                }
+                return spec;
+            }
+            if (sawVersionTooNew) {
+                throw new OcrEngineException(
+                        FailureKind.PHONE_UPGRADE_REQUIRED,
+                        "当前口袋车控版本较旧，请先更新应用后再下载离线识别引擎。");
+            }
+            if (sawAbiMismatch) {
+                throw new OcrEngineException(
+                        FailureKind.UNSUPPORTED_ABI,
+                        "当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。");
+            }
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "未找到可用的离线识别引擎条目");
+        } catch (JSONException badJson) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "离线识别引擎清单格式无效", badJson);
+        }
+    }
+
+    private static ManifestSpec parseSingleSpec(JSONObject root, JSONObject item) throws OcrEngineException {
+        String engineId = item.optString("engineId", root.optString("engineId", "")).trim();
+        String version = item.optString("version", root.optString("version", "")).trim();
+        int minPhone = item.optInt("minPhoneVersionCode", root.optInt("minPhoneVersionCode", 1));
+        String abi = item.optString("abi", REQUIRED_ABI).trim();
+        long size = item.optLong("size", -1L);
+        String sha256 = normalizeSha256(item.optString("sha256", ""));
+        String downloadUrl = item.optString("downloadUrl", "").trim();
+        String entryClass = item.optString(
+                "entryClass", root.optString("entryClass", DEFAULT_ENTRY_CLASS)).trim();
+
+        if (!ENGINE_ID_PATTERN.matcher(engineId).matches()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎标识无效");
+        }
+        if (!VERSION_PATTERN.matcher(version).matches() || minPhone < 1) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎版本号无效");
+        }
+        if (!ABI_PATTERN.matcher(abi).matches()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎架构字段无效");
+        }
+        if (size < 1024L || size > MAX_PACK_BYTES) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎包大小超出安全范围");
+        }
+        if (sha256.isEmpty()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎缺少有效 SHA-256 摘要");
+        }
+        if (!CLASS_NAME_PATTERN.matcher(entryClass).matches()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎入口类名无效");
+        }
+        validateTrustedHttpsUrl(downloadUrl);
+        return new ManifestSpec(engineId, version, minPhone, abi, size, sha256, downloadUrl, entryClass);
+    }
+
+    static InstalledPack downloadAndInstall(Context context,
+                                            ProgressListener progress,
+                                            AtomicBoolean cancelled) throws IOException {
+        String[] abis = Build.SUPPORTED_ABIS;
+        if (!supportsArm64(abis)) {
+            throw new OcrEngineException(
+                    FailureKind.UNSUPPORTED_ABI,
+                    "当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。");
+        }
+        checkCancelled(cancelled);
+        if (progress != null) {
+            progress.onStage("正在获取离线识别引擎清单…", -1, 0L, 0L);
+        }
+        String manifestJson = fetchManifestWithFallback(cancelled);
+        ManifestSpec spec = parseManifest(manifestJson, abis, BuildConfig.VERSION_CODE);
+
+        File rootDir = engineRoot(context);
+        InstalledPack existing = readInstalled(rootDir);
+        if (existing != null && verifySha256(existing.packSha256, spec.sha256)) {
+            return existing;
+        }
+
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            throw new OcrEngineException(FailureKind.OTHER, "无法创建离线识别引擎私有目录");
+        }
+        File tempArchive = new File(rootDir, "download-" + System.nanoTime() + ".ocrpack.part");
+        try {
+            downloadToFile(spec.downloadUrl, tempArchive, spec.size, progress, cancelled);
+            checkCancelled(cancelled);
+            if (progress != null) {
+                progress.onStage("正在校验 SHA-256 并初始化离线引擎…", 100, spec.size, spec.size);
+            }
+            return installVerifiedPack(rootDir, spec, tempArchive);
+        } finally {
+            if (tempArchive.exists()) {
+                tempArchive.delete();
+            }
+        }
+    }
+
+    static InstalledPack installVerifiedPack(File rootDir,
+                                             ManifestSpec spec,
+                                             File archiveFile) throws OcrEngineException {
+        if (rootDir == null || spec == null || archiveFile == null || !archiveFile.isFile()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "下载的引擎包文件不存在");
+        }
+        if (archiveFile.length() != spec.size) {
+            throw new OcrEngineException(
+                    FailureKind.INTEGRITY_FAILED,
+                    "引擎包大小校验失败（预期 " + spec.size + " 字节，实际 " + archiveFile.length() + " 字节）");
+        }
+        String actualArchiveSha;
+        try {
+            actualArchiveSha = sha256Hex(archiveFile);
+        } catch (IOException io) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "读取引擎包校验摘要失败", io);
+        }
+        if (!verifySha256(actualArchiveSha, spec.sha256)) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包 SHA-256 校验未通过");
+        }
+
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎存储目录");
+        }
+        File stageDir = new File(rootDir, "stage-" + System.nanoTime());
+        if (!stageDir.mkdirs()) {
+            throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎解压暂存目录");
+        }
+
+        boolean installedOk = false;
+        try {
+            unpackVerifiedArchive(archiveFile, stageDir);
+            File dexFile = new File(stageDir, FILE_CLASSES_DEX);
+            if (!dexFile.isFile() || dexFile.length() == 0L) {
+                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包缺少核心 classes.dex 组件");
+            }
+            hardenExtractedFilesReadOnly(stageDir);
+            String dexSha = sha256Hex(dexFile);
+            String nativeSha = computeNativeLibsSha256(new File(new File(stageDir, "lib"), spec.abi));
+            long nowMs = System.currentTimeMillis();
+
+            JSONObject meta = new JSONObject();
+            meta.put("schema", 1);
+            meta.put("engineId", spec.engineId);
+            meta.put("version", spec.version);
+            meta.put("abi", spec.abi);
+            meta.put("packSha256", spec.sha256);
+            meta.put("dexSha256", dexSha);
+            meta.put("nativeSha256", nativeSha);
+            meta.put("entryClass", spec.entryClass);
+            meta.put("installedAtMs", nowMs);
+            writeUtf8File(new File(stageDir, FILE_INSTALLED_META), meta.toString());
+
+            File currentDir = new File(rootDir, DIR_CURRENT);
+            File backupDir = new File(rootDir, "backup-" + System.nanoTime());
+            synchronized (LOADER_LOCK) {
+                cachedBridge = null;
+                if (currentDir.exists() && !currentDir.renameTo(backupDir)) {
+                    deleteRecursively(currentDir);
+                }
+                if (!stageDir.renameTo(currentDir)) {
+                    if (backupDir.exists()) backupDir.renameTo(currentDir);
+                    throw new OcrEngineException(FailureKind.OTHER, "切换离线识别引擎目录失败");
+                }
+                if (backupDir.exists()) {
+                    deleteRecursively(backupDir);
+                }
+            }
+            installedOk = true;
+            InstalledPack verified = readInstalled(rootDir);
+            if (verified == null) {
+                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎落盘后复核未通过");
+            }
+            return verified;
+        } catch (OcrEngineException known) {
+            throw known;
+        } catch (IOException | JSONException failure) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "解压并初始化离线识别引擎失败", failure);
+        } finally {
+            if (!installedOk && stageDir.exists()) {
+                deleteRecursively(stageDir);
+            }
+        }
+    }
+
+    private static String computeNativeLibsSha256(File abiDir) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            if (abiDir != null && abiDir.isDirectory()) {
+                File[] files = abiDir.listFiles();
+                if (files != null && files.length > 0) {
+                    Arrays.sort(files, new Comparator<File>() {
+                        @Override
+                        public int compare(File left, File right) {
+                            return left.getName().compareTo(right.getName());
+                        }
+                    });
+                    byte[] buffer = new byte[16 * 1024];
+                    for (File file : files) {
+                        if (!file.isFile()) continue;
+                        digest.update(file.getName().getBytes(StandardCharsets.UTF_8));
+                        digest.update((byte) 0);
+                        FileInputStream in = new FileInputStream(file);
+                        try {
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                digest.update(buffer, 0, n);
+                            }
+                        } finally {
+                            in.close();
+                        }
+                    }
+                }
+            }
+            return toHex(digest.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
+    }
+
+    private static void unpackVerifiedArchive(File archiveFile, File stageDir) throws IOException {
+        String stageCanonicalPrefix = stageDir.getCanonicalPath() + File.separator;
+        int entryCount = 0;
+        long totalBytes = 0L;
+        byte[] buffer = new byte[16 * 1024];
+
+        ZipInputStream zip = new ZipInputStream(new FileInputStream(archiveFile));
+        try {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                entryCount++;
+                if (entryCount > MAX_ARCHIVE_ENTRIES) {
+                    throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包文件条目超出上限");
+                }
+                String rawName = entry.getName();
+                validateArchiveEntryName(rawName);
+                File target = new File(stageDir, rawName);
+                String targetCanonical = target.getCanonicalPath();
+                if (!targetCanonical.startsWith(stageCanonicalPrefix)) {
+                    throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "检测到非法路径越界条目");
+                }
+                if (entry.isDirectory()) {
+                    if (!target.isDirectory() && !target.mkdirs()) {
+                        throw new IOException("无法创建子目录 " + rawName);
+                    }
+                    zip.closeEntry();
+                    continue;
+                }
+                File parent = target.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                    throw new IOException("无法创建父目录 " + rawName);
+                }
+                FileOutputStream out = new FileOutputStream(target);
+                try {
+                    int n;
+                    while ((n = zip.read(buffer)) != -1) {
+                        totalBytes += n;
+                        if (totalBytes > MAX_UNPACKED_BYTES) {
+                            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包解压体积超出安全上限");
+                        }
+                        out.write(buffer, 0, n);
+                    }
+                } finally {
+                    out.close();
+                }
+                zip.closeEntry();
+            }
+        } finally {
+            zip.close();
+        }
+        if (entryCount == 0) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎压缩包为空");
+        }
+    }
+
+    private static void validateArchiveEntryName(String name) throws OcrEngineException {
+        if (name == null || name.isEmpty() || name.length() > 160) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包条目名称无效");
+        }
+        if (name.startsWith("/") || name.startsWith("\\") || name.contains("\\") || name.contains("..")) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包包含非法相对路径");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包条目含控制字符");
+            }
+        }
+    }
+
+    private static void hardenExtractedFilesReadOnly(File dir) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                hardenExtractedFilesReadOnly(child);
+            } else if (child.getName().endsWith(".dex") || child.getName().endsWith(".so")) {
+                child.setReadOnly();
+            }
+        }
+    }
+
+    private static Method resolveBridgeMethod(Context appContext, InstalledPack installed) throws Exception {
+        String key = installed.version + ":" + installed.dexSha256 + ":"
+                + installed.nativeSha256 + ":" + installed.entryClass;
+        synchronized (LOADER_LOCK) {
+            CachedBridge current = cachedBridge;
+            if (current != null && key.equals(current.key)) {
+                return current.recognizeMethod;
+            }
+            File dexFile = installed.dexFile();
+            dexFile.setReadOnly();
+            if (dexFile.canWrite()) {
+                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎 DEX 未处于只读保护态，已拒绝加载");
+            }
+            File libDir = installed.nativeLibDir();
+            String libPath = libDir.isDirectory() ? libDir.getAbsolutePath() : null;
+            DexClassLoader loader = new DexClassLoader(
+                    dexFile.getAbsolutePath(),
+                    null,
+                    libPath,
+                    appContext.getClassLoader());
+            Class<?> clazz = Class.forName(installed.entryClass, true, loader);
+            Method method = clazz.getMethod("recognize", Context.class, File.class, Bitmap.class);
+            cachedBridge = new CachedBridge(key, loader, method);
+            return method;
+        }
+    }
+
+    private static String fetchManifestWithFallback(AtomicBoolean cancelled) throws IOException {
+        IOException firstFailure;
+        try {
+            return new String(
+                    httpGetBytes(PRIMARY_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS, cancelled),
+                    StandardCharsets.UTF_8);
+        } catch (OcrEngineException primaryKnown) {
+            if (primaryKnown.kind == FailureKind.CANCELLED) throw primaryKnown;
+            firstFailure = primaryKnown;
+        } catch (IOException primaryIo) {
+            firstFailure = primaryIo;
+        }
+        try {
+            return new String(
+                    httpGetBytes(FALLBACK_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS, cancelled),
+                    StandardCharsets.UTF_8);
+        } catch (IOException fallbackIo) {
+            if (fallbackIo instanceof OcrEngineException
+                    && ((OcrEngineException) fallbackIo).kind == FailureKind.CANCELLED) {
+                throw fallbackIo;
+            }
+            throw firstFailure;
+        }
+    }
+
+    private static byte[] httpGetBytes(String source,
+                                       int maxSize,
+                                       int timeoutSeconds,
+                                       AtomicBoolean cancelled) throws IOException {
+        URL url = validateTrustedHttpsUrl(source);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        for (int redirect = 0; redirect < 4; redirect++) {
+            validateTrustedHttpsUrl(url);
+            HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(20_000);
+            connection.setRequestProperty("User-Agent", "Pocket-Car-Control-Android");
+            try {
+                checkDeadline(deadline, cancelled);
+                int status = connection.getResponseCode();
+                if (isRedirect(status)) {
+                    String location = connection.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) {
+                        throw new IOException("重定向地址缺失");
+                    }
+                    url = new URL(url, location);
+                    continue;
+                }
+                if (status == 404) {
+                    throw new OcrEngineException(
+                            FailureKind.NOT_PUBLISHED_YET,
+                            "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。");
+                }
+                if (status != 200) {
+                    throw new IOException("服务器返回 HTTP " + status);
+                }
+                InputStream input = connection.getInputStream();
+                try {
+                    ByteArrayOutputStream output = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        checkDeadline(deadline, cancelled);
+                        if (count > maxSize - output.size()) {
+                            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎清单超出大小限制");
+                        }
+                        output.write(buffer, 0, count);
+                    }
+                    return output.toByteArray();
+                } finally {
+                    input.close();
+                }
+            } finally {
+                connection.disconnect();
+            }
+        }
+        throw new IOException("重定向次数过多");
+    }
+
+    private static void downloadToFile(String source,
+                                       File target,
+                                       long expectedSize,
+                                       ProgressListener progress,
+                                       AtomicBoolean cancelled) throws IOException {
+        URL url = validateTrustedHttpsUrl(source);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DOWNLOAD_TIMEOUT_SECONDS);
+        for (int redirect = 0; redirect < 4; redirect++) {
+            validateTrustedHttpsUrl(url);
+            HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(12_000);
+            connection.setReadTimeout(30_000);
+            connection.setRequestProperty("User-Agent", "Pocket-Car-Control-Android");
+            try {
+                checkDeadline(deadline, cancelled);
+                int status = connection.getResponseCode();
+                if (isRedirect(status)) {
+                    String location = connection.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) {
+                        throw new IOException("下载地址缺失");
+                    }
+                    url = new URL(url, location);
+                    continue;
+                }
+                if (status == 404) {
+                    throw new OcrEngineException(
+                            FailureKind.NOT_PUBLISHED_YET,
+                            "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。");
+                }
+                if (status != 200) {
+                    throw new IOException("下载服务器返回 HTTP " + status);
+                }
+                long contentLength = connection.getContentLengthLong();
+                long total = expectedSize > 0L ? expectedSize : Math.max(0L, contentLength);
+                long downloaded = 0L;
+                int lastPercent = -1;
+                InputStream input = connection.getInputStream();
+                try {
+                    FileOutputStream output = new FileOutputStream(target);
+                    try {
+                        byte[] buffer = new byte[16 * 1024];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            checkDeadline(deadline, cancelled);
+                            if (downloaded + count > MAX_PACK_BYTES) {
+                                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "下载文件超出安全大小上限");
+                            }
+                            output.write(buffer, 0, count);
+                            downloaded += count;
+                            if (progress != null) {
+                                int percent = total > 0L ? (int) Math.min(100L, (downloaded * 100L) / total) : -1;
+                                if (percent != lastPercent || percent == 100) {
+                                    lastPercent = percent;
+                                    String label = total > 0L
+                                            ? "正在下载离线识别引擎… " + percent + "%（"
+                                                    + formatSizeMb(downloaded) + " / " + formatSizeMb(total) + "）"
+                                            : "正在下载离线识别引擎… " + formatSizeMb(downloaded);
+                                    progress.onStage(label, percent, downloaded, total);
+                                }
+                            }
+                        }
+                    } finally {
+                        output.close();
+                    }
+                } finally {
+                    input.close();
+                }
+                return;
+            } finally {
+                connection.disconnect();
+            }
+        }
+        throw new IOException("下载跳转次数过多");
+    }
+
+    static URL validateTrustedHttpsUrl(String rawUrl) throws OcrEngineException {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎下载地址为空");
+        }
+        try {
+            return validateTrustedHttpsUrl(new URL(rawUrl.trim()));
+        } catch (OcrEngineException known) {
+            throw known;
+        } catch (IOException malformed) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎下载地址格式无效", malformed);
+        }
+    }
+
+    static URL validateTrustedHttpsUrl(URL url) throws OcrEngineException {
+        if (url == null
+                || !"https".equalsIgnoreCase(url.getProtocol())
+                || url.getUserInfo() != null
+                || (url.getPort() != -1 && url.getPort() != 443)
+                || !isTrustedHost(url.getHost())) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "识别引擎下载地址不受信任");
+        }
+        return url;
+    }
+
+    static boolean isTrustedHost(String host) {
+        if (host == null) return false;
+        String lower = host.trim().toLowerCase(Locale.ROOT);
+        return "car.otrong.com".equals(lower)
+                || "otrong.com".equals(lower)
+                || "github.com".equals(lower)
+                || "objects.githubusercontent.com".equals(lower)
+                || "release-assets.githubusercontent.com".equals(lower);
+    }
+
+    static FailureKind classifyFailure(Throwable failure) {
+        if (failure instanceof OcrEngineException) {
+            return ((OcrEngineException) failure).kind;
+        }
+        if (failure instanceof InterruptedException) {
+            return FailureKind.CANCELLED;
+        }
+        if (failure instanceof SocketTimeoutException
+                || failure instanceof UnknownHostException
+                || failure instanceof ConnectException
+                || failure instanceof SSLException) {
+            return FailureKind.OFFLINE_OR_TIMEOUT;
+        }
+        String msg = failure == null || failure.getMessage() == null
+                ? "" : failure.getMessage().toLowerCase(Locale.ROOT);
+        if (msg.contains("timeout") || msg.contains("timed out")
+                || msg.contains("unable to resolve host")
+                || msg.contains("network is unreachable")
+                || msg.contains("failed to connect")
+                || msg.contains("connection refused")
+                || msg.contains("connection reset")) {
+            return FailureKind.OFFLINE_OR_TIMEOUT;
+        }
+        if (msg.contains("http 404")) {
+            return FailureKind.NOT_PUBLISHED_YET;
+        }
+        return FailureKind.OTHER;
+    }
+
+    static String describeFailure(Throwable failure) {
+        FailureKind kind = classifyFailure(failure);
+        if (failure instanceof OcrEngineException) {
+            String custom = failure.getMessage();
+            if (custom != null && !custom.trim().isEmpty()) {
+                return custom.trim();
+            }
+        }
+        switch (kind) {
+            case CANCELLED:
+                return "已取消下载离线识别引擎，您可直接手动填写车位号。";
+            case NOT_PUBLISHED_YET:
+                return "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。";
+            case UNSUPPORTED_ABI:
+                return "当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。";
+            case PHONE_UPGRADE_REQUIRED:
+                return "当前口袋车控版本较旧，请先更新应用后再下载离线识别引擎。";
+            case INTEGRITY_FAILED:
+                return "离线识别引擎包完整性校验未通过，已清理临时文件，请稍后重试或手动输入车位号。";
+            case OFFLINE_OR_TIMEOUT:
+                return "当前网络不可用（地库信号较弱），暂无法下载离线识别引擎。请先手动填写车位号，回到地面联网后可随时重试。";
+            default:
+                String detail = failure == null || failure.getMessage() == null ? "" : failure.getMessage().trim();
+                return detail.isEmpty()
+                        ? "暂无法准备离线识别引擎，请重试或手动输入车位号。"
+                        : "离线识别引擎准备失败（" + detail + "），请重试或手动输入车位号。";
+        }
+    }
+
+    static String formatSizeMb(long bytes) {
+        if (bytes <= 0L) return "0.0 MB";
+        double mb = bytes / (1024.0 * 1024.0);
+        return String.format(Locale.ROOT, "%.1f MB", mb);
+    }
+
+    static String normalizeSha256(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim().toLowerCase(Locale.ROOT);
+        if (cleaned.startsWith("sha256:")) {
+            cleaned = cleaned.substring("sha256:".length()).trim();
+        }
+        return cleaned.matches("[0-9a-f]{64}") ? cleaned : "";
+    }
+
+    static boolean verifySha256(String actualHex, String expectedHex) {
+        String actual = normalizeSha256(actualHex);
+        String expected = normalizeSha256(expectedHex);
+        if (actual.isEmpty() || expected.isEmpty()) return false;
+        return MessageDigest.isEqual(
+                actual.getBytes(StandardCharsets.US_ASCII),
+                expected.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    static String sha256Hex(File file) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            FileInputStream input = new FileInputStream(file);
+            try {
+                byte[] buffer = new byte[16 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, count);
+                }
+            } finally {
+                input.close();
+            }
+            return toHex(digest.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        char[] digits = "0123456789abcdef".toCharArray();
+        char[] out = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            out[i * 2] = digits[v >>> 4];
+            out[i * 2 + 1] = digits[v & 0x0F];
+        }
+        return new String(out);
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private static void checkCancelled(AtomicBoolean cancelled) throws OcrEngineException {
+        if ((cancelled != null && cancelled.get()) || Thread.currentThread().isInterrupted()) {
+            throw new OcrEngineException(FailureKind.CANCELLED, "已取消下载离线识别引擎，您可直接手动填写车位号。");
+        }
+    }
+
+    private static void checkDeadline(long deadline, AtomicBoolean cancelled) throws IOException {
+        checkCancelled(cancelled);
+        if (System.nanoTime() - deadline >= 0L) {
+            throw new SocketTimeoutException("连接离线识别引擎镜像超时");
+        }
+    }
+
+    static long directoryBytes(File file) {
+        if (file == null || !file.exists()) return 0L;
+        if (file.isFile()) return file.length();
+        long sum = 0L;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                sum += directoryBytes(child);
+            }
+        }
+        return sum;
+    }
+
+    private static void deleteRecursively(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        if (!target.delete()) {
+            target.setWritable(true);
+            target.delete();
+        }
+    }
+
+    private static String readUtf8File(File file, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        FileInputStream in = new FileInputStream(file);
+        try {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (n > maxBytes - out.size()) {
+                    throw new IOException("文件超过大小上限");
+                }
+                out.write(buf, 0, n);
+            }
+        } finally {
+            in.close();
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void writeUtf8File(File file, String text) throws IOException {
+        FileOutputStream out = new FileOutputStream(file);
+        try {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } finally {
+            out.close();
+        }
+    }
+
+    static List<String> trustedHostsForTesting() {
+        List<String> hosts = new ArrayList<String>();
+        hosts.add("car.otrong.com");
+        hosts.add("otrong.com");
+        hosts.add("github.com");
+        hosts.add("objects.githubusercontent.com");
+        hosts.add("release-assets.githubusercontent.com");
+        return Collections.unmodifiableList(hosts);
+    }
+}

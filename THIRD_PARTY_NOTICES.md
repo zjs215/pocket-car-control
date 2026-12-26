@@ -35,7 +35,7 @@
 
 ## 协议与合规声明
 
-停车识别采用 [Google ML Kit Text Recognition Chinese 16.0.1](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) 的随包模型，适用 [ML Kit 条款](https://developers.google.com/ml-kit/terms)。系统相机临时文件通过 AndroidX Core 1.13.1 的 FileProvider 授权访问。
+停车位拍照识别采用按需下载的离线识别引擎包（`.ocrpack`，主安装包不捆绑重型 OCR 二进制与模型，经 SHA-256 完整性校验后保存在应用私有目录并支持随时清理缓存，推荐引擎为 Apache-2.0 许可的 RapidOCR / PaddleOCR PP-OCRv4 Mobile）。系统相机临时文件通过 AndroidX Core 1.13.1 的 FileProvider 授权访问，识别完成后立即删除。
 
 - 用户协议：`android/shared/src/main/assets/legal/terms.md` · https://otrong.com/terms
 - 隐私协议：`android/shared/src/main/assets/legal/privacy.md` · https://otrong.com/privacy
