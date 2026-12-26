@@ -15,7 +15,7 @@ import static org.junit.Assert.assertTrue;
 
 public class WearSessionRegistryTest {
     @Test
-    public void recordsVelaHelloClassificationAndIgnoresOtherTransports() {
+    public void tracksWatchHelloWithoutApplyingVelaClassification() {
         WearSessionRegistry registry = new WearSessionRegistry();
         WearTransport.Session lite = new WearTransport.Session(ModuleRegistry.Wear.VELA, "band-1", 1L);
         WearTransport.Session full = new WearTransport.Session(ModuleRegistry.Wear.VELA, "band-2", 2L);
@@ -30,6 +30,9 @@ public class WearSessionRegistryTest {
         assertFalse(registry.isLiteSession(full));
         assertTrue(registry.hasVersionedHello(full));
         assertFalse(registry.isLiteSession(spp));
+        assertFalse(registry.hasVersionedHello(spp));
+        assertEquals(3, registry.trackedSessionCount());
+        registry.onDisconnected(spp);
         assertEquals(2, registry.trackedSessionCount());
     }
 

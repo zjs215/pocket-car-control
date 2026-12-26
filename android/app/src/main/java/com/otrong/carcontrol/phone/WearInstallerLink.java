@@ -7,8 +7,6 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 
-import java.util.List;
-
 /**
  * Bidirectional deep-link contract, silent {@code ContentProvider} wear-install status sync,
  * button label policy, and post-install handshake verification state machine connecting the phone
@@ -40,7 +38,8 @@ final class WearInstallerLink {
     static final String KEY_STATUS_DEVICE_LABEL = "deviceLabel";
     static final String KEY_STATUS_INSTALLED_AT_MS = "installedAtMs";
 
-    record HandshakeSession(String targetHint, String expectedVersion, String deviceLabel) {}
+    record HandshakeSession(String targetHint, String expectedVersion, String deviceLabel,
+                            long installedAtMs, boolean lite) {}
 
     record HandshakeBanner(boolean confirmed, String message) {}
 
@@ -168,17 +167,14 @@ final class WearInstallerLink {
 
     static HandshakeBanner evaluateHandshakeBanner(HandshakeSession session,
                                                    boolean serviceRunning,
-                                                   List<String> connectedDevices,
-                                                   String reportedWearVersion) {
+                                                   WearSessionRegistry sessions, long nowElapsedMs) {
         if (session == null) return null;
-        boolean hasLiveDevice = connectedDevices != null && !connectedDevices.isEmpty();
-        boolean expectedMatched = AppUpdater.isVersion(session.expectedVersion())
-                && session.expectedVersion().trim().equals(reportedWearVersion == null ? "" : reportedWearVersion.trim());
-        if (hasLiveDevice || (serviceRunning && expectedMatched)) {
-            String ver = AppUpdater.isVersion(reportedWearVersion)
-                    ? " v" + reportedWearVersion.trim()
-                    : (AppUpdater.isVersion(session.expectedVersion()) ? " v" + session.expectedVersion().trim() : "");
-            return new HandshakeBanner(true, "✓ 穿戴通信握手成功！已连接腕上车控" + ver + "，现在抬腕打开即可同步车况与控车。");
+        var hello = serviceRunning && sessions != null ? sessions.matchingHello(session, nowElapsedMs) : null;
+        if (hello != null) {
+            String channel = HINT_ANDROID_WATCH.equals(session.targetHint()) ? "Watch"
+                    : session.lite() ? "Vela Lite" : "Vela";
+            return new HandshakeBanner(true, "穿戴通信握手成功 · " + channel + " v" + hello.version()
+                    + (hello.requestedStatus() ? " 已请求车况，请在表端核对更新时间。" : "，等待表端请求车况。"));
         }
         String device = (session.deviceLabel() == null || session.deviceLabel().isBlank())
                 ? "穿戴设备" : session.deviceLabel().trim();

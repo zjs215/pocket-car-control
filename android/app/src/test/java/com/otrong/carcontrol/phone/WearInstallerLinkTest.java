@@ -61,39 +61,65 @@ public final class WearInstallerLinkTest {
 
     @Test
     public void evaluateHandshakeBannerTracksWaitingAndLiveConfirmationStates() {
-        assertNull(WearInstallerLink.evaluateHandshakeBanner(null, true, List.of(), ""));
+        var registry = new WearSessionRegistry();
+        assertNull(WearInstallerLink.evaluateHandshakeBanner(null, true, registry, 500L));
 
         WearInstallerLink.HandshakeSession velaSession =
-                new WearInstallerLink.HandshakeSession("vela", "0.7.3", "小米手环 8 Pro");
+                new WearInstallerLink.HandshakeSession("vela", "0.7.3", "小米手环 8 Pro", 1000L, true);
         WearInstallerLink.HandshakeBanner stopped =
-                WearInstallerLink.evaluateHandshakeBanner(velaSession, false, List.of(), "");
+                WearInstallerLink.evaluateHandshakeBanner(velaSession, false, registry, 500L);
         assertNotNull(stopped);
         assertFalse(stopped.confirmed());
         assertTrue(stopped.message().contains("启动通信"));
         assertTrue(stopped.message().contains("小米手环 8 Pro"));
 
         WearInstallerLink.HandshakeBanner waitingVela =
-                WearInstallerLink.evaluateHandshakeBanner(velaSession, true, List.of(), "0.7.2");
+                WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L);
         assertFalse(waitingVela.confirmed());
         assertTrue(waitingVela.message().contains("小米运动健康"));
         assertTrue(waitingVela.message().contains("v0.7.3"));
 
         WearInstallerLink.HandshakeSession watchSession =
-                new WearInstallerLink.HandshakeSession("android_watch", "0.7.3", "小米 Watch 5 / 6");
+                new WearInstallerLink.HandshakeSession("android_watch", "0.7.3", "小米 Watch 5 / 6", 1000L, false);
         WearInstallerLink.HandshakeBanner waitingWatch =
-                WearInstallerLink.evaluateHandshakeBanner(watchSession, true, List.of(), "");
+                WearInstallerLink.evaluateHandshakeBanner(watchSession, true, registry, 500L);
         assertFalse(waitingWatch.confirmed());
         assertTrue(waitingWatch.message().contains("蓝牙配对"));
 
+        var watch = new WearTransport.Session(ModuleRegistry.Wear.SPP, "watch", 1L);
+        var band = new WearTransport.Session(ModuleRegistry.Wear.VELA, "band", 2L);
+        registry.recordHello(watch, "0.7.3", false, 1100L);
+        assertTrue(WearInstallerLink.evaluateHandshakeBanner(watchSession, true, registry, 500L).confirmed());
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.recordInboundActivity(band, 450L);
+        registry.recordHello(band, "0.7.3", true, 999L);
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.recordHello(band, "0.7.3", false, 1100L);
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.recordHello(band, "0.7.2", true, 1100L);
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.recordHello(band, "0.7.3", true, 1100L);
         WearInstallerLink.HandshakeBanner connectedLive =
-                WearInstallerLink.evaluateHandshakeBanner(velaSession, true, List.of("小米手环 8 Pro"), "0.7.3");
+                WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L);
         assertTrue(connectedLive.confirmed());
         assertTrue(connectedLive.message().contains("穿戴通信握手成功"));
         assertTrue(connectedLive.message().contains("v0.7.3"));
 
-        WearInstallerLink.HandshakeBanner matchedByHelloVersion =
-                WearInstallerLink.evaluateHandshakeBanner(velaSession, true, List.of(), "0.7.3");
-        assertTrue(matchedByHelloVersion.confirmed());
+        assertTrue(connectedLive.message().contains("等待表端请求车况"));
+        assertTrue(registry.recordStatusRequest(band));
+        assertFalse(registry.recordStatusRequest(band));
+        assertTrue(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).message().contains("已请求车况"));
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, false, registry, 500L).confirmed());
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 50000L).confirmed());
+        var other = new WearTransport.Session(ModuleRegistry.Wear.VELA, "other", 3L);
+        registry.recordInboundActivity(other, 480L);
+        registry.recordHello(other, "0.7.3", true, 1100L);
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.onDisconnected(other);
+        registry.onDisconnected(band);
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(velaSession, true, registry, 500L).confirmed());
+        registry.clear();
+        assertFalse(WearInstallerLink.evaluateHandshakeBanner(watchSession, true, registry, 500L).confirmed());
     }
 
     @Test
