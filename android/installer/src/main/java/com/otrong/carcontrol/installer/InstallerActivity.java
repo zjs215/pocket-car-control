@@ -72,25 +72,31 @@ public final class InstallerActivity extends Activity {
     private BundledPackages packages;
     private InstallPackages installPackages;
     private FrameLayout rootFrame;
-    private ScrollView scroll;
-    private LinearLayout content;
+    private FrameLayout sceneLayer;
+    private InstallerTwoTabDeck tabDeck;
+    private ScrollView phoneScroll;
+    private ScrollView wearScroll;
+    private LinearLayout phonePageContent;
+    private LinearLayout wearPageContent;
     private InstallerMiuixPrimitives.AnchoredGlassBarHost topGlassHost;
     private InstallerMiuixPrimitives.BackdropBlurView topBlurView;
     private LinearLayout topHeaderContent;
     private TextView headerTitleView;
     private TextView headerReadinessPill;
     private TextView headerThemeButton;
-    private InstallerUiKit.SegmentedCapsuleBar workspaceTabs;
+    private InstallerBottomNavBar bottomNavBar;
     private InstallerMiuixPrimitives.AnchoredGlassBarHost bottomDockHost;
     private InstallerMiuixPrimitives.BackdropBlurView bottomBlurView;
 
     private WorkspaceTab activeTab = WorkspaceTab.PHONE;
     private boolean userManuallySwitchedTab;
     private boolean initialAutoTabApplied;
+    private boolean screenInitializationComplete;
     private int insetLeft;
     private int insetTop;
     private int insetRight;
     private int insetBottom;
+    private int imeBottom;
 
     private WearableProfile selectedWearable;
     private WearableProfile catalogPreviousWearable;
@@ -124,13 +130,17 @@ public final class InstallerActivity extends Activity {
     private EditText authKey;
     private EditText watchConnectPort;
     private TextView transferNodesView;
+    private LinearLayout statusRow;
     private TextView status;
+    private TextView dismissStatusButton;
     private InstallerUiKit.HyperProgressBar progress;
     private Button cancel;
     private Button shareDiagnosticsButton;
     private Button bandVariantSwitchButton;
     private LinearLayout quarkSoftCard;
     private TextView quarkSoftTitle;
+    private LinearLayout wearQuarkSoftCard;
+    private TextView wearQuarkSoftTitle;
     private String quarkSoftSrc = QuarkSoftPrompt.SRC_SHARE;
     private Runnable afterPermission;
     private boolean visible;
@@ -159,8 +169,15 @@ public final class InstallerActivity extends Activity {
     @Override
     public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                getWindow().setDecorFitsSystemWindows(false);
+                getWindow().setStatusBarContrastEnforced(false);
+                getWindow().setNavigationBarContrastEnforced(false);
+            } catch (Throwable ignored) {
+            }
+        }
         uiKit = new InstallerUiKit(this, deviceSettings());
-        InstallerMiuixPrimitives.applySystemBarAppearance(this, uiKit.palette());
 
         try {
             appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -195,6 +212,7 @@ public final class InstallerActivity extends Activity {
 
         initControllers(bandDiagnostics, savedState);
         createScreen();
+        screenInitializationComplete = true;
         applyCompanionLaunchIntent(getIntent(), savedState == null);
         releaseController.registerPhoneResults();
         bandController.registerLinkEvents();
@@ -212,8 +230,8 @@ public final class InstallerActivity extends Activity {
         runner = new InstallerOperationRunner(new InstallerOperationRunner.UiHost() {
             @Override public void hideSoftKeyboard() {
                 InputMethodManager imm = getSystemService(InputMethodManager.class);
-                if (imm != null && content != null) {
-                    imm.hideSoftInputFromWindow(content.getWindowToken(), 0);
+                if (imm != null && rootFrame != null) {
+                    imm.hideSoftInputFromWindow(rootFrame.getWindowToken(), 0);
                 }
             }
             @Override public void onBusyChanged(boolean busy) { setBusy(busy); }
@@ -269,6 +287,7 @@ public final class InstallerActivity extends Activity {
                         if (bandController != null) bandController.refreshButtons();
                     }
                     @Override public int packageLabelRes(InstallTarget target) { return packageLabel(target); }
+                    @Override public boolean isWearableTabActive() { return activeTab == WorkspaceTab.WEARABLE; }
                     @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
                 });
 
@@ -327,9 +346,9 @@ public final class InstallerActivity extends Activity {
                 showQuarkSoftPrompt(trigger);
             }
             @Override public void onTabUpdateBadgesChanged(boolean phoneHasUpdate, boolean wearHasUpdate) {
-                if (workspaceTabs != null) {
-                    workspaceTabs.setTabBadge(0, phoneHasUpdate);
-                    workspaceTabs.setTabBadge(1, wearHasUpdate);
+                if (bottomNavBar != null) {
+                    bottomNavBar.setTabBadge(0, phoneHasUpdate);
+                    bottomNavBar.setTabBadge(1, wearHasUpdate);
                 }
             }
             @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
@@ -415,7 +434,15 @@ public final class InstallerActivity extends Activity {
 
     private void createScreen() {
         rootFrame = new FrameLayout(this);
-        uiKit.bind(rootFrame, (v, p) -> {
+        rootFrame.setClipChildren(false);
+        rootFrame.setClipToPadding(false);
+        rootFrame.setFocusableInTouchMode(true);
+        uiKit.bind(rootFrame, (v, p) -> v.setBackgroundColor(p.bg()));
+
+        // Dedicated sceneLayer holds Aurora backdrop + 2-tab horizontal swipe deck (sibling of top/bottom
+        // glass chrome hosts, matching MainActivity / LedgerScreen / BrandCenterUi for zero-recursion blur).
+        sceneLayer = new FrameLayout(this);
+        uiKit.bind(sceneLayer, (v, p) -> {
             if (p.glassEnabled()) {
                 v.setBackground(new InstallerMiuixPrimitives.AuroraGlassBackdropDrawable(p.day()));
             } else {
@@ -423,29 +450,45 @@ public final class InstallerActivity extends Activity {
             }
         });
 
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setVerticalScrollBarEnabled(false);
+        phoneScroll = new ScrollView(this);
+        phoneScroll.setFillViewport(true);
+        phoneScroll.setClipToPadding(false);
+        phoneScroll.setVerticalScrollBarEnabled(false);
 
-        content = uiKit.column();
-        content.setPadding(dp(16), dp(10), dp(16), dp(24));
-        content.setFocusableInTouchMode(true);
-        scroll.addView(content, new ScrollView.LayoutParams(
+        phonePageContent = uiKit.column();
+        phonePageContent.setPadding(dp(16), dp(10), dp(16), dp(24));
+        phoneScroll.addView(phonePageContent, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        rootFrame.addView(scroll, new FrameLayout.LayoutParams(
+
+        wearScroll = new ScrollView(this);
+        wearScroll.setFillViewport(true);
+        wearScroll.setClipToPadding(false);
+        wearScroll.setVerticalScrollBarEnabled(false);
+        wearScroll.setVisibility(View.GONE);
+
+        wearPageContent = uiKit.column();
+        wearPageContent.setPadding(dp(16), dp(10), dp(16), dp(24));
+        wearScroll.addView(wearPageContent, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tabDeck = new InstallerTwoTabDeck(
+                this,
+                phoneScroll,
+                wearScroll,
+                this::onTabDeckPositionChanged,
+                this::onUserSwipedToWorkspaceTab);
+        sceneLayer.addView(tabDeck, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootFrame.addView(sceneLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Pinned Collapsing Frosted-Glass Top Bar (Title + Readiness Pill + Theme Button + 2-Tab Bar)
-        TextView updateSource = createPinnedTopGlassBar();
-
-        // Global banners above active workspace card (self-update & release notes)
+        // Pinned Collapsing Frosted-Glass Top Bar (Title + Readiness Pill + Theme Button + optional self-update)
         LinearLayout selfUpdatePanel = uiKit.tonalBanner(InstallerUiKit.PillTone.ACCENT, true);
         TextView selfUpdateText = uiKit.accentText("", 13.5f, true);
         uiKit.add(selfUpdatePanel, selfUpdateText, 0);
         selfUpdatePanel.setOnClickListener(view -> releaseController.updateInstaller(REQUEST_SELF_INSTALL_PERMISSION));
         selfUpdatePanel.setVisibility(View.GONE);
-        uiKit.add(content, selfUpdatePanel, 4);
+        TextView updateSource = createPinnedTopGlassBar(selfUpdatePanel);
 
         LinearLayout releaseNotesPanel = uiKit.outerCard();
         TextView releaseNotesTitle = uiKit.accentText("", 14f, true);
@@ -461,9 +504,9 @@ public final class InstallerActivity extends Activity {
         InstallerMiuixPrimitives.attachSpringPress(releaseNotesPanel);
         releaseNotesPanel.setOnClickListener(view -> releaseController.showReleaseNotesDialog());
         releaseNotesPanel.setVisibility(View.GONE);
-        uiKit.add(content, releaseNotesPanel, 10);
+        uiKit.add(phonePageContent, releaseNotesPanel, 6);
 
-        // Two distinct workspace decks: Phone App vs Wearable Setup
+        // Two distinct workspace pages inside the 1:1 swipe deck: Phone App vs Wearable Setup
         phoneWorkspace = uiKit.column();
         wearWorkspace = uiKit.column();
         phonePanel = uiKit.outerCard();
@@ -478,11 +521,13 @@ public final class InstallerActivity extends Activity {
         uiKit.add(wearPanel, bandPanel, 0);
         uiKit.add(wearPanel, watchPanel, 0);
 
-        uiKit.add(content, phoneWorkspace, 12);
-        uiKit.add(content, wearWorkspace, 12);
+        uiKit.add(phonePageContent, phoneWorkspace, 8);
+        uiKit.add(wearPageContent, wearWorkspace, 8);
 
-        // Fixed Bottom Frosted-Glass Status & Recovery Dock (zero parent-hopping)
+        // Fixed Bottom Frosted-Glass Status & Recovery Dock (floats above bottomNavBar when active)
         BandDockRefs dockRefs = createFixedBottomStatusDock();
+        // Floating HyperOS Liquid-Glass 2-Tab Bottom Navigation Bar (手机 · 穿戴)
+        createFloatingBottomNavBar();
 
         PhoneViews phoneViews = createPhoneControls();
         TextView wearCatalogBadge = createWearPicker();
@@ -495,10 +540,12 @@ public final class InstallerActivity extends Activity {
                 dockRefs.bandBluetoothSettings());
         WatchViews watchViews = createWatchControls();
 
-        createQuarkSoftFooter(content);
+        createQuarkSoftFooter(phonePageContent, wearPageContent);
 
         setContentView(rootFrame);
+        InstallerMiuixPrimitives.applySystemBarAppearance(this, uiKit.palette());
         applyInsetsAndDynamicPadding();
+        updateScrollViewportPadding();
         attachCollapsingHeaderScroll();
 
         releaseController.bindViews(updateSource, selfUpdatePanel, selfUpdateText,
@@ -542,14 +589,14 @@ public final class InstallerActivity extends Activity {
             setStatus(getString(R.string.asset_error));
         }
         releaseController.refreshUpdates();
-        syncWorkspaceTabVisibility();
-        content.requestFocus();
+        syncWorkspaceTabVisibility(false);
+        rootFrame.requestFocus();
     }
 
-    private TextView createPinnedTopGlassBar() {
+    private TextView createPinnedTopGlassBar(LinearLayout selfUpdatePanel) {
         topGlassHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(26), 0f);
-        topBlurView.setSourceView(scroll);
+        topBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), 0f);
+        topBlurView.setSourceView(sceneLayer);
         topGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -581,7 +628,14 @@ public final class InstallerActivity extends Activity {
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         icon.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(10));
+                int w = view.getWidth();
+                int h = view.getHeight();
+                if (w <= 0 || h <= 0) {
+                    outline.setRect(0, 0, 0, 0);
+                    return;
+                }
+                float cr = InstallerMiuixPrimitives.clampedCornerRadius(w, h, dp(10));
+                outline.setRoundRect(0, 0, w, h, cr);
             }
         });
         icon.setClipToOutline(true);
@@ -633,14 +687,9 @@ public final class InstallerActivity extends Activity {
         titleRow.addView(headerThemeButton, themeLp);
         topHeaderContent.addView(titleRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        workspaceTabs = uiKit.new SegmentedCapsuleBar(this, new CharSequence[]{
-                getText(R.string.nav_tab_phone),
-                getText(R.string.nav_tab_wearable)
-        }, false);
-        workspaceTabs.setOnTabSelectedListener(idx -> switchWorkspaceTab(
-                idx == 0 ? WorkspaceTab.PHONE : WorkspaceTab.WEARABLE, true));
-        uiKit.add(topHeaderContent, workspaceTabs, 10);
+        if (selfUpdatePanel != null) {
+            uiKit.add(topHeaderContent, selfUpdatePanel, 8);
+        }
 
         topGlassHost.addView(topHeaderContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -664,8 +713,8 @@ public final class InstallerActivity extends Activity {
 
     private BandDockRefs createFixedBottomStatusDock() {
         bottomDockHost = new InstallerMiuixPrimitives.AnchoredGlassBarHost(this);
-        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(24), dp(22));
-        bottomBlurView.setSourceView(scroll);
+        bottomBlurView = new InstallerMiuixPrimitives.BackdropBlurView(this, dp(20), dp(22));
+        bottomBlurView.setSourceView(sceneLayer);
         bottomDockHost.addView(bottomBlurView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -698,10 +747,27 @@ public final class InstallerActivity extends Activity {
         transferNodesView.setVisibility(View.GONE);
         uiKit.add(feedback, transferNodesView, 6);
 
+        statusRow = uiKit.row();
+        statusRow.setVisibility(View.GONE);
         status = uiKit.inkText("", 13.8f, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setVisibility(View.GONE);
-        uiKit.add(feedback, status, 4);
+        statusRow.addView(status, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        dismissStatusButton = uiKit.mutedText("✕", 14f);
+        dismissStatusButton.setGravity(Gravity.CENTER);
+        dismissStatusButton.setContentDescription(getString(android.R.string.cancel));
+        dismissStatusButton.setClickable(true);
+        dismissStatusButton.setFocusable(true);
+        InstallerMiuixPrimitives.attachSpringPress(dismissStatusButton);
+        dismissStatusButton.setOnClickListener(v -> {
+            if (runner != null && !runner.isBusy()) {
+                setStatus("");
+            }
+        });
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        closeLp.setMarginStart(dp(6));
+        statusRow.addView(dismissStatusButton, closeLp);
+        uiKit.add(feedback, statusRow, 4);
 
         cancel = uiKit.tonalButton(R.string.stop, false, () -> runner.stopCurrent(false));
         cancel.setVisibility(View.GONE);
@@ -747,9 +813,9 @@ public final class InstallerActivity extends Activity {
         FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dockLp.gravity = Gravity.BOTTOM;
-        dockLp.leftMargin = dp(12);
-        dockLp.rightMargin = dp(12);
-        dockLp.bottomMargin = dp(10);
+        dockLp.leftMargin = dp(16);
+        dockLp.rightMargin = dp(16);
+        dockLp.bottomMargin = dp(76);
         rootFrame.addView(bottomDockHost, dockLp);
         bottomDockHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((b - t) != (ob - ot)) {
@@ -760,36 +826,139 @@ public final class InstallerActivity extends Activity {
                 retryBand, rescanBand, bandBluetoothSettings);
     }
 
+    private void createFloatingBottomNavBar() {
+        bottomNavBar = new InstallerBottomNavBar(
+                this,
+                uiKit,
+                getString(R.string.bottom_nav_phone),
+                getString(R.string.bottom_nav_wearable),
+                getString(R.string.nav_tab_phone),
+                getString(R.string.nav_tab_wearable),
+                tab -> switchWorkspaceTab(tab, true, true),
+                this::onNavBarScrubPositionChanged,
+                this::onNavBarScrubSettled);
+        bottomNavBar.setBackdropBlurSource(sceneLayer);
+        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58), Gravity.BOTTOM);
+        navLp.leftMargin = dp(18);
+        navLp.rightMargin = dp(18);
+        navLp.bottomMargin = dp(10);
+        rootFrame.addView(bottomNavBar, navLp);
+    }
+
     private void attachCollapsingHeaderScroll() {
-        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            float fraction = InstallerMiuixPrimitives.headerCollapseFraction(scrollY, dp(56));
-            float scale = InstallerMiuixPrimitives.headerTitleScale(fraction);
-            if (headerTitleView != null) {
-                headerTitleView.setScaleX(scale);
-                headerTitleView.setScaleY(scale);
-            }
-            if (topBlurView != null && topBlurView.isLiveBlurActive()) {
-                topBlurView.invalidate();
-            }
-            if (bottomBlurView != null && bottomDockHost.getVisibility() == View.VISIBLE
-                    && bottomBlurView.isLiveBlurActive()) {
-                bottomBlurView.invalidate();
-            }
-        });
+        View.OnScrollChangeListener listener = (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            syncCollapsingHeaderAndGlass();
+        };
+        if (phoneScroll != null) {
+            phoneScroll.setOnScrollChangeListener(listener);
+        }
+        if (wearScroll != null) {
+            wearScroll.setOnScrollChangeListener(listener);
+        }
+    }
+
+    private void syncCollapsingHeaderAndGlass() {
+        int pY = phoneScroll != null ? phoneScroll.getScrollY() : 0;
+        int wY = wearScroll != null ? wearScroll.getScrollY() : 0;
+        float pos = tabDeck != null ? tabDeck.currentPosition() : InstallerTwoTabDeck.tabIndex(activeTab);
+        int effectiveScrollY = InstallerMiuixPrimitives.interpolateScrollY(pY, wY, pos);
+        float fraction = InstallerMiuixPrimitives.headerCollapseFraction(effectiveScrollY, dp(56));
+        float scale = InstallerMiuixPrimitives.headerTitleScale(fraction);
+        if (headerTitleView != null) {
+            headerTitleView.setScaleX(scale);
+            headerTitleView.setScaleY(scale);
+        }
+        invalidateGlassChrome();
+    }
+
+    private void invalidateGlassChrome() {
+        if (topBlurView != null && topBlurView.isLiveBlurActive()) {
+            topBlurView.invalidate();
+        }
+        if (bottomBlurView != null && bottomDockHost != null
+                && bottomDockHost.getVisibility() == View.VISIBLE
+                && bottomBlurView.isLiveBlurActive()) {
+            bottomBlurView.invalidate();
+        }
+        if (bottomNavBar != null) {
+            bottomNavBar.invalidateBackdropBlur();
+        }
+    }
+
+    private void onTabDeckPositionChanged(float position) {
+        if (bottomNavBar != null) {
+            bottomNavBar.setScrollPosition(position);
+        }
+        syncCollapsingHeaderAndGlass();
+    }
+
+    private void onNavBarScrubPositionChanged(float lensPosition) {
+        if (tabDeck != null) {
+            tabDeck.syncFromNavigationBarScrub(lensPosition);
+        }
+        WorkspaceTab nearest = InstallerTwoTabDeck.tabAt(
+                Math.round(InstallerTwoTabDeck.clampDeckPosition(lensPosition)));
+        if (activeTab != nearest) {
+            activeTab = nearest;
+        }
+        userManuallySwitchedTab = true;
+        initialAutoTabApplied = true;
+    }
+
+    private void onNavBarScrubSettled(WorkspaceTab settledTab) {
+        WorkspaceTab target = settledTab == null ? WorkspaceTab.PHONE : settledTab;
+        if (tabDeck != null) {
+            tabDeck.setTab(target, false);
+        }
+        onUserSwipedToWorkspaceTab(target);
+    }
+
+    private void clearTransientDockStatusOnTabSwitch() {
+        if (runner != null && runner.isBusy()) return;
+        boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
+        boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
+        if (!hasRecovery && !hasShare && status != null && !TextUtils.isEmpty(status.getText())) {
+            setStatus("");
+        }
+    }
+
+    private void onUserSwipedToWorkspaceTab(WorkspaceTab settledTab) {
+        WorkspaceTab target = settledTab == null ? WorkspaceTab.PHONE : settledTab;
+        boolean changed = activeTab != target;
+        userManuallySwitchedTab = true;
+        initialAutoTabApplied = true;
+        activeTab = target;
+        if (changed) {
+            clearTransientDockStatusOnTabSwitch();
+        }
+        if (bottomNavBar != null) {
+            bottomNavBar.setSelectedTab(target);
+        }
+        syncActiveWorkspaceSideEffects();
+        syncCollapsingHeaderAndGlass();
     }
 
     private void switchWorkspaceTab(WorkspaceTab tab, boolean fromUser) {
+        switchWorkspaceTab(tab, fromUser, fromUser);
+    }
+
+    private void switchWorkspaceTab(WorkspaceTab tab, boolean fromUser, boolean animate) {
         if (tab == null) return;
+        boolean changed = activeTab != tab;
         if (fromUser) {
             userManuallySwitchedTab = true;
             initialAutoTabApplied = true;
+            if (changed) {
+                clearTransientDockStatusOnTabSwitch();
+            }
         }
-        boolean changed = activeTab != tab;
         activeTab = tab;
-        syncWorkspaceTabVisibility();
-        if (changed && scroll != null) {
-            scroll.post(() -> scroll.smoothScrollTo(0, 0));
-        }
+        syncWorkspaceTabVisibility(animate);
+        syncActiveWorkspaceSideEffects();
+    }
+
+    private void syncActiveWorkspaceSideEffects() {
         boolean watchActive = activeTab == WorkspaceTab.WEARABLE
                 && !showingCatalog
                 && selectedWearable != null
@@ -805,25 +974,26 @@ public final class InstallerActivity extends Activity {
         }
     }
 
-    private void syncWorkspaceTabVisibility() {
-        if (workspaceTabs != null) {
-            workspaceTabs.select(activeTab == WorkspaceTab.PHONE ? 0 : 1, false);
+    private void syncWorkspaceTabVisibility(boolean animate) {
+        if (bottomNavBar != null) {
+            bottomNavBar.setSelectedTab(activeTab);
         }
-        if (phoneWorkspace != null) {
-            phoneWorkspace.setVisibility(activeTab == WorkspaceTab.PHONE ? View.VISIBLE : View.GONE);
+        if (tabDeck != null) {
+            tabDeck.setTab(activeTab, animate && screenInitializationComplete && visible);
         }
-        if (wearWorkspace != null) {
-            wearWorkspace.setVisibility(activeTab == WorkspaceTab.WEARABLE ? View.VISIBLE : View.GONE);
-        }
+        syncCollapsingHeaderAndGlass();
     }
 
     private void syncBottomDockVisibility() {
         if (bottomDockHost == null) return;
-        boolean hasStatus = status != null && status.getVisibility() == View.VISIBLE
-                && !TextUtils.isEmpty(status.getText());
+        boolean busy = runner != null && runner.isBusy();
+        if (dismissStatusButton != null) {
+            dismissStatusButton.setVisibility(busy ? View.GONE : View.VISIBLE);
+        }
+        boolean hasStatus = statusRow != null && statusRow.getVisibility() == View.VISIBLE
+                && status != null && !TextUtils.isEmpty(status.getText());
         boolean hasRecovery = bandRecovery != null && bandRecovery.getVisibility() == View.VISIBLE;
         boolean hasShare = shareDiagnosticsButton != null && shareDiagnosticsButton.getVisibility() == View.VISIBLE;
-        boolean busy = runner != null && runner.isBusy();
         int nextVis = (busy || hasStatus || hasRecovery || hasShare) ? View.VISIBLE : View.GONE;
         if (bottomDockHost.getVisibility() != nextVis) {
             bottomDockHost.setVisibility(nextVis);
@@ -1343,8 +1513,8 @@ public final class InstallerActivity extends Activity {
         showingCatalog = true;
         switchWorkspaceTab(WorkspaceTab.WEARABLE, true);
         refreshWearableSection();
-        if (scroll != null) {
-            scroll.post(() -> scroll.smoothScrollTo(0, 0));
+        if (wearScroll != null) {
+            wearScroll.post(() -> wearScroll.smoothScrollTo(0, 0));
         }
     }
 
@@ -1630,7 +1800,7 @@ public final class InstallerActivity extends Activity {
                 }
             }
         }
-        if (!initialAutoTabApplied && !userManuallySwitchedTab && packages != null) {
+        if (screenInitializationComplete && !initialAutoTabApplied && !userManuallySwitchedTab && packages != null) {
             initialAutoTabApplied = true;
             boolean phoneInstalled = installedPhone != null;
             boolean phoneHasUpdate = phoneUpdate != null && phoneUpdate.comparison() == AppUpdate.Comparison.UPDATE;
@@ -1787,23 +1957,41 @@ public final class InstallerActivity extends Activity {
                 .show();
     }
 
-    private void createQuarkSoftFooter(LinearLayout parent) {
-        quarkSoftCard = uiKit.outerCard();
-        quarkSoftCard.setVisibility(View.GONE);
-        quarkSoftTitle = uiKit.accentText("", 14f, true);
-        uiKit.add(quarkSoftCard, quarkSoftTitle, 0);
-        uiKit.add(quarkSoftCard, uiKit.mutedText(QuarkSoftPrompt.BODY_COPY, 12.5f), 4);
+    private void createQuarkSoftFooter(LinearLayout phoneParent, LinearLayout wearParent) {
+        quarkSoftCard = buildSingleQuarkSoftCard(true);
+        uiKit.add(phoneParent, quarkSoftCard, 12);
+        addShareToFriendsLink(phoneParent);
+
+        wearQuarkSoftCard = buildSingleQuarkSoftCard(false);
+        uiKit.add(wearParent, wearQuarkSoftCard, 12);
+        addShareToFriendsLink(wearParent);
+    }
+
+    private LinearLayout buildSingleQuarkSoftCard(boolean primaryPhoneTab) {
+        LinearLayout card = uiKit.outerCard();
+        card.setVisibility(View.GONE);
+        TextView titleView = uiKit.accentText("", 14f, true);
+        if (primaryPhoneTab) {
+            quarkSoftTitle = titleView;
+        } else {
+            wearQuarkSoftTitle = titleView;
+        }
+        uiKit.add(card, titleView, 0);
+        uiKit.add(card, uiKit.mutedText(QuarkSoftPrompt.BODY_COPY, 12.5f), 4);
         LinearLayout actions = uiKit.row();
         Button openQuark = uiKit.tonalButton("保存全套包", true, () -> openQuarkUrl(quarkSoftSrc));
         Button dismiss = uiKit.secondaryButton("关闭不再打扰", () -> {
             QuarkSoftPrompt.dismissForever(deviceSettings());
-            quarkSoftCard.setVisibility(View.GONE);
+            if (quarkSoftCard != null) quarkSoftCard.setVisibility(View.GONE);
+            if (wearQuarkSoftCard != null) wearQuarkSoftCard.setVisibility(View.GONE);
         });
         uiKit.addEqualButton(actions, openQuark);
         uiKit.addEqualButton(actions, dismiss);
-        uiKit.add(quarkSoftCard, actions, 8);
-        uiKit.add(parent, quarkSoftCard, 12);
+        uiKit.add(card, actions, 8);
+        return card;
+    }
 
+    private void addShareToFriendsLink(LinearLayout parent) {
         TextView shareLink = uiKit.mutedText("分享给车友 · 夸克全套包 ↗", 13f);
         shareLink.setGravity(Gravity.CENTER_HORIZONTAL);
         shareLink.setPadding(dp(8), dp(10), dp(8), dp(10));
@@ -1812,10 +2000,16 @@ public final class InstallerActivity extends Activity {
     }
 
     private void showQuarkSoftPrompt(QuarkSoftPrompt.Trigger trigger) {
-        if (quarkSoftCard == null || trigger == null) return;
+        if (trigger == null) return;
         quarkSoftSrc = trigger.src;
-        quarkSoftTitle.setText(trigger.headline);
-        quarkSoftCard.setVisibility(View.VISIBLE);
+        if (quarkSoftCard != null && quarkSoftTitle != null) {
+            quarkSoftTitle.setText(trigger.headline);
+            quarkSoftCard.setVisibility(View.VISIBLE);
+        }
+        if (wearQuarkSoftCard != null && wearQuarkSoftTitle != null) {
+            wearQuarkSoftTitle.setText(trigger.headline);
+            wearQuarkSoftCard.setVisibility(View.VISIBLE);
+        }
     }
 
     private void openQuarkUrl(String src) {
@@ -1860,7 +2054,7 @@ public final class InstallerActivity extends Activity {
                 && selectedWearable != null
                 && selectedWearable.isAndroidWatchApk()) {
             watchController.startDiscovery();
-        } else {
+        } else if (activeTab == WorkspaceTab.WEARABLE || diagnosticsController.isReturningFromLogExport()) {
             diagnosticsController.checkLatestLogFolderOnResume();
         }
         watchController.probeWatch(false);
@@ -1889,7 +2083,8 @@ public final class InstallerActivity extends Activity {
     private void setBusy(boolean busy) {
         setEnabled(phoneWorkspace, !busy);
         setEnabled(wearWorkspace, !busy);
-        if (workspaceTabs != null) setEnabled(workspaceTabs, !busy);
+        if (tabDeck != null) tabDeck.setSwipeEnabled(!busy);
+        if (bottomNavBar != null) bottomNavBar.setEnabled(!busy);
         bandController.refreshButtons();
         releaseController.refreshPhoneVersion();
         progress.setProgressPercent(-1);
@@ -1916,29 +2111,32 @@ public final class InstallerActivity extends Activity {
     private void setStatus(String message) {
         String safe = message == null ? "" : message;
         status.setText(safe);
-        status.setVisibility(safe.isEmpty() ? View.GONE : View.VISIBLE);
+        int vis = safe.isEmpty() ? View.GONE : View.VISIBLE;
+        status.setVisibility(vis);
+        if (statusRow != null) {
+            statusRow.setVisibility(vis);
+        }
         bandRecovery.setVisibility(View.GONE);
         shareDiagnosticsButton.setVisibility(View.GONE);
         if (bandActions != null) bandActions.setVisibility(View.VISIBLE);
         syncBottomDockVisibility();
     }
 
-    @SuppressWarnings("deprecation")
     private void applyInsetsAndDynamicPadding() {
+        if (Build.VERSION.SDK_INT < 30) {
+            return;
+        }
         rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets safe = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                insetLeft = safe.left;
-                insetTop = safe.top;
-                insetRight = safe.right;
-                insetBottom = safe.bottom;
-            } else {
-                insetLeft = insets.getSystemWindowInsetLeft();
-                insetTop = insets.getSystemWindowInsetTop();
-                insetRight = insets.getSystemWindowInsetRight();
-                insetBottom = insets.getSystemWindowInsetBottom();
-            }
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            insetLeft = bars.left;
+            insetTop = bars.top;
+            insetRight = bars.right;
+            insetBottom = bars.bottom;
+            imeBottom = ime.bottom;
+            boolean imeOpen = imeBottom > insetBottom + dp(44);
+
             if (topHeaderContent != null) {
                 topHeaderContent.setPadding(
                         dp(16) + insetLeft,
@@ -1946,11 +2144,24 @@ public final class InstallerActivity extends Activity {
                         dp(16) + insetRight,
                         dp(10));
             }
+            if (bottomNavBar != null) {
+                bottomNavBar.setVisibility(imeOpen ? View.GONE : View.VISIBLE);
+                FrameLayout.LayoutParams navLp = (FrameLayout.LayoutParams) bottomNavBar.getLayoutParams();
+                int navSideL = dp(18) + insetLeft;
+                int navSideR = dp(18) + insetRight;
+                int navBot = dp(10) + insetBottom;
+                if (navLp.leftMargin != navSideL || navLp.rightMargin != navSideR || navLp.bottomMargin != navBot) {
+                    navLp.leftMargin = navSideL;
+                    navLp.rightMargin = navSideR;
+                    navLp.bottomMargin = navBot;
+                    bottomNavBar.setLayoutParams(navLp);
+                }
+            }
             if (bottomDockHost != null) {
                 FrameLayout.LayoutParams dockLp = (FrameLayout.LayoutParams) bottomDockHost.getLayoutParams();
-                dockLp.leftMargin = dp(12) + insetLeft;
-                dockLp.rightMargin = dp(12) + insetRight;
-                dockLp.bottomMargin = dp(10) + insetBottom;
+                dockLp.leftMargin = dp(16) + insetLeft;
+                dockLp.rightMargin = dp(16) + insetRight;
+                dockLp.bottomMargin = imeOpen ? (dp(10) + imeBottom) : (dp(76) + insetBottom);
                 bottomDockHost.setLayoutParams(dockLp);
             }
             updateScrollViewportPadding();
@@ -1959,14 +2170,21 @@ public final class InstallerActivity extends Activity {
     }
 
     private void updateScrollViewportPadding() {
-        if (scroll == null) return;
         int headerH = (topGlassHost != null && topGlassHost.getHeight() > 0)
                 ? topGlassHost.getHeight()
-                : (insetTop + dp(116));
-        int dockH = (bottomDockHost != null && bottomDockHost.getVisibility() == View.VISIBLE)
-                ? (bottomDockHost.getHeight() > 0 ? bottomDockHost.getHeight() + dp(18) : dp(120))
-                : dp(16);
-        scroll.setPadding(insetLeft, headerH + dp(4), insetRight, insetBottom + dockH);
+                : (insetTop + dp(62));
+        boolean imeOpen = imeBottom > insetBottom + dp(44);
+        int navClearance = imeOpen ? 0 : dp(78);
+        int dockClearance = (bottomDockHost != null && bottomDockHost.getVisibility() == View.VISIBLE)
+                ? (bottomDockHost.getHeight() > 0 ? bottomDockHost.getHeight() + dp(14) : dp(112))
+                : 0;
+        int bottomPad = Math.max(insetBottom, imeBottom) + navClearance + dockClearance + dp(14);
+        if (phoneScroll != null) {
+            phoneScroll.setPadding(insetLeft, headerH + dp(4), insetRight, bottomPad);
+        }
+        if (wearScroll != null) {
+            wearScroll.setPadding(insetLeft, headerH + dp(4), insetRight, bottomPad);
+        }
     }
 
     private Button disclosure(int label, View details) {

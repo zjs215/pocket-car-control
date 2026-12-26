@@ -4,6 +4,14 @@ import android.content.res.Configuration;
 
 import org.junit.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -64,7 +72,7 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
-    public void superellipseGeometryAndHeaderCollapseScaleClampCleanly() {
+    public void superellipseGeometryHeaderCollapseAndScrollInterpolationClampCleanly() {
         assertEquals(0f, InstallerMiuixPrimitives.clampedCornerRadius(0f, 100f, 23f), 0.001f);
         assertEquals(20f, InstallerMiuixPrimitives.clampedCornerRadius(40f, 120f, 28f), 0.001f);
         assertEquals(23f, InstallerMiuixPrimitives.clampedCornerRadius(300f, 200f, 23f), 0.001f);
@@ -76,6 +84,12 @@ public final class InstallerMiuixPrimitivesTest {
         assertEquals(1.0f, InstallerMiuixPrimitives.headerTitleScale(0f), 0.001f);
         assertEquals(0.95f, InstallerMiuixPrimitives.headerTitleScale(0.5f), 0.001f);
         assertEquals(0.90f, InstallerMiuixPrimitives.headerTitleScale(1.0f), 0.001f);
+
+        assertEquals(20, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0f));
+        assertEquals(70, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 0.5f));
+        assertEquals(120, InstallerMiuixPrimitives.interpolateScrollY(20, 120, 1f));
+        assertEquals(0xFF000000, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 0f));
+        assertEquals(0xFFFFFFFF, InstallerMiuixPrimitives.blendArgb(0xFF000000, 0xFFFFFFFF, 1f));
     }
 
     @Test
@@ -133,6 +147,61 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
+    public void twoTabSwipeDeckAndLiquidGlassBottomNavBarPhysicsMatchHyperOsRules() {
+        // 1. 2-tab swipe deck clamping & fling/displacement settle rules
+        assertEquals(0, InstallerTwoTabDeck.tabIndex(InstallerActivity.WorkspaceTab.PHONE));
+        assertEquals(1, InstallerTwoTabDeck.tabIndex(InstallerActivity.WorkspaceTab.WEARABLE));
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE, InstallerTwoTabDeck.tabAt(0));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE, InstallerTwoTabDeck.tabAt(1));
+        assertEquals(0f, InstallerTwoTabDeck.clampDeckPosition(-0.4f), 0.001f);
+        assertEquals(1f, InstallerTwoTabDeck.clampDeckPosition(1.5f), 0.001f);
+
+        // Quick leftward fling (negative vx) switches from PHONE (0) to WEARABLE (1)
+        assertEquals(1, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.12f, -680f, 300f));
+        // Quick rightward fling (positive vx) switches from WEARABLE (1) back to PHONE (0)
+        assertEquals(0, InstallerTwoTabDeck.resolveSettleTabIndex(1, 0.88f, 680f, 300f));
+        // Displacement threshold (>= 0.36) switches without fling; short drag snaps back
+        assertEquals(1, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.42f, 0f, 300f));
+        assertEquals(0, InstallerTwoTabDeck.resolveSettleTabIndex(0, 0.20f, 0f, 300f));
+
+        // 2. Bottom frosted-glass navigation bar geometry & PR #438 decoupled resting pill physics
+        float cellW = InstallerBottomNavBar.computeCellWidthPx(320, 10, 8);
+        assertEquals(146f, cellW, 0.001f);
+        assertEquals(InstallerActivity.WorkspaceTab.PHONE,
+                InstallerBottomNavBar.resolveTappedTab(60f, 320, 10, 8, false));
+        assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
+                InstallerBottomNavBar.resolveTappedTab(260f, 320, 10, 8, false));
+
+        // PR #438 rule: direct taps & upper page swipes keep lift == 0f (no transparent flash)
+        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionLift(0.5f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.computeDeckMotionStretch(0.5f) > 0.05f);
+        assertEquals(0f, InstallerBottomNavBar.computeDeckMotionStretch(0f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.computeTapGlideStretch(0.5f, 1f) > 0.05f);
+
+        // Hermite smoothstep cross-fade on press-hold/scrub droplet lens
+        assertEquals(0f, InstallerBottomNavBar.computeLensOverlayAlpha(0f), 0.0001f);
+        assertEquals(0.5f, InstallerBottomNavBar.computeLensOverlayAlpha(0.15f), 0.01f);
+        assertEquals(1f, InstallerBottomNavBar.computeLensOverlayAlpha(0.35f), 0.0001f);
+        assertTrue(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.15f));
+        assertFalse(InstallerBottomNavBar.shouldDrawRestingUnderlay(0.5f));
+
+        // Concentric full-stadium corner radius (radius == min(w, h) * 0.5f)
+        float[] bounds = new float[5];
+        InstallerBottomNavBar.computeLensBounds(bounds, 320, 116, 10, 8, 96, 0f, 0f, 0f, false);
+        assertEquals(48f, bounds[4], 0.01f);
+
+        // 3-tier render fallback
+        assertEquals(InstallerBottomNavBar.TIER_AGSL_REFRACTION,
+                InstallerBottomNavBar.resolveLensRenderTier(34, true, true, true));
+        assertEquals(InstallerBottomNavBar.TIER_CLEAR_MAGNIFIED_DROPLET,
+                InstallerBottomNavBar.resolveLensRenderTier(31, true, true, false));
+        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
+                InstallerBottomNavBar.resolveLensRenderTier(29, true, true, false));
+        assertEquals(InstallerBottomNavBar.TIER_DUAL_CLIP_CAPSULE,
+                InstallerBottomNavBar.resolveLensRenderTier(34, false, true, true));
+    }
+
+    @Test
     public void watchUsbHardwareReactivePresentationElevatesCradleAndFoldsWirelessCleanly() {
         assertEquals(WatchInstallController.UsbPresentation.HIDDEN,
                 WatchInstallController.resolveUsbPresentation(
@@ -169,5 +238,145 @@ public final class InstallerMiuixPrimitivesTest {
         NearbyBandPicker.Entry unnamed = new NearbyBandPicker.Entry("A2:10:20:30:40:01", "", true, -60);
         assertEquals("未广播名称的设备", unnamed.displayTitle());
         assertEquals("未广播名称的设备\nA2:10:20:30:40:01  ·  已配对", unnamed.label());
+    }
+
+    @Test
+    public void startupNeverTouchesSystemBarsBeforeSetContentViewAndWiresBottomGlassNav() throws IOException {
+        assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(false, true));
+        assertFalse(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, false));
+        assertTrue(InstallerMiuixPrimitives.canApplyWindowBarAppearance(true, true));
+
+        Path primitivesPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerMiuixPrimitives.java");
+        String primitivesSrc = readUtf8(primitivesPath);
+        int applyMethodStart = primitivesSrc.indexOf("static void applySystemBarAppearance(");
+        assertTrue("applySystemBarAppearance must exist", applyMethodStart >= 0);
+        int peekDecorIdx = primitivesSrc.indexOf("window.peekDecorView() == null", applyMethodStart);
+        int insetsControllerIdx = primitivesSrc.indexOf("window.getInsetsController()", applyMethodStart);
+        assertTrue("applySystemBarAppearance must guard window.peekDecorView() == null before getInsetsController()",
+                peekDecorIdx > applyMethodStart && insetsControllerIdx > peekDecorIdx);
+
+        Path activityPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java");
+        String activitySrc = readUtf8(activityPath);
+
+        int onCreateStart = activitySrc.indexOf("public void onCreate(Bundle savedState)");
+        int onCreateEnd = activitySrc.indexOf("public void onConfigurationChanged(", onCreateStart);
+        assertTrue("InstallerActivity.onCreate boundaries must exist", onCreateStart >= 0 && onCreateEnd > onCreateStart);
+        String onCreateBody = activitySrc.substring(onCreateStart, onCreateEnd);
+        assertFalse("onCreate must NOT call applySystemBarAppearance directly before createScreen()/setContentView",
+                onCreateBody.contains("applySystemBarAppearance("));
+
+        int createScreenStart = activitySrc.indexOf("private void createScreen()");
+        int createScreenEnd = activitySrc.indexOf("private TextView createPinnedTopGlassBar(", createScreenStart);
+        assertTrue("createScreen boundaries must exist", createScreenStart >= 0 && createScreenEnd > createScreenStart);
+        String createScreenBody = activitySrc.substring(createScreenStart, createScreenEnd);
+        int setContentIdx = createScreenBody.indexOf("setContentView(rootFrame);");
+        int applyBarIdx = createScreenBody.indexOf("InstallerMiuixPrimitives.applySystemBarAppearance(");
+        assertTrue("setContentView(rootFrame) must precede applySystemBarAppearance inside createScreen()",
+                setContentIdx >= 0 && applyBarIdx > setContentIdx);
+
+        assertTrue("topBlurView must sample dedicated sceneLayer",
+                activitySrc.contains("topBlurView.setSourceView(sceneLayer);"));
+        assertTrue("bottomBlurView must sample dedicated sceneLayer",
+                activitySrc.contains("bottomBlurView.setSourceView(sceneLayer);"));
+        assertTrue("bottomNavBar must sample dedicated sceneLayer for live frosted glass",
+                activitySrc.contains("bottomNavBar.setBackdropBlurSource(sceneLayer);"));
+        assertTrue("tabDeck must host 1:1 horizontal swipe pages inside sceneLayer",
+                activitySrc.contains("sceneLayer.addView(tabDeck"));
+        assertFalse("BackdropBlurView must never sample ScrollView directly",
+                activitySrc.contains(".setSourceView(scroll)")
+                        || activitySrc.contains(".setSourceView(phoneScroll)")
+                        || activitySrc.contains(".setSourceView(wearScroll)"));
+    }
+
+    @Test
+    public void originalPurpleAdaptiveLauncherIconIsPreservedUnmodified() throws IOException {
+        Path adaptiveXmlPath = resolveInstallerFile("src/main/res/mipmap-anydpi-v26/ic_installer.xml");
+        String adaptiveXml = readUtf8(adaptiveXmlPath);
+        assertTrue("ic_installer.xml must use original installer_icon_violet_background",
+                adaptiveXml.contains("@drawable/installer_icon_violet_background"));
+        assertTrue("ic_installer.xml must use original installer_icon_violet_foreground",
+                adaptiveXml.contains("@drawable/installer_icon_violet_foreground"));
+
+        Path violetBg = resolveInstallerFile("src/main/res/drawable-nodpi/installer_icon_violet_background.png");
+        Path violetFg = resolveInstallerFile("src/main/res/drawable-nodpi/installer_icon_violet_foreground.png");
+        assertPngHeaderAndSize(violetBg, 12371);
+        assertPngHeaderAndSize(violetFg, 4599);
+
+        Path installerDir = resolveInstallerDir();
+        assertFalse("Custom vector ic_installer_bg.xml must not override original icon",
+                Files.exists(installerDir.resolve("src/main/res/drawable/ic_installer_bg.xml")));
+        assertFalse("Custom vector ic_installer_fg.xml must not override original icon",
+                Files.exists(installerDir.resolve("src/main/res/drawable/ic_installer_fg.xml")));
+    }
+
+    @Test
+    public void silentStartupLogScanNeverLeavesStuckDockBannerAndInteractiveImportUpdatesCleanly() throws IOException {
+        assertEquals("", DiagnosticsExportController.resolvePostImportDockStatus(true, "已匹配 AuthKey · 连接后可安装"));
+        assertEquals("", DiagnosticsExportController.resolvePostImportDockStatus(false, null));
+        assertEquals("已匹配 AuthKey · 连接后可安装",
+                DiagnosticsExportController.resolvePostImportDockStatus(false, " 已匹配 AuthKey · 连接后可安装 "));
+
+        Path diagPath = resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/DiagnosticsExportController.java");
+        String diagSrc = readUtf8(diagPath);
+        int methodStart = diagSrc.indexOf("private void readResolvedFolderZip(");
+        int methodEnd = diagSrc.indexOf("private void readLog(", methodStart);
+        assertTrue("readResolvedFolderZip must exist", methodStart >= 0 && methodEnd > methodStart);
+        String body = diagSrc.substring(methodStart, methodEnd);
+        int silentBranchIdx = body.indexOf("if (initialSessionScan)");
+        int runOpIdx = body.indexOf("runner.runOperation(\"正在读取最新运动健康日志\"");
+        assertTrue("initialSessionScan must short-circuit into silent background pre-warm before runner.runOperation",
+                silentBranchIdx >= 0 && runOpIdx > silentBranchIdx);
+    }
+
+    @Test
+    public void uiKitDeduplicatesPerViewBindingsInPlace() {
+        Map<Object, String> store = new HashMap<Object, String>();
+        Object pillKey = new Object();
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "WARNING");
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "ACCENT");
+        InstallerUiKit.putDeduplicatedBinding(store, pillKey, "SUCCESS");
+        assertEquals(1, store.size());
+        assertEquals("SUCCESS", store.get(pillKey));
+    }
+
+    private static void assertPngHeaderAndSize(Path pngPath, int expectedSizeBytes) throws IOException {
+        byte[] bytes = Files.readAllBytes(pngPath);
+        assertEquals("Original icon PNG byte length must remain unmodified: " + pngPath,
+                expectedSizeBytes, bytes.length);
+        assertEquals((byte) 0x89, bytes[0]);
+        assertEquals((byte) 'P', bytes[1]);
+        assertEquals((byte) 'N', bytes[2]);
+        assertEquals((byte) 'G', bytes[3]);
+    }
+
+    private static Path resolveInstallerDir() {
+        String[] candidates = new String[]{
+                ".",
+                "installer",
+                "android/installer",
+                "../installer"
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            Path dir = Paths.get(candidates[i]);
+            if (Files.exists(dir.resolve("src/main/AndroidManifest.xml"))
+                    && Files.exists(dir.resolve("src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java"))) {
+                return dir;
+            }
+        }
+        throw new AssertionError("Unable to locate android/installer module root from cwd="
+                + Paths.get(".").toAbsolutePath());
+    }
+
+    private static Path resolveInstallerFile(String relativePath) {
+        Path file = resolveInstallerDir().resolve(relativePath);
+        assertTrue("Expected file to exist: " + file.toAbsolutePath(), Files.exists(file));
+        return file;
+    }
+
+    private static String readUtf8(Path path) throws IOException {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
     }
 }

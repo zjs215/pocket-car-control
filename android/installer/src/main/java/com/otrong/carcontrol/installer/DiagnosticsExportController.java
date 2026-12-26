@@ -71,6 +71,7 @@ final class DiagnosticsExportController {
         void resumeBandInstallAfterLogImported();
         void onLogStateUpdated();
         int packageLabelRes(InstallTarget target);
+        default boolean isWearableTabActive() { return true; }
         default InstallerMiuixPrimitives.Palette palette() { return InstallerMiuixPrimitives.paletteFor(false, true); }
     }
 
@@ -88,6 +89,7 @@ final class DiagnosticsExportController {
     private WearableLog.Keys importedKeys;
     private String lastAutoImportedSignature;
     private boolean checkingFolderOnResume;
+    private boolean backgroundInitialScanInFlight;
     private boolean wentToExportLog;
     private boolean usingPickedZip;
     private boolean resumeBandInstallAfterLog;
@@ -231,8 +233,19 @@ final class DiagnosticsExportController {
                 .show();
     }
 
+    static String resolvePostImportDockStatus(boolean initialSessionScan, CharSequence logSummary) {
+        if (initialSessionScan || logSummary == null) {
+            return "";
+        }
+        return logSummary.toString().trim();
+    }
+
     void markWentToExportLog() {
         this.wentToExportLog = true;
+    }
+
+    boolean isReturningFromLogExport() {
+        return wentToExportLog;
     }
 
     void checkLatestLogFolderOnResume() {
@@ -242,7 +255,7 @@ final class DiagnosticsExportController {
             host.setStatus(activity.getString(R.string.band_log_returned_hint));
             return;
         }
-        if (!canAutoReadLatestLogFolder() || checkingFolderOnResume
+        if (!canAutoReadLatestLogFolder() || checkingFolderOnResume || backgroundInitialScanInFlight
                 || runner.isBusy() || host.hasActiveBandSession()) {
             return;
         }
@@ -370,6 +383,34 @@ final class DiagnosticsExportController {
     }
 
     private void readResolvedFolderZip(LogDocuments.ZipDocument zipDocument, boolean initialSessionScan) {
+        if (initialSessionScan) {
+            // Passive startup/tab pre-warm: parse quietly in background without locking UI or popping bottom dock.
+            if (backgroundInitialScanInFlight) return;
+            backgroundInitialScanInFlight = true;
+            Uri targetFolder = logFolder;
+            runner.versionWorker().execute(() -> {
+                LoadedLog parsed = null;
+                try (InputStream stream = activity.getContentResolver().openInputStream(zipDocument.uri())) {
+                    if (stream != null) {
+                        parsed = new LoadedLog(WearableLog.read(stream), zipDocument.signature());
+                    }
+                } catch (Exception ignored) {
+                }
+                LoadedLog loaded = parsed;
+                main.post(() -> {
+                    backgroundInitialScanInFlight = false;
+                    if (loaded == null) return;
+                    if (activity.isDestroyed() || !host.isVisible() || usingPickedZip
+                            || (targetFolder != null && !targetFolder.equals(logFolder))
+                            || runner.isBusy() || host.hasActiveBandSession()) {
+                        loaded.close();
+                        return;
+                    }
+                    applyImportedLog(loaded, true, true, true, null);
+                });
+            });
+            return;
+        }
         runner.runOperation("正在读取最新运动健康日志", 60, true,
                 operation -> {
                     try (InputStream stream = activity.getContentResolver().openInputStream(zipDocument.uri())) {
@@ -378,14 +419,10 @@ final class DiagnosticsExportController {
                         return new LoadedLog(WearableLog.read(stream), zipDocument.signature());
                     }
                 },
-                loaded -> applyImportedLog(loaded, true, true, initialSessionScan, null),
+                loaded -> applyImportedLog(loaded, true, true, false, null),
                 LoadedLog::close,
-                failure -> {
-                    if (!initialSessionScan) {
-                        host.setStatus(InstallerOperationRunner.failureMessage(failure,
-                                "无法读取最新日志 ZIP，请在助手里重新选择。"));
-                    }
-                });
+                failure -> host.setStatus(InstallerOperationRunner.failureMessage(failure,
+                        "无法读取最新日志 ZIP，请在助手里重新选择。")));
     }
 
     private void readLog(Uri source, boolean folder, boolean autoRescan, boolean initialSessionScan,
@@ -428,34 +465,52 @@ final class DiagnosticsExportController {
                 host.selectedWearable(), autoRescan);
         boolean installAfter = next != null;
 
+        if (initialSessionScan && !host.isWearableTabActive()) {
+            refreshLogStatus();
+            return;
+        }
+
         switch (decision.action()) {
             case UPGRADE_PROFILE -> {
                 host.claimDeviceFromLog(decision.primary(), false, false);
                 refreshLogStatus();
-                if (next != null) next.run();
+                if (next != null) {
+                    next.run();
+                } else {
+                    host.setStatus(resolvePostImportDockStatus(
+                            initialSessionScan, logStatusView == null ? null : logStatusView.getText()));
+                }
             }
             case AUTO_CLAIM -> {
                 host.claimDeviceFromLog(decision.primary(), true, installAfter);
                 refreshLogStatus();
+                if (!installAfter) {
+                    host.setStatus(resolvePostImportDockStatus(
+                            initialSessionScan, logStatusView == null ? null : logStatusView.getText()));
+                }
             }
             case PROMPT_PICKER -> {
                 refreshLogStatus();
                 boolean hasSelectedMac = !WearableLog.address(host.currentBandAddressText()).isEmpty();
                 if (initialSessionScan && hasSelectedMac) {
+                    if (!runner.isBusy()) host.setStatus("");
                     return;
                 }
                 if (host.isVisible() && !activity.isFinishing()) {
+                    host.setStatus("");
                     showLogDevicePicker(decision.candidates(), hasSelectedMac, installAfter);
-                } else if (logStatusView != null) {
-                    host.setStatus(logStatusView.getText().toString());
+                } else {
+                    host.setStatus(resolvePostImportDockStatus(
+                            initialSessionScan, logStatusView == null ? null : logStatusView.getText()));
                 }
             }
             case KEEP_CURRENT, NONE -> {
                 refreshLogStatus();
                 if (next != null) {
                     next.run();
-                } else if (!initialSessionScan && logStatusView != null) {
-                    host.setStatus(logStatusView.getText().toString());
+                } else {
+                    host.setStatus(resolvePostImportDockStatus(
+                            initialSessionScan, logStatusView == null ? null : logStatusView.getText()));
                 }
             }
         }
