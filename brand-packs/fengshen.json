@@ -1,0 +1,175 @@
+{
+  "schema": 2,
+  "id": "FENGSHEN",
+  "name": "东风风神",
+  "version": 1,
+  "minPhoneVersionCode": 203,
+  "officialVersionName": "4.8.3",
+  "packageName": "com.dfcyc.app.dffs",
+  "provider": "com.szlanyou.quickcontrol.widget.MiddleWidget",
+  "officialVersion": 1233,
+  "certificate": "67efecceffba214e1bfa41da26d407f8bf7e1ff19856c66c764873f83f14552e",
+  "layout": "quickcontrol_app_middle_widget",
+  "icon": {
+    "path": "fengshen/v1/icon.webp",
+    "sha256": "339673b579cdcb442130180ecbdf6d90194558eb014ad497bc3c35c02b29f439"
+  },
+  "changeNotes": "新增东风风神 4.8.3 4x2 车控小组件（MiddleWidget）试装适配：支持续航、充电状态与电量、实车图及更新时间同步，支持车锁、后备箱、空调、降温、升温、除霜、车窗、天窗/遮阳帘、远程启动、哨兵与寻车十一项后台车控。",
+  "fields": {
+    "vehicleName": "tvName",
+    "vehicleImage": "pic",
+    "login": "llMiddleDefault",
+    "total": "tvEndurance",
+    "battery": "tvMiddleElectricQuantity",
+    "charge": "llIsRechargeMiddle",
+    "motion": "tvAddress",
+    "time": "tvTime"
+  },
+  "controls": {
+    "profile": "icon_buttons",
+    "vehicleContainer": "llMiddleBindCar",
+    "settings": "ivSet",
+    "refresh": [
+      "llTime",
+      "llRefreshAnimContainer",
+      "tvTime"
+    ],
+    "iconPrefix": "quickcontrol_",
+    "timePrecision": "minute",
+    "loading": [
+      "tvTime"
+    ],
+    "slots": [
+      {
+        "container": "llButton1",
+        "icon": "iv1"
+      },
+      {
+        "container": "llButton2",
+        "icon": "iv2"
+      },
+      {
+        "container": "llButton3",
+        "icon": "iv3"
+      },
+      {
+        "container": "llButton4",
+        "icon": "iv4"
+      }
+    ],
+    "actions": [
+      {
+        "id": "lock",
+        "label": "车锁",
+        "unlock": [
+          "ic_lock"
+        ],
+        "lock": [
+          "ic_lock_on"
+        ]
+      },
+      {
+        "id": "trunk",
+        "label": "后备箱",
+        "open": [
+          "ic_trunk"
+        ],
+        "close": [
+          "ic_trunk_on"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "ic_fun"
+        ],
+        "close": [
+          "ic_fun_on"
+        ]
+      },
+      {
+        "id": "cool",
+        "label": "极速降温",
+        "open": [
+          "ic_fast_cold_off"
+        ],
+        "close": [
+          "ic_fast_cold_on"
+        ]
+      },
+      {
+        "id": "heat",
+        "label": "极速升温",
+        "open": [
+          "ic_fast_heat_off"
+        ],
+        "close": [
+          "ic_fast_heat_on"
+        ]
+      },
+      {
+        "id": "defrost",
+        "label": "除霜",
+        "open": [
+          "ic_snow_remove_off"
+        ],
+        "close": [
+          "ic_snow_remove_on"
+        ]
+      },
+      {
+        "id": "window_open",
+        "label": "车窗",
+        "open": [
+          "ic_window"
+        ],
+        "close": [
+          "ic_window_on"
+        ]
+      },
+      {
+        "id": "sunroof",
+        "label": "天窗",
+        "open": [
+          "ic_sunroof",
+          "ic_sunshade"
+        ],
+        "close": [
+          "ic_sunroof_on",
+          "ic_sunshade_on"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "远程启动",
+        "open": [
+          "ic_remote_boot"
+        ],
+        "close": [
+          "ic_remote_boot_on"
+        ]
+      },
+      {
+        "id": "sentry",
+        "label": "哨兵模式",
+        "open": [
+          "ic_sentry_mode_off"
+        ],
+        "close": [
+          "ic_sentry_mode_on"
+        ]
+      },
+      {
+        "id": "find",
+        "label": "寻车",
+        "tap": [
+          "ic_finding_car",
+          "ic_finding_car_on",
+          "ic_horns",
+          "ic_horns_on"
+        ]
+      }
+    ]
+  }
+}

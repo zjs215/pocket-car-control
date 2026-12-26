@@ -234,8 +234,8 @@ final class BrandDirectory {
                 "日产 东风日产 尼桑 nissan dongfengnissan richan nisang dfrc 轩逸 天籁 奇骏 逍客 n7", 4);
         register(map, "venucia", GROUP_DONGFENG, "东风启辰官方 App",
                 "启辰 东风启辰 启辰智联 venucia dongfengvenucia qichen szlanyou 大v ddi dd-i vx6 启辰星 d60 t60", 5);
-        register(map, "fengshen", GROUP_DONGFENG, "东风风神",
-                "东风风神 风神 aeolus fengshen 皓瀚 l7", 6);
+        register(map, "fengshen", GROUP_DONGFENG, "东风风神官方 App",
+                "东风风神 风神 aeolus fengshen dffs dfcyc 皓瀚 皓极 奕炫 ax7 sky ev01 l7", 6);
         register(map, "nammi", GROUP_DONGFENG, "东风纳米",
                 "东风纳米 纳米 nammi nami 01", 7);
         register(map, "mengshi", GROUP_DONGFENG, "东风猛士科技",
@@ -425,7 +425,7 @@ final class BrandDirectory {
         if (containsAny(combined, "changan", "deepal", "oushang", "qiyuan", "avatar", "avatr", "长安", "深蓝", "启源", "阿维塔")) {
             return GROUP_CHANGAN;
         }
-        if (containsAny(combined, "dfmc", "dfpv", "dflq", "voyah", "yipai", "forthing", "nissaniov", "venucia", "dongfeng", "东风", "岚图", "奕派", "风行", "启辰", "猛士")) {
+        if (containsAny(combined, "dfmc", "dfpv", "dfcyc", "dffs", "dflq", "voyah", "yipai", "forthing", "nissaniov", "venucia", "fengshen", "dongfeng", "东风", "岚图", "奕派", "风行", "启辰", "风神", "猛士")) {
             return GROUP_DONGFENG;
         }
         if (containsAny(combined, "faw", "hongqi", "bestune", "jtclub", "一汽", "红旗", "奔腾", "捷达")) {
@@ -812,6 +812,7 @@ final class BrandDirectory {
         registerPublished(map, "onstar", "安吉星", "com.shanghaionstar");
         registerPublished(map, "vwanhui", "大众安徽", "com.dssomobile.oneApp");
         registerPublished(map, "feifan", "飞凡汽车", "com.saicmotor.r");
+        registerPublished(map, "fengshen", "东风风神", "com.dfcyc.app.dffs");
         return Map.copyOf(map);
     }
 
