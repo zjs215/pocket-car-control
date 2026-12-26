@@ -102,11 +102,32 @@ public final class MiuixLiquidGlassNavBarTest {
 
     @Test
     public void gestureClassifierHapticDetentsAndTapVsScrubModalitySeparationHold() {
+        assertTrue("Hold-to-scrub delay must clear normal 100-150ms thumb taps",
+                MiuixNavigationBar.PRESS_HOLD_SCRUB_DELAY_MS >= 180L);
+
         int slop = 24;
         assertFalse(MiuixNavigationBar.shouldEnterBarScrub(5f, 2f, slop));
-        assertFalse(MiuixNavigationBar.shouldEnterBarScrub(15f, 32f, slop));
-        assertTrue(MiuixNavigationBar.shouldEnterBarScrub(16f, 6f, slop));
-        assertTrue(MiuixNavigationBar.shouldEnterBarScrub(-20f, 8f, slop));
+        assertFalse("Sub-slop thumb roll during tap must not hijack tap into scrub",
+                MiuixNavigationBar.shouldEnterBarScrub(16f, 6f, slop));
+        assertFalse(MiuixNavigationBar.shouldEnterBarScrub(26f, 34f, slop));
+        assertTrue(MiuixNavigationBar.shouldEnterBarScrub(25f, 8f, slop));
+        assertTrue(MiuixNavigationBar.shouldEnterBarScrub(-28f, 10f, slop));
+
+        // Regression for "first tap vibrates without switching":
+        // 1) Press-hold released mid-holdGlideAnimator (lensPosition still 0.24 < 0.5) commits to tapped tab
+        assertEquals(1, MiuixNavigationBar.resolveReleaseSettleTabIndex(
+                0, 1, 1, 0.24f, false, true, 3f, 342f, 0f));
+        assertEquals(2, MiuixNavigationBar.resolveReleaseSettleTabIndex(
+                0, 2, 2, 0.31f, false, true, 2f, 342f, -1.8f));
+        // 2) Sloppy tap on target tab with slight thumb-lift rollback stays on target tab instead of snapping back
+        assertEquals(1, MiuixNavigationBar.resolveReleaseSettleTabIndex(
+                0, 1, 1, 0.68f, true, false, 34f, 342f, -3.1f));
+        // 3) Deliberate short horizontal flick starting from the active tab still advances to next tab
+        assertEquals(1, MiuixNavigationBar.resolveReleaseSettleTabIndex(
+                0, 0, 0, 0.32f, true, false, 96f, 342f, 3.2f));
+        // 4) Full cross-tab scrub that sweeps wide and flicks back still honors velocity settle
+        assertEquals(0, MiuixNavigationBar.resolveReleaseSettleTabIndex(
+                0, 1, 1, 0.70f, true, false, 260f, 342f, -3.2f));
 
         // Hysteresis prevents rapid chatter right at 0.50 midpoint
         assertEquals(0, MiuixNavigationBar.resolveHapticDetentTab(0.51f, 0));
@@ -227,6 +248,10 @@ public final class MiuixLiquidGlassNavBarTest {
         assertTrue(mainSrc.contains("this::onNavBarScrubPositionChanged"));
         assertFalse("Resting pill must not switch to squircle path", navSrc.contains("buildSquirclePath"));
         assertFalse("Tap must not trigger droplet lift pulse", navSrc.contains("triggerTapPulse"));
+        int holdFlagIdx = navSrc.indexOf("boolean holdGlideWasRunning = holdGlideAnimator != null && holdGlideAnimator.isRunning();");
+        int holdCancelIdx = navSrc.indexOf("holdGlideAnimator.cancel();", holdFlagIdx);
+        assertTrue("ACTION_UP must snapshot holdGlideWasRunning before canceling holdGlideAnimator",
+                holdFlagIdx >= 0 && holdCancelIdx > holdFlagIdx);
     }
 
     private static Path resolveProjectFile(String fromRepoRoot, String fromModuleDir) {
