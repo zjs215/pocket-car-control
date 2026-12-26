@@ -187,6 +187,10 @@ public final class ConfirmationTest {
         assertTrue(ConfirmationCoordinator.defaultWearable(BrandConfig.GALAXY, CarAction.LOCK, null));
         assertFalse(ConfirmationCoordinator.defaultVoice(BrandConfig.GALAXY));
         assertFalse(ConfirmationCoordinator.defaultVoice(BrandConfig.LYNKCO));
+        assertFalse(ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, CarAction.LOCK, null));
+        assertFalse(ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, CarAction.CLIMATE, null));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, CarAction.TRUNK, null));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, CarAction.WINDOW_VENT, null));
 
         var dir = java.util.List.of("../../brand-packs", "../brand-packs", "brand-packs").stream()
                 .map(java.nio.file.Path::of).filter(java.nio.file.Files::isDirectory).findFirst().orElseThrow();
@@ -203,6 +207,9 @@ public final class ConfirmationTest {
         assertFalse(ConfirmationCoordinator.defaultWearable(lixiang, CarAction.FIND, null));
         assertTrue(ConfirmationCoordinator.defaultWearable(lixiang, CarAction.LOCK, null));
         assertFalse(ConfirmationCoordinator.defaultVoice(lixiang));
+        assertFalse(ConfirmationCoordinator.defaultAutomation(lixiang, CarAction.LOCK, null));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(lixiang, CarAction.LI_FRUNK, null));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(lixiang, CarAction.LI_REMOTE, null));
 
         assertEquals("confirm." + deepal.id + ".voice_direction_check",
                 ConfirmationCoordinator.voiceDirectionCheckKey(deepal));
