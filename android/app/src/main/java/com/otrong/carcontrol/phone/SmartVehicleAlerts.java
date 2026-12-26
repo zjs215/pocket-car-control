@@ -60,6 +60,19 @@ final class SmartVehicleAlerts {
     private static final long TEMP_LISTEN_RELEASE_MS = 15_000L;
 
     private static final String PREFIX = "smartAlerts.";
+    private static final String OWNER = PREFIX + "pendingOwner";
+    private static final String CARD = PREFIX + "pendingCard";
+    private static final String DEPARTURE = PREFIX + "pendingAt";
+    private static final String MIGRATED = PREFIX + "vehicleScopesV1";
+    private Departure lastCheck;
+
+    record Departure(String owner, int card, long time) {
+        boolean matches(String current, int primaryCard, long now, int delayMinutes) {
+            return !owner.isBlank() && owner.equals(current) && card > 0 && card == primaryCard
+                    && time > 0 && now >= time && now - time >= delayMinutes * 60_000L
+                    && now - time <= ACTIVE_DEPARTURE_WINDOW_MS;
+        }
+    }
     private static final List<String> LOCKED_SAFE_TOKENS = List.of(
             "已上锁", "已锁车", "已闭锁", "已落锁", "车门已锁", "设防中");
     private static final List<String> UNLOCKED_TOKENS = List.of(
@@ -107,6 +120,7 @@ final class SmartVehicleAlerts {
         this.app = app;
         this.prefs = prefs;
         this.main = main;
+        migrateVehicleSettings();
         syncManifestReceiver();
     }
 
@@ -163,7 +177,7 @@ final class SmartVehicleAlerts {
         if (prefs == null) return false;
         for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
             String k = entry.getKey();
-            if (k != null && k.startsWith(PREFIX)
+            if (k != null && k.startsWith(PREFIX + "vehicle.")
                     && (k.endsWith(".unlockedEnabled") || k.endsWith(".lowBatteryEnabled"))
                     && Boolean.TRUE.equals(entry.getValue())) {
                 return true;
@@ -357,13 +371,46 @@ final class SmartVehicleAlerts {
         return new Evaluation(unlockedAlert, lowBatteryAlert, resolvedUnlocked, resolvedLowBattery);
     }
 
+    static String scope(String vehicleId) {
+        return vehicleId == null || vehicleId.isBlank() ? "" : "vehicle." + vehicleId;
+    }
+
+    private String currentScope() {
+        return scope(app.activeVehicleId());
+    }
+
+    static Config migrateConfig(Config previous, int count) {
+        if (count == 1) return previous;
+        return new Config(false, previous.delayMinutes(), false, previous.lowBatteryThreshold(), "", "");
+    }
+
+    private void migrateVehicleSettings() {
+        if (prefs.getBoolean(MIGRATED, false)) return;
+        var vehicles = app.boundVehicles();
+        var editor = prefs.edit();
+        for (VehicleProfile vehicle : vehicles) {
+            String brand = vehicle.brandId();
+            if (!prefs.contains(key(brand, "unlockedEnabled")) && !prefs.contains(key(brand, "lowBatteryEnabled"))) continue;
+            String owner = scope(vehicle.vehicleId());
+            int count = (int) vehicles.stream().filter(v -> v.brandId().equals(brand)).count();
+            Config previous = readConfig(prefs, brand);
+            writeConfig(prefs, owner, migrateConfig(previous, count));
+            if (count > 1 && previous.anyEnabled()) editor.putBoolean(key(owner, "review"), true);
+            editor.remove(key(brand, "pendingDepartureAtMs"));
+        }
+        // Legacy pending checks have no reliable vehicle or widget identity.
+        editor.putBoolean(MIGRATED, true).apply();
+    }
+
     Config currentConfig() {
-        return readConfig(prefs, app.brand.id);
+        String owner = currentScope();
+        return readConfig(owner.isEmpty() ? null : prefs, owner);
     }
 
     String settingsSubtitle() {
         if (app.needsBrandSelection()) return "请先选择车辆品牌";
         Config cfg = currentConfig();
+        if (prefs.getBoolean(key(currentScope(), "review"), false)) return "同品牌多车，请为本车重新确认离车提醒";
         if (!cfg.anyEnabled()) return "已关闭";
         List<String> parts = new ArrayList<>();
         if (cfg.unlockedEnabled()) parts.add("离车 " + cfg.delayMinutes() + " 分钟未锁");
@@ -376,7 +423,10 @@ final class SmartVehicleAlerts {
     }
 
     void onBrandChanged() {
-        cancelPendingCheck(false);
+        boolean pending = prefs.contains(DEPARTURE);
+        cancelPendingCheck(true);
+        dismissNotifications(true, true);
+        if (pending) app.appendEvent("离车检查已取消", "座驾已切换，请在原车核对车况", false);
         syncManifestReceiver();
     }
 
@@ -386,8 +436,11 @@ final class SmartVehicleAlerts {
         Config cfg = currentConfig();
         if (!cfg.anyEnabled() || !matchesDevice(device, cfg)) return;
 
+        if (currentScope().isEmpty() || app.widgets == null || app.widgets.primary() == null) return;
+        finishTempWidgetListen();
         long nowWall = System.currentTimeMillis();
-        prefs.edit().putLong(key(app.brand.id, "pendingDepartureAtMs"), nowWall).apply();
+        prefs.edit().putString(OWNER, currentScope()).putInt(CARD, app.widgets.primary().id)
+                .putLong(DEPARTURE, nowWall).apply();
         long delayMs = cfg.delayMinutes() * 60_000L;
         scheduleAlarm(delayMs);
         main.removeCallbacks(inProcessDepartureCheck);
@@ -404,23 +457,28 @@ final class SmartVehicleAlerts {
     }
 
     void onDepartureAlarmFired() {
-        main.removeCallbacks(inProcessDepartureCheck);
-        main.post(this::runScheduledDepartureCheck);
+        main.post(inProcessDepartureCheck);
+    }
+
+    private Departure pending() {
+        return new Departure(prefs.getString(OWNER, ""), prefs.getInt(CARD, 0), prefs.getLong(DEPARTURE, 0L));
+    }
+
+    private boolean due(Departure departure, Config cfg) {
+        return cfg.anyEnabled() && app.widgets != null && app.widgets.primary() != null
+                && departure.matches(currentScope(), app.widgets.primary().id, System.currentTimeMillis(), cfg.delayMinutes());
     }
 
     void onAppStateChanged() {
         if (app.needsBrandSelection() || app.widgets == null || app.widgets.primary() == null) return;
         Config cfg = currentConfig();
-        long pendingDep = prefs.getLong(key(app.brand.id, "pendingDepartureAtMs"), 0L);
-        long nowWall = System.currentTimeMillis();
-        boolean withinActiveWindow = pendingDep > 0L
-                && nowWall >= pendingDep + (cfg.delayMinutes() * 60_000L - 5_000L)
-                && (nowWall - pendingDep) <= ACTIVE_DEPARTURE_WINDOW_MS;
+        Departure departure = pending();
+        boolean withinActiveWindow = due(departure, cfg);
 
         if (!unlockedNoticePosted && !lowBatteryNoticePosted && !withinActiveWindow) {
             return;
         }
-        Evaluation eval = evaluateLiveWidget(cfg, withinActiveWindow ? pendingDep : 0L);
+        Evaluation eval = evaluateLiveWidget(cfg, withinActiveWindow ? departure.time() : 0L);
         if (eval.resolvedUnlocked() && unlockedNoticePosted) {
             dismissNotifications(true, false);
         }
@@ -428,7 +486,7 @@ final class SmartVehicleAlerts {
             dismissNotifications(false, true);
         }
         if (withinActiveWindow) {
-            dispatchNoticesIfNeeded(app.brand.id, eval, false);
+            dispatchNoticesIfNeeded(departure.owner(), eval, false);
         }
     }
 
@@ -442,8 +500,9 @@ final class SmartVehicleAlerts {
             clearPendingDepartureTimestamp();
             return;
         }
-        long departureAt = prefs.getLong(key(app.brand.id, "pendingDepartureAtMs"), 0L);
-        if (departureAt <= 0L) return;
+        Departure departure = pending();
+        if (!due(departure, cfg) || departure.equals(lastCheck)) return;
+        lastCheck = departure;
         if (isConfiguredCarAudioConnectedNow(cfg)) {
             cancelPendingCheck(true);
             return;
@@ -458,13 +517,15 @@ final class SmartVehicleAlerts {
         if (canSilentRefresh) {
             beginTempWidgetListen();
             app.actions.refresh((state, note) -> {
-                Evaluation eval = evaluateLiveWidget(cfg, departureAt);
-                dispatchNoticesIfNeeded(app.brand.id, eval, true);
+                if (!departure.equals(pending())) return;
                 finishTempWidgetListen();
+                if (!due(departure, cfg) || !cfg.equals(currentConfig())) return;
+                Evaluation eval = evaluateLiveWidget(cfg, departure.time());
+                dispatchNoticesIfNeeded(departure.owner(), eval, true);
             });
         } else {
-            Evaluation eval = evaluateLiveWidget(cfg, departureAt);
-            dispatchNoticesIfNeeded(app.brand.id, eval, true);
+            Evaluation eval = evaluateLiveWidget(cfg, departure.time());
+            dispatchNoticesIfNeeded(departure.owner(), eval, true);
         }
     }
 
@@ -600,9 +661,8 @@ final class SmartVehicleAlerts {
     }
 
     private void clearPendingDepartureTimestamp() {
-        if (!app.needsBrandSelection()) {
-            prefs.edit().remove(key(app.brand.id, "pendingDepartureAtMs")).apply();
-        }
+        prefs.edit().remove(OWNER).remove(CARD).remove(DEPARTURE).apply();
+        lastCheck = null;
     }
 
     private PendingIntent departureAlarmPendingIntent(int flags) {
@@ -658,6 +718,11 @@ final class SmartVehicleAlerts {
     void showSettingsDialog(Activity activity, ThemeDialogs dialogs, PhoneUiKit ui, Runnable onSaved) {
         if (app.needsBrandSelection()) {
             Toast.makeText(activity, "请先选择车辆品牌", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String owner = currentScope();
+        if (owner.isEmpty()) {
+            Toast.makeText(activity, "请先添加座驾", Toast.LENGTH_SHORT).show();
             return;
         }
         Config initial = currentConfig();
@@ -773,7 +838,7 @@ final class SmartVehicleAlerts {
         });
 
         dialogs.builder()
-                .setTitle(app.brand.name + " · 离车主动提醒")
+                .setTitle(app.vehicleName() + " · 离车主动提醒")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> {
@@ -784,8 +849,13 @@ final class SmartVehicleAlerts {
                             batteryThreshold[0],
                             carAudioAddress[0],
                             carAudioName[0]);
-                    writeConfig(prefs, app.brand.id, updated);
-                    if (!updated.anyEnabled()) {
+                    if (!owner.equals(currentScope())) {
+                        Toast.makeText(activity, "座驾已切换，请重新设置", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    writeConfig(prefs, owner, updated);
+                    prefs.edit().remove(key(owner, "review")).apply();
+                    if (!updated.equals(initial) || !updated.anyEnabled()) {
                         cancelPendingCheck(true);
                         dismissNotifications(true, true);
                     }
