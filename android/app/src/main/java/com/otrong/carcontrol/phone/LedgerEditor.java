@@ -67,7 +67,7 @@ final class LedgerEditor {
 
     private final LedgerUi ui;
     private final LedgerEntry original;
-    private final EditorContext editorContext;
+    private EditorContext editorContext;
     private final Save save;
     private final Dialog dialog;
     private final EnumMap<LedgerEntry.Category, LedgerUi.CategoryTileView> categories =
@@ -137,12 +137,13 @@ final class LedgerEditor {
             LedgerUi ui,
             LedgerEntry original,
             LedgerEntry.Category preferredCategory,
-            EditorContext contextInfo,
+            java.util.function.Function<String, EditorContext> contextForVehicle,
             Save save,
             Runnable dismissed) {
         this.ui = ui;
         this.original = original;
-        this.editorContext = contextInfo == null ? EditorContext.EMPTY : contextInfo;
+        vehicleId = original == null ? LedgerVehicles.app(ui).activeVehicleId() : original.vehicleId();
+        this.editorContext = contextForVehicle.apply(vehicleId);
         this.pricing = this.editorContext.pricing() == null
                 ? LedgerPricing.Config.EMPTY
                 : this.editorContext.pricing();
@@ -476,12 +477,32 @@ final class LedgerEditor {
         dateRow.addView(yesterdayChip, yesterdayBounds);
         ui.weight(dateRow, dateButton, 5);
         ui.add(fields, dateRow, 6);
-        vehicleId = original == null ? LedgerVehicles.app(ui).activeVehicleId() : original.vehicleId();
         Button vehicle = ui.button("座驾 · " + LedgerVehicles.label(ui, vehicleId), LedgerUi.Action.QUIET, () -> {});
         vehicle.setOnClickListener(view -> {
             if (saving) return;
             LedgerVehicles.choose(ui, false, true, selected -> {
+                if (saving || selected.equals(vehicleId)) return;
+                String manual = amountAutoCalculated ? "" : amount;
+                boolean derived = !chargeStartPctText.isEmpty() || !fuelStartPctText.isEmpty();
+                if (derived) quantityText = peakKwhText = valleyKwhText = "";
+                chargeStartPctText = chargeEndPctText = fuelStartPctText = fuelEndPctText = "";
+                activePlugBannerText = "";
+                plugPrefillActive = amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+                amount = manual;
                 vehicleId = selected;
+                editorContext = contextForVehicle.apply(selected);
+                pricing = editorContext.pricing();
+                if (!fuelGradeExplicit) selectedFuelGrade = pricing.activeFuelGrade();
+                if (category == LedgerEntry.Category.CHARGE && editorContext.plugSuggestion() != null
+                        && quantityText.isEmpty() && peakKwhText.isEmpty() && valleyKwhText.isEmpty() && manual.isEmpty()) {
+                    applyInitialPlugSuggestion(editorContext.plugSuggestion());
+                } else if (manual.isEmpty()) {
+                    recalculateAfterPricingConfigUpdate();
+                }
+                userTouched = true;
+                updateSlotTexts();
+                syncSceneChips();
                 vehicle.setText("座驾 · " + LedgerVehicles.label(ui, vehicleId));
             });
         });
@@ -1440,7 +1461,8 @@ final class LedgerEditor {
     private void persist(boolean keepOpen) {
         if (saving) return;
         LedgerEntry entry;
-        boolean consumePlugOnSuccess = category == LedgerEntry.Category.CHARGE && plugPrefillActive;
+        Runnable consume = category == LedgerEntry.Category.CHARGE && plugPrefillActive
+                ? editorContext.markPlugSuggestionConsumed() : null;
         try {
             String normalizedAmt = amount.endsWith(".") ? amount + "0" : amount;
             String normalizedQty = quantityText.endsWith(".") ? quantityText + "0" : quantityText;
@@ -1475,9 +1497,7 @@ final class LedgerEditor {
         }
         setSaving(true);
         save.submit(entry, original != null, () -> {
-            if (consumePlugOnSuccess && editorContext.markPlugSuggestionConsumed() != null) {
-                editorContext.markPlugSuggestionConsumed().run();
-            }
+            if (consume != null) consume.run();
             if (!dialog.isShowing()) return;
             if (!keepOpen) {
                 dialog.dismiss();
