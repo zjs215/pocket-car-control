@@ -107,8 +107,8 @@ public final class GarageApp extends Application {
     private String wearableTriggerMode = TRIGGER_DIALOG;
     private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private long setupDisarmDeadlineElapsedMs;
-    private final Runnable setupDisarmTimeoutTask = this::onSetupDisarmGraceExpired;
+    private final ControlPolicy.SetupGrace setupGrace = new ControlPolicy.SetupGrace(
+            main::postDelayed, main::removeCallbacks, this::onSetupDisarmGraceExpired);
     record UiEvent(long time, String title, String detail, boolean warning) {}
     private final UiEventLog uiEvents = new UiEventLog(
             flush -> main.postDelayed(flush, 5_000), this::saveUiEvents);
@@ -899,7 +899,9 @@ public final class GarageApp extends Application {
         loggedMissingCarImage = false;
         lastLoggedCarImageKey = "";
         String targetName = switched.targetVehicle().displayName();
-        if (switched.restoredArmed()) {
+        if (hasTransientSetupAuthorizationHold() || hasDeferredControlAuthorization()) {
+            lastResult = "已切换至「" + targetName + "」，等待官方小组件就绪，暂不可车控";
+        } else if (switched.restoredArmed() && isArmed()) {
             lastResult = "已切换至「" + targetName + "」，车控授权已自动恢复";
         } else if (previouslyArmedInArchive) {
             lastResult = "已切换至「" + targetName + "」（适配包规则或小组件已变更，请核对后重新开启允许车控）";
@@ -1958,7 +1960,13 @@ public final class GarageApp extends Application {
     void updateWidgetListening() {
         syncRestartReceiver();
         if (widgets == null) return;
-        boolean armed = isArmed() || hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold();
+        // A background cold start can have no other listener. Keep receiving the recovery frame
+        // only for the bounded wait, even when voice, watch and key monitoring are all off.
+        if (setupGrace.pending()) {
+            widgets.setListening(true);
+            return;
+        }
+        boolean armed = isArmed() || hasDeferredControlAuthorization();
         boolean keyMonitoringRunning = wantsAnyKeyMonitoring();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
@@ -1991,13 +1999,8 @@ public final class GarageApp extends Application {
                 .remove(ARMED_PACK_VERSION).remove(ARMED_PACK_SHA256).apply();
     }
 
-    private void clearSetupDisarmGrace() {
-        main.removeCallbacks(setupDisarmTimeoutTask);
-        setupDisarmDeadlineElapsedMs = 0L;
-    }
-
     private void clearControlAuthorization() {
-        clearSetupDisarmGrace();
+        setupGrace.clear();
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
         clearSavedAuthorization();
     }
@@ -2022,18 +2025,26 @@ public final class GarageApp extends Application {
     }
 
     boolean hasTransientSetupAuthorizationHold() {
-        return setupDisarmDeadlineElapsedMs > 0L
-                && SystemClock.elapsedRealtime() < setupDisarmDeadlineElapsedMs
-                && isBoundAuthorizedCardInTransientSetup();
+        return setupGrace.holding(SystemClock.elapsedRealtime()) && isBoundAuthorizedCardInTransientSetup();
     }
 
     private void onSetupDisarmGraceExpired() {
-        setupDisarmDeadlineElapsedMs = 0L;
         if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
                 && !isArmed()
                 && !hasDeferredControlAuthorization()) {
             disarm("小组件持续处于未登录或未就绪态超 30 秒");
+        } else {
+            updateWidgetListening();
         }
+    }
+
+    private ControlPolicy.DisarmDecision evaluateWidgetAuthorization() {
+        return setupGrace.evaluate(
+                armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID,
+                isArmed(),
+                hasDeferredControlAuthorization(),
+                isBoundAuthorizedCardInTransientSetup(),
+                SystemClock.elapsedRealtime());
     }
 
     void tryResumeKeyMonitoring() {
@@ -2055,6 +2066,8 @@ public final class GarageApp extends Application {
     }
 
     private void restoreControlAuthorization() {
+        // A previous vehicle's deadline must never revoke this binding.
+        setupGrace.clear();
         widgets.restore();
         ControlPolicy.AuthorizationRecord saved = savedAuthorization();
         armedCardId = saved.cardId();
@@ -2065,7 +2078,7 @@ public final class GarageApp extends Application {
             return;
         }
         boolean sameBrand = brand.id.equals(saved.brandId());
-        if (sameBrand && (isArmed() || hasDeferredControlAuthorization())) {
+        if (sameBrand && evaluateWidgetAuthorization() != ControlPolicy.DisarmDecision.DISARM_NOW) {
             updateWidgetListening();
             return;
         }
@@ -2087,7 +2100,7 @@ public final class GarageApp extends Application {
         boolean hasReady = card != null && widgets.resolve().values().stream()
                 .anyMatch(BrandAdapter.Control::ready);
         if (ControlPolicy.canArm(card != null, hasReady)) {
-            clearSetupDisarmGrace();
+            setupGrace.clear();
             ControlPolicy.AuthorizationRecord record = ControlPolicy.AuthorizationRecord.forBrand(
                     brand.id, card.id, brand.external(), brand.pack);
             armedCardId = card.id;
@@ -2229,26 +2242,12 @@ public final class GarageApp extends Application {
                 syncActiveVehicleWidgetSlotPolicy(widgets);
             }
         }
-        long nowElapsed = SystemClock.elapsedRealtime();
-        ControlPolicy.DisarmDecision disarmDecision = ControlPolicy.evaluateAutoDisarm(
-                armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID,
-                isArmed(),
-                hasDeferredControlAuthorization(),
-                isBoundAuthorizedCardInTransientSetup(),
-                setupDisarmDeadlineElapsedMs,
-                nowElapsed);
-        if (disarmDecision == ControlPolicy.DisarmDecision.KEEP_ARMED) {
-            clearSetupDisarmGrace();
-        } else if (disarmDecision == ControlPolicy.DisarmDecision.HOLD_GRACE) {
-            if (setupDisarmDeadlineElapsedMs <= 0L) {
-                setupDisarmDeadlineElapsedMs = nowElapsed + ControlPolicy.SETUP_DISARM_GRACE_MS;
-                main.removeCallbacks(setupDisarmTimeoutTask);
-                main.postDelayed(setupDisarmTimeoutTask, ControlPolicy.SETUP_DISARM_GRACE_MS);
-            }
-            updateWidgetListening();
-        } else {
-            clearSetupDisarmGrace();
+        boolean wasWaiting = setupGrace.pending();
+        ControlPolicy.DisarmDecision decision = evaluateWidgetAuthorization();
+        if (decision == ControlPolicy.DisarmDecision.DISARM_NOW) {
             disarm("小组件已移除或持续未就绪");
+        } else if (wasWaiting != setupGrace.pending()) {
+            updateWidgetListening();
         }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
