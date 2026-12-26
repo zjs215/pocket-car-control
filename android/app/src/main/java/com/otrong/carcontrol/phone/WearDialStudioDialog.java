@@ -108,6 +108,7 @@ final class WearDialStudioDialog {
     private Button rearScopeButton;
     private Button wearScopeButton;
     private LinearLayout rearScreenCard;
+    private TextView rearEnvHintView;
     private Switch rearEnabledSwitch;
     private Switch rearPreviewPageSwitch;
     private Switch phoneRearPreviewToggleSwitch;
@@ -487,6 +488,23 @@ final class WearDialStudioDialog {
             rearBgButtons.add(pill);
         }
         ui.add(rearScreenCard, rearBgRow, 6);
+        rearEnvHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
+        ui.add(rearScreenCard, rearEnvHintView, 8);
+        LinearLayout rearGuideRow = ui.row();
+        Button rearSysBtn = compactPillButton("系统背屏设置", () ->
+                XiaomiRearDisplayHelper.openSubScreenSettings(activity, toast));
+        Button rearTroubleBtn = compactPillButton("只显示时钟？排查引导 ›", () -> {
+            XiaomiRearCardController ctrl = app.xiaomiRearCard();
+            if (ctrl != null) {
+                XiaomiRearDisplayHelper.showSetupAndTroubleshootingDialog(
+                        activity, ui, dialogs, toast, ctrl, this::refreshUiState);
+            }
+        });
+        rearGuideRow.addView(rearSysBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 0.88f));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1.12f);
+        trLp.setMarginStart(ui.dp(6));
+        rearGuideRow.addView(rearTroubleBtn, trLp);
+        ui.add(rearScreenCard, rearGuideRow, 6);
         ui.add(container, rearScreenCard, 8);
 
         // 1. Wearable-only Layout & Screen Space Card (Dual-Page vs Single-Page + Wear Settings Button + Minimal Meta)
@@ -1406,6 +1424,15 @@ final class WearDialStudioDialog {
             XiaomiRearScreenModel.BackgroundStyle[] bgStyles = XiaomiRearScreenModel.BackgroundStyle.values();
             for (int i = 0; i < rearBgButtons.size() && i < bgStyles.length; i++) {
                 rearBgButtons.get(i).setActivated(bgStyles[i] == draftRearBgStyle);
+            }
+            if (rearEnvHintView != null && app.xiaomiRearCard() != null) {
+                XiaomiRearDisplayHelper.EnvironmentHealth rearEnv =
+                        app.xiaomiRearCard().displayHelper().inspectEnvironment();
+                String banner = rearEnv.primaryIssueBanner(
+                        draftRearEnabled, app.xiaomiRearCard().isShadeDismissedWhileEnabled());
+                rearEnvHintView.setText(banner.isEmpty()
+                        ? ("澎湃环境体检：" + rearEnv.summaryLine())
+                        : banner);
             }
             if (wearSpaceCard != null) {
                 wearSpaceCard.setVisibility(isWearScope ? View.VISIBLE : View.GONE);

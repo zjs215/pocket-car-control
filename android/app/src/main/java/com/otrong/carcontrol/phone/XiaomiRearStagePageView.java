@@ -40,7 +40,8 @@ import java.util.function.Consumer;
  * <p>Provides a true-proportion (347:212) Xiaomi 17/18 Pro rear-glass Deco live mockup with left
  * 105dp dual-lens camera island clearance, enlarged vehicle showcase, official widget control icons
  * &amp; active states, inline tap-to-assign 3 quick-action slots, double-tap anti-mistouch guard,
- * background style selector, and 1-tap HyperOS environment readiness pills.
+ * background style selector, proactive Xiaomi 17 Pro / HyperOS blocker alert strip, and 1-tap
+ * system rear-screen settings &amp; troubleshooting checklist.
  */
 final class XiaomiRearStagePageView extends LinearLayout {
 
@@ -61,11 +62,15 @@ final class XiaomiRearStagePageView extends LinearLayout {
     private final Switch doubleTapSwitch;
     private final Button bgStyleButton;
     private final List<Button> slotButtons = new ArrayList<>(3);
+    private final TextView issueBannerView;
+    private final GradientDrawable issueBannerDrawable = new GradientDrawable();
     private final TextView envSummaryView;
-    private final LinearLayout envActionsRow;
+    private final LinearLayout envFixRow;
+    private final LinearLayout guideHelperRow;
 
     private ThemeStyles.Palette activePalette = ThemeStyles.NIGHT;
     private GarageApp lastApp;
+    private XiaomiRearDisplayHelper.IssueActionKind activeIssueAction = XiaomiRearDisplayHelper.IssueActionKind.NONE;
     private boolean syncingUi;
 
     XiaomiRearStagePageView(
@@ -131,19 +136,27 @@ final class XiaomiRearStagePageView extends LinearLayout {
         masterRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout masterLabels = ui.column();
         masterLabels.addView(ui.text("常驻背屏车控卡", 14, PhoneUiKit.INK, true));
-        masterLabels.addView(ui.text("联动原生背屏卡片与息屏显示，反扣桌面即可查看车况与控车", 11, PhoneUiKit.MUTED, false));
+        masterLabels.addView(ui.text("联动原生背屏卡片与息屏显示，锁屏反扣即可查看车况与控车", 11, PhoneUiKit.MUTED, false));
         masterRow.addView(masterLabels, new LayoutParams(0, -2, 1f));
 
         masterSwitch = ui.styledSwitch("常驻背屏车控卡");
         masterSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (syncingUi || lastApp == null || lastApp.xiaomiRearCard() == null) return;
             XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
-            if (checked && !XiaomiRearDisplayHelper.canPostNotifications(getContext())) {
-                this.toast.accept("请先允许通知权限以投递背屏车控卡片");
-                XiaomiRearDisplayHelper.openNotificationSettings(getContext());
-            }
             ctrl.setEnabled(checked);
             this.onConfigMutated.run();
+            if (checked) {
+                XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
+                if (!env.notificationsAllowed()) {
+                    this.toast.accept("请先允许通知权限以投递背屏车控卡片");
+                    XiaomiRearDisplayHelper.openNotificationSettings(getContext());
+                } else if (env.hasDetectedRearBlocker()
+                        || ((env.isXiaomiDevice() || env.hasHardwareRearDisplay())
+                                && !XiaomiRearScreenModel.hasShownSetupGuideOnce(ctrl.prefs()))) {
+                    XiaomiRearScreenModel.saveSetupGuideShownOnce(ctrl.prefs(), true);
+                    openTroubleshootingGuide();
+                }
+            }
         });
         masterRow.addView(masterSwitch, new LayoutParams(-2, -2));
         LayoutParams masterLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -206,28 +219,59 @@ final class XiaomiRearStagePageView extends LinearLayout {
         slotsLp.topMargin = ui.dp(8);
         addView(slotsRow, slotsLp);
 
-        // 6. HyperOS Environment Health Summary + Quick Fix Shortcuts
+        // 6. Contextual Blocker / 17 Pro Alert Strip (tappable)
+        issueBannerDrawable.setCornerRadius(ui.dp(10));
+        issueBannerView = ui.text("", 12, 0xFFF59E0B, true);
+        issueBannerView.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
+        issueBannerView.setBackground(issueBannerDrawable);
+        issueBannerView.setClickable(true);
+        issueBannerView.setFocusable(true);
+        issueBannerView.setOnClickListener(v -> handleIssueBannerTap());
+        issueBannerView.setVisibility(View.GONE);
+        LayoutParams issueLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        issueLp.topMargin = ui.dp(8);
+        addView(issueBannerView, issueLp);
+
+        // 7. HyperOS Environment Health Summary + Quick Fix Shortcuts + Always-Available Troubleshooting Bar
         envSummaryView = ui.text("", 11, PhoneUiKit.MUTED, false);
         LayoutParams envSumLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        envSumLp.topMargin = ui.dp(8);
+        envSumLp.topMargin = ui.dp(7);
         addView(envSummaryView, envSumLp);
 
-        envActionsRow = ui.row();
-        envActionsRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button notifBtn = compactEnvButton("通知/焦点", () -> XiaomiRearDisplayHelper.openNotificationSettings(getContext()));
+        envFixRow = ui.row();
+        envFixRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button chBtn = compactEnvButton("渠道/焦点", () -> XiaomiRearDisplayHelper.openRearChannelSettings(getContext(), this.toast));
         Button autoBtn = compactEnvButton("自启动", () -> XiaomiRearDisplayHelper.openAutostartSettings(getContext()));
         Button battBtn = compactEnvButton("无限制省电", () -> XiaomiRearDisplayHelper.openBatterySettings(getContext()));
-        envActionsRow.addView(notifBtn, new LayoutParams(0, ui.dp(28), 1f));
+        envFixRow.addView(chBtn, new LayoutParams(0, ui.dp(28), 1f));
         LayoutParams autoLp = new LayoutParams(0, ui.dp(28), 1f);
         autoLp.setMarginStart(ui.dp(6));
-        envActionsRow.addView(autoBtn, autoLp);
+        envFixRow.addView(autoBtn, autoLp);
         LayoutParams battLp = new LayoutParams(0, ui.dp(28), 1f);
         battLp.setMarginStart(ui.dp(6));
-        envActionsRow.addView(battBtn, battLp);
+        envFixRow.addView(battBtn, battLp);
 
-        LayoutParams envActLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        envActLp.topMargin = ui.dp(5);
-        addView(envActionsRow, envActLp);
+        LayoutParams envFixLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        envFixLp.topMargin = ui.dp(5);
+        addView(envFixRow, envFixLp);
+
+        guideHelperRow = ui.row();
+        guideHelperRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button sysRearBtn = compactEnvButton("系统背屏设置", () ->
+                XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), this.toast));
+        Button repostBtn = compactEnvButton("重推卡片", this::triggerManualRepost);
+        Button guideBtn = compactEnvButton("只显示时钟？排查 ›", this::openTroubleshootingGuide);
+        guideHelperRow.addView(sysRearBtn, new LayoutParams(0, ui.dp(28), 1f));
+        LayoutParams rpLp = new LayoutParams(0, ui.dp(28), 0.78f);
+        rpLp.setMarginStart(ui.dp(6));
+        guideHelperRow.addView(repostBtn, rpLp);
+        LayoutParams gdLp = new LayoutParams(0, ui.dp(28), 1.32f);
+        gdLp.setMarginStart(ui.dp(6));
+        guideHelperRow.addView(guideBtn, gdLp);
+
+        LayoutParams guideRowLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        guideRowLp.topMargin = ui.dp(6);
+        addView(guideHelperRow, guideRowLp);
 
         ui.themeStyles().bind(this, (view, palette) -> {
             this.activePalette = palette;
@@ -237,17 +281,55 @@ final class XiaomiRearStagePageView extends LinearLayout {
 
     private Button compactEnvButton(String label, Runnable action) {
         Button b = ui.button(label, action);
-        b.setTextSize(11f);
+        b.setTextSize(10.8f);
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
         b.setMinHeight(ui.dp(28));
         b.setMinimumHeight(ui.dp(28));
         b.setPadding(ui.dp(6), 0, ui.dp(6), 0);
         return b;
     }
 
+    private void triggerManualRepost() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+        XiaomiRearCardController ctrl = lastApp.xiaomiRearCard();
+        if (!ctrl.isEnabled()) {
+            ctrl.setEnabled(true);
+        } else {
+            ctrl.forceRepostNow();
+        }
+        onConfigMutated.run();
+        toast.accept("已重新推送背屏车控卡，请按电源键锁屏后反扣手机查看");
+    }
+
+    private void openTroubleshootingGuide() {
+        if (lastApp == null || lastApp.xiaomiRearCard() == null) return;
+        XiaomiRearDisplayHelper.showSetupAndTroubleshootingDialog(
+                getContext(),
+                ui,
+                dialogs,
+                toast,
+                lastApp.xiaomiRearCard(),
+                onConfigMutated);
+    }
+
+    private void handleIssueBannerTap() {
+        switch (activeIssueAction) {
+            case REPOST_CARD -> triggerManualRepost();
+            case OPEN_APP_NOTIFICATIONS -> XiaomiRearDisplayHelper.openNotificationSettings(getContext());
+            case OPEN_CHANNEL_SETTINGS -> XiaomiRearDisplayHelper.openRearChannelSettings(getContext(), toast);
+            case OPEN_SUBSCREEN_SETTINGS -> XiaomiRearDisplayHelper.openSubScreenSettings(getContext(), toast);
+            case OPEN_TROUBLESHOOTING_GUIDE, NONE -> openTroubleshootingGuide();
+        }
+    }
+
     private void applyPalette(ThemeStyles.Palette palette) {
         boolean day = palette == ThemeStyles.DAY;
         cardSurfaceDrawable.setColor(day ? 0xFFF7FAFF : 0xFF121A26);
         cardSurfaceDrawable.setStroke(ui.dp(1), day ? 0x180F2538 : 0x22FFFFFF);
+        issueBannerDrawable.setColor(day ? 0x1CD97706 : 0x2EF59E0B);
+        issueBannerDrawable.setStroke(ui.dp(1), day ? 0x45D97706 : 0x55FBBF24);
+        issueBannerView.setTextColor(day ? 0xFF92400E : 0xFFFDE68A);
         mockupView.invalidate();
     }
 
@@ -257,6 +339,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
         XiaomiRearCardController ctrl = app.xiaomiRearCard();
         XiaomiRearScreenModel.Config cfg = ctrl.currentConfig();
         XiaomiRearDisplayHelper.EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
+        boolean shadeDismissed = ctrl.isShadeDismissedWhileEnabled();
 
         syncingUi = true;
         try {
@@ -296,8 +379,23 @@ final class XiaomiRearStagePageView extends LinearLayout {
             }
         }
 
+        String issueText = env.primaryIssueBanner(cfg.enabled(), shadeDismissed);
+        activeIssueAction = env.primaryIssueAction(cfg.enabled(), shadeDismissed);
+        if (!issueText.isEmpty()) {
+            issueBannerView.setText(issueText);
+            issueBannerView.setVisibility(View.VISIBLE);
+        } else {
+            issueBannerView.setVisibility(View.GONE);
+        }
+
         envSummaryView.setText("澎湃环境体检：" + env.summaryLine());
-        envActionsRow.setVisibility(env.allCriticalReady() ? View.GONE : View.VISIBLE);
+        boolean needsPermissionFixRow = !env.notificationsAllowed()
+                || !env.channelReady()
+                || Boolean.FALSE.equals(env.focusAllowed())
+                || Boolean.FALSE.equals(env.autostartAllowed())
+                || !env.batteryUnrestricted();
+        envFixRow.setVisibility(needsPermissionFixRow ? View.VISIBLE : View.GONE);
+        guideHelperRow.setVisibility(View.VISIBLE);
 
         Bitmap carBmp = cockpitModel != null && cockpitModel.showCarStage()
                 ? ctrl.currentPreviewCarBitmap(cockpitModel.carMode())

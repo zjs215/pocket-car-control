@@ -721,6 +721,7 @@ public final class MainActivity extends Activity {
         ledger.refresh();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
+        if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
         if (app.link != null) app.link.onHostUiForeground();
         showBrandIcon(homeBrand, app.brand, 22);
         settingsController.updateSettingsSummary();

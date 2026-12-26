@@ -3,11 +3,17 @@ package com.otrong.carcontrol.phone;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AppOpsManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
@@ -18,14 +24,23 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
 import android.view.Display;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.otrong.carcontrol.appearance.ThemeDialogs;
 
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
- * Hardware rear-display tracker and HyperOS environment readiness inspector for Xiaomi 17 Pro /
- * 18 Pro series rear-screen car control cards.
+ * Hardware rear-display tracker, HyperOS / {@code com.xiaomi.subscreencenter} readiness inspector,
+ * direct settings jumper, and interactive 4-step Xiaomi 17 Pro / 18 Pro troubleshooting guide.
  */
 final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
@@ -35,34 +50,148 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             "com.miui.securitycenter",
             "com.miui.permcenter.autostart.AutoStartManagementActivity");
 
+    private static final String[] SUBSCREEN_SETTINGS_ACTIONS = {
+            "miui.intent.action.SUBSCREEN_SETTINGS",
+            "com.xiaomi.subscreencenter.action.SUBSCREEN_SETTINGS",
+            "com.xiaomi.subscreencenter.action.SETTINGS"
+    };
+
+    private static final ComponentName[] KNOWN_SUBSCREEN_SETTINGS_COMPONENTS = {
+            new ComponentName("com.xiaomi.subscreencenter", "com.xiaomi.subscreencenter.settings.SubScreenSettingsActivity"),
+            new ComponentName("com.xiaomi.subscreencenter", "com.xiaomi.subscreencenter.SubScreenSettingsActivity"),
+            new ComponentName("com.android.settings", "com.android.settings.SubScreenSettings")
+    };
+
+    enum IssueActionKind {
+        NONE,
+        REPOST_CARD,
+        OPEN_APP_NOTIFICATIONS,
+        OPEN_CHANNEL_SETTINGS,
+        OPEN_SUBSCREEN_SETTINGS,
+        OPEN_TROUBLESHOOTING_GUIDE
+    }
+
     record EnvironmentHealth(
             boolean isXiaomiDevice,
+            boolean isXiaomi17Series,
             boolean hasHardwareRearDisplay,
             int rearDisplayId,
             boolean rearDisplayActive,
             boolean notificationsAllowed,
+            boolean channelAllowed,
+            boolean channelImportanceAdequate,
+            boolean channelLockscreenAllowed,
             Boolean focusAllowed,
+            Boolean subScreenNotificationEnabled,
             Boolean autostartAllowed,
-            boolean batteryUnrestricted) {
+            boolean batteryUnrestricted,
+            XiaomiRearScreenModel.SubScreenCenterStatus subScreenCenterStatus,
+            long subScreenCenterVersionCode,
+            String subScreenCenterVersionShort) {
+
+        boolean channelReady() {
+            return notificationsAllowed
+                    && channelAllowed
+                    && channelImportanceAdequate
+                    && channelLockscreenAllowed;
+        }
 
         boolean allCriticalReady() {
-            return notificationsAllowed
+            return channelReady()
                     && !Boolean.FALSE.equals(focusAllowed)
+                    && !Boolean.FALSE.equals(subScreenNotificationEnabled)
+                    && subScreenCenterStatus != XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED
                     && !Boolean.FALSE.equals(autostartAllowed)
                     && batteryUnrestricted;
+        }
+
+        boolean hasDetectedRearBlocker() {
+            return !notificationsAllowed
+                    || !channelReady()
+                    || Boolean.FALSE.equals(subScreenNotificationEnabled)
+                    || subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED
+                    || Boolean.FALSE.equals(focusAllowed);
         }
 
         String summaryLine() {
             StringBuilder sb = new StringBuilder();
             sb.append("通知 ").append(notificationsAllowed ? "✓" : "待开启");
+            if (!notificationsAllowed || !channelReady() || hasHardwareRearDisplay) {
+                sb.append(" · 锁屏渠道 ").append(channelReady() ? "✓" : "待开启");
+            }
             if (focusAllowed != null) {
-                sb.append(" · 焦点 ").append(focusAllowed ? "✓" : "待开启");
+                sb.append(" · 主屏焦点 ").append(focusAllowed ? "✓" : "待开启");
+            }
+            if (subScreenNotificationEnabled != null) {
+                sb.append(" · 背屏通知 ").append(subScreenNotificationEnabled ? "✓" : "待开启");
+            }
+            if (subScreenCenterStatus != XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED) {
+                if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
+                    sb.append(" · 背屏组件 ").append(subScreenCenterVersionShort).append("(偏旧)");
+                } else {
+                    sb.append(" · 背屏组件 ✓");
+                }
             }
             if (autostartAllowed != null) {
                 sb.append(" · 自启动 ").append(autostartAllowed ? "✓" : "待开启");
             }
             sb.append(" · 省电 ").append(batteryUnrestricted ? "无限制✓" : "待设无限制");
             return sb.toString();
+        }
+
+        IssueActionKind primaryIssueAction(boolean cardEnabled, boolean shadeDismissed) {
+            if (cardEnabled && shadeDismissed) {
+                return IssueActionKind.REPOST_CARD;
+            }
+            if (!notificationsAllowed) {
+                return IssueActionKind.OPEN_APP_NOTIFICATIONS;
+            }
+            if (!channelReady()) {
+                return IssueActionKind.OPEN_CHANNEL_SETTINGS;
+            }
+            if (Boolean.FALSE.equals(subScreenNotificationEnabled)) {
+                return IssueActionKind.OPEN_SUBSCREEN_SETTINGS;
+            }
+            if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
+                return IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE;
+            }
+            if (Boolean.FALSE.equals(focusAllowed)) {
+                return IssueActionKind.OPEN_APP_NOTIFICATIONS;
+            }
+            if (cardEnabled && (isXiaomi17Series
+                    || subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.TRANSITIONAL)) {
+                return IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE;
+            }
+            return IssueActionKind.NONE;
+        }
+
+        String primaryIssueBanner(boolean cardEnabled, boolean shadeDismissed) {
+            if (cardEnabled && shadeDismissed) {
+                return "主屏常驻车控通知已被划掉，背屏卡片已暂停 · 点此立即重新推送 ›";
+            }
+            if (!notificationsAllowed) {
+                return "应用通知权限未开启，无法投递背屏车控卡 · 点此开启 ›";
+            }
+            if (!channelAllowed) {
+                return "「小米背屏常驻车控卡」通知渠道已被关闭 · 点此开启 ›";
+            }
+            if (!channelLockscreenAllowed || !channelImportanceAdequate) {
+                return "「小米背屏常驻车控卡」渠道需开启锁屏通知与常规展示优先级 · 点此设置 ›";
+            }
+            if (Boolean.FALSE.equals(subScreenNotificationEnabled)) {
+                return "检测到系统「背屏通知」开关未开启，背屏将只显示默认时钟 · 点此去开启 ›";
+            }
+            if (subScreenCenterStatus == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
+                return "检测到本机背屏组件版本较旧（" + subScreenCenterVersionShort
+                        + "），小米 17 Pro 需升级系统与背屏组件后方可显示第三方卡片 · 查看引导 ›";
+            }
+            if (Boolean.FALSE.equals(focusAllowed)) {
+                return "「主屏焦点通知」未开启，部分澎湃版本会联动拦截背屏动态卡片 · 点此开启 ›";
+            }
+            if (cardEnabled && isXiaomi17Series) {
+                return "小米 17 Pro 提示：若背屏只显示时钟，请在「妙享背屏 → 背屏通知」勾选口袋车控并锁屏反扣查看 · 排查引导 ›";
+            }
+            return "";
         }
     }
 
@@ -80,6 +209,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
     private volatile Boolean cachedFocusAllowed;
     private volatile long lastFocusProbeWallMs;
+    private volatile String cachedMarketName;
     private boolean registered;
 
     XiaomiRearDisplayHelper(Context context, Handler mainHandler, Runnable onRearDisplayStateChanged) {
@@ -95,7 +225,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         registered = true;
         displayManager.registerDisplayListener(this, mainHandler);
         refreshMatchedDisplay();
-        refreshFocusPermissionAsync(null);
+        refreshFocusPermissionAsync(false, null);
     }
 
     void stopListening() {
@@ -174,8 +304,12 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     }
 
     void refreshFocusPermissionAsync(Runnable onCompleteMain) {
+        refreshFocusPermissionAsync(false, onCompleteMain);
+    }
+
+    void refreshFocusPermissionAsync(boolean force, Runnable onCompleteMain) {
         long now = System.currentTimeMillis();
-        if (now - lastFocusProbeWallMs < 3_000L && cachedFocusAllowed != null) {
+        if (!force && now - lastFocusProbeWallMs < 3_000L && cachedFocusAllowed != null) {
             if (onCompleteMain != null) mainHandler.post(onCompleteMain);
             return;
         }
@@ -191,20 +325,114 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     EnvironmentHealth inspectEnvironment() {
         boolean xiaomi = XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND);
+        String market = resolveMarketName();
+        boolean xiaomi17 = xiaomi && XiaomiRearScreenModel.isLikelyXiaomi17Series(Build.MODEL, market);
         boolean hasRear = hasHardwareRearDisplay();
         boolean rearActive = isRearDisplayInteractive();
         boolean notifOk = canPostNotifications(appContext);
+
+        boolean channelAllowed = true;
+        boolean channelImportanceOk = true;
+        boolean channelLockscreenOk = true;
+        if (notifOk) {
+            XiaomiRearCardController.ensureNotificationChannel(appContext);
+            NotificationManager nm = appContext.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                NotificationChannel ch = nm.getNotificationChannel(XiaomiRearCardController.CHANNEL_ID);
+                if (ch != null) {
+                    int imp = ch.getImportance();
+                    channelAllowed = imp != NotificationManager.IMPORTANCE_NONE;
+                    channelImportanceOk = imp >= NotificationManager.IMPORTANCE_DEFAULT;
+                    channelLockscreenOk = ch.getLockscreenVisibility() != Notification.VISIBILITY_SECRET;
+                }
+            }
+        }
+
+        Boolean subScreenNotifEnabled = (xiaomi || hasRear)
+                ? querySubScreenNotificationMasterEnabled(appContext)
+                : null;
+        SubScreenPackageProbe subProbe = (xiaomi || hasRear)
+                ? probeSubScreenCenterPackage(appContext)
+                : SubScreenPackageProbe.ABSENT;
         Boolean autostart = xiaomi ? queryMiuiAutostartAllowed(appContext) : null;
         boolean batteryFree = isIgnoringBatteryOptimizations(appContext);
+
         return new EnvironmentHealth(
                 xiaomi,
+                xiaomi17,
                 hasRear,
                 matchedRearDisplayId,
                 rearActive,
                 notifOk,
+                channelAllowed,
+                channelImportanceOk,
+                channelLockscreenOk,
                 cachedFocusAllowed,
+                subScreenNotifEnabled,
                 autostart,
-                batteryFree);
+                batteryFree,
+                subProbe.status(),
+                subProbe.versionCode(),
+                subProbe.shortVersion());
+    }
+
+    private String resolveMarketName() {
+        String cached = cachedMarketName;
+        if (cached != null) return cached;
+        String resolved = "";
+        try {
+            @SuppressLint("PrivateApi")
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method get = sp.getMethod("get", String.class, String.class);
+            Object val = get.invoke(null, "ro.product.marketname", "");
+            if (val instanceof String s) {
+                resolved = s.trim();
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+        cachedMarketName = resolved;
+        return resolved;
+    }
+
+    private record SubScreenPackageProbe(
+            XiaomiRearScreenModel.SubScreenCenterStatus status,
+            long versionCode,
+            String shortVersion) {
+        static final SubScreenPackageProbe ABSENT = new SubScreenPackageProbe(
+                XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, 0L, "");
+    }
+
+    private static SubScreenPackageProbe probeSubScreenCenterPackage(Context context) {
+        if (context == null) return SubScreenPackageProbe.ABSENT;
+        try {
+            PackageInfo pi = context.getPackageManager().getPackageInfo(
+                    XiaomiRearScreenModel.SUBSCREEN_CENTER_PACKAGE, 0);
+            if (pi == null) return SubScreenPackageProbe.ABSENT;
+            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            String verName = pi.versionName;
+            XiaomiRearScreenModel.SubScreenCenterStatus st =
+                    XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, code, verName);
+            String shortVer = XiaomiRearScreenModel.formatSubScreenVersionShort(verName, code);
+            return new SubScreenPackageProbe(st, code, shortVer);
+        } catch (PackageManager.NameNotFoundException | RuntimeException absent) {
+            return SubScreenPackageProbe.ABSENT;
+        }
+    }
+
+    private static Boolean querySubScreenNotificationMasterEnabled(Context context) {
+        if (context == null) return null;
+        try {
+            ContentResolver cr = context.getContentResolver();
+            String secureVal = Settings.Secure.getString(
+                    cr, XiaomiRearScreenModel.SETTING_SUBSCREEN_NOTIFICATION_ENABLE);
+            Boolean parsed = XiaomiRearScreenModel.parseNullableToggleSetting(secureVal);
+            if (parsed != null) return parsed;
+            String sysVal = Settings.System.getString(
+                    cr, XiaomiRearScreenModel.SETTING_SUBSCREEN_NOTIFICATION_ENABLE);
+            return XiaomiRearScreenModel.parseNullableToggleSetting(sysVal);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     static boolean canPostNotifications(Context context) {
@@ -265,6 +493,79 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
     }
 
+    static void openRearChannelSettings(Context context, Consumer<String> toast) {
+        if (context == null) return;
+        XiaomiRearCardController.ensureNotificationChannel(context);
+        Intent channelIntent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, XiaomiRearCardController.CHANNEL_ID)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (toast != null) {
+            toast.accept("请确认已开启「允许通知」「锁屏通知」与「焦点通知」");
+        }
+        if (!tryStart(context, channelIntent)) {
+            openNotificationSettings(context);
+        }
+    }
+
+    /**
+     * Jumps directly to Xiaomi's "妙享背屏 / 百变背屏" settings page when exposed by HyperOS
+     * (strictly filtering out {@code SubScreenLauncher} display-1 home activities), falling back
+     * gracefully to the main system Settings screen with explicit step toast guidance.
+     */
+    static boolean openSubScreenSettings(Context context, Consumer<String> toast) {
+        if (context == null) return false;
+        for (String action : SUBSCREEN_SETTINGS_ACTIONS) {
+            Intent byAction = new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (tryStart(context, byAction)) {
+                if (toast != null) {
+                    toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                }
+                return true;
+            }
+        }
+        for (ComponentName cn : KNOWN_SUBSCREEN_SETTINGS_COMPONENTS) {
+            if (!XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(cn.getClassName())) continue;
+            Intent byComp = new Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (tryStart(context, byComp)) {
+                if (toast != null) {
+                    toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                }
+                return true;
+            }
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            Intent query = new Intent(Intent.ACTION_MAIN)
+                    .setPackage(XiaomiRearScreenModel.SUBSCREEN_CENTER_PACKAGE);
+            List<ResolveInfo> activities = pm.queryIntentActivities(query, 0);
+            if (activities != null) {
+                for (ResolveInfo ri : activities) {
+                    ActivityInfo ai = ri == null ? null : ri.activityInfo;
+                    if (ai != null && ai.exported
+                            && XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(ai.name)) {
+                        Intent candidate = new Intent()
+                                .setClassName(ai.packageName, ai.name)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        if (tryStart(context, candidate)) {
+                            if (toast != null) {
+                                toast.accept("请在「背屏通知 / 动态通知」中开启总开关并勾选口袋车控");
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+
+        if (toast != null) {
+            toast.accept("请在系统「设置 → 妙享背屏（或百变背屏）→ 背屏通知」中开启并勾选口袋车控");
+        }
+        tryStart(context, new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        return false;
+    }
+
     static void openAutostartSettings(Context context) {
         if (context == null) return;
         Intent miui = new Intent()
@@ -295,6 +596,160 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 Uri.fromParts("package", context.getPackageName(), null))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         tryStart(context, details);
+    }
+
+    /**
+     * Presents the MIUIX 28dp bottom-sheet Xiaomi 17 Pro / 18 Pro rear-screen live diagnostic and
+     * 4-step setup / troubleshooting checklist.
+     */
+    static void showSetupAndTroubleshootingDialog(
+            Context context,
+            PhoneUiKit ui,
+            ThemeDialogs dialogs,
+            Consumer<String> toast,
+            XiaomiRearCardController ctrl,
+            Runnable onMutated) {
+        if (context == null || ui == null || dialogs == null || ctrl == null) return;
+        Consumer<String> safeToast = toast == null ? msg -> {} : toast;
+        EnvironmentHealth env = ctrl.displayHelper().inspectEnvironment();
+        boolean activeInShade = ctrl.isNotificationCurrentlyActive();
+        boolean shadeDismissed = ctrl.isShadeDismissedWhileEnabled();
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        LinearLayout root = ui.column();
+        int padH = ui.dp(18);
+        int padV = ui.dp(10);
+        root.setPadding(padH, padV, padH, padV);
+
+        // Live environment status card
+        LinearLayout statusCard = ui.column();
+        statusCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        ui.bindSurface(statusCard, PhoneUiKit.CONTROL, 14);
+
+        String deviceLine = "硬件识别："
+                + (env.hasHardwareRearDisplay() ? ("已识别内置背屏 #" + env.rearDisplayId()) : "未检测到内置背屏（当前为预览模式）")
+                + (env.isXiaomi17Series() ? " · 小米 17 Pro 系列" : "");
+        statusCard.addView(ui.text(deviceLine, 12, PhoneUiKit.INK, true));
+
+        String compLine;
+        if (env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED) {
+            compLine = "背屏组件：未安装系统背屏中心";
+        } else if (env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED) {
+            compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（版本较旧，需升级澎湃系统与背屏组件）";
+        } else if (env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.TRANSITIONAL) {
+            compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（可用；17 Pro 建议升至 1.0.261210+）";
+        } else {
+            compLine = "背屏组件：v" + env.subScreenCenterVersionShort() + "（新版动态卡片通道就绪 ✓）";
+        }
+        TextView compTv = ui.text(compLine, 12,
+                env.subScreenCenterStatus() == XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED
+                        ? 0xFFF59E0B : PhoneUiKit.MINT,
+                false);
+        LinearLayout.LayoutParams compLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        compLp.topMargin = ui.dp(3);
+        statusCard.addView(compTv, compLp);
+
+        String cardStateLine = "常驻卡片："
+                + (!ctrl.isEnabled() ? "开关未开启"
+                : shadeDismissed ? "主屏通知已被手动划掉（请点下方「重推背屏卡」）"
+                : activeInShade ? "已驻留通知栏 ✓" : "等待绑定车辆小组件或通知权限");
+        TextView cardStateTv = ui.text(cardStateLine, 12,
+                (ctrl.isEnabled() && activeInShade && !shadeDismissed) ? PhoneUiKit.MUTED : 0xFFF59E0B,
+                false);
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        csLp.topMargin = ui.dp(2);
+        statusCard.addView(cardStateTv, csLp);
+
+        TextView permTv = ui.text("权限体检：" + env.summaryLine(), 11, PhoneUiKit.MUTED, false);
+        LinearLayout.LayoutParams permLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        permLp.topMargin = ui.dp(3);
+        statusCard.addView(permTv, permLp);
+        root.addView(statusCard, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 4 structured checklist steps tailored to 17 Pro vs 18 Pro
+        appendGuideStep(root, ui,
+                "1. 开启系统「妙享 / 百变背屏」通知开关（最常漏项）",
+                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知 / 动态通知」，打开总开关并在应用列表中勾选「口袋车控」。");
+        appendGuideStep(root, ui,
+                "2. 开启背屏卡片渠道「锁屏通知」与「焦点通知」",
+                "点击下方「背屏通知渠道」，确认「小米背屏常驻车控卡」已开启允许通知、锁屏通知，并在应用通知管理中开启焦点通知。");
+        appendGuideStep(root, ui,
+                "3. 按电源键锁死主屏后反扣 + 在时钟页滑动切页",
+                "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
+        appendGuideStep(root, ui,
+                "4. 小米 17 Pro 系统与「背屏中心」版本要求",
+                "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上）。");
+
+        // Inline 1-tap action buttons inside the guide sheet
+        LinearLayout actionRow1 = ui.row();
+        actionRow1.setGravity(Gravity.CENTER_VERTICAL);
+        Button sysRearBtn = compactSheetButton(ui, "1. 系统背屏设置", () -> openSubScreenSettings(context, safeToast));
+        Button channelBtn = compactSheetButton(ui, "2. 背屏通知渠道", () -> openRearChannelSettings(context, safeToast));
+        actionRow1.addView(sysRearBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1f));
+        LinearLayout.LayoutParams chBtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+        chBtnLp.setMarginStart(ui.dp(8));
+        actionRow1.addView(channelBtn, chBtnLp);
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r1Lp.topMargin = ui.dp(12);
+        root.addView(actionRow1, r1Lp);
+
+        LinearLayout actionRow2 = ui.row();
+        actionRow2.setGravity(Gravity.CENTER_VERTICAL);
+        Button focusAppBtn = compactSheetButton(ui, "应用焦点/通知设置", () -> openNotificationSettings(context));
+        Button repostBtn = compactSheetButton(ui, "立即重推背屏卡", () -> {
+            if (!ctrl.isEnabled()) {
+                ctrl.setEnabled(true);
+            } else {
+                ctrl.forceRepostNow();
+            }
+            if (onMutated != null) onMutated.run();
+            safeToast.accept("已重新推送背屏车控卡，请按电源键锁屏后反扣手机查看");
+        });
+        actionRow2.addView(focusAppBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1f));
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+        rpLp.setMarginStart(ui.dp(8));
+        actionRow2.addView(repostBtn, rpLp);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = ui.dp(8);
+        root.addView(actionRow2, r2Lp);
+
+        scroll.addView(root);
+
+        dialogs.builder()
+                .setTitle("背屏生效核对与 17 / 18 Pro 排查引导")
+                .setView(scroll)
+                .setNegativeButton("完成", null)
+                .show();
+    }
+
+    private static void appendGuideStep(LinearLayout parent, PhoneUiKit ui, String title, String body) {
+        LinearLayout box = ui.column();
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.topMargin = ui.dp(9);
+        box.addView(ui.text(title, 13, PhoneUiKit.INK, true));
+        TextView bodyTv = ui.text(body, 12, PhoneUiKit.MUTED, false);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = ui.dp(2);
+        box.addView(bodyTv, bodyLp);
+        parent.addView(box, boxLp);
+    }
+
+    private static Button compactSheetButton(PhoneUiKit ui, String text, Runnable action) {
+        Button b = ui.button(text, action);
+        b.setTextSize(11.5f);
+        b.setMinHeight(ui.dp(34));
+        b.setMinimumHeight(ui.dp(34));
+        b.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        return b;
     }
 
     private static boolean tryStart(Context context, Intent intent) {
