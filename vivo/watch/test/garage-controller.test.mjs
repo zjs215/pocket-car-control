@@ -111,6 +111,73 @@ function createHarness(options = {}) {
   }
 }
 
+function connectedForReplyChecks() {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  const identity = { v: 1, brand: 'GALAXY', vehicleId: 'car_1' }
+  h.controller.onPhoneMessage({ ...identity, id: h.outbound.at(-1).id, type: 'hello-reply',
+    protocol: 1, phoneApp: '1.0.0', features: ['confirm', 'cancel', 'refresh'] })
+  h.controller.onPhoneMessage({ ...identity, id: h.outbound.at(-1).id, type: 'reply',
+    status: 'ready', mapped: ['find'], available: ['find'] })
+  return h
+}
+
+test('late prepare cannot re-open or execute a cancelled interaction or consume a newer request', () => {
+  for (const cause of ['hide', 'timeout', 'switch', 'reset', 'another action', 'different id', 'different car', 'duplicate']) {
+    const h = connectedForReplyChecks()
+    h.controller.tapSlot('find')
+    const prep = h.outbound.at(-1)
+    assert.equal(prep.type, 'prepare')
+    const reply = { v: 1, id: prep.id, type: 'reply', status: 'confirm', action: 'find',
+      token: '11111111-2222-4333-8444-555555555555', confirmationRequired: false }
+    if (cause === 'hide') h.controller.onHide()
+    if (cause === 'timeout') h.advance(9600)
+    if (cause === 'switch') h.controller.onPhoneMessage({ v: 1, type: 'config', brand: 'GALAXY', vehicleId: 'car_2' })
+    if (cause === 'reset') h.controller.onSessionReset()
+    if (cause === 'different id') reply.id = 'old_123'
+    if (cause === 'different car') reply.vehicleId = 'car_2'
+    if (cause === 'another action') reply.action = 'lock'
+    if (cause === 'duplicate') h.controller.onPhoneMessage(reply)
+    h.controller.onPhoneMessage(reply)
+    h.controller.onPhoneMessage({ ...reply, confirmationRequired: true })
+    assert.equal(h.outbound.filter(m => m.type === 'execute').length, cause === 'duplicate' ? 1 : 0, cause)
+    assert.equal(h.getRender().confirmVisible, false, cause)
+    if (cause === 'different id') {
+      h.controller.onPhoneMessage({ ...reply, id: prep.id })
+      assert.equal(h.outbound.at(-1).type, 'execute')
+    }
+  }
+})
+
+test('long press needs 700ms even when the progress indicator is already visible', () => {
+  for (const ms of [559, 560, 699, 700]) {
+    const h = connectedForReplyChecks()
+    h.controller.setLongPressEnabled(true)
+    h.controller.holdStart('find')
+    h.advance(ms)
+    h.controller.holdCancel()
+    h.advance(1000)
+    assert.equal(h.outbound.filter(m => m.type === 'prepare').length, ms === 700 ? 1 : 0)
+  }
+})
+
+test('status loss retries only reads and stops after a bounded number of misses', () => {
+  const h = connectedForReplyChecks()
+  h.advance(210000)
+  assert.deepEqual(h.outbound.map(m => m.type), ['hello', 'status', 'status', 'status', 'status'])
+  assert.equal(h.getRender().connectionOnline, false)
+  assert.equal(h.getRender().slots[0].ready, false)
+  h.controller.tapSlot('find')
+  assert.equal(h.outbound.at(-1).type, 'status')
+  h.controller.onHide()
+  h.controller.onShow()
+  h.controller.onPhoneMessage({ v: 1, type: 'reply', id: h.outbound.at(-1).id, status: 'ready',
+    mapped: ['find'], available: ['find'] })
+  assert.equal(h.getRender().connectionOnline, true)
+  assert.equal(h.getRender().slots[0].ready, true)
+})
+
 test('isolated startup restores cached vehicle reading or survives storage failure without blocking BLE', () => {
   const cachedPayload = JSON.stringify({
     brand: 'DEEPAL_EXTERNAL',
