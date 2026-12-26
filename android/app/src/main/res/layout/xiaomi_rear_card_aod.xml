@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Xiaomi 17 Pro / 18 Pro AOD rear-screen card (miui.rear.rvAOD).
-     Zero animations, zero buttons, pure low-power static display clearing left 105dp camera cutout. -->
+     Zero animations, zero buttons, pure low-power static display clearing left 105dp camera cutout
+     with enlarged 160x84dp vehicle showcase and full-width non-folding telemetry. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/xiaomi_rear_aod_root"
     android:layout_width="match_parent"
@@ -21,13 +22,13 @@
         android:layout_marginStart="105dp"
         android:gravity="center"
         android:orientation="vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp">
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
 
         <android.widget.ImageView
             android:id="@+id/xiaomi_rear_car_image"
-            android:layout_width="92dp"
-            android:layout_height="56dp"
+            android:layout_width="160dp"
+            android:layout_height="84dp"
             android:importantForAccessibility="no"
             android:scaleType="fitCenter" />
 
@@ -40,34 +41,45 @@
             android:fontVariationSettings="'wght' 500"
             android:gravity="center"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:singleLine="true"
             android:textColor="#B8FFFFFF"
-            android:textSize="13.5sp" />
+            android:textSize="13sp" />
 
         <android.widget.TextView
             android:id="@+id/xiaomi_rear_hero"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
+            android:autoSizeMaxTextSize="19.5sp"
+            android:autoSizeMinTextSize="14sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:autoSizeTextType="uniform"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:fontVariationSettings="'wght' 600"
             android:gravity="center"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:singleLine="true"
             android:textColor="#E6FFFFFF"
-            android:textSize="20sp" />
+            android:textSize="19.5sp" />
 
         <android.widget.TextView
             android:id="@+id/xiaomi_rear_subtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
+            android:autoSizeMaxTextSize="11.5sp"
+            android:autoSizeMinTextSize="9.5sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:autoSizeTextType="uniform"
             android:ellipsize="end"
             android:gravity="center"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:singleLine="true"
             android:textColor="#80FFFFFF"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 </FrameLayout>

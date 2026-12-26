@@ -1009,6 +1009,12 @@ class GalaxyWidgets implements BrandAdapter {
         return Map.of();
     }
 
+    Map<String, CarImage.Packaged> retainedDisplayControlIconsReuseTheme(Map<CarAction, Control> controls) {
+        Card card = primary();
+        Boolean cachedThemeDay = (card != null && card.controlIconsDay != null) ? card.controlIconsDay : Boolean.FALSE;
+        return retainedDisplayControlIcons(controls, cachedThemeDay);
+    }
+
     CarImage.Packaged controlIcon(String hash) {
         if (hash == null || hash.isEmpty()) return null;
         Card card = primary();

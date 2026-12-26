@@ -11,14 +11,13 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
  * Pure, deterministic JVM policy, configuration store, double-tap anti-mistouch state machine,
- * and {@code com.xiaomi.subscreencenter} {@code miui.rear.*} contract helper for Xiaomi 17 Pro /
- * 18 Pro series rear-screen car control cards.
+ * slot visual-state resolver, and {@code com.xiaomi.subscreencenter} {@code miui.rear.*} contract
+ * helper for Xiaomi 17 Pro / 18 Pro series rear-screen car control cards.
  *
  * <p>Operates strictly as a read-only telemetry &amp; command-proxy consumer alongside
  * {@link PhoneCockpitCard}:
@@ -56,8 +55,14 @@ final class XiaomiRearScreenModel {
     static final int MAX_QUICK_SLOTS = 3;
     static final long DOUBLE_TAP_WINDOW_MS = 3_500L;
     static final int MAX_SINGLE_RV_BITMAP_BYTES = 500 * 1024;
-    static final int CAR_THUMB_MAX_W_PX = 216;
-    static final int CAR_THUMB_MAX_H_PX = 136;
+
+    /**
+     * Enlarged native CarImage tier ceiling (320x148) feeding the 158x78dp rear-screen vehicle
+     * showcase without lossy downscaling while keeping total RemoteViews bitmaps well below 500 KB.
+     */
+    static final int CAR_THUMB_MAX_W_PX = 320;
+    static final int CAR_THUMB_MAX_H_PX = 148;
+    static final int SLOT_ICON_SIDE_PX = 64;
     static final int BG_FRAME_W_PX = 128;
     static final int BG_FRAME_H_PX = 78;
 
@@ -96,6 +101,17 @@ final class XiaomiRearScreenModel {
             BackgroundStyle[] all = values();
             return all[(ordinal() + 1) % all.length];
         }
+    }
+
+    /**
+     * Visual state of a quick-action control button on the rear card &amp; main-screen preview,
+     * mirroring {@link PhoneCockpitCard}'s active/unlocked/ready states plus 2nd-tap confirmation.
+     */
+    enum SlotVisualState {
+        CONFIRM_WAIT,
+        ACTIVE,
+        READY_IDLE,
+        DISABLED
     }
 
     record Config(
@@ -191,8 +207,6 @@ final class XiaomiRearScreenModel {
     /**
      * Matches Xiaomi's built-in secondary rear screen while filtering out virtual displays
      * (such as {@code scrcpy}, Miracast, or screen recorders).
-     * Both built-in panels originate from the local display adapter and share the built-in display name,
-     * with {@code displayId != DEFAULT_DISPLAY} and without {@link Display#FLAG_PRIVATE}.
      */
     static boolean isMatchingRearBuiltInDisplay(
             int displayId,
@@ -209,10 +223,6 @@ final class XiaomiRearScreenModel {
         return displayState == Display.STATE_ON || displayState == Display.STATE_VR;
     }
 
-    /**
-     * Determines whether {@link PhoneCockpitCard.StageView} exposes Page 2 ({@code 背屏卡片}) alongside
-     * Page 0 ({@code 原生座舱}) and Page 1 ({@code 官方卡片}) inside the {@code 座舱} tab.
-     */
     static boolean shouldShowStageThirdPage(
             boolean hasHardwareRearDisplay,
             boolean cardEnabled,
@@ -220,10 +230,6 @@ final class XiaomiRearScreenModel {
         return hasHardwareRearDisplay || cardEnabled || previewPageEnabled;
     }
 
-    /**
-     * Determines whether {@link WearDialStudioDialog} shows the 3-way top scope segment
-     * ({@code 手机座舱 | 背屏卡片 | 穿戴表盘}).
-     */
     static boolean shouldShowStudioRearScope(
             boolean isXiaomiRomOrDevice,
             boolean hasHardwareRearDisplay,
@@ -243,16 +249,16 @@ final class XiaomiRearScreenModel {
     }
 
     static int estimateSingleRvBitmapBytes(int carW, int carH, boolean includeBgFrame) {
-        int carBytes = (carW > 0 && carH > 0) ? (carW * carH * 4) : 0;
-        int bgBytes = includeBgFrame ? (BG_FRAME_W_PX * BG_FRAME_H_PX * 4) : 0;
-        return carBytes + bgBytes;
+        return estimateSingleRvBitmapBytes(carW, carH, includeBgFrame, MAX_QUICK_SLOTS);
     }
 
-    /**
-     * Resolves up to 3 quick-action slots for the rear card, honoring user-configured slots first,
-     * falling back to ready tiles from {@link PhoneCockpitCard.Model#tiles()}, and filtering by
-     * {@link VehicleType#allowsAction(CarAction)}.
-     */
+    static int estimateSingleRvBitmapBytes(int carW, int carH, boolean includeBgFrame, int iconSlotCount) {
+        int carBytes = (carW > 0 && carH > 0) ? (carW * carH * 4) : 0;
+        int bgBytes = includeBgFrame ? (BG_FRAME_W_PX * BG_FRAME_H_PX * 4) : 0;
+        int iconBytes = Math.max(0, iconSlotCount) * (SLOT_ICON_SIDE_PX * SLOT_ICON_SIDE_PX * 4);
+        return carBytes + bgBytes + iconBytes;
+    }
+
     static List<PhoneCockpitCard.TileModel> resolveDisplaySlots(
             BrandConfig brand,
             PhoneCockpitCard.Model cockpitModel,
@@ -319,17 +325,17 @@ final class XiaomiRearScreenModel {
             String transientFeedback,
             String armedConfirmLabel) {
         if (armedConfirmLabel != null && !armedConfirmLabel.isEmpty()) {
-            return "再点一次确认「" + armedConfirmLabel + "」(3.5秒内)";
+            return "再点一次确认「" + armedConfirmLabel + "」";
         }
         if (transientFeedback != null && !transientFeedback.trim().isEmpty()) {
             return transientFeedback.trim();
         }
         if (model == null) return "等待车况同步";
         if (model.antiCrossoverBanner() != null && !model.antiCrossoverBanner().trim().isEmpty()) {
-            return "防串车保护中 · 请翻转主屏确认车辆";
+            return "防串车保护中 · 请在主屏确认车辆";
         }
         if (!model.readOnly() && !model.armed()) {
-            return "未开启允许车控 · 点击进入主屏开启";
+            return "未开启允许车控 · 点此打开主屏";
         }
         String motion = model.motionText() == null ? "" : model.motionText().trim();
         String updated = PhoneCockpitCard.compactCapsuleTimeText(model.updatedText());
@@ -340,21 +346,73 @@ final class XiaomiRearScreenModel {
         return updated.isEmpty() ? "车况就绪" : updated;
     }
 
+    static SlotVisualState resolveSlotVisualState(
+            PhoneCockpitCard.TileModel tile,
+            boolean armed,
+            boolean waitingSecondTap) {
+        if (tile == null) return SlotVisualState.DISABLED;
+        if (waitingSecondTap) return SlotVisualState.CONFIRM_WAIT;
+        if (!armed || !tile.ready()) return SlotVisualState.DISABLED;
+        if (tile.active()) return SlotVisualState.ACTIVE;
+        return SlotVisualState.READY_IDLE;
+    }
+
+    /**
+     * Produces a compact (2-4 Chinese character) micro-caption below the official/vector control icon
+     * that never folds into ellipsis ({@code ...}). Active state is communicated visually via the
+     * HyperOS blue squircle + active status dot rather than appending {@code "·开"} to long names.
+     */
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {
         if (tile == null) return "--";
-        String label = tile.label() == null || tile.label().trim().isEmpty() ? "车控" : tile.label().trim();
         if (waitingSecondTap) {
-            return "确认" + label;
+            return "再确认";
+        }
+        String sub = tile.subtitle() == null ? "" : tile.subtitle().trim();
+        if ("同步中".equals(sub)) {
+            return "同步中";
         }
         if (tile.slotAction() == CarAction.LOCK || tile.iconAction() == CarAction.LOCK) {
-            if (tile.ready()) {
-                return tile.unlockedIcon() ? "已解锁" : "已上锁";
+            if ("当前未锁".equals(sub)) {
+                return "未上锁";
+            }
+            if ("已上锁".equals(sub)) {
+                return "已上锁";
+            }
+            if (tile.ready() && tile.slotAction() == CarAction.LOCK && sub.isEmpty()) {
+                String rawLbl = tile.label() == null ? "" : tile.label().trim();
+                if ("车锁".equals(rawLbl) || rawLbl.isEmpty()) {
+                    return tile.unlockedIcon() ? "未上锁" : "已上锁";
+                }
             }
         }
-        if (tile.active()) {
-            return label + "·开";
+        return compactActionLabel(tile.label());
+    }
+
+    /**
+     * Label shown in the main-screen 3-slot picker pills (e.g. {@code 槽1 · 车锁}).
+     */
+    static String formatSlotAssignmentTitle(PhoneCockpitCard.TileModel tile) {
+        if (tile == null) return "未映射";
+        if (tile.slotAction() == CarAction.LOCK && tile.iconAction() == CarAction.LOCK) {
+            return "车锁";
         }
-        return label;
+        return compactActionLabel(tile.label());
+    }
+
+    static String compactActionLabel(String rawLabel) {
+        if (rawLabel == null || rawLabel.trim().isEmpty()) return "车控";
+        String label = rawLabel.trim();
+        return switch (label) {
+            case "车窗全开" -> "窗全开";
+            case "车窗微开" -> "窗微开";
+            case "快速升温" -> "快升温";
+            case "快速降温" -> "快降温";
+            case "哨兵模式" -> "哨兵";
+            case "方向盘加热" -> "盘加热";
+            case "座椅加热" -> "椅加热";
+            case "座椅通风" -> "椅通风";
+            default -> label.length() > 4 ? label.substring(0, 4) : label;
+        };
     }
 
     enum TapOutcome {
@@ -430,8 +488,6 @@ final class XiaomiRearScreenModel {
             if (rearDisplayActive || next.urgentInteractiveState() || previous.urgentInteractiveState()) {
                 return true;
             }
-            // While rear display is OFF or in AOD DOZE, only repost if vehicle, hero range, or lock/slot state changed
-            // (suppressing minor timestamp-only refreshes that would replay rvAOD layout transitions).
             return !Objects.equals(previous.vehicleScope, next.vehicleScope)
                     || !Objects.equals(previous.title, next.title)
                     || !Objects.equals(previous.heroLine, next.heroLine)

@@ -438,7 +438,7 @@ final class WearDialStudioDialog {
         rearEnabledSwitch = ui.styledSwitch("常驻背屏车控卡");
         ui.add(rearScreenCard, buildInlineSwitchRow(
                 "常驻背屏车控卡",
-                "零 Root / 零 Shizuku 嵌入原生妙享/百变背屏面板与息屏 AOD",
+                "联动原生妙享/百变背屏卡片与息屏显示，支持反扣桌面快捷控车",
                 rearEnabledSwitch,
                 checked -> {
                     draftRearEnabled = checked;
@@ -918,6 +918,14 @@ final class WearDialStudioDialog {
         if (draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
             draftCarMode = WearDialConfig.CarMode.AUTO;
         }
+        XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
+        if (rearCtrl != null) {
+            rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
+            rearCtrl.setDoubleTapConfirm(draftRearDoubleTap);
+            rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
+            rearCtrl.setBackgroundStyle(draftRearBgStyle);
+            rearCtrl.setEnabled(draftRearEnabled);
+        }
 
         List<String> orderIds = new ArrayList<>(draftOrder.size());
         if (!draftOrder.equals(defaultOrder) || !draftHidden.isEmpty() || !draftLabels.isEmpty()) {
@@ -935,14 +943,6 @@ final class WearDialStudioDialog {
                 draftHidden,
                 draftLabels,
                 draftShowSettings);
-        XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
-        if (rearCtrl != null) {
-            rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
-            rearCtrl.setDoubleTapConfirm(draftRearDoubleTap);
-            rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
-            rearCtrl.setBackgroundStyle(draftRearBgStyle);
-            rearCtrl.setEnabled(draftRearEnabled);
-        }
         app.saveWearDialConfig(draftScale, nextProfile, customImageMutated);
         onChanged.run();
         toast.accept(WearDialStudioModel.buildSaveReceipt(
