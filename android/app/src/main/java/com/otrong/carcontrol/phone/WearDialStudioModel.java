@@ -39,7 +39,13 @@ final class WearDialStudioModel {
         }
 
         static StudioScope defaultFor(EntrySource source) {
-            if (source == EntrySource.REAR_CARD) return REAR_SCREEN;
+            return defaultFor(source, true);
+        }
+
+        static StudioScope defaultFor(EntrySource source, boolean rearScreenSupported) {
+            if (source == EntrySource.REAR_CARD) {
+                return rearScreenSupported ? REAR_SCREEN : PHONE_COCKPIT;
+            }
             return source == EntrySource.WEARABLE ? WEARABLE_DIAL : PHONE_COCKPIT;
         }
     }
@@ -49,7 +55,10 @@ final class WearDialStudioModel {
         HERO_METRIC,
         CAR_IMAGE,
         CONTROL_SLOTS,
-        WEAR_SETTINGS
+        WEAR_SETTINGS,
+        REAR_SLOT_0,
+        REAR_SLOT_1,
+        REAR_SLOT_2
     }
 
     enum PreviewFrame {
@@ -564,6 +573,38 @@ final class WearDialStudioModel {
         if (customLabels != null && !customLabels.isEmpty()) return false;
         if (draftOrder != null && defaultOrder != null && !draftOrder.equals(defaultOrder)) return false;
         return true;
+    }
+
+    static String formatRearPreviewBadge(
+            boolean hasHardwareRearDisplay,
+            int rearDisplayId,
+            boolean cardEnabled) {
+        if (hasHardwareRearDisplay && rearDisplayId > 0) {
+            return cardEnabled
+                    ? ("已识别背屏 #" + rearDisplayId + " · 保存后实时投递")
+                    : ("已识别背屏 #" + rearDisplayId + " · 常驻卡未开启");
+        }
+        return cardEnabled
+                ? "妙享背屏就绪 · 保存后实时投递"
+                : "常驻背屏车控卡未开启";
+    }
+
+    static String formatRearPreviewHeroLine(
+            String heroNum,
+            String heroUnit,
+            boolean showBars,
+            int evPct,
+            int fuelPct) {
+        String num = (heroNum == null || heroNum.trim().isEmpty()) ? "--" : heroNum.trim();
+        String unit = heroUnit == null ? "" : heroUnit.trim();
+        String base = unit.isEmpty() ? num : (num + " " + unit);
+        if (showBars && !unit.contains("%")) {
+            int primaryPct = evPct > 0 ? evPct : fuelPct;
+            if (primaryPct > 0) {
+                return base + " · " + primaryPct + "%";
+            }
+        }
+        return base;
     }
 
     static String formatOnlineSyncBadge(List<String> connectedDevices, boolean hasActiveSession) {

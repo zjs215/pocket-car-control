@@ -173,9 +173,26 @@ final class XiaomiRearScreenModel {
     }
 
     static Config loadConfig(SharedPreferences prefs, String vehicleScopeKey) {
-        if (prefs == null) return Config.DEFAULT;
+        return loadConfig(prefs, vehicleScopeKey, false);
+    }
+
+    static Config loadConfig(
+            SharedPreferences prefs,
+            String vehicleScopeKey,
+            boolean defaultPreviewPageEnabled) {
+        if (prefs == null) {
+            return new Config(
+                    Config.DEFAULT.enabled(),
+                    defaultPreviewPageEnabled,
+                    Config.DEFAULT.doubleTapConfirm(),
+                    Config.DEFAULT.allowWhileLocked(),
+                    Config.DEFAULT.backgroundStyle(),
+                    Config.DEFAULT.preferredSlots());
+        }
         boolean enabled = prefs.getBoolean(KEY_ENABLED, false);
-        boolean preview = prefs.getBoolean(KEY_PREVIEW_PAGE, false);
+        boolean preview = prefs.contains(KEY_PREVIEW_PAGE)
+                ? prefs.getBoolean(KEY_PREVIEW_PAGE, defaultPreviewPageEnabled)
+                : defaultPreviewPageEnabled;
         boolean doubleTap = prefs.getBoolean(KEY_DOUBLE_TAP, true);
         boolean allowLocked = prefs.getBoolean(KEY_ALLOW_LOCKED, false);
         BackgroundStyle style = BackgroundStyle.fromId(prefs.getString(KEY_BG_STYLE, BackgroundStyle.HYPER_GLOW.id));
@@ -258,7 +275,68 @@ final class XiaomiRearScreenModel {
     static boolean isLikelyXiaomi17Series(String model, String marketName) {
         String combined = ((marketName == null ? "" : marketName) + " " + (model == null ? "" : model))
                 .toLowerCase(Locale.ROOT);
-        return combined.contains("17 pro") || combined.contains("17pro") || combined.contains("xiaomi 17");
+        return combined.contains("17 pro") || combined.contains("17pro");
+    }
+
+    static boolean isFoldOrFlipFormFactor(String model, String marketName) {
+        String combined = ((marketName == null ? "" : marketName) + " " + (model == null ? "" : model))
+                .toLowerCase(Locale.ROOT);
+        return combined.contains("fold") || combined.contains("flip") || combined.contains("pad");
+    }
+
+    static boolean isKnownXiaomiRearScreenModel(String model, String marketName) {
+        if (isFoldOrFlipFormFactor(model, marketName)) {
+            return false;
+        }
+        String combined = ((marketName == null ? "" : marketName) + " " + (model == null ? "" : model))
+                .toLowerCase(Locale.ROOT);
+        return combined.contains("17 pro")
+                || combined.contains("17pro")
+                || combined.contains("18 pro")
+                || combined.contains("18pro");
+    }
+
+    static boolean isCompactRearDisplayDimensions(
+            int displayWidthPx,
+            int displayHeightPx,
+            int primaryWidthPx,
+            int primaryHeightPx) {
+        if (displayWidthPx <= 0 || displayHeightPx <= 0) {
+            return true;
+        }
+        int rearMax = Math.max(displayWidthPx, displayHeightPx);
+        if (rearMax > 1440) {
+            return false;
+        }
+        int primaryMax = Math.max(primaryWidthPx, primaryHeightPx);
+        if (primaryMax > 0 && rearMax >= Math.round(primaryMax * 0.72f)) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Strictly gates Xiaomi 17/18 Pro rear-screen UI &amp; notification card to real Xiaomi
+     * rear-screen models (hardware compact rear display or preinstalled {@code com.xiaomi.subscreencenter}),
+     * hiding all rear-screen tabs/switches/pages on non-Xiaomi phones, regular Xiaomi/Redmi slab phones,
+     * and foldables without {@code com.xiaomi.subscreencenter}.
+     */
+    static boolean isSupportedRearScreenDevice(
+            boolean isXiaomiRomOrDevice,
+            boolean hasHardwareRearDisplay,
+            SubScreenCenterStatus subScreenCenterStatus,
+            String model,
+            String marketName) {
+        if (!isXiaomiRomOrDevice) {
+            return false;
+        }
+        if (subScreenCenterStatus != null && subScreenCenterStatus != SubScreenCenterStatus.NOT_INSTALLED) {
+            return true;
+        }
+        if (isFoldOrFlipFormFactor(model, marketName)) {
+            return false;
+        }
+        return hasHardwareRearDisplay || isKnownXiaomiRearScreenModel(model, marketName);
     }
 
     static SubScreenCenterStatus evaluateSubScreenCenterStatus(
@@ -360,18 +438,13 @@ final class XiaomiRearScreenModel {
     }
 
     static boolean shouldShowStageThirdPage(
-            boolean hasHardwareRearDisplay,
-            boolean cardEnabled,
+            boolean isSupportedRearScreenDevice,
             boolean previewPageEnabled) {
-        return hasHardwareRearDisplay || cardEnabled || previewPageEnabled;
+        return isSupportedRearScreenDevice && previewPageEnabled;
     }
 
-    static boolean shouldShowStudioRearScope(
-            boolean isXiaomiRomOrDevice,
-            boolean hasHardwareRearDisplay,
-            boolean cardEnabled,
-            boolean previewPageEnabled) {
-        return isXiaomiRomOrDevice || hasHardwareRearDisplay || cardEnabled || previewPageEnabled;
+    static boolean shouldShowStudioRearScope(boolean isSupportedRearScreenDevice) {
+        return isSupportedRearScreenDevice;
     }
 
     static String buildRearParamJson() {
@@ -482,6 +555,12 @@ final class XiaomiRearScreenModel {
             }
         }
         return null;
+    }
+
+    static String formatRearTitle(PhoneCockpitCard.Model model) {
+        if (model == null) return "等待绑定车辆";
+        if (!model.showTitle()) return "";
+        return model.title() == null ? "" : model.title().trim();
     }
 
     static String formatRearHeroLine(PhoneCockpitCard.Model model) {

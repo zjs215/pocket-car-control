@@ -416,7 +416,7 @@ final class XiaomiRearStagePageView extends LinearLayout {
             }
         }
         mockupView.updatePreview(
-                cockpitModel == null ? "等待绑定车辆" : cockpitModel.title(),
+                XiaomiRearScreenModel.formatRearTitle(cockpitModel),
                 XiaomiRearScreenModel.formatRearHeroLine(cockpitModel),
                 XiaomiRearScreenModel.formatRearSubtitle(cockpitModel, "", ""),
                 carBmp,
@@ -682,10 +682,12 @@ final class XiaomiRearStagePageView extends LinearLayout {
             float titleAvailW = Math.max(40f * d, clockPillRect.left - safeLeft - 6f * d);
             float fullAvailW = Math.max(60f * d, safeRight - safeLeft);
 
-            textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            textPaint.setTextSize(11.5f * d);
-            textPaint.setColor(0xE6FFFFFF);
-            canvas.drawText(ellipsize(title, textPaint, titleAvailW), safeLeft, safeTop + 11.5f * d, textPaint);
+            if (!title.isEmpty()) {
+                textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                textPaint.setTextSize(11.5f * d);
+                textPaint.setColor(0xE6FFFFFF);
+                canvas.drawText(ellipsize(title, textPaint, titleAvailW), safeLeft, safeTop + 11.5f * d, textPaint);
+            }
 
             drawAutoSizedText(canvas, hero, safeLeft, safeTop + 31f * d, fullAvailW, 17.5f * d, 12.5f * d, true, 0xFFFFFFFF);
             drawAutoSizedText(canvas, subtitle, safeLeft, safeTop + 45f * d, fullAvailW, 10f * d, 8.5f * d, false, 0xB8FFFFFF);

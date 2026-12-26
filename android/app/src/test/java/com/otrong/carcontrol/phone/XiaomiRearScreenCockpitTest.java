@@ -156,10 +156,46 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 3, "scrcpy", 0, "内置屏幕"));
 
-        assertFalse(XiaomiRearScreenModel.shouldShowStageThirdPage(false, false, false));
-        assertTrue(XiaomiRearScreenModel.shouldShowStageThirdPage(true, false, false));
-        assertTrue(XiaomiRearScreenModel.shouldShowStageThirdPage(false, true, false));
-        assertTrue(XiaomiRearScreenModel.shouldShowStageThirdPage(false, false, true));
+        // Compact rear-deco dimensions accepted; full foldable cover screen rejected
+        assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(976, 596, 1440, 3200));
+        assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(596, 976, 1220, 2712));
+        assertFalse(XiaomiRearScreenModel.isCompactRearDisplayDimensions(1080, 2520, 2224, 2488));
+
+        // Non-Xiaomi brands (even with secondary display) -> strictly hidden
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                false, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "V2405A", "vivo X200 Pro"));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                false, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "PKB110", "OPPO Find X8"));
+
+        // Regular Xiaomi / Redmi / POCO slab phones without rear screen -> strictly hidden
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24129PN74C", "Xiaomi 15"));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "25099PN0BC", "Xiaomi 17"));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24117RK2CC", "REDMI K80"));
+
+        // Xiaomi foldables / flips without com.xiaomi.subscreencenter -> strictly hidden
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24072PX77C", "Xiaomi MIX Fold 4"));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2405CPX3DC", "Xiaomi MIX Flip"));
+
+        // Real Xiaomi 17 Pro / 18 Pro (SubScreenCenter installed or hardware rear display) -> supported
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, true, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "2509FPN0BC", "Xiaomi 17 Pro"));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "M1544F", "Xiaomi 18 Pro"));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2509FPN0BC", "Xiaomi 17 Pro Max"));
+
+        // Unsupported phones never show Studio tab or Stage 3rd page even if preview toggle was true
+        assertFalse(XiaomiRearScreenModel.shouldShowStudioRearScope(false));
+        assertTrue(XiaomiRearScreenModel.shouldShowStudioRearScope(true));
+        assertFalse(XiaomiRearScreenModel.shouldShowStageThirdPage(false, false));
+        assertFalse(XiaomiRearScreenModel.shouldShowStageThirdPage(false, true));
+        assertFalse(XiaomiRearScreenModel.shouldShowStageThirdPage(true, false));
+        assertTrue(XiaomiRearScreenModel.shouldShowStageThirdPage(true, true));
     }
 
     @Test
@@ -227,6 +263,7 @@ public final class XiaomiRearScreenCockpitTest {
 
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("2509FPN0BC", "Xiaomi 17 Pro"));
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("Xiaomi 17 Pro Max", ""));
+        assertFalse(XiaomiRearScreenModel.isLikelyXiaomi17Series("25099PN0BC", "Xiaomi 17"));
         assertFalse(XiaomiRearScreenModel.isLikelyXiaomi17Series("M1544F", "Xiaomi 18 Pro"));
 
         assertEquals(Boolean.TRUE, XiaomiRearScreenModel.parseNullableToggleSetting("1"));
@@ -450,6 +487,45 @@ public final class XiaomiRearScreenCockpitTest {
 
         assertEquals(
                 WearDialStudioModel.StudioScope.REAR_SCREEN,
-                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.REAR_CARD));
+                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.REAR_CARD, true));
+        assertEquals(
+                WearDialStudioModel.StudioScope.PHONE_COCKPIT,
+                WearDialStudioModel.StudioScope.defaultFor(WearDialStudioModel.EntrySource.REAR_CARD, false));
+
+        assertEquals(
+                "已识别背屏 #1 · 常驻卡未开启",
+                WearDialStudioModel.formatRearPreviewBadge(true, 1, false));
+        assertEquals(
+                "已识别背屏 #1 · 保存后实时投递",
+                WearDialStudioModel.formatRearPreviewBadge(true, 1, true));
+        assertEquals(
+                "1347 km · 82%",
+                WearDialStudioModel.formatRearPreviewHeroLine("1347", " km", true, 82, 0));
+        assertEquals(
+                "1347 km",
+                WearDialStudioModel.formatRearPreviewHeroLine("1347", " km", false, 82, 0));
+
+        assertEquals("", XiaomiRearScreenModel.formatRearTitle(new PhoneCockpitCard.Model(
+                false, "星耀8", "已驻车", PhoneCockpitCard.StatusTone.ALERT,
+                "1347", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.emptyList(), "21:53", true, false, true, tiles,
+                VehicleType.CAR, Collections.emptyList(), "")));
+    }
+
+    @Test
+    public void studioDialogRoutesRearScopeToDedicatedDecoPreviewAndHidesRearEntryOnUnsupportedPhones() throws Exception {
+        File studioSrc = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        String src = new String(Files.readAllBytes(studioSrc.toPath()), StandardCharsets.UTF_8);
+
+        assertFalse("Must remove cross-brand rear-screen toggle copy",
+                src.contains("其他机型开启后亦可"));
+        assertTrue("Studio must gate rearScopeButton strictly on rearScreenSupported",
+                src.contains("boolean showRearTab = rearScreenSupported;"));
+
+        int phoneDrawIdx = src.indexOf("drawPhoneCockpitPreview(canvas");
+        int rearDrawIdx = src.indexOf("drawRearScreenPreview(canvas");
+        int wearDrawIdx = src.indexOf("drawDualScreenWearablePreview(canvas");
+        assertTrue("MiniDialPreviewView must draw dedicated rear-screen Deco preview before wearable fallback",
+                phoneDrawIdx > 0 && rearDrawIdx > phoneDrawIdx && wearDrawIdx > rearDrawIdx);
     }
 }
