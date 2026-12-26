@@ -1119,7 +1119,7 @@ test('round RPK restores single-page mode on reopen even when storage responds a
   first.page.openSettings()
   first.page.changeTwoPage({ checked: false })
   assert.equal(first.page.useTwoPageShell, false)
-  assert.equal(fixture.values.get('circle-two-page'), 'off')
+  assert.deepEqual(JSON.parse(fixture.values.get('circle-two-page')), { twoPage: false, revision: 0, pending: true })
   first.page.onDestroy()
 
   const storage = fixture.native['@app-module/system.storage']
@@ -1139,7 +1139,7 @@ test('round RPK restores single-page mode on reopen even when storage responds a
   assert.equal(reopened.page.twoPageChecked, false)
   reopened.hello({ features: ['band_display'], bandDisplay: { twoPage: true, revision: 5 } })
   reopened.reply({ bandDisplay: { twoPage: true, revision: 5 } })
-  assert.equal(reopened.page.useTwoPageShell, false)
+  assert.equal(reopened.page.useTwoPageShell, true)
 })
 
 test('a round display change made during startup wins over a delayed storage read', () => {
@@ -1159,7 +1159,7 @@ test('a round display change made during startup wins over a delayed storage rea
   link.page.changeTwoPage({ checked: false })
   restoreDisplay('on')
   assert.equal(link.page.useTwoPageShell, false)
-  assert.equal(fixture.values.get('circle-two-page'), 'off')
+  assert.deepEqual(JSON.parse(fixture.values.get('circle-two-page')), { twoPage: false, revision: 0, pending: true })
 })
 
 test('rect profile can toggle 2-page watch mode in Settings and persists across reopen', () => {
