@@ -22,19 +22,19 @@ Android（及未升纯血鸿蒙 NEXT 的 HarmonyOS 2–4）手机应用「**口�
 
 ## 下载
 
-当前线上最新发布版本：手机端为 **v1.0.0**（构建号 239），小米穿戴端（Vela 完整版、Vela Lite 与 Watch APK）为 **v1.0.0**（构建号 163），独立安装助手为 **v0.9.3**（构建号 97）；另提供 **vivo 蓝河手表 v1.0.0**（构建号 11，预发布）与 **Zepp OS v0.2.0**（预发布）试用包。国内网络推荐优先通过 [夸克网盘全套合集](https://otrong.com/quark?src=github_readme)（手机打开、先保存整包、再下载安装，自动同步更新，保存整包可支持作者持续维护），也可访问 [官网下载页](https://otrong.com/download) 或 [加速分发镜像](https://car.otrong.com/)。
+手机、穿戴和安装助手按下表分别选包。vivo 蓝河与 Zepp OS 供预发布试用。国内网络推荐优先通过 [夸克网盘全套合集](https://otrong.com/quark?src=github_readme)（手机打开、先保存整包、再下载安装，自动同步更新，保存整包可支持作者持续维护），也可访问 [官网下载页](https://otrong.com/download) 或 [加速分发镜像](https://car.otrong.com/)。
 
 | 设备 | 当前版本 | 安装包（GitHub Release） |
 | --- | --- | --- |
-| Android / 鸿蒙 2–4 手机（API 28+，**无穿戴亦可独立完整使用**） | `v1.0.0`（239） | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.0.0/pocket-car-control.apk) |
-| **B 类（普通 RPK 默认）**：**REDMI Watch 6**、**REDMI Watch 5 / 5 eSIM**、**REDMI Watch 4**（内置 SPP V1 免解绑直装）、小米 Watch S3 / S4 全系（含 Sport / 41mm / eSIM / 15周年）/ S5（41mm & 46mm，待验证，无上限）、小米手环 10 Pro（无上限） | `v1.0.0`（163） | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.0/wrist-car-control.rpk) |
-| **C 类（Lite RPK 默认）**：小米手环 8 Pro（内置 SPP V1 免解绑直装）、手环 9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版；B 类卡顿亦可切 Lite） | `v1.0.0`（163） | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.0/wrist-car-control-lite.rpk) |
-| **A 类（Watch APK）**：小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4 双框架）、OPPO / 一加全智能手表；2019 老款小米手表不支持 | `v1.0.0`（163） | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.0/wrist-car-control-watch.apk) |
-| Android 车控安装助手（支持在线检查更新与刷入版本静默同步） | `v0.9.3`（97） | [安装助手 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.9.3/wrist-car-control-installer.apk) |
-| vivo 蓝河手表（预发布试用：标准版 / Lite） | `v1.0.0`（11） | [标准版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.0.0/wrist-car-control-vivo-1.0.0.rpk) · [Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.0.0/wrist-car-control-vivo-lite-1.0.0.rpk) |
+| Android / 鸿蒙 2–4 手机（API 28+，**无穿戴亦可独立完整使用**） | `v1.0.1` | [口袋车控 APK](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.0.1/pocket-car-control.apk) |
+| **B 类（普通 RPK 默认）**：**REDMI Watch 6**、**REDMI Watch 5 / 5 eSIM**、**REDMI Watch 4**（内置 SPP V1 免解绑直装）、小米 Watch S3 / S4 全系（含 Sport / 41mm / eSIM / 15周年）/ S5（41mm & 46mm，待验证，无上限）、小米手环 10 Pro（无上限） | `v1.0.1` | [腕上车控完整版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.1/wrist-car-control.rpk) |
+| **C 类（Lite RPK 默认）**：小米手环 8 Pro（内置 SPP V1 免解绑直装）、手环 9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 全金属 / 陶瓷三彩釉版；B 类卡顿亦可切 Lite） | `v1.0.1` | [腕上车控 Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.1/wrist-car-control-lite.rpk) |
+| **A 类（Watch APK）**：小米 Watch 5 / 6、华为 WATCH 3 / 4 系列（鸿蒙 2–4 双框架）、OPPO / 一加全智能手表；2019 老款小米手表不支持 | `v1.0.1` | [Watch APK](https://github.com/zjs215/pocket-car-control/releases/download/wear-v1.0.1/wrist-car-control-watch.apk) |
+| Android 车控安装助手（支持在线检查更新与刷入版本静默同步） | `v0.9.4` | [安装助手 APK](https://github.com/zjs215/pocket-car-control/releases/download/installer-v0.9.4/wrist-car-control-installer.apk) |
+| vivo 蓝河手表（预发布试用：标准版 / Lite） | `v1.0.1` | [标准版 RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.0.1/wrist-car-control-vivo-1.0.1.rpk) · [Lite RPK](https://github.com/zjs215/pocket-car-control/releases/download/vivo-v1.0.1/wrist-car-control-vivo-lite-1.0.1.rpk) |
 | Zepp OS 手表（预发布试用） | `v0.2.0` | [Zepp ZAB 包](https://github.com/zjs215/pocket-car-control/releases/download/zepp-v0.2.0/wrist-car-control-zepp-0.2.0.zab) |
 
-[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v1.0.0) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v1.0.0) · [安装助手发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/installer-v0.9.3) · [vivo 蓝河预发布](https://github.com/zjs215/pocket-car-control/releases/tag/vivo-v1.0.0) · [Zepp OS 预发布](https://github.com/zjs215/pocket-car-control/releases/tag/zepp-v0.2.0) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.0.0/SHA256SUMS.txt)
+[手机端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/phone-v1.0.1) · [穿戴端发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/wear-v1.0.1) · [安装助手发布说明](https://github.com/zjs215/pocket-car-control/releases/tag/installer-v0.9.4) · [vivo 蓝河预发布](https://github.com/zjs215/pocket-car-control/releases/tag/vivo-v1.0.1) · [Zepp OS 预发布](https://github.com/zjs215/pocket-car-control/releases/tag/zepp-v0.2.0) · [手机端 SHA-256](https://github.com/zjs215/pocket-car-control/releases/download/phone-v1.0.1/SHA256SUMS.txt)
 
 [车控安装助手](docs/wear-installer.md)会按设备型号区分推荐穿戴包类型与安装方式，支持在线检查最新稳定版并校验 SHA-256，也支持使用内置包离线安装或手动选择本地穿戴包直接安装，并可将最近刷入的穿戴版本静默同步给口袋车控。Vela 新建蓝牙安装连接时会重新配对，Watch 5 可通过无线 ADB 安装。手机端支持从「设置 → 桌面图标」切换六套图标（含紫色两轮与薄荷两轮款式）；Watch 5 支持四套桌面图标；Vela 可选桌面图标变体可按[构建说明](docs/development.md)本地生成。
 
