@@ -395,6 +395,8 @@ export function createWearGarageSession(options) {
   let autoExecuteAction = ''
   let requestTimer = null
   let pollTimer = null
+  let statusMisses = 0
+  const recentReads = []
   let toastTimer = null
   let keepScreenTimer = null
   let holdTimer = null
@@ -671,7 +673,7 @@ export function createWearGarageSession(options) {
 
   function rebuildSlots() {
     refreshAppearanceState()
-    const online = isTransportOnline() && handshakeDone
+    const online = isTransportOnline() && handshakeDone && statusMisses < 3
     const rows = []
     const limit = maxHomeActions(brand, dialConfig)
     const dedicatedUnlock = mappedActions.indexOf('unlock') !== -1
@@ -765,10 +767,16 @@ export function createWearGarageSession(options) {
 
   function sendRequest(payload, timeoutMs) {
     if (!isTransportOnline()) return false
+    stopStatusPoll()
     clearPendingRequest()
     pendingReq = payload
+    if (payload.type === 'status' || payload.type === 'refresh') {
+      recentReads.push(payload.id)
+      if (recentReads.length > 16) recentReads.shift()
+    }
     const effectiveTimeout = timeoutMs || REQUEST_TIMEOUT_MS
     requestTimer = schedule(function () {
+      if (pendingReq !== payload) return
       requestTimer = null
       const timedOut = pendingReq
       pendingReq = null
@@ -781,6 +789,18 @@ export function createWearGarageSession(options) {
         syncVehiclesActiveState()
       }
       const handledByAdapter = !!onRequestTimeout(effectiveTimeout)
+      if (!handledByAdapter && timedOut.type === 'status') {
+        statusMisses = Math.min(3, statusMisses + 1)
+        if (statusMisses >= 3) {
+          view.connectionText = '同步中断'
+          view.connectionOnline = false
+          view.isCached = true
+        }
+      }
+      // Only poll for state. Never retry the operation that timed out.
+      if (!handledByAdapter && statusMisses < 3) {
+        scheduleStatusPoll(statusMisses ? 2000 * statusMisses : undefined)
+      }
       rebuildSlots()
       if (handledByAdapter) {
         showToast('蓝牙连接已断开，正在等待手机自动重连')
@@ -1140,10 +1160,34 @@ export function createWearGarageSession(options) {
       return
     }
 
+    if (!visible || !isTransportOnline()) return
     const active = pendingReq
-    if (active && msg.id === active.id) {
-      clearPendingRequest()
+    const matched = !!active && msg.id === active.id
+    if (!matched) {
+      // Passive telemetry may arrive during a read. Never consume the request,
+      // replay a previous read or cross an active vehicle boundary.
+      if ((!active || active.type === 'status') && handshakeDone && !view.confirmVisible && !msg.error &&
+          msg.type === 'reply' && msg.status === 'ready' && !msg.token &&
+          recentReads.indexOf(msg.id) === -1 &&
+          (!vehicleId || !msg.brand || msg.brand === brand) &&
+          (!msg.vehicleId || !vehicleId || msg.vehicleId === vehicleId)) {
+        applyStatePayload(msg)
+        emit()
+      }
+      return
     }
+    if (!msg.error) {
+      if (active.type === 'hello' && msg.type !== 'hello-reply') return
+      if (msg.type === 'hello-reply' && active.type !== 'hello') return
+      if (msg.type === 'execute_ack' && active.type !== 'execute') return
+      if (msg.type !== 'reply' && msg.type !== 'hello-reply' && msg.type !== 'execute_ack') return
+      if (msg.status === 'confirm' && (active.type !== 'prepare' || msg.type !== 'reply' ||
+          !handshakeDone || (msg.action && msg.action !== active.action) ||
+          active.brand !== brand || (msg.brand && msg.brand !== brand) ||
+          (msg.vehicleId && vehicleId && msg.vehicleId !== vehicleId) ||
+          typeof msg.token !== 'string' || msg.token.length !== 36)) return
+    }
+    clearPendingRequest()
 
     if (msg.error) {
       autoExecuteAction = ''
@@ -1162,6 +1206,7 @@ export function createWearGarageSession(options) {
     }
 
     if (msg.type === 'hello-reply') {
+      statusMisses = 0
       compatibilityError = checkCompatibility(msg)
       if (typeof msg.brand === 'string') brand = msg.brand
       if (typeof msg.brandName === 'string') brandName = msg.brandName
@@ -1205,6 +1250,12 @@ export function createWearGarageSession(options) {
     }
 
     if (msg.type === 'reply') {
+      if ((active.type === 'status' || active.type === 'refresh') &&
+          (msg.status === 'ready' || msg.status === 'refreshed')) {
+        statusMisses = 0
+        view.connectionOnline = true
+        view.connectionText = '已连接'
+      }
       if (active && active.type === 'switch_vehicle') {
         switchingVehicleId = ''
         view.switchingVehicleId = ''
@@ -1304,6 +1355,7 @@ export function createWearGarageSession(options) {
   }
 
   function resetHandshakeAndTransientState() {
+    statusMisses = 0
     clearHold()
     autoExecuteAction = ''
     stopStatusPoll()
@@ -1479,7 +1531,7 @@ export function createWearGarageSession(options) {
   }
 
   function dispatchPrepare(actionId, autoExec) {
-    if (!actionId || !isTransportOnline() || !handshakeDone) {
+    if (!visible || !actionId || !isTransportOnline() || !handshakeDone || statusMisses >= 3) {
       showToast(notConnectedToast)
       return false
     }
@@ -1555,7 +1607,8 @@ export function createWearGarageSession(options) {
     }
     if (availableActions.indexOf(actionId) === -1) return
     view.holdingAction = actionId
-    holdStep = 1
+    holdStep = 0
+    const startedAt = clock()
     view.holdProgress = Math.round((100 * holdStep) / HOLD_STEPS)
     emit()
 
@@ -1564,8 +1617,8 @@ export function createWearGarageSession(options) {
         holdTimer = null
         if (!visible || view.holdingAction !== actionId) return
         holdStep += 1
-        view.holdProgress = Math.min(100, Math.round((100 * holdStep) / HOLD_STEPS))
-        if (holdStep >= HOLD_STEPS) {
+        view.holdProgress = Math.min(99, Math.round((100 * holdStep) / HOLD_STEPS))
+        if (holdStep >= HOLD_STEPS && clock() - startedAt >= HOLD_STEP_MS * HOLD_STEPS) {
           clearHold()
           pulseShort()
           emit()
@@ -1586,6 +1639,7 @@ export function createWearGarageSession(options) {
   }
 
   function confirmExecute() {
+    if (!visible) return
     renewKeepScreenOn()
     if (!view.confirmVisible || !view.confirmToken || !view.confirmAction || view.executing) return
     if (!isTransportOnline() || !handshakeDone) {

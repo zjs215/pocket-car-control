@@ -591,7 +591,40 @@ test('Zepp multi-vehicle switching, same-brand vehicleId config sync, and switch
   ctrl.onDestroy()
 })
 
-test('Zepp auto-executes when confirmationRequired === false (preserving gate on phoneConfirmation) and shows auth-disable hint for short titles', async () => {
+test('Zepp ignores a pending bridge confirmation delivered after onHide', async () => {
+  let finish
+  const sent = []
+  const ctrl = createZeppGarageController({
+    bridge: { async request(req) {
+      const paired = { ok: true, state: 'paired' }
+      if (req.method !== 'BAND_MESSAGE') return paired
+      const m = JSON.parse(req.payload)
+      sent.push(m.type)
+      const reply = { v: 1, id: m.id, type: 'reply', brand: 'GALAXY' }
+      if (m.type === 'hello') Object.assign(reply, { type: 'hello-reply', protocol: 1, phoneApp: '1.0.0' })
+      if (m.type === 'status') Object.assign(reply, { status: 'ready', mapped: ['find'], available: ['find'] })
+      if (m.type === 'prepare') {
+        await new Promise(resolve => { finish = resolve })
+        Object.assign(reply, { status: 'confirm', action: 'find', confirmationRequired: false,
+          token: '11111111-2222-4333-8444-555555555555' })
+      }
+      return { ...paired, messages: [JSON.stringify(reply)] }
+    } }
+  })
+  try {
+    ctrl.onShow()
+    await new Promise(resolve => setImmediate(resolve))
+    ctrl.tapSlot('find')
+    assert.equal(sent.at(-1), 'prepare')
+    ctrl.onHide()
+    finish()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(sent.includes('execute'), false)
+    assert.equal(ctrl.getState().confirmVisible, false)
+  } finally { ctrl.onDestroy() }
+})
+
+test('Zepp auto-executes when confirmationRequired === false (preserving gate on phoneConfirmation) and shows auth-disable hint on short titles', async () => {
   const sentPayloads = []
   let nextPrepareReply = null
 
