@@ -2365,7 +2365,8 @@ public final class GarageApp extends Application {
                     link.sessions().recordHello(session, request.bandApp(), request.lite());
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
                         updateThemeSyncLite(session, versionChanged);
-                    } else if (versionChanged) {
+                    } else if (versionChanged || session.transport() == ModuleRegistry.Wear.VELA
+                            || session.transport() == ModuleRegistry.Wear.SPP) {
                         changed();
                     }
                     diagnosticProbes.wearWireRing().recordOutbound(
@@ -2407,6 +2408,7 @@ public final class GarageApp extends Application {
                     });
                 }
                 case "status" -> {
+                    if (link.sessions().recordStatusRequest(session)) changed();
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         WearSessionRegistry.StatusLiteDecision decision =
                                 link.sessions().resolveStatusLiteMode(session, request.themeSync() != null);

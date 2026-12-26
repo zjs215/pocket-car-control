@@ -558,7 +558,9 @@ final class WearableSectionController {
         if (reconciled != currentMode) {
             app.setWearDeviceMode(reconciled);
         }
-        handshakeSession = new WearInstallerLink.HandshakeSession(targetHint, installedVer, deviceLabel);
+        long now = System.currentTimeMillis();
+        handshakeSession = new WearInstallerLink.HandshakeSession(targetHint, installedVer, deviceLabel,
+                installedAtMs > 0 && installedAtMs <= now ? installedAtMs : now, installedLite);
         handshakeConfirmed = false;
         if (!app.hasService()) {
             requestWearCommunication();
@@ -604,7 +606,7 @@ final class WearableSectionController {
 
         if (handshakeBannerView != null) {
             WearInstallerLink.HandshakeBanner banner = WearInstallerLink.evaluateHandshakeBanner(
-                    handshakeSession, serviceRunning, devices, installedWear);
+                    handshakeSession, serviceRunning, app.link.sessions(), android.os.SystemClock.elapsedRealtime());
             if (banner == null) {
                 handshakeBannerView.setVisibility(View.GONE);
             } else {

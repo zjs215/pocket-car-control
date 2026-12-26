@@ -24,6 +24,35 @@ final class WearSessionRegistry {
 
     record StatusLiteDecision(boolean isLiteSession, LiteTransition transition) {}
 
+    record HelloEvidence(String version, boolean lite, long receivedAtMs, boolean requestedStatus) {}
+    private final Map<WearTransport.Session, HelloEvidence> hellos = new LinkedHashMap<>();
+
+    boolean recordStatusRequest(WearTransport.Session session) {
+        HelloEvidence hello = hellos.get(session);
+        if (hello == null || hello.requestedStatus()) return false;
+        hellos.put(session, new HelloEvidence(hello.version(), hello.lite(), hello.receivedAtMs(), true));
+        return true;
+    }
+
+    HelloEvidence matchingHello(WearInstallerLink.HandshakeSession target, long nowElapsedMs) {
+        if (target == null || target.installedAtMs() <= 0 || !AppUpdater.isVersion(target.expectedVersion())) return null;
+        if (!WearInstallerLink.HINT_ANDROID_WATCH.equals(target.targetHint())
+                && !WearInstallerLink.HINT_VELA.equals(target.targetHint())) return null;
+        ModuleRegistry.Wear channel = WearInstallerLink.transportForTargetHint(target.targetHint());
+        HelloEvidence match = null;
+        for (var entry : hellos.entrySet()) {
+            var session = entry.getKey();
+            var hello = entry.getValue();
+            if (session.transport() != channel || !isActiveWearSession(session, nowElapsedMs)
+                    || hello.receivedAtMs() < target.installedAtMs()
+                    || !target.expectedVersion().trim().equals(hello.version())
+                    || (channel == ModuleRegistry.Wear.VELA && hello.lite() != target.lite())) continue;
+            if (match != null) return null; // Multiple possible devices, no unique match.
+            match = hello;
+        }
+        return match;
+    }
+
     private final Map<WearTransport.Session, Boolean> nodeThemeDay = new LinkedHashMap<>();
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> velaExplicitFullHelloSessions = new HashSet<>();
@@ -59,8 +88,15 @@ final class WearSessionRegistry {
     }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
+        recordHello(session, bandApp, lite, System.currentTimeMillis());
+    }
+
+    void recordHello(WearTransport.Session session, String bandApp, boolean lite, long nowMs) {
         if (session == null) return;
         ModuleRegistry.Wear transport = session.transport();
+        if (transport == ModuleRegistry.Wear.VELA || transport == ModuleRegistry.Wear.SPP) {
+            hellos.put(session, new HelloEvidence(bandApp == null ? "" : bandApp.trim(), lite, nowMs, false));
+        }
         if (transport == ModuleRegistry.Wear.VELA) {
             if (lite) {
                 liteSessions.add(session);
@@ -153,6 +189,7 @@ final class WearSessionRegistry {
     void onDisconnected(WearTransport.Session session) {
         if (session == null) return;
         nodeThemeDay.remove(session);
+        hellos.remove(session);
         velaVersionedHelloSessions.remove(session);
         velaExplicitFullHelloSessions.remove(session);
         liteSessions.remove(session);
@@ -162,6 +199,7 @@ final class WearSessionRegistry {
 
     void clear() {
         nodeThemeDay.clear();
+        hellos.clear();
         velaVersionedHelloSessions.clear();
         velaExplicitFullHelloSessions.clear();
         liteSessions.clear();
@@ -171,6 +209,7 @@ final class WearSessionRegistry {
 
     int trackedSessionCount() {
         Set<WearTransport.Session> all = new HashSet<>(nodeThemeDay.keySet());
+        all.addAll(hellos.keySet());
         all.addAll(velaVersionedHelloSessions);
         all.addAll(velaExplicitFullHelloSessions);
         all.addAll(liteSessions);
