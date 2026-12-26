@@ -52,6 +52,12 @@ powershell -NoProfile -File ./scripts/generate-assets.ps1
 
 运行 `scripts/export-source.ps1` 可将 Git 已登记的源码导出到新的 `.local/open-source/source` 目录。脚本检查登记文件，拒绝签名、SDK、安装包和本机缓存。导出目录适合做全新构建验证。发布时在 Releases 附 APK、RPK 和 SHA256SUMS.txt，并记录双端版本、验证设备和已知限制。
 
+### 从已发布资产更新下载表
+
+在已登录 GitHub CLI 的仓库根目录运行 `node scripts/readme-downloads.mjs` 预览下载区。加 `--check` 校验本地 README 是否需要同步，加 `--write` 才会更新本地 README。提交前用 `git diff -- README.md` 核对设备说明、版本和链接。运行 `node --test scripts/test-readme-downloads.mjs` 可离线验证生成逻辑。
+
+工具按手机、穿戴和助手的独立稳定通道选取已经上传且大小非零的资产。vivo 与 Zepp 只选预发布包。小米各包独立取版本，手机校验文件必须与 APK 同一标签。版本变化后不沿用旧构建号。在线品牌数取自本地活跃清单，品牌名称列表仍需人工核对。工具只读取发布元数据，不下载二进制文件，也不触发发布。
+
 ## 在线主题联调
 
 主题清单由独立的 `pocket-car-control-website` 仓库发布，正式入口为
