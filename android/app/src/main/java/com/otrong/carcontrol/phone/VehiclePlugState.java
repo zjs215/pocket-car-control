@@ -8,10 +8,16 @@ final class VehiclePlugState {
     private long absentSince = -1;
     private long lastSample = -1;
 
+    static boolean explicitlyUnplugged(String motion) {
+        return motion != null && (motion.contains("已拔枪") || motion.contains("未插枪")
+                || motion.contains("充电枪已拔出") || motion.contains("充电枪已断开")
+                || motion.contains("充电枪未连接") || motion.contains("充电枪未插入"));
+    }
+
     static boolean indicatesPlug(String motion) {
         if (motion == null) return false;
         String status = motion.trim();
-        if (status.contains("充电中断") || status.contains("已拔枪") || status.contains("未插枪")) return false;
+        if (explicitlyUnplugged(status) || status.contains("充电中断")) return false;
         for (String part : status.split("\\s*·\\s*")) {
             if (part.startsWith("已插枪") || part.startsWith("充电枪已插入")
                     || part.startsWith("充电枪已连接") || part.startsWith("充电中")
@@ -24,7 +30,10 @@ final class VehiclePlugState {
     }
 
     boolean observe(String motion, long now) {
-        if (motion == null || motion.trim().isEmpty()) {
+        if (explicitlyUnplugged(motion)) {
+            plugged = false;
+            absentSince = -1;
+        } else if (motion == null || motion.trim().isEmpty()) {
             absentSince = -1;
         } else if (indicatesPlug(motion)) {
             plugged = true;

@@ -11,6 +11,41 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class SmartVehicleAlertsTest {
+    @Test public void closingOnePartDoesNotHideAnotherWarning() {
+        assertEquals("天窗未关", SmartVehicleAlerts.detectAjarWarning("车门全部关闭 · 天窗未关"));
+        assertEquals("尾门未关", SmartVehicleAlerts.detectAjarWarning("车窗均已关闭 · 尾门未关"));
+        assertEquals("天窗待核对", SmartVehicleAlerts.detectAjarWarning("天窗已关闭 · 天窗未关"));
+        assertEquals("", SmartVehicleAlerts.detectAjarWarning("车窗全部关闭"));
+        assertEquals("天窗未关 · 已上锁", FleetStatusSummary.fromMotion("已上锁 · 天窗未关"));
+    }
+
+    @Test public void unknownOrPreDepartureDataCannotIssueOrResolveWarnings() {
+        var config = new SmartVehicleAlerts.Config(true, 3, true, 20, "", "");
+        for (long stamp : new long[]{0, 1, 999}) {
+            var reading = new VehicleStatus(null, null, null, 10, null, "未上锁", stamp, "");
+            var result = SmartVehicleAlerts.evaluate(config, "test", reading, ControlDirection.LOCK, false, 1000);
+            assertNull(result.unlockedAlert());
+            assertNull(result.lowBatteryAlert());
+            assertFalse(result.resolvedUnlocked());
+            assertFalse(result.resolvedLowBattery());
+        }
+    }
+
+    @Test public void explicitUnplugOverridesSparseSamplesAndCachedPlugButNotUnrelatedText() {
+        for (String unplug : new String[]{"已拔枪", "未插枪", "充电枪已拔出", "充电枪已断开", "充电枪未连接"}) {
+            var plug = new VehiclePlugState();
+            assertTrue(plug.observe("充电中", 0));
+            assertTrue(plug.observe("已驻车", 60_000));
+            assertFalse(plug.observe(unplug, 120_000));
+            assertFalse(LedgerChargeSessionTracker.indicatesPlugOrCharging(true, unplug));
+            var result = SmartVehicleAlerts.evaluate(new SmartVehicleAlerts.Config(false, 3, true, 20, "", ""),
+                    "test", new VehicleStatus(null, null, null, 10, null, unplug, 2000, ""), null, true, 1000);
+            assertNotNull(result.lowBatteryAlert());
+        }
+        assertFalse(LedgerChargeSessionTracker.indicatesPlugOrCharging(false, "充电枪已锁止"));
+        assertTrue(LedgerChargeSessionTracker.indicatesPlugOrCharging(true, "已插枪 · 未充电"));
+    }
+
     @Test public void departureRequiresSameVehicleCardAndRoundInsideWindow() {
         String a = SmartVehicleAlerts.scope("vehicle-a");
         String b = SmartVehicleAlerts.scope("vehicle-b");

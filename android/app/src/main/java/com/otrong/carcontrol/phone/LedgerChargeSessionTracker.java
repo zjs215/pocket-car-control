@@ -70,18 +70,14 @@ final class LedgerChargeSessionTracker {
     static boolean indicatesPlugOrCharging(boolean widgetPlugged, String motion) {
         if (motion != null) {
             String status = motion.trim();
-            if (status.contains("未插枪")
-                    || status.contains("已拔枪")
-                    || status.contains("充电中断")
-                    || status.contains("未充电")) {
-                return false;
-            }
+            if (VehiclePlugState.explicitlyUnplugged(status)) return false;
             if (VehiclePlugState.indicatesPlug(status)) {
                 return true;
             }
+            if (status.contains("充电中断") || status.contains("未充电")) return widgetPlugged;
             for (String part : status.split("\\s*·\\s*")) {
                 if (part.contains("已插枪")
-                        || part.contains("充电枪已")
+                        || part.contains("充电枪已插入") || part.contains("充电枪已连接")
                         || part.contains("预约充电")
                         || part.contains("定时充电")
                         || part.contains("等待充电")

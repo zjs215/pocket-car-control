@@ -15,6 +15,7 @@ final class FleetStatusSummary {
     static String fromMotion(String motion) {
         if (motion == null || motion.isBlank()) return "状态未知";
         String text = motion.trim();
+        String warning = SmartVehicleAlerts.detectAjarWarning(text);
         boolean locked = false;
         boolean unlocked = false;
         boolean ambiguous = false;
@@ -22,6 +23,10 @@ final class FleetStatusSummary {
             if (LOCKED.matcher(part).matches()) locked = true;
             else if (UNLOCKED.matcher(part).matches()) unlocked = true;
             else if (LOCK_ACTION.matcher(part).find()) ambiguous = true;
+        }
+        if (!warning.isEmpty()) {
+            if (locked == unlocked || ambiguous || UNCERTAIN.matcher(text).find()) return warning;
+            return warning + (locked ? " · 已上锁" : " · 未锁");
         }
         if (locked && unlocked) return "锁态待核对";
         if (locked || unlocked) {
