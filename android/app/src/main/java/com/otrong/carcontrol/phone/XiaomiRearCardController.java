@@ -153,9 +153,11 @@ final class XiaomiRearCardController {
                 syncNow(false);
             }
         });
-        if (isEnabled() || XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND)) {
+        if (this.displayHelper.isRearScreenSupportedDevice()) {
             ensureNotificationChannel(app);
             this.displayHelper.startListening();
+        } else {
+            withdrawNotification();
         }
     }
 
@@ -202,12 +204,16 @@ final class XiaomiRearCardController {
         return (vehId == null || vehId.isBlank()) ? brandId : (brandId + "#" + vehId);
     }
 
+    boolean isRearScreenSupported() {
+        return displayHelper.isRearScreenSupportedDevice();
+    }
+
     XiaomiRearScreenModel.Config currentConfig() {
-        return XiaomiRearScreenModel.loadConfig(rearPrefs, currentVehicleScope());
+        return XiaomiRearScreenModel.loadConfig(rearPrefs, currentVehicleScope(), isRearScreenSupported());
     }
 
     boolean isEnabled() {
-        return rearPrefs.getBoolean(XiaomiRearScreenModel.KEY_ENABLED, false);
+        return isRearScreenSupported() && rearPrefs.getBoolean(XiaomiRearScreenModel.KEY_ENABLED, false);
     }
 
     boolean isActive() {
@@ -239,28 +245,23 @@ final class XiaomiRearCardController {
     }
 
     boolean shouldShowStageThirdPage() {
+        boolean supported = isRearScreenSupported();
+        if (!supported) return false;
         XiaomiRearScreenModel.Config cfg = currentConfig();
-        return XiaomiRearScreenModel.shouldShowStageThirdPage(
-                displayHelper.hasHardwareRearDisplay(),
-                cfg.enabled(),
-                cfg.previewPageEnabled());
+        return XiaomiRearScreenModel.shouldShowStageThirdPage(supported, cfg.previewPageEnabled());
     }
 
     boolean shouldShowStudioRearScope() {
-        XiaomiRearScreenModel.Config cfg = currentConfig();
-        return XiaomiRearScreenModel.shouldShowStudioRearScope(
-                XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND),
-                displayHelper.hasHardwareRearDisplay(),
-                cfg.enabled(),
-                cfg.previewPageEnabled());
+        return XiaomiRearScreenModel.shouldShowStudioRearScope(isRearScreenSupported());
     }
 
     void setEnabled(boolean enabled) {
-        XiaomiRearScreenModel.saveEnabled(rearPrefs, enabled);
+        boolean effective = enabled && isRearScreenSupported();
+        XiaomiRearScreenModel.saveEnabled(rearPrefs, effective);
         userSwipedShadeDismissed = false;
         doubleTapGate.clear();
         transientFeedback = "";
-        if (enabled) {
+        if (effective) {
             ensureNotificationChannel(app);
             displayHelper.startListening();
             lastPostedKey = null;
@@ -593,7 +594,8 @@ final class XiaomiRearCardController {
             if (pendingLabel.isEmpty()) pendingLabel = pendingConfirm.label;
         }
 
-        String title = model.title();
+        String title = XiaomiRearScreenModel.formatRearTitle(model);
+        String summaryTitle = title.isEmpty() ? model.title() : title;
         String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model);
         String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
         boolean modelArmed = model.armed() && !model.readOnly();
@@ -686,7 +688,7 @@ final class XiaomiRearCardController {
             rearExtras.putString(XiaomiRearScreenModel.EXTRA_REAR_PARAM, XiaomiRearScreenModel.buildRearParamJson());
             rearExtras.putString(
                     XiaomiRearScreenModel.EXTRA_FOCUS_PARAM,
-                    XiaomiRearScreenModel.buildFocusParamJson(title, heroLine, subtitleLine));
+                    XiaomiRearScreenModel.buildFocusParamJson(summaryTitle, heroLine, subtitleLine));
             rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV, rv);
             rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV_AOD, rvAod);
             rearExtras.putBundle(XiaomiRearScreenModel.EXTRA_REAR_PICS, pics);
@@ -694,7 +696,7 @@ final class XiaomiRearCardController {
 
             Notification notification = new Notification.Builder(app, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_garage)
-                    .setContentTitle(title + " · " + heroLine)
+                    .setContentTitle(summaryTitle + " · " + heroLine)
                     .setContentText(subtitleLine)
                     .setContentIntent(openApp)
                     .setDeleteIntent(piDismiss)
@@ -753,6 +755,7 @@ final class XiaomiRearCardController {
         RemoteViews rv = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_root, openApp);
         rv.setTextViewText(R.id.xiaomi_rear_title, title);
+        rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
@@ -840,6 +843,7 @@ final class XiaomiRearCardController {
             Bitmap carThumb) {
         RemoteViews rvAod = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card_aod);
         rvAod.setTextViewText(R.id.xiaomi_rear_title, title);
+        rvAod.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rvAod.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rvAod.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         if (carThumb != null) {
@@ -1155,7 +1159,7 @@ final class XiaomiRearCardController {
         return bmp;
     }
 
-    private static int sampleVibrantColor(Bitmap bmp) {
+    static int sampleVibrantColor(Bitmap bmp) {
         if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return 0xFF0D6EFD;
         int stepX = Math.max(1, bmp.getWidth() / 16);
         int stepY = Math.max(1, bmp.getHeight() / 12);

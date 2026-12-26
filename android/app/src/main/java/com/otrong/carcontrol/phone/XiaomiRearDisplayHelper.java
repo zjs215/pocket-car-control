@@ -209,6 +209,8 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
     private volatile Boolean cachedFocusAllowed;
     private volatile long lastFocusProbeWallMs;
+    private volatile SubScreenPackageProbe cachedSubScreenProbe;
+    private volatile long lastSubScreenProbeWallMs;
     private volatile String cachedMarketName;
     private boolean registered;
 
@@ -256,20 +258,56 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         return XiaomiRearScreenModel.isRearDisplayStateInteractive(lastDisplayState);
     }
 
+    boolean isRearScreenSupportedDevice() {
+        boolean xiaomi = XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND);
+        if (!xiaomi) {
+            return false;
+        }
+        SubScreenPackageProbe subProbe = probeSubScreenCenterPackageCached(false);
+        return XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true,
+                hasHardwareRearDisplay(),
+                subProbe.status(),
+                Build.MODEL,
+                resolveMarketName());
+    }
+
+    private SubScreenPackageProbe probeSubScreenCenterPackageCached(boolean force) {
+        long now = System.currentTimeMillis();
+        SubScreenPackageProbe cached = cachedSubScreenProbe;
+        if (!force && cached != null && now - lastSubScreenProbeWallMs < 10_000L) {
+            return cached;
+        }
+        SubScreenPackageProbe fresh = probeSubScreenCenterPackage(appContext);
+        cachedSubScreenProbe = fresh;
+        lastSubScreenProbeWallMs = now;
+        return fresh;
+    }
+
     private void refreshMatchedDisplay() {
-        if (displayManager == null) {
+        if (displayManager == null
+                || !XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND)) {
             matchedRearDisplayId = -1;
+            lastDisplayState = Display.STATE_UNKNOWN;
             return;
         }
         Display def = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
         String defName = def == null ? null : def.getName();
+        Display.Mode defMode = def == null ? null : def.getMode();
+        int defW = defMode == null ? 0 : defMode.getPhysicalWidth();
+        int defH = defMode == null ? 0 : defMode.getPhysicalHeight();
         int foundId = -1;
         int foundState = Display.STATE_UNKNOWN;
         Display[] all = displayManager.getDisplays();
         if (all != null) {
             for (Display d : all) {
-                if (d != null && XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
-                        d.getDisplayId(), d.getName(), d.getFlags(), defName)) {
+                if (d == null) continue;
+                Display.Mode mode = d.getMode();
+                int dw = mode == null ? 0 : mode.getPhysicalWidth();
+                int dh = mode == null ? 0 : mode.getPhysicalHeight();
+                if (XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                        d.getDisplayId(), d.getName(), d.getFlags(), defName)
+                        && XiaomiRearScreenModel.isCompactRearDisplayDimensions(dw, dh, defW, defH)) {
                     foundId = d.getDisplayId();
                     foundState = d.getState();
                     break;
@@ -352,7 +390,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 ? querySubScreenNotificationMasterEnabled(appContext)
                 : null;
         SubScreenPackageProbe subProbe = (xiaomi || hasRear)
-                ? probeSubScreenCenterPackage(appContext)
+                ? probeSubScreenCenterPackageCached(true)
                 : SubScreenPackageProbe.ABSENT;
         Boolean autostart = xiaomi ? queryMiuiAutostartAllowed(appContext) : null;
         boolean batteryFree = isIgnoringBatteryOptimizations(appContext);
