@@ -1433,16 +1433,28 @@ public final class GarageApp extends Application {
         if (brand == BrandConfig.LYNKCO) snapshot += lynkKey.diagnostic();
         else if (genericKey.supportedForCurrentBrand()) snapshot += genericKey.diagnostic();
         GalaxyProximity key = loadedCarKey();
+        WearVersionTracker.Snapshot wearSnap = wearVersionSnapshot();
+        WearConnectionDiagnostics.RuntimeSnapshot wearRuntimeSnap =
+                WearConnectionDiagnostics.collectRuntimeSnapshot(this, wearSnap);
+        WearConnectionDiagnostics.Diagnosis wearConnDiag = WearConnectionDiagnostics.evaluate(
+                wearDeviceMode(),
+                serviceRunning,
+                link.connectedDevices(),
+                link.status(),
+                link.canAuthorize(),
+                link.isAuthorizing(),
+                wearRuntimeSnap);
         String wearPeerSection = WearDiagnostics.formatWearablePeerSection(
                 wearDeviceMode(),
-                wearVersionSnapshot(),
+                wearSnap,
                 link.connectedDevices(),
                 wearableThemeSync().text(),
                 link.hasBlueOsTarget(),
                 link.blueOsStatus(),
                 link.hasZeppTarget(),
                 link.zeppStatus(),
-                link.zeppListenerDiagnostic());
+                link.zeppListenerDiagnostic(),
+                WearConnectionDiagnostics.formatDiagnosticSection(wearRuntimeSnap, wearConnDiag));
         long nowMs = System.currentTimeMillis();
         String crashSection = crashRecovery == null
                 ? "" : crashRecovery.formatDiagnosticSection(nowMs);
