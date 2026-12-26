@@ -165,7 +165,7 @@ final class ControlPolicy {
     }
 
     static String confirmationDialogTopHint() {
-        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控；可按动作关闭「穿戴确认」或点击下方「一键设为无感直控」免除弹框。";
+        return "手表/手环点击默认需二次确认防误触（寻车默认直发），米家语音默认直控，NFC 碰一碰与外部自动化默认仅高风险动作需确认；可按动作与通道独立开关，或点击下方「一键设为无感直控」免除弹框。";
     }
 
     static String enableControlDialogIntro(BrandConfig brand) {

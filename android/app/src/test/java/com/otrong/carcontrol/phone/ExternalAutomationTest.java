@@ -79,21 +79,134 @@ public final class ExternalAutomationTest {
     }
 
     @Test
-    public void confirmationPolicyRespectsPerActionSettingsAndForceConfirmOverride() {
-        ConfirmationCoordinator.Settings seamless = new ConfirmationCoordinator.Settings(false, false);
-        ConfirmationCoordinator.Settings wearableConfirmOn = new ConfirmationCoordinator.Settings(true, false);
-        ConfirmationCoordinator.Settings voiceConfirmOn = new ConfirmationCoordinator.Settings(false, true);
+    public void confirmationPolicyUsesIndependentAutomationChannelAndHonorsForceConfirmOverride() {
+        ConfirmationCoordinator.Settings allOff = new ConfirmationCoordinator.Settings(false, false, false);
+        ConfirmationCoordinator.Settings wearableOnly = new ConfirmationCoordinator.Settings(true, false, false);
+        ConfirmationCoordinator.Settings voiceOnly = new ConfirmationCoordinator.Settings(false, true, false);
+        ConfirmationCoordinator.Settings automationOnly = new ConfirmationCoordinator.Settings(false, false, true);
 
         // Refresh never requires control confirmation dialog
-        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(true, wearableConfirmOn, true));
+        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(true, automationOnly, true));
 
-        // Seamless action (user turned off both confirmations) dispatches directly unless forceConfirmAll is enabled
-        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(false, seamless, false));
-        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(true, seamless, false));
+        // Wearable or Mi Home voice confirmations NO LONGER force NFC/automation confirmation
+        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(false, allOff, false));
+        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(false, wearableOnly, false));
+        assertFalse(ExternalAutomationManager.requiresInteractiveConfirmation(false, voiceOnly, false));
 
-        // Any action with secondary confirmation still enabled prompts confirmation dialog
-        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(false, wearableConfirmOn, false));
-        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(false, voiceConfirmOn, false));
+        // Independent NFC/automation confirmation switch governs trigger dialog when forceConfirmAll is off
+        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(false, automationOnly, false));
+        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(false, null, false));
+
+        // Global forceConfirmAll switch overrides per-action automation=false
+        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(true, allOff, false));
+        assertTrue(ExternalAutomationManager.requiresInteractiveConfirmation(true, wearableOnly, false));
+    }
+
+    @Test
+    public void highRiskActionsDefaultToAutomationConfirmationOnWhileRoutineActionsDefaultOff() {
+        // Routine tap actions default to direct dispatch (false)
+        CarAction[] routineActions = new CarAction[]{
+                CarAction.LOCK, CarAction.UNLOCK, CarAction.CLIMATE, CarAction.CLIMATE_TOGGLE,
+                CarAction.HEAT, CarAction.COOL, CarAction.PURIFY, CarAction.DEFROST,
+                CarAction.LI_WHEEL, CarAction.FIND, CarAction.CHARGE_PORT, CarAction.SENTRY
+        };
+        for (int i = 0; i < routineActions.length; i++) {
+            CarAction act = routineActions[i];
+            assertFalse("Expected routine action to default off: " + act,
+                    ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, act, null));
+        }
+
+        // High-risk physical opening & propulsion actions default to confirmation ON (true)
+        CarAction[] highRiskActions = new CarAction[]{
+                CarAction.TRUNK, CarAction.LI_FRUNK, CarAction.LI_LEFT, CarAction.LI_RIGHT,
+                CarAction.ENGINE, CarAction.LI_REMOTE,
+                CarAction.WINDOW_VENT, CarAction.WINDOW_OPEN, CarAction.WINDOW_TOGGLE, CarAction.SUNROOF
+        };
+        for (int i = 0; i < highRiskActions.length; i++) {
+            CarAction act = highRiskActions[i];
+            assertTrue("Expected high-risk action to default on: " + act,
+                    ConfirmationCoordinator.defaultAutomation(BrandConfig.GALAXY, act, null));
+        }
+
+        // Lynk & Co dynamic slots follow resolved target category (high-risk vs routine)
+        BrandAdapter.Target lynkLock = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_unlock", "fp1", "车锁", "车锁", null, LynkWidgetIcons.Kind.LOCK, 0L);
+        BrandAdapter.Target lynkClimate = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_window", "fp2", "空调", "空调", null, LynkWidgetIcons.Kind.CLIMATE, 0L);
+        BrandAdapter.Target lynkTrunk = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_kjck", "fp3", "后备箱", "后备箱", null, LynkWidgetIcons.Kind.TRUNK, 0L);
+        BrandAdapter.Target lynkWindow = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_ccqk", "fp4", "车窗微开", "车窗微开", null, LynkWidgetIcons.Kind.WINDOW_VENT, 0L);
+        BrandAdapter.Target lynkEngine = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_kjck", "fp5", "发动机", "发动机", null, LynkWidgetIcons.Kind.ENGINE, 0L);
+        BrandAdapter.Target lynkUnknown = new BrandAdapter.Target(
+                BrandConfig.Brand.LYNKCO, 1, 1L, "fr_kjck", "fp6", "", "", null, null, 0L);
+
+        assertFalse(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_UNLOCK, lynkLock));
+        assertFalse(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_WINDOW, lynkClimate));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_KJCK, lynkTrunk));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_CCQK, lynkWindow));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_KJCK, lynkEngine));
+        assertTrue(ConfirmationCoordinator.defaultAutomation(BrandConfig.LYNKCO, CarAction.LYNK_KJCK, lynkUnknown));
+    }
+
+    @Test
+    public void readConfirmationSettingsIsolatesWearableVoiceAndAutomationPreferences() {
+        final Map<String, Boolean> store = new java.util.HashMap<String, Boolean>();
+        android.content.SharedPreferences prefs = (android.content.SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+                android.content.SharedPreferences.class.getClassLoader(),
+                new Class<?>[]{android.content.SharedPreferences.class},
+                new java.lang.reflect.InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+                        String name = method.getName();
+                        if ("contains".equals(name)) {
+                            return store.containsKey(args[0]);
+                        }
+                        if ("getBoolean".equals(name)) {
+                            Boolean val = store.get(args[0]);
+                            return val != null ? val : (Boolean) args[1];
+                        }
+                        throw new UnsupportedOperationException(name);
+                    }
+                });
+
+        BrandAdapter.Target lockTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.GALAXY, 5, 1L, "lock_slot", "fp_lock", "车锁", "", ControlDirection.LOCK, null, 0L);
+        BrandAdapter.Target trunkTarget = new BrandAdapter.Target(
+                BrandConfig.Brand.GALAXY, 5, 1L, "trunk_slot", "fp_trunk", "后备箱", "", null, null, 0L);
+
+        // Defaults: LOCK -> wearable=true, voice=false, automation=false; TRUNK -> wearable=true, voice=false, automation=true
+        ConfirmationCoordinator.Settings defaultLock = ConfirmationCoordinator.readConfirmationSettings(
+                prefs, BrandConfig.GALAXY, CarAction.LOCK, lockTarget);
+        assertTrue(defaultLock.wearable());
+        assertFalse(defaultLock.voice());
+        assertFalse(defaultLock.automation());
+
+        ConfirmationCoordinator.Settings defaultTrunk = ConfirmationCoordinator.readConfirmationSettings(
+                prefs, BrandConfig.GALAXY, CarAction.TRUNK, trunkTarget);
+        assertTrue(defaultTrunk.wearable());
+        assertFalse(defaultTrunk.voice());
+        assertTrue(defaultTrunk.automation());
+
+        // User can disable TRUNK automation confirmation while keeping TRUNK wearable confirmation ON
+        String trunkKey = ConfirmationCoordinator.confirmationKey(BrandConfig.GALAXY, CarAction.TRUNK, trunkTarget);
+        store.put(trunkKey + ".automation", Boolean.FALSE);
+        ConfirmationCoordinator.Settings customTrunk = ConfirmationCoordinator.readConfirmationSettings(
+                prefs, BrandConfig.GALAXY, CarAction.TRUNK, trunkTarget);
+        assertTrue(customTrunk.wearable());
+        assertFalse(customTrunk.voice());
+        assertFalse(customTrunk.automation());
+
+        // User can enable LOCK automation confirmation while turning LOCK wearable confirmation OFF
+        String lockKey = ConfirmationCoordinator.confirmationKey(BrandConfig.GALAXY, CarAction.LOCK, lockTarget);
+        store.put(lockKey + ".wearable", Boolean.FALSE);
+        store.put(lockKey + ".automation", Boolean.TRUE);
+        ConfirmationCoordinator.Settings customLock = ConfirmationCoordinator.readConfirmationSettings(
+                prefs, BrandConfig.GALAXY, CarAction.LOCK, lockTarget);
+        assertFalse(customLock.wearable());
+        assertFalse(customLock.voice());
+        assertTrue(customLock.automation());
     }
 
     @Test

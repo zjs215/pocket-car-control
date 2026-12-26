@@ -21,7 +21,11 @@ final class ConfirmationCoordinator {
     private static final int OPPO_NOTICE = 4;
     private static final String OPPO_CHANNEL = "oppo_voice_trial";
 
-    record Settings(boolean wearable, boolean voice) {}
+    record Settings(boolean wearable, boolean voice, boolean automation) {
+        Settings(boolean wearable, boolean voice) {
+            this(wearable, voice, false);
+        }
+    }
     record Change(CarAction action, BrandAdapter.Target target, Settings settings) {}
     record VoiceConfirmation(String id, BrandConfig brand, CarAction action, String targetKey,
                              String title, LynkConfirmation toggle, long expiresAt) {}
@@ -99,6 +103,35 @@ final class ConfirmationCoordinator {
 
     static boolean defaultVoice(BrandConfig brand) {
         return false;
+    }
+
+    /**
+     * High-risk physical opening and propulsion actions default to requiring secondary phone
+     * confirmation on NFC / external automation triggers, while routine tap actions (lock/unlock,
+     * climate, defrost, find car, charge port, sentry) dispatch directly after token + keyguard checks.
+     */
+    static boolean isHighRiskAutomationAction(BrandConfig brand, CarAction action, BrandAdapter.Target target) {
+        if (action == null) return true;
+        if (brand == BrandConfig.LYNKCO
+                || action == CarAction.LYNK_UNLOCK
+                || action == CarAction.LYNK_WINDOW
+                || action == CarAction.LYNK_KJCK
+                || action == CarAction.LYNK_CCQK) {
+            if (target == null) return true;
+            return switch (target.category()) {
+                case TRUNK, ENGINE, WINDOW, SUNROOF, OTHER -> true;
+                default -> false;
+            };
+        }
+        return switch (action) {
+            case TRUNK, LI_FRUNK, LI_LEFT, LI_RIGHT, ENGINE, LI_REMOTE,
+                    WINDOW_VENT, WINDOW_OPEN, WINDOW_TOGGLE, SUNROOF -> true;
+            default -> false;
+        };
+    }
+
+    static boolean defaultAutomation(BrandConfig brand, CarAction action, BrandAdapter.Target target) {
+        return isHighRiskAutomationAction(brand, action, target);
     }
 
     static String strictRefreshKey(BrandConfig brand) {
@@ -204,11 +237,25 @@ final class ConfirmationCoordinator {
         return true;
     }
 
-    Settings confirmationSettings(CarAction action, BrandAdapter.Target target) {
-        String key = confirmationKey(action, target);
+    static Settings readConfirmationSettings(SharedPreferences prefs,
+                                             BrandConfig brand,
+                                             CarAction action,
+                                             BrandAdapter.Target target) {
+        String key = confirmationKey(brand, action, target);
+        boolean defWear = defaultWearable(brand, action, target);
+        boolean defVoice = defaultVoice(brand);
+        boolean defAuto = defaultAutomation(brand, action, target);
+        if (prefs == null) {
+            return new Settings(defWear, defVoice, defAuto);
+        }
         return new Settings(
-                prefs.getBoolean(key + ".wearable", defaultWearable(app.brand, action, target)),
-                prefs.getBoolean(key + ".voice", defaultVoice(app.brand)));
+                prefs.getBoolean(key + ".wearable", defWear),
+                prefs.getBoolean(key + ".voice", defVoice),
+                prefs.getBoolean(key + ".automation", defAuto));
+    }
+
+    Settings confirmationSettings(CarAction action, BrandAdapter.Target target) {
+        return readConfirmationSettings(prefs, app.brand, action, target);
     }
 
     boolean saveConfirmationSettings(List<Change> changes) {
@@ -223,7 +270,8 @@ final class ConfirmationCoordinator {
             }
             String key = confirmationKey(change.action(), change.target());
             editor.putBoolean(key + ".wearable", change.settings().wearable())
-                    .putBoolean(key + ".voice", change.settings().voice());
+                    .putBoolean(key + ".voice", change.settings().voice())
+                    .putBoolean(key + ".automation", change.settings().automation());
         }
         editor.apply();
         wearable.clear();

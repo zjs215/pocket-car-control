@@ -138,7 +138,7 @@ final class BrandPackSmoke {
         app.actions.confirmations.setStrictRefreshEnabled(true);
         app.actions.confirmations.saveConfirmationSettings(List.of(
                 new ConfirmationCoordinator.Change(CarAction.LI_REMOTE, control.target(),
-                        new ConfirmationCoordinator.Settings(true, true))));
+                        new ConfirmationCoordinator.Settings(true, true, true))));
         app.setScreen(true, () -> {});
         var result = new String[1];
         app.actions.confirmExternalOnPhone(app.brand, CarAction.LI_REMOTE, control, () -> true, (state, note) -> result[0] = state);

@@ -251,7 +251,7 @@ public final class MainActivity extends Activity {
     private void initControllers() {
         runtimeLogs = new RuntimeLogSectionController(this, app, dialogs, ui,
                 probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast);
-        quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui);
+        quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui, this::openConfirmationSettingsFromAutomation);
         voiceSection = new VoiceSectionController(this, app, dialogs, ui,
                 VOICE_NOTIFICATIONS_REQUEST, new VoiceSectionController.Host() {
             @Override public boolean isResumed() { return resumed; }
@@ -2169,12 +2169,26 @@ public final class MainActivity extends Activity {
         }).show();
     }
 
+    private void openConfirmationSettingsFromAutomation() {
+        if (app.needsBrandSelection() || app.brand.readOnly() || app.widgets == null) {
+            toast("请先在首页绑定并刷新支持控车的官方小组件");
+            return;
+        }
+        List<Map.Entry<CarAction, BrandAdapter.Control>> controls = new ArrayList<>(app.widgets.resolve().entrySet());
+        controls.removeIf(entry -> entry.getValue().target() == null);
+        if (controls.isEmpty()) {
+            toast("请先绑定并刷新官方车控小组件后再配置分动作确认");
+            return;
+        }
+        showControlConfirmationSettings();
+    }
+
     private void showControlConfirmationSettings() {
         List<Map.Entry<CarAction, BrandAdapter.Control>> controls = new ArrayList<>(app.widgets.resolve().entrySet());
         controls.removeIf(entry -> entry.getValue().target() == null);
         if (controls.isEmpty()) return;
         boolean hasVoice = controls.stream().anyMatch(entry -> app.actions.hasVoiceCommand(entry.getKey(), entry.getValue().target()));
-        int switchWidth = dp(70);
+        int switchWidth = hasVoice ? dp(56) : dp(68);
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout fields = column();
         fields.setPadding(dp(20), 0, dp(20), dp(10));
@@ -2182,8 +2196,9 @@ public final class MainActivity extends Activity {
         add(fields, text(ControlPolicy.confirmationDialogTopHint(), 13, MUTED, false), 0);
         LinearLayout heading = row();
         heading.addView(text("动作", 13, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
-        addConfirmationColumn(heading, "穿戴确认", switchWidth);
-        if (hasVoice) addConfirmationColumn(heading, "米家确认", switchWidth);
+        addConfirmationColumn(heading, hasVoice ? "穿戴" : "穿戴确认", switchWidth);
+        if (hasVoice) addConfirmationColumn(heading, "米家", switchWidth);
+        addConfirmationColumn(heading, hasVoice ? "NFC" : "NFC确认", switchWidth);
         add(fields, heading, 8);
 
         List<ConfirmationDraft> drafts = new ArrayList<>();
@@ -2206,7 +2221,8 @@ public final class MainActivity extends Activity {
                 unavailable.setContentDescription(label + "不支持米家语音");
                 line.addView(unavailable, new LinearLayout.LayoutParams(switchWidth, dp(48)));
             }
-            drafts.add(new ConfirmationDraft(action, target, initial, wearable, voice));
+            Switch automation = addConfirmationSwitch(line, label + "NFC与外部自动化确认", initial.automation(), switchWidth);
+            drafts.add(new ConfirmationDraft(action, target, initial, wearable, voice, automation));
             add(fields, line, 0);
         }
         Switch strictRefresh = null;
@@ -2274,7 +2290,11 @@ public final class MainActivity extends Activity {
             for (ConfirmationDraft draft : drafts) {
                 draft.wearable().setChecked(false);
                 if (draft.voice() != null) draft.voice().setChecked(false);
+                draft.automation().setChecked(false);
             }
+            ExternalAutomationManager.setForceConfirmAll(
+                    app.getSharedPreferences("garage", MODE_PRIVATE), false);
+            if (quickTilesSection != null) quickTilesSection.refreshSummary();
             if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
             if (finalForegroundLaunch != null && app.brand.controls != null
                     && ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(app.brand.controls.foregroundLaunch())) {
@@ -2282,6 +2302,7 @@ public final class MainActivity extends Activity {
             }
             saveConfirmationSettings(
                     drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
+            updateScreen();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
             toast("已设为无感直控并立即生效");
         });
@@ -2297,6 +2318,8 @@ public final class MainActivity extends Activity {
                     13, MUTED, false), 4);
         }
         if (hasVoice) add(fields, text("米家语音默认直控；如需二次确认可开启对应动作的米家确认（在手机通知或车控授权中确认，30 秒内有效）。",
+                13, MUTED, false), 4);
+        add(fields, text("NFC 碰一碰与外部自动化独立读取「NFC」列：默认仅尾门、车窗、天窗、启动等高风险动作开启二次确认，常规动作碰一碰直发（若在 NFC 设置中开启「所有控车动作强制弹窗确认」则全局弹窗）。",
                 13, MUTED, false), 4);
         dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
@@ -2332,7 +2355,8 @@ public final class MainActivity extends Activity {
     }
 
     private record ConfirmationDraft(CarAction action, BrandAdapter.Target target,
-                                     ConfirmationCoordinator.Settings initial, Switch wearable, Switch voice) {}
+                                     ConfirmationCoordinator.Settings initial,
+                                     Switch wearable, Switch voice, Switch automation) {}
 
     private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch strictRefresh,
                                           Switch switchStateCheck, Switch foregroundLaunch) {
@@ -2340,7 +2364,8 @@ public final class MainActivity extends Activity {
         boolean enabledVoice = false;
         for (ConfirmationDraft draft : drafts) {
             boolean voice = draft.voice() == null ? draft.initial().voice() : draft.voice().isChecked();
-            var settings = new ConfirmationCoordinator.Settings(draft.wearable().isChecked(), voice);
+            var settings = new ConfirmationCoordinator.Settings(
+                    draft.wearable().isChecked(), voice, draft.automation().isChecked());
             if (settings.equals(draft.initial())) continue;
             changes.add(new ConfirmationCoordinator.Change(draft.action(), draft.target(), settings));
             enabledVoice |= voice && !draft.initial().voice();

@@ -27,12 +27,23 @@ final class QuickTilesSectionController {
     private final GarageApp app;
     private final ThemeDialogs dialogs;
     private final PhoneUiKit ui;
+    private final Runnable openConfirmationSettings;
+    private Runnable refreshAutomationSubtitle;
 
     QuickTilesSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui) {
+        this(activity, app, dialogs, ui, null);
+    }
+
+    QuickTilesSectionController(Activity activity,
+                                GarageApp app,
+                                ThemeDialogs dialogs,
+                                PhoneUiKit ui,
+                                Runnable openConfirmationSettings) {
         this.activity = activity;
         this.app = app;
         this.dialogs = dialogs;
         this.ui = ui;
+        this.openConfirmationSettings = openConfirmationSettings;
     }
 
     LinearLayout buildPanel() {
@@ -56,7 +67,7 @@ final class QuickTilesSectionController {
         android.content.SharedPreferences garagePrefs =
                 app.getSharedPreferences("garage", android.content.Context.MODE_PRIVATE);
         TextView[] automationRowRef = new TextView[1];
-        Runnable refreshAutomationSubtitle = () -> {
+        refreshAutomationSubtitle = () -> {
             if (automationRowRef[0] != null) {
                 automationRowRef[0].setText(ExternalAutomationManager.settingsRowSubtitle(garagePrefs));
             }
@@ -66,8 +77,14 @@ final class QuickTilesSectionController {
                 "NFC 碰一碰与外部自动化",
                 ExternalAutomationManager.settingsRowSubtitle(garagePrefs),
                 () -> ExternalAutomationManager.showSettingsDialog(
-                        activity, app, dialogs, ui, refreshAutomationSubtitle));
+                        activity, app, dialogs, ui, refreshAutomationSubtitle, openConfirmationSettings));
         return card;
+    }
+
+    void refreshSummary() {
+        if (refreshAutomationSubtitle != null) {
+            refreshAutomationSubtitle.run();
+        }
     }
 
     void openQuickTilesPicker() {

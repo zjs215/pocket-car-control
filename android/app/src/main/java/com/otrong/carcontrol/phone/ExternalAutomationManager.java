@@ -317,7 +317,7 @@ final class ExternalAutomationManager {
         if (refreshOnly) return false;
         if (forceConfirmAll) return true;
         if (actionConfirmSettings == null) return true;
-        return actionConfirmSettings.wearable() || actionConfirmSettings.voice();
+        return actionConfirmSettings.automation();
     }
 
     static boolean tryConsumeRateLimitWindow(long nowElapsedMs) {
@@ -353,7 +353,7 @@ final class ExternalAutomationManager {
         if (!isEnabled(prefs)) return "默认关闭 · 支持本机随机口令校验与写入 NFC 车控贴纸";
         return isForceConfirmAll(prefs)
                 ? "已开启 · 每次均需弹窗二次确认"
-                : "已开启 · 遵循车控授权二次确认策略";
+                : "已开启 · 按「授权确认」NFC 独立开关执行（高风险默认确认）";
     }
 
     static void showSettingsDialog(Activity activity,
@@ -361,6 +361,15 @@ final class ExternalAutomationManager {
                                    ThemeDialogs dialogs,
                                    PhoneUiKit ui,
                                    Runnable onChanged) {
+        showSettingsDialog(activity, app, dialogs, ui, onChanged, null);
+    }
+
+    static void showSettingsDialog(Activity activity,
+                                   GarageApp app,
+                                   ThemeDialogs dialogs,
+                                   PhoneUiKit ui,
+                                   Runnable onChanged,
+                                   Runnable openConfirmationSettings) {
         if (activity == null || app == null) return;
         SharedPreferences prefs = app.getSharedPreferences("garage", Context.MODE_PRIVATE);
         ensureToken(prefs);
@@ -388,13 +397,22 @@ final class ExternalAutomationManager {
         LinearLayout confirmRow = ui.row();
         LinearLayout confirmLabels = ui.column();
         ui.add(confirmLabels, ui.text("所有控车动作强制弹窗确认", 15, PhoneUiKit.INK, true), 0);
-        ui.add(confirmLabels, ui.text("关闭时自动遵循首页「授权确认」分动作开关（无感直控动作碰一碰直发）", 12, PhoneUiKit.MUTED, false), 2);
+        ui.add(confirmLabels, ui.text("关闭时按首页「车控授权 → 授权确认」的「NFC」列独立开关执行（默认仅尾门、车窗、天窗、启动等高风险动作需确认，常规动作碰一碰直发）", 12, PhoneUiKit.MUTED, false), 2);
         confirmRow.addView(confirmLabels, new LinearLayout.LayoutParams(0, -2, 1));
         Switch forceConfirmSwitch = ui.styledSwitch("所有控车动作强制弹窗确认");
         forceConfirmSwitch.setMinimumHeight(ui.dp(48));
         forceConfirmSwitch.setChecked(isForceConfirmAll(prefs));
         confirmRow.addView(forceConfirmSwitch, new LinearLayout.LayoutParams(-2, -2));
         ui.add(container, confirmRow, 12);
+
+        AlertDialog[] dialogRef = new AlertDialog[1];
+        if (openConfirmationSettings != null && !app.brand.readOnly()) {
+            Button perActionConfirmBtn = ui.button("按动作配置 NFC 二次确认（授权确认）", () -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                openConfirmationSettings.run();
+            });
+            ui.add(container, perActionConfirmBtn, 8);
+        }
 
         TextView tokenText = ui.text("", 13, PhoneUiKit.INK, false);
         Runnable refreshTokenCopy = () -> tokenText.setText("本机安全口令：" + maskToken(readToken(prefs)));
@@ -447,7 +465,7 @@ final class ExternalAutomationManager {
             if (onChanged != null) onChanged.run();
         });
 
-        dialogs.builder()
+        dialogRef[0] = dialogs.builder()
                 .setTitle("NFC 碰一碰与外部自动化")
                 .setView(scroll)
                 .setPositiveButton("完成", null)
