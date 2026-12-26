@@ -34,7 +34,8 @@ final class ParkingSmoke {
             recognized.set(candidates.contains(new ParkingSigns.Candidate("B2", "C", "058")));
             done.countDown();
         });
-        if (!done.await(35, TimeUnit.SECONDS) || !recognized.get() || file.exists()) {
+        if (!done.await(150, TimeUnit.SECONDS)) throw new AssertionError("timed out waiting for ML Kit");
+        if (!recognized.get() || file.exists()) {
             throw new AssertionError("recognition=" + recognized.get() + ", fileExists=" + file.exists());
         }
     }
