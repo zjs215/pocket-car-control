@@ -11,6 +11,28 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class SmartVehicleAlertsTest {
+    @Test public void departureRequiresSameVehicleCardAndRoundInsideWindow() {
+        String a = SmartVehicleAlerts.scope("vehicle-a");
+        String b = SmartVehicleAlerts.scope("vehicle-b");
+        var first = new SmartVehicleAlerts.Departure(a, 5, 1000);
+        assertTrue(first.matches(a, 5, 181000, 3));
+        assertFalse(first.matches(b, 5, 181000, 3));
+        assertFalse(first.matches(a, 6, 181000, 3));
+        assertFalse(first.matches(a, 5, 180999, 3));
+        assertFalse(first.matches(a, 5, 901001, 3));
+        assertFalse(first.equals(new SmartVehicleAlerts.Departure(a, 5, 2000)));
+        assertFalse(new SmartVehicleAlerts.Departure("", 5, 1000).matches("", 5, 181000, 3));
+    }
+
+    @Test public void onlyUnambiguousBrandSettingsAreReused() {
+        var old = new SmartVehicleAlerts.Config(true, 2, true, 25, "00:11:22:33:44:55", "test");
+        assertEquals(old, SmartVehicleAlerts.migrateConfig(old, 1));
+        var review = SmartVehicleAlerts.migrateConfig(old, 2);
+        assertFalse(review.anyEnabled());
+        assertTrue(review.carAudioAddress().isEmpty());
+        assertTrue(review.carAudioName().isEmpty());
+        assertEquals(25, review.lowBatteryThreshold());
+    }
 
     @Test
     public void configSanitizesDelayThresholdAndMacAddress() {
