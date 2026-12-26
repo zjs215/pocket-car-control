@@ -1,6 +1,6 @@
 <template>
   <stack class="page">
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @swipe="onHomeScrollSwipe">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -95,7 +95,7 @@
         </div>
       </div>
     </scroll>
-    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @swipe="onHomeScrollSwipe">
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">

@@ -66,6 +66,11 @@ const TRIGGER_LONG_PRESS = 'long_press'
 const HOLD_STEP_MS = 140
 const HOLD_STEPS = 5
 const HOLD_SLOP_PX = 12
+const HOME_LEFT_SWIPE_MIN_PX = 48
+const HOME_VERTICAL_SWIPE_MIN_PX = 46
+const HOME_EDGE_BACK_GUARD_PX = 32
+const HOME_SWIPE_MAX_DURATION_MS = 700
+const HOME_SWIPE_AXIS_RATIO = 1.5
 const AUTO_EXIT_KEY = 'auto-exit'
 const AUTO_EXIT_MIN_SECONDS = 10
 const AUTO_EXIT_MAX_SECONDS = 60
@@ -757,6 +762,7 @@ export function createGaragePage(options = {}) {
     this.triggerLoaded = false
     this.holdTimer = null
     this.holdSession = null
+    this.homeTouchGesture = null
     this.suppressTileClickUntil = 0
     this.startTimer = null
     this.openTimer = null
@@ -2163,6 +2169,7 @@ export function createGaragePage(options = {}) {
   },
 
   stopSession() {
+    this.homeTouchGesture = null
     this.cancelHold()
     this.clearControlsPull()
     this.clearVehicleWait()
@@ -2587,6 +2594,7 @@ export function createGaragePage(options = {}) {
   },
 
   handleHomeLeftSwipe() {
+    this.homeTouchGesture = null
     if (this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
     this.cancelHold()
     this.clearControlsPull()
@@ -2607,6 +2615,7 @@ export function createGaragePage(options = {}) {
   },
 
   handleSinglePageVerticalSwipe(direction) {
+    this.homeTouchGesture = null
     if (this.homePhase !== 'ready' || this.useTwoPageShell || this.isHomeGestureBlocked()) return false
     if (!this.canSwitchVehicles || !this.handshakeComplete) return false
     this.cancelHold()
@@ -2618,19 +2627,72 @@ export function createGaragePage(options = {}) {
     return this.openVehiclePicker(offset)
   },
 
-  onHomeScrollSwipe(event) {
-    if (event && event.direction === 'left') {
-      this.handleHomeLeftSwipe()
-    }
+  readTouchCoordinates(touch) {
+    if (!touch || typeof touch !== 'object') return null
+    const rawX = touch.clientX !== undefined ? touch.clientX : (touch.pageX !== undefined ? touch.pageX : touch.offsetX)
+    const rawY = touch.clientY !== undefined ? touch.clientY : (touch.pageY !== undefined ? touch.pageY : touch.offsetY)
+    const x = Number(rawX)
+    const y = Number(rawY)
+    if (!isFinite(x) || !isFinite(y)) return null
+    return { x, y }
   },
 
-  onFixedSingleHomeSwipe(event) {
-    if (!event) return
-    if (event.direction === 'left') {
-      this.handleHomeLeftSwipe()
-    } else if (event.direction === 'up' || event.direction === 'down') {
-      this.handleSinglePageVerticalSwipe(event.direction)
+  extractEndTouchPoint(event, preferredId = null) {
+    const list = (event && event.changedTouches && event.changedTouches.length ? event.changedTouches : null)
+      || (event && event.touches && event.touches.length ? event.touches : null)
+    if (!list) return null
+    if (preferredId !== null && preferredId !== undefined) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].identifier === preferredId) return list[i]
+      }
     }
+    return list[0] || null
+  },
+
+  startHomeTouchGesture(event, allowVertical) {
+    this.homeTouchGesture = null
+    if (this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
+    if (event && event.touches && event.touches.length > 1) return false
+    const touch = this.extractTouchPoint(event)
+    const pt = this.readTouchCoordinates(touch)
+    if (!pt) return false
+    if (pt.x >= 0 && pt.x <= HOME_EDGE_BACK_GUARD_PX) return false
+    const id = touch && touch.identifier !== undefined ? touch.identifier : 0
+    this.homeTouchGesture = { id, startX: pt.x, startY: pt.y, startedAt: Date.now(), allowVertical: !!allowVertical }
+    return true
+  },
+
+  onHomeScrollTouchStart(event) {
+    return this.startHomeTouchGesture(event, false)
+  },
+
+  onFixedHomeTouchStart(event) {
+    return this.startHomeTouchGesture(event, true)
+  },
+
+  onHomeTouchCancel() {
+    this.homeTouchGesture = null
+  },
+
+  onHomeTouchEnd(event) {
+    const gesture = this.homeTouchGesture
+    this.homeTouchGesture = null
+    if (!gesture || this.homePhase !== 'ready' || this.isHomeGestureBlocked()) return false
+    if (Date.now() - gesture.startedAt > HOME_SWIPE_MAX_DURATION_MS) return false
+    const touch = this.extractEndTouchPoint(event, gesture.id)
+    const pt = this.readTouchCoordinates(touch)
+    if (!pt) return false
+    const dx = pt.x - gesture.startX
+    const dy = pt.y - gesture.startY
+    const absDx = Math.abs(dx)
+    const absDy = Math.abs(dy)
+    if (dx <= -HOME_LEFT_SWIPE_MIN_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
+      return this.handleHomeLeftSwipe()
+    }
+    if (gesture.allowVertical && !this.useTwoPageShell && absDy >= HOME_VERTICAL_SWIPE_MIN_PX && absDy >= absDx * HOME_SWIPE_AXIS_RATIO) {
+      return this.handleSinglePageVerticalSwipe(dy < 0 ? 'up' : 'down')
+    }
+    return false
   },
 
   selectVehicleFromPicker(targetId) {
@@ -2821,9 +2883,13 @@ export function createGaragePage(options = {}) {
       session.step += 1
       if (session.step < HOLD_STEPS) {
         this.holdProgress = Math.min(96, Math.round(16 + (84 * session.step) / HOLD_STEPS))
+        if (this.holdProgress >= 35) {
+          this.homeTouchGesture = null
+        }
         this.scheduleHoldStep(session)
         return
       }
+      this.homeTouchGesture = null
       session.completed = true
       this.holdingAction = ''
       this.holdProgress = 0
@@ -2877,12 +2943,13 @@ export function createGaragePage(options = {}) {
   },
 
   onTileClick(action) {
-    if (this.triggerMode !== TRIGGER_LONG_PRESS) {
-      this.select(action, false)
-      return
-    }
+    if (this.vehiclePickerOpen || this.settingsOpen) return
     if (Date.now() <= this.suppressTileClickUntil) {
       this.suppressTileClickUntil = 0
+      return
+    }
+    if (this.triggerMode !== TRIGGER_LONG_PRESS) {
+      this.select(action, false)
       return
     }
     if (!this.canChargeAction(action)) {

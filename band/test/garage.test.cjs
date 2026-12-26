@@ -4129,7 +4129,19 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   // Vertical swipe helper must NOT hijack two-page vertical swiper
   assert.equal(roundDual.page.handleSinglePageVerticalSwipe('up'), false)
 
-  roundDual.page.onHomeScrollSwipe({ direction: 'left' })
+  // Home DOM must never register @swipe (which blocks Vela system right-swipe exit to watchface)
+  const dualHomeNodes = walk([roundDual.render()])
+  assert.equal(dualHomeNodes.some(node => node.events && node.events.swipe), false)
+  assert.equal(roundDual.page.onBackPress(), false)
+
+  // Right-swipe on home screen is untouched (returns false) so Vela system exits to watchface
+  roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 1, clientX: 60, clientY: 220 }] })
+  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 1, clientX: 240, clientY: 224 }] }), false)
+  assert.equal(roundDual.page.settingsOpen, false)
+
+  // Left-swipe via touchstart/touchend opens Settings directly under minimalist dial
+  roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 2, clientX: 320, clientY: 220 }] })
+  assert.equal(roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 180, clientY: 226 }] }), true)
   assert.equal(roundDual.page.settingsOpen, true)
   assert.equal(roundDual.page.gestureSettingsOverride, true)
   // Background status poll with dial.settings=false must NOT kick user out of gesture-opened Settings
@@ -4172,7 +4184,8 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   assert.equal(roundDual.page.canSwitchVehicles, true)
   roundDual.page.onWatchPageChange({ index: 1 })
   assert.equal(roundDual.page.watchPage, 1)
-  roundDual.page.onHomeScrollSwipe({ direction: 'left' })
+  roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 3, clientX: 320, clientY: 230 }] })
+  roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] })
   assert.equal(roundDual.page.vehiclePickerOpen, true)
   assert.equal(roundDual.page.pickerFocusId, 'veh_2')
   assert.equal(roundDual.page.vehicles[0].badgeText, '当前')
@@ -4190,7 +4203,8 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
 
   // Reopen drawer on Page 0 -> tap '进入设置' reaches Settings in 2 steps even when dial.settings=false
   roundDual.page.onWatchPageChange({ index: 0 })
-  roundDual.page.onHomeScrollSwipe({ direction: 'left' })
+  roundDual.page.onHomeScrollTouchStart({ touches: [{ identifier: 3, clientX: 320, clientY: 230 }] })
+  roundDual.page.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 170, clientY: 234 }] })
   assert.equal(roundDual.page.vehiclePickerOpen, true)
   roundDual.page.openSettingsFromPicker()
   assert.equal(roundDual.page.vehiclePickerOpen, false)
@@ -4236,13 +4250,27 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
     vehicle: { totalKm: 1308, updatedAt: 1700001420000, updatedLabel: '10:05' }
   })
   assert.equal(roundSingle.page.useTwoPageShell, false)
-  roundSingle.page.onFixedSingleHomeSwipe({ direction: 'up' })
+  assert.equal(walk([roundSingle.render()]).some(node => node.events && node.events.swipe), false)
+
+  roundSingle.page.onFixedHomeTouchStart({ touches: [{ identifier: 4, clientX: 233, clientY: 280 }] })
+  assert.equal(roundSingle.page.onHomeTouchEnd({ changedTouches: [{ identifier: 4, clientX: 236, clientY: 160 }] }), true)
   assert.equal(roundSingle.page.vehiclePickerOpen, true)
   assert.equal(roundSingle.page.pickerFocusId, 'veh_2')
   roundSingle.page.closeVehiclePicker()
 
-  roundSingle.page.onFixedSingleHomeSwipe({ direction: 'down' })
+  roundSingle.page.onFixedHomeTouchStart({ touches: [{ identifier: 5, clientX: 233, clientY: 150 }] })
+  assert.equal(roundSingle.page.onHomeTouchEnd({ changedTouches: [{ identifier: 5, clientX: 230, clientY: 270 }] }), true)
   assert.equal(roundSingle.page.vehiclePickerOpen, true)
   assert.equal(roundSingle.page.pickerFocusId, 'veh_3')
   roundSingle.page.closeVehiclePicker()
+
+  // Long-press hold >= 35% invalidates homeTouchGesture so touchend bubble never opens drawer
+  roundSingle.page.triggerMode = 'long_press'
+  roundSingle.page.onFixedHomeTouchStart({ touches: [{ identifier: 6, clientX: 280, clientY: 240 }] })
+  roundSingle.page.onTileTouchStart('lock', { touches: [{ identifier: 6, clientX: 280, clientY: 240 }] })
+  roundSingle.advance(300)
+  assert.ok(roundSingle.page.holdProgress >= 35)
+  roundSingle.page.onTileTouchEnd({ changedTouches: [{ identifier: 6, clientX: 140, clientY: 242 }] })
+  assert.equal(roundSingle.page.onHomeTouchEnd({ changedTouches: [{ identifier: 6, clientX: 140, clientY: 242 }] }), false)
+  assert.equal(roundSingle.page.vehiclePickerOpen, false)
 })

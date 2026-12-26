@@ -961,6 +961,21 @@ final class WatchProtocol {
         return shouldInterceptBack(hasConfirm, false, settingsOpen, twoPageShell, currentPage);
     }
 
+    enum EdgeRightSwipeOutcome {
+        NONE,
+        NAVIGATE_BACK,
+        EXIT_ACTIVITY
+    }
+
+    static EdgeRightSwipeOutcome resolveHomeEdgeRightSwipe(boolean hasBackTarget, float startX,
+                                                           float dx, float absDy,
+                                                           int edgeLimitPx, int minSwipePx) {
+        if (startX > edgeLimitPx || dx <= minSwipePx || dx <= absDy * 1.8f) {
+            return EdgeRightSwipeOutcome.NONE;
+        }
+        return hasBackTarget ? EdgeRightSwipeOutcome.NAVIGATE_BACK : EdgeRightSwipeOutcome.EXIT_ACTIVITY;
+    }
+
     static boolean shouldInterceptBack(boolean hasConfirm, boolean vehiclePickerOpen,
                                        boolean settingsOpen, boolean twoPageShell, int currentPage) {
         return hasConfirm || vehiclePickerOpen || settingsOpen || (twoPageShell && currentPage > 0);

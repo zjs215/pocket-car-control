@@ -14,6 +14,36 @@ export const HOLD_STEPS = 5
 export const TIER3_CONFIRM_TOKEN = '__tier3_confirm_vehicle_switch__'
 export const TIER3_CONFIRM_ACTION = '__confirm_vehicle_switch__'
 export const GESTURE_HOLD_LOCK_PROGRESS = 35
+export const HOME_LEFT_SWIPE_MIN_PX = 64
+export const HOME_VERTICAL_SWIPE_MIN_PX = 60
+export const HOME_EDGE_BACK_GUARD_PX = 40
+export const HOME_SWIPE_MAX_DURATION_MS = 700
+export const HOME_SWIPE_AXIS_RATIO = 1.5
+
+export function extractWearTouchPoint(evt, preferredId, preferChanged) {
+  if (!evt || typeof evt !== 'object') return null
+  const primary = preferChanged ? evt.changedTouches : evt.touches
+  const secondary = preferChanged ? evt.touches : evt.changedTouches
+  const list = (primary && primary.length > 0 ? primary : null) ||
+    (secondary && secondary.length > 0 ? secondary : null)
+  if (!list) return null
+  if (preferredId !== undefined && preferredId !== null) {
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].identifier === preferredId) return list[i]
+    }
+  }
+  return list[0] || null
+}
+
+function readWearTouchXY(touch) {
+  if (!touch || typeof touch !== 'object') return null
+  const rawX = touch.clientX !== undefined ? touch.clientX : (touch.pageX !== undefined ? touch.pageX : touch.offsetX)
+  const rawY = touch.clientY !== undefined ? touch.clientY : (touch.pageY !== undefined ? touch.pageY : touch.offsetY)
+  const x = Number(rawX)
+  const y = Number(rawY)
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x: x, y: y }
+}
 export const DEFAULT_CONFIRM_DISABLE_HINT = '可在手机「车控授权 → 授权确认」关闭二次确认'
 
 export const ACTIONS = [
@@ -395,6 +425,8 @@ export function createWearGarageSession(options) {
   let pickerFocusId = view.pickerFocusId || ''
   let gestureSettingsOverride = false
   let switchingVehicleId = ''
+  let homeTouchSession = null
+  let suppressTapSlotUntil = 0
   let pendingReq = null
   let autoExecuteAction = ''
   let requestTimer = null
@@ -1476,6 +1508,7 @@ export function createWearGarageSession(options) {
   }
 
   function leaveForeground() {
+    homeTouchSession = null
     visible = false
     clearHold()
     autoExecuteAction = ''
@@ -1613,19 +1646,23 @@ export function createWearGarageSession(options) {
 
   function handleHomeLeftSwipe() {
     renewKeepScreenOn()
+    homeTouchSession = null
     if (isHomeGestureBlocked()) return false
     clearHold()
     if (vehicles.length >= 2 && isTransportOnline() && handshakeDone) {
+      suppressTapSlotUntil = clock() + 500
       pulseShort()
       return openVehiclePicker(1)
     }
     if (!isLite) {
+      suppressTapSlotUntil = clock() + 500
       gestureSettingsOverride = true
       pulseShort()
       openSettings()
       return true
     }
     if (vehicles.length >= 2) {
+      suppressTapSlotUntil = clock() + 500
       return openVehiclePicker(1)
     }
     return false
@@ -1633,12 +1670,53 @@ export function createWearGarageSession(options) {
 
   function handleSinglePageVerticalSwipe(direction) {
     renewKeepScreenOn()
+    homeTouchSession = null
     if (twoPage || isHomeGestureBlocked()) return false
     if (vehicles.length < 2) return false
     clearHold()
+    suppressTapSlotUntil = clock() + 500
     const offset = direction === 'down' ? -1 : 1
     pulseShort()
     return openVehiclePicker(offset)
+  }
+
+  function onHomeTouchStart(evt) {
+    homeTouchSession = null
+    if (isHomeGestureBlocked()) return false
+    if (evt && evt.touches && evt.touches.length > 1) return false
+    const touch = extractWearTouchPoint(evt, null, false)
+    const pt = readWearTouchXY(touch)
+    if (!pt) return false
+    if (pt.x >= 0 && pt.x <= HOME_EDGE_BACK_GUARD_PX) return false
+    const id = touch && touch.identifier !== undefined ? touch.identifier : 0
+    homeTouchSession = { id: id, startX: pt.x, startY: pt.y, startedAt: clock() }
+    return true
+  }
+
+  function onHomeTouchEnd(evt) {
+    const sessionTouch = homeTouchSession
+    homeTouchSession = null
+    if (!sessionTouch || isHomeGestureBlocked()) return false
+    const elapsed = clock() - sessionTouch.startedAt
+    if (elapsed > HOME_SWIPE_MAX_DURATION_MS) return false
+    const touch = extractWearTouchPoint(evt, sessionTouch.id, true)
+    const pt = readWearTouchXY(touch)
+    if (!pt) return false
+    const dx = pt.x - sessionTouch.startX
+    const dy = pt.y - sessionTouch.startY
+    const absDx = Math.abs(dx)
+    const absDy = Math.abs(dy)
+    if (dx <= -HOME_LEFT_SWIPE_MIN_PX && absDx >= absDy * HOME_SWIPE_AXIS_RATIO) {
+      return handleHomeLeftSwipe()
+    }
+    if (!twoPage && absDy >= HOME_VERTICAL_SWIPE_MIN_PX && absDy >= absDx * HOME_SWIPE_AXIS_RATIO) {
+      return handleSinglePageVerticalSwipe(dy < 0 ? 'up' : 'down')
+    }
+    return false
+  }
+
+  function onHomeTouchCancel() {
+    homeTouchSession = null
   }
 
   function selectVehicle(targetId) {
@@ -1751,6 +1829,11 @@ export function createWearGarageSession(options) {
 
   function tapSlot(actionId) {
     renewKeepScreenOn()
+    if (view.vehiclePickerOpen || view.settingsOpen) return
+    if (suppressTapSlotUntil > 0 && clock() <= suppressTapSlotUntil) {
+      suppressTapSlotUntil = 0
+      return
+    }
     if (switchingVehicleId) {
       showToast('正在切换车辆，请稍候')
       return
@@ -1800,6 +1883,9 @@ export function createWearGarageSession(options) {
         if (!visible || view.holdingAction !== actionId) return
         holdStep += 1
         view.holdProgress = Math.min(99, Math.round((100 * holdStep) / HOLD_STEPS))
+        if (view.holdProgress >= GESTURE_HOLD_LOCK_PROGRESS) {
+          homeTouchSession = null
+        }
         if (holdStep >= HOLD_STEPS && clock() - startedAt >= HOLD_STEP_MS * HOLD_STEPS) {
           clearHold()
           pulseShort()
@@ -1984,6 +2070,9 @@ export function createWearGarageSession(options) {
     openSettingsFromPicker: openSettingsFromPicker,
     handleHomeLeftSwipe: handleHomeLeftSwipe,
     handleSinglePageVerticalSwipe: handleSinglePageVerticalSwipe,
+    onHomeTouchStart: onHomeTouchStart,
+    onHomeTouchEnd: onHomeTouchEnd,
+    onHomeTouchCancel: onHomeTouchCancel,
     selectVehicle: selectVehicle,
     cycleNextVehicle: cycleNextVehicle,
     tapSlot: tapSlot,

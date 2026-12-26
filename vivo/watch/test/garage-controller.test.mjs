@@ -1713,3 +1713,71 @@ test('lockedQueueRemainingMs status sync clears or extends waitingUnlockCancelab
   h.controller.onConnectionChange(false)
   assert.equal(h.getRender().toastText, '取消未送达，请在手机核对')
 })
+
+test('BlueOS touch-based home gesture recognizer preserves right-swipe exit, guards left edge, and suppresses post-swipe tap', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    phoneApp: '1.0.2',
+    protocol: 1,
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    features: ['confirm', 'cancel', 'refresh', 'switch_vehicle']
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_1',
+    vehicleName: '深蓝 S07',
+    vehicles: [
+      { id: 'veh_1', name: '深蓝 S07', type: 'car', metric: '480 km' },
+      { id: 'veh_2', name: '九号 M95c', type: 'two_wheel', metric: '68 km' }
+    ],
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700005100000, updatedLabel: '刚刚' }
+  })
+
+  // 1) Left-edge start (x <= 40) and right-swipe (dx > 0) return false without side effects
+  assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 0, clientX: 24, clientY: 220 }] }), false)
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 0, clientX: 260, clientY: 220 }] }), false)
+  assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 1, clientX: 90, clientY: 220 }] }), true)
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 1, clientX: 280, clientY: 225 }] }), false)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+
+  // 2) Left-swipe via touchstart + touchend opens drawer and suppresses trailing tapSlot
+  const outboundBefore = h.outbound.length
+  assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 2, clientX: 340, clientY: 230 }] }), true)
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 2, clientX: 210, clientY: 236 }] }), true)
+  assert.equal(h.getRender().vehiclePickerOpen, true)
+  assert.equal(h.getRender().pickerFocusId, 'veh_2')
+  h.controller.tapSlot('lock')
+  assert.equal(h.outbound.length, outboundBefore, 'trailing click after swipe must not dispatch prepare')
+  h.controller.closeVehiclePicker()
+
+  // 3) Single-page vertical touch swipe selects prev/next vehicle; two-page mode ignores vertical touch swipe
+  h.controller.setTwoPageEnabled(false)
+  assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 3, clientX: 233, clientY: 140 }] }), true)
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 3, clientX: 236, clientY: 250 }] }), true)
+  assert.equal(h.getRender().vehiclePickerOpen, true)
+  h.controller.closeVehiclePicker()
+
+  // 4) Long-press >= 35% clears homeTouchSession so releasing finger horizontally after hold lock does not open drawer
+  h.controller.setLongPressEnabled(true)
+  assert.equal(h.controller.onHomeTouchStart({ touches: [{ identifier: 4, clientX: 320, clientY: 240 }] }), true)
+  h.controller.holdStart('lock')
+  h.advance(300)
+  assert.ok(h.getRender().holdProgress >= 35)
+  h.controller.holdCancel()
+  assert.equal(h.controller.onHomeTouchEnd({ changedTouches: [{ identifier: 4, clientX: 150, clientY: 242 }] }), false)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+})
