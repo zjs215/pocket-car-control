@@ -70,6 +70,22 @@ export function isValidVehicleId(value) {
   return typeof value === 'string' && VEHICLE_ID_RE.test(value)
 }
 
+function parkingCard(vehicle, owner) {
+  const raw = vehicle && vehicle.parking
+  if (!isValidVehicleId(owner) || !raw || typeof raw.spot !== 'string' ||
+      typeof raw.at !== 'number' || !(raw.at > 0 && raw.at < 8640000000000000)) return null
+  const spot = raw.spot.trim().replace(/\s+/g, ' ').slice(0, 20)
+  if (!spot) return null
+  const note = typeof raw.note === 'string' ? raw.note.trim().replace(/\s+/g, ' ').slice(0, 18) : ''
+  return { spot: spot, at: raw.at, note: note }
+}
+
+function parkingTime(at) {
+  const date = new Date(at)
+  return (date.getMonth() + 1) + '/' + date.getDate() + ' ' +
+    ('0' + date.getHours()).slice(-2) + ':' + ('0' + date.getMinutes()).slice(-2)
+}
+
 export function normalizeVehicleType(value) {
   return value === 'two_wheel' ? 'two_wheel' : 'car'
 }
@@ -416,6 +432,7 @@ export function createWearGarageSession(options) {
   let controlNotice = ''
   let compatibilityError = ''
   let hasVehicleReading = false
+  let parking = null
 
   function nextId(prefix) {
     const id = prefix + '_' + String(seq) + '_' + String(clock() % 1000000)
@@ -496,6 +513,7 @@ export function createWearGarageSession(options) {
       ? (baseTitle + '（共 ' + String(vehicles.length) + ' 辆）')
       : baseTitle
 
+    view.parkingSpot = parking && !compatibilityError && !vehicleGuard && !switchingVehicleId ? parking.spot : ''
     refreshPlatformAppearance({
       activeTheme: activeTheme,
       followPhoneTheme: followPhoneTheme,
@@ -506,8 +524,25 @@ export function createWearGarageSession(options) {
   function emit() {
     refreshAppearanceState()
     const snapshot = Object.assign({}, view)
+    // Decorate presentation only. A parking note never counts as a vehicle reading.
+    if (snapshot.parkingSpot) {
+      const detail = parkingTime(parking.at) + (parking.note ? ' · ' + parking.note : '')
+      if (snapshot.needsSetupCard) {
+        snapshot.setupTitle = '停车 ' + parking.spot
+        snapshot.setupHint = detail
+      }
+      if (snapshot.isCached || !isTransportOnline() || !handshakeDone || statusMisses >= 3) {
+        snapshot.updatedText = 'P ' + parking.spot + ' · ' + detail
+      }
+    }
     cloneExtraViewArrays(snapshot)
     onRender(snapshot)
+  }
+
+  function discardParking() {
+    if (!parking) return
+    parking = null
+    onSaveSnapshot({})
   }
 
   function savePrefs() {
@@ -544,6 +579,7 @@ export function createWearGarageSession(options) {
 
   function applyCachedSnapshotObject(parsed) {
     if (!parsed || typeof parsed !== 'object' || handshakeDone) return false
+    if (vehicleId && parsed.vehicleId && vehicleId !== parsed.vehicleId) return false
     if (typeof parsed.brand === 'string' && parsed.brand) brand = parsed.brand
     if (isValidVehicleId(parsed.vehicleId)) {
       vehicleId = parsed.vehicleId
@@ -564,8 +600,9 @@ export function createWearGarageSession(options) {
       }).slice(0, maxHomeActions(brand, dialConfig))
     }
     const formatted = formatVehicleDisplay(parsed.vehicle, brand, dialConfig, vehicleType)
-    if (!formatted.hasReading) return false
-    hasVehicleReading = true
+    parking = parkingCard(parsed.vehicle, parsed.vehicleId)
+    if (!formatted.hasReading && !parking) return false
+    hasVehicleReading = formatted.hasReading
     view.heroValue = formatted.heroValue
     view.heroUnit = formatted.heroUnit
     view.energyItems = formatted.energyItems
@@ -922,6 +959,8 @@ export function createWearGarageSession(options) {
   }
 
   function applyStatePayload(msg) {
+    if ((msg.brand && msg.brand !== brand) ||
+        (isValidVehicleId(msg.vehicleId) && msg.vehicleId !== vehicleId)) discardParking()
     if (typeof msg.brand === 'string') brand = msg.brand
     if (typeof msg.brandName === 'string') brandName = msg.brandName
     if (isValidVehicleId(msg.vehicleId)) {
@@ -966,7 +1005,15 @@ export function createWearGarageSession(options) {
       view.motion = formatted.motion
       view.isCached = !!msg.vehicleCached
       view.updatedText = (view.isCached ? '缓存 · ' : '') + formatted.updatedLabel
-      if (formatted.hasReading && !vehicleGuard) vehicleToPersist = msg.vehicle
+      const next = !vehicleGuard && msg.mode !== 'demo' ? parkingCard(msg.vehicle, msg.vehicleId) : null
+      if ((formatted.hasReading || next) && !vehicleGuard) {
+        vehicleToPersist = Object.assign({}, msg.vehicle)
+        if (next) vehicleToPersist.parking = next
+        else delete vehicleToPersist.parking
+      } else if (!next) {
+        discardParking()
+      }
+      parking = next
     }
 
     const limit = maxHomeActions(brand, dialConfig)
@@ -1159,6 +1206,7 @@ export function createWearGarageSession(options) {
       }
 
       if (brandChanged || vehicleChanged) {
+        discardParking()
         clearHold()
         autoExecuteAction = ''
         if (hasBrand) brand = msg.brand
@@ -1286,6 +1334,8 @@ export function createWearGarageSession(options) {
     if (msg.type === 'hello-reply') {
       statusMisses = 0
       compatibilityError = checkCompatibility(msg)
+      if ((msg.brand && msg.brand !== brand) ||
+          (isValidVehicleId(msg.vehicleId) && msg.vehicleId !== vehicleId)) discardParking()
       if (typeof msg.brand === 'string') brand = msg.brand
       if (typeof msg.brandName === 'string') brandName = msg.brandName
       if (isValidVehicleId(msg.vehicleId)) {

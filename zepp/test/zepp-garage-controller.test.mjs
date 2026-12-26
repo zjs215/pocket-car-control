@@ -6,12 +6,30 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   createZeppGarageController,
+  SNAPSHOT_STORAGE_KEY,
   formatControlLabel,
   formatVehicleDisplay,
   resolveControlDirections
 } from '../shared/zepp-garage-controller.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+test('Zepp can read the cached parking sign before the bridge connects, even without a range', () => {
+  const saved = JSON.stringify({ vehicleId: 'car_a', brand: 'GALAXY',
+    vehicle: { updatedAt: 0, parking: { spot: 'B2 C-058', at: 1800000000000, note: '3 号梯' } } })
+  let screen
+  const ctrl = createZeppGarageController({
+    storage: { get: key => key === SNAPSHOT_STORAGE_KEY ? saved : '' },
+    onRender: value => { screen = value }
+  })
+  ctrl.onShow()
+  assert.equal(screen.needsPairingCard, false)
+  assert.equal(screen.needsSetupCard, true)
+  assert.equal(screen.hasVehicleData, false)
+  assert.equal(screen.setupTitle, '停车 B2 C-058')
+  assert.match(screen.setupHint, /3 号梯/)
+  ctrl.onDestroy()
+})
 
 test('app.json declares valid Zepp OS v2 manifest with non-overlapping round and square deviceSource targets', () => {
   const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8'))

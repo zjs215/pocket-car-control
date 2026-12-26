@@ -178,6 +178,41 @@ test('status loss retries only reads and stops after a bounded number of misses'
   assert.equal(h.getRender().slots[0].ready, true)
 })
 
+test('parking survives a cold start separately from telemetry, clears on deletion and never crosses vehicles', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  const identity = { v: 1, brand: 'GALAXY', vehicleId: 'car_1' }
+  const hello = client => client.controller.onPhoneMessage({ ...identity, id: client.outbound.at(-1).id,
+    type: 'hello-reply', protocol: 1, phoneApp: '1.0.0', features: ['refresh'] })
+  const reply = (client, vehicle) => client.controller.onPhoneMessage({ ...identity, id: client.outbound.at(-1).id,
+    type: 'reply', status: 'ready', mode: 'live', vehicle, mapped: [], available: [] })
+  hello(h)
+  reply(h, { updatedAt: 0, parking: { spot: 'B2 C-058', note: '3 号梯', at: 1800000000000 } })
+  const record = h.store.get(SNAPSHOT_STORAGE_KEY)
+  const boot = value => {
+    const client = createHarness({ initialStorage: { [SNAPSHOT_STORAGE_KEY]: value } })
+    client.controller.onShow()
+    return client
+  }
+  const cold = boot(record)
+  assert.equal(cold.getRender().hasVehicleData, false)
+  assert.equal(cold.getRender().setupTitle, '停车 B2 C-058')
+  assert.match(cold.getRender().setupHint, /\d+\/\d+ \d\d:\d\d · 3 号梯/)
+  cold.controller.onConnectionChange(true)
+  hello(cold)
+  reply(cold, { updatedAt: 0 })
+  assert.doesNotMatch(boot(cold.store.get(SNAPSHOT_STORAGE_KEY)).getRender().setupTitle, /058/)
+  h.controller.onPhoneMessage({ ...identity, type: 'config', vehicleId: 'car_2' })
+  assert.doesNotMatch(boot(h.store.get(SNAPSHOT_STORAGE_KEY)).getRender().setupTitle, /058/)
+  const telemetry = JSON.parse(record)
+  telemetry.vehicle.totalKm = 123
+  telemetry.vehicle.updatedAt = 1800000001000
+  assert.match(boot(JSON.stringify(telemetry)).getRender().updatedText, /^P B2 C-058/)
+  delete telemetry.vehicleId
+  assert.doesNotMatch(boot(JSON.stringify(telemetry)).getRender().updatedText, /058/)
+})
+
 test('isolated startup restores cached vehicle reading or survives storage failure without blocking BLE', () => {
   const cachedPayload = JSON.stringify({
     brand: 'DEEPAL_EXTERNAL',
