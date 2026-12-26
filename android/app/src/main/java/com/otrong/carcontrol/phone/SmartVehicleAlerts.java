@@ -53,8 +53,6 @@ final class SmartVehicleAlerts {
     static final int[] ALLOWED_DELAY_MINUTES = {2, 3, 5};
     static final int[] ALLOWED_BATTERY_THRESHOLDS = {15, 20, 25, 30};
 
-    /** Readings older than 30 minutes prior to car audio disconnect are ignored to prevent stale false alarms. */
-    static final long MAX_PRE_DEPARTURE_STALE_MS = 30L * 60_000L;
     /** Active departure evaluation window after car audio disconnect (15 minutes). */
     static final long ACTIVE_DEPARTURE_WINDOW_MS = 15L * 60_000L;
     private static final long TEMP_LISTEN_RELEASE_MS = 15_000L;
@@ -264,9 +262,12 @@ final class SmartVehicleAlerts {
     static String detectAjarWarning(String motion) {
         if (motion == null || motion.isBlank()) return "";
         String text = motion.trim();
-        if (text.contains("全部关闭") || text.contains("均已关闭")) return "";
         for (String token : AJAR_TOKENS) {
-            if (text.contains(token)) return token;
+            if (!text.contains(token)) continue;
+            String part = token.substring(0, token.length() - 2);
+            if (text.contains(part + "全部关闭") || text.contains(part + "均已关闭")
+                    || text.contains(part + "已关闭")) return part + "待核对";
+            return token;
         }
         return "";
     }
@@ -313,13 +314,15 @@ final class SmartVehicleAlerts {
         if (!hasAnyReading) {
             return new Evaluation(null, null, false, false);
         }
-        boolean staleBeforeDeparture = departureAtMs > 0L
-                && status.updatedAt() > 0L
-                && status.updatedAt() < (departureAtMs - MAX_PRE_DEPARTURE_STALE_MS);
+        // An old reading cannot establish or resolve a post-departure warning.
+        if (status.updatedAt() <= 0L || (departureAtMs > 0L && status.updatedAt() < departureAtMs)) {
+            return new Evaluation(null, null, false, false);
+        }
 
         String displayTitle = (vehicleTitle == null || vehicleTitle.isBlank()) ? "爱车" : vehicleTitle.trim();
         String motion = status.motion() == null ? "" : status.motion().trim();
-        boolean effectivePlugged = pluggedIn || VehiclePlugState.indicatesPlug(motion);
+        boolean effectivePlugged = !VehiclePlugState.explicitlyUnplugged(motion)
+                && (pluggedIn || VehiclePlugState.indicatesPlug(motion));
         String stampBase = departureAtMs > 0L
                 ? ("dep:" + departureAtMs)
                 : ("upd:" + (status.updatedAt() > 0L ? status.updatedAt() : motion.hashCode()));
@@ -334,11 +337,11 @@ final class SmartVehicleAlerts {
         boolean resolvedUnlocked = ajarToken.isEmpty() && (explicitLocked || statefulLocked);
 
         AlertNotice unlockedAlert = null;
-        if (config.unlockedEnabled() && departureAtMs > 0L && !staleBeforeDeparture && isUnlockedOrAjar) {
+        if (config.unlockedEnabled() && departureAtMs > 0L && isUnlockedOrAjar) {
             String title;
             String body;
             if (!ajarToken.isEmpty()) {
-                title = displayTitle + "门窗未关提醒";
+                title = displayTitle + (ajarToken.endsWith("待核对") ? "门窗状态待核对" : "门窗未关提醒");
                 body = "车载蓝牙已断开 " + config.delayMinutes() + " 分钟，小组件显示「"
                         + ajarToken + "」，请及时核对车况。";
             } else {
@@ -358,7 +361,7 @@ final class SmartVehicleAlerts {
                 || (soc != null && soc > config.lowBatteryThreshold());
 
         AlertNotice lowBatteryAlert = null;
-        if (config.lowBatteryEnabled() && departureAtMs > 0L && !staleBeforeDeparture && isLowBatteryUnplugged) {
+        if (config.lowBatteryEnabled() && departureAtMs > 0L && isLowBatteryUnplugged) {
             String rangeSuffix = (status.electricKm() != null && status.electricKm() > 0)
                     ? "（纯电续航约 " + status.electricKm() + " km）"
                     : "";

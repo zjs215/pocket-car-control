@@ -110,6 +110,8 @@ final class WidgetTree {
     }
 
     String alarmObservation(View alarm) {
+        String visible = text(motionView(alarm));
+        if (VehiclePlugState.explicitlyUnplugged(visible)) return visible;
         // Only inspect inactive pages belonging to the actual status carousel, never hidden controls.
         if (unique(alarm, view -> view instanceof android.widget.ViewFlipper)
                 instanceof android.widget.ViewFlipper pages) {
@@ -125,7 +127,7 @@ final class WidgetTree {
                 if (VehiclePlugState.indicatesPlug(text(label))) return text(label);
             }
         }
-        return text(motionView(alarm));
+        return visible;
     }
 
     VehicleStatus read(View root, long now, ZoneId zone) {
