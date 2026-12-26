@@ -115,16 +115,22 @@ public final class XiaomiRearScreenCockpitTest {
         NodeList children = el.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {
             Node child = children.item(i);
-            if (child instanceof Element childEl) {
-                inspectElementTree(childEl, layoutName, forbiddenShortTags, allowedTags, found105dpMargin, byId);
+            if (child instanceof Element) {
+                inspectElementTree((Element) child, layoutName, forbiddenShortTags, allowedTags, found105dpMargin, byId);
             }
         }
     }
 
     @Test
-    public void rearScreenUiContainsZeroRootOrShizukuJargon() throws Exception {
+    public void manifestDeclaresSubScreenCenterVisibilityAndUiContainsZeroRootOrShizukuJargon() throws Exception {
+        File manifestFile = resolveProjectFile("src/main/AndroidManifest.xml");
+        String manifestXml = new String(Files.readAllBytes(manifestFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("AndroidManifest.xml <queries> must declare com.xiaomi.subscreencenter for Android 11-16 package visibility",
+                manifestXml.contains("<package android:name=\"com.xiaomi.subscreencenter\" />"));
+
         for (String rel : Arrays.asList(
                 "src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java",
+                "src/main/java/com/otrong/carcontrol/phone/XiaomiRearDisplayHelper.java",
                 "src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java")) {
             File src = resolveProjectFile(rel);
             String content = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
@@ -157,7 +163,9 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void buildsSubscreenCenterLiveUpdateWhitelistParamAndStaysWithinParcelBitmapBudget() throws Exception {
+    public void buildsSubscreenCenterLiveUpdateDualParamsAndStaysWithinParcelBitmapBudget() throws Exception {
+        assertEquals("xiaomi_rear_cockpit_card_v2", XiaomiRearCardController.CHANNEL_ID);
+
         String json = XiaomiRearScreenModel.buildRearParamJson();
         JSONObject parsed = new JSONObject(json);
         JSONObject v1 = parsed.getJSONObject("rear_param_v1");
@@ -165,6 +173,21 @@ public final class XiaomiRearScreenCockpitTest {
         assertTrue("Business must start with live_update_ to pass subscreencenter package registry",
                 business.startsWith("live_update_"));
         assertEquals("live_update_progress", business);
+        assertEquals(500, v1.getInt("priority"));
+        assertTrue(v1.getBoolean("disable_popup"));
+        assertFalse(v1.getBoolean("enableFloat"));
+
+        String focusJson = XiaomiRearScreenModel.buildFocusParamJson("领克03+", "500 km · 98%", "12/26 00:04");
+        JSONObject focusParsed = new JSONObject(focusJson);
+        assertEquals("live_update_progress", focusParsed.getString("business"));
+        assertTrue(focusParsed.getBoolean("disable_popup"));
+        assertFalse(focusParsed.getBoolean("enableFloat"));
+        JSONObject paramV2 = focusParsed.getJSONObject("param_v2");
+        assertEquals(1, paramV2.getInt("protocol"));
+        assertEquals("live_update_progress", paramV2.getString("business"));
+        assertTrue(paramV2.getBoolean("updatable"));
+        assertFalse(paramV2.getBoolean("enableFloat"));
+        assertTrue(paramV2.getString("aodTitle").contains("领克03+"));
 
         int maxRvBytes = XiaomiRearScreenModel.estimateSingleRvBitmapBytes(
                 XiaomiRearScreenModel.CAR_THUMB_MAX_W_PX,
@@ -174,6 +197,118 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(278_528, maxRvBytes);
         assertTrue("Single RemoteViews bitmap payload (enlarged car + bg + 3 slot icons) must remain well below 500 KB",
                 maxRvBytes < XiaomiRearScreenModel.MAX_SINGLE_RV_BITMAP_BYTES);
+    }
+
+    @Test
+    public void classifiesXiaomi17ProVs18ProSubScreenCenterVersionsAndFiltersSafeSettingsActivities() {
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(false, 0L, null));
+
+        // Xiaomi 17 Pro on early HyperOS 3 SubScreenCenter (2025-10 / pre-HyperOS 4 Live Update)
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 425_101_509L, "RELEASE-1.0.2510150900"));
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 0L, "RELEASE-1.0.2608211200"));
+
+        // Early HyperOS 4 launch build (2026-09 Xiaomi 18 Pro stock baseline)
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.TRANSITIONAL,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 426_091_816L, "RELEASE-1.0.2609181612"));
+
+        // Unified Dec 2026 SubScreenCenter release (18 Pro & upgraded 17 Pro)
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 426_121_015L, "RELEASE-1.0.2612101509"));
+        assertEquals("1.0.261210",
+                XiaomiRearScreenModel.formatSubScreenVersionShort("RELEASE-1.0.2612101509", 426_121_015L));
+
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("2509FPN0BC", "Xiaomi 17 Pro"));
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("Xiaomi 17 Pro Max", ""));
+        assertFalse(XiaomiRearScreenModel.isLikelyXiaomi17Series("M1544F", "Xiaomi 18 Pro"));
+
+        assertEquals(Boolean.TRUE, XiaomiRearScreenModel.parseNullableToggleSetting("1"));
+        assertEquals(Boolean.FALSE, XiaomiRearScreenModel.parseNullableToggleSetting("0"));
+        assertNull(XiaomiRearScreenModel.parseNullableToggleSetting(null));
+        assertNull(XiaomiRearScreenModel.parseNullableToggleSetting(""));
+
+        // Never allow launching display-1 home shell SubScreenLauncher on main display
+        assertFalse(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
+                "com.xiaomi.subscreencenter.SubScreenLauncher"));
+        assertFalse(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
+                "com.xiaomi.subscreencenter.MainPanel"));
+        assertTrue(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
+                "com.xiaomi.subscreencenter.settings.SubScreenSettingsActivity"));
+        assertTrue(XiaomiRearScreenModel.isSafeSubScreenSettingsActivityName(
+                "com.android.settings.SubScreenSettings"));
+    }
+
+    @Test
+    public void environmentHealthSurfacesActionable17ProAndChannelBlockersWithoutFalseAlarmsOn18Pro() {
+        // 1. Healthy Xiaomi 18 Pro -> zero false-alarm issue banner
+        XiaomiRearDisplayHelper.EnvironmentHealth healthy18Pro = new XiaomiRearDisplayHelper.EnvironmentHealth(
+                true, false, true, 1, false,
+                true, true, true, true,
+                Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, true,
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                426_121_015L, "1.0.261210");
+        assertTrue(healthy18Pro.channelReady());
+        assertTrue(healthy18Pro.allCriticalReady());
+        assertFalse(healthy18Pro.hasDetectedRearBlocker());
+        assertEquals("", healthy18Pro.primaryIssueBanner(true, false));
+        assertEquals(XiaomiRearDisplayHelper.IssueActionKind.NONE, healthy18Pro.primaryIssueAction(true, false));
+        assertTrue(healthy18Pro.summaryLine().contains("主屏焦点 ✓"));
+        assertTrue(healthy18Pro.summaryLine().contains("背屏通知 ✓"));
+        assertTrue(healthy18Pro.summaryLine().contains("背屏组件 ✓"));
+
+        // 2. Shade notification swiped away while card switch ON -> prompts 1-tap repost
+        assertEquals(
+                XiaomiRearDisplayHelper.IssueActionKind.REPOST_CARD,
+                healthy18Pro.primaryIssueAction(true, true));
+        assertTrue(healthy18Pro.primaryIssueBanner(true, true).contains("重新推送"));
+
+        // 3. System "背屏通知" master switch OFF (sub_screen_notification_enable = 0) while main-screen focus is ON
+        XiaomiRearDisplayHelper.EnvironmentHealth rearNotifOff = new XiaomiRearDisplayHelper.EnvironmentHealth(
+                true, true, true, 1, false,
+                true, true, true, true,
+                Boolean.TRUE, Boolean.FALSE, Boolean.TRUE, true,
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                426_121_015L, "1.0.261210");
+        assertFalse(rearNotifOff.allCriticalReady());
+        assertTrue(rearNotifOff.hasDetectedRearBlocker());
+        assertEquals(
+                XiaomiRearDisplayHelper.IssueActionKind.OPEN_SUBSCREEN_SETTINGS,
+                rearNotifOff.primaryIssueAction(true, false));
+        assertTrue(rearNotifOff.primaryIssueBanner(true, false).contains("系统「背屏通知」开关未开启"));
+
+        // 4. Xiaomi 17 Pro on legacy HyperOS 3 SubScreenCenter -> surfaces component upgrade guidance
+        XiaomiRearDisplayHelper.EnvironmentHealth legacy17Pro = new XiaomiRearDisplayHelper.EnvironmentHealth(
+                true, true, true, 1, false,
+                true, true, true, true,
+                Boolean.TRUE, null, Boolean.TRUE, true,
+                XiaomiRearScreenModel.SubScreenCenterStatus.LEGACY_BLOCKED,
+                425_101_509L, "1.0.251015");
+        assertFalse(legacy17Pro.allCriticalReady());
+        assertTrue(legacy17Pro.hasDetectedRearBlocker());
+        assertEquals(
+                XiaomiRearDisplayHelper.IssueActionKind.OPEN_TROUBLESHOOTING_GUIDE,
+                legacy17Pro.primaryIssueAction(true, false));
+        assertTrue(legacy17Pro.primaryIssueBanner(true, false).contains("1.0.251015"));
+
+        // 5. Channel lockscreen visibility disabled or demoted to silent/low importance -> jumps to channel settings
+        XiaomiRearDisplayHelper.EnvironmentHealth channelDemoted = new XiaomiRearDisplayHelper.EnvironmentHealth(
+                true, true, true, 1, false,
+                true, true, false, false,
+                Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, true,
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                426_121_015L, "1.0.261210");
+        assertFalse(channelDemoted.channelReady());
+        assertFalse(channelDemoted.allCriticalReady());
+        assertEquals(
+                XiaomiRearDisplayHelper.IssueActionKind.OPEN_CHANNEL_SETTINGS,
+                channelDemoted.primaryIssueAction(true, false));
     }
 
     @Test

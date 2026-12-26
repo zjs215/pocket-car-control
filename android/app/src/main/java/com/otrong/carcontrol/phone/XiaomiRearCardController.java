@@ -26,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -40,9 +41,10 @@ import java.util.Map;
  * Xiaomi 17 Pro / 18 Pro native rear-screen car control card controller.
  *
  * <p>Posts and updates an ongoing notification enriched with {@code miui.rear.param}
- * ({@code live_update_progress}), {@code miui.rear.rv}, and {@code miui.rear.rvAOD} so
- * {@code com.xiaomi.subscreencenter} renders our interactive car card directly inside Xiaomi's
- * native rear-screen card panel and AOD.
+ * ({@code live_update_progress}), {@code miui.focus.param} (HyperOS 3/4 compatibility fallback),
+ * {@code miui.rear.rv}, and {@code miui.rear.rvAOD} on a silent {@link NotificationManager#IMPORTANCE_DEFAULT}
+ * public channel so {@code com.xiaomi.subscreencenter} renders our interactive car card directly
+ * inside Xiaomi's native rear-screen card panel and AOD without HyperOS 3 low-importance filtering.
  *
  * <p>Strict architecture guarantees:
  * <ul>
@@ -58,7 +60,8 @@ import java.util.Map;
 final class XiaomiRearCardController {
 
     static final int NOTIFICATION_ID = 70588;
-    private static final String CHANNEL_ID = "xiaomi_rear_cockpit_card";
+    static final String CHANNEL_ID = "xiaomi_rear_cockpit_card_v2";
+    private static final String LEGACY_CHANNEL_ID = "xiaomi_rear_cockpit_card";
     private static final long FEEDBACK_DISPLAY_MS = 4_000L;
 
     private record SlotViewIds(
@@ -116,6 +119,7 @@ final class XiaomiRearCardController {
     private boolean userSwipedShadeDismissed;
     private String dismissedForVehicleScope = "";
     private String transientFeedback = "";
+    private String lastObservedEnvReadinessSignature = "";
 
     private String cachedThumbKey = "";
     private Bitmap cachedThumbBitmap;
@@ -150,7 +154,37 @@ final class XiaomiRearCardController {
             }
         });
         if (isEnabled() || XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND)) {
+            ensureNotificationChannel(app);
             this.displayHelper.startListening();
+        }
+    }
+
+    /**
+     * Creates the silent {@link NotificationManager#IMPORTANCE_DEFAULT} rear-screen channel
+     * (replacing legacy {@code IMPORTANCE_LOW} v1 channel which HyperOS 3 on Xiaomi 17 Pro often
+     * excludes from lockscreen &amp; {@code SmartAssistantNotificationListenerService} routing).
+     */
+    static void ensureNotificationChannel(Context context) {
+        if (context == null) return;
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            try {
+                nm.deleteNotificationChannel(LEGACY_CHANNEL_ID);
+            } catch (RuntimeException ignored) {
+            }
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "小米背屏常驻车控卡",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("投递小米 17 / 18 Pro 系列背屏实时车况与快捷车控卡片（无声无震动）");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.enableLights(false);
+            channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(channel);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -180,6 +214,30 @@ final class XiaomiRearCardController {
         return isEnabled() && app.widgets != null && app.widgets.primary() != null;
     }
 
+    boolean isShadeDismissedWhileEnabled() {
+        return isEnabled()
+                && userSwipedShadeDismissed
+                && currentVehicleScope().equals(dismissedForVehicleScope);
+    }
+
+    boolean isNotificationCurrentlyActive() {
+        try {
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm == null) return notificationPosted;
+            StatusBarNotification[] active = nm.getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (sbn != null && sbn.getId() == NOTIFICATION_ID) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return notificationPosted;
+    }
+
     boolean shouldShowStageThirdPage() {
         XiaomiRearScreenModel.Config cfg = currentConfig();
         return XiaomiRearScreenModel.shouldShowStageThirdPage(
@@ -203,12 +261,67 @@ final class XiaomiRearCardController {
         doubleTapGate.clear();
         transientFeedback = "";
         if (enabled) {
+            ensureNotificationChannel(app);
             displayHelper.startListening();
+            lastPostedKey = null;
+            notificationPosted = false;
             syncNow(true);
         } else {
             withdrawNotification();
         }
         app.changed();
+    }
+
+    /**
+     * Forces a clean cancel + repost of the ongoing rear-screen notification so
+     * {@code com.xiaomi.subscreencenter} receives a fresh {@code onNotificationPosted} event
+     * immediately after the user toggles system rear-screen / focus switches or recovers from a
+     * swiped shade notification.
+     */
+    void forceRepostNow() {
+        userSwipedShadeDismissed = false;
+        dismissedForVehicleScope = "";
+        lastPostedKey = null;
+        notificationPosted = false;
+        try {
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.cancel(NOTIFICATION_ID);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        syncNow(true);
+    }
+
+    /**
+     * Invoked when {@link MainActivity} returns to foreground (e.g. after visiting Xiaomi System
+     * Settings). Re-probes HyperOS focus/subscreen switches and automatically re-pushes the rear
+     * card if permissions just became ready or the status-bar entry disappeared unexpectedly.
+     */
+    void onHostResumed(Runnable onUiRefresh) {
+        if (!shouldShowStudioRearScope() && !isEnabled()) return;
+        displayHelper.refreshFocusPermissionAsync(true, () -> {
+            XiaomiRearDisplayHelper.EnvironmentHealth env = displayHelper.inspectEnvironment();
+            String sig = env.notificationsAllowed()
+                    + ":" + env.channelReady()
+                    + ":" + env.focusAllowed()
+                    + ":" + env.subScreenNotificationEnabled();
+            boolean envChanged = !lastObservedEnvReadinessSignature.isEmpty()
+                    && !sig.equals(lastObservedEnvReadinessSignature);
+            lastObservedEnvReadinessSignature = sig;
+
+            if (isEnabled() && !isShadeDismissedWhileEnabled()) {
+                boolean activeNow = isNotificationCurrentlyActive();
+                if (envChanged || !activeNow) {
+                    lastPostedKey = null;
+                    notificationPosted = false;
+                    syncNow(true);
+                }
+            }
+            if (onUiRefresh != null) {
+                onUiRefresh.run();
+            }
+        });
     }
 
     void setPreviewPageEnabled(boolean previewEnabled) {
@@ -274,6 +387,7 @@ final class XiaomiRearCardController {
             lastPostedKey = null;
             userSwipedShadeDismissed = true;
             dismissedForVehicleScope = currentVehicleScope();
+            app.changed();
             return;
         }
         if (!isEnabled()) return;
@@ -527,14 +641,7 @@ final class XiaomiRearCardController {
         try {
             NotificationManager nm = app.getSystemService(NotificationManager.class);
             if (nm == null) return;
-            NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID,
-                    "小米背屏常驻车控卡",
-                    NotificationManager.IMPORTANCE_LOW);
-            channel.setSound(null, null);
-            channel.enableVibration(false);
-            channel.setShowBadge(false);
-            nm.createNotificationChannel(channel);
+            ensureNotificationChannel(app);
 
             Bitmap bgBitmap = resolveBackgroundFrame(cfg.backgroundStyle(), cachedDominantColor);
             PendingIntent openApp = PendingIntent.getActivity(
@@ -577,6 +684,9 @@ final class XiaomiRearCardController {
 
             Bundle rearExtras = new Bundle();
             rearExtras.putString(XiaomiRearScreenModel.EXTRA_REAR_PARAM, XiaomiRearScreenModel.buildRearParamJson());
+            rearExtras.putString(
+                    XiaomiRearScreenModel.EXTRA_FOCUS_PARAM,
+                    XiaomiRearScreenModel.buildFocusParamJson(title, heroLine, subtitleLine));
             rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV, rv);
             rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV_AOD, rvAod);
             rearExtras.putBundle(XiaomiRearScreenModel.EXTRA_REAR_PICS, pics);
@@ -588,6 +698,7 @@ final class XiaomiRearCardController {
                     .setContentText(subtitleLine)
                     .setContentIntent(openApp)
                     .setDeleteIntent(piDismiss)
+                    .setCategory(Notification.CATEGORY_STATUS)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     .setShowWhen(false)
