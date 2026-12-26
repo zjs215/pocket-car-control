@@ -1025,12 +1025,23 @@ final class ActionRouter {
                 .unnecessaryUserForegroundOverride();
     }
 
+    private boolean acceptsWearTarget(WearTransport.Session session, BandMessage request) {
+        long candidates = request.vehicleId().isEmpty() ? app.boundVehicles().stream()
+                .filter(v -> v.brandId().equals(app.brand.id)).limit(2).count() : 0;
+        if (WearVehicleSwitchProtocol.matchesControlTarget(request.vehicleId(), app.activeVehicleId(), candidates)) {
+            return true;
+        }
+        app.reply(session, request, "blocked", request.vehicleId().isEmpty()
+                ? "同品牌多车，请更新穿戴端并刷新车况" : "座驾已切换，请刷新车况后重新选择");
+        return false;
+    }
+
     void prepare(WearTransport.Session session, BandMessage request) {
+        if (!legacyWear(session) || !app.link.isCurrent(session) || !acceptsWearTarget(session, request)) return;
         if (app.brand.controls == null) {
             prepareCurrent(session, request);
             return;
         }
-        if (!legacyWear(session) || !app.link.isCurrent(session)) return;
         if (!app.brand.id.equals(request.brand())
                 || (confirmations.switchStateCheckEnabled()
                 && !app.brand.controls.isStatelessTap(request.action())
@@ -1268,6 +1279,7 @@ final class ActionRouter {
 
     private void prepareCurrent(WearTransport.Session session, BandMessage request) {
         if (!legacyWear(session) || !app.link.isCurrent(session)) return;
+        if (!acceptsWearTarget(session, request)) return;
         if (request.brand().isEmpty() && app.brand.recognizedIconsOnly()) {
             app.reply(session, request, "blocked", "请更新穿戴端后使用" + app.brand.name + "车控");
             return;
@@ -1311,6 +1323,7 @@ final class ActionRouter {
 
     void execute(WearTransport.Session session, BandMessage request) {
         if (!legacyWear(session) || !app.link.isCurrent(session)) return;
+        if (!acceptsWearTarget(session, request)) return;
         if (liPending != null) {
             if (!liPending.token().equals(request.token()) || !session.equals(liPending.session()))
                 app.reply(session, request, "blocked", "正在等待" + externalCarApp() + "确认");

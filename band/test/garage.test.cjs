@@ -743,6 +743,26 @@ test('Galaxy allows another confirmed command while related controls are still p
   assert.equal(link.sent.at(-1).data.action, 'find')
 })
 
+test('control requests carry vehicle identity and a changed car cannot auto-confirm', () => {
+  const link = start()
+  link.hello()
+  link.reply({ vehicleId: 'veh_aaa' })
+  link.page.select('climate')
+  assert.equal(link.sent.at(-1).data.vehicleId, 'veh_aaa')
+  link.reply({ ...CLIMATE_CONFIRMATION, vehicleId: 'veh_aaa' })
+  link.page.execute()
+  assert.equal(link.sent.at(-1).data.type, 'execute')
+  assert.equal(link.sent.at(-1).data.vehicleId, 'veh_aaa')
+
+  const changed = start()
+  changed.hello()
+  changed.reply({ vehicleId: 'veh_aaa' })
+  changed.page.select('climate')
+  changed.reply({ ...CLIMATE_CONFIRMATION, vehicleId: 'veh_bbb', confirmationRequired: false })
+  assert.equal(changed.sent.some(entry => entry.data.type === 'execute'), false)
+  assert.equal(changed.page.confirmToken, '')
+})
+
 test('disconnect reconnects immediately, backs off, and clears the old confirmation', () => {
   const link = start()
   link.hello()

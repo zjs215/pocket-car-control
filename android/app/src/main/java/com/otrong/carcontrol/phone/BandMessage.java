@@ -174,6 +174,12 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
         String type = input.optString("type");
         CarAction action = CarAction.fromId(input.optString("action"));
         String token = input.optString("token");
+        String controlVehicleId = "";
+        if (("prepare".equals(type) || "execute".equals(type)) && input.has("vehicleId")) {
+            if (!(input.opt("vehicleId") instanceof String rawId)
+                    || !WearVehicleSwitchProtocol.isValidVehicleId(rawId)) return null;
+            controlVehicleId = rawId.trim();
+        }
         switch (type) {
             case "hello":
                 String rawBandApp = input.optString("bandApp", "").trim();
@@ -208,13 +214,14 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 }
                 ControlDirection direction = ControlDirection.fromId(desired);
                 if (!desired.isEmpty() && !action.acceptsDirection(direction)) return null;
-                return new BandMessage(id, type, action, "", direction, "", -1, input.optString("brand"));
+                return new BandMessage(id, type, action, "", direction, "", -1, input.optString("brand"),
+                        null, false, false, null, null, null, "", false, controlVehicleId);
             case "execute":
                 return action == null || token.length() != 36 ? null
                         : new BandMessage(id, type, action, token, null, "", -1, "", null,
                         Boolean.TRUE.equals(input.opt("compactAck")),
                         Boolean.TRUE.equals(input.opt("supportsWaitingUnlock")),
-                        null, null, null, "", false);
+                        null, null, null, "", false, controlVehicleId);
             case "cancel":
                 return token.length() != 36 ? null
                         : new BandMessage(id, type, null, token, null, "", -1, "", null,

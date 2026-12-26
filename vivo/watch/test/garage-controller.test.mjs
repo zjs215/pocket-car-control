@@ -241,6 +241,7 @@ test('full handshake, Deepal v4 4-slot direction labels, secondary confirmation,
     brand: 'DEEPAL_EXTERNAL',
     brandName: '深蓝汽车',
     vehicleName: '深蓝 S07',
+    vehicleId: 'veh_s07',
     lockState: 'locked',
     mapped: ['lock', 'window_toggle', 'trunk', 'sentry'],
     available: ['lock', 'window_toggle', 'trunk', 'sentry'],
@@ -273,6 +274,7 @@ test('full handshake, Deepal v4 4-slot direction labels, secondary confirmation,
   const prepReq = h.outbound[h.outbound.length - 1]
   assert.equal(prepReq.type, 'prepare')
   assert.equal(prepReq.action, 'trunk')
+  assert.equal(prepReq.vehicleId, 'veh_s07')
   assert.equal(prepReq.controlDirection, 'open')
 
   const token = '123e4567-e89b-12d3-a456-426614174000'
@@ -294,6 +296,7 @@ test('full handshake, Deepal v4 4-slot direction labels, secondary confirmation,
   const execReq = h.outbound[h.outbound.length - 1]
   assert.equal(execReq.type, 'execute')
   assert.equal(execReq.action, 'trunk')
+  assert.equal(execReq.vehicleId, 'veh_s07')
   assert.equal(execReq.token, token)
   assert.equal(execReq.compactAck, true)
 

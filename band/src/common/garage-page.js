@@ -2985,6 +2985,7 @@ export function createGaragePage(options = {}) {
       request.brand = this.brand
       if (this.controlDirections[action]) request.controlDirection = this.controlDirections[action]
     }
+    if ((type === 'prepare' || type === 'execute') && this.vehicleId) request.vehicleId = this.vehicleId
     this.pending = request
     this.pendingCommand = command
     this.pendingLongPress = type === 'prepare' && fromLongPress === true
@@ -3430,6 +3431,7 @@ export function createGaragePage(options = {}) {
     }
     const lynkTargetUnavailable = request.type === 'prepare' && this.brand === 'LYNKCO' && !this.available.includes(request.action)
     if (request.type === 'prepare' && reply.status === 'confirm' && reply.action === request.action && !directionChanged && !lynkTargetUnavailable
+        && (!request.vehicleId || request.vehicleId === this.vehicleId)
         && typeof reply.token === 'string' && reply.token.length === 36
         && typeof reply.message === 'string' && reply.message) {
       this.clearToast()

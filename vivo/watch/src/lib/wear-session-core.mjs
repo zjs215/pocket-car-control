@@ -1072,6 +1072,7 @@ export function createWearGarageSession(options) {
       token: token,
       compactAck: features.indexOf('compact_execute_ack') !== -1
     }
+    if (vehicleId) payload.vehicleId = vehicleId
     if (features.indexOf('waiting_unlock') !== -1) {
       payload.supportsWaitingUnlock = true
     }
@@ -1274,7 +1275,8 @@ export function createWearGarageSession(options) {
       applyStatePayload(msg)
       syncVehiclesActiveState()
       const status = msg.status || ''
-      if (status === 'confirm' && typeof msg.token === 'string' && msg.token.length === 36) {
+      if (status === 'confirm' && active && active.type === 'prepare' && (!active.vehicleId || active.vehicleId === vehicleId)
+          && typeof msg.token === 'string' && msg.token.length === 36) {
         const actionId = (active && active.action) || (typeof msg.action === 'string' ? msg.action : '')
         const dir = (active && active.controlDirection) || controlDirections[actionId] || ''
         const actionLabel = actionId ? formatControlLabel(actionId, dir, lynkLabels) : '车控操作'
@@ -1668,6 +1670,7 @@ export function createWearGarageSession(options) {
     }
     const dir = controlDirections[actionId]
     if (dir) payload.controlDirection = dir
+    if (vehicleId) payload.vehicleId = vehicleId
     return sendRequest(payload, REQUEST_TIMEOUT_MS)
   }
 

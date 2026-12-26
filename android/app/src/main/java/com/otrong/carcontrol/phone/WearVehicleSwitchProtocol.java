@@ -44,6 +44,11 @@ final class WearVehicleSwitchProtocol {
 
     private WearVehicleSwitchProtocol() {}
 
+    static boolean matchesControlTarget(String requested, String active, long sameBrandCount) {
+        if (requested == null || requested.isEmpty()) return sameBrandCount <= 1;
+        return isValidVehicleId(requested) && requested.equals(active);
+    }
+
     static boolean isValidVehicleId(String raw) {
         return raw != null && VEHICLE_ID_PATTERN.matcher(raw.trim()).matches();
     }

@@ -22,6 +22,26 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public final class WearVehicleSwitchPhoneTest {
+    @Test public void controlTargetSurvivesDecodingAndMustStillMatchAfterRefresh() throws Exception {
+        for (String type : List.of("prepare", "execute")) {
+            var input = new JSONObject().put("v", 1).put("id", "test_001").put("type", type)
+                    .put("action", "lock").put("brand", "GALAXY").put("token", "a".repeat(36));
+            var legacy = BandMessage.decode(input.toString().getBytes(StandardCharsets.UTF_8));
+            assertTrue(WearVehicleSwitchProtocol.matchesControlTarget(legacy.vehicleId(), "veh_a", 1));
+            assertFalse(WearVehicleSwitchProtocol.matchesControlTarget(legacy.vehicleId(), "veh_a", 2));
+            input.put("vehicleId", "veh_a");
+            var scoped = BandMessage.decode(input.toString().getBytes(StandardCharsets.UTF_8));
+            assertEquals("veh_a", scoped.vehicleId());
+            assertTrue(WearVehicleSwitchProtocol.matchesControlTarget(scoped.vehicleId(), "veh_a", 2));
+            assertFalse(WearVehicleSwitchProtocol.matchesControlTarget(scoped.vehicleId(), "veh_b", 2));
+            assertFalse(WearVehicleSwitchProtocol.matchesControlTarget(scoped.vehicleId(), "", 0));
+            for (Object invalid : List.of(123, "", "bad/target", JSONObject.NULL)) {
+                input.put("vehicleId", invalid);
+                assertNull(BandMessage.decode(input.toString().getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+    }
+
 
     @Test
     public void singleVehicleOmitsVehiclesArrayAndMultiVehicleBuildsCompactMixedSummary() throws Exception {
