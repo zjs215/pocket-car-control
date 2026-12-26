@@ -28,6 +28,9 @@ final class WatchProtocol {
     static final int PROTOCOL = 1;
     static final String COMPACT_EXECUTE_ACK = "compact_execute_ack";
     static final String WAITING_UNLOCK_FEATURE = "waiting_unlock";
+    static final String CANCEL_ACK_FEATURE = "cancel_ack";
+    static final long DEFAULT_WAITING_UNLOCK_MS = 60_000L;
+    static final long CANCEL_ACK_TIMEOUT_MS = 5_000L;
     static final String LOCKED_QUEUE_CANCEL_TOKEN = "00000000-0000-4000-8000-6c6f636b6564";
     static final String CONTROL_ICONS_FEATURE = "control_icons";
     static final String OPEN_PHONE_FEATURE = "open_phone";
@@ -434,6 +437,33 @@ final class WatchProtocol {
         private static int clamp(int value, int min, int max) {
             return Math.max(min, Math.min(max, value));
         }
+    }
+
+    static JSONObject buildCancelRequest(String id, String token, boolean requestAck, String watchVersion)
+            throws JSONException {
+        JSONObject req = buildRequest(id, "cancel", null, token, null, watchVersion);
+        if (requestAck) req.put("ack", true);
+        return req;
+    }
+
+    static long normalizeWaitingUnlockTtlMs(long rawRemainingMs) {
+        if (rawRemainingMs <= 0L) return DEFAULT_WAITING_UNLOCK_MS;
+        return Math.max(1_000L, Math.min(120_000L, rawRemainingMs));
+    }
+
+    static boolean isCancelAck(JSONObject reply) {
+        return reply != null && reply.optInt("v") == PROTOCOL && "cancel_ack".equals(reply.optString("type"));
+    }
+
+    static String formatCancelAckToast(String status, String message) {
+        String clean = message == null ? "" : message.trim();
+        if ("cancelled".equals(status)) {
+            return clean.isEmpty() ? "已取消锁屏待续发车控" : clean;
+        }
+        if ("already_dispatched".equals(status)) {
+            return clean.isEmpty() ? "指令已转交官方 App，无法撤回" : clean;
+        }
+        return clean.isEmpty() ? "锁屏待续发已过期或已结束" : clean;
     }
 
     static JSONObject buildRequest(String id, String type, String action, String token,

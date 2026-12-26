@@ -52,6 +52,8 @@ const PROTOCOL = 1
 const MIN_PHONE_APP = '0.1.14'
 const COMPACT_EXECUTE_ACK = 'compact_execute_ack'
 const WAITING_UNLOCK_FEATURE = 'waiting_unlock'
+const CANCEL_ACK_FEATURE = 'cancel_ack'
+const CANCEL_ACK_TIMEOUT_MS = 5000
 const HELLO_TIMEOUT_MS = 2000
 const READ_RETRY_MS = 500
 const MAX_REPLY_BYTES = 2048
@@ -2379,31 +2381,70 @@ export function createGaragePage(options = {}) {
     else this.vibrateFailure()
   },
 
-  armWaitingUnlockCancel(token) {
+  normalizeWaitingUnlockMs(rawMs) {
+    if (typeof rawMs === 'number' && isFinite(rawMs) && rawMs > 0) {
+      return Math.max(1000, Math.min(120000, Math.round(rawMs)))
+    }
+    return 60000
+  },
+
+  clearPendingWaitingCancel() {
+    clearTimeout(this.pendingWaitingCancelTimer)
+    this.pendingWaitingCancelTimer = null
+    this.pendingWaitingCancelId = ''
+  },
+
+  armWaitingUnlockCancel(token, remainingMs, queueId) {
     clearTimeout(this.waitingUnlockTimer)
     this.waitingUnlockToken = (typeof token === 'string' && token.length === 36)
       ? token : '00000000-0000-4000-8000-6c6f636b6564'
+    this.waitingUnlockQueueId = (typeof queueId === 'number' && isFinite(queueId) && queueId > 0)
+      ? Math.round(queueId) : 0
+    const ttlMs = this.normalizeWaitingUnlockMs(remainingMs)
     this.waitingUnlockTimer = setTimeout(() => {
       this.waitingUnlockToken = ''
+      this.waitingUnlockQueueId = 0
       this.waitingUnlockTimer = null
-    }, 60000)
+    }, ttlMs)
   },
 
   clearWaitingUnlockCancel() {
     clearTimeout(this.waitingUnlockTimer)
     this.waitingUnlockTimer = null
     this.waitingUnlockToken = ''
+    this.waitingUnlockQueueId = 0
   },
 
   cancelWaitingUnlock() {
+    if (this.pendingWaitingCancelId) return
     const token = this.waitingUnlockToken
     this.clearWaitingUnlockCancel()
     if (!token) return
-    this.showToast('已取消锁屏待续发')
-    this.vibrateShort()
-    if (this.linked && this.connection && this.supportsRequest('cancel')) {
-      this.sendRequest({ v: PROTOCOL, id: this.nextId(), type: 'cancel', token })
+    if (!this.linked || !this.connection || !this.supportsRequest('cancel')) {
+      this.vibrateFailure()
+      this.showToast('取消未送达，请在手机核对')
+      this.receiptShowing = true
+      return
     }
+    if (this.features && this.features.includes(CANCEL_ACK_FEATURE)) {
+      const reqId = this.nextId()
+      this.pendingWaitingCancelId = reqId
+      this.showToast('正在取消…')
+      this.receiptShowing = true
+      this.pendingWaitingCancelTimer = setTimeout(() => {
+        if (this.pendingWaitingCancelId !== reqId) return
+        this.clearPendingWaitingCancel()
+        this.vibrateFailure()
+        this.showToast('取消未送达，请在手机核对')
+        this.receiptShowing = true
+      }, CANCEL_ACK_TIMEOUT_MS)
+      this.sendRequest({ v: PROTOCOL, id: reqId, type: 'cancel', token, ack: true })
+      return
+    }
+    this.sendRequest({ v: PROTOCOL, id: this.nextId(), type: 'cancel', token })
+    this.vibrateShort()
+    this.showToast('已发送取消请求，请在手机核对')
+    this.receiptShowing = true
     this.scheduleStatus()
   },
 
@@ -3202,6 +3243,24 @@ export function createGaragePage(options = {}) {
       }
       return
     }
+    if (reply && reply.v === PROTOCOL && reply.type === 'cancel_ack') {
+      if (!this.pendingWaitingCancelId || reply.id !== this.pendingWaitingCancelId) return
+      this.recordEvent('recv', { id: reply.id, type: 'cancel' }, 'cancel_ack:' + (reply.status || ''))
+      this.clearPendingWaitingCancel()
+      if (reply.status === 'cancelled') {
+        this.vibrateShort()
+        this.showToast(reply.message || '已取消锁屏待续发')
+      } else if (reply.status === 'already_dispatched') {
+        this.vibrateFailure()
+        this.showToast(reply.message || '指令已转交官方 App，无法撤回')
+      } else {
+        this.vibrateFailure()
+        this.showToast(reply.message || '锁屏待续发已过期或已结束')
+      }
+      this.receiptShowing = true
+      this.scheduleStatus()
+      return
+    }
     if (!request || !reply || reply.id !== request.id) return
     if (request.type === THEME_ASSET) {
       this.receiveThemeAsset(reply)
@@ -3232,7 +3291,7 @@ export function createGaragePage(options = {}) {
     }
     if (request.type === 'execute' && reply.v === PROTOCOL && reply.type === 'execute_ack'
         && ['dispatched', WAITING_UNLOCK_FEATURE, 'unknown', 'blocked', 'phone_confirm'].includes(reply.status)) {
-      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token)
+      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token, reply.remainingMs, reply.queueId)
       else this.clearWaitingUnlockCancel()
       this.recordEvent('recv', request, 'execute_ack:' + reply.status)
       this.clearRequest()
@@ -3420,6 +3479,16 @@ export function createGaragePage(options = {}) {
       }
     }
 
+    if (request.type === 'status' && this.mode === 'live' && this.waitingUnlockToken
+        && this.features && this.features.includes(CANCEL_ACK_FEATURE)) {
+      const remMs = typeof reply.lockedQueueRemainingMs === 'number' ? reply.lockedQueueRemainingMs : 0
+      const activeQid = typeof reply.lockedQueueId === 'number' ? Math.round(reply.lockedQueueId) : 0
+      if (remMs > 0 && (!this.waitingUnlockQueueId || !activeQid || activeQid === this.waitingUnlockQueueId)) {
+        this.armWaitingUnlockCancel(this.waitingUnlockToken, remMs, activeQid || this.waitingUnlockQueueId)
+      } else {
+        this.clearWaitingUnlockCancel()
+      }
+    }
     const directionChanged = request.controlDirection && request.controlDirection !== directions[request.action]
     const allowVoice = !this.statusOnly
     if (request.type === 'status') this.statusOnly = false
@@ -3451,7 +3520,7 @@ export function createGaragePage(options = {}) {
         this.vibrateFailure()
       }, 13000)
     } else if (request.type === 'execute' && this.mode === 'live') {
-      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token)
+      if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token, reply.remainingMs, reply.queueId)
       else this.clearWaitingUnlockCancel()
       this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
     } else if (request.type !== 'status') {
@@ -3794,6 +3863,8 @@ export function createGaragePage(options = {}) {
   },
 
   disconnect(message, reason, request = this.pending) {
+    const hadPendingCancel = !!this.pendingWaitingCancelId
+    this.clearPendingWaitingCancel()
     this.cancelHold()
     const waitingForControl = this.pending && this.pending.type === 'execute'
     const controlInterrupted = this.confirmTitle || (request
@@ -3835,7 +3906,11 @@ export function createGaragePage(options = {}) {
     this.updateRows()
     if (!this.visible && waitingForControl) this.interruptedExecution = true
     if (controlInterrupted && !waitingForControl && reason !== 'hidden') this.vibrateFailure()
-    if (report && this.visible && (message || waitingForControl)) {
+    if (hadPendingCancel && this.visible) {
+      this.vibrateFailure()
+      this.showToast('取消未送达，请在手机核对')
+      this.receiptShowing = true
+    } else if (report && this.visible && (message || waitingForControl)) {
       this.reportedLinkIssue = true
       if (waitingForControl) this.showExecutionReceipt('unknown', replyError ? message : '')
       else if (!this.receiptShowing) this.showToast(message)

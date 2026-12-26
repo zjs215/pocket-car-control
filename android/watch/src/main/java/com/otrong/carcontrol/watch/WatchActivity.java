@@ -645,6 +645,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 }
                 return;
             }
+            if (WatchProtocol.isCancelAck(reply)) {
+                handleCancelAckReply(reply);
+                return;
+            }
             if (pending == null || !pending.id().equals(reply.optString("id"))) return;
             handleReply(pending, reply);
         } catch (JSONException ignored) {
@@ -963,7 +967,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             statusOnly = true;
             String status = reply.optString("status");
             if (WatchProtocol.WAITING_UNLOCK_FEATURE.equals(status)) {
-                armWaitingUnlockCancel(WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN);
+                armWaitingUnlockCancel(
+                        WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN,
+                        reply.optLong("remainingMs", 0L),
+                        reply.optLong("queueId", 0L));
             } else {
                 clearWaitingUnlockCancel();
             }
@@ -1143,6 +1150,16 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
         String voiceAction = WatchProtocol.voiceAction(brand, reply.optString("voiceAction"));
         boolean allowVoice = !statusOnly;
+        if ("status".equals(request.type()) && "live".equals(mode)
+                && !waitingUnlockToken.isEmpty() && supportsRequest(WatchProtocol.CANCEL_ACK_FEATURE)) {
+            long remMs = reply.optLong("lockedQueueRemainingMs", 0L);
+            long qid = reply.optLong("lockedQueueId", 0L);
+            if (remMs > 0L && (waitingUnlockQueueId <= 0L || qid <= 0L || qid == waitingUnlockQueueId)) {
+                armWaitingUnlockCancel(waitingUnlockToken, remMs, qid > 0L ? qid : waitingUnlockQueueId);
+            } else {
+                clearWaitingUnlockCancel();
+            }
+        }
         if ("status".equals(request.type())) statusOnly = false;
         if ("status".equals(request.type()) && allowVoice && !voiceAction.isEmpty()
                 && available.contains(voiceAction) && confirmTitle.isEmpty()) {
@@ -1175,6 +1192,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             main.removeCallbacks(confirmTimeoutTask);
             main.postDelayed(confirmTimeoutTask, CONFIRM_TIMEOUT_MS);
         } else if ("execute".equals(request.type()) && "live".equals(mode)) {
+            if (WatchProtocol.WAITING_UNLOCK_FEATURE.equals(status)) {
+                armWaitingUnlockCancel(
+                        WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN,
+                        reply.optLong("remainingMs", 0L),
+                        reply.optLong("queueId", 0L));
+            } else {
+                clearWaitingUnlockCancel();
+            }
             showExecutionReceipt(status, "unknown".equals(status) ? "" : message, request.command());
         } else if (!"status".equals(request.type())) {
             boolean dispatched = ("execute".equals(request.type()) && "dispatched".equals(status))
@@ -1406,6 +1431,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void disconnect(String message, String reason, PendingRequest request) {
+        boolean hadPendingCancelAck = !pendingCancelAckId.isEmpty();
+        clearPendingCancelAck();
         if (views != null) views.cancelActiveHold();
         recovery.statusReceived();
         boolean waitingForControl = pending != null && "execute".equals(pending.type());
@@ -1439,8 +1466,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         modeLabel = "demo".equals(mode) ? "演示离线" : "离线";
         available.clear();
         if (controlInterrupted && !waitingForControl) vibrateFailure();
-        if (waitingForControl) showExecutionReceipt("unknown", replyError ? message : "", "");
-        else if ((vehicleReady || settingsOpen) && !receiptShowing && !reconnectScheduled && reconnectAttempt == 0) showToast(message);
+        if (hadPendingCancelAck && visible) {
+            vibrateFailure();
+            showToast("取消未送达，请在手机核对");
+            receiptShowing = true;
+        } else if (waitingForControl) {
+            showExecutionReceipt("unknown", replyError ? message : "", "");
+        } else if ((vehicleReady || settingsOpen) && !receiptShowing && !reconnectScheduled && reconnectAttempt == 0) {
+            showToast(message);
+        }
         renderAll();
         if (replyError) schedulePoll();
         else scheduleReconnect();
@@ -1668,39 +1702,91 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private String waitingUnlockToken = "";
+    private long waitingUnlockQueueId = 0L;
+    private String pendingCancelAckId = "";
     private final Runnable clearWaitingUnlockTask = () -> {
         waitingUnlockToken = "";
+        waitingUnlockQueueId = 0L;
         updateBackInvokedCallback();
     };
+    private final Runnable cancelAckTimeoutTask = () -> {
+        if (pendingCancelAckId.isEmpty()) return;
+        pendingCancelAckId = "";
+        vibrateFailure();
+        showToast("取消未送达，请在手机核对");
+        receiptShowing = true;
+    };
 
-    private void armWaitingUnlockCancel(String token) {
+    private void clearPendingCancelAck() {
+        main.removeCallbacks(cancelAckTimeoutTask);
+        pendingCancelAckId = "";
+    }
+
+    private void handleCancelAckReply(JSONObject reply) {
+        String id = reply.optString("id");
+        if (pendingCancelAckId.isEmpty() || !pendingCancelAckId.equals(id)) return;
+        clearPendingCancelAck();
+        String status = reply.optString("status");
+        String text = WatchProtocol.formatCancelAckToast(status, reply.optString("message"));
+        if ("cancelled".equals(status)) {
+            vibrateShort();
+        } else {
+            vibrateFailure();
+        }
+        showToast(text);
+        receiptShowing = true;
+        schedulePoll();
+    }
+
+    private void armWaitingUnlockCancel(String token, long remainingMs, long queueId) {
         main.removeCallbacks(clearWaitingUnlockTask);
         waitingUnlockToken = (token == null || token.length() != 36)
                 ? WatchProtocol.LOCKED_QUEUE_CANCEL_TOKEN : token;
-        main.postDelayed(clearWaitingUnlockTask, 60_000L);
+        waitingUnlockQueueId = Math.max(0L, queueId);
+        main.postDelayed(clearWaitingUnlockTask, WatchProtocol.normalizeWaitingUnlockTtlMs(remainingMs));
         updateBackInvokedCallback();
     }
 
     private void clearWaitingUnlockCancel() {
         main.removeCallbacks(clearWaitingUnlockTask);
         waitingUnlockToken = "";
+        waitingUnlockQueueId = 0L;
         updateBackInvokedCallback();
     }
 
     private void cancelWaitingUnlockQueue() {
+        if (!pendingCancelAckId.isEmpty()) return;
         String token = waitingUnlockToken;
         clearWaitingUnlockCancel();
         if (token.isEmpty()) return;
-        showToast("已取消锁屏待续发车控");
-        vibrateShort();
-        if (visible && linked && client.isConnected() && supportsRequest("cancel")) {
-            try {
-                String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
-                String payload = WatchProtocol.buildRequest(
-                        id, "cancel", null, token, null, BuildConfig.VERSION_NAME).toString();
+        if (!visible || !linked || !client.isConnected() || !supportsRequest("cancel")) {
+            vibrateFailure();
+            showToast("取消未送达，请在手机核对");
+            receiptShowing = true;
+            return;
+        }
+        boolean expectsAck = supportsRequest(WatchProtocol.CANCEL_ACK_FEATURE);
+        String id = Long.toString(System.currentTimeMillis(), 36) + "_" + Long.toString(++sequence, 36);
+        try {
+            String payload = WatchProtocol.buildCancelRequest(
+                    id, token, expectsAck, BuildConfig.VERSION_NAME).toString();
+            if (expectsAck) {
+                pendingCancelAckId = id;
+                showToast("正在取消…");
+                receiptShowing = true;
+                main.postDelayed(cancelAckTimeoutTask, WatchProtocol.CANCEL_ACK_TIMEOUT_MS);
                 client.send(payload, () -> {}, () -> visible);
-            } catch (JSONException ignored) {
+                return;
             }
+            client.send(payload, () -> {}, () -> visible);
+            vibrateShort();
+            showToast("已发送取消请求，请在手机核对");
+            receiptShowing = true;
+        } catch (JSONException ignored) {
+            clearPendingCancelAck();
+            vibrateFailure();
+            showToast("取消未送达，请在手机核对");
+            receiptShowing = true;
         }
         schedulePoll();
     }
