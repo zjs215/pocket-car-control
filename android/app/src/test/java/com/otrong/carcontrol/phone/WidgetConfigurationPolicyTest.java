@@ -3,6 +3,12 @@ package com.otrong.carcontrol.phone;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.Test;
@@ -324,5 +330,129 @@ public final class WidgetConfigurationPolicyTest {
         assertTrue(fullGuide.contains("读取已安装应用列表"));
         assertTrue(fullGuide.contains("ACTION_APPWIDGET_BIND"));
         assertTrue(fullGuide.contains("纯净模式"));
+    }
+
+    @Test public void surfacesSnapshotFeedbackGuideOnlyWhenBoundReadyCardHasIncompleteControlRecognition() {
+        List<String> mercedesUnrecognized = Arrays.asList(
+                "1 待识别", "2 待识别", "3 待识别", "4 待识别", "5 待识别");
+        WidgetConfigurationPolicy.IncompleteRecognitionGuide zeroOfFive =
+                WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                        true, false, false, false, false, false, false, false, false, false,
+                        false, 0, 0, 5,
+                        "梅赛德斯-奔驰", "梅赛德斯-奔驰",
+                        "功能已同步 · 0/5", mercedesUnrecognized);
+        assertTrue(zeroOfFive.visible());
+        assertEquals(0, zeroOfFive.recognizedCount());
+        assertEquals(5, zeroOfFive.totalSlotCount());
+        assertEquals("反馈快照 ›", zeroOfFive.actionLabel());
+        assertTrue(zeroOfFive.disarmedZeroReadyHint().contains("梅赛德斯-奔驰 App"));
+        assertTrue(zeroOfFive.disarmedZeroReadyHint().contains("反馈快照"));
+        assertTrue(WidgetConfigurationPolicy.isIncompleteRecognitionSummary(zeroOfFive.prefillSummary()));
+        assertEquals("", FeedbackUploader.validateSummary(zeroOfFive.prefillSummary()));
+        assertEquals(Arrays.asList("无按钮或灰显"),
+                FeedbackUploader.extractSelectedSymptomTags(
+                        zeroOfFive.prefillSummary(),
+                        FeedbackUploader.symptomPresetsForCategory(FeedbackUploader.Category.CONTROL)));
+        assertTrue(zeroOfFive.prefillSummary().contains("功能已同步 · 0/5"));
+        assertTrue(zeroOfFive.prefillSummary().contains("5 待识别"));
+
+        // Partial recognition (3/5 recognized, 2 slots still unrecognized) keeps guide visible
+        WidgetConfigurationPolicy.IncompleteRecognitionGuide threeOfFive =
+                WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                        true, false, false, false, false, false, false, false, false, false,
+                        false, 3, 3, 5,
+                        "梅赛德斯-奔驰", "梅赛德斯-奔驰",
+                        "功能已同步 · 3/5",
+                        Arrays.asList("1 车锁", "2 空调", "3 寻车", "4 待识别", "5 待识别"));
+        assertTrue(threeOfFive.visible());
+        assertEquals(3, threeOfFive.recognizedCount());
+
+        // Lynk & Co partial auto-recognition (2/4 verified) also exposes snapshot feedback guide
+        WidgetConfigurationPolicy.IncompleteRecognitionGuide lynkPartial =
+                WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                        true, false, false, false, false, false, false, false, false, false,
+                        true, 2, 2, 4,
+                        "领克", "领克",
+                        "已同步 2/4 个功能",
+                        Arrays.asList("车锁", "空调"));
+        assertTrue(lynkPartial.visible());
+        assertEquals(2, lynkPartial.recognizedCount());
+        assertEquals(4, lynkPartial.totalSlotCount());
+
+        // Full recognition (5/5 and Lynk 4/4) hides the guide completely
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, false, false, false, false,
+                false, 5, 5, 5,
+                "梅赛德斯-奔驰", "梅赛德斯-奔驰",
+                "功能已同步 · 5/5", Collections.<String>emptyList()).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, false, false, false, false,
+                true, 4, 4, 4,
+                "领克", "领克",
+                "已同步 4 个功能", Arrays.asList("车锁", "车窗", "后备箱", "空调")).visible());
+
+        // Non-anomaly states (no card, read-only, 10-min strict refresh stale, layout pending,
+        // unavailable, guest setup, needs configure, legacy range-only card, loading, confirm overlay)
+        // must never show false-positive snapshot feedback prompts
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                false, false, false, false, false, false, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, true, false, false, false, false, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, true, false, false, false, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, true, false, false, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, true, false, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, true, false, false, false, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, true, false, false, false,
+                false, 0, 0, 5, "比亚迪", "比亚迪", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, false, true, false, false,
+                false, 0, 0, 4, "一汽大众", "一汽大众", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, false, false, true, false,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+        assertFalse(WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                true, false, false, false, false, false, false, false, false, true,
+                false, 0, 0, 5, "梅赛德斯-奔驰", "梅赛德斯-奔驰", "", mercedesUnrecognized).visible());
+    }
+
+    @Test public void controlHeaderWiresBorderlessSnapshotCapsuleBesideMappingStatus() throws Exception {
+        Path mainPath = resolvePhoneMainSource("MainActivity.java");
+        String mainSrc = new String(Files.readAllBytes(mainPath), StandardCharsets.UTF_8);
+        int headerIdx = mainSrc.indexOf("controlHeader.addView(mappingStatus);");
+        int capsuleIdx = mainSrc.indexOf("controlHeader.addView(mappingFeedbackAction");
+        assertTrue("Expected mappingStatus in controlHeader", headerIdx > 0);
+        assertTrue("Expected mappingFeedbackAction beside mappingStatus in controlHeader",
+                capsuleIdx > headerIdx);
+        assertTrue("Expected openFeedback under Category.CONTROL",
+                mainSrc.contains("probeSandbox.openFeedback(FeedbackUploader.Category.CONTROL, prefill)"));
+
+        Path uiKitPath = resolvePhoneMainSource("PhoneUiKit.java");
+        String uiKitSrc = new String(Files.readAllBytes(uiKitPath), StandardCharsets.UTF_8);
+        assertTrue("Expected borderless squircle(fill, 0, 999) in actionCapsule",
+                uiKitSrc.contains("squircle(fill, 0, 999)"));
+    }
+
+    private static Path resolvePhoneMainSource(String fileName) {
+        String[] prefixes = new String[]{
+                "src/main/java/com/otrong/carcontrol/phone/",
+                "app/src/main/java/com/otrong/carcontrol/phone/",
+                "android/app/src/main/java/com/otrong/carcontrol/phone/"
+        };
+        for (int i = 0; i < prefixes.length; i++) {
+            Path candidate = Paths.get(prefixes[i] + fileName);
+            if (Files.isRegularFile(candidate)) return candidate;
+        }
+        throw new IllegalStateException("Unable to locate " + fileName);
     }
 }

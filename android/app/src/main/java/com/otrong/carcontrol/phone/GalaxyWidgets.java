@@ -2761,6 +2761,11 @@ class GalaxyWidgets implements BrandAdapter {
         main.postDelayed(refreshTimeout, REFRESH_TIMEOUT_MS);
     }
 
+    boolean isPrimaryLayoutPending() {
+        Card card = primary();
+        return card == null || isLayoutPending(card);
+    }
+
     private static boolean isLayoutPending(Card card) {
         return card != null && (card.view.layout == null
                 || card.view.layout.isEmpty()

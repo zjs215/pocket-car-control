@@ -16,6 +16,19 @@ final class WidgetConfigurationPolicy {
     static final long CONFIGURE_LISTEN_TIMEOUT_MS = 5 * 60_000L;
     static final long SETUP_BROADCAST_REFRESH_TIMEOUT_MS = 3_500L;
     static final long SETUP_RESUME_BROADCAST_COOLDOWN_MS = 3_000L;
+    static final String INCOMPLETE_RECOGNITION_ACTION_LABEL = "反馈快照 ›";
+    static final String INCOMPLETE_RECOGNITION_SUMMARY_MARKER = "小组件功能识别不全（";
+
+    record IncompleteRecognitionGuide(
+            boolean visible,
+            int recognizedCount,
+            int totalSlotCount,
+            String actionLabel,
+            String disarmedZeroReadyHint,
+            String prefillSummary) {
+        static final IncompleteRecognitionGuide HIDDEN =
+                new IncompleteRecognitionGuide(false, 0, 0, "", "", "");
+    }
 
     private WidgetConfigurationPolicy() {}
 
@@ -81,6 +94,70 @@ final class WidgetConfigurationPolicy {
 
     static String setupRefreshBlockedNote(String appName) {
         return "仍未同步登录态，请点击上方卡片打开" + appName + "进入车控页刷新一次后切回";
+    }
+
+    static boolean isIncompleteRecognitionSummary(String summary) {
+        return summary != null && summary.contains(INCOMPLETE_RECOGNITION_SUMMARY_MARKER);
+    }
+
+    static IncompleteRecognitionGuide resolveIncompleteRecognitionGuide(
+            boolean hasCard,
+            boolean readOnly,
+            boolean strictRefreshStale,
+            boolean layoutPending,
+            boolean showsUnavailable,
+            boolean showsSetup,
+            boolean needsConfiguration,
+            boolean hasUnsupportedLegacyCard,
+            boolean cardLoading,
+            boolean hasOfficialConfirmation,
+            boolean isLynk,
+            int recognizedControlCount,
+            int matchedDisplaySlotCount,
+            int totalSlotCount,
+            String brandName,
+            String appName,
+            String mappingStatusText,
+            List<String> slotRecognitionLabels) {
+        if (!hasCard
+                || readOnly
+                || strictRefreshStale
+                || layoutPending
+                || showsUnavailable
+                || showsSetup
+                || needsConfiguration
+                || hasUnsupportedLegacyCard
+                || cardLoading
+                || hasOfficialConfirmation
+                || totalSlotCount <= 0) {
+            return IncompleteRecognitionGuide.HIDDEN;
+        }
+        int effectiveRecognized = isLynk
+                ? Math.max(0, Math.min(recognizedControlCount, totalSlotCount))
+                : Math.max(0, Math.min(Math.min(recognizedControlCount, matchedDisplaySlotCount), totalSlotCount));
+        if (effectiveRecognized >= totalSlotCount) {
+            return IncompleteRecognitionGuide.HIDDEN;
+        }
+        String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前品牌" : brandName.trim();
+        String safeApp = (appName == null || appName.trim().isEmpty()) ? safeBrand : appName.trim();
+        String zeroReadyHint = "请刷新车况或在" + safeApp
+                + " App 核对小组件按钮；若功能仍识别不全，可点击右上角「反馈快照」一键提交组件快照适配";
+        String statusPart = (mappingStatusText != null && !mappingStatusText.trim().isEmpty())
+                ? mappingStatusText.trim()
+                : ("功能已同步 · " + effectiveRecognized + "/" + totalSlotCount);
+        String slotsPart = (slotRecognitionLabels != null && !slotRecognitionLabels.isEmpty())
+                ? ("；自动识别 · " + String.join("、", slotRecognitionLabels))
+                : "";
+        String prefill = "【现象：无按钮或灰显】 " + safeBrand + INCOMPLETE_RECOGNITION_SUMMARY_MARKER
+                + statusPart + slotsPart
+                + "），附当前组件快照申请核对适配。可补充卡片上从左到右的实际按钮名称：";
+        return new IncompleteRecognitionGuide(
+                true,
+                effectiveRecognized,
+                totalSlotCount,
+                INCOMPLETE_RECOGNITION_ACTION_LABEL,
+                zeroReadyHint,
+                prefill);
     }
 
     static boolean isLegacyRangeOnlyFawvwLayout(String brandId, String layout) {

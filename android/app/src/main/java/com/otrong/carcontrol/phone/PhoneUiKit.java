@@ -165,6 +165,31 @@ final class PhoneUiKit {
         return button;
     }
 
+    TextView actionCapsule(String title, Runnable clicked) {
+        TextView pill = new TextView(activity);
+        pill.setText(title);
+        pill.setTextSize(12f);
+        pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pill.setSingleLine(true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(9), dp(3), dp(8), dp(3));
+        pill.setClickable(true);
+        pill.setFocusable(true);
+        themeStyles.bind(pill, (target, palette) -> {
+            boolean day = palette == ThemeStyles.DAY;
+            int accent = foreground(MINT, palette);
+            int fill = day ? 0x16256FF0 : 0x26599CFF;
+            int ripple = day ? 0x26256FF0 : 0x33599CFF;
+            ((TextView) target).setTextColor(accent);
+            Drawable surface = squircle(fill, 0, 999);
+            Drawable mask = squircle(Color.WHITE, 0, 999);
+            target.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+        });
+        MiuixUiPrimitives.attachSpringPress(pill);
+        pill.setOnClickListener(view -> clicked.run());
+        return pill;
+    }
+
     ImageButton addHeaderIcon(LinearLayout row, int icon, String label, Runnable clicked) {
         return addHeaderIcon(row, icon, label, clicked, false);
     }

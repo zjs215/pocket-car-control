@@ -159,6 +159,8 @@ public final class MainActivity extends Activity {
     private TextView departureCard;
     private LinearLayout controlPanel;
     private TextView mappingStatus;
+    private TextView mappingFeedbackAction;
+    private String pendingIncompleteRecognitionSummary = "";
     private TextView lynkIconStatus;
     private boolean resumed;
     private Button addWidget;
@@ -1236,7 +1238,17 @@ public final class MainActivity extends Activity {
         LinearLayout controlHeader = row();
         controlHeader.addView(text("车控授权", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
         mappingStatus = text("", 13, MINT, true);
+        mappingStatus.setSingleLine(true);
+        mappingStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
         controlHeader.addView(mappingStatus);
+        mappingFeedbackAction = ui.actionCapsule(
+                WidgetConfigurationPolicy.INCOMPLETE_RECOGNITION_ACTION_LABEL,
+                this::openIncompleteRecognitionFeedback);
+        mappingFeedbackAction.setContentDescription("功能识别不全，反馈并提交当前组件快照");
+        mappingFeedbackAction.setVisibility(View.GONE);
+        LinearLayout.LayoutParams feedbackActionBounds = new LinearLayout.LayoutParams(-2, -2);
+        feedbackActionBounds.setMarginStart(dp(6));
+        controlHeader.addView(mappingFeedbackAction, feedbackActionBounds);
         add(controlPanel, controlHeader, 0);
 
         lynkIconStatus = text("", 13, MUTED, false);
@@ -1980,6 +1992,9 @@ public final class MainActivity extends Activity {
         }
         if (!statusOverride.isEmpty()) {
             mappingStatus.setText(statusOverride);
+            if (mappingFeedbackAction != null) {
+                mappingFeedbackAction.setVisibility(View.GONE);
+            }
         }
         updateOfficialUpgradeBanner();
     }
@@ -1993,6 +2008,15 @@ public final class MainActivity extends Activity {
         }
         officialUpgradeBanner.setText(alert.bannerText());
         officialUpgradeBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void openIncompleteRecognitionFeedback() {
+        String prefill = pendingIncompleteRecognitionSummary;
+        if (probeSandbox != null) {
+            probeSandbox.openFeedback(FeedbackUploader.Category.CONTROL, prefill);
+        } else {
+            FeedbackDialog.show(this, app, dialogs, "", FeedbackUploader.Category.CONTROL, prefill, true);
+        }
     }
 
     private void showOfficialUpgradeAlertDialog() {
@@ -2046,23 +2070,38 @@ public final class MainActivity extends Activity {
         boolean showingCockpit = cockpitStage != null && cockpitStage.isShowingCockpit();
         boolean strictRefreshStale = controls.isEmpty() && app.widgets != null && app.widgets.isStrictRefreshStale();
         String refreshTarget = showingCockpit ? "座舱卡片右上角刷新" : "下方「刷新车况」";
+        List<String> displaySlots = app.widgets == null
+                ? app.brand.slots
+                : app.widgets.displayControlSlots(controls);
+        boolean isLynk = app.brand == BrandConfig.LYNKCO;
+        long lynkVerified = isLynk
+                ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
+        int matchedDisplaySlots = 0;
+        for (String slot : displaySlots) {
+            boolean matched = false;
+            for (var entry : controls.entrySet()) {
+                var target = entry.getValue().target();
+                if (target != null && slot.equals(target.slot())) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) matchedDisplaySlots++;
+        }
+        String resolvedMappingText = "";
+        List<String> recognized = new ArrayList<>();
         if (strictRefreshStale) {
             mappingStatus.setText("车况待刷新 · 超 10 分钟");
             lynkIconStatus.setVisibility(View.VISIBLE);
             lynkIconStatus.setText("已开启控车前强制刷新 · 请点击" + refreshTarget + "更新后再控车");
         } else {
-            List<String> displaySlots = app.widgets == null
-                    ? app.brand.slots
-                    : app.widgets.displayControlSlots(controls);
-            long lynkVerified = app.brand == BrandConfig.LYNKCO
-                    ? controls.values().stream().filter(control -> control.target() != null).count() : 0;
-            mappingStatus.setText(app.brand == BrandConfig.LYNKCO
+            resolvedMappingText = isLynk
                     ? (lynkVerified < controls.size()
                             ? "已同步 " + lynkVerified + "/" + controls.size() + " 个功能"
                             : "已同步 " + controls.size() + " 个功能")
-                    : "功能已同步 · " + controls.size() + "/" + displaySlots.size());
-            List<String> recognized = new ArrayList<>();
-            if (app.brand == BrandConfig.LYNKCO) {
+                    : "功能已同步 · " + controls.size() + "/" + displaySlots.size();
+            mappingStatus.setText(resolvedMappingText);
+            if (isLynk) {
                 for (BrandAdapter.Control control : controls.values()) {
                     if (control.target() == null) continue;
                     LynkWidgetIcons.Kind icon = control.target().lynkIcon();
@@ -2098,13 +2137,50 @@ public final class MainActivity extends Activity {
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
         boolean showsSetup = card != null && app.widgets.showsSetup(card);
+        boolean showsUnavailableEarly = card != null && app.widgets.showsUnavailable(card);
+        boolean layoutPending = card == null || app.widgets.isPrimaryLayoutPending();
+        boolean cardLoading = card != null && app.widgets.effectiveCardLoading(card);
+        boolean hasOfficialConfirm = app.widgets != null && app.widgets.hasOfficialConfirmation();
         String legacyCardHint = card != null
                 ? WidgetConfigurationPolicy.unsupportedLegacyCardHint(
                         app.brand.id, app.widgets.layoutName(card), app.brand.appName)
                 : "";
+        int totalExpectedSlots = isLynk
+                ? (controls.isEmpty() ? displaySlots.size() : controls.size())
+                : displaySlots.size();
+        int recognizedControlCount = isLynk ? (int) lynkVerified : controls.size();
+        WidgetConfigurationPolicy.IncompleteRecognitionGuide recognitionGuide =
+                WidgetConfigurationPolicy.resolveIncompleteRecognitionGuide(
+                        card != null,
+                        app.brand.readOnly(),
+                        strictRefreshStale,
+                        layoutPending,
+                        showsUnavailableEarly,
+                        showsSetup,
+                        needsConfig,
+                        !legacyCardHint.isEmpty(),
+                        cardLoading,
+                        hasOfficialConfirm,
+                        isLynk,
+                        recognizedControlCount,
+                        matchedDisplaySlots,
+                        totalExpectedSlots,
+                        app.brand.name,
+                        app.brand.appName,
+                        resolvedMappingText,
+                        recognized);
+        pendingIncompleteRecognitionSummary = recognitionGuide.prefillSummary();
+        if (mappingFeedbackAction != null) {
+            mappingFeedbackAction.setText(recognitionGuide.actionLabel().isEmpty()
+                    ? WidgetConfigurationPolicy.INCOMPLETE_RECOGNITION_ACTION_LABEL
+                    : recognitionGuide.actionLabel());
+            mappingFeedbackAction.setVisibility(recognitionGuide.visible() ? View.VISIBLE : View.GONE);
+        }
         String setupHint = !legacyCardHint.isEmpty()
                 ? legacyCardHint
-                : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
+                : recognitionGuide.visible()
+                        ? recognitionGuide.disarmedZeroReadyHint()
+                        : WidgetConfigurationPolicy.setupHint(needsConfig, showsSetup, app.brand.appName);
         boolean anyWearableConfirmOn = controls.entrySet().stream()
                 .anyMatch(entry -> entry.getValue().target() != null
                         && app.actions.confirmations.confirmationSettings(
