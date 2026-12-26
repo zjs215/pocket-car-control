@@ -807,6 +807,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        bluetoothKeySection.stopRehearsal();
         if (app.widgets != null) app.widgets.onHostPaused();
         if (probeSandbox != null) probeSandbox.onHostPaused();
         runtimeLogs.stopWifiMonitoring();
