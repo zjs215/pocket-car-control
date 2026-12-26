@@ -236,10 +236,10 @@ final class LedgerPricing {
         String gradeRaw = readScopedOrGlobal(map, scope, "activeFuelGrade", PREF_ACTIVE_FUEL_GRADE);
         FuelGrade activeGrade = FuelGrade.fromNameOrDefault(gradeRaw);
 
-        String batteryRaw = readScopedOrGlobal(map, scope, "batteryKwh", PREF_BATTERY_KWH);
+        String batteryRaw = stringVal(map, scope.isEmpty() ? PREF_BATTERY_KWH : PREF_VEHICLE_PREFIX + scope + ".batteryKwh");
         BigDecimal battery = safePositiveDecimal(batteryRaw, MAX_CAPACITY, 2);
 
-        String tankRaw = readScopedOrGlobal(map, scope, "fuelTankL", PREF_FUEL_TANK_L);
+        String tankRaw = stringVal(map, scope.isEmpty() ? PREF_FUEL_TANK_L : PREF_VEHICLE_PREFIX + scope + ".fuelTankL");
         BigDecimal tank = safePositiveDecimal(tankRaw, MAX_CAPACITY, 2);
 
         return new Config(activeGrade, prices, peak, valley, battery, tank);
@@ -257,8 +257,10 @@ final class LedgerPricing {
         }
         out.put(PREF_PEAK_ELEC_PRICE, safe.peakElecPrice() == null ? "" : plain(safe.peakElecPrice()));
         out.put(PREF_VALLEY_ELEC_PRICE, safe.valleyElecPrice() == null ? "" : plain(safe.valleyElecPrice()));
-        out.put(PREF_BATTERY_KWH, safe.batteryCapacityKwh() == null ? "" : plain(safe.batteryCapacityKwh()));
-        out.put(PREF_FUEL_TANK_L, safe.fuelTankCapacityLiters() == null ? "" : plain(safe.fuelTankCapacityLiters()));
+        if (scope.isEmpty()) {
+            out.put(PREF_BATTERY_KWH, safe.batteryCapacityKwh() == null ? "" : plain(safe.batteryCapacityKwh()));
+            out.put(PREF_FUEL_TANK_L, safe.fuelTankCapacityLiters() == null ? "" : plain(safe.fuelTankCapacityLiters()));
+        }
 
         if (!scope.isEmpty()) {
             String prefix = PREF_VEHICLE_PREFIX + scope + ".";

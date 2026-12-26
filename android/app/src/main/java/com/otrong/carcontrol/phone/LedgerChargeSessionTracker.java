@@ -24,7 +24,7 @@ import java.util.Locale;
 final class LedgerChargeSessionTracker {
     static final String PREFS_NAME = "ledger_plug_sessions";
     static final long PRE_PLUG_LOOKBACK_MS = 3L * 3600_000L;
-    static final long PLUG_FLICKER_RESUME_MS = 6L * 3600_000L;
+    static final long PLUG_FLICKER_RESUME_MS = 5L * 60_000L;
     static final long LIVE_POST_UNPLUG_GRACE_MS = 2L * 3600_000L;
     static final long MAX_PREFILL_AGE_MS = 48L * 3600_000L;
 
@@ -43,7 +43,8 @@ final class LedgerChargeSessionTracker {
     record VehicleSessionState(
             Integer lastUnpluggedPercent,
             long lastUnpluggedAtMs,
-            SessionSnapshot session) {
+            SessionSnapshot session, boolean disconnected) {
+        VehicleSessionState(Integer pct, long at, SessionSnapshot session) { this(pct, at, session, false); }
         static final VehicleSessionState EMPTY = new VehicleSessionState(null, 0L, null);
     }
 
@@ -106,12 +107,16 @@ final class LedgerChargeSessionTracker {
         if (soc < 0 || soc > 100) {
             return prev;
         }
-        long safeNow = nowWallMs > 0L ? nowWallMs : reading.updatedAt();
+        long safeNow = reading.updatedAt();
+        if (nowWallMs > 0 && (safeNow > nowWallMs || nowWallMs - safeNow > MAX_PREFILL_AGE_MS)) return prev;
+        long latest = Math.max(prev.lastUnpluggedAtMs(), prev.session() == null ? 0L : prev.session().lastUpdatedAtMs());
+        if (safeNow < latest) return prev;
         boolean plugged = indicatesPlugOrCharging(widgetPlugged, reading.motion());
         SessionSnapshot s = prev.session();
 
         if (plugged) {
-            if (s != null && s.currentlyPlugged()) {
+            if (s != null && s.currentlyPlugged() && safeNow - s.lastUpdatedAtMs() <= MAX_PREFILL_AGE_MS
+                    && (s.endPercent() == null || soc >= s.endPercent() - 2)) {
                 if (s.consumed()) {
                     return new VehicleSessionState(prev.lastUnpluggedPercent(), prev.lastUnpluggedAtMs(),
                             new SessionSnapshot(s.startPercent(), s.endPercent(), s.pluggedAtMs(), safeNow, true, true));
@@ -128,6 +133,8 @@ final class LedgerChargeSessionTracker {
             }
 
             boolean resumeFlicker = s != null
+                    && !prev.disconnected()
+                    && (s.endPercent() == null || soc >= s.endPercent() - 2)
                     && !s.consumed()
                     && !s.currentlyPlugged()
                     && safeNow >= s.lastUpdatedAtMs()
@@ -175,7 +182,9 @@ final class LedgerChargeSessionTracker {
                     false,
                     s.consumed());
         }
-        return new VehicleSessionState(soc, safeNow, updatedSession);
+        // Only an ambiguous carousel page may resume a recent session. A definite unplug ends it.
+        boolean disconnected = prev.disconnected() || !indicatesPlugOrCharging(true, reading.motion());
+        return new VehicleSessionState(soc, safeNow, updatedSession, disconnected);
     }
 
     static PrefillSuggestion resolvePrefill(
@@ -191,13 +200,14 @@ final class LedgerChargeSessionTracker {
             return null;
         }
         long anchorMs = Math.max(s.pluggedAtMs(), s.lastUpdatedAtMs());
-        if (nowWallMs > 0L && anchorMs > 0L && (nowWallMs - anchorMs) > MAX_PREFILL_AGE_MS) {
+        if (anchorMs <= 0L || (nowWallMs > 0L && (anchorMs > nowWallMs || nowWallMs - anchorMs > MAX_PREFILL_AGE_MS))) {
             return null;
         }
         int startPct = s.startPercent();
         Integer endPct = s.endPercent();
 
-        if (liveReading != null && liveReading.updatedAt() > 0L && liveReading.electricPercent() != null) {
+        if (liveReading != null && liveReading.updatedAt() >= anchorMs && liveReading.updatedAt() <= nowWallMs
+                && liveReading.electricPercent() != null) {
             int liveSoc = liveReading.electricPercent();
             if (liveSoc >= 0 && liveSoc <= 100 && liveSoc > startPct) {
                 if (s.currentlyPlugged()) {
@@ -244,6 +254,7 @@ final class LedgerChargeSessionTracker {
         if (state == null) return "";
         try {
             JSONObject root = new JSONObject();
+            root.put("disconnected", state.disconnected());
             if (state.lastUnpluggedPercent() != null) {
                 root.put("unpluggedPct", state.lastUnpluggedPercent());
                 root.put("unpluggedAt", state.lastUnpluggedAtMs());
@@ -297,7 +308,7 @@ final class LedgerChargeSessionTracker {
                             sj.optBoolean("consumed", false));
                 }
             }
-            return new VehicleSessionState(unpluggedPct, unpluggedAt, snap);
+            return new VehicleSessionState(unpluggedPct, unpluggedAt, snap, root.optBoolean("disconnected", false));
         } catch (JSONException corrupt) {
             return VehicleSessionState.EMPTY;
         }
@@ -330,14 +341,18 @@ final class LedgerChargeSessionTracker {
         return resolvePrefill(state, liveReading, nowWallMs, ZoneId.systemDefault());
     }
 
-    static void markConsumed(Context context, String scope) {
+    static boolean matchesSuggestion(SessionSnapshot session, long expectedStart) {
+        return session != null && !session.consumed() && expectedStart > 0 && session.pluggedAtMs() == expectedStart;
+    }
+
+    static void markConsumed(Context context, String scope, long expectedStart) {
         if (context == null) return;
         String safeScope = (scope == null || scope.isEmpty()) ? "default" : scope;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String key = KEY_STATE_PREFIX + safeScope;
         VehicleSessionState state = decodeState(prefs.getString(key, ""));
         SessionSnapshot s = state.session();
-        if (s == null || s.consumed()) {
+        if (!matchesSuggestion(s, expectedStart)) {
             return;
         }
         VehicleSessionState consumedState = new VehicleSessionState(

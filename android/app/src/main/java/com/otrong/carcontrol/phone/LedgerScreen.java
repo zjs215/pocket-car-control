@@ -911,20 +911,6 @@ final class LedgerScreen {
         return g.brand != null ? g.brand.id : "";
     }
 
-    private String currentSessionTrackerScope() {
-        GarageApp g = garageApp();
-        if (g == null) return "default";
-        return LedgerChargeSessionTracker.resolveScope(
-                g.activeVehicleId(), g.brand != null ? g.brand.id : "");
-    }
-
-    private String currentVehicleDisplayName() {
-        GarageApp g = garageApp();
-        if (g == null) return "";
-        VehicleProfile vp = g.activeVehicleProfile();
-        return vp != null ? vp.displayName() : "";
-    }
-
     private VehicleStatus currentLiveVehicleStatus() {
         GarageApp g = garageApp();
         if (g == null) return VehicleStatus.EMPTY;
@@ -946,18 +932,23 @@ final class LedgerScreen {
             LedgerPricing.FuelGrade preferredGrade,
             LedgerSettingsSheet.Slot initialSlot,
             Consumer<LedgerPricing.Config> onUpdated) {
+        openSettingsFor(currentPricingVehicleScope(), preferredGrade, initialSlot, onUpdated);
+    }
+
+    private void openSettingsFor(String owner, LedgerPricing.FuelGrade preferredGrade,
+                                 LedgerSettingsSheet.Slot initialSlot, Consumer<LedgerPricing.Config> onUpdated) {
         if (settingsSheet != null) {
             settingsSheet.dismiss();
         }
-        LedgerPricing.Config current = loadPricingConfig();
+        LedgerPricing.Config current = LedgerPricing.load(homeDisplayPrefs, owner);
         settingsSheet = new LedgerSettingsSheet(
                 ui,
                 current,
-                currentVehicleDisplayName(),
+                LedgerVehicles.label(ui, owner),
                 preferredGrade,
                 initialSlot,
                 updated -> {
-                    LedgerPricing.save(homeDisplayPrefs, currentPricingVehicleScope(), updated);
+                    LedgerPricing.save(homeDisplayPrefs, owner, updated);
                     refreshPricingSummaryCard();
                     if (onUpdated != null) {
                         onUpdated.accept(updated);
@@ -968,24 +959,26 @@ final class LedgerScreen {
         settingsSheet.show();
     }
 
+    private LedgerEditor.EditorContext editorContext(String owner, boolean create) {
+        boolean bound = !owner.isEmpty();
+        VehicleStatus live = bound && owner.equals(LedgerVehicles.app(ui).activeVehicleId())
+                ? currentLiveVehicleStatus() : VehicleStatus.EMPTY;
+        String tracker = LedgerChargeSessionTracker.resolveScope(owner, "");
+        var suggestion = create && bound ? LedgerChargeSessionTracker.readSuggestion(
+                ui.activity, tracker, live, System.currentTimeMillis()) : null;
+        return new LedgerEditor.EditorContext(
+                LedgerPricing.load(homeDisplayPrefs, owner), live, suggestion,
+                suggestion == null ? null : () -> LedgerChargeSessionTracker.markConsumed(
+                        ui.activity, tracker, suggestion.pluggedAtMs()),
+                (grade, slot, updated) -> openSettingsFor(owner, grade, slot, updated));
+    }
+
     private void openEditor(LedgerEntry entry, LedgerEntry.Category preferredCategory) {
         if (editor != null) return;
         LedgerEntry.Category initial = preferredCategory != null
                 ? preferredCategory
                 : (filter != null ? filter : LedgerEntry.Category.CHARGE);
-        VehicleStatus liveStatus = currentLiveVehicleStatus();
-        String trackerScope = currentSessionTrackerScope();
-        LedgerChargeSessionTracker.PrefillSuggestion plugPrefill = entry == null
-                ? LedgerChargeSessionTracker.readSuggestion(
-                        ui.activity, trackerScope, liveStatus, System.currentTimeMillis())
-                : null;
-        LedgerEditor.EditorContext editorContext = new LedgerEditor.EditorContext(
-                loadPricingConfig(),
-                liveStatus,
-                plugPrefill,
-                () -> LedgerChargeSessionTracker.markConsumed(ui.activity, trackerScope),
-                this::openSettingsSheet);
-        editor = new LedgerEditor(ui, entry, initial, editorContext, (record, edit, saved, failed) ->
+        editor = new LedgerEditor(ui, entry, initial, owner -> editorContext(owner, entry == null), (record, edit, saved, failed) ->
                 run(() -> {
                     store.save(record, edit);
                     return record;
