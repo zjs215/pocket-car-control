@@ -13,11 +13,45 @@ import java.io.IOException;
 
 public class WatchAdbTest {
     @Test
-    public void installsOntoAndroidWearOsOppoOnePlusAndHarmonyDualFrameworkWatchesWhileRejectingPhones() {
+    public void installsOntoAndroidWearOsSamsungTicWatchPixelOppoOnePlusAndHarmonyWatchesWhileRejectingPhonesAndNonApkWatches() {
         assertTrue(WatchAdb.isWatch("M2501W1", ""));
         assertTrue(WatchAdb.isWatch("Xiaomi Watch 6", ""));
         assertTrue(WatchAdb.isWatch("Xiaomi Watch 2 Pro", ""));
         assertTrue(WatchAdb.isWatch("Wear OS", "feature:android.hardware.type.watch\r\n"));
+
+        // Samsung Galaxy Watch4-8 / Ultra / FE (Wear OS Powered by Samsung)
+        assertTrue(WatchAdb.isWatch("SM-R860", ""));
+        assertTrue(WatchAdb.isWatch("SM-R861", ""));
+        assertTrue(WatchAdb.isWatch("SM-R890", ""));
+        assertTrue(WatchAdb.isWatch("SM-R910", ""));
+        assertTrue(WatchAdb.isWatch("SM-R920", ""));
+        assertTrue(WatchAdb.isWatch("SM-R960", ""));
+        assertTrue(WatchAdb.isWatch("SM-L300", ""));
+        assertTrue(WatchAdb.isWatch("SM-L315F", ""));
+        assertTrue(WatchAdb.isWatch("SM-L500", ""));
+        assertTrue(WatchAdb.isWatch("SM-L7050", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch4", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch5 Pro", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch6 Classic (A1B2)", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch7", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch Ultra", ""));
+        assertTrue(WatchAdb.isWatch("Galaxy Watch FE", ""));
+
+        // Mobvoi TicWatch Wear OS & Google Pixel Watch / standard Wear OS watches
+        assertTrue(WatchAdb.isWatch("TicWatch Pro 3 Ultra", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch Pro X", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch Pro 5", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch Pro 5 Enduro", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch Atlas", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch E3", ""));
+        assertTrue(WatchAdb.isWatch("TicWatch C2+", ""));
+        assertTrue(WatchAdb.isWatch("WH12018", ""));
+        assertTrue(WatchAdb.isWatch("Google Pixel Watch", ""));
+        assertTrue(WatchAdb.isWatch("Google Pixel Watch 2", ""));
+        assertTrue(WatchAdb.isWatch("Pixel Watch 3", ""));
+        assertTrue(WatchAdb.isWatch("Fossil Gen 6", ""));
+        assertTrue(WatchAdb.isWatch("Montblanc Summit 3", ""));
+        assertTrue(WatchAdb.isWatch("Suunto 7", ""));
 
         // OPPO Watch full-smart series & OnePlus Watch 2/3 hardware models and internal codes
         assertTrue(WatchAdb.isWatch("OPPO Watch", "nosdcard,watch", ""));
@@ -48,9 +82,20 @@ public class WatchAdbTest {
         assertTrue(WatchAdb.isWatch("HUAWEI WATCH 4 Pro", ""));
         assertTrue(WatchAdb.isWatch("Unknown DualOS Watch", "nosdcard,watch", ""));
 
-        // Phones, tablets, and RTOS-only watches must be strictly rejected
+        // Phones, tablets, Tizen, BlueOS, and RTOS-only watches must be strictly rejected
         assertFalse(WatchAdb.isWatch("Android phone", "feature:android.hardware.type.watch.fake\n"));
         assertFalse(WatchAdb.isWatch("ALN-AL10", "default", ""));
+        assertFalse(WatchAdb.isWatch("SM-S9280", "phone,nosdcard", ""));
+        assertFalse(WatchAdb.isWatch("Galaxy Watch3", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("Galaxy Watch Active2", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("Galaxy Fit3", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("SM-R840", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("SM-R820", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("SM-R500", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("TicWatch GTH", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("TicWatch GTK", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("vivo WATCH 5", "nosdcard,watch", ""));
+        assertFalse(WatchAdb.isWatch("iQOO WATCH GT", "nosdcard,watch", ""));
         assertFalse(WatchAdb.isWatch("OPPO Find X8 Pro", "phone,nosdcard", ""));
         assertFalse(WatchAdb.isWatch("OPPO Watch Free", "nosdcard,watch", ""));
         assertFalse(WatchAdb.isWatch("OPPO Watch S", "nosdcard,watch", ""));
@@ -58,6 +103,14 @@ public class WatchAdbTest {
         assertFalse(WatchAdb.isWatch("HUAWEI Mate 60 Pro+", "phone,nosdcard", ""));
         assertFalse(WatchAdb.isWatch("HUAWEI WATCH GT 4", "default", ""));
         assertFalse(WatchAdb.isWatch("HUAWEI WATCH 5", "default", ""));
+    }
+
+    @Test
+    public void prioritizesDaemonlessDadbForPort5555AndLegacyDirectChannels() {
+        assertTrue(WatchAdb.shouldTryDadbFirst(WatchAdb.LEGACY_ADB_PORT, false));
+        assertTrue(WatchAdb.shouldTryDadbFirst(WatchAdb.LEGACY_ADB_PORT, true));
+        assertTrue(WatchAdb.shouldTryDadbFirst(41235, true));
+        assertFalse(WatchAdb.shouldTryDadbFirst(41235, false));
     }
 
     @Test

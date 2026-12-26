@@ -1316,6 +1316,15 @@ public final class InstallerActivity extends Activity {
         }
     }
 
+    private void showWatchComplianceSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        InstallerBottomSheet.create(this, uiKit.palette())
+                .title(R.string.watch_compliance_title)
+                .message(WatchTransportCompliance.complianceDisclosureSummary())
+                .secondaryAction(android.R.string.ok, null)
+                .show();
+    }
+
     private WatchViews createWatchControls() {
         TextView watchBadge = sectionBadge(R.string.target_wearable);
         uiKit.add(watchPanel, watchBadge, 0);
@@ -1444,6 +1453,11 @@ public final class InstallerActivity extends Activity {
                 () -> chooseLocalPackage(InstallTarget.WATCH)));
         uiKit.add(watchManualSection, manualBottomRow, 8);
         watchManualSection.setVisibility(View.GONE);
+
+        Button complianceDisclosure = uiKit.secondaryButton(
+                R.string.watch_compliance_entry, this::showWatchComplianceSheet);
+        complianceDisclosure.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        uiKit.add(wirelessWorkspace, complianceDisclosure, 8);
 
         uiKit.add(watchPanel, wirelessWorkspace, 0);
 

@@ -181,6 +181,16 @@ tasks.named('preBuild') {
 }
 
 dependencies {
+    // Primary daemonless direct TCP ADB transport (Apache-2.0): connects directly via in-process
+    // socket without spawning a background adbd/adb-server daemon (immune to Android 12-16 phantom-process kills).
+    implementation 'dev.mobile:dadb:1.2.10'
+
+    // Android 11+ wireless debugging TLS 1.3 + SPAKE2 pairing & USB Host OTG channel:
+    // COMPLIANCE & SECURITY BOUNDARY NOTICE (see assets/licenses/wearos-adb-compliance-notice.txt):
+    // 1. Upstream libadb-android / spake2-java lineage carries GPL-3.0-or-later / LGPL-3.0 copyleft
+    //    compliance obligations; keep isolated behind WatchAdb / WatchTransportCompliance boundary.
+    // 2. Its TLS 1.3 + SPAKE2 implementation has not undergone formal third-party security audit;
+    //    used strictly for user-initiated local LAN/SoftAP watch pairing, with zero key/PIN logging.
     implementation 'com.github.osservatorionessuno:libadb-android-bc:3.5.1'
     implementation 'org.bouncycastle:bcpkix-jdk15to18:1.84'
     testImplementation 'junit:junit:4.13.2'

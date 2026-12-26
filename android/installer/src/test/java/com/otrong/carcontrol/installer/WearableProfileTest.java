@@ -28,6 +28,59 @@ public class WearableProfileTest {
     }
 
     @Test
+    public void recognizesSamsungTicWatchAndPixelWearOsWatchesAndRejectsTizenAndRtosSeries() {
+        for (String samsungWearOs : new String[]{
+                "Galaxy Watch4", "Galaxy Watch4 Classic (8F2A)", "Galaxy Watch5",
+                "Galaxy Watch5 Pro", "Galaxy Watch6 (A1B2)", "Galaxy Watch6 Classic 47mm",
+                "Galaxy Watch7 44mm", "Galaxy Watch8", "Galaxy Watch Ultra", "Galaxy Watch FE",
+                "三星 Galaxy Watch6", "Samsung Galaxy Watch7"
+        }) {
+            assertEquals("Expected SAMSUNG_GALAXY_WATCH for: " + samsungWearOs,
+                    WearableProfile.SAMSUNG_GALAXY_WATCH, WearableProfile.fromBluetoothName(samsungWearOs));
+            assertTrue(WearableProfile.isLikelyXiaomiWearable(samsungWearOs));
+        }
+        assertEquals(WearableProfile.SAMSUNG_GALAXY_WATCH, WearableProfile.fromLogMetadata("日常手表", "SM-R860"));
+        assertEquals(WearableProfile.SAMSUNG_GALAXY_WATCH, WearableProfile.fromLogMetadata("日常手表", "SM-R960"));
+        assertEquals(WearableProfile.SAMSUNG_GALAXY_WATCH, WearableProfile.fromLogMetadata("日常手表", "SM-L7050"));
+        assertTrue(WearableProfile.SAMSUNG_GALAXY_WATCH.isAndroidWatchApk());
+        assertTrue(WearableProfile.SAMSUNG_GALAXY_WATCH.usesWirelessOnlyCharging());
+        assertFalse(WearableProfile.SAMSUNG_GALAXY_WATCH.usesLegacyDirectAdbPort());
+
+        for (String samsungTizenOrFit : new String[]{
+                "Galaxy Watch", "Galaxy Watch3", "Galaxy Watch3 (12AB)", "Galaxy Watch Active",
+                "Galaxy Watch Active2", "Samsung Gear S3", "Galaxy Fit2", "Galaxy Fit3"
+        }) {
+            assertNull("Must not match Wear OS profile: " + samsungTizenOrFit,
+                    WearableProfile.fromBluetoothName(samsungTizenOrFit));
+            WearableProfile.UnsupportedInfo info = WearableProfile.classifyUnsupported(samsungTizenOrFit, "");
+            assertNotNull("Expected unsupported Tizen/Fit info for: " + samsungTizenOrFit, info);
+            assertTrue(info.reason().contains("Tizen") || info.reason().contains("RTOS"));
+            assertTrue(info.alternatives().contains("口袋车控"));
+        }
+        assertNotNull(WearableProfile.classifyUnsupported("我的三星表", "SM-R840"));
+
+        for (String ticwatchWearOs : new String[]{
+                "TicWatch Pro 3", "TicWatch Pro 3 Ultra", "TicWatch Pro X",
+                "TicWatch Pro 5", "TicWatch Pro 5 Enduro", "TicWatch Atlas",
+                "TicWatch E3", "TicWatch C2+", "出门问问 TicWatch Pro 5"
+        }) {
+            assertEquals("Expected TICWATCH_WEAR_OS for: " + ticwatchWearOs,
+                    WearableProfile.TICWATCH_WEAR_OS, WearableProfile.fromBluetoothName(ticwatchWearOs));
+        }
+        assertEquals(WearableProfile.TICWATCH_WEAR_OS, WearableProfile.fromLogMetadata("手表", "WH12018"));
+        assertNotNull(WearableProfile.classifyUnsupported("TicWatch GTH", ""));
+        assertNotNull(WearableProfile.classifyUnsupported("TicWatch GTK", ""));
+
+        for (String genericWearOs : new String[]{
+                "Google Pixel Watch", "Pixel Watch 2", "Google Pixel Watch 3",
+                "Fossil Gen 6", "Montblanc Summit 3", "Suunto 7"
+        }) {
+            assertEquals("Expected WEAR_OS_WATCH for: " + genericWearOs,
+                    WearableProfile.WEAR_OS_WATCH, WearableProfile.fromBluetoothName(genericWearOs));
+        }
+    }
+
+    @Test
     public void recognizesOppoAndOnePlusFullSmartWatchesAndExcludesRtosFreeWatchSAndGen1() {
         for (String supported : new String[]{
                 "OPPO Watch 1", "OPPO Watch 2", "OPPO Watch 2 ECG版", "OPPO Watch 3",
@@ -79,6 +132,7 @@ public class WearableProfileTest {
 
         assertTrue(WearableProfile.HUAWEI_WATCH_3_4.isAndroidWatchApk());
         assertTrue(WearableProfile.HUAWEI_WATCH_3_4.usesLegacyDirectAdbPort());
+        assertTrue(WearableProfile.HUAWEI_WATCH_3_4.usesWirelessOnlyCharging());
         assertFalse(WearableProfile.HUAWEI_WATCH_3_4.unverified);
 
         for (String unsupportedHuawei : new String[]{
@@ -227,9 +281,12 @@ public class WearableProfileTest {
 
         assertFalse(WearableProfile.BAND_10_PRO.hasQuickAppLimit());
 
-        // Overseas Watch 2 enum remains resolvable via known() for saved prefs compatibility, but not auto-matched
+        // Overseas Watch 2 enum remains resolvable via known() for saved prefs compatibility, while search guides to WEAR_OS_WATCH
         assertEquals(WearableProfile.WATCH_2, WearableProfile.known("WATCH_2"));
         assertNull(WearableProfile.fromBluetoothName("Xiaomi Watch 2 Pro"));
+        WearableProfile.DisambiguationHint watch2Hint = WearableProfile.disambiguateModelQuery("Xiaomi Watch 2 Pro");
+        assertNotNull(watch2Hint);
+        assertTrue(watch2Hint.options().contains(WearableProfile.WEAR_OS_WATCH));
     }
 
     @Test
@@ -253,7 +310,7 @@ public class WearableProfileTest {
     }
 
     @Test
-    public void disambiguatesConfusingModelQueriesIncludingOppoOnePlusRedmiAndHuaweiEcosystems() {
+    public void disambiguatesConfusingModelQueriesAcrossWearOsSamsungTicWatchBlueOsZeppOppoRedmiAndHuawei() {
         WearableProfile.DisambiguationHint oppo = WearableProfile.disambiguateModelQuery("OPPO");
         assertNotNull(oppo);
         assertEquals(1, oppo.options().size());
@@ -266,11 +323,42 @@ public class WearableProfileTest {
         assertNotNull(oneplus);
         assertEquals(WearableProfile.OPPO_ONEPLUS_WATCH, oneplus.options().get(0));
 
+        WearableProfile.DisambiguationHint samsung = WearableProfile.disambiguateModelQuery("三星");
+        assertNotNull(samsung);
+        assertEquals(1, samsung.options().size());
+        assertEquals(WearableProfile.SAMSUNG_GALAXY_WATCH, samsung.options().get(0));
+        assertTrue(samsung.message().contains("蓝牙"));
+        assertTrue(samsung.message().contains("AP 隔离"));
+        assertTrue(samsung.message().contains("Tizen"));
+
+        WearableProfile.DisambiguationHint ticwatch = WearableProfile.disambiguateModelQuery("出门问问");
+        assertNotNull(ticwatch);
+        assertEquals(1, ticwatch.options().size());
+        assertEquals(WearableProfile.TICWATCH_WEAR_OS, ticwatch.options().get(0));
+
+        WearableProfile.DisambiguationHint pixel = WearableProfile.disambiguateModelQuery("Pixel Watch");
+        assertNotNull(pixel);
+        assertEquals(1, pixel.options().size());
+        assertEquals(WearableProfile.WEAR_OS_WATCH, pixel.options().get(0));
+
         WearableProfile.DisambiguationHint wearos = WearableProfile.disambiguateModelQuery("Wear OS");
         assertNotNull(wearos);
-        assertEquals(2, wearos.options().size());
+        assertEquals(5, wearos.options().size());
         assertTrue(wearos.options().contains(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertTrue(wearos.options().contains(WearableProfile.WATCH_5));
+        assertTrue(wearos.options().contains(WearableProfile.SAMSUNG_GALAXY_WATCH));
+        assertTrue(wearos.options().contains(WearableProfile.TICWATCH_WEAR_OS));
+        assertTrue(wearos.options().contains(WearableProfile.WEAR_OS_WATCH));
+
+        WearableProfile.DisambiguationHint vivo = WearableProfile.disambiguateModelQuery("vivo WATCH 5");
+        assertNotNull(vivo);
+        assertTrue(vivo.options().isEmpty());
+        assertTrue(vivo.message().contains("蓝河"));
+
+        WearableProfile.DisambiguationHint zepp = WearableProfile.disambiguateModelQuery("华米");
+        assertNotNull(zepp);
+        assertTrue(zepp.options().isEmpty());
+        assertTrue(zepp.message().contains("Zepp"));
 
         WearableProfile.DisambiguationHint oppoWatch5 = WearableProfile.disambiguateModelQuery("OPPO Watch 5");
         assertNotNull(oppoWatch5);

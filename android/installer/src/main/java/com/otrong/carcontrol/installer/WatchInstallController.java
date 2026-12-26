@@ -20,12 +20,13 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Drives Android / Wear OS / ColorOS Watch / HarmonyOS 2-4 Watch APK installation across three adaptive tracks:
- * - Track A: USB OTG charging-cradle direct install + automatic {@code tcpip:5555} wireless activation (domestic OPPO Watch primary path)
- * - Track B: Dual-stack Wi-Fi / SoftAP mDNS auto-discovery + seamless 6-digit pairing-to-install continuation
- * - Track C: Fast /24 subnet port-5555 auto-scan &amp; direct connect (HUAWEI WATCH 3/4 &amp; OTG-activated OPPO watches)
+ * - Track A: USB OTG charging-cradle direct install + automatic {@code tcpip:5555} wireless activation (domestic OPPO Watch &amp; 4-pin Wear OS cradles)
+ * - Track B: Dual-stack Wi-Fi / SoftAP mDNS auto-discovery (correlating both pairing &amp; connect ports per watch IP) + seamless 6-digit pairing-to-install continuation
+ * - Track C: Fast /24 subnet port-5555 auto-scan &amp; Apache-2.0 {@code dadb} daemonless direct connect (HUAWEI WATCH 3/4, Wear OS 2, &amp; OTG-activated OPPO watches)
  */
 final class WatchInstallController {
-    private static final long AUTO_INSTALL_AFTER_PAIR_WINDOW_MS = 15_000;
+    private static final long AUTO_INSTALL_AFTER_PAIR_WINDOW_MS = 15_000L;
+    private static final long NO_BROADCAST_GUIDANCE_DELAY_MS = 8_500L;
 
     enum Stage {
         PAIR,
@@ -94,8 +95,14 @@ final class WatchInstallController {
     private boolean updatingStageTabs;
     private boolean pairEndpointAutoDiscovered;
     private boolean connectEndpointAutoDiscovered;
+    private String discoveredPairIp = "";
+    private int discoveredPairPort;
+    private String discoveredConnectIp = "";
+    private int discoveredConnectPort;
+    private boolean anyEndpointDiscoveredThisCycle;
     private boolean prefilledLegacyPort;
     private boolean suppressingAutoPairTrigger;
+    private boolean programmaticallyUpdatingEndpointInputs;
     private String pendingAutoInstallIp = "";
     private int pendingAutoInstallForbiddenPairPort;
     private long pendingAutoInstallDeadlineMs;
@@ -108,6 +115,21 @@ final class WatchInstallController {
     private int watchProbeSequence;
     private long lastWatchProbe;
     private AppUpdate.Installed watchedVersion;
+
+    private final Runnable apIsolationGuidanceTimer = new Runnable() {
+        @Override
+        public void run() {
+            if (!host.isVisible() || !host.isWatchSelected() || runner.isBusy()) return;
+            if (anyEndpointDiscoveredThisCycle) return;
+            if (latestUsbSnapshot.state() != WatchUsbHelper.State.NONE) return;
+            if (watchScanStatusView != null) {
+                watchScanStatusView.setText(isLegacyDirectWatch()
+                        ? R.string.watch_huawei_ap_isolation_hint
+                        : R.string.watch_scan_ap_isolation_hint);
+                watchScanStatusView.setTextColor(host.secondaryColor());
+            }
+        }
+    };
 
     WatchInstallController(Activity activity, Handler main, InstallerOperationRunner runner, Host host) {
         this.activity = activity;
@@ -156,9 +178,34 @@ final class WatchInstallController {
         }
     }
 
+    /**
+     * Verifies whether a connect port already filled in the form belongs to the just-paired watch IP
+     * (preventing a stale port remembered from an earlier Wi-Fi network from causing a false failure).
+     */
+    static boolean canAutoContinueWithKnownConnectPort(String pairedIp, int pairPort,
+                                                       String discoveredConnectIp,
+                                                       String connectPortText,
+                                                       boolean manuallyEnteredForCurrentIp) {
+        if (pairedIp == null || pairedIp.trim().isEmpty()) return false;
+        if (connectPortText == null || connectPortText.trim().isEmpty()) return false;
+        int connectPort;
+        try {
+            connectPort = WatchAdb.port(connectPortText);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (connectPort == pairPort) return false;
+        if (pairedIp.trim().equals(discoveredConnectIp == null ? "" : discoveredConnectIp.trim())) {
+            return true;
+        }
+        return manuallyEnteredForCurrentIp;
+    }
+
     static int resolveWatchTipRes(WearableProfile profile) {
         if (profile == WearableProfile.HUAWEI_WATCH_3_4) return R.string.watch_huawei_tip;
         if (profile == WearableProfile.OPPO_ONEPLUS_WATCH) return R.string.watch_oppo_tip;
+        if (profile == WearableProfile.SAMSUNG_GALAXY_WATCH) return R.string.watch_samsung_tip;
+        if (profile == WearableProfile.TICWATCH_WEAR_OS) return R.string.watch_ticwatch_tip;
         return R.string.watch_hotspot_tip;
     }
 
@@ -173,7 +220,7 @@ final class WatchInstallController {
         if (state == WatchUsbHelper.State.ADB_READY || state == WatchUsbHelper.State.ATTACHED_NO_ADB) {
             return UsbPresentation.ELEVATED_PRIMARY;
         }
-        if (profile == WearableProfile.HUAWEI_WATCH_3_4) {
+        if (profile != null && profile.usesWirelessOnlyCharging()) {
             return UsbPresentation.HIDDEN;
         }
         return UsbPresentation.COMPACT_IDLE;
@@ -289,12 +336,12 @@ final class WatchInstallController {
                 String resolved = resolveInitialConnectPort(true, currentPort, savedPort);
                 if (!resolved.equals(currentPort)) {
                     prefilledLegacyPort = savedPort.isEmpty();
-                    watchConnectPortInput.setText(resolved);
+                    setInputProgrammatically(watchConnectPortInput, resolved);
                 }
             } else if (prefilledLegacyPort && savedPort.isEmpty()
                     && Integer.toString(WatchAdb.LEGACY_ADB_PORT).equals(currentPort)) {
                 prefilledLegacyPort = false;
-                watchConnectPortInput.setText("");
+                setInputProgrammatically(watchConnectPortInput, "");
             }
         }
 
@@ -438,9 +485,24 @@ final class WatchInstallController {
     }
 
     void onManualEndpointEdited() {
+        if (programmaticallyUpdatingEndpointInputs) return;
         connectEndpointAutoDiscovered = false;
+        discoveredConnectIp = "";
+        discoveredConnectPort = 0;
         prefilledLegacyPort = false;
         refreshEndpointSummary();
+    }
+
+    private void setInputProgrammatically(EditText input, String value) {
+        if (input == null) return;
+        String next = value == null ? "" : value;
+        if (next.equals(input.getText().toString())) return;
+        programmaticallyUpdatingEndpointInputs = true;
+        try {
+            input.setText(next);
+        } finally {
+            programmaticallyUpdatingEndpointInputs = false;
+        }
     }
 
     String watchEndpoint() {
@@ -478,7 +540,15 @@ final class WatchInstallController {
                     onEndpointDiscovered(endpoint);
                 }
 
+                @Override public void onPairingServiceLost(String serviceName) {
+                    if (!host.isVisible() || !host.isWatchSelected()) return;
+                    pairEndpointAutoDiscovered = false;
+                    discoveredPairIp = "";
+                    discoveredPairPort = 0;
+                }
+
                 @Override public void onDiscoveryFailed() {
+                    main.removeCallbacks(apIsolationGuidanceTimer);
                     if (watchScanStatusView != null) {
                         watchScanStatusView.setText(R.string.watch_scan_failed);
                         watchScanStatusView.setTextColor(host.secondaryColor());
@@ -486,16 +556,21 @@ final class WatchInstallController {
                 }
             });
         }
+        anyEndpointDiscoveredThisCycle = false;
         if (watchScanStatusView != null) {
             watchScanStatusView.setText(legacyOnly ? R.string.watch_huawei_direct_status : R.string.watch_scan_running);
             watchScanStatusView.setTextColor(legacyOnly ? host.accentColor() : host.secondaryColor());
         }
+        scheduleApIsolationGuidanceTimer();
         watchDiscovery.start(!legacyOnly, true);
     }
 
     void rescan() {
         usbHelper.notifySnapshot();
         pairEndpointAutoDiscovered = false;
+        discoveredPairIp = "";
+        discoveredPairPort = 0;
+        anyEndpointDiscoveredThisCycle = false;
         boolean legacyOnly = isLegacyDirectWatch();
         if (watchDiscovery == null) {
             startDiscovery();
@@ -505,12 +580,19 @@ final class WatchInstallController {
             watchScanStatusView.setText(legacyOnly ? R.string.watch_huawei_direct_status : R.string.watch_scan_running);
             watchScanStatusView.setTextColor(legacyOnly ? host.accentColor() : host.secondaryColor());
         }
+        scheduleApIsolationGuidanceTimer();
         watchDiscovery.restart(!legacyOnly, true);
     }
 
     void stopDiscovery() {
+        main.removeCallbacks(apIsolationGuidanceTimer);
         usbHelper.stop();
         if (watchDiscovery != null) watchDiscovery.stop();
+    }
+
+    private void scheduleApIsolationGuidanceTimer() {
+        main.removeCallbacks(apIsolationGuidanceTimer);
+        main.postDelayed(apIsolationGuidanceTimer, NO_BROADCAST_GUIDANCE_DELAY_MS);
     }
 
     private void onEndpointDiscovered(WatchDiscovery.Endpoint endpoint) {
@@ -518,19 +600,36 @@ final class WatchInstallController {
         boolean legacyDirect = isLegacyDirectWatch();
         if (legacyDirect && endpoint.port() != WatchAdb.LEGACY_ADB_PORT) return;
 
-        if (!endpoint.ip().equals(watchIpInput.getText().toString().trim())) {
-            watchIpInput.setText(endpoint.ip());
+        anyEndpointDiscoveredThisCycle = true;
+        main.removeCallbacks(apIsolationGuidanceTimer);
+
+        String previousIp = watchIpInput.getText().toString().trim();
+        if (!endpoint.ip().equals(previousIp)) {
+            setInputProgrammatically(watchIpInput, endpoint.ip());
+            // Clear stale cross-host connect port from an older Wi-Fi network unless it also came from this IP.
+            if (!endpoint.ip().equals(discoveredConnectIp) && !legacyDirect && endpoint.pairing()) {
+                connectEndpointAutoDiscovered = false;
+                setInputProgrammatically(watchConnectPortInput, "");
+            }
         }
         String portText = Integer.toString(endpoint.port());
         if (endpoint.pairing()) {
             pairEndpointAutoDiscovered = true;
-            if (!portText.equals(watchPairPortInput.getText().toString().trim())) {
-                watchPairPortInput.setText(portText);
-            }
+            discoveredPairIp = endpoint.ip();
+            discoveredPairPort = endpoint.port();
+            setInputProgrammatically(watchPairPortInput, portText);
             if (currentStage != Stage.PAIR) {
                 setStage(Stage.PAIR);
             }
-            watchScanStatusView.setText(activity.getString(R.string.watch_scan_found_pair, endpoint.ip(), endpoint.port()));
+            if (endpoint.ip().equals(discoveredConnectIp) && discoveredConnectPort > 0
+                    && discoveredConnectPort != endpoint.port()) {
+                watchScanStatusView.setText(activity.getString(
+                        R.string.watch_scan_found_pair_and_connect,
+                        endpoint.ip(), endpoint.port(), discoveredConnectPort));
+            } else {
+                watchScanStatusView.setText(activity.getString(
+                        R.string.watch_scan_found_pair, endpoint.ip(), endpoint.port()));
+            }
             watchScanStatusView.setTextColor(host.accentColor());
             String existingCode = watchPairCodeInput.getText().toString().trim();
             if (existingCode.isEmpty()) {
@@ -539,15 +638,15 @@ final class WatchInstallController {
                 pairWatch(true);
             }
         } else {
-            if (!portText.equals(watchConnectPortInput.getText().toString().trim())) {
-                watchConnectPortInput.setText(portText);
-            }
+            discoveredConnectIp = endpoint.ip();
+            discoveredConnectPort = endpoint.port();
             connectEndpointAutoDiscovered = true;
+            setInputProgrammatically(watchConnectPortInput, portText);
             refreshEndpointSummary();
 
             if (endpoint.port() == WatchAdb.LEGACY_ADB_PORT) {
-                // Discovering port 5555 means either HarmonyOS 2-4 or an OTG-activated OPPO Watch:
-                // jump directly to CONNECT stage so the user can install in 1 tap without 6-digit pairing.
+                // Discovering port 5555 means HarmonyOS 2-4, Wear OS 2, or an OTG-activated OPPO Watch:
+                // jump directly to CONNECT stage so the user can install in 1 tap via dadb without 6-digit pairing.
                 if (currentStage != Stage.CONNECT && !pairEndpointAutoDiscovered) {
                     setStage(Stage.CONNECT);
                 }
@@ -566,7 +665,12 @@ final class WatchInstallController {
             }
 
             if (currentStage == Stage.PAIR) {
-                if (!pairEndpointAutoDiscovered) {
+                if (pairEndpointAutoDiscovered && endpoint.ip().equals(discoveredPairIp) && discoveredPairPort > 0) {
+                    watchScanStatusView.setText(activity.getString(
+                            R.string.watch_scan_found_pair_and_connect,
+                            endpoint.ip(), discoveredPairPort, endpoint.port()));
+                    watchScanStatusView.setTextColor(host.accentColor());
+                } else if (!pairEndpointAutoDiscovered) {
                     watchScanStatusView.setText(activity.getString(
                             R.string.watch_scan_found_host_need_pair_dialog, endpoint.ip()));
                     watchScanStatusView.setTextColor(host.accentColor());
@@ -604,8 +708,8 @@ final class WatchInstallController {
 
     void pairWatch(boolean autoInstallAfterPair) {
         if (runner.isBusy()) return;
-        String code = watchPairCodeInput.getText().toString().trim();
-        if (!isValidPairingCode(code)) {
+        String rawCode = watchPairCodeInput.getText().toString().trim();
+        if (!isValidPairingCode(rawCode)) {
             watchPairCodeInput.setError("请输入手表显示的 6 位数字配对码");
             watchPairCodeInput.requestFocus();
             return;
@@ -624,22 +728,31 @@ final class WatchInstallController {
                     : invalid.getMessage());
             return;
         }
+        final char[] pinChars = rawCode.toCharArray();
         suppressingAutoPairTrigger = true;
         watchPairCodeInput.setText("");
         suppressingAutoPairTrigger = false;
 
-        runner.runOperation("正在与手表配对", 40, false,
+        String savedIpBeforePair = host.deviceSettings().getString("watchIp", "").trim();
+        boolean manuallyEnteredForSameIp = !connectEndpointAutoDiscovered
+                && !savedIpBeforePair.equals(ip);
+
+        runner.runOperation("正在与手表安全配对", 40, false,
                 operation -> {
                     try (WatchAdb adb = new WatchAdb(activity.getApplicationContext())) {
                         operation.attach(adb);
-                        if (!adb.pair(ip, pairPort, code)) {
-                            throw new InstallFailure("手表拒绝配对，请在手表重新点开「使用配对码配对设备」后重试。");
+                        if (!adb.pairWithPin(ip, pairPort, pinChars)) {
+                            throw new InstallFailure("手表拒绝配对：请确认配对前已临时关闭手表蓝牙保持 WLAN 在线，重新点开「使用配对码配对设备」后重试。");
                         }
                         return ip;
+                    } finally {
+                        WatchTransportCompliance.wipeSecret(pinChars);
                     }
                 },
                 pairedIp -> {
                     pairEndpointAutoDiscovered = false;
+                    discoveredPairIp = "";
+                    discoveredPairPort = 0;
                     host.deviceSettings().edit()
                             .putBoolean("watchPaired", true)
                             .putString("watchIp", pairedIp)
@@ -651,13 +764,11 @@ final class WatchInstallController {
 
                     String knownConnectPort = watchConnectPortInput == null
                             ? "" : watchConnectPortInput.getText().toString().trim();
-                    boolean validDistinctConnectPort = false;
-                    if (!knownConnectPort.isEmpty()) {
-                        try {
-                            int cp = WatchAdb.port(knownConnectPort);
-                            validDistinctConnectPort = (cp != pairPort);
-                        } catch (IllegalArgumentException ignored) {
-                        }
+                    boolean validDistinctConnectPort = canAutoContinueWithKnownConnectPort(
+                            pairedIp, pairPort, discoveredConnectIp, knownConnectPort, manuallyEnteredForSameIp);
+                    if (!validDistinctConnectPort && !knownConnectPort.isEmpty() && !pairedIp.equals(discoveredConnectIp)) {
+                        setInputProgrammatically(watchConnectPortInput, "");
+                        refreshEndpointSummary();
                     }
 
                     if (autoInstallAfterPair && validDistinctConnectPort && host.packages() != null) {
@@ -676,9 +787,14 @@ final class WatchInstallController {
                         probeDiscoveredConnectEndpoint();
                     }
                 },
-                ignored -> {},
-                failure -> host.setStatus(InstallerOperationRunner.failureMessage(failure,
-                        "配对失败。请确认手表上的配对码弹窗仍保持亮屏（未息屏刷新），核对 6 位数字后重试。")));
+                ignored -> WatchTransportCompliance.wipeSecret(pinChars),
+                failure -> {
+                    WatchTransportCompliance.wipeSecret(pinChars);
+                    String safeFailure = WatchTransportCompliance.scrubSensitiveText(
+                            InstallerOperationRunner.failureMessage(failure,
+                                    "配对失败：请确认 1. 配对前已临时关闭手表蓝牙保持 WLAN 在线；2. 手表配对码弹窗仍保持亮屏；3. 若遇公共 Wi-Fi AP 隔离请切换手机个人热点。"));
+                    host.setStatus(safeFailure);
+                });
     }
 
     void installWatchViaUsb() {
@@ -696,7 +812,7 @@ final class WatchInstallController {
                     if (snap.state() == WatchUsbHelper.State.ATTACHED_NO_ADB) {
                         host.setStatus(activity.getString(R.string.watch_usb_status_non_adb));
                     } else {
-                        host.setStatus("未检测到手表 USB 调试连接：请把手表放上原装 4 触点充电底座插到本手机口，开启手表「开发者选项 → USB 调试」并将手表 USB 用途设为「传输文件」。");
+                        host.setStatus("未检测到手表 USB 调试连接：请把手表放上原装 4 触点数据充电底座插到本手机口，开启手表「开发者选项 → USB 调试」并将手表 USB 用途设为「传输文件」。");
                     }
                 });
     }
@@ -749,8 +865,8 @@ final class WatchInstallController {
                 outcome -> {
                     String savedIp = host.deviceSettings().getString("watchIp", "").trim();
                     String savedPort = host.deviceSettings().getString("watchPort", "").trim();
-                    if (!savedIp.isEmpty() && watchIpInput != null) watchIpInput.setText(savedIp);
-                    if (!savedPort.isEmpty() && watchConnectPortInput != null) watchConnectPortInput.setText(savedPort);
+                    if (!savedIp.isEmpty()) setInputProgrammatically(watchIpInput, savedIp);
+                    if (!savedPort.isEmpty()) setInputProgrammatically(watchConnectPortInput, savedPort);
                     refreshEndpointSummary();
                     acceptWatchVersion(watchEndpoint(), outcome.version() != null, outcome.version());
                     host.showWearableInstallComplete(InstallTarget.WATCH, outcome.selectedVersion(), outcome.message());
@@ -761,8 +877,9 @@ final class WatchInstallController {
                         promptSignatureConflictReinstall(() -> installWatchViaUsb(true));
                         return;
                     }
-                    host.setStatus(InstallerOperationRunner.failureMessage(failure,
-                            "USB 底座安装未完成：请确认手表处于全智能模式、已开启「开发者选项 → USB 调试」、手表 USB 用途选为「传输文件」，并在手表弹窗中勾选「始终允许」。"));
+                    host.setStatus(WatchTransportCompliance.scrubSensitiveText(
+                            InstallerOperationRunner.failureMessage(failure,
+                                    "USB 底座安装未完成：请确认手表处于全智能模式、已开启「开发者选项 → USB 调试」、手表 USB 用途选为「传输文件」，并在手表弹窗中勾选「始终允许」。")));
                 });
     }
 
@@ -837,10 +954,11 @@ final class WatchInstallController {
                         return;
                     }
                     revealManualInputs(Stage.CONNECT);
-                    host.setStatus(InstallerOperationRunner.failureMessage(failure,
-                            activity.getString(legacyPrompt
-                                    ? R.string.watch_huawei_connect_failed_guide
-                                    : R.string.watch_connect_failed_guide)));
+                    host.setStatus(WatchTransportCompliance.scrubSensitiveText(
+                            InstallerOperationRunner.failureMessage(failure,
+                                    activity.getString(legacyPrompt
+                                            ? R.string.watch_huawei_connect_failed_guide
+                                            : R.string.watch_connect_failed_guide))));
                 });
     }
 

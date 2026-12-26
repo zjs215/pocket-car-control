@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
@@ -73,7 +75,7 @@ public final class InstallerControllersTest {
     }
 
     @Test
-    public void watchPairingCodeValidationAcceptsExactSixDigits() {
+    public void watchPairingCodeSameHostConnectPortCorrelationAndProfileGuidanceWorkCleanly() {
         assertTrue(WatchInstallController.isValidPairingCode("048291"));
         assertTrue(WatchInstallController.isValidPairingCode(" 123456 "));
         assertFalse(WatchInstallController.isValidPairingCode("12345"));
@@ -87,9 +89,34 @@ public final class InstallerControllersTest {
         assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "8.8.8.8", "41923", false));
         assertFalse(WatchInstallController.shouldAutoTriggerPairOnSixDigits("123456", "192.168.43.66", "41923", true));
 
+        // Same-IP mDNS connect port continues immediately; stale port from another Wi-Fi subnet is rejected
+        assertTrue(WatchInstallController.canAutoContinueWithKnownConnectPort(
+                "192.168.43.66", 41923, "192.168.43.66", "38511", false));
+        assertFalse(WatchInstallController.canAutoContinueWithKnownConnectPort(
+                "192.168.43.66", 41923, "192.168.43.66", "41923", false));
+        assertFalse(WatchInstallController.canAutoContinueWithKnownConnectPort(
+                "192.168.43.66", 41923, "192.168.1.50", "37111", false));
+        assertTrue(WatchInstallController.canAutoContinueWithKnownConnectPort(
+                "192.168.43.66", 41923, "", "38511", true));
+
         assertEquals(R.string.watch_oppo_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertEquals(R.string.watch_huawei_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.HUAWEI_WATCH_3_4));
+        assertEquals(R.string.watch_samsung_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.SAMSUNG_GALAXY_WATCH));
+        assertEquals(R.string.watch_ticwatch_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.TICWATCH_WEAR_OS));
         assertEquals(R.string.watch_hotspot_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.WATCH_5));
+        assertEquals(R.string.watch_hotspot_tip, WatchInstallController.resolveWatchTipRes(WearableProfile.WEAR_OS_WATCH));
+
+        assertEquals(WatchInstallController.UsbPresentation.HIDDEN,
+                WatchInstallController.resolveUsbPresentation(WearableProfile.SAMSUNG_GALAXY_WATCH, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.HIDDEN,
+                WatchInstallController.resolveUsbPresentation(WearableProfile.HUAWEI_WATCH_3_4, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.COMPACT_IDLE,
+                WatchInstallController.resolveUsbPresentation(WearableProfile.OPPO_ONEPLUS_WATCH, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.COMPACT_IDLE,
+                WatchInstallController.resolveUsbPresentation(WearableProfile.TICWATCH_WEAR_OS, WatchUsbHelper.State.NONE));
+        assertEquals(WatchInstallController.UsbPresentation.ELEVATED_PRIMARY,
+                WatchInstallController.resolveUsbPresentation(WearableProfile.SAMSUNG_GALAXY_WATCH, WatchUsbHelper.State.ADB_READY));
+
         assertEquals(R.string.watch_oppo_complete_box_body,
                 WatchInstallController.resolveCompleteBoxBodyRes(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertEquals(R.string.watch_complete_box_body,
@@ -109,6 +136,10 @@ public final class InstallerControllersTest {
             DiagnosticsExportController.ClaimDecision watchAutoScan =
                     DiagnosticsExportController.decideLogClaim(keys, "", WearableProfile.WATCH_5, true);
             assertEquals(DiagnosticsExportController.ClaimAction.KEEP_CURRENT, watchAutoScan.action());
+
+            DiagnosticsExportController.ClaimDecision samsungWatchAutoScan =
+                    DiagnosticsExportController.decideLogClaim(keys, "", WearableProfile.SAMSUNG_GALAXY_WATCH, true);
+            assertEquals(DiagnosticsExportController.ClaimAction.KEEP_CURRENT, samsungWatchAutoScan.action());
 
             DiagnosticsExportController.ClaimDecision huaweiWatchAutoScan =
                     DiagnosticsExportController.decideLogClaim(keys, "", WearableProfile.HUAWEI_WATCH_3_4, true);
@@ -210,7 +241,7 @@ public final class InstallerControllersTest {
     }
 
     @Test
-    public void wearableCatalogExposesSppV1VelaV2AndHuaweiWatchModelsCleanly() {
+    public void wearableCatalogExposesExpandedWearOsSppV1VelaV2AndHuaweiWatchModelsCleanly() {
         Set<WearableProfile> bandProfiles = WearableCatalog.bandModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
         assertTrue(bandProfiles.contains(WearableProfile.BAND_8_PRO));
@@ -228,24 +259,42 @@ public final class InstallerControllersTest {
         assertTrue(watchProfiles.contains(WearableProfile.VELA_WATCH));
         assertTrue(watchProfiles.contains(WearableProfile.OPPO_ONEPLUS_WATCH));
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_5));
+        assertTrue(watchProfiles.contains(WearableProfile.SAMSUNG_GALAXY_WATCH));
+        assertTrue(watchProfiles.contains(WearableProfile.TICWATCH_WEAR_OS));
         assertTrue(watchProfiles.contains(WearableProfile.HUAWEI_WATCH_3_4));
+        assertTrue(watchProfiles.contains(WearableProfile.WEAR_OS_WATCH));
         assertFalse(watchProfiles.contains(WearableProfile.WATCH_2));
-        assertEquals(15, WearableCatalog.unrecognizedDeviceModelChoices().size());
+
+        assertEquals(18, WearableCatalog.unrecognizedDeviceModelChoices().size());
         assertFalse(WearableCatalog.unrecognizedDeviceModelChoices().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .contains(WearableProfile.WATCH_2));
+
         Set<WearableProfile> catA = WearableCatalog.categoryAModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
-        assertEquals(Set.of(WearableProfile.OPPO_ONEPLUS_WATCH, WearableProfile.WATCH_5, WearableProfile.HUAWEI_WATCH_3_4), catA);
+        Set<WearableProfile> expectedCatA = new HashSet<WearableProfile>(Arrays.asList(
+                WearableProfile.OPPO_ONEPLUS_WATCH,
+                WearableProfile.WATCH_5,
+                WearableProfile.SAMSUNG_GALAXY_WATCH,
+                WearableProfile.TICWATCH_WEAR_OS,
+                WearableProfile.HUAWEI_WATCH_3_4,
+                WearableProfile.WEAR_OS_WATCH));
+        assertEquals(expectedCatA, catA);
+
+        Set<WearableProfile> expectedCatB = new HashSet<WearableProfile>(Arrays.asList(
+                WearableProfile.BAND_10_PRO, WearableProfile.WATCH_S3,
+                WearableProfile.WATCH_S4, WearableProfile.WATCH_S5,
+                WearableProfile.REDMI_WATCH_6, WearableProfile.REDMI_WATCH_5,
+                WearableProfile.REDMI_WATCH_4));
         assertTrue(WearableCatalog.categoryBModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
-                .containsAll(Set.of(WearableProfile.BAND_10_PRO, WearableProfile.WATCH_S3,
-                        WearableProfile.WATCH_S4, WearableProfile.WATCH_S5,
-                        WearableProfile.REDMI_WATCH_6, WearableProfile.REDMI_WATCH_5,
-                        WearableProfile.REDMI_WATCH_4)));
+                .containsAll(expectedCatB));
+
+        Set<WearableProfile> expectedCatC = new HashSet<WearableProfile>(Arrays.asList(
+                WearableProfile.BAND_8_PRO, WearableProfile.BAND_9_PRO, WearableProfile.STRAIGHT_BAND));
         assertTrue(WearableCatalog.categoryCModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
-                .containsAll(Set.of(WearableProfile.BAND_8_PRO, WearableProfile.BAND_9_PRO, WearableProfile.STRAIGHT_BAND)));
+                .containsAll(expectedCatC));
     }
 
     @Test
@@ -293,7 +342,6 @@ public final class InstallerControllersTest {
         assertEquals(InstallTarget.PHONE,
                 ReleaseUpdateController.selectReleaseNotesTarget(InstallTarget.PHONE, null, false, true));
 
-        // Stacked layout prioritizes phone update first, then falls back to active/available wearable update
         assertEquals(InstallTarget.PHONE,
                 ReleaseUpdateController.selectStackedReleaseNotesTarget(
                         WearableProfile.BAND_10_PRO, InstallTarget.BAND, true, true, false));
@@ -305,7 +353,7 @@ public final class InstallerControllersTest {
                         null, InstallTarget.BAND, false, false, true));
         assertEquals(InstallTarget.WATCH,
                 ReleaseUpdateController.selectStackedReleaseNotesTarget(
-                        WearableProfile.WATCH_5, InstallTarget.WATCH, false, true, true));
+                        WearableProfile.SAMSUNG_GALAXY_WATCH, InstallTarget.WATCH, false, true, true));
 
         assertEquals("phone-v0.8.2 / wear-v0.7.8",
                 ReleaseUpdateController.formatOnlineReleaseSummaryTag("phone-v0.8.2", "wear-v0.7.8"));
@@ -342,6 +390,8 @@ public final class InstallerControllersTest {
 
         assertEquals(WearableProfile.WATCH_5, CompanionBridge.resolveProfileForHint(
                 "android_watch", WearableProfile.BAND_8_PRO, WearableProfile.BAND_8_PRO));
+        assertEquals(WearableProfile.SAMSUNG_GALAXY_WATCH, CompanionBridge.resolveProfileForHint(
+                "android_watch", WearableProfile.SAMSUNG_GALAXY_WATCH, WearableProfile.BAND_8_PRO));
         assertEquals(WearableProfile.HUAWEI_WATCH_3_4, CompanionBridge.resolveProfileForHint(
                 "android_watch", WearableProfile.HUAWEI_WATCH_3_4, WearableProfile.BAND_8_PRO));
         assertEquals(WearableProfile.BAND_8_PRO, CompanionBridge.resolveProfileForHint(
@@ -406,8 +456,6 @@ public final class InstallerControllersTest {
         assertEquals(BandInstallController.RejectAction.NONE, liteLowStorage.secondaryAction());
         assertFalse(liteLowStorage.showAstroBoxGuide());
 
-        // Category B watch (e.g. REDMI Watch 5 eSIM default BAND) that failed even after switching to BAND_LITE:
-        // offers restoring default Full RPK right after uninstalling preloaded quick-app mini-games.
         BandInstallController.RejectionRecoveryPlan watchSwitchedLiteLowStorage =
                 BandInstallController.planRejectionRecovery(
                         lowStorage, InstallTarget.BAND_LITE, InstallTarget.BAND, false);
@@ -418,8 +466,6 @@ public final class InstallerControllersTest {
                 watchSwitchedLiteLowStorage.secondaryAction());
         assertFalse(watchSwitchedLiteLowStorage.showAstroBoxGuide());
 
-        // Full RPK when live readback already proved >= 13 quick-app slots are occupied:
-        // prioritizes uninstalling quick apps while keeping Lite switch as secondary option.
         BandProtocol.InstallRejected slotFullLowStorage = new BandProtocol.InstallRejected(
                 BandProtocol.RejectStage.APP_PREPARE, BandMessages.PREPARE_LOW_STORAGE, -1, 19, 573 * 1024, "槽位已满");
         BandInstallController.RejectionRecoveryPlan slotFullPlan =

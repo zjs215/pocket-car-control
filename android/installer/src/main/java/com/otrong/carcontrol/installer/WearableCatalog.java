@@ -12,6 +12,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -104,16 +105,19 @@ final class WearableCatalog {
 
     /** Category A: Android / Wear OS / HarmonyOS 2-4 smart watches installed with Watch APK via USB OTG or wireless ADB. */
     static List<ModelChoice> categoryAModels() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.catalog_badge_oppo_watch_adb),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
-                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb)
+                new ModelChoice(WearableProfile.SAMSUNG_GALAXY_WATCH, R.string.samsung_galaxy_watch, R.string.catalog_badge_samsung_watch_adb),
+                new ModelChoice(WearableProfile.TICWATCH_WEAR_OS, R.string.ticwatch_wear_os, R.string.catalog_badge_ticwatch_adb),
+                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb),
+                new ModelChoice(WearableProfile.WEAR_OS_WATCH, R.string.wear_os_watch, R.string.catalog_badge_wearos_generic_adb)
         );
     }
 
     /** Category B: Vela full (standard) RPK by default. */
     static List<ModelChoice> categoryBModels() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
                 new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
@@ -127,7 +131,7 @@ final class WearableCatalog {
 
     /** Category C: Vela Lite RPK by default. */
     static List<ModelChoice> categoryCModels() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.BAND_8_PRO, R.string.band_8_pro, R.string.catalog_badge_lite_v1),
                 new ModelChoice(WearableProfile.BAND_9_PRO, R.string.band_9_pro, R.string.catalog_badge_lite_bt),
                 new ModelChoice(WearableProfile.STRAIGHT_BAND, R.string.catalog_straight_band_short, R.string.catalog_badge_lite_bt)
@@ -135,7 +139,7 @@ final class WearableCatalog {
     }
 
     static List<ModelChoice> bandModels() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.catalog_badge_full_bt_unlimited),
                 new ModelChoice(WearableProfile.BAND_9_PRO, R.string.band_9_pro, R.string.catalog_badge_lite_bt),
                 new ModelChoice(WearableProfile.BAND_8_PRO, R.string.band_8_pro, R.string.catalog_badge_lite_v1),
@@ -144,10 +148,13 @@ final class WearableCatalog {
     }
 
     static List<ModelChoice> watchModels() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.catalog_badge_oppo_watch_adb),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.watch_5, R.string.catalog_badge_watch_adb),
+                new ModelChoice(WearableProfile.SAMSUNG_GALAXY_WATCH, R.string.samsung_galaxy_watch, R.string.catalog_badge_samsung_watch_adb),
+                new ModelChoice(WearableProfile.TICWATCH_WEAR_OS, R.string.ticwatch_wear_os, R.string.catalog_badge_ticwatch_adb),
                 new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.catalog_badge_huawei_watch_adb),
+                new ModelChoice(WearableProfile.WEAR_OS_WATCH, R.string.wear_os_watch, R.string.catalog_badge_wearos_generic_adb),
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
                 new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
@@ -161,7 +168,7 @@ final class WearableCatalog {
 
     /** Human-readable device models used when a Bluetooth/log MAC has an unrecognized custom nickname. */
     static List<ModelChoice> unrecognizedDeviceModelChoices() {
-        return List.of(
+        return Arrays.asList(
                 new ModelChoice(WearableProfile.BAND_8_PRO, R.string.band_8_pro, R.string.choose_lite_help),
                 new ModelChoice(WearableProfile.BAND_9_PRO, R.string.band_9_pro, R.string.choose_lite_help),
                 new ModelChoice(WearableProfile.STRAIGHT_BAND, R.string.straight_band, R.string.choose_lite_help),
@@ -176,7 +183,10 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.VELA_WATCH, R.string.vela_watch, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.OPPO_ONEPLUS_WATCH, R.string.catalog_oppo_oneplus_watch, R.string.choose_oppo_watch_help),
                 new ModelChoice(WearableProfile.WATCH_5, R.string.manual_watch, R.string.choose_watch_help),
-                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.choose_huawei_watch_help)
+                new ModelChoice(WearableProfile.SAMSUNG_GALAXY_WATCH, R.string.samsung_galaxy_watch, R.string.choose_samsung_watch_help),
+                new ModelChoice(WearableProfile.TICWATCH_WEAR_OS, R.string.ticwatch_wear_os, R.string.choose_ticwatch_help),
+                new ModelChoice(WearableProfile.HUAWEI_WATCH_3_4, R.string.huawei_watch_3_4, R.string.choose_huawei_watch_help),
+                new ModelChoice(WearableProfile.WEAR_OS_WATCH, R.string.wear_os_watch, R.string.choose_wearos_generic_help)
         );
     }
 
@@ -379,13 +389,22 @@ final class WearableCatalog {
         WearableProfile.DisambiguationHint disamb = WearableProfile.disambiguateModelQuery(trimmed);
         if (disamb != null) {
             ui.add(hintBox, ui.inkText(disamb.message(), 13f, false), 0);
-            if (!disamb.options().isEmpty()) {
-                LinearLayout row = ui.row();
-                for (WearableProfile option : disamb.options()) {
-                    ui.addEqualButton(row, ui.tonalButton(option.label, true,
-                            () -> host.onSelectCatalogProfile(option)));
+            List<WearableProfile> options = disamb.options();
+            if (!options.isEmpty()) {
+                if (options.size() <= 2) {
+                    LinearLayout row = ui.row();
+                    for (WearableProfile option : options) {
+                        ui.addEqualButton(row, ui.tonalButton(option.label, true,
+                                () -> host.onSelectCatalogProfile(option)));
+                    }
+                    ui.add(hintBox, row, 8);
+                } else {
+                    for (int i = 0; i < options.size(); i++) {
+                        WearableProfile option = options.get(i);
+                        ui.add(hintBox, ui.tonalButton(option.label, true,
+                                () -> host.onSelectCatalogProfile(option)), i == 0 ? 8 : 6);
+                    }
                 }
-                ui.add(hintBox, row, 8);
             }
             hintBox.setVisibility(View.VISIBLE);
             return;

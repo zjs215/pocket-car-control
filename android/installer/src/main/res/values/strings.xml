@@ -17,13 +17,16 @@
     <string name="target_phone">手机端</string>
     <string name="target_wearable">穿戴端</string>
     <string name="wearable_product">腕上车控</string>
-    <string name="wearable_guide">小米 / REDMI 穿戴推荐直接点「从运动健康日志自动识别」；OPPO / 一加手表、小米 Watch 5 / 6 或华为 WATCH 3 / 4 请直接点选下方 A 类卡片（支持充电底座连手机 OTG 一键直装与热点零输入无线配对）。</string>
+    <string name="wearable_guide">小米 / REDMI 穿戴推荐直接点「从运动健康日志自动识别」；OPPO / 一加、小米 Watch 5 / 6、三星 Galaxy Watch4+、TicWatch、Pixel Watch 或华为 WATCH 3 / 4 请点选下方 A 类卡片（支持 mDNS 自动发现配对/连接端口与底座 OTG 直装）。</string>
     <string name="wearable_choose">选择穿戴设备</string>
     <string name="choose_lite_help">适用于 C 类默认设备：小米手环 8 Pro（SPP V1）、9 Pro、9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 金属版，蓝牙直装）。</string>
     <string name="choose_full_help">适用于 B 类默认设备：REDMI Watch 6、REDMI Watch 5 / 5 eSIM、REDMI Watch 4（SPP V1）、小米 Watch S3 / S4 / S5、Watch H1（SPP V1）、小米手环 10 Pro（蓝牙直装）。</string>
-    <string name="choose_watch_help">适用于小米 Watch 5 / 6 及标准 Wear OS 手表：开启无线调试后输 6 位配对码自动连接安装（亦支持充电底座 USB OTG 直装）。</string>
+    <string name="choose_watch_help">适用于小米 Watch 5 / 6：连接后/配对前临时关闭手表蓝牙保持 WLAN 在线，开启无线调试后 mDNS 自动捕获端口，输 6 位配对码即可安装（遇公共 Wi-Fi AP 隔离请切换手机热点）。</string>
     <string name="choose_oppo_watch_help">适用于 OPPO Watch 1 / 2 / 3 / 4 Pro / SE / X / X2 / X3（需切至全智能模式）与一加手表 2 / 2R / 3。国行推荐插充电底座连手机 OTG 直装，免配对码。</string>
+    <string name="choose_samsung_watch_help">适用于三星 Galaxy Watch4 / 5 / 6 / 7 / 8 / Ultra / FE（Wear OS）：配对前临时关闭手表蓝牙保持 WLAN 在线，开启无线调试后 mDNS 自动发现端口（早期 Tizen 系统 Watch 1/3/Active 与 Fit 不支持）。</string>
+    <string name="choose_ticwatch_help">适用于出门问问 TicWatch Pro 3 / Pro X / Pro 5 / Enduro / Atlas / E3 / C2+（Wear OS）：支持 mDNS 6 位码无线配对、Wear OS 2 的 5555 免守护直连与 4 触点数据线 OTG。</string>
     <string name="choose_huawei_watch_help">适用于华为 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架，需配安卓或未升 NEXT 的鸿蒙 2–4 手机）。GT / FIT / 手环与纯血鸿蒙 NEXT 不支持。</string>
+    <string name="choose_wearos_generic_help">适用于 Google Pixel Watch 1–4、海外版 Xiaomi Watch 2 / 2 Pro、Fossil Gen 5/6、万宝龙 Summit、Suunto 7 等标准 Wear OS 智能手表。</string>
     <string name="wearable_unknown">未识别到具体型号，请选择你的穿戴设备</string>
     <string name="manual_lite">Lite RPK</string>
     <string name="manual_full">普通 RPK</string>
@@ -55,13 +58,16 @@
     <string name="watch_5">小米 Watch 5 / 6</string>
     <string name="oppo_oneplus_watch">OPPO / 一加全智能手表</string>
     <string name="catalog_oppo_oneplus_watch">OPPO Watch 全智能系列 / 一加手表 2·3</string>
+    <string name="samsung_galaxy_watch">三星 Galaxy Watch4–8 / Ultra / FE（Wear OS）</string>
+    <string name="ticwatch_wear_os">出门问问 TicWatch Pro 3·5 / Atlas / E3</string>
     <string name="huawei_watch_3_4">华为 WATCH 3 / 4 系列（鸿蒙 2–4）</string>
+    <string name="wear_os_watch">Google Pixel Watch / 其他 Wear OS 手表</string>
     <string name="watch_2">已保存的手表设备</string>
     <string name="full_rpk">普通 RPK</string>
     <string name="lite_rpk">Lite RPK</string>
     <string name="watch_apk">手表 APK</string>
     <string name="band_product">腕上车控 · %1$s</string>
-    <string name="watch_product">腕上车控 · 手表 APK（底座 OTG 直装 / 无线调试）</string>
+    <string name="watch_product">腕上车控 · 手表 APK（mDNS 自动发现 / 免守护直连 / 底座 OTG）</string>
     <string name="band_guide">授权 wearablelog 文件夹后，从运动健康导出日志切回助手即可自动识别设备并读取 AuthKey；也可以手动导入单个 ZIP。</string>
     <string name="band_setup">连接与日志设置</string>
     <string name="band_remembered">已记住设备 · %1$s</string>
@@ -72,9 +78,9 @@
     <string name="band_claim_from_log">从运动健康日志自动识别（推荐）</string>
     <string name="band_log_claimed">已从日志自动识别：%1$s（%2$s）· 已匹配 AuthKey。按下方提示准备设备后，点「安装或更新」。</string>
     <string name="band_log_watch_claimed">日志识别到小米 Watch 5 / 6，已切换到手表安装向导。</string>
-    <string name="watch_detected_adb_notice">识别到 %1$s。开启手表无线调试后输 6 位配对码即可自动安装（亦支持充电底座 OTG 直装）。</string>
-    <string name="watch_detected_oppo_notice">识别到 %1$s。国行推荐用原装充电底座连手机 Type-C 口一键 OTG 直装（免配对码）；若走无线调试，请先切至全智能模式并临时关闭手表蓝牙。</string>
-    <string name="watch_detected_huawei_notice">识别到华为 WATCH 3 / 4 系列（鸿蒙 2–4）。开启手表「HDC + 通过 WLAN 调试」连同一热点/Wi-Fi，助手会自动扫描 5555 端口免配对码安装。</string>
+    <string name="watch_detected_adb_notice">识别到 %1$s。连接 Wi-Fi 后 / 配对前请先临时关闭手表蓝牙保持 WLAN 在线，开启手表无线调试后将通过 mDNS 自动捕获端口（遇公共 Wi-Fi AP 隔离请切换手机热点）。</string>
+    <string name="watch_detected_oppo_notice">识别到 %1$s。国行推荐用原装充电底座连手机 Type-C 口一键 OTG 直装（免配对码）；若走无线调试，请先切至全智能模式并在配对前临时关闭手表蓝牙保 WLAN 在线。</string>
+    <string name="watch_detected_huawei_notice">识别到华为 WATCH 3 / 4 系列（鸿蒙 2–4）。连接后临时关闭手表蓝牙保 WLAN 在线，开启手表「HDC + 通过 WLAN 调试」连同一热点/Wi-Fi（遇公共 Wi-Fi AP 隔离请切手机热点），助手会自动扫描 5555 端口免配对码直连安装。</string>
     <string name="band_rtos_unsupported">识别到「%1$s」暂不支持安装口袋车控表端。%2$s %3$s</string>
     <string name="band_log_picker_title">从日志选择要安装的设备</string>
     <string name="band_log_switch_title">当前设备不在新日志中，是否切换？</string>
@@ -104,9 +110,12 @@
     <string name="catalog_badge_lite_bt">Lite RPK · 蓝牙直装</string>
     <string name="catalog_badge_lite_v1">Lite RPK · SPP V1 免解绑直装</string>
     <string name="catalog_badge_full_v1">普通 RPK · SPP V1 免解绑直装</string>
-    <string name="catalog_badge_watch_adb">手表 APK · 无线 ADB 自动配对 / 底座 OTG</string>
-    <string name="catalog_badge_oppo_watch_adb">手表 APK · 底座 OTG 3秒直装（国行免配对码）/ 无线 ADB</string>
-    <string name="catalog_badge_huawei_watch_adb">手表 APK · 无线 ADB（5555 自动扫描免配对码 · 需安卓或鸿蒙 2–4 手机）</string>
+    <string name="catalog_badge_watch_adb">手表 APK · mDNS 自动发现配对 / 底座 OTG</string>
+    <string name="catalog_badge_oppo_watch_adb">手表 APK · 底座 OTG 3秒直装（国行免配对码）/ mDNS 无线</string>
+    <string name="catalog_badge_samsung_watch_adb">手表 APK · mDNS 无线自动配对（关手表蓝牙保 WLAN 在线）</string>
+    <string name="catalog_badge_ticwatch_adb">手表 APK · mDNS 无线配对 / 5555 免守护直连 / 底座 OTG</string>
+    <string name="catalog_badge_huawei_watch_adb">手表 APK · 5555 免守护直连自动扫描（免配对码 · 需安卓或鸿蒙 2–4 手机）</string>
+    <string name="catalog_badge_wearos_generic_adb">手表 APK · 标准 Wear OS 2–5 · mDNS 无线自动发现 / OTG</string>
     <string name="catalog_badge_full_bt_unverified">普通 RPK · 蓝牙直装 · 无上限 · 待验证</string>
     <string name="catalog_badge_full_bt_unlimited">普通 RPK · 蓝牙直装 · 快应用无上限</string>
     <string name="catalog_badge_full_bt_esim_note">普通 RPK · SPP V2 · 蓝牙与 eSIM 同包</string>
@@ -116,14 +125,16 @@
     <string name="catalog_watch_s5_full">小米 Watch S5（41mm / 46mm）</string>
     <string name="catalog_redmi_watch_5_full">REDMI Watch 5 / 5 eSIM</string>
     <string name="catalog_watch_s3">小米 Watch S3（蓝牙 / eSIM 同包）</string>
-    <string name="catalog_section_cat_a">A. 安卓 / Wear OS / 鸿蒙双框架智能表 · Watch APK（OTG 或无线 ADB）</string>
+    <string name="catalog_section_cat_a">A. Wear OS / 安卓 / 鸿蒙双框架全智能表 · Watch APK（OTG 或无线 ADB）</string>
     <string name="catalog_section_cat_b">B. 小米 / REDMI 手表与手环 10 Pro · Vela 普通（完整版）RPK 默认</string>
     <string name="catalog_section_cat_c">C. 小米手环 8 Pro–11 全系 · Vela Lite RPK 默认</string>
     <string name="catalog_section_bands">小米手环系列</string>
     <string name="catalog_section_watches">小米与 REDMI 手表系列</string>
-    <string name="catalog_search_hint">搜索型号或纠错（如 OPPO / 一加 / 红米 / 华为 / Watch X2 / S5）</string>
+    <string name="catalog_search_hint">搜索型号或纠错（如 三星 / TicWatch / Pixel / OPPO / 红米 / 华为）</string>
     <string name="catalog_unsupported_toggle">D. 不支持穿戴清单（无对应手表仍可仅用手机端控车）</string>
     <string name="catalog_unsupported_body">以下型号无法安装表端应用：
+• 三星早期 Tizen 与手环：初代 Galaxy Watch、Galaxy Watch3、Watch Active / Active2、Gear S2 / S3（Tizen 系统）及 Galaxy Fit 手环（三星仅支持 Wear OS 版 Watch4–8 / Ultra / FE）
+• 出门问问轻智能表：TicWatch GTH / GTA / GTK / GTX（纯 RTOS，仅支持 Wear OS 版 TicWatch Pro 3 / 5 / Atlas / E3 / C2+）
 • OPPO / 一加轻智能表：OPPO Watch Free、OPPO Watch S、一加手表 1 代（纯 RTOS 固件无安卓内核；OPPO Watch 1–4 Pro / SE / X / X2 / X3 全智能系列需切回「全智能模式」后安装）
 • REDMI 手环全系（1 / 2 / 3）：其中 REDMI 手环 3 虽为轻量 Vela 系统，但未内置快应用引擎，无法安装 RPK
 • REDMI 老款与入门表：REDMI Watch 1 / 2 / 3 / 青春版、REDMI Watch Move、REDMI Watch 5 / 6 Active / Lite（活力版 / 青春版）等
@@ -131,16 +142,16 @@
 • 仅支持官方商店与老款圆表：小米 Watch Color / Color 2、Watch S1 / S1 Pro / S2、2019 初代小米手表
 • 华为轻鸿蒙与纯血鸿蒙：华为 WATCH GT 全系 / FIT 全系 / 手环 / Ultimate（LiteOS/轻鸿蒙），以及 WATCH 5 / 纯血鸿蒙 NEXT（5.0+ 单框架）
 
-纯手机独立可用：无需更换手表，直接在上方安装手机端「口袋车控」即可独立使用多车原生座舱、下拉控制中心快捷磁贴、小爱/小布语音、NFC 碰一碰车控贴与本地能量账本。
-穿戴替代方向：A 类（OPPO Watch 全智能系列、一加手表 2/3、小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）、B 类（REDMI Watch 4 / 5 / 6、小米 Watch S3 / S4 / S5 / H1、手环 10 Pro）、C 类（小米手环 8 Pro、9 Pro、9 / 10 / 11 全系）。</string>
+纯手机独立可用：无需更换手表，直接在「手机」栏安装手机端「口袋车控」即可独立使用多车原生座舱、下拉控制中心快捷磁贴、小爱/小布语音、NFC 碰一碰车控贴与本地能量账本。
+穿戴替代方向：A 类（OPPO/一加全智能表、小米 Watch 5/6、三星 Galaxy Watch4+、TicWatch Wear OS、Pixel Watch、华为 WATCH 3/4 鸿蒙 2–4）、B 类（REDMI Watch 4 / 5 / 6、小米 Watch S3 / S4 / S5 / H1、手环 10 Pro）、C 类（小米手环 8 Pro、9 Pro、9 / 10 / 11 全系）。</string>
     <string name="catalog_redmi5_esim_note">REDMI Watch 5 eSIM 提示：eSIM 与蓝牙版同包安装；新固件预装小游戏易占满 20 个快应用槽位并伪报「代码 3：存储空间不足」（仅删表盘无效），安装前请先在手表或运动健康「应用管理」卸载 2～3 个预装小游戏/快应用，并关闭运动健康后台。</string>
     <string name="variant_switch_to_lite">性能不足/卡顿？切换 Lite 版（不用重选设备）</string>
     <string name="variant_restore_full">当前为 Lite 版 · 恢复默认普通版</string>
     <string name="variant_switch_to_full_adv">高级：手动切换普通版（卡顿请切回）</string>
     <string name="variant_restore_lite">当前为普通版 · 卡顿请切回 Lite 版</string>
     <string name="quickapp_limit_fail_hint">提示：该机型通常有 20 个快应用上限（10 Pro、S5 无上限）。如设备端报错安装失败，请先在手环/手表卸载不常用快应用后重试。</string>
-    <string name="catalog_other_ecosystems_toggle">其他品牌（OPPO · 华为说明 · vivo 蓝河 · 华米 Zepp）与通用 Vela 入口</string>
-    <string name="catalog_other_ecosystems_body">• OPPO / 一加手表：OPPO Watch 1 / 2 / 3 / 4 Pro / SE / X / X2 / X3（切至全智能模式）与一加手表 2 / 2R / 3 请直接点选上方 A 类卡片，支持原装充电底座连手机 OTG 3 秒直装（免第三方工具）及无线调试安装；OPPO Watch Free / Watch S 与一加手表 1 代不支持。\n• 华为穿戴：仅 WATCH 3 / 3 Pro / 4 / 4 Pro 数字系列（HarmonyOS 2–4 双框架）支持直接点选上方 A 类卡片走无线 ADB（5555 端口免配对码自动扫描）安装手表 APK，手机需为安卓或未升 NEXT 的鸿蒙 2–4；WATCH GT / FIT / 手环 / Ultimate（轻鸿蒙）与 WATCH 5 / 纯血鸿蒙 NEXT（5.0+）均不支持。\n• vivo / iQOO 手表（蓝河 OS）：独立通道，不与小米混排；无需此助手，直接在手机「口袋车控 → 穿戴连接」配合官方健康应用使用。\n• 华米 / Amazfit（Zepp OS）：独立 .zab 通道，不与小米混排；请使用官方 Zepp 应用体系，勿走小米蓝牙直装。</string>
+    <string name="catalog_other_ecosystems_toggle">其他品牌（三星 · TicWatch · OPPO · 华为 · vivo 蓝河 · 华米）与通用 Vela 入口</string>
+    <string name="catalog_other_ecosystems_body">• Wear OS 全智能表（三星 Galaxy Watch4–8 / Ultra / FE、出门问问 TicWatch Pro 3 / 5 / Atlas / E3、Google Pixel Watch 1–4、海外 Xiaomi Watch 2 / 2 Pro 等）：请直接点选上方 A 类对应卡片，连接后/配对前临时关闭手表蓝牙保 WLAN 在线，通过 mDNS 自动发现无线调试端口一键安装。\n• OPPO / 一加手表：OPPO Watch 1–4 Pro / SE / X / X2 / X3（切至全智能模式）与一加手表 2 / 2R / 3 点选上方 A 类卡片，支持原装充电底座连手机 OTG 3 秒直装及无线调试；OPPO Watch Free / Watch S 与一加手表 1 代不支持。\n• 华为穿戴：仅 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架）支持上方 A 类卡片走 5555 端口免守护直连安装，手机需为安卓或未升 NEXT 的鸿蒙 2–4；WATCH GT / FIT / 手环 / Ultimate 与 WATCH 5 / 纯血鸿蒙 NEXT 均不支持。\n• vivo / iQOO 手表（蓝河 OS）：独立蓝河 .rpk 通道，无需此助手，直接在手机「口袋车控 → 穿戴设备」切至蓝河手表配合 vivo 健康双连使用。\n• 华米 / Amazfit（Zepp OS）：独立 .zab 通道，请配合官方 Zepp 应用体系安装，勿走小米蓝牙直装。</string>
     <string name="catalog_generic_lite_rpk">其他 Vela（Lite RPK）</string>
     <string name="catalog_generic_full_rpk">其他 Vela（普通 RPK）</string>
     <string name="wizard_step_1">选设备</string>
@@ -169,9 +180,11 @@
     <string name="reject_copy_summary">复制 4 行脱敏求助摘要</string>
     <string name="reject_summary_copied">已复制 4 行脱敏求助摘要（不含蓝牙地址与 AuthKey），可直接粘贴反馈。</string>
     <string name="watch_manual_setup">手动填写 IP 与端口（自动扫描未发现时使用）</string>
-    <string name="watch_hotspot_tip">省心窍门：推荐开启手机「个人热点」让手表连接（若手表连着手机蓝牙导致 Wi-Fi 自动断开，请先下拉手表控制中心临时关掉蓝牙图标），既能绕过路由器隔离，又能双栈秒级发现手表，全程免填 IP 与端口。</string>
-    <string name="watch_oppo_tip">OPPO / 一加四步避坑指南（必看）：\n1. 切全智能模式：若手表显示 10–16 天长续航或找不到「其他设置」，先长按侧键切回「全智能模式」；\n2. 开开发者调试：手表「设置 → 其他设置 → 关于手表」连点「版本号」7 次，返回进「开发者选项」开启「ADB / USB 调试」；\n3. 国行无「无线调试」菜单？直接把手表放上原装 4 触点充电底座插到本手机 Type-C 口，手表上滑通知栏选「传输文件」，点下方「通过 USB 底座一键直装」即可 3 秒装完（免第三方工具）；\n4. 若走无线调试：先下拉手表控制中心临时关闭「蓝牙」图标（防止蓝牙抢断 Wi-Fi），让手表连本手机个人热点并保持亮屏。</string>
-    <string name="watch_huawei_tip">华为 WATCH 3 / 4 准备（免 6 位配对码）：\n1. 手表连手机「个人热点」或同一 Wi-Fi（若 WLAN 自动断开可临时关闭手表蓝牙），在手表「设置 → 关于」连续点击版本号开启开发人员选项；\n2. 进入手表「设置 → 系统和更新 → 开发人员选项」，开启「HDC 调试」与「通过 WLAN 调试」，助手会自动扫描 5555 端口（也可手填 IP）；\n3. 手机需为安卓或未升纯血鸿蒙 NEXT 的鸿蒙 2–4 系统（GT / FIT 系列与鸿蒙 NEXT 不适用）。</string>
+    <string name="watch_hotspot_tip">无线调试两步必看（mDNS 免输 IP 与端口）：\n1. 连接后 / 配对前临时关闭手表蓝牙保 WLAN 在线：Wear OS 已移除蓝牙调试，且手表连着手机蓝牙时会自动断开 WLAN——请先下拉手表控制中心临时关掉「蓝牙」图标，确认手表 WLAN 保持已连接（装完后再重开蓝牙）；\n2. 遇到公共 Wi-Fi AP 隔离请切换手机热点：若公共/校园/公司 Wi-Fi 或家用路由器开启了 AP 隔离导致扫不到手表，请直接开启本手机「个人热点」让手表连接，即可秒级自动识别配对端口与连接端口。</string>
+    <string name="watch_samsung_tip">三星 Galaxy Watch（Wear OS）三步准备：\n1. 开开发者选项：手表「设置 → 关于手表 → 软件信息」连点「软件版本」7 次，返回进入「开发者选项」开启「ADB 调试」；\n2. 连接后 / 配对前临时关闭手表蓝牙保 WLAN 在线（关键）：下拉手表快捷面板关闭「蓝牙」图标并连接 WLAN（三星手表连着蓝牙会自动休眠断开 WLAN，装完后再重开蓝牙）；\n3. 开启「开发者选项 → 无线调试 → 使用配对码配对设备」，助手会通过 mDNS 自动捕获配对端口与连接端口；若遇到公共 Wi-Fi 或路由器 AP 隔离扫不到，请直接开启本手机「个人热点」让手表连接。</string>
+    <string name="watch_ticwatch_tip">出门问问 TicWatch（Wear OS）准备指南：\n1. 连接后 / 配对前临时关闭手表蓝牙保 WLAN 在线：先在手表下拉快捷栏临时关闭「蓝牙」并连上 WLAN；若遇到公共 Wi-Fi 或路由器 AP 隔离，请改开本手机「个人热点」让手表连接；\n2. Wear OS 3 / 4（如 TicWatch Pro 5 / Atlas / 已升级 Pro 3）：进入手表「设置 → 系统 → 关于 → 连点版本号 7 次」，返回「开发者选项 → 无线调试 → 使用配对码配对设备」，mDNS 将自动识别配对与连接双端口；\n3. Wear OS 2（如早期 Pro 3 / Pro X / C2+）：开启「开发者选项 → ADB 调试 → 通过 WLAN 调试」，助手会自动发现 5555 端口免配对码直连（亦支持 4 触点 USB 数据线 OTG 直装）。</string>
+    <string name="watch_oppo_tip">OPPO / 一加四步避坑指南（必看）：\n1. 切全智能模式：若手表显示 10–16 天长续航或找不到「其他设置」，先长按侧键切回「全智能模式」；\n2. 开开发者调试：手表「设置 → 其他设置 → 关于手表」连点「版本号」7 次，返回进「开发者选项」开启「ADB / USB 调试」；\n3. 国行无「无线调试」菜单？直接把手表放上原装 4 触点充电底座插到本手机 Type-C 口，手表上滑通知栏选「传输文件」，点下方「通过 USB 底座一键直装」即可 3 秒装完（免第三方工具）；\n4. 若走无线调试：连接 Wi-Fi 后 / 配对前请先下拉手表控制中心临时关闭「蓝牙」图标以保持 WLAN 在线；遇到公共 Wi-Fi AP 隔离时请切换连接本手机「个人热点」并保持亮屏。</string>
+    <string name="watch_huawei_tip">华为 WATCH 3 / 4 准备（5555 免守护直连 · 免 6 位配对码）：\n1. 连接后临时关闭手表蓝牙保 WLAN 在线：先在手表下拉菜单临时关闭「蓝牙」，让手表连本手机「个人热点」或同一 Wi-Fi（遇到公共 Wi-Fi 或路由器 AP 隔离时请直接切换手机热点）；\n2. 在手表「设置 → 关于」连点版本号开启开发人员选项，进入「设置 → 系统和更新 → 开发人员选项」开启「HDC 调试」与「通过 WLAN 调试」，助手会自动发现 5555 端口（也可手填 IP）；\n3. 手机需为安卓或未升纯血鸿蒙 NEXT 的鸿蒙 2–4 系统（GT / FIT 系列与鸿蒙 NEXT 不适用）。</string>
     <string name="watch_usb_card_title">原装充电底座连手机 OTG 直装（国行免配对码 · 免第三方工具）</string>
     <string name="watch_usb_status_idle">未检测到 USB 底座 · 插线后开启手表「USB 调试」并将手表 USB 用途设为「传输文件」</string>
     <string name="watch_usb_status_non_adb">已检测到 USB 接入但未暴露调试口：请在手表开启「开发者选项 → USB / ADB 调试」，并在手表上滑通知栏将 USB 用途切为「传输文件」</string>
@@ -180,18 +193,18 @@
     <string name="watch_usb_wireless_divider">或通过局域网 / 手机热点无线调试安装：</string>
     <string name="watch_stage_pair_tab">1. 首次配对</string>
     <string name="watch_stage_connect_tab">2. 无线安装</string>
-    <string name="watch_pair_stage_guide">在手表打开「开发者选项 → 无线调试 → 使用配对码配对设备」，保持配对弹窗常亮，输入表上显示的 6 位数字（输满 6 位将自动配对并连贯推送安装）。</string>
+    <string name="watch_pair_stage_guide">先确认已临时关闭手表蓝牙以保持 WLAN 在线，在手表打开「开发者选项 → 无线调试 → 使用配对码配对设备」保持亮屏；mDNS 自动识别端口后输入表上 6 位数字即自动配对安装（遇公共 Wi-Fi AP 隔离扫不到时请切换手机热点）。</string>
     <string name="watch_pair_action">完成配对并立即安装</string>
     <string name="watch_skip_to_connect">已与本手机配对过（或已开启 5555 端口）？直接去无线安装 ›</string>
-    <string name="watch_connect_stage_guide">保持手表停留在「无线调试」首页亮屏（不要点进配对码弹窗），点下方「安装或更新」即可一键推送。</string>
-    <string name="watch_huawei_connect_guide">保持手表「通过 WLAN 调试」开启并亮屏：助手会自动扫描局域网/热点 5555 端口（也可手填 IP），点「安装或更新」后首次请在手表勾选「始终允许」。</string>
-    <string name="watch_huawei_direct_status">正在自动扫描网络内的手表 5555 端口（无需 6 位配对码）…</string>
-    <string name="watch_endpoint_ready">已自动就绪 · 手表连接地址 %1$s:%2$s</string>
-    <string name="watch_endpoint_saved">当前连接地址 %1$s:%2$s（若手表重开过无线调试，等待自动刷新端口或手动修改）</string>
-    <string name="watch_endpoint_waiting">等待自动捕获手表无线调试端口… 若未自动发现，请确认手表临时关闭蓝牙以激活 Wi-Fi，或点「重新扫描手表」。</string>
-    <string name="watch_huawei_endpoint_waiting">正在自动扫描手表 5555 端口… 若未自动扫出，可在下方填入手表「通过 WLAN 调试」显示的局域网 IP。</string>
-    <string name="watch_manual_pair_hint">仅在未自动扫到配对弹窗时填写：请填手表「配对码弹窗」上的 IP 与配对端口。</string>
-    <string name="watch_manual_connect_hint">仅在未自动扫到手表时填写：请填手表「无线调试首页」上的 IP 与连接端口（若已用底座激活无线调试则端口填 5555）。</string>
+    <string name="watch_connect_stage_guide">保持手表蓝牙临时关闭（防 WLAN 掉线）并停留在「无线调试」首页亮屏（勿点进配对码弹窗），mDNS 自动识别连接端口后点「安装或更新」即可一键直连推送。</string>
+    <string name="watch_huawei_connect_guide">保持手表蓝牙临时关闭以维持 WLAN 在线，开启「通过 WLAN 调试」并亮屏：助手会自动扫描局域网/手机热点 5555 端口免守护直连，首次请在手表屏幕勾选「始终允许」。</string>
+    <string name="watch_huawei_direct_status">正在自动扫描网络内的手表 5555 端口（免守护直连 · 无需 6 位配对码）…</string>
+    <string name="watch_endpoint_ready">已通过 mDNS 自动就绪 · 手表连接地址 %1$s:%2$s</string>
+    <string name="watch_endpoint_saved">当前连接地址 %1$s:%2$s（若手表重开过无线调试，等待 mDNS 自动刷新端口或手动修改）</string>
+    <string name="watch_endpoint_waiting">等待 mDNS 自动识别手表无线调试连接端口… 若未自动发现，请确认已临时关闭手表蓝牙保持 WLAN 在线，遇公共 Wi-Fi AP 隔离请切换手机个人热点。</string>
+    <string name="watch_huawei_endpoint_waiting">正在自动扫描手表 5555 端口… 若遇公共 Wi-Fi AP 隔离扫不到，请切换手机个人热点或在下方手填手表 IP。</string>
+    <string name="watch_manual_pair_hint">仅在路由器拦截多播未自动扫到时手填：请填手表「配对码弹窗」上的 IP 与配对端口（更推荐直接切换连本手机个人热点免手填）。</string>
+    <string name="watch_manual_connect_hint">仅在未自动扫到手表时手填：请填手表「无线调试首页」上的 IP 与连接端口（Wear OS 2 或底座已激活无线调试则端口填 5555）。</string>
     <string name="watch_huawei_manual_hint">手表「通过 WLAN 调试」显示的 IP 地址（自动扫描命中时会自动填入，端口固定 5555）：</string>
     <string name="watch_read_version">读取手表版本</string>
     <string name="watch_version_reading">正在读取手表版本…</string>
@@ -235,25 +248,30 @@
     <string name="band_vehicle_excluded">此地址属于车机蓝牙。请选择要安装的手环或手表。</string>
     <string name="watch_host">手表无线调试 IP</string>
     <string name="watch_scan">重新扫描手表</string>
-    <string name="watch_scan_idle">同一热点或 Wi-Fi 下开启手表无线调试，将自动捕获 IP 与端口（支持 5555 扫描）</string>
-    <string name="watch_scan_running">正在双栈扫描热点 / 局域网内的手表无线调试与 5555 端口…</string>
-    <string name="watch_scan_found_pair">已自动捕获配对弹窗 %1$s:%2$d · 输满 6 位配对码即自动连贯安装</string>
-    <string name="watch_scan_found_host_need_pair_dialog">已在网络内发现手表（%1$s）· 请在手表点「使用配对码配对设备」以自动捕获配对端口</string>
-    <string name="watch_scan_found_connect">已自动捕获连接端口 %1$s:%2$d · 可直接点「安装或更新」</string>
-    <string name="watch_scan_found_legacy_5555">已自动发现手表 %1$s:5555 无线直连端口 · 可直接点「安装或更新」</string>
-    <string name="watch_scan_failed">自动扫描未启动，可插充电底座 OTG 直装或展开下方手动填写 IP 与端口</string>
+    <string name="watch_scan_idle">同一热点或 Wi-Fi 下开启手表无线调试，mDNS 将自动识别配对端口与连接端口（兼顾 5555 扫描）</string>
+    <string name="watch_scan_running">正在通过 mDNS 自动发现手表无线调试配对端口、连接端口与 5555 端口…</string>
+    <string name="watch_scan_found_pair">已通过 mDNS 自动识别配对端口 %1$s:%2$d · 输满 6 位配对码即自动连贯安装</string>
+    <string name="watch_scan_found_pair_and_connect">已通过 mDNS 自动识别配对端口 %1$s:%2$d 与连接端口 :%3$d · 输满 6 位配对码即自动安装</string>
+    <string name="watch_scan_found_host_need_pair_dialog">已通过 mDNS 发现手表（%1$s）· 请在手表点「使用配对码配对设备」以自动捕获配对端口</string>
+    <string name="watch_scan_found_connect">已通过 mDNS 自动识别连接端口 %1$s:%2$d · 可直接点「安装或更新」</string>
+    <string name="watch_scan_found_legacy_5555">已自动发现手表 %1$s:5555 免守护直连端口 · 可直接点「安装或更新」</string>
+    <string name="watch_scan_ap_isolation_hint">暂未收到手表 mDNS 广播：1. 请确认连接后/配对前已临时关闭手表蓝牙以保持 WLAN 在线；2. 若遇公共 Wi-Fi 或路由器 AP 隔离，请切换开启本手机「个人热点」让手表连接。</string>
+    <string name="watch_huawei_ap_isolation_hint">暂未扫到手表 5555 端口：1. 请确认已临时关闭手表蓝牙保 WLAN 在线并开启「通过 WLAN 调试」；2. 若遇公共 Wi-Fi AP 隔离请切换手机个人热点（或在下方手填 IP）。</string>
+    <string name="watch_scan_failed">自动扫描未启动，可插充电底座 OTG 直装、切换手机热点重扫或展开下方手动填写 IP 与端口</string>
     <string name="watch_pair_port">配对弹窗端口（仅配对时使用）</string>
     <string name="watch_pair_code">输入手表上的 6 位配对码</string>
     <string name="watch_port">无线调试首页连接端口（或 5555）</string>
-    <string name="watch_missing_pair_endpoint">暂未自动扫到配对弹窗。若为国行 OPPO 手表无「无线调试」菜单，请直接用上方「充电底座 OTG 直装」；若有无线调试，请临时关手表蓝牙以激活 Wi-Fi 并点开配对码弹窗。</string>
-    <string name="watch_missing_connect_endpoint">暂未捕获手表无线调试端口。请确认手表停留在「无线调试」首页亮屏（若 Wi-Fi 断开请先临时关手表蓝牙），或直接使用上方充电底座 OTG 直装。</string>
-    <string name="watch_huawei_missing_endpoint">暂未自动扫到 5555 端口，请在下方填入手表「通过 WLAN 调试」显示的局域网 IP（端口默认 5555）。</string>
-    <string name="watch_connect_failed_guide">手表连接中断。请确认：1. 手表未息屏且 Wi-Fi 未被蓝牙抢断（无线安装期间建议临时关手表蓝牙）；2. 端口填的是「无线调试首页连接端口」（勿填配对弹窗端口）；3. 国行无无线调试菜单的 OPPO 表请直接插充电底座走上方 OTG 直装。</string>
-    <string name="watch_huawei_connect_failed_guide">未能连接手表（5555 端口）。请确认：1. 手表已开启「通过 WLAN 调试」（或已通过底座激活 5555）并保持亮屏；2. 手表与手机连在同一热点或 Wi-Fi（必要时临时关闭手表蓝牙防断 Wi-Fi）；3. 手表屏幕弹出授权提示时已勾选「始终允许」并点确定。</string>
-    <string name="watch_auto_pairing_and_installing">已输满 6 位配对码，正在自动配对并推送手表安装包…</string>
+    <string name="watch_missing_pair_endpoint">暂未自动扫到配对弹窗。若为国行 OPPO 手表无「无线调试」菜单，请直接用上方「充电底座 OTG 直装」；若有无线调试，请确认配对前已临时关手表蓝牙保 WLAN 在线，遇到公共 Wi-Fi AP 隔离时切换手机热点。</string>
+    <string name="watch_missing_connect_endpoint">暂未捕获手表无线调试连接端口。请确认已临时关闭手表蓝牙保持 WLAN 在线、手表停留在「无线调试」首页亮屏，遇到公共 Wi-Fi AP 隔离时请切换连接本手机个人热点。</string>
+    <string name="watch_huawei_missing_endpoint">暂未自动扫到 5555 端口：若遇公共 Wi-Fi AP 隔离请切换手机热点，或在下方填入手表「通过 WLAN 调试」显示的局域网 IP（端口默认 5555）。</string>
+    <string name="watch_connect_failed_guide">手表连接中断。请确认：1. 连接后/配对前已临时关闭手表蓝牙以保持 WLAN 在线且手表未息屏；2. 若处于公共 Wi-Fi 或路由器开启了 AP 隔离，请切换开启本手机「个人热点」让手表连接；3. 端口为「无线调试首页连接端口」（勿填配对弹窗端口）。</string>
+    <string name="watch_huawei_connect_failed_guide">未能直连手表（5555 端口）。请确认：1. 手表已开启「通过 WLAN 调试」并临时关闭手表蓝牙保持 WLAN 在线；2. 若遇到公共 Wi-Fi AP 隔离，请切换连接本手机个人热点；3. 手表屏幕弹出授权提示时已勾选「始终允许」并点确定。</string>
+    <string name="watch_auto_pairing_and_installing">已输满 6 位配对码，正在安全配对并免守护直连推送手表安装包…</string>
     <string name="watch_signature_conflict_title">检测到手表已有不同签名的旧版应用</string>
     <string name="watch_signature_conflict_body">手表上已安装的「腕上车控」签名证书与当前安装包不一致，系统拒绝直接覆盖。是否由助手自动卸载手表旧版并立即重装？（重连手机后车况与表盘配置会自动同步恢复）</string>
     <string name="watch_uninstall_and_reinstall">卸载旧版并立即重装</string>
+    <string name="watch_compliance_entry">开源传输与安全合规边界说明（dadb / LGPL-3.0） ›</string>
+    <string name="watch_compliance_title">手表无线调试传输与开源合规说明</string>
     <string name="stop">停止当前操作</string>
     <string name="open_health">打开小米运动健康</string>
     <string name="health_unavailable">手机上未找到小米运动健康。</string>
@@ -264,18 +282,18 @@
     <string name="verify_in_companion">回口袋车控核对连接</string>
     <string name="companion_phone_setup_vehicle">提示：装完穿戴端后请回口袋车控绑定车辆卡片</string>
     <string name="companion_phone_ready_brand">✓ 主应用已就绪（%1$s）</string>
-    <string name="watch_install_connection_guide">手表 APK 已安装完成！若刚才为连 Wi-Fi 临时关闭了手表蓝牙，请现在重新打开手表蓝牙，点下方按钮回到「口袋车控」自动开启穿戴通信，再在手表上打开「腕上车控」即可完成首次握手。</string>
+    <string name="watch_install_connection_guide">手表 APK 已安装完成！若刚才为保持 WLAN 在线临时关闭了手表蓝牙，请现在重新打开手表蓝牙，点下方按钮回到「口袋车控」自动开启穿戴通信，再在手表上打开「腕上车控」即可完成首次握手。</string>
     <string name="watch_complete_box_title">手表 APK 已就绪 · 记得重开手表蓝牙并回主应用</string>
-    <string name="watch_complete_box_body">若刚才临时关了手表蓝牙，请先重新点亮手表蓝牙图标（OPPO / 一加建议在手表应用管理允许腕上车控后台运行），再点下方按钮回「口袋车控」核对通信握手。</string>
-    <string name="watch_oppo_complete_box_body">1. 若刚才为连 Wi-Fi 临时关闭了手表蓝牙，请现在下拉手表控制中心重新点亮「蓝牙」图标；\n2. 建议在手表「设置 → 应用管理 / 电池 → 腕上车控」开启自启动与允许后台活动；\n3. 点下方按钮回手机「口袋车控」，在手表打开「腕上车控」即可秒连。</string>
+    <string name="watch_complete_box_body">若刚才临时关了手表蓝牙，请先重新点亮手表蓝牙图标（OPPO / 一加 / 三星 / TicWatch 建议在手表应用或电池设置允许腕上车控后台活动），再点下方按钮回「口袋车控」核对通信握手。</string>
+    <string name="watch_oppo_complete_box_body">1. 若刚才为保 WLAN 在线临时关闭了手表蓝牙，请现在下拉手表控制中心重新点亮「蓝牙」图标；\n2. 建议在手表「设置 → 应用管理 / 电池 → 腕上车控」开启自启动与允许后台活动；\n3. 点下方按钮回手机「口袋车控」，在手表打开「腕上车控」即可秒连。</string>
     <string name="asset_error">内置安装包清单不可用，请重新安装助手。</string>
     <string name="band_confirmed">穿戴端已确认安装。打开小米运动健康恢复连接，再在穿戴设备上打开腕上车控并刷新车况。</string>
     <string name="band_local_confirmed">穿戴端已确认安装。请在设备应用列表查看所安装的应用。</string>
     <string name="band_sent">RPK 已传完，设备尚未返回安装结果。请先查看穿戴设备的应用列表，再打开小米运动健康恢复连接。</string>
-    <string name="watch_paired">配对成功！已进入第 2 步：请保持手表停留在「无线调试」首页亮屏，点「安装或更新」即可安装。</string>
-    <string name="watch_confirmed">%1$s 已安装腕上车控。请确认手表蓝牙已开启，在手表应用列表打开并验证与口袋车控的连接。</string>
+    <string name="watch_paired">配对成功！已进入第 2 步：请保持手表蓝牙临时关闭并停留在「无线调试」首页亮屏，mDNS 识别连接端口后点「安装或更新」即可推送。</string>
+    <string name="watch_confirmed">%1$s 已安装腕上车控。请确认手表蓝牙已重新开启，在手表应用列表打开并验证与口袋车控的连接。</string>
     <string name="watch_confirmed_usb_tcpip">%1$s 已通过 USB 底座安装腕上车控，并已自动激活本次开机周期的无线 5555 更新端口%2$s。拔下底座后请确认手表蓝牙已开启，回口袋车控即可连接。</string>
-    <string name="watch_accepted">手表报告安装成功。请确认手表蓝牙已开启，在手表应用列表查看所安装的应用。</string>
+    <string name="watch_accepted">手表报告安装成功。请确认手表蓝牙已重新开启，在手表应用列表查看所安装的应用。</string>
     <string name="nav_tab_phone">1. 手机主应用</string>
     <string name="nav_tab_wearable">2. 穿戴端安装</string>
     <string name="bottom_nav_phone">手机</string>
@@ -293,7 +311,7 @@
     <string name="phone_relay_to_wearable">下一步：去安装穿戴端（手环 / 手表） ›</string>
     <string name="catalog_filter_all">全部机型</string>
     <string name="catalog_filter_vela">小米手环 / Vela</string>
-    <string name="catalog_filter_watch_apk">Wear OS / OPPO / 华为</string>
+    <string name="catalog_filter_watch_apk">Wear OS / 安卓表</string>
     <string name="catalog_filter_other">其他生态 / 防坑</string>
     <string name="band_advanced_tools_entry">高级工具与排障（本地包 / 手填密钥 / 导出） ›</string>
     <string name="band_advanced_tools_title">高级工具与排障</string>
@@ -301,6 +319,6 @@
     <string name="variant_pill_restore_full">恢复普通版</string>
     <string name="variant_pill_to_full">切普通版</string>
     <string name="variant_pill_restore_lite">恢复 Lite 版</string>
-    <string name="watch_usb_compact_idle">支持原装底座 OTG 直装（国行免配对码）：插线连手机后自动升格</string>
+    <string name="watch_usb_compact_idle">支持原装底座 OTG 直装（免配对码）：插线连手机后自动升格</string>
     <string name="watch_wireless_collapsed_toggle">已接入 USB 底座 · 展开无线调试备用通道 ›</string>
 </resources>
