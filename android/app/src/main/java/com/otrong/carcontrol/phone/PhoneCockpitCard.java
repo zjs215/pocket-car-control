@@ -1186,7 +1186,7 @@ final class PhoneCockpitCard extends LinearLayout {
                     : (cachedReadingLookup != null ? cachedReadingLookup.apply(v.vehicleId()) : VehicleStatus.EMPTY);
             if (st == null) st = VehicleStatus.EMPTY;
             String metric = summarizeFleetMetric(st, v.vehicleType());
-            String lock = summarizeFleetLock(st.motion());
+            String lock = FleetStatusSummary.fromMotion(st.motion());
             String updated = st.updatedLabel() == null || st.updatedLabel().trim().isEmpty()
                     ? "待同步"
                     : formatUpdatedText(st.updatedLabel(), true);
@@ -1229,15 +1229,6 @@ final class PhoneCockpitCard extends LinearLayout {
             return "油 " + st.fuelPercent() + "%";
         }
         return "—";
-    }
-
-    private static String summarizeFleetLock(String rawMotion) {
-        if (rawMotion == null || rawMotion.trim().isEmpty()) return "状态未知";
-        String m = rawMotion.trim();
-        if (m.contains("未锁") || m.contains("已解锁")) return "未锁";
-        if (m.contains("已锁") || m.contains("上锁") || m.contains("锁定") || m.contains("设防")) return "已上锁";
-        if (m.contains("充电")) return "充电中";
-        return m.length() > 8 ? m.substring(0, 8) : m;
     }
 
     private static int clampPercent(int pct) {
