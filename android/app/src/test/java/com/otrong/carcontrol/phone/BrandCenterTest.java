@@ -38,7 +38,7 @@ public final class BrandCenterTest {
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun", "hondaconnect", "tailg", "niu",
                 "bluelink", "kia", "mazda", "jinjian", "onstar", "vwanhui");
-        int[] versions = {3, 4, 4, 2, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1,
+        int[] versions = {3, 4, 4, 2, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 4, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1,
                 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
@@ -602,8 +602,12 @@ public final class BrandCenterTest {
                 BrandResourceCenter.deriveFeatures(svwV1));
 
         BrandPack jiyueV3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("jiyue-v3.brandpack")));
-        assertEquals(List.of("车况", "车锁", "尾门", "鸣笛寻车", "充电口盖", "车窗透气", "语音", "快捷磁贴"),
+        assertEquals(java.util.Arrays.asList("车况", "车锁", "尾门", "鸣笛寻车", "充电口盖", "车窗透气", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(jiyueV3));
+
+        BrandPack jiyueV4 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("jiyue-v4.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", "车锁", "空调", "尾门", "鸣笛寻车", "充电口盖", "车窗透气", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(jiyueV4));
 
         BrandPack wulingV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("wuling-v1.brandpack")));
         assertEquals(List.of("车况", ForegroundLaunchPolicy.FEATURE_TAG, "车锁", "空调", "后备箱", "车窗", "天窗",

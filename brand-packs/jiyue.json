@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "JIYUE",
   "name": "极越汽车",
-  "version": 3,
+  "version": 4,
   "minPhoneVersionCode": 203,
   "officialVersionName": "3.4.0",
   "packageName": "com.jiduauto.app",
@@ -11,10 +11,10 @@
   "certificate": "ebd8a5b98cb3aa043483e50c4711926eec392aae19c553e2b2eeed009fbbec0d",
   "layout": "view_vehicle_widget_two_and_four",
   "icon": {
-    "path": "jiyue/v3/icon.webp",
+    "path": "jiyue/v4/icon.webp",
     "sha256": "c2de70d1f7f5973b4d67a23a4a91fdf2be98266e3efdb143e3a87b14dcf308cf"
   },
-  "changeNotes": "v3 升级极越官方矢量品牌图标、绑定车型图（iv_car）并切换统一长期公钥签名（需手机端 0.7.3+），支持从 v2 平滑升级；极越 07 4x2 卡片按图标识别车锁、尾门、鸣笛寻车、充电口盖和车窗透气。执行前请核对车辆及周边环境。",
+  "changeNotes": "v4 补齐极越 4x2 卡片远程空调（ic_air_close/open 及夜间图标）与米家语音空调指令，支持从 v2/v3 平滑升级；按实际图标识别车锁、空调、尾门、鸣笛寻车、充电口盖和车窗透气。",
   "fields": {
     "login": "rl_login",
     "vehicleImage": "iv_car",
@@ -79,6 +79,18 @@
         "lock": [
           "btn_unlock",
           "btn_unlock_night"
+        ]
+      },
+      {
+        "id": "climate",
+        "label": "空调",
+        "open": [
+          "air_close",
+          "air_close_night"
+        ],
+        "close": [
+          "air_open",
+          "air_open_night"
         ]
       },
       {

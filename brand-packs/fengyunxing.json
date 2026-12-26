@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "FENGYUNXING",
   "name": "丰云行",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "6.36.1",
   "packageName": "com.yongyou",
@@ -11,10 +11,10 @@
   "certificate": "b8169170d1d4bce693ca88a6a49b71bc236570d981df40f4d4659187c9c54737",
   "layout": "layout_widget4x2_internet_car_on",
   "icon": {
-    "path": "fengyunxing/v1/icon.webp",
+    "path": "fengyunxing/v2/icon.webp",
     "sha256": "d6acb6f7b72cab1c63559f111aa9dc59e91e85cd5658796c70260453c7454fd5"
   },
-  "changeNotes": "新增丰云行（广汽丰田）6.36.1 4x2/4x4 桌面车控小组件（LaunchWidget4x2）试装适配：支持车型名、续航里程、实车图与更新时间同步，支持四槽位自定义按钮识别（车锁、远程空调、后备箱与寻车；单图标锁态方向待真机快照核对）、语音与快捷磁贴。",
+  "changeNotes": "v2 基于丰云行（广汽丰田）6.36.1 真机小组件快照实证升级：确认 clickImage1..4T 活动图标层并补齐云端动态位图（上锁、解锁、开空调、关空调）指纹识别，修正单槽泛化「车锁」文案覆盖开闭锁图标方向问题，确认后台直控不拉起官方 App。",
   "fields": {
     "vehicleName": "carNameTextOn",
     "vehicleImage": "carImageOn",
@@ -73,14 +73,17 @@
         "unlockLabels": [
           "解锁",
           "开锁",
+          "开门",
           "车门解锁"
         ],
         "lockLabels": [
           "闭锁",
           "上锁",
           "锁车",
+          "锁定",
+          "锁门",
           "车门闭锁",
-          "车锁"
+          "车门上锁"
         ]
       },
       {

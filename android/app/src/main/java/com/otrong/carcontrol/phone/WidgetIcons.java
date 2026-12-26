@@ -91,6 +91,15 @@ final class WidgetIcons {
             new Match(CarAction.FIND, "", null, "闪灯"),
             "00000000002003103f183148276c2f2c3f2c3f6c3f483f180310002000000000:000b6d1d1d1d0b00",
             new Match(CarAction.FIND, "", null, "鸣笛"));
+    private static final Map<String, Match> FENGYUNXING_4X2_DIGEST16 = Map.of(
+            "0000000007e00c200c200c201ff8300c200c218c218c200c200c3ff800000000:0016322349494100",
+            new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
+            "00000000003e003e002300201ff8300c200c218c218c200c200c3ff800000000:000206454d4d4100",
+            new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+            "000000000f80098009bc0de405843ffc3ffc21a027b03d90019001f000000000:1828290c4f4a0a04",
+            new Match(CarAction.CLIMATE, "", ControlDirection.OPEN),
+            "00000000018005a00db01198300c200c2004200c300c10180c3007e000000000:002a2b4141611308",
+            new Match(CarAction.CLIMATE, "", ControlDirection.CLOSE));
     private static final Map<String, Match> QIANKUN_4X4_DIGEST16 = Map.of(
             "000003c00660042004200ff83ffc300c300c318c318c300c300c300c1ff80000:0000000000000000",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -201,6 +210,9 @@ final class WidgetIcons {
             if ("HONDACONNECT".equals(config.id)) {
                 return matchRenderedDigest16(drawable, HONDACONNECT_MIDDLE_DIGEST16, true);
             }
+            if ("FENGYUNXING".equals(config.id)) {
+                return matchRenderedDigest16(drawable, FENGYUNXING_4X2_DIGEST16, true);
+            }
             if ("QIANKUN".equals(config.id)) {
                 return matchRenderedDigest16(drawable, QIANKUN_4X4_DIGEST16);
             }
@@ -248,6 +260,10 @@ final class WidgetIcons {
 
     static Match matchHondaConnectMiddleDigest16(String digest16) {
         return matchDigest16AllowingDirectionalPair(digest16, HONDACONNECT_MIDDLE_DIGEST16);
+    }
+
+    static Match matchFengyunxing4x2Digest16(String digest16) {
+        return matchDigest16AllowingDirectionalPair(digest16, FENGYUNXING_4X2_DIGEST16);
     }
 
     static Match matchQiankun4x4Digest16(String digest16) {
