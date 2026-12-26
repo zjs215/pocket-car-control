@@ -493,6 +493,23 @@ final class FeedbackDialog {
             if (cat == FeedbackUploader.Category.CONTROL) {
                 if (plan.hasSnapshot()) {
                     currentResolvedSnapRef[0] = plan.snapshotJson();
+                    if (WidgetConfigurationPolicy.isIncompleteRecognitionSummary(textOf(summaryInput))
+                            || WidgetConfigurationPolicy.isIncompleteRecognitionSummary(initialSummary)) {
+                        LinearLayout guideCard = makeInfoCard(activity, palette, true);
+                        String targetLabel = activeBrandName.isEmpty()
+                                ? plan.brief().displayTargetName()
+                                : activeBrandName;
+                        guideCard.addView(makeText(activity,
+                                "已自动附带当前「" + targetLabel + "」脱敏组件快照",
+                                12.8f, palette.accent(), true));
+                        TextView guideSteps = makeText(activity,
+                                "1. 请先确认已在官方 App 登录且小组件显示车控按钮；\n"
+                                        + "2. 可在上方补充卡片从左到右的实际按钮名称（如锁车、车窗、闪灯、空调），直接点击「提交反馈」即可协助适配。",
+                                12f, palette.ink(), false);
+                        guideSteps.setLineSpacing(dp(activity, 2), 1f);
+                        addWithTopMargin(guideCard, guideSteps, dp(activity, 4));
+                        snapshotContainer.addView(guideCard);
+                    }
                     LinearLayout snapRow = makeRow(activity);
                     snapRow.setGravity(Gravity.CENTER_VERTICAL);
                     boolean checked = manualSnapChoice.getOrDefault(cat, plan.defaultChecked());
@@ -508,7 +525,11 @@ final class FeedbackDialog {
                             showSnapshotPreview(activity, dialogs, plan.snapshotJson()));
                     snapRow.addView(previewSnapBtn);
                     dynamicInteractiveViews.add(previewSnapBtn);
-                    snapshotContainer.addView(snapRow);
+                    if (snapshotContainer.getChildCount() > 0) {
+                        addWithTopMargin(snapshotContainer, snapRow, dp(activity, 6));
+                    } else {
+                        snapshotContainer.addView(snapRow);
+                    }
 
                     if (host != null) {
                         LinearLayout multiFrameRow = makeRow(activity);
