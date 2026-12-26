@@ -77,6 +77,8 @@ final class LedgerScreen {
     private final LedgerCharts.EnergyBarView monthEnergyBar;
     private final LedgerCharts.SixMonthTrendView trendView;
     private final Button monthSelector, importButton, exportButton;
+    private final Button vehicleScope, assignMonth;
+    private String selectedVehicle;
     private final View floatingButton;
 
     private ThemeStyles.Palette activeHeaderPalette;
@@ -264,6 +266,13 @@ final class LedgerScreen {
         nextBounds.setMarginStart(ui.dp(4));
         monthRow.addView(nextMonthBtn, nextBounds);
         ui.add(heroCard, monthRow, 0);
+        vehicleScope = ui.button("家庭合计", LedgerUi.Action.QUIET,
+                () -> LedgerVehicles.choose(ui, true, true, this::selectVehicle));
+        ui.attachTrailingIcon(vehicleScope, R.drawable.ic_chevron_down, 13.5f, LedgerUi.Tone.ACCENT);
+        ui.add(heroCard, vehicleScope, 2);
+        assignMonth = ui.button("分配本月未归属账目", LedgerUi.Action.NORMAL, this::assignUnassigned);
+        assignMonth.setVisibility(View.GONE);
+        ui.add(heroCard, assignMonth, 4);
 
         LinearLayout totalMetaRow = ui.row();
         ui.weight(totalMetaRow, ui.text("当月实付合计（左右轻扫可切月）", 11.5f, LedgerUi.Tone.MUTED, false), 0);
@@ -460,12 +469,14 @@ final class LedgerScreen {
     void saveState(Bundle state) {
         state.putBoolean("ledgerOpen", pageOpen);
         state.putString("ledgerMonth", selectedMonth.toString());
+        state.putString("ledgerVehicle", selectedVehicle);
         if (filter != null) state.putString("ledgerFilter", filter.name());
     }
 
     boolean restoreState(Bundle state) {
         if (state == null) return false;
         String month = state.getString("ledgerMonth");
+        selectedVehicle = state.getString("ledgerVehicle");
         if (month != null) selectedMonth = YearMonth.parse(month);
         String savedFilter = state.getString("ledgerFilter");
         if (savedFilter != null) {
@@ -522,8 +533,46 @@ final class LedgerScreen {
         }, "暂时无法读取账本");
     }
 
+    private void selectVehicle(String vehicle) {
+        selectedVehicle = vehicle;
+        filter = null;
+        readyMonth = null;
+        showAllTimelineItems = false;
+        refreshMonth();
+    }
+
+    private void assignUnassigned() {
+        if (!"".equals(selectedVehicle) || monthlyEntries.isEmpty() || !selectedMonth.equals(readyMonth)) return;
+        var rows = List.copyOf(monthlyEntries);
+        YearMonth month = selectedMonth;
+        long cents = rows.stream().mapToLong(LedgerEntry::cents).sum();
+        LedgerVehicles.choose(ui, false, false, id -> ui.dialogs.builder()
+                .setTitle("分配本月全部未归属账目")
+                .setMessage(MONTH_TEXT.format(month) + " 共 " + rows.size() + " 笔，合计 " + money(cents)
+                        + "，全部归入「" + LedgerVehicles.label(ui, id) + "」？此操作包含所有分类。")
+                .setPositiveButton("确认分配", (dialog, which) -> {
+                    if (LedgerVehicles.app(ui).boundVehicles().stream().noneMatch(v -> v.vehicleId().equals(id))) {
+                        toast("座驾已移除，请重新选择");
+                        return;
+                    }
+                    run(() -> {
+                        store.assignUnassigned(rows, id);
+                        return rows.size();
+                    }, count -> {
+                        toast("已分配 " + count + " 笔账目");
+                        refresh();
+                    }, message -> {
+                        toast(message);
+                        refresh();
+                    }, "账目已变更或写入失败，本次未分配");
+                }).setNegativeButton("取消", null).show());
+    }
+
     private void refreshMonth() {
         YearMonth target = selectedMonth;
+        String scope = selectedVehicle;
+        vehicleScope.setText("查看 · " + LedgerVehicles.label(ui, scope));
+        assignMonth.setVisibility(View.GONE);
         int request = ++monthRequest;
         if (!target.equals(readyMonth)) {
             monthlyEntries = new ArrayList<>();
@@ -537,10 +586,11 @@ final class LedgerScreen {
             monthStatus.setText("正在加载账目…");
             monthStatus.setVisibility(View.VISIBLE);
         }
-        run(() -> store.monthSummary(target), summary -> {
+        run(() -> store.monthSummary(target, scope), summary -> {
             if (request != monthRequest) return;
             List<LedgerEntry> entries = summary.entries();
             monthlyEntries = entries;
+            assignMonth.setVisibility("".equals(scope) && !entries.isEmpty() ? View.VISIBLE : View.GONE);
             readyMonth = target;
 
             LedgerAnalytics.MonthlyTelemetry telemetry =
@@ -820,6 +870,10 @@ final class LedgerScreen {
                     saved.run();
                     if (pageOpen) {
                         selectedMonth = YearMonth.from(added.when());
+                        if (selectedVehicle != null && !selectedVehicle.equals(added.vehicleId())) {
+                            selectedVehicle = added.vehicleId();
+                            readyMonth = null;
+                        }
                         updateMonthSelector();
                         if (filter != null && filter != added.category()) {
                             filter = null;
@@ -905,9 +959,7 @@ final class LedgerScreen {
         if (!cleanNote.isEmpty()) {
             specRows += addSpecRow(specCard, "备注说明", cleanNote, specRows > 0);
         }
-        if (specRows == 0) {
-            addSpecRow(specCard, "账目状态", "本地账本已归档", false);
-        }
+        addSpecRow(specCard, "归属座驾", LedgerVehicles.label(ui, entry.vehicleId()), specRows > 0);
         ui.add(sheet, specCard, 13);
 
         // Action Bar

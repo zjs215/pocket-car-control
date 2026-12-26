@@ -27,7 +27,7 @@ import java.util.UUID;
 
 final class LedgerCsv {
     private static final String[] HEADER = {"账本格式", "记录编号", "日期时间", "分类", "实付金额", "加油量 (L)",
-            "充电量 (kWh)", "仪表里程 (km)", "优惠立减", "备注", "已加满", "亮红灯"};
+            "充电量 (kWh)", "仪表里程 (km)", "优惠立减", "备注", "已加满", "亮红灯", "座驾编号"};
     private static final DateTimeFormatter TIME = new DateTimeFormatterBuilder()
             .appendPattern("uuuu-M-d H:mm[:ss]").toFormatter(Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter OUTPUT_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT);
@@ -73,7 +73,9 @@ final class LedgerCsv {
                 if (row.fields().size() != header.fields().size()) throw new IllegalArgumentException("列数与表头不一致");
                 LedgerEntry entry = columns.entry(row.fields());
                 if (entry.id() == null) {
-                    String canonical = encode(fields(entry, entry.note()));
+                    // Keep deterministic IDs of legacy imports stable after adding the optional column.
+                    List<String> values = fields(entry, entry.note());
+                    String canonical = encode(entry.vehicleId().isEmpty() ? values.subList(0, 12) : values);
                     int occurrence = occurrences.merge(canonical, 1, Integer::sum);
                     entry = entry.withId(UUID.nameUUIDFromBytes((canonical + occurrence).getBytes(StandardCharsets.UTF_8)));
                 } else {
@@ -96,7 +98,7 @@ final class LedgerCsv {
                 entry.category() == LedgerEntry.Category.CHARGE ? LedgerEntry.decimal(entry.quantity()) : "",
                 LedgerEntry.decimal(entry.odometer()), entry.discountCents() == null ? "" : LedgerEntry.amount(entry.discountCents()),
                 note, entry.category() == LedgerEntry.Category.FUEL ? (entry.fullTank() ? "是" : "否") : "",
-                entry.category() == LedgerEntry.Category.FUEL ? (entry.lowFuel() ? "是" : "否") : "");
+                entry.category() == LedgerEntry.Category.FUEL ? (entry.lowFuel() ? "是" : "否") : "", entry.vehicleId());
     }
 
     private static String encode(List<String> values) {
@@ -133,7 +135,7 @@ final class LedgerCsv {
     }
 
     private static final class Columns {
-        private final int format, id, when, category, cents, fuel, charge, quantity, odometer, discount, note, full, low;
+        private final int format, id, when, category, cents, fuel, charge, quantity, odometer, discount, note, full, low, vehicle;
 
         Columns(List<String> fields) throws IOException {
             Map<String, Integer> positions = new HashMap<>();
@@ -153,6 +155,7 @@ final class LedgerCsv {
             note = column(positions, HEADER[9]);
             full = column(positions, HEADER[10], "是否加满");
             low = column(positions, HEADER[11], "是否亮红灯");
+            vehicle = column(positions, HEADER[12]);
             if (when < 0 || cents < 0) throw new IOException("CSV 表头需要包含「日期时间」和「实付金额」");
         }
 
@@ -185,7 +188,7 @@ final class LedgerCsv {
                     LedgerEntry.optionalDecimal(energy, "加油量或充电量"),
                     LedgerEntry.optionalDecimal(get(row, odometer), "仪表里程"),
                     LedgerEntry.optionalCents(get(row, discount), "优惠金额"), memo,
-                    flag(get(row, full), "已加满"), flag(get(row, low), "亮红灯"));
+                    flag(get(row, full), "已加满"), flag(get(row, low), "亮红灯"), get(row, vehicle));
         }
 
         private static LedgerEntry.Category defaultCategory(String fuelValue, String chargeValue) {
