@@ -289,7 +289,7 @@ final class SettingsPageController {
         brandSetting = ui.addSettingsRow(vehicle, "车辆品牌", app.brand.name, host::chooseBrand);
         vehicleNameSetting = ui.addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
         widgetManageSetting = ui.addSettingsRow(vehicle, "官方小组件", "", this::showWidgetManagement);
-        smartAlertsSetting = ui.addSettingsRow(vehicle, "离车主动提醒", "",
+        smartAlertsSetting = ui.addSettingsRow(vehicle, "智能离车守护", "",
                 () -> app.smartAlerts().showSettingsDialog(activity, dialogs, ui, this::updateSettingsSummary));
         ui.addSettingsRow(vehicle, "适配快照与探测沙盒", "导出组件快照或采集未收录品牌", this::showSnapshotAndSandboxMenu);
 

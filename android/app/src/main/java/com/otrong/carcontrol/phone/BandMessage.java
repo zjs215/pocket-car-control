@@ -295,6 +295,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             JSONObject reply = builder.build();
             String text = reply.toString();
             if (fits(text)) return text;
+            if (reply.remove("departureGuard") != null) {
+                text = reply.toString();
+                if (fits(text)) return text;
+            }
             if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, false)) {
                 text = reply.toString();
                 if (fits(text)) return text;

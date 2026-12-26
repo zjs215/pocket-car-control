@@ -1594,6 +1594,22 @@ test('a user refresh can preempt and restart a background icon download', () => 
   assert.equal(current.index, 0)
 })
 
+test('departure warning is display-only and disappears on the next normal or cached reading', () => {
+  const link = start(hapticsFixture())
+  link.hello()
+  const vehicle = { motion: '已上锁', totalKm: 520, updatedAt: 1700000000000 }
+  link.reply({ vehicle, departureGuard: '天窗未关' })
+  assert.equal(link.page.motion, '天窗未关')
+  assert.equal(link.page.lockUnlocked, false)
+  assert.equal(vehicle.motion, '已上锁')
+  link.page.refresh()
+  link.reply({ vehicle, vehicleCached: true, departureGuard: '未上锁' })
+  assert.equal(link.page.motion, '已上锁')
+  link.advance(12000)
+  link.reply({ vehicle })
+  assert.equal(link.page.motion, '已上锁')
+})
+
 test('square startup keeps the displayed time through hello and cache-to-live status', () => {
   const vehicle = { updatedAt: 1700000000000, updatedLabel: '11-29 19:20', totalKm: 520 }
   const fixture = hapticsFixture(new Map([['vehicle-snapshot', JSON.stringify(vehicle)]]))
