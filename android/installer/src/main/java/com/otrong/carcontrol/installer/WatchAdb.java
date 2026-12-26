@@ -4,10 +4,12 @@ import android.content.Context;
 import android.hardware.usb.UsbDevice;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -25,6 +27,18 @@ import io.github.muntashirakon.adb.AdbAuthenticationFailedException;
 import io.github.muntashirakon.adb.AdbPairingRequiredException;
 import io.github.muntashirakon.adb.AdbStream;
 
+/**
+ * Daemonless Watch APK ADB installer:
+ * <ul>
+ *   <li>Prioritizes {@link WatchDadbTransport} ({@code dev.mobile:dadb}, Apache-2.0) for plain TCP
+ *       {@code :5555} direct connections (HarmonyOS 2-4, Wear OS 2, and OTG {@code tcpip:5555}
+ *       watches) without spawning any background {@code adb} daemon process.</li>
+ *   <li>Uses {@code libadb-android-bc} in-process sockets/USB strictly for Android 11+ wireless
+ *       debugging TLS 1.3 ({@code STLS}) + SPAKE2 6-digit pairing and USB Host OTG cradle transfers
+ *       (see {@link WatchTransportCompliance} for LGPL-3.0 &amp; unaudited security boundary notices).</li>
+ *   <li>Strictly forbids logging any cryptographic key material or 6-digit pairing codes.</li>
+ * </ul>
+ */
 final class WatchAdb extends AbsAdbConnectionManager {
     static final int LEGACY_ADB_PORT = 5555;
     private static final String WATCH_FEATURE = "feature:android.hardware.type.watch";
@@ -39,10 +53,27 @@ final class WatchAdb extends AbsAdbConnectionManager {
                     + "|huawei\\s*watch\\s*[34](?:\\s*pro(?:\\s*new|\\s*space\\s*edition)?)?(?:[-_\\s][0-9a-z]+)?"
                     + "|(?:gll|arc|lna)-(?:al|lx)[0-9a-z]+"
                     + "|mds-al(?:00|10)"
-                    + "|wds-al00)$",
+                    + "|wds-al00"
+                    + "|(?:samsung\\s*)?galaxy\\s*watch\\s*(?:[4-9](?:\\s*(?:classic|pro))?|ultra|fe)(?:[-_\\s()0-9a-z]+)?"
+                    + "|sm-r(?:8[6-9][0-9]|9[0-6][0-9])[0-9a-z]*"
+                    + "|sm-l(?:3[0-9]{2}|5[0-9]{2}|70[05])[0-9a-z]*"
+                    + "|ticwatch\\s*(?:pro(?:\\s*(?:3(?:\\s*(?:ultra|gps|lte))?|5(?:\\s*enduro)?|x|2020|4g))?|atlas|e3|c2\\+?)(?:[-_\\s][0-9a-z]+)?"
+                    + "|wh1[12]0[0-9]{2}"
+                    + "|(?:google\\s*)?pixel\\s*watch(?:\\s*[1-4])?(?:[-_\\s][0-9a-z]+)?"
+                    + "|fossil\\s*(?:gen\\s*[56]|sport)(?:[-_\\s][0-9a-z]+)?"
+                    + "|montblanc\\s*summit(?:\\s*[23]\\+?)?"
+                    + "|suunto\\s*7"
+                    + "|gsw-h1000"
+                    + "|moto\\s*360)$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern EXCLUDED_NON_APK_WATCH = Pattern.compile(
-            "^(?:oppo\\s*watch\\s*(?:free.*|s)|oneplus\\s*watch(?:\\s*1)?|huawei\\s*watch\\s*(?:gt.*|fit.*|[5-9].*))$",
+            "^(?:oppo\\s*watch\\s*(?:free.*|s)"
+                    + "|oneplus\\s*watch(?:\\s*1)?"
+                    + "|huawei\\s*watch\\s*(?:gt.*|fit.*|[5-9].*)"
+                    + "|(?:samsung\\s*)?galaxy\\s*(?:watch(?:\\s*(?:[13]|active\\s*[12]?))?|fit.*|gear.*)"
+                    + "|sm-r(?:3[0-9]{2}|500|8[0-5][0-9])[0-9a-z]*"
+                    + "|ticwatch\\s*gt[a-z0-9\\s_-]*"
+                    + "|(?:vivo|iqoo)\\s*watch.*)$",
             Pattern.CASE_INSENSITIVE);
     private static final int CHUNK_SIZE = 32 * 1024;
     private static final int MAX_REPLY_SIZE = 128 * 1024;
@@ -66,7 +97,14 @@ final class WatchAdb extends AbsAdbConnectionManager {
             "^(" + Pattern.quote(WATCH_PACKAGE) + "/[A-Za-z0-9_.$]+)\\s*$");
     private static final Pattern WLAN_IPV4 = Pattern.compile(
             "\\binet\\s+((?:10|172\\.(?:1[6-9]|2[0-9]|3[01])|192\\.168)(?:\\.[0-9]{1,3}){2})/");
+
+    interface RawStream extends Closeable {
+        InputStream inputStream() throws IOException;
+        OutputStream outputStream() throws IOException;
+    }
+
     private final WatchIdentity identity;
+    private volatile WatchDadbTransport activeDadb;
 
     record Result(String model, boolean versionChecked) {}
 
@@ -82,6 +120,37 @@ final class WatchAdb extends AbsAdbConnectionManager {
     @Override protected PrivateKey getPrivateKey() { return identity.key(); }
     @Override protected Certificate getCertificate() { return identity.certificate(); }
     @Override protected String getDeviceName() { return "Pocket Car Control Installer"; }
+
+    /**
+     * Executes Android 11+ TLS 1.3 + SPAKE2 6-digit pairing while guaranteeing the transient PIN
+     * character buffer is wiped immediately on exit and never appears in any thrown error message.
+     */
+    boolean pairWithPin(String ip, int pairPort, char[] sixDigitPin) throws InstallFailure {
+        if (sixDigitPin == null || sixDigitPin.length != 6) {
+            WatchTransportCompliance.wipeSecret(sixDigitPin);
+            throw new InstallFailure("请输入手表显示的 6 位数字配对码");
+        }
+        for (char c : sixDigitPin) {
+            if (c < '0' || c > '9') {
+                WatchTransportCompliance.wipeSecret(sixDigitPin);
+                throw new InstallFailure("请输入手表显示的 6 位数字配对码");
+            }
+        }
+        String transientPin = new String(sixDigitPin);
+        try {
+            return super.pair(ip, pairPort, transientPin);
+        } catch (Exception failure) {
+            String scrubbed = WatchTransportCompliance.scrubSensitiveText(failure.getMessage(), transientPin);
+            if (failure instanceof InstallFailure) {
+                throw new InstallFailure(scrubbed);
+            }
+            throw new InstallFailure(
+                    "配对未完成：请确认配对前已临时关闭手表蓝牙以保持 WLAN 在线、配对码弹窗未息屏刷新，"
+                            + "若遇公共 Wi-Fi AP 隔离请切换连接本手机个人热点后重试。");
+        } finally {
+            WatchTransportCompliance.wipeSecret(sixDigitPin);
+        }
+    }
 
     Result install(String ip, int port, byte[] apk, int versionCode, BandProtocol.Progress progress)
             throws Exception {
@@ -99,11 +168,11 @@ final class WatchAdb extends AbsAdbConnectionManager {
         if (legacyPrompt) {
             setThrowOnUnauthorised(false);
             setTimeout(35, TimeUnit.SECONDS);
-            progress.report("正在连接手表无线调试（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
+            progress.report("正在免守护直连手表无线调试（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
         } else {
             setThrowOnUnauthorised(true);
             setTimeout(20, TimeUnit.SECONDS);
-            progress.report("正在连接手表的无线调试端口", -1);
+            progress.report("正在直连手表的无线调试端口", -1);
         }
         String model = connectWatch(ip, port, legacyPrompt);
         boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
@@ -112,9 +181,10 @@ final class WatchAdb extends AbsAdbConnectionManager {
 
     UsbResult installViaUsb(Context context, UsbDevice device, boolean uninstallExistingFirst,
                             byte[] apk, int versionCode, BandProtocol.Progress progress) throws Exception {
+        closeDadbOnly();
         setThrowOnUnauthorised(false);
         setTimeout(35, TimeUnit.SECONDS);
-        progress.report("正在通过 USB 底座连接手表（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
+        progress.report("正在通过 USB 底座直连手表（首次连接请立刻在手表屏幕勾选「始终允许」并点确定）", -1);
         String model = connectUsbWatch(context, device);
         boolean verified = pushInstallAndLaunch(apk, versionCode, uninstallExistingFirst, progress);
 
@@ -124,7 +194,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
         } catch (Exception ignored) {
         }
         boolean tcpipEnabled = false;
-        try (AdbStream tcpip = openStream("tcpip:" + LEGACY_ADB_PORT)) {
+        try (RawStream tcpip = openRawStream("tcpip:" + LEGACY_ADB_PORT)) {
             String reply = readReply(tcpip);
             tcpipEnabled = reply.toLowerCase(Locale.ROOT).contains("restarting") || reply.trim().isEmpty();
         } catch (Exception ignored) {
@@ -152,8 +222,8 @@ final class WatchAdb extends AbsAdbConnectionManager {
     }
 
     private String streamInstallWithSyncFallback(byte[] apk, BandProtocol.Progress progress) throws Exception {
-        try (AdbStream stream = openStream("exec:cmd package install -r -S " + apk.length)) {
-            OutputStream output = stream.openOutputStream();
+        try (RawStream stream = openRawStream("exec:cmd package install -r -S " + apk.length)) {
+            OutputStream output = stream.outputStream();
             for (int offset = 0; offset < apk.length;) {
                 int length = Math.min(CHUNK_SIZE, apk.length - offset);
                 output.write(apk, offset, length);
@@ -167,7 +237,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
                 return response;
             }
         } catch (IOException streamUnsupported) {
-            // Older Android 8.1 / customized ColorOS Watch adbd may reject exec:cmd package install -S;
+            // Older Android 8.1 / Wear OS 2 / customized ColorOS Watch adbd may reject exec:cmd package install -S;
             // fall through to universal ADB SYNC push + pm install -r.
         }
         return installViaSyncPush(apk, progress);
@@ -177,9 +247,9 @@ final class WatchAdb extends AbsAdbConnectionManager {
         progress.report("正在通过兼容模式传输手表 APK", 0);
         String spec = REMOTE_TMP_APK + ",0644";
         byte[] specBytes = spec.getBytes(StandardCharsets.UTF_8);
-        try (AdbStream sync = openStream("sync:")) {
-            OutputStream out = sync.openOutputStream();
-            InputStream in = sync.openInputStream();
+        try (RawStream sync = openRawStream("sync:")) {
+            OutputStream out = sync.outputStream();
+            InputStream in = sync.inputStream();
             writeSyncHeader(out, "SEND", specBytes.length);
             out.write(specBytes);
             for (int offset = 0; offset < apk.length;) {
@@ -198,7 +268,8 @@ final class WatchAdb extends AbsAdbConnectionManager {
             int msgLen = ByteBuffer.wrap(status, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
             if ("FAIL".equals(tag)) {
                 String reason = msgLen > 0 && msgLen <= 4096
-                        ? new String(readExact(in, msgLen), StandardCharsets.UTF_8)
+                        ? WatchTransportCompliance.scrubSensitiveText(
+                                new String(readExact(in, msgLen), StandardCharsets.UTF_8))
                         : "传输被拒绝";
                 throw new InstallFailure("向手表写入临时安装包失败：" + reason);
             }
@@ -270,11 +341,12 @@ final class WatchAdb extends AbsAdbConnectionManager {
     AppUpdate.Installed readInstalled(String ip, int port) throws Exception {
         setThrowOnUnauthorised(true);
         setTimeout(5, TimeUnit.SECONDS);
-        connectWatch(ip, port, false);
+        connectWatch(ip, port, false, true);
         return readConnectedInstalled();
     }
 
     AppUpdate.Installed readInstalledViaUsb(Context context, UsbDevice device) throws Exception {
+        closeDadbOnly();
         setThrowOnUnauthorised(false);
         setTimeout(25, TimeUnit.SECONDS);
         connectUsbWatch(context, device);
@@ -295,20 +367,80 @@ final class WatchAdb extends AbsAdbConnectionManager {
     }
 
     private String connectWatch(String ip, int port, boolean legacyPrompt) throws Exception {
+        return connectWatch(ip, port, legacyPrompt, false);
+    }
+
+    private String connectWatch(String ip, int port, boolean legacyPrompt, boolean fastProbe) throws Exception {
+        closeDadbOnly();
+        // Prioritize Apache-2.0 dadb daemonless direct TCP socket for port-5555 channels
+        // (Huawei WATCH 3/4 HarmonyOS 2-4, Wear OS 2, and OTG tcpip:5555-activated watches).
+        if (shouldTryDadbFirst(port, legacyPrompt)) {
+            int connectMs = fastProbe ? 2_500 : 6_000;
+            int socketMs = fastProbe ? 4_000 : (legacyPrompt ? 35_000 : 18_000);
+            try {
+                activeDadb = WatchDadbTransport.connectDirect(
+                        ip, port, identity.key(), identity.certificate().getPublicKey(),
+                        getDeviceName(), connectMs, socketMs);
+                return verifyConnectedDeviceIsWatch();
+            } catch (SocketTimeoutException authOrNetworkTimeout) {
+                closeDadbOnly();
+                throw new InstallFailure(legacyPrompt
+                        ? "等待手表授权或响应超时：请在手表屏幕勾选「始终允许」并点确定；同时确认已临时关闭手表蓝牙保持 WLAN 在线（若遇公共 Wi-Fi AP 隔离请改开手机个人热点）"
+                        : "连接手表超时：请确认配对前已临时关闭手表蓝牙保持 WLAN 在线，若遇公共 Wi-Fi AP 隔离请切换连接本手机个人热点");
+            } catch (IOException dadbFallback) {
+                // Remote watch adbd on newer firmware may demand Android 11+ STLS (TLS 1.3 upgrade);
+                // fall through seamlessly to the TLS-capable connection manager.
+                closeDadbOnly();
+            }
+        }
         try {
             if (!connect(ip, port)) {
                 throw new InstallFailure(legacyPrompt
                         ? "等待手表授权超时，请在手表屏幕勾选「始终允许」并点确定后重试"
-                        : "连接手表超时，请确认手表亮屏且无线调试未断开（必要时临时关闭手表蓝牙以激活 Wi-Fi）");
+                        : "连接手表超时：请确认手表亮屏、已临时关闭手表蓝牙以保持 WLAN 在线，若遇公共 Wi-Fi AP 隔离请切换连接本手机个人热点");
             }
         } catch (AdbPairingRequiredException pairing) {
-            throw new InstallFailure("请先在手表上完成无线调试配对", pairing);
+            throw new InstallFailure("请先在「1. 首次配对」使用手表 6 位配对码完成无线调试配对", pairing);
         } catch (AdbAuthenticationFailedException unauthorised) {
             throw new InstallFailure(legacyPrompt
-                    ? "手表未通过调试授权，请在手表屏幕点击允许调试后重试"
+                    ? "手表未通过调试授权，请在手表屏幕勾选「始终允许」并点击允许调试后重试"
                     : "手表尚未授权本手机，请先在「1. 首次配对」完成 6 位码配对", unauthorised);
         }
         return verifyConnectedDeviceIsWatch();
+    }
+
+    static boolean shouldTryDadbFirst(int port, boolean legacyPrompt) {
+        return port == LEGACY_ADB_PORT || legacyPrompt;
+    }
+
+    private RawStream openRawStream(String destination) throws Exception {
+        WatchDadbTransport dadb = activeDadb;
+        if (dadb != null) {
+            return dadb.openStream(destination);
+        }
+        final AdbStream stream = openStream(destination);
+        return new RawStream() {
+            @Override public InputStream inputStream() { return stream.openInputStream(); }
+            @Override public OutputStream outputStream() { return stream.openOutputStream(); }
+            @Override public void close() throws IOException { stream.close(); }
+        };
+    }
+
+    private void closeDadbOnly() {
+        WatchDadbTransport dadb = activeDadb;
+        activeDadb = null;
+        if (dadb != null) {
+            try {
+                dadb.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        closeDadbOnly();
+        super.close();
     }
 
     private String connectUsbWatch(Context context, UsbDevice device) throws Exception {
@@ -408,7 +540,7 @@ final class WatchAdb extends AbsAdbConnectionManager {
     }
 
     private String command(String command) throws Exception {
-        try (AdbStream stream = openStream("shell:" + command)) {
+        try (RawStream stream = openRawStream("shell:" + command)) {
             return readReply(stream);
         }
     }
@@ -436,11 +568,12 @@ final class WatchAdb extends AbsAdbConnectionManager {
         return Arrays.asList(featureList.replace("\r", "").split("\n")).contains(WATCH_FEATURE);
     }
 
-    private static String readReply(AdbStream stream) throws IOException {
+    private static String readReply(RawStream stream) throws IOException {
         ByteArrayOutputStream reply = new ByteArrayOutputStream();
         byte[] buffer = new byte[1024];
+        InputStream in = stream.inputStream();
         int length;
-        while ((length = stream.read(buffer, 0, buffer.length)) != -1) {
+        while ((length = in.read(buffer, 0, buffer.length)) != -1) {
             if (length > MAX_REPLY_SIZE - reply.size()) throw new InstallFailure("手表回复异常");
             reply.write(buffer, 0, length);
         }
