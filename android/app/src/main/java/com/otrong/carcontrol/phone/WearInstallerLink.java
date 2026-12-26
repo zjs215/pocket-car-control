@@ -56,7 +56,7 @@ final class WearInstallerLink {
 
     static boolean supportsInstallerHelper(WearDeviceMode mode) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
-        return !effective.runsBlueOs() && !effective.runsZepp();
+        return !effective.runsBlueOs() && !effective.runsZepp() && !effective.runsHuawei();
     }
 
     static String wearModeHint(WearDeviceMode mode) {
@@ -154,12 +154,16 @@ final class WearInstallerLink {
         WearDeviceMode effective = currentMode == null ? WearDeviceMode.AUTO : currentMode;
         if (HINT_ANDROID_WATCH.equals(installedTargetHint)) {
             if (effective == WearDeviceMode.XIAOMI_VELA) return WearDeviceMode.AUTO;
-            if (effective == WearDeviceMode.BLUEOS || effective == WearDeviceMode.ZEPP_OS) {
+            if (effective == WearDeviceMode.BLUEOS
+                    || effective == WearDeviceMode.ZEPP_OS
+                    || effective == WearDeviceMode.HUAWEI) {
                 return WearDeviceMode.ANDROID_WATCH;
             }
         } else if (HINT_VELA.equals(installedTargetHint)) {
             if (effective == WearDeviceMode.ANDROID_WATCH) return WearDeviceMode.AUTO;
-            if (effective == WearDeviceMode.BLUEOS || effective == WearDeviceMode.ZEPP_OS) {
+            if (effective == WearDeviceMode.BLUEOS
+                    || effective == WearDeviceMode.ZEPP_OS
+                    || effective == WearDeviceMode.HUAWEI) {
                 return WearDeviceMode.XIAOMI_VELA;
             }
         }

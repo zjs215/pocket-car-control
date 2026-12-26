@@ -1373,7 +1373,8 @@ public final class GarageApp extends Application {
                     return lite ? blueOsLitePayload : blueOsPayload;
                 }
                 if (transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) return zeppPayload;
-                if (transport == ModuleRegistry.Wear.VELA) return velaPayload;
+                if (transport == ModuleRegistry.Wear.VELA
+                        || transport == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) return velaPayload;
                 return sppPayload;
             });
         } catch (JSONException ignored) {
@@ -1442,7 +1443,9 @@ public final class GarageApp extends Application {
                 link.blueOsStatus(),
                 link.hasZeppTarget(),
                 link.zeppStatus(),
-                link.zeppListenerDiagnostic());
+                link.zeppListenerDiagnostic(),
+                HuaweiWearEnvironment.inspect(this, prefs).summaryLine(),
+                link.huaweiStatus());
         long nowMs = System.currentTimeMillis();
         String crashSection = crashRecovery == null
                 ? "" : crashRecovery.formatDiagnosticSection(nowMs);
@@ -2398,6 +2401,9 @@ public final class GarageApp extends Application {
                     if (session.transport() == ModuleRegistry.Wear.ZEPP_LOOPBACK) {
                         return applyBlueOsHelloFields(hello, sanitizeBlueOsTheme(wearableThemeReply()), bandDisplay.json(), false);
                     }
+                    if (session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) {
+                        return applyHuaweiHelloFields(hello, wearableThemeReply(), bandDisplay.json());
+                    }
                         hello.getJSONArray("features").put(BandMessage.COMPACT_EXECUTE_ACK).put(WearThemeSync.FEATURE)
                                 .put(BandMessage.WAITING_UNLOCK_FEATURE).put(BandMessage.CANCEL_ACK_FEATURE)
                                 .put(BandMessage.SWITCH_VEHICLE_FEATURE);
@@ -2561,6 +2567,24 @@ public final class GarageApp extends Application {
 
     private void sendThemeAssetChunk(WearTransport.Session session, BandMessage request) {
         if (themeAssetReplies == null) themeAssetReplies = new ThemeAssetReplies(this);
+        if (session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) {
+            ThemeAssetReplies.RawAsset raw = themeAssetReplies.loadRawVelaAsset(request, wearableTheme.online());
+            var reqAsset = request.themeAsset();
+            String fileName = (raw == null || reqAsset == null)
+                    ? ""
+                    : HuaweiWearConfig.onlineThemeFileName(reqAsset.id(), reqAsset.version(), raw.day());
+            boolean queued = raw != null && !fileName.isEmpty()
+                    && link.enqueueHuaweiFile(session, fileName, raw.bytes(), null);
+            String text = BandMessage.encodeReply(request.id(),
+                    () -> queued
+                            ? BandMessage.themeAssetReply(request.id(), raw.sha256(), raw.bytes().length, 0, 1, "")
+                                    .put("fileTransfer", true)
+                                    .put("fileName", fileName)
+                            : BandMessage.themeAssetReply(request.id(), "", 0, 0, 0, ""),
+                    error -> Log.e(TAG, "event=huawei_theme_asset_reply_failed", error));
+            link.send(session, text, failure -> Log.i(TAG, "event=huawei_theme_asset_send_failed"));
+            return;
+        }
         boolean vela = session.transport() == ModuleRegistry.Wear.VELA;
         String text = BandMessage.encodeReply(request.id(),
                 () -> themeAssetReplies.reply(request, wearableTheme.online(), vela),
@@ -2593,6 +2617,24 @@ public final class GarageApp extends Application {
                 appendEvent("同步车辆图片", "向穿戴端发送" + kind + "（" + image.chunks().size() + " 片）", false);
             }
         }
+        if (session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) {
+            String hash = request.imageHash();
+            byte[] pngBytes = (image != null && image.hash().equals(hash))
+                    ? CarImage.decodePackagedBytes(image)
+                    : null;
+            String fileName = pngBytes == null ? "" : HuaweiWearConfig.carImageFileName(hash);
+            boolean queued = pngBytes != null && !fileName.isEmpty()
+                    && link.enqueueHuaweiFile(session, fileName, pngBytes, null);
+            String text = BandMessage.encodeReply(request.id(),
+                    () -> queued
+                            ? BandMessage.carImageReply(request.id(), hash, 0, 1, "")
+                                    .put("fileTransfer", true)
+                                    .put("fileName", fileName)
+                            : BandMessage.carImageReply(request.id(), hash, 0, 0, ""),
+                    error -> Log.e(TAG, "event=huawei_car_image_reply_failed", error));
+            link.send(session, text, reason -> Log.i(TAG, "event=huawei_car_image_send_failed reason=" + reason));
+            return;
+        }
         sendPackagedChunk(session, request, image, false);
     }
 
@@ -2620,7 +2662,8 @@ public final class GarageApp extends Application {
         Boolean themeDay = link.sessions().themeDayFor(session);
         sendReply(session, id, () -> {
             JSONObject base = builder.build();
-            if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
+            if ((session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
+                    || session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE)
                     && isBlueOsCompactConfirmReply(base)) {
                 return base;
             }
@@ -2629,6 +2672,8 @@ public final class GarageApp extends Application {
             JSONObject response = wireState(base, themeDay, includeRasterAssets);
             if (session.transport() == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
+            } else if (session.transport() == ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE) {
+                applyHuaweiStateFields(response, bandDisplay.json());
             } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                 boolean blueOsLite = link.sessions().isLiteSession(session);
                 JSONObject stateTheme = blueOsLite
@@ -2840,6 +2885,43 @@ public final class GarageApp extends Application {
         return reply != null
                 && "confirm".equals(reply.optString("status"))
                 && !reply.optString("token").isEmpty();
+    }
+
+    static JSONObject applyHuaweiHelloFields(JSONObject hello, JSONObject fullTheme, JSONObject bandDisplayJson)
+            throws JSONException {
+        hello.remove("autoExitSeconds");
+        JSONArray features = new JSONArray()
+                .put("confirm")
+                .put("cancel")
+                .put("refresh")
+                .put("car_image")
+                .put(ThemeConfig.FEATURE)
+                .put(BandDisplay.FEATURE)
+                .put(BandMessage.THEME_ASSET_FEATURE)
+                .put(BandMessage.OPEN_PHONE_FEATURE)
+                .put(BandMessage.COMPACT_EXECUTE_ACK)
+                .put(WearThemeSync.FEATURE)
+                .put(BandMessage.WAITING_UNLOCK_FEATURE)
+                .put(BandMessage.SWITCH_VEHICLE_FEATURE);
+        hello.put("features", features);
+        if (fullTheme != null) hello.put("theme", fullTheme);
+        else hello.remove("theme");
+        hello.put("bandDisplay", bandDisplayJson);
+        return hello;
+    }
+
+    static JSONObject applyHuaweiStateFields(JSONObject response, JSONObject bandDisplayJson)
+            throws JSONException {
+        response.remove("actionIcons");
+        response.remove("autoExitSeconds");
+        response.remove("mode");
+        if ("ready".equals(response.optString("status"))
+                && "已读取手机车况".equals(response.optString("message"))) {
+            response.remove("message");
+        }
+        WearVehicleSwitchProtocol.compactVehiclesForBle(response);
+        response.put("bandDisplay", bandDisplayJson);
+        return response;
     }
 
     static JSONObject applyBlueOsStateFields(JSONObject response, JSONObject sanitizedTheme, JSONObject bandDisplayJson)

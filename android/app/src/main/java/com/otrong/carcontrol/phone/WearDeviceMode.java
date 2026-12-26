@@ -24,6 +24,11 @@ enum WearDeviceMode {
             "华米手表（Amazfit / Zepp）",
             "华米手表（Amazfit / Zepp） · Balance / GTR / T-Rex / Active / Bip 等（Zepp 本地伴生）"
     ),
+    HUAWEI(
+            "huawei",
+            "华为运动手表（GT / FIT）",
+            "华为运动手表（GT / FIT） · WATCH GT 3–6 / Pro、FIT 2–4、Ultimate（华为运动健康）"
+    ),
     AUTO(
             "auto",
             "自动（手环 / 安卓手表）",
@@ -56,12 +61,20 @@ enum WearDeviceMode {
         return this == ZEPP_OS;
     }
 
+    boolean runsHuawei() {
+        return this == HUAWEI;
+    }
+
     boolean showsBlueOsControls() {
         return this == BLUEOS;
     }
 
     boolean showsZeppControls() {
         return this == ZEPP_OS;
+    }
+
+    boolean showsHuaweiControls() {
+        return this == HUAWEI;
     }
 
     boolean showsVelaBandControls() {
@@ -81,7 +94,7 @@ enum WearDeviceMode {
     }
 
     boolean usesWatchLayoutTerminology() {
-        return this == BLUEOS || this == ZEPP_OS;
+        return this == BLUEOS || this == ZEPP_OS || this == HUAWEI;
     }
 
     static String buttonLabel(WearDeviceMode mode) {

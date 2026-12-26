@@ -1,0 +1,9 @@
+{
+  "name": "pocket-car-control-huawei-watch-lite",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/runtime-guards.test.mjs test/frames.test.mjs test/p2p-transport.test.mjs test/garage-controller.test.mjs test/protocol-contract.test.mjs test/build-pipeline.test.mjs"
+  }
+}

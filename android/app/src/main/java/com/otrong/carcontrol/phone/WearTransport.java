@@ -9,6 +9,7 @@ interface WearTransport {
 
     enum Capability {
         VELA_AUTHORIZE,
+        HUAWEI_AUTHORIZE,
         BLUEOS_TARGET_BINDING,
         ZEPP_PAIRING,
         THEME_SYNC,

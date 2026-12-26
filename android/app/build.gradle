@@ -10,6 +10,27 @@ if (!signingFile.isFile()) {
 }
 signingFile.withInputStream { signing.load(it) }
 
+def huaweiProps = new Properties()
+def huaweiPropsFile = new File(workspace, '.local/huawei-wear.properties')
+if (huaweiPropsFile.isFile()) {
+    huaweiPropsFile.withInputStream { huaweiProps.load(it) }
+}
+def huaweiAppId = providers.gradleProperty('huaweiAppId')
+        .orElse(huaweiProps.getProperty('appId', '120082997'))
+        .get().trim()
+def huaweiWatchPkg = providers.gradleProperty('huaweiWatchPackage')
+        .orElse(huaweiProps.getProperty('watchPackage', 'com.otrong.carcontrol.phone'))
+        .get().trim()
+def huaweiWatchCertSha256 = providers.gradleProperty('huaweiWatchCertSha256')
+        .orElse(huaweiProps.getProperty('watchCertSha256', ''))
+        .get().replace(':', '').replace(' ', '').trim().toUpperCase(Locale.ROOT)
+if (!huaweiWatchCertSha256.isEmpty() && !(huaweiWatchCertSha256 ==~ /[0-9A-F]{64}/)) {
+    throw new GradleException('Invalid huaweiWatchCertSha256: expected 64-character hex SHA-256 fingerprint.')
+}
+def huaweiRemoteAppInfo = huaweiWatchCertSha256.isEmpty()
+        ? huaweiWatchPkg
+        : "${huaweiWatchPkg}#${huaweiWatchCertSha256}"
+
 def themeCatalog = providers.gradleProperty('themePreviewPort').map { port ->
     if (!(port ==~ /[1-9][0-9]{0,4}/) || port.toInteger() > 65535) throw new GradleException('Invalid themePreviewPort')
     return "http://127.0.0.1:${port}/themes/catalog.json"
@@ -31,6 +52,13 @@ android {
         versionName '1.0.0'
         buildConfigField 'String', 'THEME_CATALOG_URL', '"https://otrong.com/themes/catalog.json"'
         buildConfigField 'String', 'BRAND_CATALOG_URL', '"https://otrong.com/brands/catalog.json"'
+        buildConfigField 'String', 'HUAWEI_APP_ID', '"' + huaweiAppId + '"'
+        buildConfigField 'String', 'HUAWEI_WATCH_PACKAGE', '"' + huaweiWatchPkg + '"'
+        buildConfigField 'String', 'HUAWEI_WATCH_CERT_SHA256', '"' + huaweiWatchCertSha256 + '"'
+        manifestPlaceholders = [
+                huaweiAppId            : huaweiAppId,
+                huaweiRemoteAppInfoList: huaweiRemoteAppInfo
+        ]
         testInstrumentationRunner 'com.otrong.carcontrol.phone.LynkCardInstrumentation'
     }
 
@@ -73,6 +101,7 @@ android {
 
 dependencies {
     implementation files(new File(workspace, '.local/xms-wearable-lib_1.4_release.aar'))
+    implementation 'com.huawei.hms:wearengine:5.0.3.304'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
