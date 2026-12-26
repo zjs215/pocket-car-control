@@ -6,6 +6,13 @@ package com.otrong.carcontrol.phone;
  */
 final class WearableCardModel {
     private static final String DIAL_BUTTON_PREFIX = "自定义穿戴表盘 · ";
+    static final String FIRST_CONNECT_GUIDE_PATH = "穿戴设备 → 设备与连接";
+    static final String DEVICE_AND_CONNECTION_BREADCRUMB = "操作路径：" + FIRST_CONNECT_GUIDE_PATH;
+
+    record FirstConnectGuide(String title,
+                             String[] steps,
+                             String actionHint,
+                             boolean highlightBlueOsBanner) {}
     static final String BLUEOS_INSTALL_GUIDE_MESSAGE =
             "车控安装助手暂不支持直接推送 vivo / iQOO 蓝河手表（.rpk），请按以下 3 步安装表端「腕上车控」：\n\n"
                     + "1. 下载安装包：\n"
@@ -16,7 +23,7 @@ final class WearableCardModel {
                     + "   • 打开 OrbitV 连接手表并选择刚下载的 .rpk 完成安装；\n"
                     + "   • 安装完成后重新打开「vivo 运动健康」即可恢复日常连接。\n\n"
                     + "3. 绑定并启动通信：\n"
-                    + "   • 先在手表打开「腕上车控」，再回到口袋车控绑定该手表并保持通信服务运行。";
+                    + "   • 先在手表打开「腕上车控」，再回到口袋车控「穿戴设备 → 设备与连接」绑定该手表并保持通信服务运行。";
 
     private WearableCardModel() {}
 
@@ -286,6 +293,77 @@ final class WearableCardModel {
                     + "\n如手表尚未出现「腕上车控」，请在下方查看安装说明并用 OrbitV 推送标准版或 Lite 版 RPK";
         }
         return "请先在系统蓝牙或 vivo 运动健康配对手表，再用 OrbitV 安装蓝河版 RPK（标准版 / Lite），最后点击下方绑定";
+    }
+
+    static FirstConnectGuide resolveFirstConnectGuide(WearDeviceMode mode,
+                                                     boolean hasConnectedDevice,
+                                                     boolean handshakeBannerVisible,
+                                                     String installedWearVersion,
+                                                     boolean hasBlueOsTarget,
+                                                     boolean hasZeppTarget,
+                                                     String detectedUnboundBlueOsSummary) {
+        if (hasConnectedDevice || handshakeBannerVisible) return null;
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        String detectedBlueOs = detectedUnboundBlueOsSummary == null
+                ? "" : detectedUnboundBlueOsSummary.trim();
+        boolean hasWearVersion = AppUpdater.isVersion(installedWearVersion);
+
+        if (effective == WearDeviceMode.AUTO && !hasBlueOsTarget && !detectedBlueOs.isEmpty()) {
+            return new FirstConnectGuide(
+                    "首次连接指引 · " + FIRST_CONNECT_GUIDE_PATH,
+                    new String[]{
+                            "1. 已在系统蓝牙检测到已配对的 " + detectedBlueOs,
+                            "2. 点下方「一键切换蓝河直连」，或进入「" + FIRST_CONNECT_GUIDE_PATH + "」选择类型",
+                            "3. 在手表打开「腕上车控」，返回即可自动握手连接"
+                    },
+                    "点此打开「设备与连接」",
+                    true);
+        }
+        if (effective == WearDeviceMode.BLUEOS) {
+            if (hasBlueOsTarget) return null;
+            return new FirstConnectGuide(
+                    "首次连接指引 · " + FIRST_CONNECT_GUIDE_PATH,
+                    new String[]{
+                            "1. 确认手表已在「vivo 运动健康」或系统蓝牙完成配对",
+                            "2. 点下方「选择要连接的蓝河手表」绑定（未装表端可查看 OrbitV 安装说明）",
+                            "3. 在手表打开「腕上车控」保持亮屏即可自动连接"
+                    },
+                    "点此打开「设备与连接」",
+                    false);
+        }
+        if (effective == WearDeviceMode.ZEPP_OS) {
+            if (hasZeppTarget) return null;
+            return new FirstConnectGuide(
+                    "首次连接指引 · " + FIRST_CONNECT_GUIDE_PATH,
+                    new String[]{
+                            "1. 在手表安装「口袋车控」并保持手机端 Zepp App 运行",
+                            "2. 点下方「配对华米手表」开启 90 秒免确认配对",
+                            "3. 抬腕打开手表「口袋车控」即可自动绑定"
+                    },
+                    "点此打开「设备与连接」",
+                    false);
+        }
+        if (hasWearVersion) return null;
+        if (effective == WearDeviceMode.XIAOMI_VELA || effective == WearDeviceMode.ANDROID_WATCH) {
+            return new FirstConnectGuide(
+                    "首次连接指引 · " + FIRST_CONNECT_GUIDE_PATH,
+                    new String[]{
+                            "1. 点下方「打开安装助手」为手表 / 手环刷入表端「腕上车控」",
+                            "2. 保持设备与手机正常连接（小米设备需在小米运动健康内授权）",
+                            "3. 在手表 / 手环打开「腕上车控」即可自动握手同步"
+                    },
+                    "点此打开「设备与连接」",
+                    false);
+        }
+        return new FirstConnectGuide(
+                "首次连接指引 · " + FIRST_CONNECT_GUIDE_PATH,
+                new String[]{
+                        "1. 点下方「设备与连接」卡片，选择手表 / 手环类型",
+                        "2. 按页面提示安装表端「腕上车控」或完成配对授权",
+                        "3. 保持「启用穿戴通信」开启，在手表打开「腕上车控」"
+                },
+                "点此打开「设备与连接」",
+                false);
     }
 
     static String blueOsPrimaryButtonLabel(boolean bound) {
