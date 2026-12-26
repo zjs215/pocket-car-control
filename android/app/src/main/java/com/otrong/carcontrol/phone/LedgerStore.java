@@ -22,7 +22,7 @@ import java.util.UUID;
 final class LedgerStore extends SQLiteOpenHelper {
     private static final String TABLE = "expenses";
     private static final String[] COLUMNS = {"id", "recorded_at", "category", "cents", "quantity", "odometer",
-            "discount_cents", "note", "full_tank", "low_fuel"};
+            "discount_cents", "note", "full_tank", "low_fuel", "vehicle_id"};
     private static final String NEWEST = "recorded_at DESC, rowid DESC";
     private static final DateTimeFormatter DB_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT);
 
@@ -44,7 +44,7 @@ final class LedgerStore extends SQLiteOpenHelper {
             List<LedgerAnalytics.MonthPoint> trend) {}
 
     LedgerStore(Context context) {
-        super(context.getApplicationContext(), "vehicle-ledger.db", null, 1);
+        super(context.getApplicationContext(), "vehicle-ledger.db", null, 2);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
@@ -52,17 +52,40 @@ final class LedgerStore extends SQLiteOpenHelper {
                 + "category TEXT NOT NULL, cents INTEGER NOT NULL, quantity TEXT, odometer TEXT, "
                 + "discount_cents INTEGER, note TEXT NOT NULL, full_tank INTEGER NOT NULL, low_fuel INTEGER NOT NULL)");
         db.execSQL("CREATE INDEX expenses_recorded_at ON expenses(recorded_at)");
+        addVehicleColumn(db);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        throw new IllegalStateException("Unsupported ledger database upgrade: " + oldVersion + " to " + newVersion);
+        if (oldVersion == 1 && newVersion == 2) addVehicleColumn(db);
+        else throw new IllegalStateException("Unsupported ledger database upgrade: " + oldVersion + " to " + newVersion);
+    }
+
+    private static void addVehicleColumn(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE expenses ADD COLUMN vehicle_id TEXT");
+        db.execSQL("CREATE INDEX expenses_vehicle_time ON expenses(vehicle_id, recorded_at)");
+    }
+
+    // null selects the family, empty selects unassigned expenses. IDs are bound, never interpolated.
+    record Scope(String vehicle) {
+        String where(String base) {
+            if (vehicle == null) return base;
+            String clause = vehicle.isEmpty() ? "vehicle_id IS NULL" : "vehicle_id = ?";
+            return base == null ? clause : base + " AND " + clause;
+        }
+
+        String[] args(String... base) {
+            if (vehicle == null || vehicle.isEmpty()) return base;
+            String[] all = java.util.Arrays.copyOf(base, base.length + 1);
+            all[base.length] = vehicle;
+            return all;
+        }
     }
 
     Summary summary(YearMonth month) {
         SQLiteDatabase db = getReadableDatabase();
         List<LedgerEntry> monthEntries = query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
         LedgerAnalytics.MonthlyTelemetry telemetry = LedgerAnalytics.analyzeMonth(monthEntries, 0L);
-        Totals all = totals(db);
+        Totals all = totals(db, new Scope(null));
         return new Summary(
                 telemetry.totalCents(),
                 telemetry.totalCount(),
@@ -73,10 +96,12 @@ final class LedgerStore extends SQLiteOpenHelper {
                 query(db, null, null, "3"));
     }
 
-    MonthSummary monthSummary(YearMonth month) {
+    MonthSummary monthSummary(YearMonth month, String vehicle) {
+        Scope scope = new Scope(vehicle);
         SQLiteDatabase db = getReadableDatabase();
-        List<LedgerEntry> entries = query(db, "recorded_at >= ? AND recorded_at <= ?", monthBounds(month), null);
-        Totals all = totals(db);
+        List<LedgerEntry> entries = query(db, scope.where("recorded_at >= ? AND recorded_at <= ?"),
+                scope.args(monthBounds(month)), null);
+        Totals all = totals(db, scope);
 
         YearMonth startMonth = month.minusMonths(5);
         String startBound = DB_TIME.format(startMonth.atDay(1).atStartOfDay());
@@ -84,8 +109,8 @@ final class LedgerStore extends SQLiteOpenHelper {
         Map<YearMonth, Totals> buckets = new HashMap<>();
         try (Cursor cursor = db.rawQuery(
                 "SELECT substr(recorded_at, 1, 7), COALESCE(SUM(cents), 0), COUNT(*) "
-                        + "FROM expenses WHERE recorded_at >= ? AND recorded_at <= ? GROUP BY 1",
-                new String[]{startBound, endBound})) {
+                        + "FROM expenses WHERE " + scope.where("recorded_at >= ? AND recorded_at <= ?") + " GROUP BY 1",
+                scope.args(startBound, endBound))) {
             while (cursor.moveToNext()) {
                 YearMonth ym = YearMonth.parse(cursor.getString(0));
                 buckets.put(ym, new Totals(cursor.getLong(1), cursor.getInt(2)));
@@ -102,9 +127,9 @@ final class LedgerStore extends SQLiteOpenHelper {
         return new MonthSummary(entries, all, prevCents, trend);
     }
 
-    private static Totals totals(SQLiteDatabase db) {
+    private static Totals totals(SQLiteDatabase db, Scope scope) {
         try (Cursor cursor = db.query(TABLE, new String[]{"COALESCE(SUM(cents), 0)", "COUNT(*)"},
-                null, null, null, null, null)) {
+                scope.where(null), scope.args(), null, null, null)) {
             cursor.moveToFirst();
             return new Totals(cursor.getLong(0), cursor.getInt(1));
         }
@@ -137,10 +162,29 @@ final class LedgerStore extends SQLiteOpenHelper {
                         LocalDateTime.parse(cursor.getString(1), DB_TIME), LedgerEntry.Category.valueOf(cursor.getString(2)),
                         cursor.getLong(3), cursor.isNull(4) ? null : new BigDecimal(cursor.getString(4)),
                         cursor.isNull(5) ? null : new BigDecimal(cursor.getString(5)), cursor.isNull(6) ? null : cursor.getLong(6),
-                        cursor.getString(7), cursor.getInt(8) != 0, cursor.getInt(9) != 0));
+                        cursor.getString(7), cursor.getInt(8) != 0, cursor.getInt(9) != 0, cursor.getString(10)));
             }
         }
         return entries;
+    }
+
+    void assignUnassigned(List<LedgerEntry> snapshot, String vehicle) {
+        if (vehicle == null || vehicle.isBlank()) throw new IllegalArgumentException("请选择座驾");
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues patch = new ContentValues();
+        patch.put("vehicle_id", vehicle);
+        db.beginTransaction();
+        try {
+            for (var row : snapshot) {
+                if (!row.vehicleId().isEmpty() || db.update(TABLE, patch, "id = ? AND vehicle_id IS NULL",
+                        new String[]{row.id().toString()}) != 1) {
+                    throw new IllegalStateException("账目已变更，请刷新后重试");
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     Set<UUID> ids() {
@@ -194,6 +238,7 @@ final class LedgerStore extends SQLiteOpenHelper {
         values.put("note", entry.note());
         values.put("full_tank", entry.fullTank());
         values.put("low_fuel", entry.lowFuel());
+        values.put("vehicle_id", entry.vehicleId().isEmpty() ? null : entry.vehicleId());
         return values;
     }
 }

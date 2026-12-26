@@ -125,6 +125,7 @@ final class LedgerEditor {
 
     private boolean fastCharge, homeCharge, fullCharge;
     private boolean fullTank, lowFuel;
+    private String vehicleId;
     private final boolean initialFastCharge, initialHomeCharge, initialFullCharge;
     private final String initialPeakKwhText, initialValleyKwhText;
     private final LedgerPricing.FuelGrade initialFuelGrade;
@@ -475,6 +476,16 @@ final class LedgerEditor {
         dateRow.addView(yesterdayChip, yesterdayBounds);
         ui.weight(dateRow, dateButton, 5);
         ui.add(fields, dateRow, 6);
+        vehicleId = original == null ? LedgerVehicles.app(ui).activeVehicleId() : original.vehicleId();
+        Button vehicle = ui.button("座驾 · " + LedgerVehicles.label(ui, vehicleId), LedgerUi.Action.QUIET, () -> {});
+        vehicle.setOnClickListener(view -> {
+            if (saving) return;
+            LedgerVehicles.choose(ui, false, true, selected -> {
+                vehicleId = selected;
+                vehicle.setText("座驾 · " + LedgerVehicles.label(ui, vehicleId));
+            });
+        });
+        ui.add(fields, vehicle, 6);
 
         // 6. Compact Odometer & Note Row
         LinearLayout extraInputs = ui.row();
@@ -1457,7 +1468,7 @@ final class LedgerEditor {
                     LedgerEntry.optionalCents(normalizedDisc, "优惠金额"),
                     finalNote,
                     category == LedgerEntry.Category.FUEL && fullTank,
-                    category == LedgerEntry.Category.FUEL && lowFuel);
+                    category == LedgerEntry.Category.FUEL && lowFuel, vehicleId);
         } catch (IllegalArgumentException error) {
             showError(error.getMessage());
             return;
@@ -1538,14 +1549,16 @@ final class LedgerEditor {
                     || lowFuel != original.lowFuel();
         }
         if (!changed) {
-            dialog.dismiss();
-        } else {
-            ui.dialogs.builder()
-                    .setTitle("放弃本次修改？")
-                    .setNegativeButton("继续填写", null)
-                    .setPositiveButton("放弃", (answer, button) -> dialog.dismiss())
-                    .show();
+            if (original == null || vehicleId.equals(original.vehicleId())) {
+                dialog.dismiss();
+                return;
+            }
         }
+        ui.dialogs.builder()
+                .setTitle("放弃本次修改？")
+                .setNegativeButton("继续填写", null)
+                .setPositiveButton("放弃", (answer, button) -> dialog.dismiss())
+                .show();
     }
 
     private static String value(EditText field) { return field.getText().toString(); }

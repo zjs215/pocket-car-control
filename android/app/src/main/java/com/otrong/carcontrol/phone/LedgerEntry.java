@@ -7,7 +7,12 @@ import java.util.Locale;
 import java.util.UUID;
 
 record LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, BigDecimal quantity,
-                   BigDecimal odometer, Long discountCents, String note, boolean fullTank, boolean lowFuel) {
+                   BigDecimal odometer, Long discountCents, String note, boolean fullTank, boolean lowFuel,
+                   String vehicleId) {
+    LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, BigDecimal quantity,
+                BigDecimal odometer, Long discountCents, String note, boolean fullTank, boolean lowFuel) {
+        this(id, when, category, cents, quantity, odometer, discountCents, note, fullTank, lowFuel, "");
+    }
     static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm", Locale.ROOT);
     static final int MAX_NOTE = 500;
     private static final long MAX_CENTS = 99_999_999;
@@ -71,6 +76,10 @@ record LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, B
     }
 
     LedgerEntry {
+        vehicleId = vehicleId == null ? "" : vehicleId.trim();
+        if (!vehicleId.isEmpty() && !vehicleId.matches("[A-Za-z0-9_][A-Za-z0-9_-]{0,127}")) {
+            throw new IllegalArgumentException("座驾编号无效");
+        }
         if (when.getYear() < 1900 || when.getYear() > 9999) throw new IllegalArgumentException("日期超出范围");
         when = when.withNano(0);
         if (cents < 0 || cents > MAX_CENTS) throw new IllegalArgumentException("实付金额超出范围");
@@ -85,7 +94,7 @@ record LedgerEntry(UUID id, LocalDateTime when, Category category, long cents, B
     }
 
     LedgerEntry withId(UUID newId) {
-        return new LedgerEntry(newId, when, category, cents, quantity, odometer, discountCents, note, fullTank, lowFuel);
+        return new LedgerEntry(newId, when, category, cents, quantity, odometer, discountCents, note, fullTank, lowFuel, vehicleId);
     }
 
     static long parseCents(String value, String field) {

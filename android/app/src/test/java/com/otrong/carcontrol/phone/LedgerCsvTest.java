@@ -20,6 +20,26 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class LedgerCsvTest {
+    @Test public void scopeAndBackupPreserveVehicleWithoutReassigningLegacyRows() throws Exception {
+        String header = "日期时间,分类,实付金额";
+        String row = "2026/12/9 13:39,停车,42.60";
+        var old = read(header + "\n" + row, Set.of()).entries().get(0);
+        var withEmpty = read(header + ",座驾编号\n" + row + ",", Set.of()).entries().get(0);
+        assertEquals(old, withEmpty);
+        var scoped = read(header + ",座驾编号\n" + row + ",veh_one", Set.of()).entries().get(0);
+        assertNotEquals(old.id(), scoped.id());
+        assertEquals("veh_one", scoped.vehicleId());
+        var out = new ByteArrayOutputStream();
+        LedgerCsv.write(out, List.of(old, scoped));
+        assertEquals(List.of(old, scoped), read(out.toString(StandardCharsets.UTF_8), Set.of()).entries());
+        assertEquals(1, read(header + ",座驾编号\n" + row + ",=1+1", Set.of()).issues().size());
+        assertEquals("vehicle_id IS NULL", new LedgerStore.Scope("").where(null));
+        assertEquals("x", new LedgerStore.Scope(null).where("x"));
+        var one = new LedgerStore.Scope("veh_one");
+        assertEquals("x AND vehicle_id = ?", one.where("x"));
+        assertEquals(List.of("start", "end", "veh_one"), Arrays.asList(one.args("start", "end")));
+    }
+
     @Test public void backupRoundTripsAllFieldsAndKeepsFormulaLikeNotesLiteral() throws Exception {
         LedgerEntry fuel = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 9, 13, 39, 52),
                 LedgerEntry.Category.FUEL, 12801, new BigDecimal("15.800"), BigDecimal.valueOf(42602), 200L,
