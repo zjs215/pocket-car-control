@@ -57,7 +57,7 @@ import java.util.function.Consumer;
  *       a tab or swiping the upper 2-tab deck stays on the frosted translucent-blue capsule with
  *       elastic horizontal jelly stretch and {@link Canvas#clipOutPath(Path)} real-time dual-tone
  *       vector icon &amp; label clipping (never flashing transparent).</li>
- *   <li><b>1:1 bottom-bar drag &amp; 95ms hold Liquid-Glass droplet lens</b>: scrubbing on the bar
+ *   <li><b>1:1 bottom-bar drag &amp; 185ms hold Liquid-Glass droplet lens</b>: scrubbing on the bar
  *       inflates the floating convex water-droplet lens (API 33+ AGSL {@link RuntimeShader}
  *       meniscus refraction &amp; dispersion, API 31–32 live magnified backdrop droplet, API 28–30
  *       tinted droplet fallback), driving {@link InstallerTwoTabDeck} 1:1 in real time and
@@ -81,7 +81,7 @@ final class InstallerBottomNavBar extends FrameLayout {
     static final float DECK_SWIPE_MAX_STRETCH = 0.085f;
     static final float LENS_CROSSFADE_LIFT_SPAN = 0.30f;
     static final long TAP_GLIDE_DURATION_MS = 235L;
-    static final long PRESS_HOLD_SCRUB_DELAY_MS = 95L;
+    static final long PRESS_HOLD_SCRUB_DELAY_MS = 185L;
 
     static final String LIQUID_GLASS_AGSL_SHADER =
             "uniform shader content;\n"
@@ -219,6 +219,10 @@ final class InstallerBottomNavBar extends FrameLayout {
     private float downY;
     private boolean touchDownActive;
     private boolean isScrubbing;
+    private boolean draggedHorizontally;
+    private float maxHorizontalDisplacementPx;
+    private int touchStartTabIndex = 0;
+    private int downTabIndex = 0;
     private boolean forwardingBarScrub;
     private int activeHapticDetentIndex = 0;
     private int settlingScrubTargetIndex = -1;
@@ -582,11 +586,16 @@ final class InstallerBottomNavBar extends FrameLayout {
 
                 touchDownActive = true;
                 isScrubbing = false;
+                draggedHorizontally = false;
+                maxHorizontalDisplacementPx = 0f;
                 downX = event.getX();
                 downY = event.getY();
                 lastMoveUptimeMs = event.getEventTime();
 
-                activeHapticDetentIndex = InstallerTwoTabDeck.tabIndex(selectedTab);
+                touchStartTabIndex = InstallerTwoTabDeck.tabIndex(selectedTab);
+                downTabIndex = InstallerTwoTabDeck.tabIndex(
+                        resolveTappedTab(downX, getWidth(), innerPadPx, cellGapPx, isRtl()));
+                activeHapticDetentIndex = touchStartTabIndex;
                 postDelayed(pressHoldScrubRunnable, PRESS_HOLD_SCRUB_DELAY_MS);
                 return true;
             }
@@ -597,11 +606,22 @@ final class InstallerBottomNavBar extends FrameLayout {
                 }
                 float x = event.getX();
                 float y = event.getY();
-                if (!isScrubbing && shouldEnterBarScrub(x - downX, y - downY, touchSlopPx)) {
+                float dx = x - downX;
+                float dy = y - downY;
+                maxHorizontalDisplacementPx = Math.max(maxHorizontalDisplacementPx, Math.abs(dx));
+                boolean crossedScrubSlop = shouldEnterBarScrub(dx, dy, touchSlopPx);
+                if (!isScrubbing && crossedScrubSlop) {
                     removeCallbacks(pressHoldScrubRunnable);
+                    draggedHorizontally = true;
                     enterBarScrub(x, false);
                 }
                 if (isScrubbing) {
+                    if (!draggedHorizontally && crossedScrubSlop) {
+                        draggedHorizontally = true;
+                    }
+                    if (!draggedHorizontally) {
+                        return true;
+                    }
                     if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
                         holdGlideAnimator.cancel();
                     }
@@ -637,7 +657,10 @@ final class InstallerBottomNavBar extends FrameLayout {
                 if (!touchDownActive) return false;
                 touchDownActive = false;
                 removeCallbacks(pressHoldScrubRunnable);
-                if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
+                maxHorizontalDisplacementPx = Math.max(
+                        maxHorizontalDisplacementPx, Math.abs(event.getX() - downX));
+                boolean holdGlideWasRunning = holdGlideAnimator != null && holdGlideAnimator.isRunning();
+                if (holdGlideWasRunning) {
                     holdGlideAnimator.cancel();
                 }
 
@@ -655,19 +678,40 @@ final class InstallerBottomNavBar extends FrameLayout {
                     if (touchLiftProgress > 0.004f) {
                         animateTouchLiftTo(0f, 180L);
                     }
-                    if (tapped != selectedTab) {
-                        float span = Math.abs(InstallerTwoTabDeck.tabIndex(tapped) - lensPosition);
+                    int tappedIndex = InstallerTwoTabDeck.tabIndex(tapped);
+                    boolean unsettledAtTarget = Math.abs(tappedIndex - lensPosition) > 0.01f
+                            || Math.abs(tappedIndex - scrollPosition) > 0.01f;
+                    if (tapped != selectedTab || unsettledAtTarget) {
+                        boolean tabChanged = tapped != selectedTab;
+                        float span = Math.max(1f, Math.abs(tappedIndex - lensPosition));
                         selectedTab = tapped;
                         refreshAccessibilitySelection();
-                        triggerTapGlideStretch(span);
-                        fireTickHaptic();
+                        if (tabChanged) {
+                            triggerTapGlideStretch(span);
+                            fireTickHaptic();
+                        }
                         onTabTapped.accept(tapped);
                     }
                 } else {
                     isScrubbing = false;
                     float cellW = computeCellWidthPx(getWidth(), innerPadPx, cellGapPx);
                     float stepPx = Math.max(1f, cellW + cellGapPx);
-                    int targetIndex = resolveScrubSettleTabIndex(lensPosition, vx / stepPx);
+                    int releaseTabIndex = InstallerTwoTabDeck.tabIndex(
+                            resolveTappedTab(event.getX(), getWidth(), innerPadPx, cellGapPx, isRtl()));
+                    int targetIndex = resolveReleaseSettleTabIndex(
+                            touchStartTabIndex,
+                            downTabIndex,
+                            releaseTabIndex,
+                            lensPosition,
+                            draggedHorizontally,
+                            holdGlideWasRunning,
+                            maxHorizontalDisplacementPx,
+                            cellW,
+                            vx / stepPx);
+                    if (targetIndex != activeHapticDetentIndex) {
+                        activeHapticDetentIndex = targetIndex;
+                        fireTickHaptic();
+                    }
                     InstallerActivity.WorkspaceTab settledTab = InstallerTwoTabDeck.tabAt(targetIndex);
                     selectedTab = settledTab;
                     refreshAccessibilitySelection();
@@ -679,12 +723,15 @@ final class InstallerBottomNavBar extends FrameLayout {
                 boolean wasScrubbing = isScrubbing;
                 touchDownActive = false;
                 isScrubbing = false;
+                draggedHorizontally = false;
                 removeCallbacks(pressHoldScrubRunnable);
                 if (holdGlideAnimator != null && holdGlideAnimator.isRunning()) {
                     holdGlideAnimator.cancel();
                 }
                 recycleVelocityTracker();
-                if (wasScrubbing || touchLiftProgress > 0.004f) {
+                if (wasScrubbing
+                        || touchLiftProgress > 0.004f
+                        || Math.abs(lensPosition - Math.round(lensPosition)) > 0.01f) {
                     int targetIndex = Math.max(0, Math.min(TAB_COUNT - 1, Math.round(lensPosition)));
                     InstallerActivity.WorkspaceTab settledTab = InstallerTwoTabDeck.tabAt(targetIndex);
                     selectedTab = settledTab;
@@ -1020,8 +1067,8 @@ final class InstallerBottomNavBar extends FrameLayout {
     }
 
     static boolean shouldEnterBarScrub(float dx, float dy, int touchSlopPx) {
-        float minHorizontal = Math.max(4f, touchSlopPx * 0.55f);
-        return Math.abs(dx) >= minHorizontal && Math.abs(dx) >= Math.abs(dy) * 0.68f;
+        float minHorizontal = Math.max(8f, (float) touchSlopPx);
+        return Math.abs(dx) >= minHorizontal && Math.abs(dx) >= Math.abs(dy) * 0.85f;
     }
 
     static int resolveScrubSettleTabIndex(float lensPosition, float velocityTabsPerSec) {
@@ -1030,6 +1077,32 @@ final class InstallerBottomNavBar extends FrameLayout {
             adjusted += velocityTabsPerSec > 0f ? 0.28f : -0.28f;
         }
         return Math.max(0, Math.min(TAB_COUNT - 1, Math.round(adjusted)));
+    }
+
+    static int resolveReleaseSettleTabIndex(
+            int touchStartTabIndex,
+            int downTabIndex,
+            int releaseTouchTabIndex,
+            float currentLensPosition,
+            boolean draggedHorizontally,
+            boolean holdGlideRunning,
+            float maxHorizontalDisplacementPx,
+            float cellWidthPx,
+            float velocityTabsPerSec) {
+        int maxIdx = TAB_COUNT - 1;
+        int clampedReleaseTab = Math.max(0, Math.min(maxIdx, releaseTouchTabIndex));
+        if (!draggedHorizontally || holdGlideRunning) {
+            return clampedReleaseTab;
+        }
+        int clampedStart = Math.max(0, Math.min(maxIdx, touchStartTabIndex));
+        int clampedDown = Math.max(0, Math.min(maxIdx, downTabIndex));
+        float sameTabSlopLimitPx = Math.max(1f, cellWidthPx) * 0.42f;
+        if (clampedDown != clampedStart
+                && clampedDown == clampedReleaseTab
+                && maxHorizontalDisplacementPx < sameTabSlopLimitPx) {
+            return clampedReleaseTab;
+        }
+        return resolveScrubSettleTabIndex(currentLensPosition, velocityTabsPerSec);
     }
 
     static boolean shouldIgnoreDeckPositionEcho(

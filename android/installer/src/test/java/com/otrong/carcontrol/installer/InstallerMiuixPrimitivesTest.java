@@ -172,6 +172,16 @@ public final class InstallerMiuixPrimitivesTest {
         assertEquals(InstallerActivity.WorkspaceTab.WEARABLE,
                 InstallerBottomNavBar.resolveTappedTab(260f, 320, 10, 8, false));
 
+        assertTrue(InstallerBottomNavBar.PRESS_HOLD_SCRUB_DELAY_MS >= 180L);
+        assertFalse(InstallerBottomNavBar.shouldEnterBarScrub(16f, 6f, 24));
+        assertTrue(InstallerBottomNavBar.shouldEnterBarScrub(26f, 6f, 24));
+        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+                0, 1, 1, 0.22f, false, true, 2f, 146f, 0f));
+        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+                0, 1, 1, 0.66f, true, false, 28f, 146f, -3.0f));
+        assertEquals(1, InstallerBottomNavBar.resolveReleaseSettleTabIndex(
+                0, 0, 0, 0.30f, true, false, 48f, 146f, 3.2f));
+
         // PR #438 rule: direct taps & upper page swipes keep lift == 0f (no transparent flash)
         assertEquals(0f, InstallerBottomNavBar.computeDeckMotionLift(0.5f), 0.0001f);
         assertTrue(InstallerBottomNavBar.computeDeckMotionStretch(0.5f) > 0.05f);
