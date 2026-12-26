@@ -1118,6 +1118,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         lockUnlocked = !cachedVehicle && WatchProtocol.isVehicleUnlocked(
                 reply.optString("lockState"), vehicle == null ? "" : vehicle.optString("motion"));
         applyVehicle(vehicle, cachedVehicle);
+        String departure = reply.optString("departureGuard").trim();
+        if (!cachedVehicle && !departure.isEmpty()) motionLabel = departure;
         vehicleReceived = true;
         main.removeCallbacks(startupTimeoutTask);
         if ("live".equals(mode) && vehicle != null && vehicle.optLong("updatedAt") > 0) {
