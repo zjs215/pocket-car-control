@@ -9,6 +9,7 @@
     <string name="release_notes_more">点击查看完整更新内容</string>
     <string name="update_online_version">线上 v%1$s</string>
     <string name="update_local_version">内置 v%1$s</string>
+    <string name="update_online_only_unavailable">未内置手机端 · 请联网获取线上稳定版</string>
     <string name="update_available">有可用更新 · %1$s</string>
     <string name="update_current">无可用更新 · %1$s</string>
     <string name="update_package">可用安装包 · %1$s</string>

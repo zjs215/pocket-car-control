@@ -14,13 +14,13 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * 守卫手机端 Gradle 配置仅保留真机 ARM ABI（arm64-v8a / armeabi-v7a），
- * 防止 ML Kit 等原生库重新引入 x86 / x86_64 模拟器架构导致主应用与安装助手超限。
+ * 守卫手机端 Gradle 配置仅保留 arm64-v8a 真机 ABI，
+ * 防止 ML Kit 等原生库重新引入 armeabi-v7a / x86 / x86_64 架构导致体积膨胀。
  */
 public class PhoneAbiFiltersGuardTest {
 
     @Test
-    public void defaultConfigKeepsOnlyArmAbiFilters() throws IOException {
+    public void defaultConfigKeepsOnlyArm64V8aAbiFilter() throws IOException {
         File gradleFile = resolveAppBuildGradle();
         String content = readUtf8(gradleFile);
 
@@ -30,7 +30,7 @@ public class PhoneAbiFiltersGuardTest {
 
         String ndkBlock = matcher.group(1);
         assertTrue("ndk block must include arm64-v8a", ndkBlock.contains("'arm64-v8a'") || ndkBlock.contains("\"arm64-v8a\""));
-        assertTrue("ndk block must include armeabi-v7a", ndkBlock.contains("'armeabi-v7a'") || ndkBlock.contains("\"armeabi-v7a\""));
+        assertFalse("ndk block must exclude armeabi-v7a ABI", ndkBlock.contains("'armeabi-v7a'") || ndkBlock.contains("\"armeabi-v7a\""));
         assertFalse("ndk block must exclude x86 emulator ABI", ndkBlock.contains("'x86'") || ndkBlock.contains("\"x86\""));
         assertFalse("ndk block must exclude x86_64 emulator ABI", ndkBlock.contains("'x86_64'") || ndkBlock.contains("\"x86_64\""));
     }
