@@ -721,3 +721,88 @@ test('Zepp auto-executes when confirmationRequired === false (preserving gate on
     ctrl.onDestroy()
   }
 })
+
+test('Zepp left-swipe opens pre-focused vehicle picker on multi-car fleets, jumps to settings via drawer or single-car fallback, and respects back navigation', async () => {
+  let vehiclesPayload = []
+  const ctrl = createZeppGarageController({
+    isRound: true,
+    appVersion: '0.2.0',
+    appVersionCode: 2,
+    bridge: {
+      async request(req) {
+        if (req.method === 'BRIDGE_HELLO') return { ok: true, state: 'paired', node: 'zepp:8716544' }
+        if (req.method === 'BAND_MESSAGE') {
+          const msg = JSON.parse(req.payload)
+          if (msg.type === 'hello') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'hello-reply',
+                protocol: 1,
+                phoneApp: '1.0.0',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                features: ['confirm', 'cancel', 'refresh', 'switch_vehicle']
+              })]
+            }
+          }
+          if (msg.type === 'status' || msg.type === 'refresh') {
+            return {
+              ok: true,
+              state: 'paired',
+              messages: [JSON.stringify({
+                v: 1,
+                id: msg.id,
+                type: 'reply',
+                status: 'ready',
+                brand: 'GALAXY',
+                brandName: '吉利银河',
+                vehicleId: 'veh_1',
+                vehicleName: '星舰7',
+                vehicles: vehiclesPayload,
+                dial: { rev: 1, settings: false },
+                mapped: ['lock', 'climate'],
+                available: ['lock', 'climate'],
+                controlDirections: { lock: 'unlock', climate: 'open' },
+                vehicle: { totalKm: 620, updatedAt: 1700006000000, updatedLabel: '刚刚' }
+              })]
+            }
+          }
+        }
+        return { ok: true, state: 'paired', messages: [] }
+      }
+    }
+  })
+
+  ctrl.onShow()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  // Single vehicle: left-swipe opens settings directly even when dial.settings=false
+  assert.equal(ctrl.handleHomeLeftSwipe(), true)
+  assert.equal(ctrl.getState().settingsOpen, true)
+  ctrl.closeSettings()
+  assert.equal(ctrl.getState().settingsOpen, false)
+
+  // Multi-vehicle: left-swipe opens picker pre-focused on next vehicle (+1)
+  vehiclesPayload = [
+    { id: 'veh_1', name: '星舰7', type: 'car', metric: '620 km' },
+    { id: 'veh_2', name: '极氪 007', type: 'car', metric: '540 km' }
+  ]
+  ctrl.tapRefresh()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(ctrl.getState().canSwitchVehicles, true)
+  assert.equal(ctrl.handleHomeLeftSwipe(), true)
+  assert.equal(ctrl.getState().vehiclePickerOpen, true)
+  assert.equal(ctrl.getState().pickerFocusId, 'veh_2')
+  assert.equal(ctrl.getState().vehicles[1].focused, true)
+
+  // Enter settings directly from picker
+  assert.equal(ctrl.openSettingsFromPicker(), true)
+  assert.equal(ctrl.getState().vehiclePickerOpen, false)
+  assert.equal(ctrl.getState().settingsOpen, true)
+  ctrl.closeSettings()
+  assert.equal(ctrl.getState().settingsOpen, false)
+  ctrl.onDestroy()
+})

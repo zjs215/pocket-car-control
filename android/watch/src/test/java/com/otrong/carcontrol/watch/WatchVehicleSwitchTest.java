@@ -4,6 +4,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 
@@ -95,5 +97,70 @@ public final class WatchVehicleSwitchTest {
         assertEquals(List.of("/tmp/c1.png"), evicted);
         assertFalse(index.containsKey("BYD#veh_1"));
         assertTrue(index.containsKey("BYD#veh_2"));
+    }
+
+    @Test
+    public void resolvesRelativeVehicleOffsetsAndWrapsAroundMultiCarFleet() {
+        List<WatchProtocol.VehicleOption> fleet = Arrays.asList(
+                new WatchProtocol.VehicleOption("veh_1", "星耀8", "car", "1308 km", ""),
+                new WatchProtocol.VehicleOption("veh_2", "小米 SU7", "car", "680 km", ""),
+                new WatchProtocol.VehicleOption("veh_3", "九号 F90M", "two_wheel", "68 km", "tier3_confirm")
+        );
+        assertEquals("veh_2", WatchProtocol.resolveRelativeVehicle(fleet, "veh_1", 1).id());
+        assertEquals("veh_3", WatchProtocol.resolveRelativeVehicle(fleet, "veh_1", -1).id());
+        assertEquals("veh_1", WatchProtocol.resolveRelativeVehicle(fleet, "veh_3", 1).id());
+        assertEquals("veh_2", WatchProtocol.resolveRelativeVehicle(fleet, "unknown_id", 1).id());
+        assertNull(WatchProtocol.resolveRelativeVehicle(Collections.<WatchProtocol.VehicleOption>emptyList(), "veh_1", 1));
+    }
+
+    @Test
+    public void routesHomeLeftSwipeAndSinglePageVerticalSwipeWithStrictHoldAndBusyGates() {
+        // Multi-vehicle home left swipe -> pre-focused Quick Garage Drawer
+        assertEquals(WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 0, true));
+        // Single-vehicle home left swipe -> direct Settings entry (even when gear button is hidden)
+        assertEquals(WatchProtocol.HomeGestureAction.OPEN_SETTINGS,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 34, false));
+
+        // 35% hold lock gate & busy / overlay gates block accidental cross-car gestures
+        assertEquals(0, WatchProtocol.holdProgressPercent(0));
+        assertEquals(15, WatchProtocol.holdProgressPercent(1500));
+        assertEquals(34, WatchProtocol.holdProgressPercent(3400));
+        assertEquals(35, WatchProtocol.holdProgressPercent(3500));
+        assertEquals(100, WatchProtocol.holdProgressPercent(10_000));
+
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, false, 35, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(false, false, false, false, false, false, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, true, false, false, false, false, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, true, false, false, false, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, true, false, false, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, true, false, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, true, false, 0, true));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveHomeLeftSwipe(true, false, false, false, false, false, true, 0, true));
+
+        // Single-page vertical swipe: blocked on two-page shell, opens next (+1) on up-swipe and prev (-1) on down-swipe
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, true, false, false, false, false, false, false, 0, true, -80f));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, false, 0, false, -80f));
+        assertEquals(WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT,
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, false, 20, true, -80f));
+        assertEquals(WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_PREV,
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, false, 0, true, 80f));
+        assertEquals(WatchProtocol.HomeGestureAction.NONE,
+                WatchProtocol.resolveSinglePageVerticalSwipe(true, false, false, false, false, false, false, false, 35, true, -80f));
+
+        // Back interception keeps right-swipe closing Quick Garage Drawer without exiting app on Page 0 / Single-Page
+        assertFalse(WatchProtocol.shouldInterceptBack(false, false, false, true, 0));
+        assertTrue(WatchProtocol.shouldInterceptBack(false, true, false, true, 0));
+        assertTrue(WatchProtocol.shouldInterceptBack(false, true, false, false, 0));
     }
 }

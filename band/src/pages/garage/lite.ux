@@ -1,6 +1,6 @@
 <template>
   <stack class="page">
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @swipe="onHomeScrollSwipe">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -95,7 +95,7 @@
         </div>
       </div>
     </scroll>
-    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @swipe="onHomeScrollSwipe">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
@@ -189,12 +189,12 @@
     <scroll class="vehicle-picker-overlay" scroll-y="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="{{ 'vehicle-picker-sheet' + (layoutProfile === 'capsule' ? ' vehicle-picker-sheet-capsule' : '') }}">
         <text class="vehicle-picker-title">切换车辆</text>
-        <div class="{{ 'vehicle-picker-row' + ($item.active ? ' vehicle-picker-row-active' : '') }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+        <div class="{{ 'vehicle-picker-row' + ($item.active ? ' vehicle-picker-row-active' : ($item.focused ? ' vehicle-picker-row-focus' : '')) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
           <div class="{{ layoutProfile === 'capsule' ? 'vehicle-picker-copy vehicle-picker-copy-wide' : 'vehicle-picker-copy' }}">
             <text class="vehicle-picker-name">{{ $item.name }}</text>
             <text class="vehicle-picker-sub">{{ $item.subtitle }}</text>
           </div>
-          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : '') }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
+          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : ($item.focused ? ' vehicle-picker-badge-focus' : '')) }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
         </div>
         <text class="vehicle-picker-close" @click="closeVehiclePicker">返回</text>
       </div>

@@ -1406,3 +1406,132 @@ test('tapping setup refresh while offline triggers pulseReconnect wakeup adverti
   assert.ok(h.getRender().diagnosticLines.some(line => line.includes('已发送蓝牙唤醒广播')))
   assert.ok(h.getRender().toastText.includes('连接蓝河手表'))
 })
+
+test('BlueOS left-swipe and single-page vertical swipe open pre-focused garage drawer, jump to settings under hidden gear, and obey 35% hold lock', () => {
+  const h = createHarness()
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    phoneApp: '1.0.0',
+    protocol: 1,
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    features: ['confirm', 'cancel', 'refresh', 'switch_vehicle', 'confirm_vehicle_switch']
+  })
+
+  // Single-vehicle + hidden settings gear: left-swipe opens Settings directly and survives background status poll
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_1',
+    vehicleName: '深蓝 S07',
+    dial: { rev: 1, settings: false },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700005000000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.getRender().showSettings, false)
+  assert.equal(h.controller.handleHomeLeftSwipe(), true)
+  assert.equal(h.getRender().settingsOpen, true)
+  // Background status poll with dial.settings=false must not auto-close gesture-opened Settings
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: 'poll_1',
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_1',
+    vehicleName: '深蓝 S07',
+    dial: { rev: 1, settings: false },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700005005000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.getRender().settingsOpen, true)
+  h.controller.closeSettings()
+  assert.equal(h.getRender().settingsOpen, false)
+
+  // Multi-vehicle: left-swipe opens pre-focused drawer (+1), stepPickerFocus cycles, openSettingsFromPicker enters Settings
+  const fleet = [
+    { id: 'veh_1', name: '深蓝 S07', type: 'car', metric: '480 km' },
+    { id: 'veh_2', name: '九号 M95c', type: 'two_wheel', metric: '68 km' },
+    { id: 'veh_3', name: '小米 SU7', type: 'car', metric: '660 km' }
+  ]
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: 'poll_2',
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_1',
+    vehicleName: '深蓝 S07',
+    vehicles: fleet,
+    dial: { rev: 1, settings: false },
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700005010000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.controller.handleHomeLeftSwipe(), true)
+  assert.equal(h.getRender().vehiclePickerOpen, true)
+  assert.equal(h.getRender().pickerFocusId, 'veh_2')
+  assert.equal(h.getRender().vehicles[1].focused, true)
+  assert.equal(h.controller.stepPickerFocus(1), true)
+  assert.equal(h.getRender().pickerFocusId, 'veh_3')
+  assert.equal(h.getRender().vehicles[2].focused, true)
+  assert.equal(h.controller.openSettingsFromPicker(), true)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+  assert.equal(h.getRender().settingsOpen, true)
+  h.controller.closeSettings()
+
+  // Single-page vertical swipe: disabled in two-page mode, enabled in single-page mode (up=+1, down=-1)
+  h.controller.setTwoPageEnabled(true)
+  assert.equal(h.controller.handleSinglePageVerticalSwipe('up'), false)
+  h.controller.setTwoPageEnabled(false)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound.at(-1).id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleId: 'veh_1',
+    vehicleName: '深蓝 S07',
+    vehicles: fleet,
+    mapped: ['lock', 'climate'],
+    available: ['lock', 'climate'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    vehicle: { totalKm: 480, updatedAt: 1700005015000, updatedLabel: '刚刚' }
+  })
+  assert.equal(h.controller.handleSinglePageVerticalSwipe('down'), true)
+  assert.equal(h.getRender().pickerFocusId, 'veh_3')
+  h.controller.closeVehiclePicker()
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+
+  // Hold-lock gate: >= 35% blocks gesture; < 35% cancels hold and opens drawer
+  h.controller.setLongPressEnabled(true)
+  h.controller.holdStart('lock')
+  h.advance(300)
+  assert.ok(h.getRender().holdProgress >= 35)
+  assert.equal(h.controller.handleHomeLeftSwipe(), false)
+  assert.equal(h.getRender().vehiclePickerOpen, false)
+  h.controller.holdCancel()
+
+  h.controller.holdStart('lock')
+  h.advance(40)
+  assert.ok(h.getRender().holdProgress < 35)
+  assert.equal(h.controller.handleHomeLeftSwipe(), true)
+  assert.equal(h.getRender().holdingAction, '')
+  assert.equal(h.getRender().vehiclePickerOpen, true)
+})

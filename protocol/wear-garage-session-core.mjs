@@ -10,6 +10,7 @@ export const HOLD_STEP_MS = 140
 export const HOLD_STEPS = 5
 export const TIER3_CONFIRM_TOKEN = '__tier3_confirm_vehicle_switch__'
 export const TIER3_CONFIRM_ACTION = '__confirm_vehicle_switch__'
+export const GESTURE_HOLD_LOCK_PROGRESS = 35
 export const DEFAULT_CONFIRM_DISABLE_HINT = '可在手机「车控授权 → 授权确认」关闭二次确认'
 
 export const ACTIONS = [
@@ -365,6 +366,7 @@ export function createWearGarageSession(options) {
   if (typeof view.vehicleTitleDisplay !== 'string') view.vehicleTitleDisplay = view.vehicleName || '我的座驾'
   if (typeof view.vehicleSwitchSummary !== 'string') view.vehicleSwitchSummary = ''
   if (typeof view.vehiclePickerOpen !== 'boolean') view.vehiclePickerOpen = false
+  if (typeof view.pickerFocusId !== 'string') view.pickerFocusId = ''
   if (typeof view.switchingVehicleId !== 'string') view.switchingVehicleId = ''
 
   let seq = 1
@@ -387,6 +389,8 @@ export function createWearGarageSession(options) {
   let vehicleType = normalizeVehicleType(view.vehicleType)
   let vehicleGuard = normalizeVehicleGuard(view.vehicleGuard)
   let vehicles = view.vehicles
+  let pickerFocusId = view.pickerFocusId || ''
+  let gestureSettingsOverride = false
   let switchingVehicleId = ''
   let pendingReq = null
   let autoExecuteAction = ''
@@ -428,7 +432,8 @@ export function createWearGarageSession(options) {
       const item = vehicles[i]
       const nextActive = !!vehicleId && item.id === vehicleId
       const nextSwitching = !!switchingVehicleId && item.id === switchingVehicleId
-      if (item.active !== nextActive || item.switching !== nextSwitching) {
+      const nextFocused = !!pickerFocusId && item.id === pickerFocusId && !nextActive
+      if (item.active !== nextActive || item.switching !== nextSwitching || !!item.focused !== nextFocused) {
         changed = true
         break
       }
@@ -437,13 +442,16 @@ export function createWearGarageSession(options) {
       const nextList = []
       for (let i = 0; i < vehicles.length; i++) {
         const src = vehicles[i]
+        const nextActive = !!vehicleId && src.id === vehicleId
         nextList.push(Object.assign({}, src, {
-          active: !!vehicleId && src.id === vehicleId,
-          switching: !!switchingVehicleId && src.id === switchingVehicleId
+          active: nextActive,
+          switching: !!switchingVehicleId && src.id === switchingVehicleId,
+          focused: !!pickerFocusId && src.id === pickerFocusId && !nextActive
         }))
       }
       vehicles = nextList
     }
+    view.pickerFocusId = pickerFocusId
     view.vehicles = vehicles
   }
 
@@ -461,7 +469,7 @@ export function createWearGarageSession(options) {
     view.activeThemeVariant = activeTheme.variant
     view.showTitle = !(dialConfig && dialConfig.title === false)
     view.showSettings = !(dialConfig && dialConfig.settings === false)
-    if (!view.showSettings && view.settingsOpen && !view.needsPairingCard) {
+    if (!view.showSettings && view.settingsOpen && !view.needsPairingCard && !gestureSettingsOverride) {
       view.settingsOpen = false
       view.themeEditorOpen = false
     }
@@ -885,6 +893,9 @@ export function createWearGarageSession(options) {
       }
     }
     if (msg.dial && typeof msg.dial === 'object') {
+      if (msg.dial.settings === false && (!dialConfig || dialConfig.settings !== false)) {
+        gestureSettingsOverride = false
+      }
       dialConfig = msg.dial
     }
     if (changed) savePrefs()
@@ -1379,7 +1390,22 @@ export function createWearGarageSession(options) {
     return true
   }
 
-  function openVehiclePicker() {
+  function resolveRelativeVehicleId(stepOffset) {
+    if (vehicles.length < 2) return ''
+    let currentIdx = -1
+    for (let i = 0; i < vehicles.length; i++) {
+      if (vehicles[i].id === vehicleId) {
+        currentIdx = i
+        break
+      }
+    }
+    const delta = (typeof stepOffset === 'number' && stepOffset !== 0) ? Math.trunc(stepOffset) : 1
+    const baseIdx = currentIdx >= 0 ? currentIdx : 0
+    const targetIdx = ((baseIdx + delta) % vehicles.length + vehicles.length) % vehicles.length
+    return vehicles[targetIdx] ? vehicles[targetIdx].id : ''
+  }
+
+  function openVehiclePicker(focusOffset) {
     renewKeepScreenOn()
     clearHold()
     if (vehicles.length < 2) return false
@@ -1391,6 +1417,8 @@ export function createWearGarageSession(options) {
       showToast('正在切换车辆，请稍候')
       return false
     }
+    pickerFocusId = resolveRelativeVehicleId(focusOffset)
+    syncVehiclesActiveState()
     view.vehiclePickerOpen = true
     view.settingsOpen = false
     view.themeEditorOpen = false
@@ -1402,7 +1430,83 @@ export function createWearGarageSession(options) {
     renewKeepScreenOn()
     if (!view.vehiclePickerOpen) return
     view.vehiclePickerOpen = false
+    pickerFocusId = ''
+    syncVehiclesActiveState()
     emit()
+  }
+
+  function stepPickerFocus(delta) {
+    renewKeepScreenOn()
+    if (!view.vehiclePickerOpen || vehicles.length < 2) return false
+    const step = (typeof delta === 'number' && delta < 0) ? -1 : 1
+    let currentIdx = -1
+    const anchorId = pickerFocusId || vehicleId
+    for (let i = 0; i < vehicles.length; i++) {
+      if (vehicles[i].id === anchorId) {
+        currentIdx = i
+        break
+      }
+    }
+    const nextIdx = currentIdx >= 0
+      ? ((currentIdx + step) % vehicles.length + vehicles.length) % vehicles.length
+      : 0
+    pickerFocusId = vehicles[nextIdx] ? vehicles[nextIdx].id : ''
+    syncVehiclesActiveState()
+    pulseShort()
+    emit()
+    return true
+  }
+
+  function openSettingsFromPicker() {
+    if (isLite) return false
+    renewKeepScreenOn()
+    clearHold()
+    gestureSettingsOverride = true
+    pickerFocusId = ''
+    syncVehiclesActiveState()
+    view.vehiclePickerOpen = false
+    view.settingsOpen = true
+    view.themeEditorOpen = false
+    pulseShort()
+    emit()
+    return true
+  }
+
+  function isHomeGestureBlocked() {
+    if (view.confirmVisible || view.vehiclePickerOpen || view.settingsOpen || view.themeEditorOpen) return true
+    if (view.executing || switchingVehicleId) return true
+    if (view.holdingAction && view.holdProgress >= GESTURE_HOLD_LOCK_PROGRESS) return true
+    return false
+  }
+
+  function handleHomeLeftSwipe() {
+    renewKeepScreenOn()
+    if (isHomeGestureBlocked()) return false
+    clearHold()
+    if (vehicles.length >= 2 && isTransportOnline() && handshakeDone) {
+      pulseShort()
+      return openVehiclePicker(1)
+    }
+    if (!isLite) {
+      gestureSettingsOverride = true
+      pulseShort()
+      openSettings()
+      return true
+    }
+    if (vehicles.length >= 2) {
+      return openVehiclePicker(1)
+    }
+    return false
+  }
+
+  function handleSinglePageVerticalSwipe(direction) {
+    renewKeepScreenOn()
+    if (twoPage || isHomeGestureBlocked()) return false
+    if (vehicles.length < 2) return false
+    clearHold()
+    const offset = direction === 'down' ? -1 : 1
+    pulseShort()
+    return openVehiclePicker(offset)
   }
 
   function selectVehicle(targetId) {
@@ -1635,6 +1739,7 @@ export function createWearGarageSession(options) {
   function closeSettings() {
     if (isLite) return
     renewKeepScreenOn()
+    gestureSettingsOverride = false
     view.settingsOpen = false
     view.themeEditorOpen = false
     emit()
@@ -1740,6 +1845,10 @@ export function createWearGarageSession(options) {
     requestOpenPhone: requestOpenPhone,
     openVehiclePicker: openVehiclePicker,
     closeVehiclePicker: closeVehiclePicker,
+    stepPickerFocus: stepPickerFocus,
+    openSettingsFromPicker: openSettingsFromPicker,
+    handleHomeLeftSwipe: handleHomeLeftSwipe,
+    handleSinglePageVerticalSwipe: handleSinglePageVerticalSwipe,
     selectVehicle: selectVehicle,
     cycleNextVehicle: cycleNextVehicle,
     tapSlot: tapSlot,

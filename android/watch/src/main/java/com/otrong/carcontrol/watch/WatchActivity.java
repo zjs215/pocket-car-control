@@ -71,7 +71,11 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private boolean vehicleReady;
     private boolean vehicleReceived;
     private boolean vehicleWaitExpired;
+    private boolean vehiclePickerOpen;
+    private boolean pickerOpenedFromSettings;
+    private String pickerFocusId = "";
     private boolean settingsOpen;
+    private boolean gestureSettingsOverride;
     private boolean hapticsEnabled = true;
     private String triggerMode = WatchProtocol.TRIGGER_DIALOG;
     private boolean pendingLongPress;
@@ -180,11 +184,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         @Override public void onSettingsOpenRequested() {
             if ((pending != null && !"hello".equals(pending.type())) || !confirmTitle.isEmpty()) return;
             views.cancelActiveHold();
+            vehiclePickerOpen = false;
+            pickerOpenedFromSettings = false;
+            pickerFocusId = "";
             settingsOpen = true;
             renderScreens();
         }
         @Override public void onSettingsClosed() {
             settingsOpen = false;
+            gestureSettingsOverride = false;
             renderScreens();
         }
         @Override public void onPhoneAddressSelected(String address) {
@@ -197,7 +205,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         @Override public void onCrownHaptic(boolean pageSwitched) { vibrateCrown(pageSwitched); }
         @Override public void onPullTextChanged() { renderMeta(); }
         @Override public boolean canPullRefresh() {
-            return visible && !isBusy() && !settingsOpen && !controlPending && confirmTitle.isEmpty();
+            return visible && !isBusy() && !vehiclePickerOpen && !settingsOpen && !controlPending && confirmTitle.isEmpty();
         }
         @Override public void onNavigationStateChanged() { updateBackInvokedCallback(); }
         @Override public List<BluetoothPhoneClient.PairedDevice> bondedDevices() { return client.bondedDevices(); }
@@ -217,6 +225,18 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if (next != null) {
                 requestSwitchVehicle(next.id(), next.name());
             }
+        }
+        @Override public void onOpenVehiclePickerRequested(int focusOffset) {
+            openVehiclePicker(focusOffset, settingsOpen);
+        }
+        @Override public void onVehiclePickerClosed() {
+            closeVehiclePicker();
+        }
+        @Override public void onStepVehiclePickerFocus(int stepDelta) {
+            stepVehiclePickerFocus(stepDelta);
+        }
+        @Override public void onOpenSettingsFromPicker() {
+            openSettingsFromGestureOrPicker();
         }
         @Override public void onLocalTextScaleChanged(String scaleToken) {
             localTextScale = WatchProtocol.normalizeLocalTextScale(scaleToken);
@@ -300,9 +320,57 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         themeClock.refresh();
     }
 
+    private void openVehiclePicker(int focusOffset, boolean fromSettings) {
+        if (!dashboardHost.canSwitchVehicles() || !confirmTitle.isEmpty()) return;
+        views.cancelActiveHold();
+        pickerOpenedFromSettings = fromSettings;
+        if (fromSettings) {
+            settingsOpen = false;
+        }
+        WatchProtocol.VehicleOption target = WatchProtocol.resolveRelativeVehicle(
+                vehicles, vehicleId, focusOffset == 0 ? 1 : focusOffset);
+        pickerFocusId = target != null ? target.id() : "";
+        vehiclePickerOpen = true;
+        renderScreens();
+    }
+
+    private void closeVehiclePicker() {
+        if (!vehiclePickerOpen && pickerFocusId.isEmpty()) return;
+        vehiclePickerOpen = false;
+        pickerFocusId = "";
+        if (pickerOpenedFromSettings) {
+            pickerOpenedFromSettings = false;
+            settingsOpen = true;
+        }
+        renderScreens();
+    }
+
+    private void stepVehiclePickerFocus(int stepDelta) {
+        if (!vehiclePickerOpen || vehicles.size() < 2) return;
+        String baseId = !pickerFocusId.isEmpty() ? pickerFocusId : vehicleId;
+        WatchProtocol.VehicleOption next = WatchProtocol.resolveRelativeVehicle(
+                vehicles, baseId, stepDelta == 0 ? 1 : stepDelta);
+        if (next != null && !next.id().equals(pickerFocusId)) {
+            pickerFocusId = next.id();
+            renderScreens();
+        }
+    }
+
+    private void openSettingsFromGestureOrPicker() {
+        if ((pending != null && !"hello".equals(pending.type())) || !confirmTitle.isEmpty()) return;
+        views.cancelActiveHold();
+        vehiclePickerOpen = false;
+        pickerOpenedFromSettings = false;
+        pickerFocusId = "";
+        gestureSettingsOverride = true;
+        settingsOpen = true;
+        vibrateShort();
+        renderScreens();
+    }
+
     private boolean hasBackTarget() {
         return !waitingUnlockToken.isEmpty()
-                || WatchProtocol.shouldInterceptBack(!confirmTitle.isEmpty(), settingsOpen,
+                || WatchProtocol.shouldInterceptBack(!confirmTitle.isEmpty(), vehiclePickerOpen, settingsOpen,
                         vehicleReady && views.useTwoPageShell(), views.currentPage());
     }
 
@@ -315,8 +383,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             cancelWaitingUnlockQueue();
             return true;
         }
+        if (vehiclePickerOpen) {
+            closeVehiclePicker();
+            return true;
+        }
         if (settingsOpen) {
             settingsOpen = false;
+            gestureSettingsOverride = false;
             renderScreens();
             return true;
         }
@@ -365,20 +438,59 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             swipeTracking = !views.isTouchOnSettingsSwitch(event);
         } else if (action == MotionEvent.ACTION_MOVE && swipeTracking && !swipeTriggered) {
             float dx = event.getX() - swipeStartX;
-            float dy = Math.abs(event.getY() - swipeStartY);
-            if (!confirmTitle.isEmpty() || settingsOpen) {
+            float rawDy = event.getY() - swipeStartY;
+            float dy = Math.abs(rawDy);
+            if (!confirmTitle.isEmpty() || vehiclePickerOpen || settingsOpen) {
                 if (dx > views.scalePx(42) && dx > dy * 1.6f) {
                     swipeTriggered = true;
                     swipeTracking = false;
-                    MotionEvent cancel = MotionEvent.obtain(event);
-                    cancel.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
+                    dispatchCancelToSuper(event);
                     handleBackNavigation();
                     return true;
                 }
-            } else if (!hasBackTarget()) {
-                if (swipeStartX <= views.scalePx(36) && dx > views.scalePx(72) && dx > dy * 1.8f) {
+            } else {
+                boolean homeVisible = vehicleReady && views.isHomeShellVisible();
+                int leftThreshold = Math.max(views.scalePx(48), Math.round(views.rootWidth() * 0.22f));
+                if (dx < -leftThreshold && Math.abs(dx) > dy * 1.8f) {
+                    WatchProtocol.HomeGestureAction leftAction = WatchProtocol.resolveHomeLeftSwipe(
+                            homeVisible, !confirmTitle.isEmpty(), vehiclePickerOpen, settingsOpen,
+                            isBusy(), controlPending, !switchingVehicleId.isEmpty(),
+                            views.activeHoldProgressPercent(),
+                            dashboardHost.canSwitchVehicles() && handshakeComplete);
+                    if (leftAction != WatchProtocol.HomeGestureAction.NONE) {
+                        swipeTriggered = true;
+                        swipeTracking = false;
+                        dispatchCancelToSuper(event);
+                        views.cancelActiveHold();
+                        if (leftAction == WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_NEXT) {
+                            vibrateShort();
+                            openVehiclePicker(1, false);
+                        } else if (leftAction == WatchProtocol.HomeGestureAction.OPEN_SETTINGS) {
+                            openSettingsFromGestureOrPicker();
+                        }
+                        return true;
+                    }
+                }
+                int vertThreshold = Math.max(views.scalePx(46), Math.round(views.rootHeight() * 0.20f));
+                if (!views.useTwoPageShell() && dy > vertThreshold && dy > Math.abs(dx) * 1.7f) {
+                    WatchProtocol.HomeGestureAction vertAction = WatchProtocol.resolveSinglePageVerticalSwipe(
+                            homeVisible, views.useTwoPageShell(), !confirmTitle.isEmpty(),
+                            vehiclePickerOpen, settingsOpen, isBusy(), controlPending,
+                            !switchingVehicleId.isEmpty(), views.activeHoldProgressPercent(),
+                            dashboardHost.canSwitchVehicles() && handshakeComplete, rawDy);
+                    if (vertAction != WatchProtocol.HomeGestureAction.NONE) {
+                        swipeTriggered = true;
+                        swipeTracking = false;
+                        dispatchCancelToSuper(event);
+                        views.cancelActiveHold();
+                        vibrateShort();
+                        openVehiclePicker(
+                                vertAction == WatchProtocol.HomeGestureAction.OPEN_VEHICLE_PICKER_PREV ? -1 : 1,
+                                false);
+                        return true;
+                    }
+                }
+                if (!hasBackTarget() && swipeStartX <= views.scalePx(36) && dx > views.scalePx(72) && dx > dy * 1.8f) {
                     swipeTriggered = true;
                     swipeTracking = false;
                     views.cancelActiveHold();
@@ -393,6 +505,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             if (consumed) return true;
         }
         return super.dispatchTouchEvent(event);
+    }
+
+    private void dispatchCancelToSuper(MotionEvent event) {
+        MotionEvent cancel = MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
     }
 
     @Override public void onBackPressed() {
@@ -1132,8 +1251,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     private void requestSwitchVehicle(String targetVehicleId, String targetName) {
         if (targetVehicleId == null || targetVehicleId.isEmpty() || isBusy() || !confirmTitle.isEmpty()) return;
-        if (settingsOpen) {
+        if (vehiclePickerOpen || settingsOpen) {
+            vehiclePickerOpen = false;
+            pickerOpenedFromSettings = false;
+            pickerFocusId = "";
             settingsOpen = false;
+            gestureSettingsOverride = false;
             renderScreens();
         }
         if (!linked || !handshakeComplete) {
@@ -1303,6 +1426,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         switchStateCheck = true;
         controlDirectionsSupported = false;
         switchingVehicleId = "";
+        vehiclePickerOpen = false;
+        pickerOpenedFromSettings = false;
+        pickerFocusId = "";
         controlDirections.clear();
         tapActions = Set.of();
         modeLabel = "demo".equals(mode) ? "演示离线" : "离线";
@@ -1318,7 +1444,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private void receiveDial(JSONObject nextDial) {
         if (nextDial == null) return;
         dialConfig = nextDial;
-        if (!WatchProtocol.dialShowsSettings(nextDial) && settingsOpen && vehicleReady) {
+        if (WatchProtocol.dialShowsSettings(nextDial)) {
+            gestureSettingsOverride = false;
+        } else if (!gestureSettingsOverride && settingsOpen && vehicleReady) {
             settingsOpen = false;
             renderScreens();
         }
@@ -1602,9 +1730,14 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void renderScreens() {
+        if (vehiclePickerOpen && !dashboardHost.canSwitchVehicles()) {
+            vehiclePickerOpen = false;
+            pickerOpenedFromSettings = false;
+            pickerFocusId = "";
+        }
         views.renderScreens(brand, new WatchDashboardViews.ScreenState(
-                visible, settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
-                canOpenPhoneSetup(), brandName(),
+                visible, vehiclePickerOpen, pickerFocusId, settingsOpen, vehicleReady, vehicleReceived,
+                vehicleWaitExpired, linked, canOpenPhoneSetup(), brandName(),
                 compatibilityNotice, connectionError, confirmTitle,
                 WatchProtocol.resolveConfirmHint(confirmTitle, confirmToken),
                 confirmAction, confirmIconAsset,

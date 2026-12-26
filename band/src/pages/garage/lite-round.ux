@@ -1,6 +1,6 @@
 <template>
   <stack class="page">
-    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}">
+    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}" @swipe="onFixedSingleHomeSwipe">
       <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
         <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
@@ -44,7 +44,7 @@
         </div>
       </div>
     </div>
-    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @swipe="onHomeScrollSwipe">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
@@ -150,12 +150,12 @@
     <scroll class="vehicle-picker-overlay" scroll-y="true" if="{{ vehiclePickerOpen && !confirmTitle }}" @swipe="onOverlaySwipe">
       <div class="vehicle-picker-sheet vehicle-picker-sheet-dial">
         <text class="vehicle-picker-title">切换车辆</text>
-        <div class="{{ 'vehicle-picker-row' + ($item.active ? ' vehicle-picker-row-active' : '') }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
+        <div class="{{ 'vehicle-picker-row' + ($item.active ? ' vehicle-picker-row-active' : ($item.focused ? ' vehicle-picker-row-focus' : '')) }}" for="{{ vehicles }}" tid="id" @click="selectVehicleFromPicker($item.id)">
           <div class="vehicle-picker-copy">
             <text class="vehicle-picker-name">{{ $item.name }}</text>
             <text class="vehicle-picker-sub">{{ $item.subtitle }}</text>
           </div>
-          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : '') }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
+          <text class="{{ 'vehicle-picker-badge' + ($item.active ? ' vehicle-picker-badge-active' : ($item.focused ? ' vehicle-picker-badge-focus' : '')) }}" if="{{ layoutProfile !== 'capsule' }}">{{ $item.badgeText }}</text>
         </div>
         <text class="vehicle-picker-close" @click="closeVehiclePicker">返回</text>
       </div>
@@ -493,7 +493,7 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
 }
 
   .round-name {
-  width: 170px;
+  width: 196px;
   height: 21px;
   font-size: 15px;
   font-weight: bold;

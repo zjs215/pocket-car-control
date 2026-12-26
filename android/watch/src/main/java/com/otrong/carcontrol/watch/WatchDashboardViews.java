@@ -15,6 +15,7 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -87,9 +88,14 @@ final class WatchDashboardViews {
         default boolean canSwitchVehicles() { return false; }
         default void onSwitchVehicleRequested(String targetVehicleId, String targetName) {}
         default void onCycleNextVehicleRequested() {}
+        default void onOpenVehiclePickerRequested(int focusOffset) {}
+        default void onVehiclePickerClosed() {}
+        default void onStepVehiclePickerFocus(int stepDelta) {}
+        default void onOpenSettingsFromPicker() { onSettingsOpenRequested(); }
     }
 
-    record ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
+    record ScreenState(boolean visible, boolean vehiclePickerOpen, String pickerFocusId,
+                       boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
                        boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
                        String brandName, String compatibilityNotice,
                        String connectionError, String confirmTitle, String confirmHint, String confirmAction,
@@ -97,9 +103,19 @@ final class WatchDashboardViews {
         ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
                     boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
                     String brandName, String compatibilityNotice,
+                    String connectionError, String confirmTitle, String confirmHint, String confirmAction,
+                    String confirmIconAsset, ThemeConfig.Variant themeVariant) {
+            this(visible, false, "", settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
+                    canOpenPhoneSetup, brandName, compatibilityNotice, connectionError, confirmTitle, confirmHint,
+                    confirmAction, confirmIconAsset, themeVariant);
+        }
+
+        ScreenState(boolean visible, boolean settingsOpen, boolean vehicleReady, boolean vehicleReceived,
+                    boolean vehicleWaitExpired, boolean linked, boolean canOpenPhoneSetup,
+                    String brandName, String compatibilityNotice,
                     String connectionError, String confirmTitle, String confirmAction,
                     String confirmIconAsset, ThemeConfig.Variant themeVariant) {
-            this(visible, settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
+            this(visible, false, "", settingsOpen, vehicleReady, vehicleReceived, vehicleWaitExpired, linked,
                     canOpenPhoneSetup, brandName, compatibilityNotice, connectionError, confirmTitle, "",
                     confirmAction, confirmIconAsset, themeVariant);
         }
@@ -140,6 +156,7 @@ final class WatchDashboardViews {
         final boolean passthrough;
         boolean moved;
         boolean completed;
+        boolean lockedSwipe;
 
         HoldSession(String action, View tileRoot, ClipDrawable cardFill, ClipDrawable barFill,
                     View barTrack, View hintView, long startedAtUptimeMs,
@@ -200,6 +217,11 @@ final class WatchDashboardViews {
     private TextView startupRetry;
     private TextView startupGuide;
     private TextView startupSettings;
+
+    private ScrollView vehiclePickerScroll;
+    private LinearLayout vehiclePickerList;
+    private float pickerCrownAccum;
+    private long lastPickerCrownEventAtMs;
 
     private ScrollView settingsScroll;
     private TextView themeSetting;
@@ -288,6 +310,9 @@ final class WatchDashboardViews {
         long elapsed = SystemClock.uptimeMillis() - current.startedAtUptimeMs;
         if (elapsed < WatchProtocol.HOLD_DURATION_MS) {
             int level = WatchProtocol.holdProgressLevel(elapsed);
+            if (WatchProtocol.holdProgressPercent(level) >= WatchProtocol.GESTURE_HOLD_LOCK_PROGRESS) {
+                current.lockedSwipe = true;
+            }
             current.cardFill.setLevel(level);
             current.barFill.setLevel(level);
             holdHandler.postDelayed(holdTickTask, WatchProtocol.HOLD_TICK_MS);
@@ -298,6 +323,26 @@ final class WatchDashboardViews {
         resetHoldVisual(current);
         activeHold = null;
         host.onSelectAction(current.action, true);
+    }
+
+    int activeHoldProgressPercent() {
+        HoldSession current = activeHold;
+        if (current == null || current.passthrough || current.completed) return 0;
+        if (current.lockedSwipe) return WatchProtocol.GESTURE_HOLD_LOCK_PROGRESS;
+        if (current.moved) return 0;
+        return WatchProtocol.holdProgressPercent(current.cardFill.getLevel());
+    }
+
+    int rootWidth() {
+        return watchRoot != null && watchRoot.getWidth() > 0
+                ? watchRoot.getWidth()
+                : activity.getResources().getDisplayMetrics().widthPixels;
+    }
+
+    int rootHeight() {
+        return watchRoot != null && watchRoot.getHeight() > 0
+                ? watchRoot.getHeight()
+                : activity.getResources().getDisplayMetrics().heightPixels;
     }
 
     ImageView themeBackdrop() {
@@ -325,7 +370,46 @@ final class WatchDashboardViews {
     }
 
     boolean handleCrownMotion(MotionEvent event) {
+        if (vehiclePickerScroll != null && vehiclePickerScroll.getVisibility() == View.VISIBLE) {
+            return handleOverlayRotaryScroll(vehiclePickerScroll, event, true);
+        }
+        if (settingsScroll != null && settingsScroll.getVisibility() == View.VISIBLE) {
+            return handleOverlayRotaryScroll(settingsScroll, event, false);
+        }
         return useTwoPageShell() && isHomeShellVisible() && homePager != null && homePager.handleCrownMotion(event);
+    }
+
+    private boolean handleOverlayRotaryScroll(ScrollView scrollTarget, MotionEvent event, boolean stepPickerFocus) {
+        if (event == null || event.getAction() != MotionEvent.ACTION_SCROLL) return false;
+        if (!event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                && !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
+            return false;
+        }
+        float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+        if (axis == 0f) axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        if (axis == 0f) return false;
+        if (stepPickerFocus && host.availableVehicles().size() >= 2) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastPickerCrownEventAtMs > 320L) {
+                pickerCrownAccum = 0f;
+            }
+            lastPickerCrownEventAtMs = now;
+            pickerCrownAccum += -axis;
+            if (Math.abs(pickerCrownAccum) >= 0.75f) {
+                int step = pickerCrownAccum > 0f ? 1 : -1;
+                pickerCrownAccum = 0f;
+                host.onCrownHaptic(false);
+                host.onStepVehiclePickerFocus(step);
+                return true;
+            }
+        }
+        float factor = ViewConfiguration.get(activity).getScaledVerticalScrollFactor();
+        if (factor <= 0f) factor = 48f * activity.getResources().getDisplayMetrics().density;
+        int deltaY = Math.round(-axis * factor);
+        if (deltaY != 0) {
+            scrollTarget.smoothScrollBy(0, deltaY);
+        }
+        return true;
     }
 
     void clearStartupAnimation() {
@@ -367,8 +451,9 @@ final class WatchDashboardViews {
             if (scaleChanged) applyTextSize(vehicleNameView, lastHasCarBitmap ? 20 : 22, lastHasCarBitmap ? 14 : 16);
         }
         if (singleVehicleNameView != null) {
-            singleVehicleNameView.setVisibility(showTitle && !lastHasCarBitmap ? View.VISIBLE : View.GONE);
-            if (scaleChanged) applyTextSize(singleVehicleNameView, 17, 15);
+            boolean showSingleTitle = showTitle && (!lastHasCarBitmap || host.canSwitchVehicles());
+            singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
+            if (scaleChanged) applyTextSize(singleVehicleNameView, lastHasCarBitmap ? 15 : 17, lastHasCarBitmap ? 13 : 15);
         }
         if (scaleChanged) {
             if (totalHeroView != null) applyTextSize(totalHeroView, lastHasCarBitmap ? 46 : 58, lastHasCarBitmap ? 40 : 50);
@@ -424,7 +509,9 @@ final class WatchDashboardViews {
             vehicleNameView.setVisibility(showTitle ? View.VISIBLE : View.GONE);
         }
         if (singleVehicleNameView != null) {
-            singleVehicleNameView.setVisibility(!showTitle || hasCar ? View.GONE : View.VISIBLE);
+            boolean showSingleTitle = showTitle && (!hasCar || host.canSwitchVehicles());
+            singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
+            applyTextSize(singleVehicleNameView, hasCar ? 15 : 17, hasCar ? 13 : 15);
         }
         if (singleRangeView != null) {
             applyTextSize(singleRangeView, hasCar ? 13 : 16, hasCar ? 12 : 14);
@@ -544,9 +631,13 @@ final class WatchDashboardViews {
     void renderScreens(String brand, ScreenState state, List<ConnectionEventLog.Entry> recentEvents,
                        Runnable clearToast) {
         boolean showConfirm = !state.confirmTitle().isEmpty();
+        boolean showPicker = !showConfirm && state.vehiclePickerOpen() && host.canSwitchVehicles();
         confirmScreen.setVisibility(showConfirm ? View.VISIBLE : View.GONE);
-        settingsScroll.setVisibility(!showConfirm && state.settingsOpen() ? View.VISIBLE : View.GONE);
-        boolean showHome = !showConfirm && !state.settingsOpen();
+        if (vehiclePickerScroll != null) {
+            vehiclePickerScroll.setVisibility(showPicker ? View.VISIBLE : View.GONE);
+        }
+        settingsScroll.setVisibility(!showConfirm && !showPicker && state.settingsOpen() ? View.VISIBLE : View.GONE);
+        boolean showHome = !showConfirm && !showPicker && !state.settingsOpen();
         boolean showStartup = showHome && !state.vehicleReady();
         homeShell.setVisibility(showHome && state.vehicleReady() ? View.VISIBLE : View.GONE);
         startupScreen.setVisibility(showStartup ? View.VISIBLE : View.GONE);
@@ -603,6 +694,9 @@ final class WatchDashboardViews {
                 confirmIconView.setImageBitmap(assetCache.assetBitmap(state.confirmIconAsset()));
             }
             clearToast.run();
+        } else if (showPicker) {
+            renderVehiclePicker(host.activeVehicleId(), state.pickerFocusId());
+            if (vehiclePickerScroll != null) vehiclePickerScroll.requestFocus();
         } else if (state.settingsOpen()) {
             renderDiagnostics(recentEvents);
             updateScaleSettingLabel();
@@ -626,6 +720,8 @@ final class WatchDashboardViews {
             singleVehicleNameView.setText(titleDisplay);
             singleVehicleNameView.setClickable(switchable);
             singleVehicleNameView.setLongClickable(switchable);
+            boolean showSingleTitle = showTitle && (!lastHasCarBitmap || switchable);
+            singleVehicleNameView.setVisibility(showSingleTitle ? View.VISIBLE : View.GONE);
         }
         if (vehicleSwitchBox != null && vehicleSwitchSummaryView != null) {
             List<WatchProtocol.VehicleOption> opts = host.availableVehicles();
@@ -980,24 +1076,175 @@ final class WatchDashboardViews {
     }
 
     void chooseVehicleDialog() {
+        if (!host.canSwitchVehicles()) return;
+        host.onOpenVehiclePickerRequested(1);
+    }
+
+    private View buildVehiclePickerScreen(int safeInset) {
+        vehiclePickerScroll = new ScrollView(activity);
+        vehiclePickerScroll.setFocusable(true);
+        vehiclePickerScroll.setFocusableInTouchMode(true);
+        vehiclePickerScroll.setVerticalScrollBarEnabled(false);
+        vehiclePickerScroll.setVisibility(View.GONE);
+        themeStyles.bind(vehiclePickerScroll, (v, palette) ->
+                v.setBackgroundColor(palette == null ? BG : palette.background()));
+
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(safeInset, u(44, 30), safeInset, u(48, 32));
+        vehiclePickerScroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+
+        TextView header = text("切换车辆", 20, 17, INK, true);
+        header.setGravity(Gravity.CENTER);
+        content.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        vehiclePickerList = new LinearLayout(activity);
+        vehiclePickerList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(-1, -2);
+        listParams.topMargin = r(6);
+        content.addView(vehiclePickerList, listParams);
+
+        LinearLayout settingsEntryBtn = new LinearLayout(activity);
+        settingsEntryBtn.setOrientation(LinearLayout.HORIZONTAL);
+        settingsEntryBtn.setGravity(Gravity.CENTER);
+        bindSurface(settingsEntryBtn, META, 14);
+        ImageView gearIcon = new ImageView(activity);
+        gearIcon.setImageBitmap(assetCache.assetBitmap("settings.png"));
+        gearIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        tintIcon(gearIcon);
+        int gearSize = u(16, 15);
+        settingsEntryBtn.addView(gearIcon, new LinearLayout.LayoutParams(gearSize, gearSize));
+        TextView settingsLabel = text("进入设置", 15, 14, INK, true);
+        LinearLayout.LayoutParams slParams = new LinearLayout.LayoutParams(-2, -2);
+        slParams.setMarginStart(r(6));
+        settingsEntryBtn.addView(settingsLabel, slParams);
+        settingsEntryBtn.setOnClickListener(view -> host.onOpenSettingsFromPicker());
+        LinearLayout.LayoutParams seParams = new LinearLayout.LayoutParams(-1, u(44, 42));
+        seParams.topMargin = r(10);
+        content.addView(settingsEntryBtn, seParams);
+
+        LinearLayout pickerBackBtn = new LinearLayout(activity);
+        pickerBackBtn.setOrientation(LinearLayout.HORIZONTAL);
+        pickerBackBtn.setGravity(Gravity.CENTER);
+        bindSurface(pickerBackBtn, PANEL, 14);
+        ImageView backIcon = new ImageView(activity);
+        backIcon.setImageBitmap(assetCache.assetBitmap("back.png"));
+        backIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        tintIcon(backIcon);
+        int backIconSize = u(18, 16);
+        pickerBackBtn.addView(backIcon, new LinearLayout.LayoutParams(backIconSize, backIconSize));
+        TextView backLabel = text("返回", 16, 14, INK, false);
+        LinearLayout.LayoutParams blParams = new LinearLayout.LayoutParams(-2, -2);
+        blParams.setMarginStart(r(6));
+        pickerBackBtn.addView(backLabel, blParams);
+        pickerBackBtn.setOnClickListener(view -> host.onVehiclePickerClosed());
+        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(-1, u(44, 42));
+        backParams.topMargin = r(8);
+        content.addView(pickerBackBtn, backParams);
+        return vehiclePickerScroll;
+    }
+
+    private void renderVehiclePicker(String activeId, String focusId) {
+        if (vehiclePickerList == null) return;
+        vehiclePickerList.removeAllViews();
         List<WatchProtocol.VehicleOption> options = host.availableVehicles();
-        if (options.size() < 2) return;
-        String activeId = host.activeVehicleId();
-        String[] labels = new String[options.size()];
+        String safeActive = activeId == null ? "" : activeId;
+        String safeFocus = focusId == null ? "" : focusId;
+        View focusedCard = null;
         for (int i = 0; i < options.size(); i++) {
-            labels[i] = options.get(i).pickerLabel(activeId);
+            WatchProtocol.VehicleOption opt = options.get(i);
+            boolean isActive = !safeActive.isEmpty() && safeActive.equals(opt.id());
+            boolean isFocused = !safeFocus.isEmpty() && safeFocus.equals(opt.id()) && !isActive;
+
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setMinimumHeight(u(54, 50));
+            card.setPadding(r(12), r(9), r(12), r(9));
+            themeStyles.bind(card, (target, palette) -> {
+                boolean day = palette == ThemeStyles.DAY;
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(r(14));
+                if (isActive) {
+                    bg.setColor(day ? Color.rgb(197, 232, 222) : Color.rgb(24, 58, 52));
+                    bg.setStroke(Math.max(1, r(1)), foreground(MINT, palette));
+                } else if (isFocused) {
+                    bg.setColor(day ? Color.rgb(220, 234, 252) : Color.rgb(24, 44, 72));
+                    bg.setStroke(Math.max(2, r(2)), day ? Color.rgb(37, 111, 240) : Color.rgb(92, 176, 255));
+                } else {
+                    bg.setColor(surfaceColor(META, palette));
+                }
+                target.setBackground(bg);
+            });
+
+            LinearLayout copyCol = new LinearLayout(activity);
+            copyCol.setOrientation(LinearLayout.VERTICAL);
+            String displayName = (opt.isTwoWheel() ? "[两轮] " : "")
+                    + (opt.name() == null || opt.name().isEmpty() ? "我的座驾" : opt.name());
+            TextView nameView = text(displayName, 15, 14, INK, true);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            copyCol.addView(nameView, new LinearLayout.LayoutParams(-1, -2));
+
+            StringBuilder sub = new StringBuilder();
+            if (opt.metric() != null && !opt.metric().isEmpty()) {
+                sub.append(opt.metric());
+            }
+            if (WatchProtocol.GUARD_TIER2_FUSED.equals(opt.guard())) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append("异车熔断");
+            } else if (WatchProtocol.GUARD_TIER3_CONFIRM.equals(opt.guard())) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append("待确认");
+            }
+            if (sub.length() > 0) {
+                TextView subView = text(sub.toString(), 12, 11, MUTED, false);
+                subView.setSingleLine(true);
+                subView.setEllipsize(TextUtils.TruncateAt.END);
+                copyCol.addView(subView, new LinearLayout.LayoutParams(-1, -2));
+            }
+            card.addView(copyCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            String badgeLabel = isActive ? "当前" : (isFocused ? "下一辆" : "切换");
+            TextView badge = text(badgeLabel, 11, 10, INK, true);
+            badge.setPadding(r(7), r(3), r(7), r(3));
+            themeStyles.bind(badge, (target, palette) -> {
+                boolean day = palette == ThemeStyles.DAY;
+                GradientDrawable pill = new GradientDrawable();
+                pill.setCornerRadius(r(9));
+                if (isActive) {
+                    pill.setColor(day ? Color.rgb(34, 128, 102) : Color.rgb(42, 124, 102));
+                    ((TextView) target).setTextColor(Color.rgb(244, 250, 248));
+                } else if (isFocused) {
+                    pill.setColor(day ? Color.rgb(37, 111, 240) : Color.rgb(41, 98, 168));
+                    ((TextView) target).setTextColor(Color.rgb(238, 246, 255));
+                } else {
+                    pill.setColor(surfaceColor(PANEL, palette));
+                    ((TextView) target).setTextColor(foreground(SUB_INK, palette));
+                }
+                target.setBackground(pill);
+            });
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, -2);
+            badgeParams.setMarginStart(r(8));
+            card.addView(badge, badgeParams);
+
+            card.setOnClickListener(v -> host.onSwitchVehicleRequested(opt.id(), opt.name()));
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+            cardParams.topMargin = r(8);
+            vehiclePickerList.addView(card, cardParams);
+            if (isFocused) {
+                focusedCard = card;
+            }
         }
-        AlertDialog dialog = new AlertDialog.Builder(themeStyles.dialogContext(activity))
-                .setTitle("切换车辆")
-                .setItems(labels, (d, index) -> {
-                    if (index >= 0 && index < options.size()) {
-                        WatchProtocol.VehicleOption target = options.get(index);
-                        host.onSwitchVehicleRequested(target.id(), target.name());
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-        ThemeDialogs.bindRotaryScroll(dialog, null);
+        if (focusedCard != null && vehiclePickerScroll != null) {
+            View targetCard = focusedCard;
+            vehiclePickerScroll.post(() -> {
+                if (vehiclePickerScroll != null && vehiclePickerScroll.getVisibility() == View.VISIBLE) {
+                    int scrollY = Math.max(0, targetCard.getTop() - r(24));
+                    vehiclePickerScroll.smoothScrollTo(0, scrollY);
+                }
+            });
+        }
     }
 
     private void bindVehicleTitleSwitchInteractions(TextView titleView) {
@@ -1340,6 +1587,7 @@ final class WatchDashboardViews {
         root.addView(homeShell, new FrameLayout.LayoutParams(-1, -1));
         root.addView(buildStartupScreen(), new FrameLayout.LayoutParams(-1, -1));
         root.addView(settingsScroll, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(buildVehiclePickerScreen(safeInset), new FrameLayout.LayoutParams(-1, -1));
         root.addView(confirmScreen, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout.LayoutParams toastParams = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
         toastParams.setMargins(safeInset, 0, safeInset, 0);
@@ -1422,7 +1670,9 @@ final class WatchDashboardViews {
         vehicleNameView.setSingleLine(true);
         vehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameView.setGravity(Gravity.CENTER);
-        if (roundScreen) vehicleNameView.setMaxWidth(r(196));
+        vehicleNameView.setMinimumHeight(u(34, 36));
+        vehicleNameView.setPadding(r(12), r(4), r(12), r(4));
+        if (roundScreen) vehicleNameView.setMaxWidth(r(212));
         bindVehicleTitleSwitchInteractions(vehicleNameView);
         mileageHeroGroup.addView(vehicleNameView, new LinearLayout.LayoutParams(-2, -2));
 
@@ -1640,7 +1890,9 @@ final class WatchDashboardViews {
         singleVehicleNameView.setSingleLine(true);
         singleVehicleNameView.setEllipsize(TextUtils.TruncateAt.END);
         singleVehicleNameView.setGravity(Gravity.CENTER);
-        if (roundScreen) singleVehicleNameView.setMaxWidth(r(196));
+        singleVehicleNameView.setMinimumHeight(u(32, 34));
+        singleVehicleNameView.setPadding(r(12), r(3), r(12), r(3));
+        if (roundScreen) singleVehicleNameView.setMaxWidth(r(208));
         singleVehicleNameView.setVisibility(View.GONE);
         bindVehicleTitleSwitchInteractions(singleVehicleNameView);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-2, -2);

@@ -4,6 +4,7 @@ import { localStorage } from '@zos/storage'
 import { Vibrator, VIBRATOR_SCENE_SHORT_LIGHT } from '@zos/sensor'
 import { setPageBrightTime, resetPageBrightTime } from '@zos/display'
 import { px } from '@zos/utils'
+import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
 import { createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
 
 function safeDeviceInfo() {
@@ -68,7 +69,8 @@ Page({
     callHandler: null,
     screenWidth: 480,
     screenHeight: 480,
-    isRound: true
+    isRound: true,
+    lastView: null
   },
 
   onInit() {
@@ -125,12 +127,47 @@ Page({
   },
 
   build() {
+    const self = this
+    try {
+      onGesture({
+        callback: function (evt) {
+          const ctrl = self.state.controller
+          const v = self.state.lastView
+          if (!ctrl || !v) return false
+          if (evt === GESTURE_LEFT) {
+            return !!ctrl.handleHomeLeftSwipe()
+          }
+          if (evt === GESTURE_RIGHT) {
+            if (v.confirmVisible) {
+              ctrl.dismissConfirm()
+              return true
+            }
+            if (v.vehiclePickerOpen) {
+              ctrl.closeVehiclePicker()
+              return true
+            }
+            if (v.themeEditorOpen) {
+              ctrl.closeThemeEditor()
+              return true
+            }
+            if (v.settingsOpen) {
+              ctrl.closeSettings()
+              return true
+            }
+          }
+          return false
+        }
+      })
+    } catch (_e) {}
     if (this.state.controller) {
       this.state.controller.onShow()
     }
   },
 
   onDestroy() {
+    try {
+      offGesture()
+    } catch (_e) {}
     const app = getApp()
     const globalData = (app && app._options && app._options.globalData) || (app && app.globalData) || {}
     if (globalData.messageBuilder && this.state.callHandler) {
@@ -162,6 +199,7 @@ Page({
   },
 
   renderView(v) {
+    this.state.lastView = v
     this.clearWidgets()
     const W = this.state.screenWidth
     const H = this.state.screenHeight
@@ -217,9 +255,9 @@ Page({
     if (v.showTitle !== false || v.canSwitchVehicles) {
       const titleWidget = this.track(createWidget(widget.TEXT, {
         x: sidePad,
-        y: cursorY,
+        y: cursorY - px(4),
         w: headerW,
-        h: px(32),
+        h: px(40),
         text: v.vehicleTitleDisplay || v.vehicleName,
         text_size: px(Math.round(24 * fontScale)),
         color: p.ink,
@@ -845,15 +883,15 @@ Page({
         w: contentW,
         h: cardH,
         radius: px(20),
-        color: car.active ? p.cardActive : p.cardBg
+        color: car.active ? p.cardActive : (car.focused ? p.cardPress : p.cardBg)
       }))
-      const tagW = px(74)
+      const tagW = px(82)
       const nameWidget = this.track(createWidget(widget.TEXT, {
         x: sidePad + px(16),
         y: y + px(10),
         w: contentW - tagW - px(28),
         h: px(30),
-        text: (car.active ? '✓ ' : '') + car.name,
+        text: (car.active ? '✓ ' : (car.focused ? '→ ' : '')) + car.name,
         text_size: px(21),
         color: p.ink,
         align_h: align.LEFT,
@@ -865,9 +903,9 @@ Page({
         y: y + px(10),
         w: tagW,
         h: px(30),
-        text: car.switching ? '切换中' : (car.active ? '当前' : '切换'),
+        text: car.switching ? '切换中' : (car.active ? '当前' : (car.focused ? '下一辆' : '切换')),
         text_size: px(18),
-        color: car.active ? p.accent : p.muted,
+        color: (car.active || car.focused) ? p.accent : p.muted,
         align_h: align.RIGHT,
         align_v: align.CENTER_V,
         text_style: text_style.ELLIPSIS
@@ -893,6 +931,21 @@ Page({
       subWidget.addEventListener(event.CLICK_UP, selectFn)
       y += cardH + px(10)
     }
+
+    this.track(createWidget(widget.BUTTON, {
+      x: sidePad,
+      y: y + px(4),
+      w: contentW,
+      h: px(52),
+      radius: px(18),
+      text: '⚙ 进入穿戴设置',
+      text_size: px(20),
+      color: p.ink,
+      normal_color: p.cardBg,
+      press_color: p.cardPress,
+      click_func: function () { ctrl.openSettingsFromPicker() }
+    }))
+    y += px(64)
 
     this.addBottomSpacer(y, W, isRound, p)
   },
