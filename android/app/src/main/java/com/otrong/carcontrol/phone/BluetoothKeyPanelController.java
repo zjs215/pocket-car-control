@@ -76,6 +76,7 @@ final class BluetoothKeyPanelController {
     private GalaxyUnlockProfileDialogs unlockProfileDialogs;
     private Runnable afterGalaxyPermissions;
     private boolean galaxyPermissionsGranted;
+    private BleRehearsalDialog rehearsal;
 
     BluetoothKeyPanelController(Activity activity, GarageApp app, SharedPreferences homeDisplay,
                                 ThemeDialogs dialogs, PhoneUiKit ui, int proximityRequestCode, Host host) {
@@ -450,6 +451,7 @@ final class BluetoothKeyPanelController {
         Button configure = ui.button("自动车锁方案", () -> showUnlockProfiles(backend, proximity), true);
         configure.setVisibility(View.GONE);
         ui.add(card, configure, 4);
+        ui.add(card, ui.button("蓝牙钥匙演练", () -> showRehearsal(backend, proximity), true), 4);
         ui.add(card, ui.button("蓝牙钥匙运行明细", () -> dialogs.builder()
                 .setTitle("蓝牙钥匙运行明细")
                 .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
@@ -589,6 +591,79 @@ final class BluetoothKeyPanelController {
             if (!reason.isEmpty()) return "已暂停 · " + reason;
         }
         return "监测中 · " + scan.label;
+    }
+
+    void stopRehearsal() {
+        if (rehearsal != null) rehearsal.dismiss();
+        rehearsal = null;
+    }
+
+    private boolean monitorRunning() {
+        GalaxyProximity key = app.loadedCarKey();
+        return (key != null && key.running()) || (app.lynkKey != null && app.lynkKey.run() != null)
+                || (app.genericKey != null && app.genericKey.run() != null);
+    }
+
+    private void showRehearsal(Backend backend, GalaxyProximity galaxy) {
+        String owner = app.activeVehicleId();
+        if (monitorRunning()) {
+            dialogs.builder().setTitle("请先停止自动监测")
+                    .setMessage("自动监测可能实际开锁或上锁。请先关掉监测，再开始演练。演练结束后由你决定何时恢复。")
+                    .setPositiveButton("知道了", null).show();
+            return;
+        }
+        dialogs.builder().setTitle("蓝牙钥匙演练")
+                .setMessage("从车外远处开始，停留几秒，走到车旁再离开。90 秒内仅扫描已绑定钥匙的广播，切到后台即结束。\n\n"
+                        + "使用“其他地点”方案，不获取位置，不连接钥匙，不执行车控。记录仅在本次页面显示。仅支持连接后读信号的钥匙可能收不到广播。")
+                .setNegativeButton("取消", null)
+                .setNeutralButton("示例回放", (dialog, which) -> {
+                    var demo = BleKeyRehearsal.example();
+                    dialogs.builder().setTitle("示例回放 · 合成信号").setMessage(demo.summary(30000))
+                            .setPositiveButton("关闭", null).show();
+                })
+                .setPositiveButton("开始现场演练", (dialog, which) -> startRehearsal(backend, galaxy, owner)).show();
+    }
+
+    private void startRehearsal(Backend backend, GalaxyProximity galaxy, String owner) {
+        if (owner.isEmpty() || !owner.equals(app.activeVehicleId()) || monitorRunning() || !host.isResumed()) {
+            Toast.makeText(activity, "请核对当前座驾并停止自动监测", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String address = switch (backend) {
+            case GALAXY -> galaxy.binding() == null ? "" : galaxy.binding().address();
+            case LYNK -> app.lynkKey.addressReviewed() ? app.lynkKey.address() : "";
+            case GENERIC -> app.genericKey.profileConfigured() ? app.genericKey.profile().activeScanAddress() : "";
+        };
+        if (!GalaxyKeyAddresses.isValidAddress(address)) {
+            Toast.makeText(activity, "请先绑定有明确蓝牙地址的本车钥匙，或使用示例回放", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!requestKeyPermissions(GalaxyKeyScan.missingPermissions(activity), () -> {
+            if (owner.equals(app.activeVehicleId())) showRehearsal(backend, galaxy);
+        })) return;
+        GalaxyUnlockProfiles profiles = switch (backend) {
+            case GALAXY -> galaxy.unlockProfiles();
+            case LYNK -> app.lynkKey.unlockProfiles();
+            case GENERIC -> app.genericKey.unlockProfiles();
+        };
+        var tuning = backend == Backend.GALAXY ? GalaxyProximityPolicy.Tuning.VEHICLE_TUNED
+                : GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT;
+        var session = new BleKeyRehearsal(SystemClock.elapsedRealtime(), profiles.defaults(), tuning);
+        stopRehearsal();
+        rehearsal = new BleRehearsalDialog(dialogs, session,
+                () -> host.isResumed() && !monitorRunning() && owner.equals(app.activeVehicleId()),
+                () -> new BleKeyRehearsal.Conditions(app.isArmed(),
+                        ProximityMonitorRuntime.isVehicleDriving(app.widgets, System.currentTimeMillis(), true),
+                        app.vehiclePluggedIn(), directionEnabled(backend, galaxy, true), directionEnabled(backend, galaxy, false)));
+        rehearsal.show(activity, address);
+    }
+
+    private boolean directionEnabled(Backend backend, GalaxyProximity galaxy, boolean unlock) {
+        return switch (backend) {
+            case GALAXY -> galaxy.enabled(unlock ? ControlDirection.UNLOCK : ControlDirection.LOCK);
+            case LYNK -> unlock ? app.lynkKey.unlock() : app.lynkKey.lock();
+            case GENERIC -> unlock ? app.genericKey.unlock() : app.genericKey.lock();
+        };
     }
 
     private void showOfficialAppKeepAliveGuide() {
