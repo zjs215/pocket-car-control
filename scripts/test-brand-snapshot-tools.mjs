@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   alphaSilhouetteAverage,
   computeIconDigest16,
@@ -252,7 +253,7 @@ function tmpDirSafe(p) {
 }
 
 test('replay synthesis: existing icon_buttons brand-packs compile cleanly into valid Schema 2 rules', () => {
-  const brandPacksDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../brand-packs');
+  const brandPacksDir = fileURLToPath(new URL('../brand-packs/', import.meta.url));
   const targets = ['byd.json', 'nio.json', 'onvo.json', 'leapmotor.json', 'voyah.json', 'gwm.json', 'changan.json', 'aion.json'];
   for (const file of targets) {
     const orig = JSON.parse(fs.readFileSync(path.join(brandPacksDir, file), 'utf8'));
