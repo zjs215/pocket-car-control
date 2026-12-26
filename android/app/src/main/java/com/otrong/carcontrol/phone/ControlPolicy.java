@@ -2,6 +2,9 @@ package com.otrong.carcontrol.phone;
 
 import android.appwidget.AppWidgetManager;
 
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
 /**
  * Pure-Java policy rules decoupling vehicle control authorization and voice dispatch from wearable links.
  */
@@ -79,6 +82,50 @@ final class ControlPolicy {
             return DisarmDecision.HOLD_GRACE;
         }
         return DisarmDecision.DISARM_NOW;
+    }
+
+    /** One bounded wait per widget binding. This can retain a record, never authorize dispatch. */
+    static final class SetupGrace {
+        private final BiConsumer<Runnable, Long> schedule;
+        private final Consumer<Runnable> cancel;
+        private final Runnable onExpiry;
+        private long deadline;
+        private Runnable pending;
+
+        SetupGrace(BiConsumer<Runnable, Long> schedule, Consumer<Runnable> cancel, Runnable onExpiry) {
+            this.schedule = schedule;
+            this.cancel = cancel;
+            this.onExpiry = onExpiry;
+        }
+
+        boolean pending() { return pending != null; }
+
+        boolean holding(long now) { return pending() && now < deadline; }
+
+        DisarmDecision evaluate(boolean saved, boolean armed, boolean deferred, boolean matchingSetup, long now) {
+            DisarmDecision decision = evaluateAutoDisarm(saved, armed, deferred, matchingSetup, deadline, now);
+            if (decision != DisarmDecision.HOLD_GRACE) {
+                clear();
+            } else if (!pending()) {
+                deadline = now + SETUP_DISARM_GRACE_MS;
+                pending = new Runnable() {
+                    @Override public void run() {
+                        if (pending != this) return;
+                        pending = null;
+                        deadline = 0L;
+                        onExpiry.run();
+                    }
+                };
+                schedule.accept(pending, SETUP_DISARM_GRACE_MS);
+            }
+            return decision;
+        }
+
+        void clear() {
+            if (pending()) cancel.accept(pending);
+            pending = null;
+            deadline = 0L;
+        }
     }
 
     static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,

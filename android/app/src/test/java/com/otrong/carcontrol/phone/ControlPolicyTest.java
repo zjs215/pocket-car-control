@@ -2,6 +2,9 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -65,11 +68,73 @@ public final class ControlPolicyTest {
         assertTrue(KeyMonitorRestartReceiver.shouldEnable(false, false, true));
     }
 
+    private final List<Runnable> pending = new ArrayList<>();
+    private int expirations;
+    private final ControlPolicy.SetupGrace grace = new ControlPolicy.SetupGrace((task, delay) -> {
+        assertEquals(30_000L, delay.longValue());
+        pending.add(task);
+    }, task -> assertTrue(pending.remove(task)), () -> expirations++);
+
+    @Test public void matchingColdStartWaitsOnceAndRecoversWithoutPermanentRevocation() {
+        assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
+                grace.evaluate(true, false, false, true, 1000));
+        Runnable old = pending.get(0);
+        assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
+                grace.evaluate(true, false, false, true, 18_000));
+        assertEquals(1, pending.size());
+        assertTrue(grace.holding(30_999));
+        assertFalse(grace.holding(31_000));
+        assertEquals(ControlPolicy.DisarmDecision.KEEP_ARMED,
+                grace.evaluate(true, true, false, false, 31_000));
+        assertTrue(pending.isEmpty());
+        old.run();
+        assertEquals(0, expirations);
+    }
+
+    @Test public void previousVehicleTimerCannotRevokeNextVehicleOrExtendItsDeadline() {
+        grace.evaluate(true, false, false, true, 1000);
+        Runnable old = pending.get(0);
+        grace.clear();
+        grace.evaluate(true, false, false, true, 20_000);
+        old.run();
+        assertEquals(0, expirations);
+        assertTrue(grace.holding(49_999));
+        assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
+                grace.evaluate(true, false, false, true, 50_000));
+        assertTrue(pending.isEmpty());
+    }
+
+    @Test public void timeoutWithoutNewFrameRechecksOnceAndManualRevokeCancelsIt() {
+        grace.evaluate(true, false, false, true, 1000);
+        Runnable timeout = pending.remove(0);
+        timeout.run();
+        timeout.run();
+        assertEquals(1, expirations);
+        assertFalse(grace.pending());
+        grace.evaluate(true, false, false, true, 40_000);
+        grace.clear();
+        assertTrue(pending.isEmpty());
+        assertFalse(grace.pending());
+    }
+
+    @Test public void mismatchedBindingNeverGetsGraceAndLossDuringWaitRevokesImmediately() {
+        assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
+                grace.evaluate(true, false, false, false, 1000));
+        assertTrue(pending.isEmpty());
+        grace.evaluate(true, false, false, true, 2000);
+        assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
+                grace.evaluate(true, false, false, false, 3000));
+        assertTrue(pending.isEmpty());
+        assertEquals(ControlPolicy.DisarmDecision.KEEP_ARMED,
+                grace.evaluate(true, false, true, false, 4000));
+        assertFalse(grace.pending());
+    }
+
     @Test public void holdsAutoDisarmDuringTransientWidgetColdStartFlickerAndDisarmsOnSustainedLogoutOrUnbind() {
         long t0 = 10_000L;
         long deadline = t0 + ControlPolicy.SETUP_DISARM_GRACE_MS;
 
-        // 1. Bound authorized card enters transient setup/cold-start frame -> HOLD_GRACE up to 15s
+        // 1. Bound authorized card enters transient setup/cold-start frame -> HOLD_GRACE up to 30s
         assertEquals(ControlPolicy.DisarmDecision.HOLD_GRACE,
                 ControlPolicy.evaluateAutoDisarm(true, false, false, true, 0L, t0));
         assertEquals(30_000L, ControlPolicy.SETUP_DISARM_GRACE_MS);
@@ -83,7 +148,7 @@ public final class ControlPolicyTest {
         assertEquals(ControlPolicy.DisarmDecision.KEEP_ARMED,
                 ControlPolicy.evaluateAutoDisarm(true, true, false, false, deadline, t0 + 2_000L));
 
-        // 3. Sustained logout beyond 15s grace window triggers DISARM_NOW
+        // 3. Sustained logout beyond 30s grace window triggers DISARM_NOW
         assertEquals(ControlPolicy.DisarmDecision.DISARM_NOW,
                 ControlPolicy.evaluateAutoDisarm(true, false, false, true, deadline, deadline));
 
