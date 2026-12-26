@@ -105,7 +105,20 @@ final class WearDialStudioDialog {
     private final Map<CarAction, BrandAdapter.Control> liveControls;
 
     private Button phoneScopeButton;
+    private Button rearScopeButton;
     private Button wearScopeButton;
+    private LinearLayout rearScreenCard;
+    private Switch rearEnabledSwitch;
+    private Switch rearPreviewPageSwitch;
+    private Switch phoneRearPreviewToggleSwitch;
+    private Switch rearDoubleTapSwitch;
+    private Switch rearAllowLockedSwitch;
+    private final List<Button> rearBgButtons = new ArrayList<>(3);
+    private boolean draftRearEnabled;
+    private boolean draftRearPreviewPage;
+    private boolean draftRearDoubleTap = true;
+    private boolean draftRearAllowLocked;
+    private XiaomiRearScreenModel.BackgroundStyle draftRearBgStyle = XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW;
     private LinearLayout wearableBezelRow;
     private final List<Button> wearableBezelButtons = new ArrayList<>(4);
     private MiniDialPreviewView previewView;
@@ -176,6 +189,15 @@ final class WearDialStudioDialog {
         this.activeScope = WearDialStudioModel.StudioScope.defaultFor(entrySource);
         this.wearableBezel = WearDialStudioModel.PreviewFrame.resolveWearableBezel(
                 app.wearDeviceMode(), app.connectedWearDevices());
+        XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
+        if (rearCtrl != null) {
+            XiaomiRearScreenModel.Config rearCfg = rearCtrl.currentConfig();
+            this.draftRearEnabled = rearCfg.enabled();
+            this.draftRearPreviewPage = rearCfg.previewPageEnabled();
+            this.draftRearDoubleTap = rearCfg.doubleTapConfirm();
+            this.draftRearAllowLocked = rearCfg.allowWhileLocked();
+            this.draftRearBgStyle = rearCfg.backgroundStyle();
+        }
         this.draftCarMode = profile.carMode();
         if (this.draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
             this.draftCarMode = WearDialConfig.CarMode.AUTO;
@@ -308,11 +330,17 @@ final class WearDialStudioDialog {
         phoneScopeButton = compactSegmentButton(
                 WearDialStudioModel.StudioScope.PHONE_COCKPIT.title,
                 () -> selectStudioScope(WearDialStudioModel.StudioScope.PHONE_COCKPIT));
+        rearScopeButton = compactSegmentButton(
+                WearDialStudioModel.StudioScope.REAR_SCREEN.title,
+                () -> selectStudioScope(WearDialStudioModel.StudioScope.REAR_SCREEN));
         wearScopeButton = compactSegmentButton(
                 WearDialStudioModel.StudioScope.WEARABLE_DIAL.title,
                 () -> selectStudioScope(WearDialStudioModel.StudioScope.WEARABLE_DIAL));
 
         bar.addView(phoneScopeButton, new LinearLayout.LayoutParams(0, ui.dp(36), 1f));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
+        midLp.setMarginStart(ui.dp(4));
+        bar.addView(rearScopeButton, midLp);
         LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
         rightLp.setMarginStart(ui.dp(4));
         bar.addView(wearScopeButton, rightLp);
@@ -394,7 +422,72 @@ final class WearDialStudioDialog {
                 PhoneUiKit.MINT,
                 false);
         phoneSyncHintCard.addView(syncNote);
+        phoneRearPreviewToggleSwitch = ui.styledSwitch("在座舱栏显示小米背屏卡片页");
+        ui.add(phoneSyncHintCard, buildInlineSwitchRow(
+                "在座舱栏并列显示「背屏卡片」第 3 页",
+                "小米 17 / 18 Pro 系列自动识别；其他机型开启后亦可在首页座舱栏右滑预览定制",
+                phoneRearPreviewToggleSwitch,
+                checked -> {
+                    draftRearPreviewPage = checked;
+                    refreshUiState();
+                }), 6);
         ui.add(container, phoneSyncHintCard, 0);
+
+        // 0B. Xiaomi 17/18 Pro Rear Screen Card Configuration (shown in REAR_SCREEN scope)
+        rearScreenCard = settingCard();
+        ui.add(rearScreenCard, ui.text("小米 17 / 18 Pro 背屏卡片", 13, PhoneUiKit.INK, true), 0);
+        rearEnabledSwitch = ui.styledSwitch("常驻背屏车控卡");
+        ui.add(rearScreenCard, buildInlineSwitchRow(
+                "常驻背屏车控卡",
+                "联动原生妙享/百变背屏卡片与息屏显示，支持反扣桌面快捷控车",
+                rearEnabledSwitch,
+                checked -> {
+                    draftRearEnabled = checked;
+                    refreshUiState();
+                }), 8);
+        rearPreviewPageSwitch = ui.styledSwitch("在首页座舱栏显示背屏页");
+        ui.add(rearScreenCard, buildInlineSwitchRow(
+                "在首页座舱栏并列显示第 3 页",
+                "与「原生座舱」「官方卡片」同栏左右滑动切换",
+                rearPreviewPageSwitch,
+                checked -> {
+                    draftRearPreviewPage = checked;
+                    refreshUiState();
+                }), 8);
+        rearDoubleTapSwitch = ui.styledSwitch("防误触双击确认");
+        ui.add(rearScreenCard, buildInlineSwitchRow(
+                "防误触双击确认（推荐）",
+                "背屏点按控车键后 3.5 秒内再点一次才下发，防止手机反扣桌面误触",
+                rearDoubleTapSwitch,
+                checked -> {
+                    draftRearDoubleTap = checked;
+                    refreshUiState();
+                }), 8);
+        rearAllowLockedSwitch = ui.styledSwitch("锁屏允许背屏直控");
+        ui.add(rearScreenCard, buildInlineSwitchRow(
+                "锁屏允许背屏直控",
+                "支持后台直控的品牌无需翻转解锁主屏（需配合双击防误触使用）",
+                rearAllowLockedSwitch,
+                checked -> {
+                    draftRearAllowLocked = checked;
+                    refreshUiState();
+                }), 8);
+        ui.add(rearScreenCard, ui.text("背屏底色风格", 12, PhoneUiKit.MUTED, false), 8);
+        LinearLayout rearBgRow = ui.row();
+        XiaomiRearScreenModel.BackgroundStyle[] bgStyles = XiaomiRearScreenModel.BackgroundStyle.values();
+        for (int i = 0; i < bgStyles.length; i++) {
+            XiaomiRearScreenModel.BackgroundStyle st = bgStyles[i];
+            Button pill = compactPillButton(st.label, () -> {
+                draftRearBgStyle = st;
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            rearBgRow.addView(pill, lp);
+            rearBgButtons.add(pill);
+        }
+        ui.add(rearScreenCard, rearBgRow, 6);
+        ui.add(container, rearScreenCard, 8);
 
         // 1. Wearable-only Layout & Screen Space Card (Dual-Page vs Single-Page + Wear Settings Button + Minimal Meta)
         wearSpaceCard = settingCard();
@@ -832,6 +925,14 @@ final class WearDialStudioDialog {
         if (draftCarMode == WearDialConfig.CarMode.CUSTOM && !hasSavedCustomImage()) {
             draftCarMode = WearDialConfig.CarMode.AUTO;
         }
+        XiaomiRearCardController rearCtrl = app.xiaomiRearCard();
+        if (rearCtrl != null) {
+            rearCtrl.setPreviewPageEnabled(draftRearPreviewPage);
+            rearCtrl.setDoubleTapConfirm(draftRearDoubleTap);
+            rearCtrl.setAllowWhileLocked(draftRearAllowLocked);
+            rearCtrl.setBackgroundStyle(draftRearBgStyle);
+            rearCtrl.setEnabled(draftRearEnabled);
+        }
 
         List<String> orderIds = new ArrayList<>(draftOrder.size());
         if (!draftOrder.equals(defaultOrder) || !draftHidden.isEmpty() || !draftLabels.isEmpty()) {
@@ -1246,9 +1347,19 @@ final class WearDialStudioDialog {
         syncingControls = true;
         try {
             boolean isPhoneScope = activeScope == WearDialStudioModel.StudioScope.PHONE_COCKPIT;
+            boolean isRearScope = activeScope == WearDialStudioModel.StudioScope.REAR_SCREEN;
+            boolean isWearScope = activeScope == WearDialStudioModel.StudioScope.WEARABLE_DIAL;
+            boolean showRearTab = isRearScope
+                    || draftRearEnabled
+                    || draftRearPreviewPage
+                    || (app.xiaomiRearCard() != null && app.xiaomiRearCard().shouldShowStudioRearScope());
             if (phoneScopeButton != null && wearScopeButton != null) {
                 phoneScopeButton.setActivated(isPhoneScope);
-                wearScopeButton.setActivated(!isPhoneScope);
+                wearScopeButton.setActivated(isWearScope);
+                if (rearScopeButton != null) {
+                    rearScopeButton.setVisibility(showRearTab ? View.VISIBLE : View.GONE);
+                    rearScopeButton.setActivated(isRearScope);
+                }
             }
 
             if (onlineSyncBadgeView != null) {
@@ -1262,7 +1373,7 @@ final class WearDialStudioDialog {
             }
 
             if (wearableBezelRow != null) {
-                wearableBezelRow.setVisibility(isPhoneScope ? View.GONE : View.VISIBLE);
+                wearableBezelRow.setVisibility(isWearScope ? View.VISIBLE : View.GONE);
             }
             List<WearDialStudioModel.PreviewFrame> bezels = WearDialStudioModel.PreviewFrame.wearableBezels();
             for (int i = 0; i < wearableBezelButtons.size() && i < bezels.size(); i++) {
@@ -1278,15 +1389,32 @@ final class WearDialStudioDialog {
                 }
             }
 
-            // Filter phone-effective vs wearable-only configuration cards
+            // Filter phone-effective, rear-screen, and wearable-only configuration cards
             if (phoneSyncHintCard != null) {
                 phoneSyncHintCard.setVisibility(isPhoneScope ? View.VISIBLE : View.GONE);
             }
+            if (phoneRearPreviewToggleSwitch != null) {
+                phoneRearPreviewToggleSwitch.setChecked(draftRearPreviewPage);
+            }
+            if (rearScreenCard != null) {
+                rearScreenCard.setVisibility(isRearScope ? View.VISIBLE : View.GONE);
+            }
+            if (rearEnabledSwitch != null) rearEnabledSwitch.setChecked(draftRearEnabled);
+            if (rearPreviewPageSwitch != null) rearPreviewPageSwitch.setChecked(draftRearPreviewPage);
+            if (rearDoubleTapSwitch != null) rearDoubleTapSwitch.setChecked(draftRearDoubleTap);
+            if (rearAllowLockedSwitch != null) rearAllowLockedSwitch.setChecked(draftRearAllowLocked);
+            XiaomiRearScreenModel.BackgroundStyle[] bgStyles = XiaomiRearScreenModel.BackgroundStyle.values();
+            for (int i = 0; i < rearBgButtons.size() && i < bgStyles.length; i++) {
+                rearBgButtons.get(i).setActivated(bgStyles[i] == draftRearBgStyle);
+            }
             if (wearSpaceCard != null) {
-                wearSpaceCard.setVisibility(isPhoneScope ? View.GONE : View.VISIBLE);
+                wearSpaceCard.setVisibility(isWearScope ? View.VISIBLE : View.GONE);
             }
             if (wearTypographyPresetCard != null) {
-                wearTypographyPresetCard.setVisibility(isPhoneScope ? View.GONE : View.VISIBLE);
+                wearTypographyPresetCard.setVisibility(isWearScope ? View.VISIBLE : View.GONE);
+            }
+            if (controlSlotsCard != null) {
+                controlSlotsCard.setVisibility(isRearScope ? View.GONE : View.VISIBLE);
             }
 
             if (twoPageSplitButton != null && singlePageScrollButton != null) {
@@ -1303,7 +1431,9 @@ final class WearDialStudioDialog {
             boolean showCar = !draftCarMode.disablesCarImage()
                     && previewCar != null && !previewCar.isRecycled() && previewCar.getWidth() > 0;
             if (viewportCaptionView != null) {
-                if (isPhoneScope) {
+                if (isRearScope) {
+                    viewportCaptionView.setText("车图、主指标与车名同步应用于小米 17/18 Pro 背屏卡片");
+                } else if (isPhoneScope) {
                     viewportCaptionView.setText(WearDialStudioModel.INTERACTIVE_HOTSPOT_CAPTION);
                 } else {
                     WearDialStudioModel.DualScreenPreviewSpec dualSpec =

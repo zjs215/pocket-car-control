@@ -1,0 +1,410 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Xiaomi 17 Pro / 18 Pro native rear-screen interactive card (miui.rear.rv).
+     CRITICAL RULES (com.xiaomi.subscreencenter AppCompat RemoteViews inflation):
+     1. Framework views MUST use fully qualified class names (<android.widget.ImageView>, <android.widget.TextView>)
+        so AppCompat does not substitute AppCompatImageView/AppCompatTextView and crash subscreencenter.
+     2. Left 105dp clears the dual-lens rear camera cutout (296px @ 450dpi on 976x596 rear display).
+     3. Layered RelativeLayout lets top telemetry span full safe width without ellipsis folding while giving
+        the vehicle silhouette an enlarged 158x78dp showcase stage below Xiaomi's top-right clock pill. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/xiaomi_rear_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF070C14">
+
+    <android.widget.ImageView
+        android:id="@+id/xiaomi_rear_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <RelativeLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginStart="105dp"
+        android:paddingStart="11dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="9dp">
+
+        <!-- Bottom 3 icon+state quick-action squircles + 1 compact refresh squircle (46dp touch targets) -->
+        <LinearLayout
+            android:id="@+id/xiaomi_rear_button_row"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_alignParentBottom="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Slot 0 -->
+            <FrameLayout
+                android:id="@+id/xiaomi_rear_slot0_wrap"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_bg_idle"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_bg_active"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_bg_warn"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_warn"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_bg_dim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_dim"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_dot_active"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot0_dot_warn"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_warn"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingStart="2dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="3dp">
+
+                    <android.widget.ImageView
+                        android:id="@+id/xiaomi_rear_slot0_icon"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:scaleType="fitCenter" />
+
+                    <android.widget.TextView
+                        android:id="@+id/xiaomi_rear_slot0_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:autoSizeMaxTextSize="9.5sp"
+                        android:autoSizeMinTextSize="7.5sp"
+                        android:autoSizeStepGranularity="0.5sp"
+                        android:autoSizeTextType="uniform"
+                        android:ellipsize="end"
+                        android:fontVariationSettings="'wght' 600"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="#F2FFFFFF"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Slot 1 -->
+            <FrameLayout
+                android:id="@+id/xiaomi_rear_slot1_wrap"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_bg_idle"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_bg_active"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_bg_warn"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_warn"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_bg_dim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_dim"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_dot_active"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot1_dot_warn"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_warn"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingStart="2dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="3dp">
+
+                    <android.widget.ImageView
+                        android:id="@+id/xiaomi_rear_slot1_icon"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:scaleType="fitCenter" />
+
+                    <android.widget.TextView
+                        android:id="@+id/xiaomi_rear_slot1_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:autoSizeMaxTextSize="9.5sp"
+                        android:autoSizeMinTextSize="7.5sp"
+                        android:autoSizeStepGranularity="0.5sp"
+                        android:autoSizeTextType="uniform"
+                        android:ellipsize="end"
+                        android:fontVariationSettings="'wght' 600"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="#F2FFFFFF"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Slot 2 -->
+            <FrameLayout
+                android:id="@+id/xiaomi_rear_slot2_wrap"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_bg_idle"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_bg_active"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_bg_warn"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_warn"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_bg_dim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_xiaomi_rear_pill_dim"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_dot_active"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_active"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/xiaomi_rear_slot2_dot_warn"
+                    android:layout_width="4.5dp"
+                    android:layout_height="4.5dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_xiaomi_rear_dot_warn"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingStart="2dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="3dp">
+
+                    <android.widget.ImageView
+                        android:id="@+id/xiaomi_rear_slot2_icon"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:scaleType="fitCenter" />
+
+                    <android.widget.TextView
+                        android:id="@+id/xiaomi_rear_slot2_label"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:autoSizeMaxTextSize="9.5sp"
+                        android:autoSizeMinTextSize="7.5sp"
+                        android:autoSizeStepGranularity="0.5sp"
+                        android:autoSizeTextType="uniform"
+                        android:ellipsize="end"
+                        android:fontVariationSettings="'wght' 600"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="#F2FFFFFF"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Compact Refresh squircle -->
+            <FrameLayout
+                android:id="@+id/xiaomi_rear_refresh_btn"
+                android:layout_width="44dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_xiaomi_rear_pill">
+
+                <android.widget.ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="刷新车况"
+                    android:src="@drawable/ic_rear_refresh" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <!-- Enlarged vehicle showcase (158x78dp, ~3.7x visual area) anchored above dock & below top-right clock pill -->
+        <android.widget.ImageView
+            android:id="@+id/xiaomi_rear_car_image"
+            android:layout_width="158dp"
+            android:layout_height="78dp"
+            android:layout_above="@id/xiaomi_rear_button_row"
+            android:layout_alignParentEnd="true"
+            android:layout_marginBottom="3dp"
+            android:importantForAccessibility="no"
+            android:scaleType="fitEnd" />
+
+        <!-- Full-width top telemetry stack layered above car hood so hero text never folds into ellipsis -->
+        <LinearLayout
+            android:id="@+id/xiaomi_rear_header_block"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
+            android:orientation="vertical">
+
+            <android.widget.TextView
+                android:id="@+id/xiaomi_rear_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="58dp"
+                android:ellipsize="end"
+                android:fontVariationSettings="'wght' 600"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:shadowColor="#80000000"
+                android:shadowDy="1"
+                android:shadowRadius="6"
+                android:singleLine="true"
+                android:textColor="#E6FFFFFF"
+                android:textSize="13sp" />
+
+            <android.widget.TextView
+                android:id="@+id/xiaomi_rear_hero"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1.5dp"
+                android:layout_marginEnd="4dp"
+                android:autoSizeMaxTextSize="20sp"
+                android:autoSizeMinTextSize="14sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:fontFeatureSettings="tnum"
+                android:fontVariationSettings="'wght' 700"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:shadowColor="#80000000"
+                android:shadowDy="1"
+                android:shadowRadius="8"
+                android:singleLine="true"
+                android:textColor="#FFFFFFFF"
+                android:textSize="20sp" />
+
+            <android.widget.TextView
+                android:id="@+id/xiaomi_rear_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:shadowColor="#99000000"
+                android:shadowDy="1"
+                android:shadowRadius="6"
+                android:singleLine="true"
+                android:textColor="#B8FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </RelativeLayout>
+</FrameLayout>

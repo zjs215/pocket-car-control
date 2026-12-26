@@ -1,0 +1,1101 @@
+package com.otrong.carcontrol.phone;
+
+import android.annotation.SuppressLint;
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.view.View;
+import android.widget.RemoteViews;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Xiaomi 17 Pro / 18 Pro native rear-screen car control card controller.
+ *
+ * <p>Posts and updates an ongoing notification enriched with {@code miui.rear.param}
+ * ({@code live_update_progress}), {@code miui.rear.rv}, and {@code miui.rear.rvAOD} so
+ * {@code com.xiaomi.subscreencenter} renders our interactive car card directly inside Xiaomi's
+ * native rear-screen card panel and AOD.
+ *
+ * <p>Strict architecture guarantees:
+ * <ul>
+ *   <li>Never detaches or moves {@link PhoneCockpitCard.KeepAliveWidgetContainer};</li>
+ *   <li>Reads car thumbnails &amp; official control icons strictly from {@link CustomCarImageStore},
+ *       {@link GarageApp#cockpitOfficialCarImage()}, and
+ *       {@link GalaxyWidgets#retainedDisplayControlIconsReuseTheme(Map)} (never mutating
+ *       {@link GalaxyWidgets#carImage()});</li>
+ *   <li>Enforces arming, {@link VehicleIdentityAnchor} anti-crossover fuses, lockscreen policy,
+ *       and 3.5-second double-tap anti-mistouch confirmation.</li>
+ * </ul>
+ */
+final class XiaomiRearCardController {
+
+    static final int NOTIFICATION_ID = 70588;
+    private static final String CHANNEL_ID = "xiaomi_rear_cockpit_card";
+    private static final long FEEDBACK_DISPLAY_MS = 4_000L;
+
+    private record SlotViewIds(
+            int wrapId,
+            int bgIdleId,
+            int bgActiveId,
+            int bgWarnId,
+            int bgDimId,
+            int dotActiveId,
+            int dotWarnId,
+            int iconId,
+            int labelId) {}
+
+    private static final SlotViewIds[] SLOT_VIEW_IDS = {
+            new SlotViewIds(
+                    R.id.xiaomi_rear_slot0_wrap,
+                    R.id.xiaomi_rear_slot0_bg_idle,
+                    R.id.xiaomi_rear_slot0_bg_active,
+                    R.id.xiaomi_rear_slot0_bg_warn,
+                    R.id.xiaomi_rear_slot0_bg_dim,
+                    R.id.xiaomi_rear_slot0_dot_active,
+                    R.id.xiaomi_rear_slot0_dot_warn,
+                    R.id.xiaomi_rear_slot0_icon,
+                    R.id.xiaomi_rear_slot0_label),
+            new SlotViewIds(
+                    R.id.xiaomi_rear_slot1_wrap,
+                    R.id.xiaomi_rear_slot1_bg_idle,
+                    R.id.xiaomi_rear_slot1_bg_active,
+                    R.id.xiaomi_rear_slot1_bg_warn,
+                    R.id.xiaomi_rear_slot1_bg_dim,
+                    R.id.xiaomi_rear_slot1_dot_active,
+                    R.id.xiaomi_rear_slot1_dot_warn,
+                    R.id.xiaomi_rear_slot1_icon,
+                    R.id.xiaomi_rear_slot1_label),
+            new SlotViewIds(
+                    R.id.xiaomi_rear_slot2_wrap,
+                    R.id.xiaomi_rear_slot2_bg_idle,
+                    R.id.xiaomi_rear_slot2_bg_active,
+                    R.id.xiaomi_rear_slot2_bg_warn,
+                    R.id.xiaomi_rear_slot2_bg_dim,
+                    R.id.xiaomi_rear_slot2_dot_active,
+                    R.id.xiaomi_rear_slot2_dot_warn,
+                    R.id.xiaomi_rear_slot2_icon,
+                    R.id.xiaomi_rear_slot2_label)
+    };
+
+    private final GarageApp app;
+    private final Handler main;
+    private final SharedPreferences rearPrefs;
+    private final XiaomiRearDisplayHelper displayHelper;
+    private final XiaomiRearScreenModel.DoubleTapGate doubleTapGate = new XiaomiRearScreenModel.DoubleTapGate();
+
+    private XiaomiRearScreenModel.CardSnapshotKey lastPostedKey;
+    private boolean notificationPosted;
+    private boolean userSwipedShadeDismissed;
+    private String dismissedForVehicleScope = "";
+    private String transientFeedback = "";
+
+    private String cachedThumbKey = "";
+    private Bitmap cachedThumbBitmap;
+    private int cachedDominantColor = 0xFF0D6EFD;
+    private XiaomiRearScreenModel.BackgroundStyle cachedBgStyle;
+    private int cachedBgSeedColor;
+    private Bitmap cachedBgBitmap;
+
+    private String cachedIconsScope = "";
+    private final Map<String, String> cachedOfficialIconHashes = new LinkedHashMap<>();
+    private final Map<String, Bitmap> cachedNightOfficialIconBitmaps = new LinkedHashMap<>();
+
+    private List<PhoneCockpitCard.TileModel> lastResolvedSlots = List.of();
+
+    private final Runnable clearDoubleTapRunnable = () -> {
+        doubleTapGate.clear();
+        syncNow(true);
+    };
+
+    private final Runnable clearFeedbackRunnable = () -> {
+        transientFeedback = "";
+        syncNow(false);
+    };
+
+    XiaomiRearCardController(GarageApp app, Handler main) {
+        this.app = app;
+        this.main = main;
+        this.rearPrefs = app.getSharedPreferences(XiaomiRearScreenModel.PREFS_NAME, Context.MODE_PRIVATE);
+        this.displayHelper = new XiaomiRearDisplayHelper(app, main, () -> {
+            if (isEnabled() && displayHelper().isRearDisplayInteractive()) {
+                syncNow(false);
+            }
+        });
+        if (isEnabled() || XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND)) {
+            this.displayHelper.startListening();
+        }
+    }
+
+    XiaomiRearDisplayHelper displayHelper() {
+        return displayHelper;
+    }
+
+    SharedPreferences prefs() {
+        return rearPrefs;
+    }
+
+    String currentVehicleScope() {
+        String brandId = app.brand == null ? "GALAXY" : app.brand.id;
+        String vehId = app.activeVehicleId();
+        return (vehId == null || vehId.isBlank()) ? brandId : (brandId + "#" + vehId);
+    }
+
+    XiaomiRearScreenModel.Config currentConfig() {
+        return XiaomiRearScreenModel.loadConfig(rearPrefs, currentVehicleScope());
+    }
+
+    boolean isEnabled() {
+        return rearPrefs.getBoolean(XiaomiRearScreenModel.KEY_ENABLED, false);
+    }
+
+    boolean isActive() {
+        return isEnabled() && app.widgets != null && app.widgets.primary() != null;
+    }
+
+    boolean shouldShowStageThirdPage() {
+        XiaomiRearScreenModel.Config cfg = currentConfig();
+        return XiaomiRearScreenModel.shouldShowStageThirdPage(
+                displayHelper.hasHardwareRearDisplay(),
+                cfg.enabled(),
+                cfg.previewPageEnabled());
+    }
+
+    boolean shouldShowStudioRearScope() {
+        XiaomiRearScreenModel.Config cfg = currentConfig();
+        return XiaomiRearScreenModel.shouldShowStudioRearScope(
+                XiaomiRearScreenModel.isXiaomiManufacturer(Build.MANUFACTURER, Build.BRAND),
+                displayHelper.hasHardwareRearDisplay(),
+                cfg.enabled(),
+                cfg.previewPageEnabled());
+    }
+
+    void setEnabled(boolean enabled) {
+        XiaomiRearScreenModel.saveEnabled(rearPrefs, enabled);
+        userSwipedShadeDismissed = false;
+        doubleTapGate.clear();
+        transientFeedback = "";
+        if (enabled) {
+            displayHelper.startListening();
+            syncNow(true);
+        } else {
+            withdrawNotification();
+        }
+        app.changed();
+    }
+
+    void setPreviewPageEnabled(boolean previewEnabled) {
+        XiaomiRearScreenModel.savePreviewPageEnabled(rearPrefs, previewEnabled);
+        if (previewEnabled) {
+            displayHelper.startListening();
+        }
+        app.changed();
+    }
+
+    void setDoubleTapConfirm(boolean doubleTap) {
+        XiaomiRearScreenModel.saveDoubleTapConfirm(rearPrefs, doubleTap);
+        doubleTapGate.clear();
+        syncNow(true);
+    }
+
+    void setAllowWhileLocked(boolean allowLocked) {
+        XiaomiRearScreenModel.saveAllowWhileLocked(rearPrefs, allowLocked);
+        syncNow(true);
+    }
+
+    void setBackgroundStyle(XiaomiRearScreenModel.BackgroundStyle style) {
+        XiaomiRearScreenModel.saveBackgroundStyle(rearPrefs, style);
+        syncNow(true);
+    }
+
+    void setPreferredSlots(List<CarAction> slots) {
+        XiaomiRearScreenModel.savePreferredSlots(rearPrefs, currentVehicleScope(), slots);
+        doubleTapGate.clear();
+        syncNow(true);
+    }
+
+    void onAppStateChanged() {
+        if (!isEnabled()) {
+            if (notificationPosted) {
+                withdrawNotification();
+            }
+            return;
+        }
+        syncNow(false);
+    }
+
+    Bitmap currentPreviewCarBitmap(WearDialConfig.CarMode carMode) {
+        return resolveScaledSoftwareCarThumbnail(carMode);
+    }
+
+    int currentPreviewAccentColor(WearDialConfig.CarMode carMode) {
+        resolveScaledSoftwareCarThumbnail(carMode);
+        return cachedDominantColor;
+    }
+
+    Map<String, Bitmap> currentPreviewOfficialControlIcons() {
+        Map<CarAction, BrandAdapter.Control> controls = app.widgets == null ? Map.of() : app.widgets.resolve();
+        boolean busy = app.actions != null && app.actions.controlPause() != ActionRouter.ControlPause.NONE;
+        return resolveNightAdaptedOfficialControlIcons(controls, busy);
+    }
+
+    void handleBroadcastIntent(Intent intent) {
+        String action = intent.getAction();
+        if (action == null) return;
+        if (XiaomiRearActionReceiver.ACTION_DISMISSED.equals(action)) {
+            notificationPosted = false;
+            lastPostedKey = null;
+            userSwipedShadeDismissed = true;
+            dismissedForVehicleScope = currentVehicleScope();
+            return;
+        }
+        if (!isEnabled()) return;
+        if (XiaomiRearActionReceiver.ACTION_REFRESH.equals(action)) {
+            triggerRearRefresh();
+            return;
+        }
+        int slotIdx = switch (action) {
+            case XiaomiRearActionReceiver.ACTION_SLOT_0 -> 0;
+            case XiaomiRearActionReceiver.ACTION_SLOT_1 -> 1;
+            case XiaomiRearActionReceiver.ACTION_SLOT_2 -> 2;
+            default -> -1;
+        };
+        if (slotIdx >= 0) {
+            triggerRearSlot(slotIdx);
+        }
+    }
+
+    private void triggerRearRefresh() {
+        doubleTapGate.clear();
+        main.removeCallbacks(clearDoubleTapRunnable);
+        if (app.widgets == null || app.widgets.primary() == null) {
+            showTransientFeedback("请先在主屏绑定官方小组件");
+            return;
+        }
+        if (app.brand != null && app.brand.readOnly()) {
+            showTransientFeedback("当前品牌为只读车况卡片");
+            return;
+        }
+        showTransientFeedback("正在请求刷新车况…");
+        app.actions.refresh((state, note) -> {
+            if ("refreshed".equals(state)) {
+                showTransientFeedback("车况已刷新");
+            } else if (note != null && !note.trim().isEmpty()) {
+                showTransientFeedback(note.trim());
+            } else {
+                showTransientFeedback("已触发刷新，请核对车况");
+            }
+        });
+    }
+
+    private void triggerRearSlot(int slotIndex) {
+        if (app.widgets == null || app.widgets.primary() == null || app.brand == null || app.brand.readOnly()) {
+            showTransientFeedback("当前未绑定可控车辆小组件");
+            return;
+        }
+        if (!app.isArmed()) {
+            showTransientFeedback("请翻转主屏开启「允许车控」");
+            return;
+        }
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        if (!antiCrossover.allowRemoteControl()) {
+            showTransientFeedback("防串车保护中 · 请在主屏确认当前车辆");
+            return;
+        }
+
+        XiaomiRearScreenModel.Config cfg = currentConfig();
+        KeyguardManager km = app.getSystemService(KeyguardManager.class);
+        boolean deviceLocked = km != null && (km.isKeyguardLocked() || km.isDeviceLocked());
+        if (deviceLocked && !cfg.allowWhileLocked()) {
+            showTransientFeedback("锁屏保护中 · 请解锁或开启背屏锁屏直控");
+            return;
+        }
+
+        List<PhoneCockpitCard.TileModel> slots = this.lastResolvedSlots;
+        if (slotIndex < 0 || slotIndex >= slots.size()) {
+            showTransientFeedback("该槽位暂未映射车控功能");
+            return;
+        }
+        PhoneCockpitCard.TileModel tile = slots.get(slotIndex);
+        if (tile == null || tile.slotAction() == null) return;
+
+        Map<CarAction, BrandAdapter.Control> live = app.widgets.resolve();
+        BrandAdapter.Control selected = live.get(tile.slotAction());
+        boolean stateCheck = app.actions.confirmations.switchStateCheckEnabled();
+        boolean usable = selected != null && selected.target() != null
+                && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
+        if (!usable) {
+            String reason = (tile.blockedReason() == null || tile.blockedReason().isEmpty())
+                    ? "该按键暂不可用，请点右侧刷新"
+                    : tile.blockedReason();
+            showTransientFeedback(reason);
+            return;
+        }
+
+        long nowElapsed = SystemClock.elapsedRealtime();
+        XiaomiRearScreenModel.TapOutcome tapOutcome = doubleTapGate.onSlotTapped(
+                tile.slotAction(), currentVehicleScope(), cfg.doubleTapConfirm(), nowElapsed);
+        if (tapOutcome == XiaomiRearScreenModel.TapOutcome.ARMED_WAIT_SECOND_TAP) {
+            main.removeCallbacks(clearDoubleTapRunnable);
+            main.postDelayed(clearDoubleTapRunnable, XiaomiRearScreenModel.DOUBLE_TAP_WINDOW_MS + 60L);
+            syncNow(true);
+            return;
+        }
+
+        main.removeCallbacks(clearDoubleTapRunnable);
+        BrandConfig brand = app.brand;
+        String rawLiVehicle = (brand.externalControl() && brand.ownerButtons == null) ? app.widgets.liVehicle() : "";
+        showTransientFeedback("正在执行「" + tile.label() + "」…");
+        app.actions.confirmPhoneCockpitOnPhone(
+                brand,
+                tile.slotAction(),
+                selected,
+                () -> app.isArmed()
+                        && (!deviceLocked || cfg.allowWhileLocked())
+                        && (!brand.externalControl()
+                                || brand.ownerButtons != null
+                                || rawLiVehicle.equals(app.widgets.liVehicle())),
+                (state, note) -> {
+                    String msg;
+                    if ("dispatched".equals(state)) {
+                        msg = "已发送「" + tile.label() + "」指令";
+                    } else if (note != null && !note.trim().isEmpty()) {
+                        msg = note.trim();
+                    } else {
+                        msg = tile.label() + " · " + state;
+                    }
+                    showTransientFeedback(msg);
+                    app.changed();
+                });
+    }
+
+    private void showTransientFeedback(String text) {
+        this.transientFeedback = text == null ? "" : text;
+        main.removeCallbacks(clearFeedbackRunnable);
+        if (!this.transientFeedback.isEmpty()) {
+            main.postDelayed(clearFeedbackRunnable, FEEDBACK_DISPLAY_MS);
+        }
+        syncNow(true);
+    }
+
+    PhoneCockpitCard.Model compileCurrentCockpitModel() {
+        return compileCurrentCockpitModel(app.widgets == null ? Map.of() : app.widgets.resolve());
+    }
+
+    private PhoneCockpitCard.Model compileCurrentCockpitModel(Map<CarAction, BrandAdapter.Control> controls) {
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        if (card == null) return null;
+        VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
+        String rawOfficialName = app.widgets.officialCardVehicleName();
+        String officialName = antiCrossover.allowCacheWrite() ? rawOfficialName : "";
+        VehicleStatus reading = app.cockpitEffectiveReading(antiCrossover);
+        Map<CarAction, BrandAdapter.Control> safeControls = controls == null ? Map.of() : controls;
+        boolean busy = app.actions != null && app.actions.controlPause() != ActionRouter.ControlPause.NONE;
+        boolean stateCheck = app.actions == null || app.actions.confirmations.switchStateCheckEnabled();
+        return PhoneCockpitCard.compileModel(
+                app.brand,
+                app.vehicleName(),
+                officialName,
+                reading,
+                app.wearDialSnapshot(),
+                safeControls,
+                app.isArmed(),
+                busy,
+                stateCheck,
+                List.of(),
+                antiCrossover);
+    }
+
+    @SuppressLint("MissingPermission")
+    void syncNow(boolean forceUrgent) {
+        if (!isEnabled()) {
+            withdrawNotification();
+            return;
+        }
+        if (!XiaomiRearDisplayHelper.canPostNotifications(app)) {
+            notificationPosted = false;
+            lastPostedKey = null;
+            return;
+        }
+        Map<CarAction, BrandAdapter.Control> liveControls = app.widgets == null ? Map.of() : app.widgets.resolve();
+        PhoneCockpitCard.Model model = compileCurrentCockpitModel(liveControls);
+        if (model == null) {
+            withdrawNotification();
+            return;
+        }
+
+        String scope = currentVehicleScope();
+        if (userSwipedShadeDismissed) {
+            if (scope.equals(dismissedForVehicleScope) && !forceUrgent) {
+                return;
+            }
+            userSwipedShadeDismissed = false;
+        }
+
+        XiaomiRearScreenModel.Config cfg = currentConfig();
+        List<PhoneCockpitCard.TileModel> slots = XiaomiRearScreenModel.resolveDisplaySlots(
+                app.brand, model, cfg.preferredSlots());
+        this.lastResolvedSlots = slots;
+
+        boolean controlBusy = app.actions != null && app.actions.controlPause() != ActionRouter.ControlPause.NONE;
+        Map<String, Bitmap> officialIcons = resolveNightAdaptedOfficialControlIcons(liveControls, controlBusy);
+
+        CarAction pendingConfirm = doubleTapGate.activePendingAction(scope, SystemClock.elapsedRealtime());
+        String pendingLabel = "";
+        if (pendingConfirm != null) {
+            for (PhoneCockpitCard.TileModel s : slots) {
+                if (s != null && s.slotAction() == pendingConfirm) {
+                    pendingLabel = s.label();
+                    break;
+                }
+            }
+            if (pendingLabel.isEmpty()) pendingLabel = pendingConfirm.label;
+        }
+
+        String title = model.title();
+        String heroLine = XiaomiRearScreenModel.formatRearHeroLine(model);
+        String subtitleLine = XiaomiRearScreenModel.formatRearSubtitle(model, transientFeedback, pendingLabel);
+        boolean modelArmed = model.armed() && !model.readOnly();
+
+        StringBuilder slotSig = new StringBuilder();
+        for (PhoneCockpitCard.TileModel s : slots) {
+            boolean waitTap = pendingConfirm != null && s.slotAction() == pendingConfirm;
+            XiaomiRearScreenModel.SlotVisualState vState =
+                    XiaomiRearScreenModel.resolveSlotVisualState(s, modelArmed, waitTap);
+            String iconHash = cachedOfficialIconHashes.getOrDefault(
+                    s.slotAction().id,
+                    cachedOfficialIconHashes.getOrDefault(s.iconAction().id, ""));
+            slotSig.append(s.slotAction().id)
+                    .append(':')
+                    .append(XiaomiRearScreenModel.formatSlotButtonText(s, waitTap))
+                    .append(':')
+                    .append(vState.name())
+                    .append(':')
+                    .append(s.unlockedIcon())
+                    .append(':')
+                    .append(iconHash)
+                    .append('|');
+        }
+
+        Bitmap carThumb = model.showCarStage() ? resolveScaledSoftwareCarThumbnail(model.carMode()) : null;
+        String thumbKey = carThumb == null ? "none" : cachedThumbKey;
+        boolean urgent = forceUrgent || pendingConfirm != null || !transientFeedback.isEmpty();
+
+        XiaomiRearScreenModel.CardSnapshotKey nextKey = new XiaomiRearScreenModel.CardSnapshotKey(
+                scope,
+                title,
+                heroLine,
+                subtitleLine,
+                slotSig.toString(),
+                thumbKey,
+                cfg.backgroundStyle(),
+                urgent);
+
+        boolean rearInteractive = displayHelper.isRearDisplayInteractive();
+        if (notificationPosted && !XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(
+                lastPostedKey, nextKey, rearInteractive)) {
+            return;
+        }
+
+        try {
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "小米背屏常驻车控卡",
+                    NotificationManager.IMPORTANCE_LOW);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setShowBadge(false);
+            nm.createNotificationChannel(channel);
+
+            Bitmap bgBitmap = resolveBackgroundFrame(cfg.backgroundStyle(), cachedDominantColor);
+            PendingIntent openApp = PendingIntent.getActivity(
+                    app,
+                    NOTIFICATION_ID,
+                    new Intent(app, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+            PendingIntent piSlot0 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_0, 1);
+            PendingIntent piSlot1 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_1, 2);
+            PendingIntent piSlot2 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_2, 3);
+            PendingIntent piRefresh = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_REFRESH, 4);
+            PendingIntent piDismiss = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_DISMISSED, 5);
+
+            List<Bitmap> renderedSlotIcons = new ArrayList<>(SLOT_VIEW_IDS.length);
+            for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
+                PhoneCockpitCard.TileModel tile = i < slots.size() ? slots.get(i) : null;
+                if (tile == null) {
+                    renderedSlotIcons.add(null);
+                } else {
+                    boolean waitTap = pendingConfirm != null && tile.slotAction() == pendingConfirm;
+                    XiaomiRearScreenModel.SlotVisualState st =
+                            XiaomiRearScreenModel.resolveSlotVisualState(tile, modelArmed, waitTap);
+                    renderedSlotIcons.add(renderSlotIconBitmap(tile, officialIcons, st));
+                }
+            }
+
+            RemoteViews rv = buildScreenOnRemoteViews(
+                    title, heroLine, subtitleLine, carThumb, bgBitmap,
+                    slots, renderedSlotIcons, modelArmed, pendingConfirm,
+                    openApp, piSlot0, piSlot1, piSlot2, piRefresh);
+            RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb);
+
+            Bundle pics = new Bundle();
+            if (carThumb != null) {
+                pics.putParcelable(XiaomiRearScreenModel.PIC_KEY_COVER, Icon.createWithBitmap(carThumb));
+            }
+            Bundle actions = buildMirrorActionsBundle(slots, renderedSlotIcons, piSlot0, piSlot1, piSlot2, piRefresh);
+
+            Bundle rearExtras = new Bundle();
+            rearExtras.putString(XiaomiRearScreenModel.EXTRA_REAR_PARAM, XiaomiRearScreenModel.buildRearParamJson());
+            rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV, rv);
+            rearExtras.putParcelable(XiaomiRearScreenModel.EXTRA_REAR_RV_AOD, rvAod);
+            rearExtras.putBundle(XiaomiRearScreenModel.EXTRA_REAR_PICS, pics);
+            rearExtras.putBundle(XiaomiRearScreenModel.EXTRA_REAR_ACTIONS, actions);
+
+            Notification notification = new Notification.Builder(app, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_garage)
+                    .setContentTitle(title + " · " + heroLine)
+                    .setContentText(subtitleLine)
+                    .setContentIntent(openApp)
+                    .setDeleteIntent(piDismiss)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(false)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .addExtras(rearExtras)
+                    .build();
+
+            nm.notify(NOTIFICATION_ID, notification);
+            lastPostedKey = nextKey;
+            notificationPosted = true;
+        } catch (RuntimeException ignored) {
+            // Never disrupt core vehicle key or widget hosting if vendor notification manager rejects extras.
+        }
+    }
+
+    void withdrawNotification() {
+        notificationPosted = false;
+        lastPostedKey = null;
+        try {
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.cancel(NOTIFICATION_ID);
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private PendingIntent broadcastPendingIntent(String action, int offset) {
+        Intent intent = new Intent(app, XiaomiRearActionReceiver.class).setAction(action);
+        return PendingIntent.getBroadcast(
+                app,
+                NOTIFICATION_ID + offset,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private RemoteViews buildScreenOnRemoteViews(
+            String title,
+            String heroLine,
+            String subtitleLine,
+            Bitmap carThumb,
+            Bitmap bgBitmap,
+            List<PhoneCockpitCard.TileModel> slots,
+            List<Bitmap> renderedSlotIcons,
+            boolean modelArmed,
+            CarAction pendingConfirm,
+            PendingIntent openApp,
+            PendingIntent piSlot0,
+            PendingIntent piSlot1,
+            PendingIntent piSlot2,
+            PendingIntent piRefresh) {
+        RemoteViews rv = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card);
+        rv.setOnClickPendingIntent(R.id.xiaomi_rear_root, openApp);
+        rv.setTextViewText(R.id.xiaomi_rear_title, title);
+        rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
+        rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
+        rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
+
+        if (bgBitmap != null) {
+            rv.setImageViewBitmap(R.id.xiaomi_rear_bg, bgBitmap);
+            rv.setViewVisibility(R.id.xiaomi_rear_bg, View.VISIBLE);
+        } else {
+            rv.setViewVisibility(R.id.xiaomi_rear_bg, View.GONE);
+        }
+
+        if (carThumb != null) {
+            rv.setImageViewBitmap(R.id.xiaomi_rear_car_image, carThumb);
+            rv.setViewVisibility(R.id.xiaomi_rear_car_image, View.VISIBLE);
+        } else {
+            rv.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
+        }
+
+        PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2};
+        for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
+            Bitmap iconBmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
+            bindSlotView(rv, i, slots, iconBmp, modelArmed, pendingConfirm, SLOT_VIEW_IDS[i], slotIntents[i]);
+        }
+
+        rv.setOnClickPendingIntent(R.id.xiaomi_rear_refresh_btn, piRefresh);
+        return rv;
+    }
+
+    private static void bindSlotView(
+            RemoteViews rv,
+            int index,
+            List<PhoneCockpitCard.TileModel> slots,
+            Bitmap iconBitmap,
+            boolean modelArmed,
+            CarAction pendingConfirm,
+            SlotViewIds ids,
+            PendingIntent clickIntent) {
+        if (slots == null || index >= slots.size() || slots.get(index) == null) {
+            rv.setViewVisibility(ids.wrapId(), View.GONE);
+            return;
+        }
+        PhoneCockpitCard.TileModel tile = slots.get(index);
+        boolean waitingSecond = pendingConfirm != null && tile.slotAction() == pendingConfirm;
+        XiaomiRearScreenModel.SlotVisualState state =
+                XiaomiRearScreenModel.resolveSlotVisualState(tile, modelArmed, waitingSecond);
+        String label = XiaomiRearScreenModel.formatSlotButtonText(tile, waitingSecond);
+
+        rv.setViewVisibility(ids.wrapId(), View.VISIBLE);
+        rv.setViewVisibility(ids.bgIdleId(),
+                state == XiaomiRearScreenModel.SlotVisualState.READY_IDLE ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(ids.bgActiveId(),
+                state == XiaomiRearScreenModel.SlotVisualState.ACTIVE ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(ids.bgWarnId(),
+                state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(ids.bgDimId(),
+                state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? View.VISIBLE : View.GONE);
+
+        rv.setViewVisibility(ids.dotActiveId(),
+                state == XiaomiRearScreenModel.SlotVisualState.ACTIVE ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(ids.dotWarnId(),
+                state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? View.VISIBLE : View.GONE);
+
+        if (iconBitmap != null) {
+            rv.setImageViewBitmap(ids.iconId(), iconBitmap);
+            rv.setViewVisibility(ids.iconId(), View.VISIBLE);
+        } else {
+            rv.setViewVisibility(ids.iconId(), View.GONE);
+        }
+
+        int labelColor = switch (state) {
+            case CONFIRM_WAIT -> 0xFFFFFBEB;
+            case ACTIVE -> 0xFFFFFFFF;
+            case READY_IDLE -> 0xF2FFFFFF;
+            case DISABLED -> 0x73FFFFFF;
+        };
+        rv.setTextViewText(ids.labelId(), label);
+        rv.setTextColor(ids.labelId(), labelColor);
+        rv.setOnClickPendingIntent(ids.wrapId(), clickIntent);
+    }
+
+    private RemoteViews buildAodRemoteViews(
+            String title,
+            String heroLine,
+            String subtitleLine,
+            Bitmap carThumb) {
+        RemoteViews rvAod = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card_aod);
+        rvAod.setTextViewText(R.id.xiaomi_rear_title, title);
+        rvAod.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
+        rvAod.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
+        if (carThumb != null) {
+            rvAod.setImageViewBitmap(R.id.xiaomi_rear_car_image, carThumb);
+            rvAod.setViewVisibility(R.id.xiaomi_rear_car_image, View.VISIBLE);
+        } else {
+            rvAod.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
+        }
+        return rvAod;
+    }
+
+    private Bundle buildMirrorActionsBundle(
+            List<PhoneCockpitCard.TileModel> slots,
+            List<Bitmap> renderedSlotIcons,
+            PendingIntent pi0,
+            PendingIntent pi1,
+            PendingIntent pi2,
+            PendingIntent piRefresh) {
+        Bundle b = new Bundle();
+        PendingIntent[] intents = {pi0, pi1, pi2};
+        String[] keys = {
+                XiaomiRearScreenModel.ACTION_KEY_PREV,
+                XiaomiRearScreenModel.ACTION_KEY_MAIN,
+                XiaomiRearScreenModel.ACTION_KEY_NEXT
+        };
+        for (int i = 0; i < keys.length; i++) {
+            PhoneCockpitCard.TileModel tile = i < slots.size() ? slots.get(i) : null;
+            Bitmap bmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
+            PendingIntent pi = tile != null ? intents[i] : piRefresh;
+            String label = tile != null ? XiaomiRearScreenModel.formatSlotButtonText(tile, false) : "刷新";
+            Icon icon;
+            if (bmp != null && !bmp.isRecycled()) {
+                icon = Icon.createWithBitmap(bmp);
+            } else if (tile != null) {
+                int res = tile.unlockedIcon() ? R.drawable.ic_tile_unlocked : QuickTiles.iconFor(tile.iconAction());
+                icon = Icon.createWithResource(app, res);
+            } else {
+                icon = Icon.createWithResource(app, R.drawable.ic_rear_refresh);
+            }
+            b.putParcelable(keys[i], new Notification.Action.Builder(icon, label, pi).build());
+        }
+        return b;
+    }
+
+    private Map<String, Bitmap> resolveNightAdaptedOfficialControlIcons(
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            boolean controlBusy) {
+        if (app.brand == null || app.brand.readOnly() || app.widgets == null) {
+            cachedIconsScope = "";
+            cachedOfficialIconHashes.clear();
+            cachedNightOfficialIconBitmaps.clear();
+            return Map.of();
+        }
+        String scope = currentVehicleScope();
+        boolean sameScope = scope.equals(cachedIconsScope);
+        if (!sameScope) {
+            cachedOfficialIconHashes.clear();
+            cachedNightOfficialIconBitmaps.clear();
+            cachedIconsScope = scope;
+        }
+
+        Map<String, CarImage.Packaged> extracted = app.widgets.retainedDisplayControlIconsReuseTheme(
+                (liveControls == null || liveControls.isEmpty()) ? app.widgets.resolve() : liveControls);
+        Map<String, String> incomingHashes = new LinkedHashMap<>();
+        for (Map.Entry<String, CarImage.Packaged> entry : extracted.entrySet()) {
+            CarImage.Packaged pkg = entry.getValue();
+            if (pkg != null && !pkg.hash().isEmpty() && !pkg.chunks().isEmpty()) {
+                incomingHashes.put(entry.getKey(), pkg.hash());
+            }
+        }
+
+        boolean refreshingOrBusy = controlBusy || app.widgets.isPrimaryCarImageRefreshing();
+        Map<String, String> targetHashes = PhoneCockpitCard.mergeControlIconHashesForFrame(
+                scope,
+                false,
+                cachedIconsScope,
+                Boolean.FALSE,
+                cachedOfficialIconHashes,
+                incomingHashes,
+                refreshingOrBusy);
+
+        cachedOfficialIconHashes.keySet().retainAll(targetHashes.keySet());
+        cachedNightOfficialIconBitmaps.keySet().retainAll(targetHashes.keySet());
+
+        for (Map.Entry<String, String> entry : targetHashes.entrySet()) {
+            String actionId = entry.getKey();
+            String wantedHash = entry.getValue();
+            Bitmap existing = cachedNightOfficialIconBitmaps.get(actionId);
+            if (wantedHash.equals(cachedOfficialIconHashes.get(actionId))
+                    && existing != null && !existing.isRecycled()) {
+                continue;
+            }
+            CarImage.Packaged pkg = extracted.get(actionId);
+            if (pkg == null) continue;
+            Bitmap decoded = decodePackagedSoftwarePng(pkg);
+            if (decoded != null) {
+                Bitmap nightReady = ControlIcons.adaptContrast(decoded, false);
+                if (nightReady.getConfig() != Bitmap.Config.ARGB_8888) {
+                    nightReady = nightReady.copy(Bitmap.Config.ARGB_8888, false);
+                }
+                cachedOfficialIconHashes.put(actionId, wantedHash);
+                cachedNightOfficialIconBitmaps.put(actionId, nightReady);
+            }
+        }
+        return cachedNightOfficialIconBitmaps.isEmpty() ? Map.of() : Map.copyOf(cachedNightOfficialIconBitmaps);
+    }
+
+    private static Bitmap decodePackagedSoftwarePng(CarImage.Packaged packaged) {
+        if (packaged == null || packaged.chunks().isEmpty()) return null;
+        try {
+            byte[] png = Base64.getDecoder().decode(String.join("", packaged.chunks()));
+            if (png.length == 0) return null;
+            Bitmap raw = BitmapFactory.decodeByteArray(png, 0, png.length);
+            if (raw == null) return null;
+            return raw.getConfig() == Bitmap.Config.HARDWARE
+                    ? raw.copy(Bitmap.Config.ARGB_8888, false)
+                    : raw;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    /**
+     * Renders a crisp 64x64 ARGB_8888 software icon bitmap for a control slot, preferring the
+     * vehicle's official widget control icon (matching {@link PhoneCockpitCard}) and falling back
+     * to {@link QuickTiles#iconFor(CarAction)} / {@code ic_tile_unlocked}.
+     */
+    Bitmap renderSlotIconBitmap(
+            PhoneCockpitCard.TileModel tile,
+            Map<String, Bitmap> officialIcons,
+            XiaomiRearScreenModel.SlotVisualState state) {
+        int side = XiaomiRearScreenModel.SLOT_ICON_SIDE_PX;
+        Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        if (tile == null) return out;
+        Canvas canvas = new Canvas(out);
+        int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 115 : 255;
+
+        Bitmap official = officialIcons == null ? null : officialIcons.get(tile.slotAction().id);
+        if (official == null && officialIcons != null && tile.iconAction() != null) {
+            official = officialIcons.get(tile.iconAction().id);
+        }
+        boolean hasOfficial = official != null
+                && !official.isRecycled()
+                && official.getWidth() > 0
+                && official.getHeight() > 0;
+
+        if (PhoneCockpitCard.shouldUseOfficialControlIcon(tile, hasOfficial)) {
+            float avail = side - 4f;
+            float scale = Math.min(avail / official.getWidth(), avail / official.getHeight());
+            float dw = official.getWidth() * scale;
+            float dh = official.getHeight() * scale;
+            float left = (side - dw) * 0.5f;
+            float top = (side - dh) * 0.5f;
+            Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            bmpPaint.setAlpha(alpha);
+            canvas.drawBitmap(official, null, new RectF(left, top, left + dw, top + dh), bmpPaint);
+            return out;
+        }
+
+        int fallbackRes = tile.unlockedIcon()
+                ? R.drawable.ic_tile_unlocked
+                : QuickTiles.iconFor(tile.iconAction() == null ? tile.slotAction() : tile.iconAction());
+        Drawable d = app.getDrawable(fallbackRes);
+        if (d != null) {
+            Drawable copy = d.mutate();
+            int tintRgb = state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? 0xFFFFFBEB : 0xFFFFFFFF;
+            copy.setColorFilter(new PorterDuffColorFilter(tintRgb, PorterDuff.Mode.SRC_IN));
+            copy.setAlpha(alpha);
+            int inset = 6;
+            copy.setBounds(inset, inset, side - inset, side - inset);
+            copy.draw(canvas);
+        }
+        return out;
+    }
+
+    private Bitmap resolveScaledSoftwareCarThumbnail(WearDialConfig.CarMode carMode) {
+        if (carMode == null || carMode.disablesCarImage()) return null;
+        String brandId = app.brand == null ? "GALAXY" : app.brand.id;
+        String vehicleId = app.activeVehicleId();
+        String scope = currentVehicleScope();
+        CustomCarImageStore store = app.customCarImages();
+
+        byte[] pngBytes = null;
+        String candidateKey = null;
+        boolean isCustom = false;
+
+        if (carMode == WearDialConfig.CarMode.CUSTOM && store != null
+                && store.hasCustomImageForVehicle(vehicleId, brandId)) {
+            File f = store.fileForVehicle(vehicleId, brandId);
+            candidateKey = "custom:" + scope + ":" + f.lastModified() + ":" + f.length();
+            if (candidateKey.equals(cachedThumbKey) && cachedThumbBitmap != null && !cachedThumbBitmap.isRecycled()) {
+                return cachedThumbBitmap;
+            }
+            pngBytes = store.readCustomPngBytesForVehicle(vehicleId, brandId);
+            isCustom = pngBytes != null && pngBytes.length > 0;
+        }
+
+        if (pngBytes == null || pngBytes.length == 0) {
+            CarImage.Packaged official = app.cockpitOfficialCarImage();
+            if (official != null) {
+                candidateKey = "auto:" + scope + ":" + official.hash();
+                if (candidateKey.equals(cachedThumbKey) && cachedThumbBitmap != null && !cachedThumbBitmap.isRecycled()) {
+                    return cachedThumbBitmap;
+                }
+                pngBytes = app.officialWidgetCarPngBytes();
+            }
+        }
+
+        if (pngBytes == null || pngBytes.length == 0) {
+            return null;
+        }
+
+        Bitmap raw = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.length);
+        if (raw == null || raw.getWidth() <= 0 || raw.getHeight() <= 0) return null;
+
+        Bitmap software = raw.getConfig() == Bitmap.Config.HARDWARE
+                ? raw.copy(Bitmap.Config.ARGB_8888, false)
+                : raw;
+        if (isCustom) {
+            Bitmap trimmed = CarImage.trimTransparent(software, 4, 4);
+            if (trimmed != null) {
+                software = trimmed;
+            }
+        }
+
+        float ratio = Math.min(
+                XiaomiRearScreenModel.CAR_THUMB_MAX_W_PX / (float) software.getWidth(),
+                XiaomiRearScreenModel.CAR_THUMB_MAX_H_PX / (float) software.getHeight());
+        Bitmap scaled;
+        if (ratio < 1f) {
+            int tw = Math.max(1, Math.round(software.getWidth() * ratio));
+            int th = Math.max(1, Math.round(software.getHeight() * ratio));
+            scaled = Bitmap.createScaledBitmap(software, tw, th, true);
+        } else if (software.getConfig() != Bitmap.Config.ARGB_8888) {
+            scaled = software.copy(Bitmap.Config.ARGB_8888, false);
+        } else {
+            scaled = software;
+        }
+
+        cachedThumbKey = candidateKey;
+        cachedThumbBitmap = scaled;
+        cachedDominantColor = sampleVibrantColor(scaled);
+        return scaled;
+    }
+
+    private Bitmap resolveBackgroundFrame(XiaomiRearScreenModel.BackgroundStyle style, int seedColor) {
+        XiaomiRearScreenModel.BackgroundStyle effective = style == null
+                ? XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW
+                : style;
+        if (effective == XiaomiRearScreenModel.BackgroundStyle.PURE_OLED) {
+            return null;
+        }
+        int effectiveSeed = effective == XiaomiRearScreenModel.BackgroundStyle.CAR_PALETTE
+                ? seedColor
+                : 0xFF0D6EFD;
+        if (cachedBgBitmap != null && !cachedBgBitmap.isRecycled()
+                && cachedBgStyle == effective && cachedBgSeedColor == effectiveSeed) {
+            return cachedBgBitmap;
+        }
+        Bitmap bmp = renderRearBackdropBitmap(
+                XiaomiRearScreenModel.BG_FRAME_W_PX,
+                XiaomiRearScreenModel.BG_FRAME_H_PX,
+                effective,
+                effectiveSeed);
+        cachedBgStyle = effective;
+        cachedBgSeedColor = effectiveSeed;
+        cachedBgBitmap = bmp;
+        return bmp;
+    }
+
+    static Bitmap renderRearBackdropBitmap(
+            int w,
+            int h,
+            XiaomiRearScreenModel.BackgroundStyle style,
+            int seedColor) {
+        Bitmap bmp = Bitmap.createBitmap(Math.max(1, w), Math.max(1, h), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        if (style == XiaomiRearScreenModel.BackgroundStyle.PURE_OLED) {
+            canvas.drawColor(0xFF05070B);
+            return bmp;
+        }
+        int effectiveSeed = style == XiaomiRearScreenModel.BackgroundStyle.CAR_PALETTE
+                ? seedColor
+                : 0xFF0D6EFD;
+        float[] hsv = new float[3];
+        Color.colorToHSV(effectiveSeed, hsv);
+        int topColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.65f, hsv[1]), 0.08f});
+        int baseColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.70f, hsv[1]), 0.15f});
+
+        Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        basePaint.setAlpha(255);
+        basePaint.setShader(new LinearGradient(0, 0, 0, h, topColor, baseColor, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, basePaint);
+
+        int glowMain = Color.HSVToColor(190, new float[]{hsv[0], Math.max(0.55f, hsv[1]), 0.72f});
+        int glowAccent = Color.HSVToColor(150, new float[]{(hsv[0] + 48f) % 360f, 0.55f, 0.78f});
+
+        Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        glowPaint.setAlpha(255);
+        glowPaint.setShader(new RadialGradient(
+                w * 0.42f, h * 1.05f, h * 0.85f,
+                new int[]{glowMain, Color.TRANSPARENT},
+                new float[]{0f, 1f},
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, glowPaint);
+
+        glowPaint.setShader(new RadialGradient(
+                w * 0.88f, h * 0.96f, h * 0.68f,
+                new int[]{glowAccent, Color.TRANSPARENT},
+                new float[]{0f, 1f},
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, glowPaint);
+        return bmp;
+    }
+
+    private static int sampleVibrantColor(Bitmap bmp) {
+        if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return 0xFF0D6EFD;
+        int stepX = Math.max(1, bmp.getWidth() / 16);
+        int stepY = Math.max(1, bmp.getHeight() / 12);
+        float bestScore = -1f;
+        int bestColor = 0xFF0D6EFD;
+        float[] hsv = new float[3];
+        long sumR = 0, sumG = 0, sumB = 0, opaqueCount = 0;
+
+        for (int y = 0; y < bmp.getHeight(); y += stepY) {
+            for (int x = 0; x < bmp.getWidth(); x += stepX) {
+                int px = bmp.getPixel(x, y);
+                if (Color.alpha(px) < 140) continue;
+                opaqueCount++;
+                sumR += Color.red(px);
+                sumG += Color.green(px);
+                sumB += Color.blue(px);
+                Color.colorToHSV(px, hsv);
+                if (hsv[1] >= 0.22f && hsv[2] >= 0.18f && hsv[2] <= 0.94f) {
+                    float score = hsv[1] * (0.5f + 0.5f * hsv[2]);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestColor = px;
+                    }
+                }
+            }
+        }
+        if (bestScore > 0f) return bestColor;
+        if (opaqueCount > 0) {
+            int avgLum = (int) ((sumR + sumG + sumB) / (3 * opaqueCount));
+            return avgLum > 160 ? 0xFF3B82F6 : 0xFF1E40AF;
+        }
+        return 0xFF0D6EFD;
+    }
+
+    List<CarAction> selectableActionsForCurrentVehicle() {
+        List<CarAction> actions = new ArrayList<>();
+        PhoneCockpitCard.Model model = compileCurrentCockpitModel();
+        if (model != null && model.tiles() != null) {
+            for (PhoneCockpitCard.TileModel tile : model.tiles()) {
+                if (tile != null && tile.slotAction() != null && !actions.contains(tile.slotAction())) {
+                    actions.add(tile.slotAction());
+                }
+            }
+        }
+        if (actions.isEmpty()) {
+            VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
+            for (CarAction fallback : List.of(
+                    CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK, CarAction.FIND, CarAction.WINDOW_VENT)) {
+                if (vt.allowsAction(fallback)) actions.add(fallback);
+            }
+        }
+        return actions;
+    }
+}

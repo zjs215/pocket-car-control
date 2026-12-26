@@ -272,6 +272,28 @@ final class PhoneCockpitCard extends LinearLayout {
      * Pure JVM-testable horizontal pager snap decision between Page 0 (native cockpit, {@code false})
      * and Page 1 (official widget card, {@code true}).
      */
+    enum StagePage {
+        NATIVE_COCKPIT(0),
+        OFFICIAL_CARD(1),
+        XIAOMI_REAR_CARD(2);
+
+        final int index;
+
+        StagePage(int index) {
+            this.index = index;
+        }
+
+        static StagePage fromIndex(int index, int pageCount) {
+            int maxIdx = Math.max(1, pageCount) - 1;
+            int clamped = Math.max(0, Math.min(maxIdx, index));
+            return switch (clamped) {
+                case 0 -> NATIVE_COCKPIT;
+                case 2 -> XIAOMI_REAR_CARD;
+                default -> OFFICIAL_CARD;
+            };
+        }
+    }
+
     static boolean shouldSnapToOfficialPage(
             float startPageOffset,
             float currentOffset,
@@ -284,11 +306,54 @@ final class PhoneCockpitCard extends LinearLayout {
         return startPageOffset < 0.5f ? clamped >= 0.28f : clamped > 0.72f;
     }
 
+    static int resolveSnapStagePageIndex(
+            float startPageOffset,
+            float currentOffset,
+            float velocityPxPerSec,
+            float minFlingVelocityPxPerSec,
+            int pageCount) {
+        int safeCount = Math.max(2, Math.min(3, pageCount));
+        if (safeCount == 2) {
+            return shouldSnapToOfficialPage(
+                    startPageOffset, currentOffset, velocityPxPerSec, minFlingVelocityPxPerSec) ? 1 : 0;
+        }
+        int maxIdx = safeCount - 1;
+        float clamped = Math.max(0f, Math.min((float) maxIdx, currentOffset));
+        int baseIdx = Math.max(0, Math.min(maxIdx, Math.round(startPageOffset)));
+        if (Math.abs(velocityPxPerSec) >= Math.max(1f, minFlingVelocityPxPerSec)) {
+            int delta = velocityPxPerSec < 0f ? 1 : -1;
+            return Math.max(0, Math.min(maxIdx, baseIdx + delta));
+        }
+        float deltaOffset = clamped - baseIdx;
+        if (deltaOffset >= 0.28f) {
+            return Math.min(maxIdx, baseIdx + 1);
+        }
+        if (deltaOffset <= -0.28f) {
+            return Math.max(0, baseIdx - 1);
+        }
+        return baseIdx;
+    }
+
     static int interpolateCardViewportHeight(int cockpitHeightPx, int widgetHeightPx, float pageOffset) {
         float t = Math.max(0f, Math.min(1f, pageOffset));
         int cH = Math.max(1, cockpitHeightPx);
         int wH = Math.max(1, widgetHeightPx);
         return Math.max(1, Math.round(cH + (wH - cH) * t));
+    }
+
+    static int interpolateStageViewportHeight(
+            int cockpitHeightPx,
+            int widgetHeightPx,
+            int rearHeightPx,
+            float pageOffset,
+            int pageCount) {
+        if (pageCount <= 2 || pageOffset <= 1f) {
+            return interpolateCardViewportHeight(cockpitHeightPx, widgetHeightPx, pageOffset);
+        }
+        float t = Math.max(0f, Math.min(1f, pageOffset - 1f));
+        int wH = Math.max(1, widgetHeightPx);
+        int rH = Math.max(1, rearHeightPx);
+        return Math.max(1, Math.round(wH + (rH - wH) * t));
     }
 
     /**
@@ -306,7 +371,29 @@ final class PhoneCockpitCard extends LinearLayout {
             boolean canConfigureCard,
             boolean hasMarkableLynkSlot,
             boolean needsCockpitSlotSetup) {
-        if (!hasCard) {
+        return resolveTopCalibrationBarState(
+                hasCard,
+                prefersCockpit,
+                autoRevealOfficial,
+                showingCockpit,
+                false,
+                hasOfficialConfirm,
+                canConfigureCard,
+                hasMarkableLynkSlot,
+                needsCockpitSlotSetup);
+    }
+
+    static TopCalibrationBarState resolveTopCalibrationBarState(
+            boolean hasCard,
+            boolean prefersCockpit,
+            boolean autoRevealOfficial,
+            boolean showingCockpit,
+            boolean showingRearCard,
+            boolean hasOfficialConfirm,
+            boolean canConfigureCard,
+            boolean hasMarkableLynkSlot,
+            boolean needsCockpitSlotSetup) {
+        if (!hasCard || showingRearCard) {
             return TopCalibrationBarState.HIDDEN;
         }
         if (showingCockpit) {
@@ -1266,8 +1353,10 @@ final class PhoneCockpitCard extends LinearLayout {
 
         private final KeepAliveWidgetContainer widgetContainer;
         private final PhoneCockpitCard cockpitCard;
+        private View rearStagePage;
+        private boolean rearStagePageEnabled;
         private final PagerDotsView pagerDotsView;
-        private final Consumer<Boolean> onUserSelectedCockpit;
+        private final Consumer<StagePage> onUserSelectedStagePage;
         private final int touchSlop;
         private final float minFlingVelocityPxPerSec;
         private final int pageGapPx;
@@ -1275,8 +1364,8 @@ final class PhoneCockpitCard extends LinearLayout {
 
         private int widgetTargetHeightPx;
         private boolean hasBoundCard;
-        private boolean showingCockpit;
-        private float pageOffset = 0f; // 0f = native cockpit (Page 0), 1f = official card (Page 1)
+        private StagePage activeStagePage = StagePage.NATIVE_COCKPIT;
+        private float pageOffset = 0f; // 0f = native cockpit, 1f = official card, 2f = Xiaomi rear card
         private int lastAppliedViewportHeightPx = -1;
 
         private VelocityTracker velocityTracker;
@@ -1294,11 +1383,34 @@ final class PhoneCockpitCard extends LinearLayout {
                 PhoneCockpitCard cockpitCard,
                 int initialWidgetHeightPx,
                 Consumer<Boolean> onUserSelectedCockpit) {
+            this(
+                    context,
+                    ui,
+                    widgetContainer,
+                    cockpitCard,
+                    null,
+                    initialWidgetHeightPx,
+                    page -> {
+                        if (onUserSelectedCockpit != null && page != StagePage.XIAOMI_REAR_CARD) {
+                            onUserSelectedCockpit.accept(page == StagePage.NATIVE_COCKPIT);
+                        }
+                    });
+        }
+
+        StageView(
+                Context context,
+                PhoneUiKit ui,
+                KeepAliveWidgetContainer widgetContainer,
+                PhoneCockpitCard cockpitCard,
+                View rearStagePage,
+                int initialWidgetHeightPx,
+                Consumer<StagePage> onUserSelectedStagePage) {
             super(context);
             this.widgetContainer = Objects.requireNonNull(widgetContainer, "widgetContainer");
             this.cockpitCard = Objects.requireNonNull(cockpitCard, "cockpitCard");
-            this.onUserSelectedCockpit = onUserSelectedCockpit == null ? wantCockpit -> {} : onUserSelectedCockpit;
-            this.cockpitCard.setOnRevealOfficialCardClicked(() -> selectPageFromUser(false));
+            this.rearStagePage = rearStagePage;
+            this.onUserSelectedStagePage = onUserSelectedStagePage == null ? page -> {} : onUserSelectedStagePage;
+            this.cockpitCard.setOnRevealOfficialCardClicked(() -> selectStagePageFromUser(StagePage.OFFICIAL_CARD));
             this.widgetTargetHeightPx = Math.max(1, initialWidgetHeightPx);
             float density = context.getResources().getDisplayMetrics().density;
             this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -1312,10 +1424,25 @@ final class PhoneCockpitCard extends LinearLayout {
             setClipToPadding(true);
             addView(widgetContainer, new LayoutParams(LayoutParams.MATCH_PARENT, this.widgetTargetHeightPx));
             addView(cockpitCard, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            this.pagerDotsView = new PagerDotsView(context, ui, wantCockpit -> selectPageFromUser(wantCockpit));
+            if (this.rearStagePage != null) {
+                addView(this.rearStagePage, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                this.rearStagePage.setVisibility(View.GONE);
+            }
+            this.pagerDotsView = new PagerDotsView(
+                    context,
+                    ui,
+                    pageIdx -> selectStagePageFromUser(StagePage.fromIndex(pageIdx, pageCount())));
             addView(pagerDotsView, new LayoutParams(LayoutParams.MATCH_PARENT, this.indicatorHeightPx));
             cockpitCard.setVisibility(View.GONE);
             pagerDotsView.setVisibility(View.GONE);
+        }
+
+        int pageCount() {
+            return (rearStagePage != null && rearStagePageEnabled) ? 3 : 2;
+        }
+
+        float maxPageOffset() {
+            return pageCount() - 1f;
         }
 
         KeepAliveWidgetContainer widgetContainer() {
@@ -1327,7 +1454,15 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         boolean isShowingCockpit() {
-            return hasBoundCard && showingCockpit;
+            return hasBoundCard && activeStagePage == StagePage.NATIVE_COCKPIT;
+        }
+
+        boolean isShowingRearCard() {
+            return hasBoundCard && pageCount() == 3 && activeStagePage == StagePage.XIAOMI_REAR_CARD;
+        }
+
+        StagePage currentStagePage() {
+            return activeStagePage;
         }
 
         float currentPageOffset() {
@@ -1335,12 +1470,33 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         void updateStageState(boolean hasCard, int targetWidgetHeightPx, boolean showCockpit) {
+            updateStageState(
+                    hasCard,
+                    targetWidgetHeightPx,
+                    showCockpit ? StagePage.NATIVE_COCKPIT : StagePage.OFFICIAL_CARD,
+                    false);
+        }
+
+        void updateStageState(
+                boolean hasCard,
+                int targetWidgetHeightPx,
+                StagePage targetPage,
+                boolean enableRearPage) {
             int safeHeight = Math.max(1, targetWidgetHeightPx);
             boolean wasBound = this.hasBoundCard;
             boolean heightChanged = this.widgetTargetHeightPx != safeHeight;
+            boolean effectiveRearEnabled = enableRearPage && this.rearStagePage != null;
+            boolean pageCountChanged = this.rearStagePageEnabled != effectiveRearEnabled;
             this.hasBoundCard = hasCard;
             this.widgetTargetHeightPx = safeHeight;
-            this.showingCockpit = showCockpit;
+            this.rearStagePageEnabled = effectiveRearEnabled;
+            this.pagerDotsView.setPageCount(pageCount());
+
+            StagePage safePage = targetPage == null ? StagePage.NATIVE_COCKPIT : targetPage;
+            if (!effectiveRearEnabled && safePage == StagePage.XIAOMI_REAR_CARD) {
+                safePage = StagePage.NATIVE_COCKPIT;
+            }
+            this.activeStagePage = safePage;
 
             if (!hasCard) {
                 cancelSettleAnimator();
@@ -1349,11 +1505,15 @@ final class PhoneCockpitCard extends LinearLayout {
                 widgetContainer.setGhostKeepAlive(false);
                 widgetContainer.setTranslationX(0f);
                 cockpitCard.setTranslationX(0f);
+                if (rearStagePage != null) {
+                    rearStagePage.setTranslationX(0f);
+                    rearStagePage.setVisibility(View.GONE);
+                }
                 widgetContainer.setVisibility(View.GONE);
                 cockpitCard.setVisibility(View.GONE);
                 pagerDotsView.setVisibility(View.GONE);
                 setVisibility(View.GONE);
-                if (wasBound || heightChanged) requestLayout();
+                if (wasBound || heightChanged || pageCountChanged) requestLayout();
                 return;
             }
 
@@ -1362,7 +1522,7 @@ final class PhoneCockpitCard extends LinearLayout {
             // Architecture Redline 2: NEVER set widgetContainer to GONE/INVISIBLE while hasCard is true.
             widgetContainer.setVisibility(View.VISIBLE);
 
-            float targetOffset = showCockpit ? 0f : 1f;
+            float targetOffset = (float) safePage.index;
             if (!wasBound || getWidth() <= 0) {
                 cancelSettleAnimator();
                 applyPageOffset(targetOffset, true);
@@ -1370,16 +1530,19 @@ final class PhoneCockpitCard extends LinearLayout {
             } else if (!draggingHorizontal && Math.abs(pageOffset - targetOffset) > 0.004f) {
                 animateToOffset(targetOffset);
             } else if (!draggingHorizontal) {
-                applyPageOffset(targetOffset, heightChanged);
-                if (heightChanged) requestLayout();
+                applyPageOffset(targetOffset, heightChanged || pageCountChanged);
+                if (heightChanged || pageCountChanged) requestLayout();
             }
         }
 
-        private void selectPageFromUser(boolean wantCockpit) {
-            if (!hasBoundCard) return;
-            showingCockpit = wantCockpit;
-            animateToOffset(wantCockpit ? 0f : 1f);
-            onUserSelectedCockpit.accept(wantCockpit);
+        void selectStagePageFromUser(StagePage page) {
+            if (!hasBoundCard || page == null) return;
+            StagePage target = (!rearStagePageEnabled && page == StagePage.XIAOMI_REAR_CARD)
+                    ? StagePage.OFFICIAL_CARD
+                    : page;
+            this.activeStagePage = target;
+            animateToOffset((float) target.index);
+            onUserSelectedStagePage.accept(target);
         }
 
         private void cancelSettleAnimator() {
@@ -1417,7 +1580,8 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         private void applyPageOffset(float nextOffset, boolean forceLayoutSync) {
-            float clamped = Math.max(0f, Math.min(1f, nextOffset));
+            float maxOff = maxPageOffset();
+            float clamped = Math.max(0f, Math.min(maxOff, nextOffset));
             this.pageOffset = clamped;
             pagerDotsView.setPageOffset(clamped);
             if (!hasBoundCard) return;
@@ -1425,31 +1589,70 @@ final class PhoneCockpitCard extends LinearLayout {
             int width = getWidth();
             int span = width > 0 ? (width + pageGapPx) : 0;
             boolean atCockpitRest = clamped <= 0.001f;
-            boolean atOfficialRest = clamped >= 0.999f;
+            boolean atOfficialRest = Math.abs(clamped - 1f) <= 0.001f;
+            boolean atRearRest = maxOff > 1.5f && clamped >= 1.999f;
 
             if (atCockpitRest) {
                 cockpitCard.setVisibility(View.VISIBLE);
                 cockpitCard.setTranslationX(0f);
                 cockpitCard.setAlpha(1f);
+                if (rearStagePage != null) {
+                    rearStagePage.setVisibility(View.GONE);
+                    rearStagePage.setTranslationX(0f);
+                }
                 widgetContainer.setSwipeTransit(false);
                 widgetContainer.setGhostKeepAlive(true);
                 widgetContainer.setTranslationX(0f);
             } else if (atOfficialRest) {
                 cockpitCard.setVisibility(View.GONE);
                 cockpitCard.setTranslationX(0f);
+                if (rearStagePage != null) {
+                    rearStagePage.setVisibility(View.GONE);
+                    rearStagePage.setTranslationX(0f);
+                }
                 widgetContainer.setSwipeTransit(false);
                 widgetContainer.setGhostKeepAlive(false);
                 widgetContainer.setTranslationX(0f);
-            } else {
+            } else if (atRearRest) {
+                cockpitCard.setVisibility(View.GONE);
+                cockpitCard.setTranslationX(0f);
+                if (rearStagePage != null) {
+                    rearStagePage.setVisibility(View.VISIBLE);
+                    rearStagePage.setAlpha(1f);
+                    rearStagePage.setTranslationX(0f);
+                }
+                // KeepAliveWidgetContainer remains VISIBLE with ghostKeepAlive=true (Redline 2).
+                widgetContainer.setSwipeTransit(false);
+                widgetContainer.setGhostKeepAlive(true);
+                widgetContainer.setTranslationX(0f);
+            } else if (clamped < 1f) {
                 cockpitCard.setVisibility(View.VISIBLE);
                 cockpitCard.setAlpha(1f);
                 cockpitCard.setTranslationX(-clamped * span);
+                if (rearStagePage != null) {
+                    rearStagePage.setVisibility(View.GONE);
+                    rearStagePage.setTranslationX(0f);
+                }
                 widgetContainer.setSwipeTransit(true);
                 widgetContainer.setTranslationX((1f - clamped) * span);
+            } else {
+                cockpitCard.setVisibility(View.GONE);
+                cockpitCard.setTranslationX(0f);
+                widgetContainer.setSwipeTransit(true);
+                widgetContainer.setTranslationX((1f - clamped) * span);
+                if (rearStagePage != null) {
+                    rearStagePage.setVisibility(View.VISIBLE);
+                    rearStagePage.setAlpha(1f);
+                    rearStagePage.setTranslationX((2f - clamped) * span);
+                }
             }
 
             int cockpitH = cockpitCard.getMeasuredHeight() > 0 ? cockpitCard.getMeasuredHeight() : widgetTargetHeightPx;
-            int targetViewportH = interpolateCardViewportHeight(cockpitH, widgetTargetHeightPx, clamped);
+            int rearH = (rearStagePage != null && rearStagePage.getMeasuredHeight() > 0)
+                    ? rearStagePage.getMeasuredHeight()
+                    : cockpitH;
+            int targetViewportH = interpolateStageViewportHeight(
+                    cockpitH, widgetTargetHeightPx, rearH, clamped, pageCount());
             if (forceLayoutSync || Math.abs(targetViewportH - lastAppliedViewportHeightPx) >= 2) {
                 requestLayout();
             }
@@ -1458,13 +1661,15 @@ final class PhoneCockpitCard extends LinearLayout {
         @Override
         public boolean canScrollHorizontally(int direction) {
             if (!hasBoundCard) return false;
-            if (direction > 0) return pageOffset < 0.98f;
+            float maxOff = maxPageOffset();
+            if (direction > 0) return pageOffset < maxOff - 0.02f;
             if (direction < 0) return pageOffset > 0.02f;
             return false;
         }
 
         private boolean isAtOuterSwipeBoundary(float dx) {
-            return (dx < 0f && pageOffset >= 0.98f) || (dx > 0f && pageOffset <= 0.02f);
+            float maxOff = maxPageOffset();
+            return (dx < 0f && pageOffset >= maxOff - 0.02f) || (dx > 0f && pageOffset <= 0.02f);
         }
 
         @Override
@@ -1485,7 +1690,7 @@ final class PhoneCockpitCard extends LinearLayout {
                     velocityTracker = VelocityTracker.obtain();
                     velocityTracker.addMovement(ev);
                     if (settleAnimator != null && settleAnimator.isRunning()
-                            && pageOffset > 0.01f && pageOffset < 0.99f) {
+                            && Math.abs(pageOffset - Math.round(pageOffset)) > 0.01f) {
                         cancelSettleAnimator();
                         dragStartOffset = pageOffset;
                         draggingHorizontal = true;
@@ -1574,11 +1779,12 @@ final class PhoneCockpitCard extends LinearLayout {
                     draggingHorizontal = false;
                     verticalRejected = false;
                     recycleVelocityTracker();
-                    if (wasDragging || (pageOffset > 0.001f && pageOffset < 0.999f)) {
-                        boolean snapOfficial = action != MotionEvent.ACTION_CANCEL
-                                ? shouldSnapToOfficialPage(dragStartOffset, pageOffset, vx, minFlingVelocityPxPerSec)
-                                : (pageOffset >= 0.5f);
-                        selectPageFromUser(!snapOfficial);
+                    int count = pageCount();
+                    if (wasDragging || Math.abs(pageOffset - Math.round(pageOffset)) > 0.001f) {
+                        int snapIdx = action != MotionEvent.ACTION_CANCEL
+                                ? resolveSnapStagePageIndex(dragStartOffset, pageOffset, vx, minFlingVelocityPxPerSec, count)
+                                : Math.max(0, Math.min(count - 1, Math.round(pageOffset)));
+                        selectStagePageFromUser(StagePage.fromIndex(snapIdx, count));
                         return true;
                     }
                 }
@@ -1616,10 +1822,19 @@ final class PhoneCockpitCard extends LinearLayout {
             cockpitCard.measure(exactWidth, unspecifiedHeight);
             int cockpitH = cockpitCard.getMeasuredHeight() > 0 ? cockpitCard.getMeasuredHeight() : widgetTargetHeightPx;
 
+            int rearH = cockpitH;
+            if (rearStagePage != null && rearStagePageEnabled) {
+                rearStagePage.measure(exactWidth, unspecifiedHeight);
+                if (rearStagePage.getMeasuredHeight() > 0) {
+                    rearH = rearStagePage.getMeasuredHeight();
+                }
+            }
+
             int exactDotsHeight = MeasureSpec.makeMeasureSpec(indicatorHeightPx, MeasureSpec.EXACTLY);
             pagerDotsView.measure(exactWidth, exactDotsHeight);
 
-            int cardViewportH = interpolateCardViewportHeight(cockpitH, widgetTargetHeightPx, pageOffset);
+            int cardViewportH = interpolateStageViewportHeight(
+                    cockpitH, widgetTargetHeightPx, rearH, pageOffset, pageCount());
             lastAppliedViewportHeightPx = cardViewportH;
             setMeasuredDimension(width, cardViewportH + indicatorHeightPx);
         }
@@ -1632,25 +1847,32 @@ final class PhoneCockpitCard extends LinearLayout {
             widgetContainer.layout(0, 0, width, widgetTargetHeightPx);
             int cockpitH = cockpitCard.getMeasuredHeight() > 0 ? cockpitCard.getMeasuredHeight() : widgetTargetHeightPx;
             cockpitCard.layout(0, 0, width, cockpitH);
-            int cardViewportH = interpolateCardViewportHeight(cockpitH, widgetTargetHeightPx, pageOffset);
+            int rearH = cockpitH;
+            if (rearStagePage != null && rearStagePageEnabled) {
+                rearH = rearStagePage.getMeasuredHeight() > 0 ? rearStagePage.getMeasuredHeight() : cockpitH;
+                rearStagePage.layout(0, 0, width, rearH);
+            }
+            int cardViewportH = interpolateStageViewportHeight(
+                    cockpitH, widgetTargetHeightPx, rearH, pageOffset, pageCount());
             pagerDotsView.layout(0, cardViewportH, width, cardViewportH + indicatorHeightPx);
         }
     }
 
     /**
-     * Compact 2-dot horizontal page indicator rendered at the bottom of {@link StageView}.
+     * Compact 2-dot or 3-dot horizontal page indicator rendered at the bottom of {@link StageView}.
      * Supports live pill-width interpolation during swipes and direct tap-to-switch.
      */
     private static final class PagerDotsView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF dotRect = new RectF();
-        private final Consumer<Boolean> onPageTapped;
+        private final Consumer<Integer> onPageIndexTapped;
         private ThemeStyles.Palette palette;
+        private int pageCount = 2;
         private float pageOffset = 0f;
 
-        PagerDotsView(Context context, PhoneUiKit ui, Consumer<Boolean> onPageTapped) {
+        PagerDotsView(Context context, PhoneUiKit ui, Consumer<Integer> onPageIndexTapped) {
             super(context);
-            this.onPageTapped = onPageTapped == null ? wantCockpit -> {} : onPageTapped;
+            this.onPageIndexTapped = onPageIndexTapped == null ? idx -> {} : onPageIndexTapped;
             setClickable(true);
             setFocusable(true);
             updateAccessibilityDescription();
@@ -1662,9 +1884,20 @@ final class PhoneCockpitCard extends LinearLayout {
             }
         }
 
+        void setPageCount(int count) {
+            int safe = Math.max(2, Math.min(3, count));
+            if (this.pageCount != safe) {
+                this.pageCount = safe;
+                this.pageOffset = Math.min(this.pageOffset, safe - 1f);
+                updateAccessibilityDescription();
+                invalidate();
+            }
+        }
+
         void setPageOffset(float offset) {
-            float clamped = Math.max(0f, Math.min(1f, offset));
-            boolean pageFlipped = (this.pageOffset < 0.5f) != (clamped < 0.5f);
+            float maxOff = pageCount - 1f;
+            float clamped = Math.max(0f, Math.min(maxOff, offset));
+            boolean pageFlipped = Math.round(this.pageOffset) != Math.round(clamped);
             this.pageOffset = clamped;
             if (pageFlipped) {
                 updateAccessibilityDescription();
@@ -1673,17 +1906,28 @@ final class PhoneCockpitCard extends LinearLayout {
         }
 
         private void updateAccessibilityDescription() {
-            setContentDescription(pageOffset < 0.5f
-                    ? "当前为原生座舱，第 1 页共 2 页，左右滑动或点击切换官方原卡"
-                    : "当前为官方原卡，第 2 页共 2 页，左右滑动或点击切换原生座舱");
+            int idx = Math.max(0, Math.min(pageCount - 1, Math.round(pageOffset)));
+            if (pageCount == 3) {
+                String label = switch (idx) {
+                    case 0 -> "原生座舱";
+                    case 1 -> "官方原卡";
+                    default -> "小米背屏卡片";
+                };
+                setContentDescription("当前为" + label + "，第 " + (idx + 1) + " 页共 3 页，左右滑动或点击切换");
+            } else {
+                setContentDescription(idx == 0
+                        ? "当前为原生座舱，第 1 页共 2 页，左右滑动或点击切换官方原卡"
+                        : "当前为官方原卡，第 2 页共 2 页，左右滑动或点击切换原生座舱");
+            }
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                boolean wantCockpit = event.getX() < (getWidth() / 2f);
+                float w = Math.max(1f, getWidth());
+                int tappedIdx = Math.max(0, Math.min(pageCount - 1, (int) ((event.getX() / w) * pageCount)));
                 performClick();
-                onPageTapped.accept(wantCockpit);
+                onPageIndexTapped.accept(tappedIdx);
                 return true;
             }
             return super.onTouchEvent(event);
@@ -1705,26 +1949,32 @@ final class PhoneCockpitCard extends LinearLayout {
             int activeColor = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
             int inactiveColor = day ? 0x42152c3c : 0x4ef3f8fc;
 
-            float t = Math.max(0f, Math.min(1f, pageOffset));
+            float t = Math.max(0f, Math.min(pageCount - 1f, pageOffset));
             float dotH = 5.5f * d;
             float activeW = 16f * d;
             float inactiveW = 5.5f * d;
             float gap = 7f * d;
 
-            float w0 = activeW + (inactiveW - activeW) * t;
-            float w1 = inactiveW + (activeW - inactiveW) * t;
-            float totalW = w0 + gap + w1;
-            float startX = (w - totalW) / 2f;
+            float[] widths = new float[pageCount];
+            float[] weights = new float[pageCount];
+            float totalW = gap * (pageCount - 1);
+            for (int i = 0; i < pageCount; i++) {
+                float activeFrac = Math.max(0f, 1f - Math.abs(t - i));
+                weights[i] = activeFrac;
+                widths[i] = inactiveW + (activeW - inactiveW) * activeFrac;
+                totalW += widths[i];
+            }
+
+            float curX = (w - totalW) / 2f;
             float topY = (h - dotH) / 2f + 1.5f * d;
             float radius = dotH / 2f;
 
-            paint.setColor(blendArgb(activeColor, inactiveColor, t));
-            dotRect.set(startX, topY, startX + w0, topY + dotH);
-            canvas.drawRoundRect(dotRect, radius, radius, paint);
-
-            paint.setColor(blendArgb(inactiveColor, activeColor, t));
-            dotRect.set(startX + w0 + gap, topY, startX + w0 + gap + w1, topY + dotH);
-            canvas.drawRoundRect(dotRect, radius, radius, paint);
+            for (int i = 0; i < pageCount; i++) {
+                paint.setColor(blendArgb(inactiveColor, activeColor, weights[i]));
+                dotRect.set(curX, topY, curX + widths[i], topY + dotH);
+                canvas.drawRoundRect(dotRect, radius, radius, paint);
+                curX += widths[i] + gap;
+            }
         }
 
         private static int blendArgb(int from, int to, float fraction) {

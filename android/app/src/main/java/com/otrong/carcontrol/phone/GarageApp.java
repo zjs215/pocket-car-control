@@ -121,6 +121,7 @@ public final class GarageApp extends Application {
     private long lastLoggedCarImageAtMs;
     private String lastResult = "";
     private String oppoTestResult = "";
+    private XiaomiRearCardController xiaomiRearCard;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -188,6 +189,7 @@ public final class GarageApp extends Application {
         ProcessExitDiagnostics.inspectOnStartup(this, prefs,
                 (title, detail) -> appendEvent(title, detail, true));
         actions = new ActionRouter(this, prefs, main);
+        xiaomiRearCard = new XiaomiRearCardController(this, main);
         main.post(this::tryResumeWearCommunication);
         if (modules.hasBrand()) {
             widgets = createWidgets();
@@ -214,7 +216,7 @@ public final class GarageApp extends Application {
                 host.isConfiguring(),
                 hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold(),
                 link != null && link.hasActiveWearSessions(),
-                QuickTiles.hasListeningTiles(),
+                QuickTiles.hasListeningTiles() || (xiaomiRearCard != null && xiaomiRearCard.isActive()),
                 actions != null && actions.hasPendingWidgetObservation()));
         syncActiveVehicleWidgetSlotPolicy(host);
         host.setAntiCrossoverCacheWriteGate((card, reading) -> {
@@ -1233,6 +1235,10 @@ public final class GarageApp extends Application {
         return customCarImages;
     }
 
+    XiaomiRearCardController xiaomiRearCard() {
+        return xiaomiRearCard;
+    }
+
     CarImage.Packaged cockpitOfficialCarImage() {
         if (widgets == null) return null;
         VehicleIdentityAnchor.Evaluation eval = evaluateActiveAntiCrossover();
@@ -2170,7 +2176,8 @@ public final class GarageApp extends Application {
             observedLink = link.status();
             appendEvent("手环通信", observedLink, WearDiagnostics.isWarningStatus(observedLink));
         }
-        if (widgets != null && (screenVisible || QuickTiles.hasListeningTiles() || !widgets.hasDirtyPrimaryReading())) {
+        boolean rearActive = xiaomiRearCard != null && xiaomiRearCard.isActive();
+        if (widgets != null && (screenVisible || QuickTiles.hasListeningTiles() || rearActive || !widgets.hasDirtyPrimaryReading())) {
             Map<CarAction, BrandAdapter.Control> current = widgets.resolve();
             BrandAdapter.Control lock = current.get(CarAction.LOCK);
             String block = isArmed() && lock != null && !isTransientBlock(lock) ? lock.blockedReason() : "";
@@ -2189,6 +2196,7 @@ public final class GarageApp extends Application {
             observedWindowBlock = recordObservedBlock("车窗暂不可用", windowBlock, observedWindowBlock);
         }
         QuickTiles.refreshListening();
+        if (xiaomiRearCard != null) xiaomiRearCard.onAppStateChanged();
         if (smartAlerts != null) smartAlerts.onAppStateChanged();
         if (observer != null) observer.run();
     }
