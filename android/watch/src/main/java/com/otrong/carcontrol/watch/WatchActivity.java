@@ -504,17 +504,24 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     receiveDial(nextDial);
                     dialChanged = nextDial.optLong("rev", -1L) != prevRev;
                 }
+                if (reply.has("vehicleName")) {
+                    String nextName = reply.optString("vehicleName").trim();
+                    vehicleName = nextName.isEmpty() ? DEFAULT_VEHICLE_NAME : nextName;
+                }
                 if (vehicleSwitched) {
                     renderAll();
                     if (handshakeComplete) syncStatus();
-                } else if ((dialChanged || themeSyncChanged) && linked && !isBusy() && confirmTitle.isEmpty()) {
+                } else {
+                    renderAll();
+                    if ((dialChanged || themeSyncChanged) && linked && !isBusy() && confirmTitle.isEmpty()) {
                     if (pending != null && assetRequest(pending.type())) {
                         if (dialChanged || !THEME_ASSET.equals(pending.type()) || themeSyncChanged) {
                             if ("control_icon".equals(pending.type())) assetCache.resetIconSync();
                             clearPending();
                         }
                     }
-                    syncStatus();
+                        syncStatus();
+                    }
                 }
                 return;
             }

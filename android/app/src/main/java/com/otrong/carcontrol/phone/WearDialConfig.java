@@ -342,6 +342,11 @@ final class WearDialConfig {
             }
             if (rawVehicle != null && brandProfile.heroMetric() == HeroMetric.ELEC_PCT && brandProfile.showEnergyBars()) {
                 Integer evKm = readNonNegativeInt(rawVehicle, "electricKm");
+                if (evKm == null
+                        && readNonNegativeInt(rawVehicle, "fuelKm") == null
+                        && readValidPercent(rawVehicle, "fuelPercent") == null) {
+                    evKm = readNonNegativeInt(rawVehicle, "totalKm");
+                }
                 if (evKm != null) dial.put("evKm", evKm);
             }
             return dial;
@@ -708,11 +713,28 @@ final class WearDialConfig {
      */
     static VehicleStatus normalizeStatusForHero(
             VehicleStatus status, HeroMetric heroMetric, VehicleType vehicleType) {
-        if (status == null || vehicleType == VehicleType.TWO_WHEEL || heroMetric != HeroMetric.FUEL_KM) {
+        if (status == null || vehicleType == VehicleType.TWO_WHEEL) {
             return status;
         }
         boolean hasDedicatedFuel = status.fuelKm() != null || status.fuelPercent() != null;
-        if (hasDedicatedFuel) {
+        if (heroMetric == HeroMetric.ELEC_PCT) {
+            if (!hasDedicatedFuel
+                    && status.electricKm() == null
+                    && status.totalKm() != null
+                    && status.electricPercent() != null) {
+                return new VehicleStatus(
+                        status.totalKm(),
+                        status.totalKm(),
+                        null,
+                        status.electricPercent(),
+                        null,
+                        status.motion(),
+                        status.updatedAt(),
+                        status.updatedLabel());
+            }
+            return status;
+        }
+        if (heroMetric != HeroMetric.FUEL_KM || hasDedicatedFuel) {
             return status;
         }
         Integer resolvedTotalKm = status.totalKm() != null ? status.totalKm() : status.electricKm();

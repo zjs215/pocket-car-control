@@ -137,6 +137,7 @@ final class WearDialStudioDialog {
     private LinearLayout heroMetricCard;
     private final List<WearDialConfig.HeroMetric> heroChoices;
     private final List<Button> heroButtons = new ArrayList<>(5);
+    private TextView heroMetricHintView;
     private Switch energyBarsSwitch;
 
     private LinearLayout titleCard;
@@ -569,6 +570,9 @@ final class WearDialStudioDialog {
         if (heroRow2.getChildCount() > 0) {
             ui.add(heroMetricCard, heroRow2, 6);
         }
+        heroMetricHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
+        heroMetricHintView.setVisibility(View.GONE);
+        ui.add(heroMetricCard, heroMetricHintView, 6);
 
         energyBarsSwitch = ui.styledSwitch("显示分项能源进度条");
         ui.add(heroMetricCard, buildInlineSwitchRow(
@@ -785,14 +789,17 @@ final class WearDialStudioDialog {
     }
 
     private void commitChanges() {
+        boolean pushedConfig = false;
         String normalizedName = GarageApp.normalizeVehicleName(draftVehicleName);
         if (!normalizedName.equals(app.vehicleName())) {
             app.setVehicleName(normalizedName);
+            pushedConfig = true;
         }
         if (WearDialStudioModel.supportsPhoneSyncedTwoPageToggle(app.wearDeviceMode())
                 && app.bandDisplay() != null
                 && draftBandTwoPage != app.bandDisplay().twoPage()) {
             app.selectBandDisplay(draftBandTwoPage);
+            pushedConfig = true;
         }
         boolean customImageMutated = false;
         CustomCarImageStore store = app.customCarImages();
@@ -842,7 +849,12 @@ final class WearDialStudioDialog {
                 draftHidden,
                 draftLabels,
                 draftShowSettings);
-        app.saveWearDialConfig(draftScale, nextProfile, customImageMutated);
+        if (app.saveWearDialConfig(draftScale, nextProfile, customImageMutated)) {
+            pushedConfig = true;
+        }
+        if (!pushedConfig) {
+            app.pushWearableConfigNow();
+        }
         onChanged.run();
         toast.accept(WearDialStudioModel.buildSaveReceipt(
                 app.connectedWearDevices(), hasReadyWearSyncSession(), currentWearLinkStatus()));
@@ -1353,6 +1365,12 @@ final class WearDialStudioDialog {
             }
             for (int i = 0; i < heroButtons.size() && i < heroChoices.size(); i++) {
                 heroButtons.get(i).setActivated(heroChoices.get(i) == draftHeroMetric);
+            }
+            if (heroMetricHintView != null) {
+                String heroHint = WearDialStudioModel.describeHeroMetricHint(
+                        draftHeroMetric, app.currentVehicleReading(), app.brand.name, app.brand.vehicleType());
+                heroMetricHintView.setText(heroHint);
+                heroMetricHintView.setVisibility(heroHint.isEmpty() ? View.GONE : View.VISIBLE);
             }
 
             if (energyBarsSwitch != null) {

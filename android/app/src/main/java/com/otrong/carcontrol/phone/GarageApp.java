@@ -1266,12 +1266,12 @@ public final class GarageApp extends Application {
                 activeVehicleId(), brand.id, dialSnapshot.brandProfile().carMode());
     }
 
-    void saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
-        saveWearDialConfig(scale, profile, false);
+    boolean saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
+        return saveWearDialConfig(scale, profile, false);
     }
 
-    void saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile, boolean forceRevisionBump) {
-        if (wearDialConfig == null) return;
+    boolean saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile, boolean forceRevisionBump) {
+        if (wearDialConfig == null) return false;
         String activeVehId = activeVehicleId();
         WearDialConfig.Snapshot before = wearDialConfig.loadForVehicle(activeVehId, brand.id);
         WearDialConfig.Snapshot after = wearDialConfig.saveForVehicle(activeVehId, brand.id, scale, profile, forceRevisionBump);
@@ -1282,7 +1282,9 @@ public final class GarageApp extends Application {
             appendEvent("穿戴表盘设置已更新", brand.name + " · " + summary, false);
             pushWearableConfig();
             changed();
+            return true;
         }
+        return false;
     }
 
     WearDialConfig.Snapshot resetWearDialConfig() {
@@ -1332,6 +1334,10 @@ public final class GarageApp extends Application {
         return widgets == null ? VehicleStatus.EMPTY : widgets.read();
     }
 
+    void pushWearableConfigNow() {
+        pushWearableConfig();
+    }
+
     private void pushWearableConfig() {
         if (!serviceRunning || link == null || needsBrandSelection()) return;
         try {
@@ -1344,15 +1350,15 @@ public final class GarageApp extends Application {
             JSONObject bandDisplayJson = bandDisplay.json();
             String activeVehId = activeVehicleId();
             String sppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, null, activeVehId);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, null, activeVehId, vehicleName);
             String velaPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, bandDisplayJson, activeVehId);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, bandDisplayJson, activeVehId, vehicleName);
             String blueOsPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, bandDisplayJson, activeVehId);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, bandDisplayJson, activeVehId, vehicleName);
             String blueOsLitePayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, null, bandDisplayJson, activeVehId);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, null, bandDisplayJson, activeVehId, vehicleName);
             String zeppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, null, activeVehId);
+                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, null, activeVehId, vehicleName);
             link.broadcastConfigBySession(session -> {
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
@@ -1400,6 +1406,7 @@ public final class GarageApp extends Application {
             vehicleProfiles.renameVehicle(activeVehicleId(), next, System.currentTimeMillis());
         }
         appendEvent("车辆名称已更新", next, false);
+        pushWearableConfig();
         changed();
     }
 

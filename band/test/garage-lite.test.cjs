@@ -1162,3 +1162,96 @@ test('Lite supports multi-vehicle top-title wrist garage switching and long-pres
   assert.equal(link.sent.at(-1).data.type, 'switch_vehicle')
   assert.equal(link.sent.at(-1).data.vehicleId, 'veh_yadea')
 })
+
+test('Lite applies bandDisplay, vehicleName, and in-flight status preemption on live config push and bundles settings.png fallback', () => {
+  const link = startLite({ alreadyOpen: true, deviceInfo: {
+    screenWidth: 336, screenHeight: 480, screenShape: 'rect'
+  } })
+  link.hello({
+    features: ['confirm', 'cancel', 'refresh', 'band_display'],
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk08'
+  })
+  link.reply({
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk08',
+    vehicleName: '我的座驾',
+    bandDisplay: { twoPage: false, revision: 1 },
+    dial: { rev: 1, title: true },
+    mapped: ['lynk_unlock', 'lynk_window', 'lynk_kjck'],
+    available: ['lynk_unlock', 'lynk_window', 'lynk_kjck'],
+    controlLabels: { lynk_unlock: '通风', lynk_window: '寻车', lynk_kjck: '车锁' },
+    controlStates: { lynk_unlock: 'open', lynk_window: 'ready', lynk_kjck: 'unlocked' },
+    vehicle: { totalKm: 920, electricKm: 185, electricPercent: 80, fuelKm: 735, updatedAt: 1735142000000 }
+  })
+  assert.equal(link.page.useTwoPageShell, false)
+  assert.equal(link.page.vehicleName, '我的座驾')
+  // Custom Lynk short label not in LYNK_ICONS falls back to /common/images/settings.png
+  assert.equal(link.page.displayRows[0].first.icon, '/common/images/settings.png')
+
+  // 1) Live config push toggles twoPage + updates vehicleName immediately without dial.rev bump
+  link.receive({
+    v: 1,
+    id: 'cfg_mzlx_display',
+    type: 'config',
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk08',
+    vehicleName: '领克 08',
+    trigger: 'dialog',
+    haptics: true,
+    bandDisplay: { twoPage: true, revision: 2 },
+    dial: { rev: 1, title: true }
+  })
+  assert.equal(link.page.rectTwoPage, true)
+  assert.equal(link.page.useTwoPageShell, true)
+  assert.equal(link.page.vehicleName, '领克 08')
+
+  // 2) If a status poll is already in flight when phone pushes dial.rev=2, pre-empt stale status immediately
+  link.page.syncStatus()
+  const staleStatusId = link.sent.at(-1).data.id
+  assert.equal(link.sent.at(-1).data.type, 'status')
+  link.receive({
+    v: 1,
+    id: 'cfg_mzlx_rev2',
+    type: 'config',
+    brand: 'LYNKCO',
+    brandName: '领克',
+    vehicleId: 'veh_lynk08',
+    vehicleName: '领克 08 EM-P',
+    trigger: 'dialog',
+    haptics: true,
+    bandDisplay: { twoPage: true, revision: 2 },
+    dial: { rev: 2, scale: 'L', title: true }
+  })
+  assert.equal(link.page.dialScale, 'L')
+  assert.equal(link.page.vehicleName, '领克 08 EM-P')
+  assert.equal(link.sent.at(-1).data.type, 'status')
+  assert.notEqual(link.sent.at(-1).data.id, staleStatusId)
+
+  // 3) Verify built Lite RPK bundles common/images/settings.png for custom Lynk slots while omitting back.png (pure JS ZIP parser, Windows/POSIX safe)
+  const { package: appPackage } = require('../src/manifest.json')
+  const { versionName } = require('../lite-version.json')
+  const liteRpkPath = path.join(__dirname, `../dist/${appPackage}.lite.${versionName}.rpk`)
+  const zipBuf = readFileSync(liteRpkPath)
+  let eocd = -1
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  }
+  assert.ok(eocd >= 0, 'Lite RPK must contain valid ZIP EOCD header')
+  const cdCount = zipBuf.readUInt16LE(eocd + 10)
+  let cdOffset = zipBuf.readUInt32LE(eocd + 16)
+  const entries = []
+  for (let n = 0; n < cdCount; n++) {
+    assert.equal(zipBuf.readUInt32LE(cdOffset), 0x02014b50)
+    const nameLen = zipBuf.readUInt16LE(cdOffset + 28)
+    const extraLen = zipBuf.readUInt16LE(cdOffset + 30)
+    const commentLen = zipBuf.readUInt16LE(cdOffset + 32)
+    entries.push(zipBuf.slice(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8'))
+    cdOffset += 46 + nameLen + extraLen + commentLen
+  }
+  assert.equal(entries.includes('common/images/settings.png'), true)
+  assert.equal(entries.includes('common/images/back.png'), false)
+})

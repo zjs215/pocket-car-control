@@ -63,7 +63,7 @@ for (const entry of fs.readdirSync(path.join(srcDir, 'common'), { withFileTypes:
     filter: item => {
       const base = path.basename(item)
       const normalized = item.replace(/\\/g, '/')
-      return base !== 'settings.png' && base !== 'back.png' && !normalized.includes('/confirm-icons/day')
+      return base !== 'back.png' && !normalized.includes('/confirm-icons/day')
     }
   })
 }
