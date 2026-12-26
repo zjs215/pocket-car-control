@@ -1,0 +1,294 @@
+name: build-huawei-watch
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '构建模式（对齐 scripts/build-huawei-watch.ps1 -Mode）'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+      validate_only:
+        description: '仅执行协议漂移检查、API 18/48KB 红线守卫与单测（无需工具链与签名 Secrets）'
+        required: false
+        default: false
+        type: boolean
+      skip_sign:
+        description: '仅执行 hvigor 编译未签名 .hap（跳过 hap-sign-tool 签名）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run preflight validation & unit tests (-ValidateOnly)
+        if: ${{ inputs.validate_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pwsh -NoProfile -File scripts/build-huawei-watch.ps1 -ValidateOnly -Mode "${{ inputs.mode }}"
+          {
+            echo "### 华为轻鸿蒙手表端预检结果 (-ValidateOnly)"
+            echo ""
+            echo "- 构建模式校验: \`${{ inputs.mode }}\`"
+            echo "- 协议核心同步、\`API 18 (5.1.0(18) faMode)\` 与 \`<= 48 KB\` 单页预算及全量 Node 单元测试已通过。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Setup JDK 17 (for Hvigor & hap-sign-tool)
+        if: ${{ !inputs.validate_only }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Linux runtime dependencies (libgl1 for HarmonyOS restool)
+        if: ${{ !inputs.validate_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0 unzip
+
+      - name: Inspect preinstalled or secret-configured Command Line Tools metadata
+        id: clt_meta
+        if: ${{ !inputs.validate_only }}
+        shell: bash
+        env:
+          CLT_URL_PRESENT: ${{ secrets.HUAWEI_CMDLINE_TOOLS_URL != '' && 'true' || 'false' }}
+          CLT_SHA256: ${{ secrets.HUAWEI_CMDLINE_TOOLS_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -x "/opt/command-line-tools/bin/hvigorw" ]; then
+            echo "preinstalled=true" >> "$GITHUB_OUTPUT"
+            echo "clt_dir=/opt" >> "$GITHUB_OUTPUT"
+            echo "sha256=preinstalled" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "preinstalled=false" >> "$GITHUB_OUTPUT"
+          echo "clt_dir=$RUNNER_TEMP/harmonyos-clt" >> "$GITHUB_OUTPUT"
+          if [ "$CLT_URL_PRESENT" != "true" ] || [ -z "$CLT_SHA256" ]; then
+            echo "::error::Missing required toolchain secrets: HUAWEI_CMDLINE_TOOLS_URL and/or HUAWEI_CMDLINE_TOOLS_SHA256."
+            exit 1
+          fi
+          CLEAN_SHA="$(printf '%s' "$CLT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+          if ! printf '%s' "$CLEAN_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::HUAWEI_CMDLINE_TOOLS_SHA256 must be a 64-character hexadecimal SHA-256 digest."
+            exit 1
+          fi
+          echo "sha256=$CLEAN_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached HarmonyOS Command Line Tools
+        id: clt_cache
+        if: ${{ !inputs.validate_only && steps.clt_meta.outputs.preinstalled != 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/harmonyos-clt
+          key: huawei-clt-linux-v1-${{ steps.clt_meta.outputs.sha256 }}
+
+      - name: Restore Hvigor & OHPM dependency caches
+        if: ${{ !inputs.validate_only }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.hvigor
+            ~/.ohpm
+          key: huawei-hvigor-ohpm-${{ runner.os }}-${{ hashFiles('huawei/watch-lite/oh-package.json5', 'huawei/watch-lite/hvigor/hvigor-config.json5') }}
+          restore-keys: |
+            huawei-hvigor-ohpm-${{ runner.os }}-
+
+      - name: Fetch, verify SHA-256 & slim-extract Command Line Tools (cache miss)
+        if: ${{ !inputs.validate_only && steps.clt_meta.outputs.preinstalled != 'true' && steps.clt_cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        env:
+          CLT_URL: ${{ secrets.HUAWEI_CMDLINE_TOOLS_URL }}
+          CLT_AUTH_HEADER: ${{ secrets.HUAWEI_CMDLINE_TOOLS_AUTH_HEADER }}
+          EXPECTED_SHA256: ${{ steps.clt_meta.outputs.sha256 }}
+          TARGET_DIR: ${{ steps.clt_meta.outputs.clt_dir }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="/tmp/huawei-clt.zip"
+          rm -rf "$ARCHIVE" "$TARGET_DIR"
+          mkdir -p "$TARGET_DIR"
+          {
+            printf 'url = "%s"\n' "$CLT_URL"
+            printf 'location\nfail\nsilent\nshow-error\nretry = 3\n'
+            if [ -n "$CLT_AUTH_HEADER" ]; then
+              printf 'header = "%s"\n' "$CLT_AUTH_HEADER"
+            fi
+            printf 'output = "%s"\n' "$ARCHIVE"
+          } | curl --config -
+          echo "${EXPECTED_SHA256}  ${ARCHIVE}" | sha256sum -c -
+          unzip -q "$ARCHIVE" -d "$TARGET_DIR"
+          rm -f "$ARCHIVE"
+          if [ ! -d "$TARGET_DIR/command-line-tools" ] && [ -d "$TARGET_DIR/bin" ]; then
+            mkdir -p "$TARGET_DIR/.repack/command-line-tools"
+            shopt -s dotglob
+            mv "$TARGET_DIR"/* "$TARGET_DIR/.repack/command-line-tools/" 2>/dev/null || true
+            shopt -u dotglob
+            mv "$TARGET_DIR/.repack/command-line-tools" "$TARGET_DIR/command-line-tools"
+            rmdir "$TARGET_DIR/.repack" 2>/dev/null || true
+          fi
+          # Remove GUI-only emulator/previewer trees so cached CLI + SDK stays compact within GitHub Actions cache limits
+          rm -rf "$TARGET_DIR/command-line-tools/emulator" \
+                 "$TARGET_DIR/command-line-tools/sdk/default/openharmony/previewer" \
+                 "$TARGET_DIR/command-line-tools/sdk/default/hms/previewer"
+          chmod +x "$TARGET_DIR/command-line-tools/bin/"* 2>/dev/null || true
+
+      - name: Configure HarmonyOS CLI environment & registries
+        if: ${{ !inputs.validate_only }}
+        shell: bash
+        env:
+          CLT_BASE: ${{ steps.clt_meta.outputs.clt_dir }}
+        run: |
+          set -euo pipefail
+          CLT_HOME="${CLT_BASE}/command-line-tools"
+          SDK_HOME="${CLT_HOME}/sdk"
+          JAR_PATH="${SDK_HOME}/default/openharmony/toolchains/lib/hap-sign-tool.jar"
+          test -x "${CLT_HOME}/bin/hvigorw"
+          test -f "${JAR_PATH}"
+          echo "COMMANDLINE_TOOL_DIR=${CLT_BASE}" >> "$GITHUB_ENV"
+          echo "DEVECO_SDK_HOME=${SDK_HOME}" >> "$GITHUB_ENV"
+          echo "HVIGORW_BIN=${CLT_HOME}/bin/hvigorw" >> "$GITHUB_ENV"
+          echo "HAP_SIGN_TOOL_JAR=${JAR_PATH}" >> "$GITHUB_ENV"
+          if [ -x "${CLT_HOME}/bin/ohpm" ]; then
+            echo "OHPM_BIN=${CLT_HOME}/bin/ohpm" >> "$GITHUB_ENV"
+            "${CLT_HOME}/bin/ohpm" config set registry https://ohpm.openharmony.cn/ohpm/
+          fi
+          echo "${CLT_HOME}/bin" >> "$GITHUB_PATH"
+          echo "${SDK_HOME}/default/openharmony/toolchains" >> "$GITHUB_PATH"
+          npm config set "@ohos:registry" https://repo.harmonyos.com/npm/
+
+      - name: Materialize ephemeral signing materials
+        if: ${{ !inputs.validate_only && !inputs.skip_sign }}
+        shell: bash
+        env:
+          P12_B64: ${{ secrets.HUAWEI_WATCH_P12_BASE64 }}
+          CERT_B64: ${{ secrets.HUAWEI_WATCH_CERT_BASE64 }}
+          PROFILE_B64: ${{ secrets.HUAWEI_WATCH_PROFILE_P7B_BASE64 }}
+          KS_PASS_SET: ${{ secrets.HUAWEI_WATCH_KEYSTORE_PASSWORD != '' && 'true' || 'false' }}
+          KEY_ALIAS_SET: ${{ secrets.HUAWEI_WATCH_KEY_ALIAS != '' && 'true' || 'false' }}
+          KEY_PASS_SET: ${{ secrets.HUAWEI_WATCH_KEY_PASSWORD != '' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -z "$P12_B64" ] && MISSING+=("HUAWEI_WATCH_P12_BASE64")
+          [ "$KS_PASS_SET" != "true" ] && MISSING+=("HUAWEI_WATCH_KEYSTORE_PASSWORD")
+          [ "$KEY_ALIAS_SET" != "true" ] && MISSING+=("HUAWEI_WATCH_KEY_ALIAS")
+          [ "$KEY_PASS_SET" != "true" ] && MISSING+=("HUAWEI_WATCH_KEY_PASSWORD")
+          [ -z "$CERT_B64" ] && MISSING+=("HUAWEI_WATCH_CERT_BASE64")
+          [ -z "$PROFILE_B64" ] && MISSING+=("HUAWEI_WATCH_PROFILE_P7B_BASE64")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required Huawei watch signing secrets: ${MISSING[*]}"
+            exit 1
+          fi
+          SIGN_DIR="${RUNNER_TEMP}/huawei-watch-signing"
+          rm -rf "$SIGN_DIR"
+          mkdir -p "$SIGN_DIR"
+          chmod 700 "$SIGN_DIR"
+          printf '%s' "$P12_B64" | tr -d '[:space:]' | base64 -d > "${SIGN_DIR}/watch.p12"
+          printf '%s' "$CERT_B64" | tr -d '[:space:]' | base64 -d > "${SIGN_DIR}/watch.cer"
+          printf '%s' "$PROFILE_B64" | tr -d '[:space:]' | base64 -d > "${SIGN_DIR}/watch.p7b"
+          chmod 600 "${SIGN_DIR}/watch.p12" "${SIGN_DIR}/watch.cer" "${SIGN_DIR}/watch.p7b"
+          test -s "${SIGN_DIR}/watch.p12"
+          test -s "${SIGN_DIR}/watch.cer"
+          test -s "${SIGN_DIR}/watch.p7b"
+          echo "HUAWEI_WATCH_SIGNING_DIR=${SIGN_DIR}" >> "$GITHUB_ENV"
+
+      - name: Build & sign Huawei Lite Wearable HAP via scripts/build-huawei-watch.ps1
+        if: ${{ !inputs.validate_only }}
+        shell: bash
+        env:
+          HUAWEI_WATCH_KEYSTORE_PASSWORD: ${{ secrets.HUAWEI_WATCH_KEYSTORE_PASSWORD }}
+          HUAWEI_WATCH_KEY_ALIAS: ${{ secrets.HUAWEI_WATCH_KEY_ALIAS }}
+          HUAWEI_WATCH_KEY_PASSWORD: ${{ secrets.HUAWEI_WATCH_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ARGS=(-Mode "${{ inputs.mode }}" -OutputDir "artifacts/huawei")
+          if [ "${{ inputs.skip_sign }}" = "true" ]; then
+            ARGS+=(-SkipSign)
+          else
+            ARGS+=(-SigningDir "${HUAWEI_WATCH_SIGNING_DIR}")
+          fi
+          pwsh -NoProfile -File scripts/build-huawei-watch.ps1 "${ARGS[@]}"
+
+      - name: Verify HAP structure & write summary (zero cert/UDID exposure)
+        if: ${{ !inputs.validate_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(node -p "JSON.parse(require('fs').readFileSync('huawei/watch-lite/AppScope/app.json5','utf8')).app.versionName")"
+          MODE_SUFFIX=""
+          if [ "${{ inputs.mode }}" = "debug" ]; then
+            MODE_SUFFIX="-debug"
+          fi
+          if [ "${{ inputs.skip_sign }}" = "true" ]; then
+            HAP="artifacts/huawei/wrist-car-control-huawei-lite-${VER}${MODE_SUFFIX}-unsigned.hap"
+            SIGN_LABEL="未签名 (-SkipSign)"
+          else
+            HAP="artifacts/huawei/wrist-car-control-huawei-lite-${VER}${MODE_SUFFIX}.hap"
+            SIGN_LABEL="已签名并完成 hap-sign-tool verify-app 验签"
+          fi
+          SUM="artifacts/huawei/SHA256SUMS.txt"
+          test -s "$HAP"
+          test -s "$SUM"
+          python3 - "$HAP" << 'PY'
+          import json, sys, zipfile
+          hap_path = sys.argv[1]
+          assert zipfile.is_zipfile(hap_path), "Output .hap is not a valid ZIP archive"
+          with zipfile.ZipFile(hap_path, "r") as zf:
+              assert "config.json" in zf.namelist(), "config.json missing inside .hap"
+              cfg = json.loads(zf.read("config.json").decode("utf-8"))
+              assert cfg["app"]["bundleName"] == "com.otrong.carcontrol.phone"
+              assert cfg["app"]["apiVersion"]["target"] == 18
+              assert cfg["module"]["deviceType"] == ["liteWearable"]
+          PY
+          HAP_BYTES="$(stat -c%s "$HAP")"
+          {
+            echo "### 华为轻鸿蒙手表端构建结果 (v${VER})"
+            echo ""
+            echo "| 构建模式 | 签名状态 | 产物文件名 | 体积 (Bytes) |"
+            echo "| :--- | :--- | :--- | ---: |"
+            echo "| \`${{ inputs.mode }}\` | ${SIGN_LABEL} | \`$(basename "$HAP")\` | ${HAP_BYTES} |"
+            echo ""
+            echo "\`\`\`text"
+            cat "$SUM"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Huawei Lite Wearable HAP artifact
+        if: ${{ !inputs.validate_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: huawei-watch-hap
+          path: |
+            artifacts/huawei/*.hap
+            artifacts/huawei/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Cleanup ephemeral signing materials & temp archives
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/huawei-watch-signing" /tmp/huawei-clt.zip
