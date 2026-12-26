@@ -217,10 +217,7 @@ final class BlueOsWatchLink implements WearTransport {
     private String currentAttemptAddress = "";
     private Runnable connectWatchdogTask;
     private Runnable rediscoverTask;
-    private Runnable mtuFallbackTask;
-    private boolean serviceDiscoveryStarted;
-    private boolean sessionActivationStarted;
-    private int negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
+    private BlueOsHandshake handshake;
     private boolean peerConfirmedDynamicMtu;
     private boolean dynamicMtuDisabledForTarget;
     private boolean sessionAttemptedDynamicMtu;
@@ -857,7 +854,7 @@ final class BlueOsWatchLink implements WearTransport {
             int replyId = nextReplyMsgId;
             nextReplyMsgId = nextReplyMsgId >= 255 ? 1 : nextReplyMsgId + 1;
             packets = BlueOsBleFrames.packetizePhoneMessage(replyId, text,
-                    resolveEffectiveTxAttBytes(negotiatedLinkAttBytes, peerConfirmedDynamicMtu));
+                    resolveEffectiveTxAttBytes(handshake.attBytes(), peerConfirmedDynamicMtu));
         } catch (IllegalArgumentException invalid) {
             onFailure.accept("invalid_payload");
             return;
@@ -1359,10 +1356,7 @@ final class BlueOsWatchLink implements WearTransport {
         probingUnverifiedUnnamedPeer = unnamedProbe;
         currentUnnamedCandidateCount = unnamedProbe ? unnamedCandidateCount : 0;
         gattCacheRefreshed = false;
-        serviceDiscoveryStarted = false;
-        sessionActivationStarted = false;
-        negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
-        peerConfirmedDynamicMtu = false;
+        handshake = new BlueOsHandshake(main::postDelayed, main::removeCallbacks);
         sessionAttemptedDynamicMtu = false;
         sessionReceivedValidWatchFrame = false;
         mailboxNotifyActive = false;
@@ -1442,21 +1436,7 @@ final class BlueOsWatchLink implements WearTransport {
         }
     }
 
-    private void cancelMtuFallbackTask() {
-        if (mtuFallbackTask != null) {
-            main.removeCallbacks(mtuFallbackTask);
-            mtuFallbackTask = null;
-        }
-    }
-
-    private void activateMailboxSessionOnce(int sessionGen,
-                                            BluetoothGatt client,
-                                            BluetoothGattCharacteristic found) {
-        cancelMtuFallbackTask();
-        if (!active || generation != sessionGen || client != gatt || found == null || sessionActivationStarted) {
-            return;
-        }
-        sessionActivationStarted = true;
+    private void activateMailboxSession(BluetoothGatt client, BluetoothGattCharacteristic found) {
         mailbox = found;
         connected = true;
         watchInStandby = false;
@@ -1475,49 +1455,46 @@ final class BlueOsWatchLink implements WearTransport {
         enableOptionalMailboxNotifications(client, found);
         setStatus("蓝河手表已连接");
         logEvent("session_ready", false);
-        enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(negotiatedLinkAttBytes),
+        enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(handshake.attBytes()),
                 () -> schedulePoll(40L), reason -> {}));
     }
 
     @SuppressLint("MissingPermission")
-    private void beginServiceDiscoveryOnce(int sessionGen, BluetoothGatt client) {
-        cancelMtuFallbackTask();
-        if (!active || generation != sessionGen || client != gatt || serviceDiscoveryStarted) return;
-        serviceDiscoveryStarted = true;
+    private void beginServiceDiscovery(int sessionGen, BluetoothGatt client, boolean rediscovery) {
+        if (!active || generation != sessionGen || client != gatt) return;
+        if (!handshake.beginDiscovery(rediscovery, () -> {
+            if (!active || generation != sessionGen || client != gatt) return;
+            if (probingUnverifiedUnnamedPeer) {
+                handleUnnamedProbeMiss(sessionGen, "unnamed_discovery_timeout");
+                return;
+            }
+            logEvent("service_discovery_timeout", true);
+            onSessionFailed(sessionGen, "service_discovery_timeout", "蓝河服务发现超时，正在自动重连…", true);
+        })) return;
+        cancelConnectWatchdog();
         setStatus("蓝河手表已建立链路，正在发现服务…");
         try {
             if (!client.discoverServices()) {
                 if (probingUnverifiedUnnamedPeer) {
-                    handleUnnamedProbeMiss(sessionGen, "unnamed_discover_rejected");
-                    return;
+                    handleUnnamedProbeMiss(sessionGen, rediscovery ? "unnamed_rediscover_rejected" : "unnamed_discover_rejected");
+                } else if (rediscovery) {
+                    handleServiceMissingFinal(sessionGen);
+                } else {
+                    onSessionFailed(sessionGen, "discover_rejected", "蓝河服务发现启动失败", true);
                 }
-                onSessionFailed(sessionGen, "discover_rejected", "蓝河服务发现启动失败", true);
             }
         } catch (SecurityException denied) {
             onSessionFailed(sessionGen, "permission_revoked", "蓝河直连不可用：请允许附近设备权限", false);
         }
     }
 
-    @SuppressLint("MissingPermission")
     private void scheduleServiceRediscovery(int sessionGen, BluetoothGatt client) {
         cancelRediscoverTask();
-        Runnable task = () -> {
+        rediscoverTask = () -> {
             rediscoverTask = null;
-            if (!active || generation != sessionGen || client != gatt) return;
-            try {
-                if (!client.discoverServices()) {
-                    if (probingUnverifiedUnnamedPeer) {
-                        handleUnnamedProbeMiss(sessionGen, "unnamed_rediscover_rejected");
-                    } else {
-                        handleServiceMissingFinal(sessionGen);
-                    }
-                }
-            } catch (SecurityException denied) {
-                onSessionFailed(sessionGen, "permission_revoked", "蓝河直连不可用：请允许附近设备权限", false);
-            }
+            beginServiceDiscovery(sessionGen, client, true);
         };
-        rediscoverTask = task;
-        main.postDelayed(task, GATT_REFRESH_REDISCOVER_MS);
+        main.postDelayed(rediscoverTask, GATT_REFRESH_REDISCOVER_MS);
     }
 
     private void recordUnnamedProbeCooldown(String address, long nowMs) {
@@ -1581,7 +1558,6 @@ final class BlueOsWatchLink implements WearTransport {
                         closeGattQuietly(client);
                         return;
                     }
-                    cancelConnectWatchdog();
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         if (probingUnverifiedUnnamedPeer && !connected) {
                             handleUnnamedProbeMiss(sessionGen, "unnamed_conn_status_" + status);
@@ -1612,7 +1588,7 @@ final class BlueOsWatchLink implements WearTransport {
                         // Discover services FIRST without sending ATT_EXCHANGE_MTU_REQ so idle
                         // service_missing checks while 腕上车控 is closed never inject ATT requests
                         // onto vivo Health's shared LE ACL link.
-                        beginServiceDiscoveryOnce(sessionGen, client);
+                        beginServiceDiscovery(sessionGen, client, false);
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         if (probingUnverifiedUnnamedPeer && !connected) {
                             handleUnnamedProbeMiss(sessionGen, "unnamed_disconnected");
@@ -1626,7 +1602,7 @@ final class BlueOsWatchLink implements WearTransport {
             @SuppressLint("MissingPermission")
             @Override public void onServicesDiscovered(BluetoothGatt client, int status) {
                 main.post(() -> {
-                    if (!active || generation != sessionGen || client != gatt) return;
+                    if (!active || generation != sessionGen || client != gatt || !handshake.servicesDiscovered()) return;
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         if (probingUnverifiedUnnamedPeer) {
                             handleUnnamedProbeMiss(sessionGen, "unnamed_services_status_" + status);
@@ -1716,12 +1692,8 @@ final class BlueOsWatchLink implements WearTransport {
                     }
                     if (mtuStarted) {
                         sessionAttemptedDynamicMtu = true;
-                        cancelMtuFallbackTask();
-                        Runnable fallback = () -> {
-                            mtuFallbackTask = null;
-                            if (!active || generation != sessionGen || client != gatt || sessionActivationStarted) {
-                                return;
-                            }
+                        handshake.awaitMtu(() -> {
+                            if (!active || generation != sessionGen || client != gatt) return;
                             // Do NOT write resetFrame onto a BluetoothGatt whose native ATT bearer still has
                             // an unanswered ATT_EXCHANGE_MTU_REQ (which locks native ATT for 30s and triggers
                             // 10s att_timeout). Lock legacy 20B mode and immediately reconnect cleanly.
@@ -1734,23 +1706,18 @@ final class BlueOsWatchLink implements WearTransport {
                                 main.removeCallbacks(autoRetryTask);
                                 main.postDelayed(autoRetryTask, FAST_LEGACY_MTU_FALLBACK_RETRY_MS);
                             }
-                        };
-                        mtuFallbackTask = fallback;
-                        main.postDelayed(fallback, MTU_NEGOTIATION_TIMEOUT_MS);
-                    } else {
-                        activateMailboxSessionOnce(sessionGen, client, found);
+                        });
+                    } else if (handshake.activate(false, 0)) {
+                        activateMailboxSession(client, found);
                     }
                 });
             }
 
             @Override public void onMtuChanged(BluetoothGatt client, int mtu, int status) {
                 main.post(() -> {
-                    if (!active || generation != sessionGen || client != gatt) return;
-                    if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) {
-                        negotiatedLinkAttBytes = BlueOsBleFrames.attBytesFromMtu(mtu);
-                    }
-                    if (mailbox != null) {
-                        activateMailboxSessionOnce(sessionGen, client, mailbox);
+                    if (!active || generation != sessionGen || client != gatt || mailbox == null) return;
+                    if (handshake.activate(true, status == BluetoothGatt.GATT_SUCCESS ? mtu : 0)) {
+                        activateMailboxSession(client, mailbox);
                     }
                 });
             }
@@ -1815,6 +1782,7 @@ final class BlueOsWatchLink implements WearTransport {
                         return;
                     }
                     consecutiveAttFailures = 0;
+                    handshake.recordWriteSuccess(finished.payload());
                     finished.onComplete().run();
                     AttOp upcoming = attQueue.peekFirst();
                     long pacingMs = nextWritePacingDelayMs(
@@ -1905,14 +1873,15 @@ final class BlueOsWatchLink implements WearTransport {
 
     private void handleIncomingPacket(int sessionGen, byte[] rawValue) {
         BlueOsBleFrames.WatchRxAssembler.Step step = rxAssembler.onReadPacket(rawValue);
-        if (step.status() != BlueOsBleFrames.WatchRxAssembler.Status.INVALID) {
+        if (step.status() != BlueOsBleFrames.WatchRxAssembler.Status.INVALID
+                && step.status() != BlueOsBleFrames.WatchRxAssembler.Status.CORRUPT) {
             sessionReceivedValidWatchFrame = true;
         }
         if (step.watchMtuNegotiated()
-                && negotiatedLinkAttBytes > BlueOsBleFrames.MAX_ATT_BYTES
+                && handshake.attBytes() > BlueOsBleFrames.MAX_ATT_BYTES
                 && !peerConfirmedDynamicMtu) {
             peerConfirmedDynamicMtu = true;
-            logEvent("mtu_upgraded_" + negotiatedLinkAttBytes, false);
+            logEvent("mtu_upgraded_" + handshake.attBytes(), false);
         }
         switch (step.status()) {
             case BYE -> {
@@ -2051,16 +2020,24 @@ final class BlueOsWatchLink implements WearTransport {
         // same BluetoothGatt instance always returns false. Tear down cleanly after the extended
         // timeout window and immediately enter fast auto-reconnect.
         AttOp timedOut = inFlight;
+        int sessionGen = generation;
+        boolean firstLargeWrite = handshake.firstLargeWriteStalled(timedOut.payload());
         inFlight = null;
         timedOut.onError().accept("att_timeout");
-        onSessionFailed(generation, "att_timeout", "蓝河手表响应超时，正在自动重连…", true);
+        // Fail the original send. Only the next connection changes framing, never replay the queue.
+        onSessionFailed(sessionGen, "att_timeout", "蓝河手表响应超时，正在自动重连…", true, firstLargeWrite);
     }
 
     private void onSessionFailed(int sessionGen, String reasonCode, String nextStatus, boolean allowRetry) {
+        onSessionFailed(sessionGen, reasonCode, nextStatus, allowRetry, false);
+    }
+
+    private void onSessionFailed(int sessionGen, String reasonCode, String nextStatus, boolean allowRetry,
+                                 boolean firstLargeWriteStalled) {
         if (generation != sessionGen) return;
         boolean triggerLegacyMtuFallback = !dynamicMtuDisabledForTarget
-                && shouldFallbackToLegacy20BMtu(
-                        sessionAttemptedDynamicMtu, sessionReceivedValidWatchFrame, reasonCode);
+                && (firstLargeWriteStalled || shouldFallbackToLegacy20BMtu(
+                        sessionAttemptedDynamicMtu, sessionReceivedValidWatchFrame, reasonCode));
         if (triggerLegacyMtuFallback) {
             dynamicMtuDisabledForTarget = true;
             consecutiveConnectFailures = 0;
@@ -2089,10 +2066,8 @@ final class BlueOsWatchLink implements WearTransport {
         main.removeCallbacks(attPacingTask);
         cancelConnectWatchdog();
         cancelRediscoverTask();
-        cancelMtuFallbackTask();
-        serviceDiscoveryStarted = false;
-        sessionActivationStarted = false;
-        negotiatedLinkAttBytes = BlueOsBleFrames.MAX_ATT_BYTES;
+        if (handshake != null) handshake.close();
+        handshake = null;
         peerConfirmedDynamicMtu = false;
         mailboxNotifyActive = false;
         generation++;
