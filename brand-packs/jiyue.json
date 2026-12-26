@@ -14,7 +14,7 @@
     "path": "jiyue/v4/icon.webp",
     "sha256": "c2de70d1f7f5973b4d67a23a4a91fdf2be98266e3efdb143e3a87b14dcf308cf"
   },
-  "changeNotes": "v4 补齐极越 07/01 4x2 卡片远程空调（ic_air_close / ic_air_open 及夜间图标）与米家语音空调指令（CLIMATE / CLIMATE_OPEN / CLIMATE_CLOSE），支持从 v2/v3 平滑升级；按实际图标识别车锁、空调、尾门、鸣笛寻车、充电口盖和车窗透气。执行前请核对车辆及周边环境。",
+  "changeNotes": "v4 补齐极越 4x2 卡片远程空调（ic_air_close/open 及夜间图标）与米家语音空调指令，支持从 v2/v3 平滑升级；按实际图标识别车锁、空调、尾门、鸣笛寻车、充电口盖和车窗透气。",
   "fields": {
     "login": "rl_login",
     "vehicleImage": "iv_car",
