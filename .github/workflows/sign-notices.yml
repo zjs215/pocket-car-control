@@ -1,0 +1,52 @@
+name: sign-notices
+
+# Sign official notice manifests (`notice-manifest-v1`) using the unified long-term
+# offline signing key (secret BRANDPACK_SIGN_KEY_PEM, kid=50d365f3cdc03364).
+# Manual workflow_dispatch only — ensures human review before publishing announcements.
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_json:
+        description: 'Complete notice-manifest-v1 JSON string (seq >= 1) to validate and sign'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate and sign notice manifest
+        env:
+          BRANDPACK_SIGN_KEY_PEM: ${{ secrets.BRANDPACK_SIGN_KEY_PEM }}
+          MANIFEST_JSON: ${{ inputs.manifest_json }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p artifacts/notices
+          KEY_FILE="$(mktemp /tmp/notice-sign-key-XXXXXX.pem)"
+          cleanup() {
+            rm -f "${KEY_FILE}"
+          }
+          trap cleanup EXIT
+          printf '%s' "${BRANDPACK_SIGN_KEY_PEM}" > "${KEY_FILE}"
+          printf '%s\n' "${MANIFEST_JSON}" > artifacts/notices/notices.source.json
+          node scripts/sign-notices.mjs \
+            --input artifacts/notices/notices.source.json \
+            --output artifacts/notices/active.json \
+            --key-file "${KEY_FILE}"
+          (cd artifacts/notices && sha256sum notices.source.json active.json > SHA256SUMS.txt)
+      - name: Upload signed official notice artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-official-notices
+          path: artifacts/notices/*
+          retention-days: 7
+          if-no-files-found: error

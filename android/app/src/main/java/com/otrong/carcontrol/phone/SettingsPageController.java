@@ -77,6 +77,8 @@ final class SettingsPageController {
         void reopenOnboardingChecklist();
         void openRuntimeLogs();
         void checkForUpdates();
+        String officialNoticesSubtitle();
+        void openOfficialNotices();
     }
 
     private final Activity activity;
@@ -111,6 +113,7 @@ final class SettingsPageController {
     private TextView lockGuideStatus;
     private TextView reclaimDiagStatus;
     private TextView updateVersionStatus;
+    private TextView officialNoticesSetting;
     private TextView myFeedbackSetting;
     private volatile boolean syncingFeedbackSummary;
 
@@ -367,6 +370,8 @@ final class SettingsPageController {
         LinearLayout about = ui.addSettingsGroup(fields, AppNotices.SUPPORT_GROUP_TITLE, 12);
         updateVersionStatus = ui.addSettingsRow(about, "检查更新", currentVersionSubtitle(),
                 host::checkForUpdates);
+        officialNoticesSetting = ui.addSettingsRow(about, "消息与公告", host.officialNoticesSubtitle(),
+                host::openOfficialNotices);
         ui.addSettingsRow(about, AppNotices.SUPPORT_ROW_TITLE, AppNotices.SUPPORT_ROW_SUBTITLE,
                 this::showSupportDialog);
         ui.addSettingsRow(about, SocialFollowHub.SETTINGS_ROW_TITLE, SocialFollowHub.SETTINGS_ROW_SUBTITLE,
@@ -615,6 +620,9 @@ final class SettingsPageController {
         }
         if (updateVersionStatus != null) {
             updateVersionStatus.setText(currentVersionSubtitle());
+        }
+        if (officialNoticesSetting != null) {
+            officialNoticesSetting.setText(host.officialNoticesSubtitle());
         }
         refreshMyFeedbackSummary();
         maybePollFeedbackRepliesInBackground();

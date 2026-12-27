@@ -166,6 +166,8 @@ public final class MainActivity extends Activity {
     private TextView readOnlyStatus;
     private TextView controlStatus;
     private TextView pendingConfirmationBanner;
+    private TextView urgentOfficialNoticeBanner;
+    private AlertDialog urgentNoticePopupDialog;
     private TextView recentControls;
     private TextView departureCard;
     private LinearLayout controlPanel;
@@ -460,6 +462,8 @@ public final class MainActivity extends Activity {
             @Override public void checkForUpdates() {
                 if (appUpdater != null) appUpdater.checkManually();
             }
+            @Override public String officialNoticesSubtitle() { return currentOfficialNoticesSubtitle(); }
+            @Override public void openOfficialNotices() { showOfficialNoticesSheet(); }
         });
         appUpdater = new AppUpdateController(this, dialogs,
                 getSharedPreferences(AppUpdater.PREFS_NAME, MODE_PRIVATE),
@@ -821,6 +825,16 @@ public final class MainActivity extends Activity {
         bluetoothKeySection.continuePendingPermissionAction();
         bluetoothKeySection.resumePendingKeyBindings();
         maybeShowFreeNotice();
+        maybeShowUrgentOfficialNoticePopup();
+        OfficialNoticeCenter.maybeFetchInForeground(noticePrefs, false, () -> {
+            if (!isFinishing() && !isDestroyed()) {
+                refreshTopHeaderKeepAliveCapsule();
+                if (settingsOpen && settingsController != null) {
+                    settingsController.updateSettingsSummary();
+                }
+                maybeShowUrgentOfficialNoticePopup();
+            }
+        });
         if (appUpdater != null) {
             appUpdater.continuePendingInstall();
             appUpdater.maybeAutoCheck();
@@ -1249,6 +1263,18 @@ public final class MainActivity extends Activity {
         });
         pendingConfirmationBanner.setVisibility(View.GONE);
         add(screen, pendingConfirmationBanner, 8);
+
+        urgentOfficialNoticeBanner = text("", 13, INK, true);
+        urgentOfficialNoticeBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        urgentOfficialNoticeBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        themeStyles.bind(urgentOfficialNoticeBanner, (view, palette) -> {
+            int bg = palette == ThemeStyles.DAY ? 0xffffe4e6 : 0xff451218;
+            int fg = palette == ThemeStyles.DAY ? 0xffb91c1c : 0xfffca5a5;
+            view.setBackground(rounded(bg, 12));
+            ((TextView) view).setTextColor(fg);
+        });
+        urgentOfficialNoticeBanner.setVisibility(View.GONE);
+        add(screen, urgentOfficialNoticeBanner, 8);
 
         departureCard = text("", 13, INK, true);
         departureCard.setPadding(dp(14), dp(11), dp(14), dp(11));
@@ -1910,19 +1936,23 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshTopHeaderKeepAliveCapsule() {
+        refreshUrgentOfficialNoticeBanner();
         if (headerKeepAliveCapsule == null) return;
         TopHeaderAndCarAudioPolicy.HealthSummary summary = computeKeepAliveHealthSummary();
+        List<OfficialNoticeCenter.Notice> activeNotices = activeMatchingOfficialNotices();
+        int unreadNotices = OfficialNoticeCenter.countUnreadBadgeNotices(
+                noticePrefs, activeNotices, System.currentTimeMillis());
         this.lastHeaderHealthSummary = summary;
-        if (!summary.visible()) {
+        if (!TopHeaderAndCarAudioPolicy.isCombinedHeaderBellVisible(summary, unreadNotices)) {
             headerKeepAliveCapsule.setVisibility(View.GONE);
             return;
         }
         if (headerKeepAliveBadgeText != null) {
-            String badge = summary.notificationBadgeText();
+            String badge = TopHeaderAndCarAudioPolicy.combinedHeaderBadgeText(summary, unreadNotices);
             headerKeepAliveBadgeText.setText(badge);
             headerKeepAliveBadgeText.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
         }
-        String a11y = summary.notificationAccessibilityLabel();
+        String a11y = TopHeaderAndCarAudioPolicy.combinedHeaderAccessibilityLabel(summary, unreadNotices);
         headerKeepAliveCapsule.setContentDescription(a11y);
         headerKeepAliveCapsule.setTooltipText(a11y);
         headerKeepAliveCapsule.setVisibility(View.VISIBLE);
@@ -1935,8 +1965,14 @@ public final class MainActivity extends Activity {
     private void showKeepAliveHealthSheet(boolean fromSettings) {
         TopHeaderAndCarAudioPolicy.HealthSummary initialSummary = computeKeepAliveHealthSummary();
         Set<String> initialSavedIgnored = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
+        List<OfficialNoticeCenter.Notice> initialBellNotices = fromSettings
+                ? java.util.Collections.emptyList()
+                : bellVisibleOfficialNotices();
+        int initialUnreadNotices = fromSettings ? 0
+                : OfficialNoticeCenter.countUnreadBadgeNotices(
+                        noticePrefs, activeMatchingOfficialNotices(), System.currentTimeMillis());
         this.lastHeaderHealthSummary = initialSummary;
-        if (!fromSettings && !initialSummary.visible()) {
+        if (!fromSettings && !initialSummary.visible() && initialUnreadNotices == 0 && initialBellNotices.isEmpty()) {
             refreshTopHeaderKeepAliveCapsule();
             toast("当前后台运行与权限状态全部正常");
             return;
@@ -1963,6 +1999,13 @@ public final class MainActivity extends Activity {
             TopHeaderAndCarAudioPolicy.HealthSummary current = computeKeepAliveHealthSummary();
             Set<String> savedIgnored = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
             this.lastHeaderHealthSummary = current;
+
+            if (!fromSettings) {
+                List<OfficialNoticeCenter.Notice> bellNotices = bellVisibleOfficialNotices();
+                if (!bellNotices.isEmpty()) {
+                    appendOfficialNoticeCardsToSheet(box, bellNotices, holder, renderSheet[0]);
+                }
+            }
 
             if (!current.issues().isEmpty()) {
                 ui.add(box, ui.text(
@@ -3158,8 +3201,311 @@ public final class MainActivity extends Activity {
                         (dialog, which) -> AppNotices.markFreeNoticeShown(noticePrefs))
                 .setOnCancelListener(dialog -> AppNotices.markFreeNoticeShown(noticePrefs))
                 .create();
-        freeNoticeDialog.setOnDismissListener(dialog -> freeNoticeDialog = null);
+        freeNoticeDialog.setOnDismissListener(dialog -> {
+            freeNoticeDialog = null;
+            maybeShowUrgentOfficialNoticePopup();
+        });
         freeNoticeDialog.show();
+    }
+
+    private OfficialNoticeCenter.Audience buildCurrentNoticeAudience() {
+        Set<String> boundBrands = new java.util.LinkedHashSet<>();
+        if (!app.needsBrandSelection() && app.brand != null && app.brand.id != null) {
+            boundBrands.add(app.brand.id.toLowerCase(java.util.Locale.ROOT));
+        }
+        if (app.vehicleProfiles() != null) {
+            for (VehicleProfile profile : app.boundVehicles()) {
+                if (profile != null && profile.brandId() != null && !profile.brandId().isEmpty()) {
+                    boundBrands.add(profile.brandId().toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+        }
+        Map<String, Long> officialVersions = new java.util.LinkedHashMap<>();
+        android.content.pm.PackageManager pm = getPackageManager();
+        for (BrandConfig cfg : BrandConfig.options()) {
+            String bid = cfg.id.toLowerCase(java.util.Locale.ROOT);
+            if (!boundBrands.contains(bid) || cfg.packageName == null || cfg.packageName.isEmpty()) continue;
+            try {
+                officialVersions.put(bid, pm.getPackageInfo(cfg.packageName, 0).getLongVersionCode());
+            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            }
+        }
+        if (app.brand != null && app.brand.external() && app.brand.packageName != null) {
+            String activeBid = app.brand.id.toLowerCase(java.util.Locale.ROOT);
+            if (boundBrands.contains(activeBid) && !officialVersions.containsKey(activeBid)) {
+                try {
+                    officialVersions.put(activeBid, pm.getPackageInfo(app.brand.packageName, 0).getLongVersionCode());
+                } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+                }
+            }
+        }
+        Set<String> wearPlatforms = new java.util.LinkedHashSet<>();
+        if (app.hasService() || app.wearServiceEnabled()) {
+            wearPlatforms.add("wear_os");
+            wearPlatforms.add("vela");
+            wearPlatforms.add("vivo");
+            wearPlatforms.add("zepp");
+        }
+        return new OfficialNoticeCenter.Audience(
+                BuildConfig.VERSION_CODE, boundBrands, officialVersions, wearPlatforms);
+    }
+
+    private List<OfficialNoticeCenter.Notice> activeMatchingOfficialNotices() {
+        OfficialNoticeCenter.Manifest manifest = OfficialNoticeCenter.loadCachedManifest(noticePrefs);
+        if (manifest.notices().isEmpty()) return java.util.Collections.emptyList();
+        return OfficialNoticeCenter.selectMatchingNotices(
+                manifest, buildCurrentNoticeAudience(), System.currentTimeMillis());
+    }
+
+    private List<OfficialNoticeCenter.Notice> bellVisibleOfficialNotices() {
+        List<OfficialNoticeCenter.Notice> all = activeMatchingOfficialNotices();
+        if (all.isEmpty()) return java.util.Collections.emptyList();
+        List<OfficialNoticeCenter.Notice> out = new ArrayList<>();
+        for (OfficialNoticeCenter.Notice n : all) {
+            if (n.level() != OfficialNoticeCenter.Level.P2 || n.badge()) {
+                out.add(n);
+            }
+        }
+        return out;
+    }
+
+    private String currentOfficialNoticesSubtitle() {
+        List<OfficialNoticeCenter.Notice> active = activeMatchingOfficialNotices();
+        int unread = OfficialNoticeCenter.countUnreadBadgeNotices(
+                noticePrefs, active, System.currentTimeMillis());
+        return OfficialNoticeCenter.formatSettingsRowSubtitle(active.size(), unread);
+    }
+
+    private void refreshUrgentOfficialNoticeBanner() {
+        if (urgentOfficialNoticeBanner == null) return;
+        OfficialNoticeCenter.Notice urgent = OfficialNoticeCenter.selectActiveCockpitBannerNotice(
+                noticePrefs, activeMatchingOfficialNotices());
+        if (urgent == null) {
+            urgentOfficialNoticeBanner.setVisibility(View.GONE);
+            return;
+        }
+        urgentOfficialNoticeBanner.setText("紧急公告 · " + urgent.title() + "：" + urgent.summary());
+        urgentOfficialNoticeBanner.setOnClickListener(v -> showSingleOfficialNoticeDialog(urgent, true));
+        urgentOfficialNoticeBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void maybeShowUrgentOfficialNoticePopup() {
+        boolean otherDialogShowing = (officialDialog != null && officialDialog.isShowing())
+                || (freeNoticeDialog != null && freeNoticeDialog.isShowing())
+                || (urgentNoticePopupDialog != null && urgentNoticePopupDialog.isShowing())
+                || (appUpdater != null && appUpdater.isDialogShowing());
+        boolean covered = settingsOpen || ledger.pageOpen()
+                || (brandCenter != null && brandCenter.pageOpen())
+                || app.needsBrandSelection();
+        boolean actionInFlight = externalControlBusy
+                || (app.actions != null && (app.actions.hasPendingWidgetObservation()
+                        || app.actions.phoneConfirmationCard() != null
+                        || (app.actions.confirmations != null
+                                && app.actions.confirmations.pendingMiHome() != null)));
+        long nowMs = System.currentTimeMillis();
+        OfficialNoticeCenter.Notice urgent = OfficialNoticeCenter.selectUrgentPopupNotice(
+                noticePrefs,
+                activeMatchingOfficialNotices(),
+                nowMs,
+                AppNotices.hasSeenFreeNotice(noticePrefs),
+                controlScreenReady(),
+                otherDialogShowing,
+                covered,
+                actionInFlight);
+        if (urgent == null) return;
+
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle("紧急公告 · " + urgent.title())
+                .setMessage(urgent.body())
+                .setPositiveButton("我知道了", (d, w) -> {
+                    OfficialNoticeCenter.markUrgentPopupAcknowledged(noticePrefs, urgent, System.currentTimeMillis());
+                    syncReminderUiAfterIgnoreChange();
+                })
+                .setOnCancelListener(d -> {
+                    OfficialNoticeCenter.markUrgentPopupAcknowledged(noticePrefs, urgent, System.currentTimeMillis());
+                    syncReminderUiAfterIgnoreChange();
+                });
+        if (!urgent.actionUrl().isEmpty()) {
+            String btnLabel = urgent.actionLabel().isEmpty() ? "查看详情" : urgent.actionLabel();
+            builder.setNeutralButton(btnLabel, (d, w) -> {
+                OfficialNoticeCenter.markUrgentPopupAcknowledged(noticePrefs, urgent, System.currentTimeMillis());
+                syncReminderUiAfterIgnoreChange();
+                executeOfficialNoticeAction(urgent.actionUrl());
+            });
+        }
+        urgentNoticePopupDialog = builder.create();
+        urgentNoticePopupDialog.setOnDismissListener(d -> urgentNoticePopupDialog = null);
+        urgentNoticePopupDialog.show();
+    }
+
+    private void showSingleOfficialNoticeDialog(
+            OfficialNoticeCenter.Notice notice,
+            boolean fromCockpitBanner) {
+        OfficialNoticeCenter.markNoticeRead(noticePrefs, notice);
+        syncReminderUiAfterIgnoreChange();
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle(notice.level().badgeLabel + " · " + notice.title())
+                .setMessage(notice.body()
+                        + "\n\n有效期至：" + OfficialNoticeCenter.formatBeijingTime(notice.expiresAtMs()) + " (UTC+8)")
+                .setNegativeButton("关闭", null);
+        if (fromCockpitBanner) {
+            builder.setNeutralButton("不再置顶提示", (d, w) -> {
+                OfficialNoticeCenter.dismissCockpitBanner(noticePrefs, notice);
+                syncReminderUiAfterIgnoreChange();
+            });
+        }
+        if (!notice.actionUrl().isEmpty()) {
+            String btnLabel = notice.actionLabel().isEmpty() ? "前往处理" : notice.actionLabel();
+            builder.setPositiveButton(btnLabel, (d, w) -> executeOfficialNoticeAction(notice.actionUrl()));
+        }
+        builder.show();
+    }
+
+    private void appendOfficialNoticeCardsToSheet(
+            LinearLayout box,
+            List<OfficialNoticeCenter.Notice> notices,
+            AlertDialog[] holder,
+            Runnable rerender) {
+        long firstSeenMs = OfficialNoticeCenter.ensureFirstInstallBaseline(
+                noticePrefs, System.currentTimeMillis());
+        LinearLayout headerRow = ui.row();
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView sectionTitle = ui.text("官方公告（" + notices.size() + "）", 13, INK, true);
+        headerRow.addView(sectionTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        int unreadCount = OfficialNoticeCenter.countUnreadBadgeNotices(
+                noticePrefs, notices, System.currentTimeMillis());
+        if (unreadCount > 0) {
+            TextView readAllPill = ui.actionCapsule("全部已读", () -> {
+                OfficialNoticeCenter.markAllNoticesRead(noticePrefs, notices);
+                syncReminderUiAfterIgnoreChange();
+                if (rerender != null) rerender.run();
+            });
+            headerRow.addView(readAllPill, new LinearLayout.LayoutParams(-2, -2));
+        }
+        ui.add(box, headerRow, 0);
+
+        for (int i = 0; i < notices.size(); i++) {
+            OfficialNoticeCenter.Notice notice = notices.get(i);
+            boolean unread = OfficialNoticeCenter.isNoticeUnread(noticePrefs, notice, firstSeenMs);
+            LinearLayout card = ui.column();
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            ui.bindSurface(card, PhoneUiKit.CONTROL, 16);
+
+            String titlePrefix = "[" + notice.level().badgeLabel + "] ";
+            ui.add(card, ui.text(titlePrefix + notice.title(), 15, INK, true), 0);
+            ui.add(card, ui.text(notice.summary(), 12, MUTED, false), 3);
+
+            LinearLayout actions = ui.row();
+            actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            if (unread) {
+                Button markBtn = ui.button("已读", () -> {
+                    OfficialNoticeCenter.markNoticeRead(noticePrefs, notice);
+                    syncReminderUiAfterIgnoreChange();
+                    if (rerender != null) rerender.run();
+                }, true);
+                markBtn.setSingleLine(true);
+                markBtn.setTextSize(12f);
+                markBtn.setMinHeight(dp(34));
+                markBtn.setMinimumHeight(dp(34));
+                markBtn.setPadding(dp(11), dp(4), dp(11), dp(4));
+                actions.addView(markBtn, new LinearLayout.LayoutParams(-2, -2));
+            }
+            Button detailBtn = button("查看详情", () -> {
+                if (holder != null && holder[0] != null) holder[0].dismiss();
+                showSingleOfficialNoticeDialog(notice, false);
+            });
+            detailBtn.setActivated(true);
+            detailBtn.setSingleLine(true);
+            detailBtn.setTextSize(12f);
+            detailBtn.setMinHeight(dp(34));
+            detailBtn.setMinimumHeight(dp(34));
+            detailBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-2, -2);
+            detailLp.setMarginStart(dp(8));
+            actions.addView(detailBtn, detailLp);
+
+            ui.add(card, actions, 8);
+            ui.add(box, card, i == 0 ? 8 : 7);
+        }
+    }
+
+    private void showOfficialNoticesSheet() {
+        ScrollView sheetScroll = new ScrollView(dialogs.context());
+        sheetScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout box = ui.column();
+        box.setPadding(dp(20), dp(8), dp(20), dp(14));
+        sheetScroll.addView(box, new ScrollView.LayoutParams(-1, -2));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            box.removeAllViews();
+            List<OfficialNoticeCenter.Notice> notices = activeMatchingOfficialNotices();
+            if (notices.isEmpty()) {
+                ui.add(box, ui.text(
+                        "当前暂无生效中的官方公告、兼容预警或使用贴士。\n\n我们仅在车企官方 App 大改版需要兼容提醒或有重要功能上新时定向发布通知，平时保持静默零打扰。",
+                        13, MUTED, false), 4);
+            } else {
+                appendOfficialNoticeCardsToSheet(box, notices, holder, render[0]);
+            }
+        };
+        render[0].run();
+
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle("消息与官方公告")
+                .setView(sheetScroll)
+                .setNeutralButton("刷新", (d, w) -> {
+                    OfficialNoticeCenter.maybeFetchInForeground(noticePrefs, true, () -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            syncReminderUiAfterIgnoreChange();
+                            toast("已同步最新官方公告状态");
+                        }
+                    });
+                })
+                .setPositiveButton("官网归档页", (d, w) -> executeOfficialNoticeAction("https://otrong.com/notices"))
+                .setNegativeButton("关闭", null);
+        holder[0] = builder.show();
+    }
+
+    private void executeOfficialNoticeAction(String actionUrl) {
+        if (actionUrl == null || actionUrl.isEmpty() || !OfficialNoticeCenter.isAllowedActionUrl(actionUrl)) {
+            toast("链接未通过安全白名单校验");
+            return;
+        }
+        switch (actionUrl) {
+            case "pocket://brand-center" -> {
+                setSettingsOpen(false);
+                chooseBrand();
+                return;
+            }
+            case "pocket://settings" -> {
+                setSettingsOpen(true);
+                return;
+            }
+            case "pocket://updates" -> {
+                if (appUpdater != null) appUpdater.checkManually();
+                return;
+            }
+            case "pocket://keepalive" -> {
+                showKeepAliveHealthSheet(true);
+                return;
+            }
+            case "pocket://notices" -> {
+                showOfficialNoticesSheet();
+                return;
+            }
+            case "pocket://feedback" -> {
+                FeedbackDialog.show(this, app, dialogs, "", FeedbackUploader.Category.CONTROL, "", false);
+                return;
+            }
+            default -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(actionUrl)));
+                } catch (android.content.ActivityNotFoundException missing) {
+                    toast("未找到可用的浏览器，请手动访问 " + actionUrl);
+                }
+            }
+        }
     }
 
     private void showOppoConfirmation(String id) {
