@@ -24,16 +24,34 @@ import java.util.function.Consumer;
 
 /**
  * MIUIX 28dp floating frosted-glass bottom sheet unifying Car Ledger fuel/electricity unit prices,
- * vehicle battery/tank capacities, and CSV data backup/migration.
+ * customizable Peak/Valley Time-of-Use (TOU) tariff windows, vehicle battery/tank capacities,
+ * and CSV data backup/migration.
  *
  * <p>When opened from the Ledger page top-right settings button ({@code initialFocus == null}),
- * starts in single-screen overview mode showing all configured unit prices/capacities alongside
- * CSV import/export actions without pre-expanding the numeric keypad. Tapping any value slot
- * smoothly expands the built-in crystal numeric keypad (zero system IME bounce). When opened from
- * {@link LedgerEditor} ({@code initialFocus != null}), focuses the target slot with the keypad
- * immediately active.
+ * starts in single-screen overview mode showing all configured unit prices, Peak/Valley time
+ * periods, and capacities alongside CSV import/export actions without pre-expanding the numeric
+ * keypad. Tapping any value slot smoothly expands the built-in crystal numeric keypad (zero system
+ * IME bounce), while tapping Peak/Valley time cards opens the HyperOS frosted-glass wheel picker.
  */
 final class LedgerSettingsSheet {
+
+    private static final MiuixDateTimeSheet.TimeRangePreset[] VALLEY_PRESETS = {
+            new MiuixDateTimeSheet.TimeRangePreset("22:00-08:00", 22 * 60, 8 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("23:00-07:00", 23 * 60, 7 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("00:00-08:00", 0, 8 * 60)
+    };
+
+    private static final MiuixDateTimeSheet.TimeRangePreset[] PEAK_PRESETS = {
+            new MiuixDateTimeSheet.TimeRangePreset("08:00-22:00", 8 * 60, 22 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("07:00-23:00", 7 * 60, 23 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("08:00-24:00", 8 * 60, 0)
+    };
+
+    private static final MiuixDateTimeSheet.TimeRangePreset[] EXTRA_VALLEY_PRESETS = {
+            new MiuixDateTimeSheet.TimeRangePreset("11:00-13:00", 11 * 60, 13 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("12:00-14:00", 12 * 60, 14 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("11:00-14:00", 11 * 60, 14 * 60)
+    };
 
     enum Slot {
         PEAK_ELEC,
@@ -92,8 +110,8 @@ final class LedgerSettingsSheet {
         boolean transferEnabled = hasTransferActions && !transferBusy;
         String closeLabel = (editing || hasUnsavedChanges) ? "取消" : "关闭";
         String hint = editing
-                ? "设置后记账可按峰谷电度数、加油升数或起始/结束百分比自动计算金额；各标号油价独立记忆。"
-                : "轻点上方任一单价或容量卡片即可修改；各标号油价独立记忆，切换标号自动调取。";
+                ? "设置后记账可按自定义峰谷电时段、度数或起始/结束百分比自动计算金额；各标号油价独立记忆。"
+                : "轻点上方任一单价或容量卡片即可修改，点峰谷时段可自定义计费时间；各标号油价独立记忆。";
         return new SheetViewState(
                 keypadVisible,
                 transferVisible,
@@ -111,9 +129,14 @@ final class LedgerSettingsSheet {
 
     private final LinearLayout sheet;
     private final LinearLayout peakSlotCard, valleySlotCard, batterySlotCard, fuelPriceSlotCard, tankSlotCard;
+    private final LinearLayout peakWindowCard, valleyWindowCard, extraValleyRow, extraValleyCard;
     private final TextView peakSlotLabel, peakSlotValue;
     private final TextView valleySlotLabel, valleySlotValue;
     private final TextView batterySlotLabel, batterySlotValue;
+    private final TextView peakWindowLabel, peakWindowValue;
+    private final TextView valleyWindowLabel, valleyWindowValue;
+    private final TextView extraValleyLabel, extraValleyValue;
+    private final Button addExtraValleyBtn, removeExtraValleyBtn;
     private final TextView fuelPriceSlotLabel, fuelPriceSlotValue;
     private final TextView tankSlotLabel, tankSlotValue;
     private final EnumMap<LedgerPricing.FuelGrade, Button> gradeButtons =
@@ -132,6 +155,10 @@ final class LedgerSettingsSheet {
     private String valleyText;
     private String batteryText;
     private String tankText;
+    private int valleyStartMinute;
+    private int valleyEndMinute;
+    private Integer extraValleyStartMinute;
+    private Integer extraValleyEndMinute;
     private Slot activeSlot;
     private boolean transferBusy;
 
@@ -174,6 +201,10 @@ final class LedgerSettingsSheet {
                 ? "" : LedgerPricing.plain(this.initialConfig.batteryCapacityKwh());
         this.tankText = this.initialConfig.fuelTankCapacityLiters() == null
                 ? "" : LedgerPricing.plain(this.initialConfig.fuelTankCapacityLiters());
+        this.valleyStartMinute = this.initialConfig.valleyStartMinute();
+        this.valleyEndMinute = this.initialConfig.valleyEndMinute();
+        this.extraValleyStartMinute = this.initialConfig.extraValleyStartMinute();
+        this.extraValleyEndMinute = this.initialConfig.extraValleyEndMinute();
         this.activeSlot = initialFocus != null
                 ? initialFocus
                 : (transferActions == null ? Slot.PEAK_ELEC : null);
@@ -217,13 +248,18 @@ final class LedgerSettingsSheet {
         scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // Section 1: Charge Peak/Valley Tariffs & Vehicle Battery Capacity
+        // Section 1: Charge Peak/Valley Tariffs, Time Windows & Vehicle Battery Capacity
         LinearLayout chargeHeader = ui.row();
         LedgerUi.CategoryBadge chargeBadge = ui.new CategoryBadge(5, 9);
         chargeBadge.setCategory(LedgerEntry.Category.CHARGE);
         chargeHeader.addView(chargeBadge, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
-        ui.weight(chargeHeader, ui.text("峰谷电价与电池度数", 13.3f, LedgerUi.Tone.INK, true), 7);
-        chargeHeader.addView(ui.microTag("插枪自动记起始%", LedgerEntry.Category.CHARGE));
+        ui.weight(chargeHeader, ui.text("峰谷电价、时段与电池度数", 13.3f, LedgerUi.Tone.INK, true), 7);
+        addExtraValleyBtn = ui.button("+ 午间谷电", LedgerUi.Action.QUIET, this::openExtraValleyPicker);
+        addExtraValleyBtn.setMinHeight(ui.dp(28));
+        addExtraValleyBtn.setMinimumHeight(ui.dp(28));
+        addExtraValleyBtn.setPadding(ui.dp(6), ui.dp(1), ui.dp(6), ui.dp(1));
+        addExtraValleyBtn.setTextSize(11.1f);
+        chargeHeader.addView(addExtraValleyBtn);
         ui.add(fields, chargeHeader, 6);
 
         LinearLayout chargeSlots = ui.row();
@@ -243,6 +279,32 @@ final class LedgerSettingsSheet {
         ui.weight(chargeSlots, valleySlotCard, 6);
         ui.weight(chargeSlots, batterySlotCard, 6);
         ui.add(fields, chargeSlots, 6);
+
+        LinearLayout scheduleSlots = ui.row();
+        peakWindowLabel = ui.text("峰电时段 (点按定义)", 10.6f, LedgerUi.Tone.MUTED, false);
+        peakWindowValue = ui.text("08:00 - 22:00", 12.8f, LedgerUi.Tone.INK, true);
+        peakWindowCard = buildSlotCard(peakWindowLabel, peakWindowValue, this::openPeakWindowPicker);
+
+        valleyWindowLabel = ui.text("谷电时段 (点按定义)", 10.6f, LedgerUi.Tone.MUTED, false);
+        valleyWindowValue = ui.text("22:00 - 次日08:00", 12.8f, LedgerUi.Tone.INK, true);
+        valleyWindowCard = buildSlotCard(valleyWindowLabel, valleyWindowValue, this::openValleyWindowPicker);
+
+        ui.weight(scheduleSlots, peakWindowCard, 0);
+        ui.weight(scheduleSlots, valleyWindowCard, 6);
+        ui.add(fields, scheduleSlots, 6);
+
+        extraValleyRow = ui.row();
+        extraValleyLabel = ui.text("第二谷电段（如午间谷电）", 10.6f, LedgerUi.Tone.MUTED, false);
+        extraValleyValue = ui.text("11:00 - 13:00", 12.8f, LedgerUi.Tone.INK, true);
+        extraValleyCard = buildSlotCard(extraValleyLabel, extraValleyValue, this::openExtraValleyPicker);
+        ui.weight(extraValleyRow, extraValleyCard, 0);
+        removeExtraValleyBtn = ui.mutedButton("移除", 0, this::clearExtraValleyWindow);
+        removeExtraValleyBtn.setMinHeight(ui.dp(34));
+        removeExtraValleyBtn.setMinimumHeight(ui.dp(34));
+        LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(-2, -2);
+        rmLp.setMarginStart(ui.dp(6));
+        extraValleyRow.addView(removeExtraValleyBtn, rmLp);
+        ui.add(fields, extraValleyRow, 6);
 
         // Section 2: Fuel Grade, Unit Price & Fuel Tank Capacity
         LinearLayout fuelHeader = ui.row();
@@ -388,6 +450,66 @@ final class LedgerSettingsSheet {
         return box;
     }
 
+    private void openPeakWindowPicker() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        int initPeakStart = valleyEndMinute;
+        int initPeakEnd = valleyStartMinute;
+        MiuixDateTimeSheet.showTimeRangePicker(
+                ui.dialogs,
+                "设置峰电时间段（其余为谷电）",
+                initPeakStart,
+                initPeakEnd,
+                PEAK_PRESETS,
+                (pickedPeakStart, pickedPeakEnd) -> {
+                    valleyEndMinute = pickedPeakStart;
+                    valleyStartMinute = pickedPeakEnd;
+                    errorView.setVisibility(View.GONE);
+                    refreshTextsAndStyles();
+                });
+    }
+
+    private void openValleyWindowPicker() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        MiuixDateTimeSheet.showTimeRangePicker(
+                ui.dialogs,
+                "设置谷电时间段（其余为峰电）",
+                valleyStartMinute,
+                valleyEndMinute,
+                VALLEY_PRESETS,
+                (pickedValleyStart, pickedValleyEnd) -> {
+                    valleyStartMinute = pickedValleyStart;
+                    valleyEndMinute = pickedValleyEnd;
+                    errorView.setVisibility(View.GONE);
+                    refreshTextsAndStyles();
+                });
+    }
+
+    private void openExtraValleyPicker() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        int initStart = extraValleyStartMinute != null ? extraValleyStartMinute : 11 * 60;
+        int initEnd = extraValleyEndMinute != null ? extraValleyEndMinute : 13 * 60;
+        MiuixDateTimeSheet.showTimeRangePicker(
+                ui.dialogs,
+                "设置第二谷电段（如午间谷电）",
+                initStart,
+                initEnd,
+                EXTRA_VALLEY_PRESETS,
+                (pickedStart, pickedEnd) -> {
+                    extraValleyStartMinute = pickedStart;
+                    extraValleyEndMinute = pickedEnd;
+                    errorView.setVisibility(View.GONE);
+                    refreshTextsAndStyles();
+                });
+    }
+
+    private void clearExtraValleyWindow() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        extraValleyStartMinute = null;
+        extraValleyEndMinute = null;
+        errorView.setVisibility(View.GONE);
+        refreshTextsAndStyles();
+    }
+
     private void selectGrade(LedgerPricing.FuelGrade grade) {
         if (activeGrade != grade) {
             sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -511,10 +633,38 @@ final class LedgerSettingsSheet {
         refreshTextsAndStyles();
     }
 
+    private LedgerPricing.Config previewScheduleConfig() {
+        return new LedgerPricing.Config(
+                activeGrade,
+                Map.of(),
+                null,
+                null,
+                null,
+                null,
+                valleyStartMinute,
+                valleyEndMinute,
+                extraValleyStartMinute,
+                extraValleyEndMinute);
+    }
+
     private void refreshTextsAndStyles() {
         peakSlotValue.setText(peakText.isEmpty() ? "未设置" : "¥" + peakText);
         valleySlotValue.setText(valleyText.isEmpty() ? "未设置" : "¥" + valleyText);
         batterySlotValue.setText(batteryText.isEmpty() ? "未设置" : batteryText + " kWh");
+
+        LedgerPricing.Config schedulePreview = previewScheduleConfig();
+        boolean hasExtra = extraValleyStartMinute != null && extraValleyEndMinute != null;
+        peakWindowLabel.setText(hasExtra ? "峰电时段 (自动推导)" : "峰电时段 (点按定义)");
+        peakWindowValue.setText(schedulePreview.formatPeakWindow());
+        valleyWindowLabel.setText(hasExtra ? "主谷电段 (点按定义)" : "谷电时段 (点按定义)");
+        valleyWindowValue.setText(LedgerPricing.formatTimeWindow(valleyStartMinute, valleyEndMinute));
+        addExtraValleyBtn.setVisibility(hasExtra ? View.GONE : View.VISIBLE);
+        if (hasExtra) {
+            extraValleyValue.setText(LedgerPricing.formatTimeWindow(extraValleyStartMinute, extraValleyEndMinute));
+            extraValleyRow.setVisibility(View.VISIBLE);
+        } else {
+            extraValleyRow.setVisibility(View.GONE);
+        }
 
         fuelPriceSlotLabel.setText(activeGrade.shortLabel + " 油价 (元/L)");
         String fp = fuelPriceTexts.getOrDefault(activeGrade, "");
@@ -571,6 +721,12 @@ final class LedgerSettingsSheet {
                 activeSlot == Slot.VALLEY_ELEC, valleyText.isEmpty(), focusAccent, colors, day, glass, density);
         styleSlot(batterySlotCard, batterySlotLabel, batterySlotValue,
                 activeSlot == Slot.BATTERY_KWH, batteryText.isEmpty(), focusAccent, colors, day, glass, density);
+        styleSlot(peakWindowCard, peakWindowLabel, peakWindowValue,
+                false, false, focusAccent, colors, day, glass, density);
+        styleSlot(valleyWindowCard, valleyWindowLabel, valleyWindowValue,
+                false, false, focusAccent, colors, day, glass, density);
+        styleSlot(extraValleyCard, extraValleyLabel, extraValleyValue,
+                false, false, focusAccent, colors, day, glass, density);
         styleSlot(fuelPriceSlotCard, fuelPriceSlotLabel, fuelPriceSlotValue,
                 activeSlot == Slot.FUEL_PRICE, fuelPriceTexts.getOrDefault(activeGrade, "").isEmpty(),
                 focusAccent, colors, day, glass, density);
@@ -644,6 +800,8 @@ final class LedgerSettingsSheet {
     private boolean commitSave() {
         LedgerPricing.Config updated;
         try {
+            LedgerPricing.validateSchedule(
+                    valleyStartMinute, valleyEndMinute, extraValleyStartMinute, extraValleyEndMinute);
             BigDecimal peak = LedgerPricing.parseOptionalUnitPrice(peakText, "峰电单价");
             BigDecimal valley = LedgerPricing.parseOptionalUnitPrice(valleyText, "谷电单价");
             BigDecimal battery = LedgerPricing.parseOptionalCapacity(batteryText, "电池度数");
@@ -657,7 +815,17 @@ final class LedgerSettingsSheet {
                     prices.put(g, p);
                 }
             }
-            updated = new LedgerPricing.Config(activeGrade, prices, peak, valley, battery, tank);
+            updated = new LedgerPricing.Config(
+                    activeGrade,
+                    prices,
+                    peak,
+                    valley,
+                    battery,
+                    tank,
+                    valleyStartMinute,
+                    valleyEndMinute,
+                    extraValleyStartMinute,
+                    extraValleyEndMinute);
         } catch (IllegalArgumentException invalid) {
             errorView.setText(invalid.getMessage());
             errorView.setVisibility(View.VISIBLE);
@@ -672,6 +840,14 @@ final class LedgerSettingsSheet {
 
     private boolean hasUnsavedChanges() {
         if (activeGrade != initialConfig.activeFuelGrade()) return true;
+        if (valleyStartMinute != initialConfig.valleyStartMinute()
+                || valleyEndMinute != initialConfig.valleyEndMinute()) {
+            return true;
+        }
+        if (!Objects.equals(extraValleyStartMinute, initialConfig.extraValleyStartMinute())
+                || !Objects.equals(extraValleyEndMinute, initialConfig.extraValleyEndMinute())) {
+            return true;
+        }
         if (!Objects.equals(peakText,
                 initialConfig.peakElecPrice() == null ? "" : LedgerPricing.plain(initialConfig.peakElecPrice()))) {
             return true;
