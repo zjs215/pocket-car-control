@@ -11,6 +11,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.os.SystemClock;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -22,6 +23,7 @@ import java.util.function.Consumer;
  */
 final class GenericKeyBroadcast {
     private static final long FAST_AFTER_SAMPLE_MS = 20_000L;
+    private static final String DIAG_ENGINE = "GENERIC_KEY";
 
     private final Context context;
     private final GalaxyKeyScanHealthPolicy.StartBudget budget;
@@ -34,6 +36,7 @@ final class GenericKeyBroadcast {
     private BluetoothLeScanner scanner;
     private ScanCallback scanCallback;
     private GenericKeyProfile activeFilterProfile;
+    private List<String> activeBondedFallbackAddresses = Collections.emptyList();
     private boolean activeWideFallback;
     private boolean legacyOnlyFallback;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
@@ -72,24 +75,47 @@ final class GenericKeyBroadcast {
         return scanCallback != null;
     }
 
+    long staleSilenceMs(long now) {
+        long lastEvidence = Math.max(scanStartedAt, lastCallbackAt);
+        return lastEvidence <= 0L || now < lastEvidence ? -1L : (now - lastEvidence);
+    }
+
     void resetStaleRestarts() {
         consecutiveStaleRestarts = 0;
     }
 
-    void onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
-        if (connectedRssiActive || homeSuppressed) return;
+    boolean onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
+        if (connectedRssiActive || homeSuppressed) return false;
         if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(
                 scanning(), now, scanStartedAt, lastCallbackAt)) {
-            return;
+            return false;
         }
         if (!scanning()) {
             consecutiveStaleRestarts = 0;
-            return;
+            return true;
         }
         lastRestartAt = now;
         consecutiveStaleRestarts++;
         stopScanning();
         state = GalaxyProximity.ScanState.RECOVERING;
+        return true;
+    }
+
+    boolean onDozeExit(long now, boolean deviceIdleMode, boolean connectedRssiActive, boolean homeSuppressed) {
+        if (connectedRssiActive || homeSuppressed) return false;
+        if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnDozeExit(
+                deviceIdleMode, scanning(), now, scanStartedAt, lastCallbackAt)) {
+            return false;
+        }
+        if (!scanning()) {
+            consecutiveStaleRestarts = 0;
+            return true;
+        }
+        lastRestartAt = now;
+        consecutiveStaleRestarts++;
+        stopScanning();
+        state = GalaxyProximity.ScanState.RECOVERING;
+        return true;
     }
 
     void update(long now,
@@ -97,7 +123,16 @@ final class GenericKeyBroadcast {
                 boolean homeSuppressed,
                 boolean screenInteractive,
                 Consumer<CarTransport.Sample> samples) {
-        update(now, preparingWindow, homeSuppressed, false, screenInteractive, samples);
+        update(now, preparingWindow, homeSuppressed, false, false, screenInteractive, samples);
+    }
+
+    void update(long now,
+                boolean preparingWindow,
+                boolean homeSuppressed,
+                boolean awayIdle,
+                boolean screenInteractive,
+                Consumer<CarTransport.Sample> samples) {
+        update(now, preparingWindow, homeSuppressed, awayIdle, false, screenInteractive, samples);
     }
 
     @SuppressLint("MissingPermission")
@@ -105,6 +140,7 @@ final class GenericKeyBroadcast {
                 boolean preparingWindow,
                 boolean homeSuppressed,
                 boolean awayIdle,
+                boolean keepBalancedForScreenOffUnlock,
                 boolean screenInteractive,
                 Consumer<CarTransport.Sample> samples) {
         GenericKeyProfile currentProfile = key.profile();
@@ -113,19 +149,35 @@ final class GenericKeyBroadcast {
             error = "请先配置有效的蓝牙钥匙规则";
             return;
         }
-        boolean allowWideForeground = screenInteractive && !currentProfile.hasScreenOffHardwareFilter();
-        List<ScanFilter> filters = GenericKeyBroadcastParser.buildScanFilters(currentProfile, allowWideForeground);
+        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        List<String> bondedFallbackAddresses = currentProfile.hasScreenOffHardwareFilter()
+                ? Collections.emptyList()
+                : GenericKeyProbePolicy.resolveBondedMatchingAddresses(adapter, currentProfile);
+        boolean allowWideForeground = screenInteractive
+                && !currentProfile.hasScreenOffHardwareFilter()
+                && bondedFallbackAddresses.isEmpty();
+        List<ScanFilter> filters = GenericKeyBroadcastParser.buildScanFilters(
+                currentProfile, allowWideForeground, bondedFallbackAddresses);
         if (filters.isEmpty()) {
             stopScanning();
             state = GalaxyProximity.ScanState.PAUSED;
             error = "前缀模式尚未捕获广播特征，请亮屏靠近车辆一次以自动学习息屏过滤特征";
+            recordLifecycle(FeedbackDiagnosticProbes.MARKER_SCREEN_OFF_NO_HW_FILTER,
+                    "mode=" + currentProfile.matchMode().id + ", name=" + currentProfile.keyName());
             return;
         }
+        if (!bondedFallbackAddresses.isEmpty()) {
+            recordLifecycle(FeedbackDiagnosticProbes.MARKER_BONDED_HW_FILTER_FALLBACK,
+                    "count=" + bondedFallbackAddresses.size());
+        }
         boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
-        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(wantFast, homeSuppressed, awayIdle);
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
+                wantFast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         if (scanning()
                 && desiredMode == currentScanMode
                 && allowWideForeground == activeWideFallback
+                && Objects.equals(activeBondedFallbackAddresses, bondedFallbackAddresses)
                 && sameFilterSignature(activeFilterProfile, currentProfile)) {
             return;
         }
@@ -137,8 +189,6 @@ final class GenericKeyBroadcast {
         }
 
         stopScanning();
-        BluetoothManager manager = context.getSystemService(BluetoothManager.class);
-        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         BluetoothLeScanner leScanner = (adapter != null && adapter.isEnabled()) ? adapter.getBluetoothLeScanner() : null;
         if (leScanner == null) {
             failed(now, 0);
@@ -148,6 +198,7 @@ final class GenericKeyBroadcast {
         fast = wantFast;
         currentScanMode = desiredMode;
         activeFilterProfile = currentProfile;
+        activeBondedFallbackAddresses = bondedFallbackAddresses;
         activeWideFallback = allowWideForeground;
         budget.started(now);
 
@@ -216,9 +267,23 @@ final class GenericKeyBroadcast {
             state = fast ? GalaxyProximity.ScanState.FAST
                     : (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER
                             ? GalaxyProximity.ScanState.LOW_POWER : GalaxyProximity.ScanState.BALANCED);
+            if (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER) {
+                recordLifecycle(FeedbackDiagnosticProbes.MARKER_LOW_POWER_BACKOFF,
+                        homeSuppressed ? "reason=home_wifi" : "reason=standby_or_lock_only");
+            } else if (awayIdle && keepBalancedForScreenOffUnlock) {
+                recordLifecycle(FeedbackDiagnosticProbes.MARKER_BALANCED_AWAY_KEEP,
+                        "tick=15s, scan=BALANCED");
+            }
         } catch (IllegalStateException | SecurityException | IllegalArgumentException unavailable) {
             stopScanning();
             failed(now, 0);
+        }
+    }
+
+    private void recordLifecycle(String marker, String detail) {
+        Context appCtx = context == null ? null : context.getApplicationContext();
+        if (appCtx instanceof GarageApp garageApp) {
+            FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE, marker, detail);
         }
     }
 
@@ -312,6 +377,7 @@ final class GenericKeyBroadcast {
         scanCallback = null;
         scanner = null;
         activeFilterProfile = null;
+        activeBondedFallbackAddresses = Collections.emptyList();
         activeWideFallback = false;
         if (oldScanner != null && old != null) {
             try {

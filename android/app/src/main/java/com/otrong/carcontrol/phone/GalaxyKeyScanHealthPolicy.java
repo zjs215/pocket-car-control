@@ -114,6 +114,14 @@ final class GalaxyKeyScanHealthPolicy {
                 || (nowMs - lastEvidenceAtMs) >= SCREEN_ON_RECOVERY_STALE_MS;
     }
 
+    static boolean shouldRecoverOnDozeExit(boolean deviceIdleMode,
+                                           boolean scanning,
+                                           long nowMs,
+                                           long scanStartedAtMs,
+                                           long lastCallbackAtMs) {
+        return !deviceIdleMode && shouldRecoverOnScreenOn(scanning, nowMs, scanStartedAtMs, lastCallbackAtMs);
+    }
+
     static Action evaluate(boolean scanning, boolean connectedRssiActive,
                            boolean interactive, boolean forceInteractive,
                            long nowMs, long scanStartedAtMs,

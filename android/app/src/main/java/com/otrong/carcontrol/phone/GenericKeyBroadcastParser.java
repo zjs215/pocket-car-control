@@ -242,6 +242,12 @@ final class GenericKeyBroadcastParser {
     record FilterSpec(FilterKind kind, String value, int manufacturerId) {}
 
     static List<FilterSpec> buildFilterSpecs(GenericKeyProfile profile, boolean allowForegroundWideScan) {
+        return buildFilterSpecs(profile, allowForegroundWideScan, List.of());
+    }
+
+    static List<FilterSpec> buildFilterSpecs(GenericKeyProfile profile,
+                                             boolean allowForegroundWideScan,
+                                             List<String> fallbackBondedAddresses) {
         if (profile == null || !profile.isValid()) return List.of();
         List<FilterSpec> specs = new ArrayList<>();
         Set<String> seenKeys = new LinkedHashSet<>();
@@ -273,6 +279,15 @@ final class GenericKeyBroadcastParser {
                 specs.add(new FilterSpec(FilterKind.MANUFACTURER_ID, "", profile.manufacturerId()));
             }
         }
+        if (specs.isEmpty() && fallbackBondedAddresses != null && !fallbackBondedAddresses.isEmpty()) {
+            for (String rawFallback : fallbackBondedAddresses) {
+                String normFallback = GenericKeyProfile.normalizeMac(rawFallback);
+                if (!normFallback.isEmpty() && seenKeys.add("addr:" + normFallback)) {
+                    specs.add(new FilterSpec(FilterKind.DEVICE_ADDRESS, normFallback, GenericKeyProfile.NO_MANUFACTURER_ID));
+                    if (specs.size() >= GenericKeyProfile.MAX_CONFIRMED_ADDRESSES) break;
+                }
+            }
+        }
         if (specs.isEmpty() && allowForegroundWideScan) {
             specs.add(new FilterSpec(FilterKind.FOREGROUND_WIDE, "", GenericKeyProfile.NO_MANUFACTURER_ID));
         }
@@ -285,7 +300,13 @@ final class GenericKeyBroadcastParser {
      * and {@code allowForegroundWideScan} is false so screen-off unfiltered scans are never started.
      */
     static List<ScanFilter> buildScanFilters(GenericKeyProfile profile, boolean allowForegroundWideScan) {
-        List<FilterSpec> specs = buildFilterSpecs(profile, allowForegroundWideScan);
+        return buildScanFilters(profile, allowForegroundWideScan, List.of());
+    }
+
+    static List<ScanFilter> buildScanFilters(GenericKeyProfile profile,
+                                             boolean allowForegroundWideScan,
+                                             List<String> fallbackBondedAddresses) {
+        List<FilterSpec> specs = buildFilterSpecs(profile, allowForegroundWideScan, fallbackBondedAddresses);
         if (specs.isEmpty()) return List.of();
         List<ScanFilter> filters = new ArrayList<>(specs.size());
         for (FilterSpec spec : specs) {

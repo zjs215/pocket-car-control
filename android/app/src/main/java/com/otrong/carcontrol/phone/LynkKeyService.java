@@ -68,29 +68,67 @@ public final class LynkKeyService extends Service {
             if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
         }
     };
+    private void handleInteractiveWake(long eventNow, String wakeMarker) {
+        if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
+        screenOn = true;
+        screenOffSinceMs = 0L;
+        FeedbackDiagnosticProbes.recordBleLifecycle(app, "LYNK_KEY", wakeMarker, "");
+        MiHomeNotificationListener.recoverIfNeeded(app);
+        if (pocket != null) pocket.reset();
+        if (engine != null) engine.updatePocketCover(-1L);
+        if (broadcast != null) {
+            long staleMs = broadcast.staleSilenceMs(eventNow);
+            if (broadcast.onScreenOn(
+                    eventNow,
+                    sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                    runtime.arbiter.home())) {
+                FeedbackDiagnosticProbes.recordBleLifecycle(app, "LYNK_KEY",
+                        FeedbackDiagnosticProbes.MARKER_SCREEN_ON_RECOVERY,
+                        staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+            }
+        }
+    }
+
     private boolean observingClock;
     private final BroadcastReceiver clockChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                long eventNow = SystemClock.elapsedRealtime();
-                if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
-                screenOn = true;
-                screenOffSinceMs = 0L;
-                MiHomeNotificationListener.recoverIfNeeded(app);
-                pocket.reset();
-                engine.updatePocketCover(-1L);
-                if (broadcast != null) {
-                    broadcast.onScreenOn(
-                            eventNow,
-                            sameVehicle && connectedRssi != null && connectedRssi.connected(),
-                            runtime.arbiter.home());
+                handleInteractiveWake(SystemClock.elapsedRealtime(), FeedbackDiagnosticProbes.MARKER_SCREEN_ON);
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (!screenOn) {
+                    handleInteractiveWake(SystemClock.elapsedRealtime(), FeedbackDiagnosticProbes.MARKER_USER_PRESENT);
+                } else {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(
+                            app, "LYNK_KEY", FeedbackDiagnosticProbes.MARKER_USER_PRESENT, "");
                 }
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 long eventNow = SystemClock.elapsedRealtime();
                 screenOn = false;
                 screenOnSinceMs = 0L;
                 if (screenOffSinceMs == 0L) screenOffSinceMs = eventNow;
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "LYNK_KEY", FeedbackDiagnosticProbes.MARKER_SCREEN_OFF, "");
+            } else if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
+                PowerManager power = getSystemService(PowerManager.class);
+                boolean idle = power != null && power.isDeviceIdleMode();
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "LYNK_KEY",
+                        idle ? FeedbackDiagnosticProbes.MARKER_DOZE_ENTER : FeedbackDiagnosticProbes.MARKER_DOZE_EXIT,
+                        "screenOn=" + screenOn);
+                if (!idle && broadcast != null) {
+                    long staleMs = broadcast.staleSilenceMs(eventNow);
+                    if (broadcast.onDozeExit(
+                            eventNow,
+                            false,
+                            sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                            runtime.arbiter.home())) {
+                        FeedbackDiagnosticProbes.recordBleLifecycle(app, "LYNK_KEY",
+                                FeedbackDiagnosticProbes.MARKER_DOZE_EXIT_RECOVERY,
+                                staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+                    }
+                }
             } else {
                 window.invalidate();
             }
@@ -676,7 +714,17 @@ public final class LynkKeyService extends Service {
             boolean home = runtime.arbiter.home();
             boolean awayIdle = isAwayIdle(now) || passiveStandby;
             boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
-            broadcast.update(now, home || passiveStandby, home, awayIdle, discoverByName,
+            LocalDateTime localNow = LocalDateTime.now();
+            boolean connectedDwell = !passiveStandby && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                    screenOn,
+                    sameVehicle && connectedRssi != null && connectedRssi.connected(),
+                    hasPendingProximityProposal(),
+                    screenOffSinceMs,
+                    now);
+            boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
+            boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
+                    screenOn, home, passiveStandby, connectedDwell, autoUnlockActive);
+            broadcast.update(now, home || passiveStandby, home, awayIdle, keepBalancedForUnlock, discoverByName,
                     this::recordBroadcast, this::recordReconnectBroadcast);
             broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
                     home, screenOn, false, interactiveAwayIdle);
@@ -784,6 +832,12 @@ public final class LynkKeyService extends Service {
         }
         var displayPolicy = engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK);
         if (manualOverride && displayPolicy.visit() == GalaxyProximityPolicy.Visit.AWAY) manualOverride = false;
+        if (!screenOn && choice != null && choice.pocketUnlock()
+                && engine.isPocketSuppressed() && (engine.sampleFresh(now) || broadcastDistance.sampleFresh(now))) {
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "LYNK_KEY", FeedbackDiagnosticProbes.MARKER_POCKET_SUPPRESSED,
+                    "rssi=" + (engine.sampleFresh(now) ? engine.lastRssi() : broadcastDistance.lastRssi()) + "dBm");
+        }
         boolean watch = shouldWatchPocket(choice, now);
         pocket.update(watch, now);
         if (watch) engine.updatePocketCover(pocket.coveredSince());
@@ -816,6 +870,7 @@ public final class LynkKeyService extends Service {
         }
         if (!isPassiveStandby(time)
                 && ((sameVehicle && (connectedRssi.measuring() || engine.sampleFresh(now) || engine.observed() != null))
+                        || refreshCoordinator.inFlight()
                         || pendingDisconnectLock != null
                         || runtime.hasPendingCarAudioDeparture())) {
             keepAwakeForRanging(now);

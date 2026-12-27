@@ -3313,6 +3313,16 @@ if (app.brand.externalControl())
                 postRev,
                 pending.preOfficialUpdatedAtMs,
                 postUpdatedAt);
+        LegacyEntry traceEntry = pending.dispatch.entry();
+        if (traceEntry == LegacyEntry.GENERIC_PROXIMITY
+                || traceEntry == LegacyEntry.PROXIMITY
+                || traceEntry == LegacyEntry.LYNK_PROXIMITY) {
+            String wakeTag = app.diagnosticProbes.bleLifecycleRing()
+                    .describeRecentWakeCorrelation(pending.dispatch.dispatchedWall());
+            if (!wakeTag.isEmpty()) {
+                traceNote = traceNote.isEmpty() ? wakeTag : (traceNote + " · " + wakeTag);
+            }
+        }
         String postSlotState = currentSlotStateFor(pending.dispatch.action());
         app.diagnosticProbes.controlTraces().finishTrace(
                 pending.diagTraceId,
@@ -3980,6 +3990,22 @@ if (app.brand.externalControl())
         return control == null ? UNMAPPED.replace("银河", app.brand.name) : control.blockedReason();
     }
 
+    private PowerManager.WakeLock acquireScreenOffRefreshWakeLock() {
+        if (app.widgets == null || app.widgets.isScreenInteractive()) return null;
+        PowerManager power = app.getSystemService(PowerManager.class);
+        if (power == null) return null;
+        try {
+            PowerManager.WakeLock lock = power.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "PocketCar:WidgetRefreshCpu");
+            lock.setReferenceCounted(false);
+            lock.acquire(3_000L);
+            return lock;
+        } catch (RuntimeException denied) {
+            return null;
+        }
+    }
+
     void refresh(GalaxyWidgets.RefreshResult result) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
@@ -3989,6 +4015,14 @@ if (app.brand.externalControl())
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
-        app.widgets.refresh(result);
+        PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
+        if (refreshWakeLock == null) {
+            app.widgets.refresh(result);
+            return;
+        }
+        app.widgets.refresh((state, note) -> {
+            releaseWakeLockQuietly(refreshWakeLock);
+            result.accept(state, note);
+        });
     }
 }

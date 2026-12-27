@@ -112,30 +112,71 @@ public final class GenericKeyService extends Service {
         }
     };
 
+    private void handleInteractiveWake(long eventNow, String wakeMarker) {
+        if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
+        screenOn = true;
+        screenOffSinceMs = 0L;
+        FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", wakeMarker, "");
+        MiHomeNotificationListener.recoverIfNeeded(app);
+        if (pocket != null) pocket.reset();
+        if (engine != null) engine.updatePocketCover(-1L);
+        if (broadcast != null) {
+            long staleMs = broadcast.staleSilenceMs(eventNow);
+            if (broadcast.onScreenOn(
+                    eventNow,
+                    connectedRssi != null && connectedRssi.connected(),
+                    runtime.arbiter.home())) {
+                FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY",
+                        FeedbackDiagnosticProbes.MARKER_SCREEN_ON_RECOVERY,
+                        staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+            }
+        }
+        probePolicy.resetBackoff();
+    }
+
     private boolean observingClock;
     private final BroadcastReceiver clockChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                long eventNow = SystemClock.elapsedRealtime();
-                if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
-                screenOn = true;
-                screenOffSinceMs = 0L;
-                MiHomeNotificationListener.recoverIfNeeded(app);
-                if (pocket != null) pocket.reset();
-                if (engine != null) engine.updatePocketCover(-1L);
-                if (broadcast != null) {
-                    broadcast.onScreenOn(
-                            eventNow,
-                            connectedRssi != null && connectedRssi.connected(),
-                            runtime.arbiter.home());
+                handleInteractiveWake(SystemClock.elapsedRealtime(), FeedbackDiagnosticProbes.MARKER_SCREEN_ON);
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (!screenOn) {
+                    handleInteractiveWake(SystemClock.elapsedRealtime(), FeedbackDiagnosticProbes.MARKER_USER_PRESENT);
+                } else {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(
+                            app, "GENERIC_KEY", FeedbackDiagnosticProbes.MARKER_USER_PRESENT, "");
                 }
-                probePolicy.resetBackoff();
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 long eventNow = SystemClock.elapsedRealtime();
                 screenOn = false;
                 screenOnSinceMs = 0L;
                 if (screenOffSinceMs == 0L) screenOffSinceMs = eventNow;
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY", FeedbackDiagnosticProbes.MARKER_SCREEN_OFF, "");
+            } else if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
+                PowerManager power = getSystemService(PowerManager.class);
+                boolean idle = power != null && power.isDeviceIdleMode();
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY",
+                        idle ? FeedbackDiagnosticProbes.MARKER_DOZE_ENTER : FeedbackDiagnosticProbes.MARKER_DOZE_EXIT,
+                        "screenOn=" + screenOn);
+                if (!idle) {
+                    if (broadcast != null) {
+                        long staleMs = broadcast.staleSilenceMs(eventNow);
+                        if (broadcast.onDozeExit(
+                                eventNow,
+                                false,
+                                connectedRssi != null && connectedRssi.connected(),
+                                runtime.arbiter.home())) {
+                            FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY",
+                                    FeedbackDiagnosticProbes.MARKER_DOZE_EXIT_RECOVERY,
+                                    staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+                        }
+                    }
+                    probePolicy.onDozeExit(eventNow);
+                }
             } else {
                 window.invalidate();
             }
@@ -537,13 +578,14 @@ public final class GenericKeyService extends Service {
         BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
         boolean btOff = btAdapter == null || !btAdapter.isEnabled();
 
-        boolean passiveStandby = isPassiveStandby(LocalDateTime.now());
+        LocalDateTime localNow = LocalDateTime.now();
+        boolean passiveStandby = isPassiveStandby(localNow);
         if (btOff) {
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             stopConnectedRssi();
         } else if (passiveStandby) {
             stopConnectedRssi();
-            broadcast.update(now, true, false, true, false, this::recordBroadcast);
+            broadcast.update(now, true, false, true, false, false, this::recordBroadcast);
         } else {
             boolean connectedRssiFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
                     && SOURCE_CONNECTION.equals(activeSampleSource) && engine.sampleFresh(now);
@@ -552,7 +594,16 @@ public final class GenericKeyService extends Service {
             } else {
                 boolean awayIdle = isAwayIdle(now);
                 boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
-                broadcast.update(now, home, home, awayIdle, screenOn, this::recordBroadcast);
+                boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                        screenOn,
+                        gattConnected && connectedRssi != null && connectedRssi.connected(),
+                        hasPendingProximityProposal(),
+                        screenOffSinceMs,
+                        now);
+                boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
+                boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
+                        screenOn, home, false, connectedDwell, autoUnlockActive);
+                broadcast.update(now, home, home, awayIdle, keepBalancedForUnlock, screenOn, this::recordBroadcast);
                 broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
                         home, screenOn, false, interactiveAwayIdle);
             }
@@ -643,6 +694,10 @@ public final class GenericKeyService extends Service {
             }
             target = decision.targetAddress();
             passiveAutoConnect = decision.passiveAutoConnect();
+            if (passiveAutoConnect && probePolicy.isBroadcastObserved() && !screenOn) {
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY", FeedbackDiagnosticProbes.MARKER_PROBE_PASSIVE_FALLBACK, "autoConnect=true");
+            }
         } else {
             probePolicy.onExternalGattActive(now);
             if (bleRecentlySeen) {
@@ -890,6 +945,12 @@ public final class GenericKeyService extends Service {
             manualOverride = false;
         }
 
+        if (!screenOn && choice != null && choice.pocketUnlock()
+                && engine.isPocketSuppressed() && engine.sampleFresh(now)) {
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GENERIC_KEY", FeedbackDiagnosticProbes.MARKER_POCKET_SUPPRESSED,
+                    "rssi=" + engine.lastRssi() + "dBm");
+        }
         boolean watch = shouldWatchPocket(choice, now);
         pocket.update(watch, now);
         if (watch) engine.updatePocketCover(pocket.coveredSince());
@@ -926,6 +987,7 @@ public final class GenericKeyService extends Service {
         if (!isPassiveStandby(time)
                 && (engine.sampleFresh(now)
                         || engine.observed() != null
+                        || refreshCoordinator.inFlight()
                         || (gattConnected && connectedRssi != null && connectedRssi.measuring())
                         || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
                         || probePolicy.hasPendingNearYield(now)

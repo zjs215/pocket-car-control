@@ -233,6 +233,7 @@ final class CarProximityEngine {
                 confirmedAbsentSinceMs = nowMs;
                 inferredLocked = true;
                 unlockConsumedForVisit = false;
+                clearPocketSuppression();
                 recordTransition("ABSENT", "CONFIRMED", "absent_25s_armed");
             }
         } else {
@@ -359,6 +360,7 @@ final class CarProximityEngine {
         resetRangingWindow(now);
         clearUnlockPath();
         cancelPocketDeparture();
+        clearPocketSuppression();
         recordTransition("LINK_ABSENT", "UNKNOWN", "signal_lost_20s");
         return true;
     }
@@ -367,6 +369,7 @@ final class CarProximityEngine {
         resetRanging(now);
         clearUnlockPath();
         cancelPocketDeparture();
+        clearPocketSuppression();
         boundLink = GattState.UNKNOWN;
         lastOwnBroadcastAt = -1L;
         linkLostAt = -1L;
@@ -797,6 +800,16 @@ final class CarProximityEngine {
         pocketPlan = next;
         clearPocketApproach();
         pocketBroadcastFar = null;
+    }
+
+    boolean isPocketSuppressed() {
+        return pocketSuppressed;
+    }
+
+    void clearPocketSuppression() {
+        pocketSuppressed = false;
+        pocketFarSince = -1;
+        pocketRearmAfter = -1;
     }
 
     boolean pocketMonitoring(long now) {

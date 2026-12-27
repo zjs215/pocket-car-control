@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 /** Ranges the reviewed address and forwards other named advertisements for reconnection only. */
 final class LynkKeyBroadcast {
     private static final long FAST_AFTER_SAMPLE_MS = 20_000L;
+    private static final String DIAG_ENGINE = "LYNK_KEY";
     private final Context context;
     private final BleCarTransport transport;
     private final GalaxyKeyScanHealthPolicy.StartBudget budget;
@@ -47,40 +48,71 @@ final class LynkKeyBroadcast {
     GalaxyProximity.ScanState state() { return state; }
     String error() { return error; }
 
+    long staleSilenceMs(long now) {
+        long lastEvidence = Math.max(scanStartedAt, lastCallbackAt);
+        return lastEvidence <= 0L || now < lastEvidence ? -1L : (now - lastEvidence);
+    }
+
     void resetStaleRestarts() { consecutiveStaleRestarts = 0; }
 
-    void onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
-        if (connectedRssiActive || homeSuppressed) return;
+    boolean onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
+        if (connectedRssiActive || homeSuppressed) return false;
         if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(
                 transport.scanning(), now, scanStartedAt, lastCallbackAt)) {
-            return;
+            return false;
         }
         if (!transport.scanning()) {
             consecutiveStaleRestarts = 0;
-            return;
+            return true;
         }
         lastRestartAt = now;
         consecutiveStaleRestarts++;
         transport.stopScanning();
         state = GalaxyProximity.ScanState.RECOVERING;
+        return true;
+    }
+
+    boolean onDozeExit(long now, boolean deviceIdleMode, boolean connectedRssiActive, boolean homeSuppressed) {
+        if (connectedRssiActive || homeSuppressed) return false;
+        if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnDozeExit(
+                deviceIdleMode, transport.scanning(), now, scanStartedAt, lastCallbackAt)) {
+            return false;
+        }
+        if (!transport.scanning()) {
+            consecutiveStaleRestarts = 0;
+            return true;
+        }
+        lastRestartAt = now;
+        consecutiveStaleRestarts++;
+        transport.stopScanning();
+        state = GalaxyProximity.ScanState.RECOVERING;
+        return true;
     }
 
     void update(long now, boolean preparingWindow, boolean discoverByName, Consumer<CarTransport.Sample> samples,
                 Consumer<CarTransport.Sample> reconnectSamples) {
-        update(now, preparingWindow, false, false, discoverByName, samples, reconnectSamples);
+        update(now, preparingWindow, false, false, false, discoverByName, samples, reconnectSamples);
     }
 
     void update(long now, boolean preparingWindow, boolean homeSuppressed, boolean discoverByName,
                 Consumer<CarTransport.Sample> samples, Consumer<CarTransport.Sample> reconnectSamples) {
-        update(now, preparingWindow, homeSuppressed, false, discoverByName, samples, reconnectSamples);
+        update(now, preparingWindow, homeSuppressed, false, false, discoverByName, samples, reconnectSamples);
+    }
+
+    void update(long now, boolean preparingWindow, boolean homeSuppressed, boolean awayIdle,
+                boolean discoverByName, Consumer<CarTransport.Sample> samples,
+                Consumer<CarTransport.Sample> reconnectSamples) {
+        update(now, preparingWindow, homeSuppressed, awayIdle, false, discoverByName, samples, reconnectSamples);
     }
 
     @SuppressLint("MissingPermission")
     void update(long now, boolean preparingWindow, boolean homeSuppressed, boolean awayIdle,
+                boolean keepBalancedForScreenOffUnlock,
                 boolean discoverByName, Consumer<CarTransport.Sample> samples,
                 Consumer<CarTransport.Sample> reconnectSamples) {
         boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0 && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
-        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(wantFast, homeSuppressed, awayIdle);
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
+                wantFast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         String nameFilter = discoverByName ? key.savedName() : "";
         String reviewedAddress = key.reviewedScanAddress(run);
         if (transport.scanning() && desiredMode == currentScanMode && nameFilter.equals(reconnectName)
@@ -122,6 +154,18 @@ final class LynkKeyBroadcast {
             state = fast ? GalaxyProximity.ScanState.FAST
                     : (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER
                             ? GalaxyProximity.ScanState.LOW_POWER : GalaxyProximity.ScanState.BALANCED);
+            Context appCtx = context == null ? null : context.getApplicationContext();
+            if (appCtx instanceof GarageApp garageApp) {
+                if (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER) {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE,
+                            FeedbackDiagnosticProbes.MARKER_LOW_POWER_BACKOFF,
+                            homeSuppressed ? "reason=home_wifi" : "reason=standby_or_lock_only");
+                } else if (awayIdle && keepBalancedForScreenOffUnlock) {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE,
+                            FeedbackDiagnosticProbes.MARKER_BALANCED_AWAY_KEEP,
+                            "tick=15s, scan=BALANCED");
+                }
+            }
         } catch (IllegalStateException | SecurityException | IllegalArgumentException unavailable) {
             failed(now, 0);
         }

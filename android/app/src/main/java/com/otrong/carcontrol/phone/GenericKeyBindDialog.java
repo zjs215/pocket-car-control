@@ -280,8 +280,10 @@ final class GenericKeyBindDialog {
                             : (effRssi > -127 && effRssi < 0
                                     ? (" · " + KeySetupAdvisor.shortMeterHint(effRssi) + " (" + effRssi + " dBm)")
                                     : ((hit.bonded() || hit.companionBonded()) ? "（本机已配对）" : ""));
+                    GenericKeyProfile enrichedPreview = enrichDraftFromUniqueCandidate(
+                            draft, sortedCandidates(draft.address()));
                     livePreview.setText("实时校验：已命中「" + hit.displayTitle("未命名蓝牙设备") + "」" + sig
-                            + (adapter.hasScreenOffHardwareNote() && draft.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
+                            + (adapter.hasScreenOffHardwareNote() && enrichedPreview.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
                 } else if (adapter.requiresMacAddress()) {
                     livePreview.setText("实时校验：MAC 地址有效，可直接保存并绑定");
                 } else if (draft.hasScreenOffHardwareFilter()) {
@@ -437,6 +439,9 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, "请先在首页开启「允许车控」后再保存绑定", Toast.LENGTH_LONG).show();
                     return;
                 }
+                if (adapter.hasScreenOffHardwareNote() && !draft.hasScreenOffHardwareFilter()) {
+                    draft = enrichDraftFromUniqueCandidate(draft, sortedCandidates(draft.address()));
+                }
                 boolean keepExisting = existing.isValid();
                 String error = adapter.saveAndBind(draft, keepExisting);
                 if (error != null) {
@@ -471,6 +476,41 @@ final class GenericKeyBindDialog {
                 addr.isEmpty() ? "" : (confirmedAddresses.isEmpty() ? addr : confirmedAddresses),
                 selectedCarAudioAddress,
                 selectedCarAudioName);
+    }
+
+    static GenericKeyProfile enrichDraftFromUniqueCandidate(
+            GenericKeyProfile draft,
+            List<KeySetupAdvisor.MergedBleCandidate> candidates) {
+        if (draft == null || !draft.isValid() || draft.hasScreenOffHardwareFilter()
+                || candidates == null || candidates.isEmpty()) {
+            return draft;
+        }
+        KeySetupAdvisor.MergedBleCandidate unique = null;
+        for (KeySetupAdvisor.MergedBleCandidate candidate : candidates) {
+            if (candidate == null) continue;
+            boolean matched = draft.matchesAdvertisement(candidate.address(), candidate.name());
+            if (!matched) {
+                for (String comp : candidate.companionAddresses()) {
+                    if (draft.matchesAdvertisement(comp, candidate.name())) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (matched) {
+                if (unique != null && !unique.address().equalsIgnoreCase(candidate.address())) {
+                    return draft;
+                }
+                unique = candidate;
+            }
+        }
+        if (unique == null) return draft;
+        GenericKeyProfile enriched = draft.withLearnedObservation(
+                unique.address(), unique.serviceUuid(), unique.manufacturerId());
+        for (String comp : unique.companionAddresses()) {
+            enriched = enriched.withLearnedObservation(comp, "", GenericKeyProfile.NO_MANUFACTURER_ID);
+        }
+        return enriched;
     }
 
     private KeySetupAdvisor.MergedBleCandidate findMatchingCandidate(GenericKeyProfile draft) {

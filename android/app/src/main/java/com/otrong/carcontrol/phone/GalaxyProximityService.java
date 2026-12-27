@@ -85,8 +85,14 @@ public final class GalaxyProximityService extends Service {
                 preScan.clear();
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
                 onScreenStateChanged(true);
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (!screenOn) onScreenStateChanged(true);
+                else FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_USER_PRESENT, "");
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 onScreenStateChanged(false);
+            } else if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                onDeviceIdleModeChanged();
             } else if (intent.getData() != null
                     && BrandConfig.GALAXY.packageName.equals(intent.getData().getSchemeSpecificPart())) {
                 wakeBackoff.reset();
@@ -356,6 +362,8 @@ public final class GalaxyProximityService extends Service {
         filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(windowReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(windowReceiver, filter);
         windowReceiverRegistered = true;
@@ -485,6 +493,32 @@ public final class GalaxyProximityService extends Service {
         app.note("银河钥匙唤醒暂缓", reason, false);
     }
 
+    private void onDeviceIdleModeChanged() {
+        long now = SystemClock.elapsedRealtime();
+        PowerManager power = getSystemService(PowerManager.class);
+        boolean idle = power != null && power.isDeviceIdleMode();
+        FeedbackDiagnosticProbes.recordBleLifecycle(
+                app, "GALAXY_KEY",
+                idle ? FeedbackDiagnosticProbes.MARKER_DOZE_ENTER : FeedbackDiagnosticProbes.MARKER_DOZE_EXIT,
+                "screenOn=" + screenOn);
+        if (!idle && proximity != null && proximity.current(session)
+                && !runtime.arbiter.home()
+                && (connectedRssi == null || !connectedRssi.connected())
+                && GalaxyKeyScanHealthPolicy.shouldRecoverOnDozeExit(
+                        false, callback != null, now, scanStartedAtMs, lastScanCallbackAtMs)) {
+            long lastEvidence = Math.max(scanStartedAtMs, lastScanCallbackAtMs);
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_DOZE_EXIT_RECOVERY,
+                    callback == null ? "not_scanning"
+                            : ("silence=" + (Math.max(0L, now - lastEvidence) / 1000L) + "s"));
+            if (callback == null) {
+                consecutiveStaleRestarts = 0;
+            } else if (scanRecovery == GalaxyKeyScanHealthPolicy.Action.NONE) {
+                scanRecovery = GalaxyKeyScanHealthPolicy.Action.RESTART;
+            }
+        }
+    }
+
     private void onScreenStateChanged(boolean interactive) {
         long now = SystemClock.elapsedRealtime();
         boolean wasInteractive = screenOn;
@@ -492,11 +526,15 @@ public final class GalaxyProximityService extends Service {
         if (!interactive) {
             screenOnSinceMs = 0L;
             if (screenOffSinceMs == 0L) screenOffSinceMs = now;
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_SCREEN_OFF, "");
             if (proximity != null && proximity.current(session)) requestEvaluation();
             return;
         }
         screenOffSinceMs = 0L;
         if (!wasInteractive || screenOnSinceMs == 0L) screenOnSinceMs = now;
+        FeedbackDiagnosticProbes.recordBleLifecycle(
+                app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_SCREEN_ON, "");
         if (pocket != null) pocket.reset();
         engine.updatePocketCover(-1L);
         if (proximity == null || !proximity.current(session)) return;
@@ -505,6 +543,11 @@ public final class GalaxyProximityService extends Service {
                 && (connectedRssi == null || !connectedRssi.connected())
                 && GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(
                         callback != null, now, scanStartedAtMs, lastScanCallbackAtMs)) {
+            long lastEvidence = Math.max(scanStartedAtMs, lastScanCallbackAtMs);
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_SCREEN_ON_RECOVERY,
+                    callback == null ? "not_scanning"
+                            : ("silence=" + (Math.max(0L, now - lastEvidence) / 1000L) + "s"));
             if (callback == null) {
                 consecutiveStaleRestarts = 0;
             } else if (scanRecovery == GalaxyKeyScanHealthPolicy.Action.NONE) {
@@ -704,11 +747,17 @@ public final class GalaxyProximityService extends Service {
 
 
     private boolean scanNeedsStart(boolean fast, String reconnectName) {
-        return scanNeedsStart(fast, false, false, reconnectName);
+        return scanNeedsStart(fast, false, false, false, reconnectName);
     }
 
     private boolean scanNeedsStart(boolean fast, boolean homeSuppressed, boolean awayIdle, String reconnectName) {
-        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(fast, homeSuppressed, awayIdle);
+        return scanNeedsStart(fast, homeSuppressed, awayIdle, false, reconnectName);
+    }
+
+    private boolean scanNeedsStart(boolean fast, boolean homeSuppressed, boolean awayIdle,
+                                   boolean keepBalancedForScreenOffUnlock, String reconnectName) {
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
+                fast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         return callback == null || desiredMode != currentScanMode || !scanReconnectName.equals(reconnectName)
                 || scanRecovery != GalaxyKeyScanHealthPolicy.Action.NONE;
     }
@@ -718,12 +767,18 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void startScanMode(boolean fast, String reconnectName, long now) {
-        startScanMode(fast, false, false, reconnectName, now);
+        startScanMode(fast, false, false, false, reconnectName, now);
+    }
+
+    private void startScanMode(boolean fast, boolean homeSuppressed, boolean awayIdle, String reconnectName, long now) {
+        startScanMode(fast, homeSuppressed, awayIdle, false, reconnectName, now);
     }
 
     @SuppressLint("MissingPermission")
-    private void startScanMode(boolean fast, boolean homeSuppressed, boolean awayIdle, String reconnectName, long now) {
-        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(fast, homeSuppressed, awayIdle);
+    private void startScanMode(boolean fast, boolean homeSuppressed, boolean awayIdle,
+                               boolean keepBalancedForScreenOffUnlock, String reconnectName, long now) {
+        int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
+                fast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         boolean previousFast = fastScan;
         int previousMode = currentScanMode;
         boolean switching = callback != null && desiredMode != previousMode
@@ -780,7 +835,18 @@ public final class GalaxyProximityService extends Service {
             scanner.startScan(
                     BleCarTransport.galaxyScanFilters(selected.address(), reconnectName, !hardwareScanFilterFallback),
                     settings, attempt);
-            if (callback == attempt) KeyRuntimeHistory.INSTANCE.scan(scanTiming, desiredMode);
+            if (callback == attempt) {
+                KeyRuntimeHistory.INSTANCE.scan(scanTiming, desiredMode);
+                if (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER) {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(
+                            app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_LOW_POWER_BACKOFF,
+                            homeSuppressed ? "reason=home_wifi" : "reason=standby_or_lock_only");
+                } else if (awayIdle && keepBalancedForScreenOffUnlock) {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(
+                            app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_BALANCED_AWAY_KEEP,
+                            "tick=15s, scan=BALANCED");
+                }
+            }
             if (firstStart && callback == attempt) {
                 app.note("银河自动车锁监测已启动", "等待已绑定钥匙的蓝牙样本", false);
             }
@@ -1522,15 +1588,19 @@ public final class GalaxyProximityService extends Service {
         boolean connectedDwell = !homeSuppressed && !passiveStandby
                 && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                         screenOn, connectedRssi.connected(), pendingProximityWork, screenOffSinceMs, lastEvaluatedAt);
-        boolean lowPowerScan = awayIdle || passiveStandby || connectedDwell;
+        boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
+                screenOn, homeSuppressed, passiveStandby, connectedDwell, unlock && !app.washMode.blocked());
+        boolean lowPowerScan = (awayIdle && !keepBalancedForUnlock) || passiveStandby || connectedDwell;
         boolean desiredFast = !homeSuppressed && !passiveStandby && (scanModePinned ? fastScan
                 : discoveryBoostActive || !lowPowerScan && lastEvaluatedAt < fastScanUntil);
         String reconnectName = !passiveStandby && (nameRecoveryAllowed || rotatableNameDiscovery)
                 && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
         long scanNow = SystemClock.elapsedRealtime();
-        if (scanNeedsStart(desiredFast, homeSuppressed, lowPowerScan, reconnectName) && nextScanStartAt(scanNow) <= scanNow) {
-            startScanMode(desiredFast, homeSuppressed, lowPowerScan, reconnectName, scanNow);
+        if (scanNeedsStart(desiredFast, homeSuppressed, awayIdle || passiveStandby || connectedDwell,
+                keepBalancedForUnlock, reconnectName) && nextScanStartAt(scanNow) <= scanNow) {
+            startScanMode(desiredFast, homeSuppressed, awayIdle || passiveStandby || connectedDwell,
+                    keepBalancedForUnlock, reconnectName, scanNow);
         }
         if (!proximity.current(session)) return;
         if (adapter == null) {
@@ -1602,6 +1672,12 @@ public final class GalaxyProximityService extends Service {
         engine.selectLockProfile(chooseLockProfile(now.toLocalDateTime()));
         var pocketChoice = currentPocketChoice();
         engine.selectPocketPlan(pocketChoice);
+        if (!screenOn && pocketChoice != null && pocketChoice.pocketUnlock()
+                && engine.isPocketSuppressed() && sampleFresh(lastEvaluatedAt)) {
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GALAXY_KEY", FeedbackDiagnosticProbes.MARKER_POCKET_SUPPRESSED,
+                    "rssi=" + engine.lastRssi() + "dBm");
+        }
         boolean watch = shouldWatchPocket(pocketChoice, lastEvaluatedAt);
         pocket.update(watch, lastEvaluatedAt);
         if (watch) engine.updatePocketCover(pocket.coveredSince());
@@ -1675,7 +1751,8 @@ public final class GalaxyProximityService extends Service {
                     || keyAcl.recentlyConnected(lastEvaluatedAt) || pendingDisconnectLock != null
                     || runtime.carAudioConnected() || runtime.hasPendingCarAudioDeparture();
             updateWakeLock(activeRanging && !awayIdle,
-                    proposal != null || pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture(),
+                    proposal != null || refreshCoordinator.inFlight()
+                            || pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture(),
                     lastEvaluatedAt);
             boolean awayBackedOff = awayIdle || interactiveAwayIdle;
             long delay = (pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture())

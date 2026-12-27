@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.regex.Pattern;
 
 /**
@@ -39,7 +40,8 @@ import java.util.regex.Pattern;
  *   <li>Active brand rule fingerprint ({@code .brandpack} version/SHA-256), foreground-launch /
  *       confirmation switches, fleet count, and anti-crossover anchor verdict.</li>
  *   <li>Pre-click to post-click control observation micro-window diff ring buffer.</li>
- *   <li>Throttled 3-minute Bluetooth Key RSSI trajectory &amp; 30-frame wearable wire mini-log.</li>
+ *   <li>Throttled 3-minute Bluetooth Key RSSI trajectory, 15-minute screen/Doze/scan causal
+ *       lifecycle ring, &amp; 30-frame wearable wire mini-log.</li>
  * </ol>
  */
 final class FeedbackDiagnosticProbes {
@@ -56,10 +58,36 @@ final class FeedbackDiagnosticProbes {
     static final long BLE_SAMPLE_WINDOW_MS = 3L * 60L * 1_000L;
     static final long BLE_SAMPLE_MIN_INTERVAL_MS = 1_500L;
     static final int BLE_SAMPLE_SIGNIFICANT_DELTA_DB = 4;
+    static final int MAX_BLE_LIFECYCLE_EVENTS = 32;
+    static final long BLE_LIFECYCLE_WINDOW_MS = 15L * 60L * 1_000L;
+    static final long BLE_LIFECYCLE_DEDUP_MS = 3_000L;
+    static final long SCREEN_WAKE_CAUSAL_WINDOW_MS = 8_000L;
     static final int MAX_WEAR_WIRE_EVENTS = 30;
+
+    static final String MARKER_SCREEN_OFF = "screen_off";
+    static final String MARKER_SCREEN_ON = "screen_on";
+    static final String MARKER_USER_PRESENT = "user_present";
+    static final String MARKER_DOZE_ENTER = "doze_enter";
+    static final String MARKER_DOZE_EXIT = "doze_exit";
+    static final String MARKER_SCREEN_ON_RECOVERY = "screen_on_recovery";
+    static final String MARKER_DOZE_EXIT_RECOVERY = "doze_exit_recovery";
+    static final String MARKER_SCREEN_OFF_NO_HW_FILTER = "screen_off_no_hw_filter";
+    static final String MARKER_BONDED_HW_FILTER_FALLBACK = "bonded_hw_filter_fallback";
+    static final String MARKER_POCKET_SUPPRESSED = "pocket_suppressed";
+    static final String MARKER_LOW_POWER_BACKOFF = "low_power_backoff";
+    static final String MARKER_BALANCED_AWAY_KEEP = "balanced_away_keep";
+    static final String MARKER_PROBE_PASSIVE_FALLBACK = "probe_passive_fallback";
+
+    static final TimeZone BEIJING_TIME_ZONE = TimeZone.getTimeZone("GMT+08:00");
 
     private static final Pattern CN_PLATE_PATTERN = Pattern.compile(
             "[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][·\\-\\s]?[A-HJ-NP-Z0-9]{5,6}");
+
+    private static SimpleDateFormat beijingFormat(String pattern) {
+        SimpleDateFormat fmt = new SimpleDateFormat(pattern, Locale.US);
+        fmt.setTimeZone(BEIJING_TIME_ZONE);
+        return fmt;
+    }
 
     record HistoricalExitEntry(
             long timestampMs,
@@ -181,6 +209,13 @@ final class FeedbackDiagnosticProbes {
             String bandLabel
     ) {}
 
+    record BleLifecycleEvent(
+            long wallTimeMs,
+            String engineTag,
+            String marker,
+            String detail
+    ) {}
+
     record BleKeyEnvironmentHeader(
             String activeEngine,
             boolean monitoringActive,
@@ -205,6 +240,7 @@ final class FeedbackDiagnosticProbes {
 
     private final ControlMicroTraceRing controlTraces = new ControlMicroTraceRing();
     private final BleRssiSampleRing bleRssiRing = new BleRssiSampleRing();
+    private final BleLifecycleEventRing bleLifecycleRing = new BleLifecycleEventRing();
     private final WearWireEventRing wearWireRing = new WearWireEventRing();
 
     ControlMicroTraceRing controlTraces() {
@@ -215,8 +251,17 @@ final class FeedbackDiagnosticProbes {
         return bleRssiRing;
     }
 
+    BleLifecycleEventRing bleLifecycleRing() {
+        return bleLifecycleRing;
+    }
+
     WearWireEventRing wearWireRing() {
         return wearWireRing;
+    }
+
+    static void recordBleLifecycle(GarageApp app, String engineTag, String marker, String detail) {
+        if (app == null || app.diagnosticProbes == null) return;
+        app.diagnosticProbes.bleLifecycleRing().recordEvent(System.currentTimeMillis(), engineTag, marker, detail);
     }
 
     static String sanitizeDiagnosticText(String raw) {
@@ -269,7 +314,7 @@ final class FeedbackDiagnosticProbes {
             if (exits == null || exits.isEmpty()) {
                 out.append("历史进程退出: 无记录(或系统<Android 11)\n");
             } else {
-                SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US);
+                SimpleDateFormat fmt = beijingFormat("MM-dd HH:mm:ss");
                 out.append("历史进程退出(近").append(exits.size()).append("次):\n");
                 for (HistoricalExitEntry e : exits) {
                     out.append("  * [").append(e.timestampMs() > 0L ? fmt.format(new Date(e.timestampMs())) : "-")
@@ -509,7 +554,7 @@ final class FeedbackDiagnosticProbes {
             if (list.isEmpty()) {
                 return "本次会话暂无控车微窗口采样\n";
             }
-            SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
+            SimpleDateFormat timeFmt = beijingFormat("HH:mm:ss.SSS");
             StringBuilder out = new StringBuilder();
             for (int i = list.size() - 1; i >= 0; i--) {
                 ControlMicroTrace t = list.get(i);
@@ -604,6 +649,10 @@ final class FeedbackDiagnosticProbes {
         }
 
         String formatSection(BleKeyEnvironmentHeader header, long nowMs) {
+            return formatSection(header, null, nowMs);
+        }
+
+        String formatSection(BleKeyEnvironmentHeader header, BleLifecycleEventRing lifecycleRing, long nowMs) {
             StringBuilder out = new StringBuilder();
             if (header != null) {
                 out.append("引擎=").append(emptyDash(header.activeEngine()))
@@ -620,36 +669,171 @@ final class FeedbackDiagnosticProbes {
             List<BleRssiSample> recent = snapshot(nowMs);
             if (recent.isEmpty()) {
                 out.append("近 3 分钟 RSSI 轨迹: 暂无测距样本\n");
-                return out.toString();
+            } else {
+                int minDbm = Integer.MAX_VALUE;
+                int maxDbm = Integer.MIN_VALUE;
+                for (BleRssiSample s : recent) {
+                    if (s.rssiDbm() < minDbm) minDbm = s.rssiDbm();
+                    if (s.rssiDbm() > maxDbm) maxDbm = s.rssiDbm();
+                }
+                out.append("近 3 分钟 RSSI 轨迹 (").append(recent.size())
+                        .append(" 点, 范围 ").append(minDbm).append("~").append(maxDbm).append(" dBm) [UTC+8]:\n");
+                SimpleDateFormat fmt = beijingFormat("HH:mm:ss");
+                StringBuilder row = new StringBuilder("  ");
+                int col = 0;
+                for (int i = recent.size() - 1; i >= 0; i--) {
+                    BleRssiSample s = recent.get(i);
+                    if (col > 0) row.append(" | ");
+                    row.append(fmt.format(new Date(s.wallTimeMs())))
+                            .append(' ')
+                            .append(s.connected() ? "GATT:" : "ADV:")
+                            .append(s.rssiDbm()).append("dBm");
+                    if (!s.bandLabel().isEmpty()) {
+                        row.append('(').append(s.bandLabel()).append(')');
+                    }
+                    col++;
+                    if (col == 3 || i == 0) {
+                        out.append(row).append('\n');
+                        row.setLength(0);
+                        row.append("  ");
+                        col = 0;
+                    }
+                }
             }
-            int minDbm = Integer.MAX_VALUE;
-            int maxDbm = Integer.MIN_VALUE;
-            for (BleRssiSample s : recent) {
-                if (s.rssiDbm() < minDbm) minDbm = s.rssiDbm();
-                if (s.rssiDbm() > maxDbm) maxDbm = s.rssiDbm();
+            if (lifecycleRing != null) {
+                out.append(lifecycleRing.formatSection(nowMs));
             }
-            out.append("近 3 分钟 RSSI 轨迹 (").append(recent.size())
-                    .append(" 点, 范围 ").append(minDbm).append("~").append(maxDbm).append(" dBm):\n");
-            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm:ss", Locale.US);
-            StringBuilder row = new StringBuilder("  ");
-            int col = 0;
+            return out.toString();
+        }
+    }
+
+    /**
+     * Thread-safe 15-minute BLE lifecycle &amp; wake causal ring buffer capturing screen-off/screen-on,
+     * Doze transitions, stale-scan recovery, missing hardware filters, pocket suppression, and power
+     * backoff shifts (formatted in Beijing Time {@code UTC+8}).
+     */
+    static final class BleLifecycleEventRing {
+        private final List<BleLifecycleEvent> events = new ArrayList<>();
+        private long lastScreenOnAtMs = -1L;
+        private long lastScreenOnRecoveryAtMs = -1L;
+        private long lastDozeExitAtMs = -1L;
+        private long lastDozeExitRecoveryAtMs = -1L;
+
+        synchronized void recordEvent(long wallTimeMs, String engineTag, String marker, String detail) {
+            if (wallTimeMs <= 0L) return;
+            String cleanEngine = safeToken(engineTag);
+            String cleanMarker = safeToken(marker);
+            if (cleanMarker.isEmpty()) return;
+            String cleanDetail = sanitizeDiagnosticText(detail);
+
+            pruneExpiredLocked(wallTimeMs);
+            if (MARKER_SCREEN_ON.equals(cleanMarker) || MARKER_USER_PRESENT.equals(cleanMarker)) {
+                lastScreenOnAtMs = wallTimeMs;
+            } else if (MARKER_SCREEN_ON_RECOVERY.equals(cleanMarker)) {
+                lastScreenOnRecoveryAtMs = wallTimeMs;
+            } else if (MARKER_DOZE_EXIT.equals(cleanMarker)) {
+                lastDozeExitAtMs = wallTimeMs;
+            } else if (MARKER_DOZE_EXIT_RECOVERY.equals(cleanMarker)) {
+                lastDozeExitRecoveryAtMs = wallTimeMs;
+            }
+
+            if (isSteadyStateMarker(cleanMarker)) {
+                for (int i = events.size() - 1; i >= 0; i--) {
+                    BleLifecycleEvent prev = events.get(i);
+                    if (!prev.engineTag().equals(cleanEngine)) continue;
+                    if (prev.marker().equals(cleanMarker) && cleanEquals(prev.detail(), cleanDetail)) {
+                        return;
+                    }
+                    break;
+                }
+            } else if (!events.isEmpty()) {
+                BleLifecycleEvent last = events.get(events.size() - 1);
+                if (last.engineTag().equals(cleanEngine)
+                        && last.marker().equals(cleanMarker)
+                        && cleanEquals(last.detail(), cleanDetail)
+                        && wallTimeMs >= last.wallTimeMs()
+                        && (wallTimeMs - last.wallTimeMs()) < BLE_LIFECYCLE_DEDUP_MS) {
+                    return;
+                }
+            }
+
+            events.add(new BleLifecycleEvent(wallTimeMs, cleanEngine, cleanMarker, cleanDetail));
+            while (events.size() > MAX_BLE_LIFECYCLE_EVENTS) {
+                events.remove(0);
+            }
+        }
+
+        private static boolean isSteadyStateMarker(String marker) {
+            return MARKER_SCREEN_OFF_NO_HW_FILTER.equals(marker)
+                    || MARKER_BONDED_HW_FILTER_FALLBACK.equals(marker)
+                    || MARKER_POCKET_SUPPRESSED.equals(marker)
+                    || MARKER_LOW_POWER_BACKOFF.equals(marker)
+                    || MARKER_BALANCED_AWAY_KEEP.equals(marker)
+                    || MARKER_PROBE_PASSIVE_FALLBACK.equals(marker);
+        }
+
+        private void pruneExpiredLocked(long nowMs) {
+            events.removeIf(e -> nowMs > e.wallTimeMs() && (nowMs - e.wallTimeMs()) > BLE_LIFECYCLE_WINDOW_MS);
+        }
+
+        synchronized List<BleLifecycleEvent> snapshot(long nowMs) {
+            if (nowMs > 0L) pruneExpiredLocked(nowMs);
+            return List.copyOf(events);
+        }
+
+        synchronized String describeRecentWakeCorrelation(long dispatchWallMs) {
+            if (dispatchWallMs <= 0L) return "";
+            if (lastScreenOnRecoveryAtMs > 0L
+                    && dispatchWallMs >= lastScreenOnRecoveryAtMs
+                    && (dispatchWallMs - lastScreenOnRecoveryAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
+                return "亮屏重扫后+" + (dispatchWallMs - lastScreenOnRecoveryAtMs) + "ms触发(screen_on_recovery)";
+            }
+            if (lastScreenOnAtMs > 0L
+                    && dispatchWallMs >= lastScreenOnAtMs
+                    && (dispatchWallMs - lastScreenOnAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
+                return "亮屏后+" + (dispatchWallMs - lastScreenOnAtMs) + "ms触发(screen_on)";
+            }
+            if (lastDozeExitRecoveryAtMs > 0L
+                    && dispatchWallMs >= lastDozeExitRecoveryAtMs
+                    && (dispatchWallMs - lastDozeExitRecoveryAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
+                return "退出Doze重扫后+" + (dispatchWallMs - lastDozeExitRecoveryAtMs) + "ms触发(doze_exit_recovery)";
+            }
+            if (lastDozeExitAtMs > 0L
+                    && dispatchWallMs >= lastDozeExitAtMs
+                    && (dispatchWallMs - lastDozeExitAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
+                return "退出Doze后+" + (dispatchWallMs - lastDozeExitAtMs) + "ms触发(doze_exit)";
+            }
+            return "";
+        }
+
+        synchronized void clear() {
+            events.clear();
+            lastScreenOnAtMs = -1L;
+            lastScreenOnRecoveryAtMs = -1L;
+            lastDozeExitAtMs = -1L;
+            lastDozeExitRecoveryAtMs = -1L;
+        }
+
+        String formatSection(long nowMs) {
+            List<BleLifecycleEvent> recent = snapshot(nowMs);
+            if (recent.isEmpty()) {
+                return "近 15 分钟息屏/Doze与扫描状态事件: 暂无状态切换记录\n";
+            }
+            SimpleDateFormat fmt = beijingFormat("HH:mm:ss.SSS");
+            StringBuilder out = new StringBuilder();
+            out.append("近 15 分钟息屏/Doze与扫描状态事件 (")
+                    .append(recent.size()).append(" 条, UTC+8):\n");
             for (int i = recent.size() - 1; i >= 0; i--) {
-                BleRssiSample s = recent.get(i);
-                if (col > 0) row.append(" | ");
-                row.append(fmt.format(new Date(s.wallTimeMs())))
-                        .append(' ')
-                        .append(s.connected() ? "GATT:" : "ADV:")
-                        .append(s.rssiDbm()).append("dBm");
-                if (!s.bandLabel().isEmpty()) {
-                    row.append('(').append(s.bandLabel()).append(')');
+                BleLifecycleEvent e = recent.get(i);
+                out.append("  [").append(fmt.format(new Date(e.wallTimeMs()))).append("] ");
+                if (!e.engineTag().isEmpty()) {
+                    out.append(e.engineTag()).append(" | ");
                 }
-                col++;
-                if (col == 3 || i == 0) {
-                    out.append(row).append('\n');
-                    row.setLength(0);
-                    row.append("  ");
-                    col = 0;
+                out.append(e.marker());
+                if (!e.detail().isEmpty()) {
+                    out.append(" — ").append(e.detail());
                 }
+                out.append('\n');
             }
             return out.toString();
         }
@@ -723,7 +907,7 @@ final class FeedbackDiagnosticProbes {
             if (list.isEmpty()) {
                 return "本次会话暂无穿戴跨端报文记录\n";
             }
-            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
+            SimpleDateFormat fmt = beijingFormat("HH:mm:ss.SSS");
             StringBuilder out = new StringBuilder();
             for (int i = list.size() - 1; i >= 0; i--) {
                 WearWireEvent e = list.get(i);
@@ -1095,7 +1279,8 @@ final class FeedbackDiagnosticProbes {
                         missingPerms);
             }
         }
-        return app.diagnosticProbes.bleRssiRing().formatSection(header, nowMs);
+        return app.diagnosticProbes.bleRssiRing().formatSection(
+                header, app.diagnosticProbes.bleLifecycleRing(), nowMs);
     }
 
     private static boolean checkPerm(Context context, String perm) {

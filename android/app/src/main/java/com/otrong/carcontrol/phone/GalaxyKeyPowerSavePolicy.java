@@ -71,13 +71,37 @@ final class GalaxyKeyPowerSavePolicy {
                 && nowMs - screenOffSinceMs >= DRIVING_NEAR_DWELL_MS;
     }
 
+    /**
+     * Keeps hardware-filtered BLE scanning in {@link ScanSettings#SCAN_MODE_BALANCED} (instead of
+     * {@link ScanSettings#SCAN_MODE_LOW_POWER}) when outdoors away from home Wi-Fi with automatic
+     * proximity unlock active while the screen is off. CPU evaluation ticks still relax to 15s and
+     * no CPU wake lock is held, preventing HyperOS/MIUI background low-power scan throttling from
+     * missing door-side vehicle advertisements while keeping home/plug-paused standby in LOW_POWER.
+     */
+    static boolean shouldKeepBalancedForScreenOffUnlock(boolean screenOn,
+                                                        boolean homeSuppressed,
+                                                        boolean passiveStandby,
+                                                        boolean connectedDwell,
+                                                        boolean autoUnlockActive) {
+        return !screenOn && !homeSuppressed && !passiveStandby && !connectedDwell && autoUnlockActive;
+    }
+
     static int desiredScanMode(boolean fast, boolean homeSuppressed) {
-        return desiredScanMode(fast, homeSuppressed, false);
+        return desiredScanMode(fast, homeSuppressed, false, false);
     }
 
     static int desiredScanMode(boolean fast, boolean homeSuppressed, boolean awayIdle) {
+        return desiredScanMode(fast, homeSuppressed, awayIdle, false);
+    }
+
+    static int desiredScanMode(boolean fast,
+                               boolean homeSuppressed,
+                               boolean lowPowerStandby,
+                               boolean keepBalancedForScreenOffUnlock) {
         if (fast) return ScanSettings.SCAN_MODE_LOW_LATENCY;
-        return (homeSuppressed || awayIdle) ? ScanSettings.SCAN_MODE_LOW_POWER : ScanSettings.SCAN_MODE_BALANCED;
+        if (homeSuppressed) return ScanSettings.SCAN_MODE_LOW_POWER;
+        if (lowPowerStandby && !keepBalancedForScreenOffUnlock) return ScanSettings.SCAN_MODE_LOW_POWER;
+        return ScanSettings.SCAN_MODE_BALANCED;
     }
 
     static long tickIntervalMs(boolean activeRanging, boolean awayIdle) {
