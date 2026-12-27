@@ -1993,6 +1993,7 @@ final class PhoneCockpitCard extends LinearLayout {
     private Runnable onAntiCrossoverBannerClicked = () -> {};
     private Runnable onOpenGarageManagerClicked = () -> {};
     private Runnable onRevealOfficialCardClicked = () -> {};
+    private Consumer<RefreshState> onRefreshStateChanged = state -> {};
     private ArmStripAction activeArmStripAction = ArmStripAction.NONE;
 
     private final LinearLayout fleetHeaderSection;
@@ -2955,6 +2956,10 @@ final class PhoneCockpitCard extends LinearLayout {
         return manualRefreshSupported;
     }
 
+    void setOnRefreshStateChangedListener(Consumer<RefreshState> listener) {
+        this.onRefreshStateChanged = listener == null ? state -> {} : listener;
+    }
+
     void beginRefreshCycle(RefreshBaseline baseline) {
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
@@ -2962,6 +2967,7 @@ final class PhoneCockpitCard extends LinearLayout {
         this.refreshState = RefreshState.REFRESHING;
         refreshGlyphView.setMode(RefreshGlyphMode.SPINNING);
         syncRefreshCapsuleVisuals(activePalette);
+        onRefreshStateChanged.accept(this.refreshState);
         postDelayed(refreshWatchdogTask, REFRESH_WATCHDOG_TIMEOUT_MS);
     }
 
@@ -2997,6 +3003,7 @@ final class PhoneCockpitCard extends LinearLayout {
             activeRefreshBaseline = null;
             refreshState = RefreshState.IDLE;
             refreshGlyphView.setMode(RefreshGlyphMode.REFRESH_STATIC);
+            onRefreshStateChanged.accept(this.refreshState);
             return;
         }
         VehicleStatus currentReading = app.currentVehicleReading();
@@ -3027,11 +3034,13 @@ final class PhoneCockpitCard extends LinearLayout {
             refreshGlyphView.setMode(RefreshGlyphMode.CHECKMARK);
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             syncRefreshCapsuleVisuals(activePalette);
+            onRefreshStateChanged.accept(this.refreshState);
             postDelayed(refreshResetToIdleTask, REFRESH_UPDATED_HOLD_MS);
         } else if (terminal == RefreshState.UNCHANGED) {
             this.refreshState = RefreshState.UNCHANGED;
             refreshGlyphView.setMode(RefreshGlyphMode.REFRESH_STATIC);
             syncRefreshCapsuleVisuals(activePalette);
+            onRefreshStateChanged.accept(this.refreshState);
             postDelayed(refreshResetToIdleTask, REFRESH_UNCHANGED_HOLD_MS);
         } else {
             resetRefreshToIdle();
@@ -3044,6 +3053,7 @@ final class PhoneCockpitCard extends LinearLayout {
         activeRefreshBaseline = null;
         refreshState = RefreshState.IDLE;
         syncRefreshCapsuleVisuals(activePalette);
+        onRefreshStateChanged.accept(this.refreshState);
     }
 
     @Override

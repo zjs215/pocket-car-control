@@ -90,11 +90,7 @@ final class DemoCockpitController {
         this.demoCard = new PhoneCockpitCard(
                 activity,
                 ui,
-                () -> {
-                    String note = simulator.simulateRefresh(System.currentTimeMillis());
-                    this.feedbackBanner.setText(note);
-                    render();
-                },
+                this::triggerManualRefresh,
                 () -> {
                     if (this.onOpenDialStudio != null) this.onOpenDialStudio.run();
                 },
@@ -163,6 +159,12 @@ final class DemoCockpitController {
             render();
         }
         return show;
+    }
+
+    void triggerManualRefresh() {
+        String note = simulator.simulateRefresh(System.currentTimeMillis());
+        this.feedbackBanner.setText(note);
+        render();
     }
 
     void render() {
