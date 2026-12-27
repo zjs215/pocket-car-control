@@ -787,7 +787,10 @@ public final class GarageApp extends Application {
     }
 
     BrandConfig effectiveWireBrand() {
-        VehicleProfile active = activeVehicleProfile();
+        return effectiveWireBrand(activeVehicleProfile());
+    }
+
+    private BrandConfig effectiveWireBrand(VehicleProfile active) {
         if (active != null && (brand == null || !brand.id.equals(active.brandId()))) {
             for (BrandConfig option : brandOptions()) {
                 if (option.id.equals(active.brandId())) return option;
@@ -796,7 +799,15 @@ public final class GarageApp extends Application {
         return brand;
     }
 
+    private VehicleProfileStore.Fleet currentFleet() {
+        return vehicleProfiles == null ? VehicleProfileStore.Fleet.EMPTY : vehicleProfiles.fleet();
+    }
+
     VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover() {
+        return evaluateActiveAntiCrossover(currentFleet());
+    }
+
+    private VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover(VehicleProfileStore.Fleet fleet) {
         if (vehicleProfiles == null || widgets == null) {
             return new VehicleIdentityAnchor.Evaluation(
                     VehicleIdentityAnchor.Tier.GLOBAL_FOLLOWER_DISTINCT,
@@ -811,7 +822,7 @@ public final class GarageApp extends Application {
         String livePx = card == null ? "" : widgets.currentCanonicalCarKeyHash();
         Set<String> compatPx = card == null ? Set.of() : widgets.currentCompatibleCarKeyHashes();
         return vehicleProfiles.evaluateActiveAntiCrossover(
-                activeVehicleProfile(), brand, liveName, livePx, compatPx, hasSysConfig);
+                fleet, fleet.active, brand, liveName, livePx, compatPx, hasSysConfig);
     }
 
     void confirmTwinSwitchForActiveVehicle() {
@@ -825,40 +836,50 @@ public final class GarageApp extends Application {
     }
 
     VehicleIdentityAnchor.ProtectionDescriptor describeVehicleProtection(VehicleProfile profile) {
+        var fleet = currentFleet();
+        boolean active = profile != null && profile.vehicleId().equals(fleet.activeId());
+        return describeVehicleProtection(fleet, profile, active ? evaluateActiveAntiCrossover(fleet) : null);
+    }
+
+    private VehicleIdentityAnchor.ProtectionDescriptor describeVehicleProtection(
+            VehicleProfileStore.Fleet fleet, VehicleProfile profile, VehicleIdentityAnchor.Evaluation activeEval) {
         if (vehicleProfiles == null || profile == null) {
             return VehicleIdentityAnchor.describeProtection(
                     profile, 0, 0, false, false, null, brand == null ? "官方 App" : brand.appName);
         }
         BrandConfig vBrand = findBrandConfigById(profile.brandId());
-        boolean isActive = profile.vehicleId().equals(activeVehicleId());
+        boolean isActive = profile.vehicleId().equals(fleet.activeId());
         GalaxyWidgets.Card activeCard = (isActive && widgets != null) ? widgets.primary() : null;
         boolean hasSysCfg = (activeCard != null && widgets.hasSystemConfigure(activeCard))
                 || profile.identityAnchor().systemConfigurable();
-        VehicleIdentityAnchor.Evaluation activeEval = isActive ? evaluateActiveAntiCrossover() : null;
-        return vehicleProfiles.describeVehicleProtection(profile, vBrand, hasSysCfg, activeEval);
+        return vehicleProfiles.describeVehicleProtection(fleet, profile, vBrand, hasSysCfg, isActive ? activeEval : null);
     }
 
     VehicleStatus cockpitEffectiveReading(VehicleIdentityAnchor.Evaluation antiCrossover) {
+        return cockpitEffectiveReading(null, antiCrossover);
+    }
+
+    private VehicleStatus cockpitEffectiveReading(VehicleProfileStore.Fleet fleet,
+                                                  VehicleIdentityAnchor.Evaluation antiCrossover) {
         if (widgets == null) return VehicleStatus.EMPTY;
         if (antiCrossover != null && !antiCrossover.allowCacheWrite() && vehicleProfiles != null) {
-            return vehicleProfiles.readCachedVehicleStatus(activeVehicleId());
+            return vehicleProfiles.readCachedVehicleStatus(fleet, fleet == null ? activeVehicleId() : fleet.activeId());
         }
         return widgets.read();
     }
 
     List<PhoneCockpitCard.FleetCapsuleModel> compileFleetCapsules() {
-        if (vehicleProfiles == null) return List.of();
-        List<VehicleProfile> list = vehicleProfiles.listVehicles();
-        if (list.size() < 2) return List.of();
+        var fleet = currentFleet();
+        if (fleet.vehicles.size() < 2) return List.of();
         VehicleStatus live = widgets == null ? VehicleStatus.EMPTY : widgets.read();
-        VehicleIdentityAnchor.Evaluation activeEval = evaluateActiveAntiCrossover();
+        VehicleIdentityAnchor.Evaluation activeEval = evaluateActiveAntiCrossover(fleet);
         return PhoneCockpitCard.compileFleetCapsules(
-                list,
-                activeVehicleId(),
+                fleet.vehicles,
+                fleet.activeId(),
                 live,
-                vehicleProfiles::readCachedVehicleStatus,
+                id -> vehicleProfiles.readCachedVehicleStatus(fleet, id),
                 activeEval,
-                v -> describeVehicleProtection(v).shortBadge());
+                v -> describeVehicleProtection(fleet, v, activeEval).shortBadge());
     }
 
     void selectBrand(BrandConfig selected) {
@@ -1287,9 +1308,13 @@ public final class GarageApp extends Application {
     }
 
     WearDialConfig.Snapshot wearDialSnapshot() {
+        return wearDialSnapshot(activeVehicleId());
+    }
+
+    private WearDialConfig.Snapshot wearDialSnapshot(String vehicleId) {
         return wearDialConfig == null
                 ? WearDialConfig.Snapshot.DEFAULT
-                : wearDialConfig.loadForVehicle(activeVehicleId(), brand.id);
+                : wearDialConfig.loadForVehicle(vehicleId, brand.id);
     }
 
     CustomCarImageStore customCarImages() {
@@ -1325,13 +1350,6 @@ public final class GarageApp extends Application {
         } catch (IllegalArgumentException invalid) {
             return null;
         }
-    }
-
-    private CarImage.Packaged resolveDialOverrideCarImage(WearDialConfig.Snapshot dialSnapshot, boolean velaLiteSession) {
-        if (customCarImages == null || dialSnapshot == null) return null;
-        BrandConfig wireBrand = effectiveWireBrand();
-        return customCarImages.packagedForVehicleMode(
-                activeVehicleId(), wireBrand.id, dialSnapshot.brandProfile().carMode(), velaLiteSession);
     }
 
     boolean saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
@@ -2755,11 +2773,12 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets, boolean velaLiteSession) throws JSONException {
-        BrandConfig wireBrand = effectiveWireBrand();
+        var fleet = currentFleet();
+        BrandConfig wireBrand = effectiveWireBrand(fleet.active);
         JSONArray available = new JSONArray();
-        VehicleIdentityAnchor.Evaluation antiCrossover = evaluateActiveAntiCrossover();
-        VehicleStatus effectiveReading = cockpitEffectiveReading(antiCrossover);
-        String activeVehId = activeVehicleId();
+        VehicleIdentityAnchor.Evaluation antiCrossover = evaluateActiveAntiCrossover(fleet);
+        VehicleStatus effectiveReading = cockpitEffectiveReading(fleet, antiCrossover);
+        String activeVehId = fleet.activeId();
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
                 .put("vehicleType", wireBrand.vehicleType().id)
@@ -2782,12 +2801,12 @@ public final class GarageApp extends Application {
         }
         if (vehicleProfiles != null) {
             JSONArray wireVehicles = WearVehicleSwitchProtocol.buildWireVehiclesArray(
-                    vehicleProfiles.listVehicles(),
+                    fleet.vehicles,
                     activeVehId,
                     effectiveReading,
                     antiCrossover,
-                    vehicleProfiles::readCachedVehicleStatus,
-                    this::describeVehicleProtection);
+                    id -> vehicleProfiles.readCachedVehicleStatus(fleet, id),
+                    v -> describeVehicleProtection(fleet, v, antiCrossover));
             if (wireVehicles != null) {
                 response.put("vehicles", wireVehicles);
             }
@@ -2802,8 +2821,10 @@ public final class GarageApp extends Application {
         if (!switchStateCheck) response.put("switchStateCheck", false);
         if (brand.external()) response.put("brandControls", !brand.readOnly())
                 .put("refreshBeforePrepare", brand.controls != null && actions.confirmations.strictRefreshEnabled());
-        WearDialConfig.Snapshot dialSnapshot = wearDialSnapshot();
-        CarImage.Packaged overrideCarImage = resolveDialOverrideCarImage(dialSnapshot, velaLiteSession);
+        WearDialConfig.Snapshot dialSnapshot = wearDialSnapshot(activeVehId);
+        CarImage.Packaged overrideCarImage = customCarImages == null || dialSnapshot == null ? null
+                : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
+                        dialSnapshot.brandProfile().carMode(), velaLiteSession);
         boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
         if (brand.readOnly()) {
             response.put("mapped", new JSONArray())
