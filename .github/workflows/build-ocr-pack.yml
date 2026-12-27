@@ -19,7 +19,7 @@ on:
         default: '1.0.0'
         type: string
       min_phone_version_code:
-        description: 'Minimum phone versionCode required (default 242 = v1.0.3+)'
+        description: 'Minimum phone versionCode required (default 242 = v1.0.4+)'
         required: false
         default: '242'
         type: string
@@ -60,7 +60,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018'
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;30.0.16248370'
           log-accepted-android-sdk-licenses: false
 
       - name: Ensure cmake and ninja are installed
@@ -97,6 +97,7 @@ jobs:
             --min-phone-code "${INPUT_MIN_CODE}"
             --fp16 "${INPUT_FP16}"
             --download-base-url "${INPUT_BASE_URL}"
+            --ndk-home "${ANDROID_HOME}/ndk/30.0.16248370"
             --out-dir "artifacts/ocr-pack"
           )
           if [ -n "${KEY_PATH}" ]; then

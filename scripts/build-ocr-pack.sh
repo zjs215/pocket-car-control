@@ -24,6 +24,7 @@ DOWNLOAD_BASE_URL="https://car.otrong.com/ocr"
 OUT_DIR="${REPO_ROOT}/artifacts/ocr-pack"
 SIGN_KEY_FILE=""
 PACKAGE_STAGE_DIR=""
+EXPLICIT_NDK_HOME=""
 
 # Pinned upstream SHA-256 digests (Apache-2.0 / BSD-3-Clause).
 RAPIDOCR_URL="https://github.com/RapidAI/RapidOcrAndroidNcnn/archive/refs/tags/1.1.0.tar.gz"
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --min-phone-code) MIN_PHONE_CODE="$2"; shift 2 ;;
     --fp16) FP16_MODELS="$2"; shift 2 ;;
     --download-base-url) DOWNLOAD_BASE_URL="${2%/}"; shift 2 ;;
+    --ndk-home) EXPLICIT_NDK_HOME="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --sign-key-file) SIGN_KEY_FILE="$2"; shift 2 ;;
     --package-stage) PACKAGE_STAGE_DIR="$2"; shift 2 ;;
@@ -97,16 +99,19 @@ else
   if [[ ! -x "${D8_BIN}" ]]; then
     D8_BIN="$(find "${ANDROID_HOME}/build-tools" -name "d8" | sort -V | tail -n 1)"
   fi
-  if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
-    if [[ -d "${ANDROID_HOME}/ndk" ]]; then
-      ANDROID_NDK_HOME="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-    elif [[ -n "${ANDROID_NDK_LATEST_HOME:-}" && -d "${ANDROID_NDK_LATEST_HOME}" ]]; then
-      ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
-    fi
+  if [[ -n "${EXPLICIT_NDK_HOME}" ]]; then
+    RESOLVED_NDK_HOME="${EXPLICIT_NDK_HOME}"
+  elif [[ -d "${ANDROID_HOME}/ndk" ]]; then
+    RESOLVED_NDK_HOME="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+  elif [[ -n "${ANDROID_NDK_LATEST_HOME:-}" && -d "${ANDROID_NDK_LATEST_HOME}" ]]; then
+    RESOLVED_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+  else
+    RESOLVED_NDK_HOME="${ANDROID_NDK_HOME:-}"
   fi
   test -f "${ANDROID_JAR}"
   test -x "${D8_BIN}"
-  test -d "${ANDROID_NDK_HOME}"
+  test -d "${RESOLVED_NDK_HOME}"
+  echo "Using Android NDK: ${RESOLVED_NDK_HOME}"
 
   echo "=== [1/4] Compiling Java bridge OcrPackEntry -> classes.dex ==="
   mkdir -p "${WORK_TMP}/javac-classes" "${WORK_TMP}/dex-out"
@@ -144,7 +149,7 @@ else
   echo "=== [3/4] Building 16KB-page-aligned arm64-v8a libparking_rapidocr.so ==="
   CMAKE_BUILD_DIR="${WORK_TMP}/cmake-build"
   cmake -S "${REPO_ROOT}/ocr-pack/cpp" -B "${CMAKE_BUILD_DIR}" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="${RESOLVED_NDK_HOME}/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="${ABI}" \
     -DANDROID_PLATFORM=android-28 \
     -DANDROID_STL=c++_static \
