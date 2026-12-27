@@ -283,7 +283,9 @@ public class ParkingOcrOnDemandTest {
         }
 
         // Semantic version descending order: 1.10.0 > 1.2.0 > 1.0.0
-        List<ParkingOcrEngine.InstalledPack> installedList = ParkingOcrEngine.listInstalled(rootDir);
+        var inventory = ParkingOcrEngine.inventory(rootDir);
+        List<ParkingOcrEngine.InstalledPack> installedList = inventory.packs();
+        assertTrue(inventory.active() == installedList.get(0));
         assertEquals(3, installedList.size());
         assertEquals("1.10.0", installedList.get(0).version);
         assertEquals("1.2.0", installedList.get(1).version);
@@ -301,6 +303,8 @@ public class ParkingOcrOnDemandTest {
         assertEquals("1.0.0", switched.version);
         assertEquals("1.0.0", ParkingOcrEngine.readInstalled(rootDir).version);
         assertEquals(3, ParkingOcrEngine.listInstalled(rootDir).size());
+        var selected = ParkingOcrEngine.inventory(rootDir);
+        assertTrue(selected.active() == selected.packs().get(2));
 
         // Delete non-active version 1.2.0 -> active remains 1.0.0
         long freedMiddle = ParkingOcrEngine.deleteVersion(rootDir, "rapidocr-ncnn-zh", "1.2.0");
@@ -333,6 +337,34 @@ public class ParkingOcrOnDemandTest {
         assertTrue(ParkingOcrEngine.listInstalled(rootDir).isEmpty());
         assertNull(ParkingOcrEngine.readInstalled(rootDir));
         assertFalse(new File(rootDir, "active.json").exists());
+    }
+
+    @Test public void inventoryDoesNotReplaceAnExistingCorruptActiveSlot() throws Exception {
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC");
+        keyGen.initialize(256);
+        KeyPair pair = keyGen.generateKeyPair();
+        String kid = ParkingOcrEngine.keyIdFromSpkiDer(pair.getPublic().getEncoded());
+        File root = temp.newFolder("inventory");
+        assertTrue(ParkingOcrEngine.inventory(root).packs().isEmpty());
+        for (String version : new String[]{"1.0.0", "2.0.0"}) {
+            byte[] bytes = buildSignedPackBytes(kid, pair.getPrivate(), "rapidocr-ncnn-zh", version, version);
+            ParkingOcrEngine.installLocalSignedPack(root, new ByteArrayInputStream(bytes),
+                    new String[]{"arm64-v8a"}, 242, Collections.singletonMap(kid, pair.getPublic()));
+        }
+        var initial = ParkingOcrEngine.inventory(root);
+        File dex = initial.active().dexFile();
+        assertTrue(dex.setWritable(true));
+        try (FileOutputStream out = new FileOutputStream(dex)) {
+            out.write(0);
+        }
+        var damaged = ParkingOcrEngine.inventory(root);
+        assertEquals(1, damaged.packs().size());
+        assertNull(damaged.active());
+        assertNull(ParkingOcrEngine.readInstalled(root));
+        File slot = ParkingOcrEngine.slotDir(root, "rapidocr-ncnn-zh", "2.0.0");
+        assertTrue(slot.renameTo(new File(root, "moved")));
+        assertEquals("1.0.0", ParkingOcrEngine.inventory(root).active().version);
+        assertEquals("1.0.0", ParkingOcrEngine.readInstalled(root).version);
     }
 
     @Test
@@ -481,6 +513,7 @@ public class ParkingOcrOnDemandTest {
         } finally {
             corrupt.close();
         }
+        assertNull(ParkingOcrEngine.inventory(rootDir).active());
         assertNull("Tampered native library must fail integrity re-verification",
                 ParkingOcrEngine.readInstalled(rootDir));
 
