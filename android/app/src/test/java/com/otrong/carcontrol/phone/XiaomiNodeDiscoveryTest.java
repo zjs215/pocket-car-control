@@ -24,6 +24,8 @@ public final class XiaomiNodeDiscoveryTest {
         assertEquals("XMS=EMPTY(连续1次，跨度0秒)", state.summary());
         state.recordReply(3, 1, 40_000);
         assertEquals("XMS=VISIBLE(1)", state.summary());
+        state.reset(XiaomiNodeDiscovery.Result.INACTIVE);
+        assertEquals("XMS=INACTIVE", state.summary());
         state.reset(XiaomiNodeDiscovery.Result.WAITING_BIND);
         state.recordReply(0, 0, 60_000);
         assertEquals("XMS=EMPTY(连续1次，跨度0秒)", state.summary());
