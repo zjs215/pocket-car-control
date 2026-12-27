@@ -37,6 +37,7 @@ final class GalaxyConnectedRssi {
     private BluetoothGatt gatt;
     private final Object rangeTiming = new Object();
     private boolean connected;
+    private long connectedSinceMs = -1L;
     private boolean checkingOriginalBond;
     private long readySince = -1;
     private long connectAt;
@@ -54,14 +55,18 @@ final class GalaxyConnectedRssi {
         @Override public void onConnectionStateChange(BluetoothGatt source, int status, int newState) {
             if (source != gatt) return;
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                long now = SystemClock.elapsedRealtime();
                 if (checkingOriginalBond && !isOriginalBond(source)) {
-                    retryLater(SystemClock.elapsedRealtime(), "原配对车机未通过核对");
+                    retryLater(now, "原配对车机未通过核对");
                     notifyStateChanged();
                     return;
                 }
+                if (!connected || connectedSinceMs <= 0L) {
+                    connectedSinceMs = now;
+                }
                 connected = true;
                 if (context instanceof android.app.Service) {
-                    KeyRuntimeHistory.INSTANCE.change(rangeTiming, KeyRuntimeHistory.Mode.RANGE, SystemClock.elapsedRealtime());
+                    KeyRuntimeHistory.INSTANCE.change(rangeTiming, KeyRuntimeHistory.Mode.RANGE, now);
                 }
                 authRejectBackoffUntil = -1L;
                 consecutiveReadFailures = 0;
@@ -108,6 +113,10 @@ final class GalaxyConnectedRssi {
     void setPollIntervalMs(long intervalMs) {
         pollIntervalMs = Math.max(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS,
                 Math.min(5_000L, intervalMs));
+    }
+
+    long currentPollIntervalMs() {
+        return pollIntervalMs;
     }
 
     /**
@@ -160,6 +169,7 @@ final class GalaxyConnectedRssi {
     }
 
     boolean connected() { return connected; }
+    long connectedSinceMs() { return connected ? connectedSinceMs : -1L; }
     boolean measuring() { return gatt != null; }
     String status() { return status; }
     void observeRotationCandidate(String address, boolean matchesVehicleBeacon) {
@@ -311,6 +321,7 @@ final class GalaxyConnectedRssi {
         gatt = null;
         KeyRuntimeHistory.INSTANCE.stop(rangeTiming);
         connected = false;
+        connectedSinceMs = -1L;
         checkingOriginalBond = false;
         bondProbe.encryptionChanged(false);
         requestedAt = -1;

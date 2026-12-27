@@ -231,6 +231,7 @@ final class ActionRouter {
         final Runnable timeout = () -> finishControlObservation(this, false, true);
         final LynkKeyAutomation.Run lynkRun;
         final GenericKeyAutomation.Run genericRun;
+        final long galaxySession;
         final long manualSequence;
         final long preOfficialUpdatedAtMs;
         final long diagTraceId;
@@ -245,6 +246,8 @@ final class ActionRouter {
             this.dispatch = dispatch;
             lynkRun = dispatch.entry() == LegacyEntry.LYNK_PROXIMITY ? app.lynkKey.run() : null;
             genericRun = dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY ? app.genericKey.run() : null;
+            galaxySession = (dispatch.entry() == LegacyEntry.PROXIMITY && app.loadedCarKey() != null)
+                    ? app.loadedCarKey().sessionId() : 0L;
             manualSequence = ledger.nonProximityDispatchSeq();
             this.function = function;
             this.exclusive = exclusive;
@@ -3313,6 +3316,34 @@ if (app.brand.externalControl())
                 postRev,
                 pending.preOfficialUpdatedAtMs,
                 postUpdatedAt);
+        LegacyEntry traceEntry = pending.dispatch.entry();
+        if (traceEntry == LegacyEntry.GENERIC_PROXIMITY
+                || traceEntry == LegacyEntry.PROXIMITY
+                || traceEntry == LegacyEntry.LYNK_PROXIMITY) {
+            String diagEngine;
+            long diagSession;
+            if (traceEntry == LegacyEntry.GENERIC_PROXIMITY) {
+                diagEngine = "GENERIC_KEY";
+                diagSession = pending.genericRun != null
+                        ? pending.genericRun.id()
+                        : (app.genericKey != null && app.genericKey.run() != null ? app.genericKey.run().id() : 0L);
+            } else if (traceEntry == LegacyEntry.LYNK_PROXIMITY) {
+                diagEngine = "LYNK_KEY";
+                diagSession = pending.lynkRun != null
+                        ? pending.lynkRun.id()
+                        : (app.lynkKey != null && app.lynkKey.run() != null ? app.lynkKey.run().id() : 0L);
+            } else {
+                diagEngine = "GALAXY_KEY";
+                diagSession = pending.galaxySession > 0L
+                        ? pending.galaxySession
+                        : (app.loadedCarKey() != null ? app.loadedCarKey().sessionId() : 0L);
+            }
+            String wakeTag = app.diagnosticProbes.bleLifecycleRing()
+                    .describeRecentWakeCorrelation(diagEngine, diagSession, pending.dispatch.dispatchedWall());
+            if (!wakeTag.isEmpty()) {
+                traceNote = traceNote.isEmpty() ? wakeTag : (traceNote + " · " + wakeTag);
+            }
+        }
         String postSlotState = currentSlotStateFor(pending.dispatch.action());
         app.diagnosticProbes.controlTraces().finishTrace(
                 pending.diagTraceId,
@@ -3980,6 +4011,22 @@ if (app.brand.externalControl())
         return control == null ? UNMAPPED.replace("银河", app.brand.name) : control.blockedReason();
     }
 
+    private PowerManager.WakeLock acquireScreenOffRefreshWakeLock() {
+        if (app.widgets == null || app.widgets.isScreenInteractive()) return null;
+        PowerManager power = app.getSystemService(PowerManager.class);
+        if (power == null) return null;
+        try {
+            PowerManager.WakeLock lock = power.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "PocketCar:WidgetRefreshCpu");
+            lock.setReferenceCounted(false);
+            lock.acquire(3_000L);
+            return lock;
+        } catch (RuntimeException denied) {
+            return null;
+        }
+    }
+
     void refresh(GalaxyWidgets.RefreshResult result) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
@@ -3989,6 +4036,14 @@ if (app.brand.externalControl())
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
-        app.widgets.refresh(result);
+        PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
+        if (refreshWakeLock == null) {
+            app.widgets.refresh(result);
+            return;
+        }
+        app.widgets.refresh((state, note) -> {
+            releaseWakeLockQuietly(refreshWakeLock);
+            result.accept(state, note);
+        });
     }
 }

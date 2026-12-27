@@ -280,8 +280,10 @@ final class GenericKeyBindDialog {
                             : (effRssi > -127 && effRssi < 0
                                     ? (" · " + KeySetupAdvisor.shortMeterHint(effRssi) + " (" + effRssi + " dBm)")
                                     : ((hit.bonded() || hit.companionBonded()) ? "（本机已配对）" : ""));
+                    GenericKeyProfile enrichedPreview = enrichDraftFromUniqueCandidate(
+                            draft, sortedCandidates(draft.address()));
                     livePreview.setText("实时校验：已命中「" + hit.displayTitle("未命名蓝牙设备") + "」" + sig
-                            + (adapter.hasScreenOffHardwareNote() && draft.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
+                            + (adapter.hasScreenOffHardwareNote() && enrichedPreview.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
                 } else if (adapter.requiresMacAddress()) {
                     livePreview.setText("实时校验：MAC 地址有效，可直接保存并绑定");
                 } else if (draft.hasScreenOffHardwareFilter()) {
@@ -325,7 +327,7 @@ final class GenericKeyBindDialog {
                 LinearLayout itemRow = candidateRow(item, () -> {
                     capturedServiceUuid = item.serviceUuid();
                     capturedManufacturerId = item.manufacturerId();
-                    confirmedAddresses = item.confirmedAddresses();
+                    confirmedAddresses = item.address();
                     addressInput.setText(item.address());
                     if (item.name() != null && !item.name().isBlank()) {
                         nameInput.setText(item.name().trim());
@@ -339,7 +341,7 @@ final class GenericKeyBindDialog {
                     }
                     capturedServiceUuid = item.serviceUuid();
                     capturedManufacturerId = item.manufacturerId();
-                    confirmedAddresses = item.confirmedAddresses();
+                    confirmedAddresses = item.address();
                     updateRulePreview.run();
                 });
                 add(candidateList, itemRow, pos == 0 ? 0 : 6);
@@ -371,6 +373,9 @@ final class GenericKeyBindDialog {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 String typedAddr = GenericKeyProfile.normalizeMac(addressInput.getText().toString());
+                if (typedAddr.isEmpty() || (!confirmedAddresses.isEmpty() && !confirmedAddresses.equalsIgnoreCase(typedAddr))) {
+                    confirmedAddresses = typedAddr;
+                }
                 KeySetupAdvisor.MergedBleCandidate mergedKnown = findMergedCandidateByAddress(typedAddr);
                 if (mergedKnown != null) {
                     capturedServiceUuid = mergedKnown.serviceUuid();
@@ -437,6 +442,9 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, "请先在首页开启「允许车控」后再保存绑定", Toast.LENGTH_LONG).show();
                     return;
                 }
+                if (adapter.hasScreenOffHardwareNote() && !draft.hasScreenOffHardwareFilter()) {
+                    draft = enrichDraftFromUniqueCandidate(draft, sortedCandidates(draft.address()));
+                }
                 boolean keepExisting = existing.isValid();
                 String error = adapter.saveAndBind(draft, keepExisting);
                 if (error != null) {
@@ -473,6 +481,49 @@ final class GenericKeyBindDialog {
                 selectedCarAudioName);
     }
 
+    static GenericKeyProfile enrichDraftFromUniqueCandidate(
+            GenericKeyProfile draft,
+            List<KeySetupAdvisor.MergedBleCandidate> candidates) {
+        if (draft == null || !draft.isValid() || draft.hasScreenOffHardwareFilter()
+                || candidates == null || candidates.isEmpty()) {
+            return draft;
+        }
+        KeySetupAdvisor.MergedBleCandidate unique = null;
+        for (KeySetupAdvisor.MergedBleCandidate candidate : candidates) {
+            if (candidate == null) continue;
+            String primaryAddr = GenericKeyProfile.normalizeMac(candidate.address());
+            boolean matched = !primaryAddr.isEmpty()
+                    && !draft.isCarAudioAddress(primaryAddr)
+                    && draft.matchesAdvertisement(primaryAddr, candidate.name());
+            if (!matched) {
+                for (String comp : candidate.companionAddresses()) {
+                    String normComp = GenericKeyProfile.normalizeMac(comp);
+                    if (!normComp.isEmpty()
+                            && !draft.isCarAudioAddress(normComp)
+                            && draft.matchesAdvertisement(normComp, candidate.name())) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (matched) {
+                if (unique != null && !unique.address().equalsIgnoreCase(candidate.address())) {
+                    return draft;
+                }
+                unique = candidate;
+            }
+        }
+        if (unique == null) return draft;
+        String confirmedPrimary = GenericKeyProfile.normalizeMac(unique.address());
+        if (confirmedPrimary.isEmpty()
+                || draft.isCarAudioAddress(confirmedPrimary)
+                || (!unique.connectedGatt() && !unique.bonded())) {
+            return draft;
+        }
+        return draft.withLearnedObservation(
+                confirmedPrimary, unique.serviceUuid(), unique.manufacturerId());
+    }
+
     private KeySetupAdvisor.MergedBleCandidate findMatchingCandidate(GenericKeyProfile draft) {
         for (KeySetupAdvisor.MergedBleCandidate candidate : sortedCandidates(draft.address())) {
             if (draft.matchesAdvertisement(candidate.address(), candidate.name())) {
@@ -500,6 +551,9 @@ final class GenericKeyBindDialog {
     private List<KeySetupAdvisor.MergedBleCandidate> sortedCandidates(String preferredAddress) {
         List<KeySetupAdvisor.RawBleCandidate> raw = new ArrayList<>(candidatesByMac.size());
         for (DiscoveredKeyCandidate c : candidatesByMac.values()) {
+            if (!selectedCarAudioAddress.isEmpty() && selectedCarAudioAddress.equalsIgnoreCase(c.address())) {
+                continue;
+            }
             raw.add(new KeySetupAdvisor.RawBleCandidate(
                     c.address(), c.name(), c.rssi(), c.connectedGatt(), c.bonded(),
                     c.serviceUuid(), c.manufacturerId()));

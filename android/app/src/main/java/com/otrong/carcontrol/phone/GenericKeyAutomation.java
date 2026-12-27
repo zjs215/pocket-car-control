@@ -244,6 +244,7 @@ final class GenericKeyAutomation {
                                                     Predicate<String> isAddressConnected) {
         if (current == null || !current.isValid()) return "";
         for (String addr : current.knownKeyAddresses()) {
+            if (current.isCarAudioAddress(addr)) continue;
             if ((snapshot != null && snapshot.includes(addr))
                     || (isAddressConnected != null && isAddressConnected.test(addr))) {
                 return addr;
@@ -259,6 +260,7 @@ final class GenericKeyAutomation {
             if (peer == null || !peer.lowEnergy() || peer.name().isEmpty()) continue;
             if (!GenericKeyProfile.isValidMac(peer.address()) || !current.matchesName(peer.name())) continue;
             String norm = GenericKeyProfile.normalizeMac(peer.address());
+            if (norm.isEmpty() || current.isCarAudioAddress(norm)) continue;
             if (seen.add(norm)) {
                 if (!uniqueMatch.isEmpty()) return "";
                 uniqueMatch = norm;
@@ -267,10 +269,18 @@ final class GenericKeyAutomation {
         return uniqueMatch;
     }
 
+    String peekUniqueConnectedMatchingPeer() {
+        GenericKeyProfile current = profile();
+        if (!current.isValid()) return "";
+        CarKeyConnections snapshot = current.hasNameRule() ? CarKeyConnections.read(app) : null;
+        return selectUniqueConnectedMatchingPeer(
+                current, snapshot, addr -> transport.isConnected(app, addr));
+    }
+
     boolean isGattKeyConnected() {
         GenericKeyProfile current = profile();
         for (String addr : current.knownKeyAddresses()) {
-            if (transport.isConnected(app, addr)) return true;
+            if (!current.isCarAudioAddress(addr) && transport.isConnected(app, addr)) return true;
         }
         if (!current.hasNameRule()) return false;
         return !selectUniqueConnectedMatchingPeer(current, CarKeyConnections.read(app), null).isEmpty();
@@ -320,10 +330,16 @@ final class GenericKeyAutomation {
         officialWakeBackoff.record(nowElapsedMs, attempt.result());
     }
 
-    void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, long nowElapsedMs) {
+    void onUnverifiedCandidateDiscovery(Run activeRun, ScanResult result, boolean genericGeelyAutoRule, long nowElapsedMs) {
         if (!current(activeRun)) return;
-        maybeWakeOfficialGeelyApp(activeRun, result, true, nowElapsedMs);
+        if (genericGeelyAutoRule) {
+            maybeWakeOfficialGeelyApp(activeRun, result, true, nowElapsedMs);
+        }
         if (monitorObserver != null) monitorObserver.run();
+    }
+
+    void onUnverifiedGenericAutoDiscovery(Run activeRun, ScanResult result, long nowElapsedMs) {
+        onUnverifiedCandidateDiscovery(activeRun, result, true, nowElapsedMs);
     }
 
     SharedPreferences planPreferences() {

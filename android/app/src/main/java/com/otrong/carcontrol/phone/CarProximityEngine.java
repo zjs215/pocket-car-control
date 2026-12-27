@@ -18,6 +18,8 @@ import java.util.function.Supplier;
 final class CarProximityEngine {
     static final int TRANSITION_LIMIT = 50;
     static final long ABSENT_CONFIRM_MS = 25_000L;
+    static final long APPROACH_RANGING_BOOST_MS = 15_000L;
+    private static final int APPROACH_TREND_RISE_DB = 3;
     private static final long SIGNAL_LOSS_MS = 20_000L;
     private static final long ABSENT_GAP_START_MS = 5_000L;
     private static final int OPTIMISTIC_NEAR_MIN_SAMPLES = 2;
@@ -66,6 +68,10 @@ final class CarProximityEngine {
     private PocketDeparture pocketDeparture;
     private boolean pocketConfirmedUnlocked;
     private long rangingRevision;
+    private boolean monitoringPaused;
+    private long monitoringActiveSinceMs = -1L;
+    private int recentApproachAnchorRssi = Integer.MIN_VALUE;
+    private long approachRangingBoostUntilMs = -1L;
     private long lastOwnBroadcastAt = -1L;
     private long linkLostAt = -1L;
     private long absentStartedAtMs = -1L;
@@ -131,6 +137,8 @@ final class CarProximityEngine {
         lockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(farDbm()));
         unlockPolicy = new GalaxyProximityPolicy(tuning.withFarDbm(unlockFarDbm()));
         lastSampleAtMs = -1;
+        recentApproachAnchorRssi = Integer.MIN_VALUE;
+        approachRangingBoostUntilMs = -1L;
         departureFarRun = false;
         resetPocketSamples();
     }
@@ -203,17 +211,43 @@ final class CarProximityEngine {
         }
     }
 
+    void onMonitoringPaused(long nowElapsedMs) {
+        monitoringPaused = true;
+        absentStartedAtMs = -1L;
+        lastOwnBroadcastAt = -1L;
+        linkLostAt = -1L;
+    }
+
+    private void markMonitoringActive(long nowElapsedMs) {
+        if (monitoringPaused) {
+            monitoringPaused = false;
+            monitoringActiveSinceMs = nowElapsedMs;
+            absentStartedAtMs = -1L;
+            lastPresentAtMs = Math.max(lastPresentAtMs, nowElapsedMs);
+        }
+    }
+
     void observeOwnBroadcast(long at) {
+        markMonitoringActive(at);
         lastOwnBroadcastAt = Math.max(lastOwnBroadcastAt, at);
         lastOwnSignalAtMs = Math.max(lastOwnSignalAtMs, at);
     }
 
     void onSignalTick(long nowMs, boolean linkConnected, long lastOwnBeaconAtMs) {
-        onSignalTick(nowMs, linkConnected, lastOwnBeaconAtMs, System.currentTimeMillis());
+        onSignalTick(nowMs, linkConnected, lastOwnBeaconAtMs, System.currentTimeMillis(), true);
     }
 
-    /** Tracks persistent 25s away-from-vehicle proof, preserved across ranging resets and RPA rotations. */
     void onSignalTick(long nowMs, boolean linkConnected, long lastOwnBeaconAtMs, long wallNowMs) {
+        onSignalTick(nowMs, linkConnected, lastOwnBeaconAtMs, wallNowMs, true);
+    }
+
+    /** Tracks persistent 25s away-from-vehicle proof during active Bluetooth monitoring (never during active pause or BT-off). */
+    void onSignalTick(long nowMs, boolean linkConnected, long lastOwnBeaconAtMs, long wallNowMs, boolean activelyMonitoring) {
+        if (!activelyMonitoring) {
+            onMonitoringPaused(nowMs);
+            return;
+        }
+        markMonitoringActive(nowMs);
         long latestSignal = Math.max(lastOwnSignalAtMs, lastOwnBeaconAtMs);
         boolean currentlyAbsent = !linkConnected
                 && (latestSignal <= 0L || (nowMs >= latestSignal && nowMs - latestSignal >= ABSENT_GAP_START_MS));
@@ -233,6 +267,7 @@ final class CarProximityEngine {
                 confirmedAbsentSinceMs = nowMs;
                 inferredLocked = true;
                 unlockConsumedForVisit = false;
+                clearPocketSuppression();
                 recordTransition("ABSENT", "CONFIRMED", "absent_25s_armed");
             }
         } else {
@@ -275,6 +310,8 @@ final class CarProximityEngine {
         absentStartedAtMs = -1L;
         inferredLocked = true;
         unlockConsumedForVisit = true;
+        recentApproachAnchorRssi = Integer.MIN_VALUE;
+        approachRangingBoostUntilMs = -1L;
         optimisticNearSamples = 0;
         optimisticNearStartMs = 0L;
         optimisticProposal = null;
@@ -292,6 +329,8 @@ final class CarProximityEngine {
         absentStartedAtMs = -1L;
         inferredLocked = false;
         unlockConsumedForVisit = true;
+        recentApproachAnchorRssi = Integer.MIN_VALUE;
+        approachRangingBoostUntilMs = -1L;
         optimisticNearSamples = 0;
         optimisticNearStartMs = 0L;
         optimisticProposal = null;
@@ -310,6 +349,10 @@ final class CarProximityEngine {
         inferredLocked = previous.inferredLocked;
         unlockConsumedForVisit = previous.unlockConsumedForVisit;
         lastOwnSignalAtMs = Math.max(lastOwnSignalAtMs, previous.lastOwnSignalAtMs);
+        pocketSuppressed = previous.pocketSuppressed;
+        pocketRearmAfter = previous.pocketRearmAfter;
+        monitoringPaused = previous.monitoringPaused;
+        monitoringActiveSinceMs = previous.monitoringActiveSinceMs;
     }
 
     boolean evaluateOptimisticReturnUnlock(long nowMs, int smoothedRssi, int unlockDbm) {
@@ -351,14 +394,26 @@ final class CarProximityEngine {
     }
 
     boolean resetAfterSignalLoss(long now, BooleanSupplier stillConnected) {
+        return resetAfterSignalLoss(now, true, stillConnected);
+    }
+
+    boolean resetAfterSignalLoss(long now, boolean activelyMonitoring, BooleanSupplier stillConnected) {
+        if (!activelyMonitoring) {
+            onMonitoringPaused(now);
+            return false;
+        }
+        markMonitoringActive(now);
         long lastSeen = Math.max(lastOwnBroadcastAt, linkLostAt);
-        if (boundLink != GattState.ABSENT || lastSeen < 0L || now - lastSeen < SIGNAL_LOSS_MS
+        long effectiveStart = monitoringActiveSinceMs > 0L ? Math.max(lastSeen, monitoringActiveSinceMs) : lastSeen;
+        if (boundLink != GattState.ABSENT || lastSeen < 0L || now < effectiveStart
+                || now - effectiveStart < SIGNAL_LOSS_MS
                 || stillConnected.getAsBoolean()) return false;
         lastOwnBroadcastAt = -1L;
         linkLostAt = -1L;
         resetRangingWindow(now);
         clearUnlockPath();
         cancelPocketDeparture();
+        clearPocketSuppression();
         recordTransition("LINK_ABSENT", "UNKNOWN", "signal_lost_20s");
         return true;
     }
@@ -368,8 +423,7 @@ final class CarProximityEngine {
         clearUnlockPath();
         cancelPocketDeparture();
         boundLink = GattState.UNKNOWN;
-        lastOwnBroadcastAt = -1L;
-        linkLostAt = -1L;
+        onMonitoringPaused(now);
     }
 
     void recordChargingSuppression(ChargingGate.Plug plug, long count) {
@@ -516,6 +570,16 @@ final class CarProximityEngine {
         return pocketApproach.isApproaching(nowElapsedMs) || unlockPolicy.approachingNear(nowElapsedMs);
     }
 
+    boolean hasUnlockApproachTrend(long nowElapsedMs) {
+        if (unlockPathChosenThisApproach() || unlockConsumedForVisit || pocketSuppressed || upcoming == null) {
+            return false;
+        }
+        if (approachRangingBoostUntilMs > nowElapsedMs && sampleFresh(nowElapsedMs)) {
+            return true;
+        }
+        return shouldPreRefreshForUnlock(nowElapsedMs);
+    }
+
     void recordStaleUnlockFallback(GalaxyProximityPolicy.Proposal proposal) {
         if (proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
             recordTransition("PROPOSAL:UNLOCK", "STALE_FALLBACK", "刷新超时，按刷新前已锁状态执行");
@@ -651,6 +715,7 @@ final class CarProximityEngine {
         if (!acceptsSample(sample)) return false;
         long at = sample.atElapsedMs();
         long now = sample.nowElapsedMs();
+        markMonitoringActive(now);
         lastOwnSignalAtMs = Math.max(lastOwnSignalAtMs, at);
         absentStartedAtMs = -1L;
         lastPresentAtMs = now;
@@ -687,6 +752,19 @@ final class CarProximityEngine {
                 selectUnlockProfile(profileChooser);
             }
             if (upcoming != null) {
+                if (!unlockConsumedForVisit && !unlockPathChosenThisApproach() && !pocketSuppressed) {
+                    int farThreshold = unlockPolicy.farThreshold(upcoming);
+                    boolean crossedOutOfFar = lastSampleAtMs >= 0 && lastRssi <= farThreshold && rssi > farThreshold;
+                    if (recentApproachAnchorRssi == Integer.MIN_VALUE) {
+                        recentApproachAnchorRssi = rssi;
+                    } else if (rssi - recentApproachAnchorRssi >= APPROACH_TREND_RISE_DB || crossedOutOfFar) {
+                        approachRangingBoostUntilMs = Math.max(
+                                approachRangingBoostUntilMs, now + APPROACH_RANGING_BOOST_MS);
+                        recentApproachAnchorRssi = rssi;
+                    } else if (rssi < recentApproachAnchorRssi) {
+                        recentApproachAnchorRssi = rssi;
+                    }
+                }
                 unlockPolicy.receive(rssi, at, now, upcoming, trackApproach);
                 if (reconnectVisit.confirming()) unlockPolicy.consume();
                 if (!unlockConsumedForVisit && upcoming != null) lateConnection.observeWeakSignal(sample, upcoming);
@@ -799,6 +877,16 @@ final class CarProximityEngine {
         pocketBroadcastFar = null;
     }
 
+    boolean isPocketSuppressed() {
+        return pocketSuppressed;
+    }
+
+    void clearPocketSuppression() {
+        pocketSuppressed = false;
+        pocketFarSince = -1;
+        pocketRearmAfter = -1;
+    }
+
     boolean pocketMonitoring(long now) {
         return pocketPlan != null && !pocketSuppressed
                 && (!unlockPathChosenThisApproach() || pocketApproach.confirmationPending(now));
@@ -869,6 +957,8 @@ final class CarProximityEngine {
         pocketSuppressed = true;
         pocketFarSince = -1;
         pocketRearmAfter = now;
+        recentApproachAnchorRssi = Integer.MIN_VALUE;
+        approachRangingBoostUntilMs = -1L;
     }
 
     boolean matchesPocketApproach(GalaxyUnlockProfiles.Choice choice, long coveredAt) {
@@ -1179,6 +1269,10 @@ final class CarProximityEngine {
         observed = null;
         clearWaitState();
         boundLink = GattState.UNKNOWN;
+        monitoringPaused = false;
+        monitoringActiveSinceMs = -1L;
+        recentApproachAnchorRssi = Integer.MIN_VALUE;
+        approachRangingBoostUntilMs = -1L;
         lastOwnBroadcastAt = -1L;
         linkLostAt = -1L;
         absentStartedAtMs = -1L;

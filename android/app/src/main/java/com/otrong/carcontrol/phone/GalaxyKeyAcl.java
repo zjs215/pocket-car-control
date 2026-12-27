@@ -41,6 +41,8 @@ final class GalaxyKeyAcl {
         return connectedAt >= 0 && now >= connectedAt && now - connectedAt <= ATTACH_AGE_MS;
     }
 
+    long connectedAt() { return disconnected ? -1L : connectedAt; }
+
     boolean disconnected() { return disconnected; }
 
     boolean allowsConnectedRssi(boolean notificationRoute, boolean notificationReady) {

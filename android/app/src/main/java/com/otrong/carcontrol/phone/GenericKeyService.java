@@ -72,6 +72,7 @@ public final class GenericKeyService extends Service {
     private long screenOffSinceMs;
     private long screenOnSinceMs;
     private boolean gattConnected;
+    private long gattConnectedSinceMs = -1L;
     private boolean lastCarAudioConnected;
     private boolean lastHomeSuppressed;
 
@@ -106,36 +107,102 @@ public final class GenericKeyService extends Service {
                 MiHomeNotificationListener.recoverIfNeeded(app);
             }
             if (state == BluetoothAdapter.STATE_OFF) {
-                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.BLUETOOTH, SystemClock.elapsedRealtime());
+                long offNow = SystemClock.elapsedRealtime();
+                KeyRuntimeHistory.INSTANCE.paused(KeyRuntimeHistory.Pause.BLUETOOTH, offNow);
+                if (engine != null) engine.onMonitoringPaused(offNow);
             }
             if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
         }
     };
 
+    private long currentSessionId() {
+        return run == null ? 0L : run.id();
+    }
+
+    private long effectiveKeyConnectedSinceMs() {
+        long gattSince = connectedRssi != null ? connectedRssi.connectedSinceMs() : -1L;
+        return Math.max(gattConnectedSinceMs, gattSince);
+    }
+
+    private void handleInteractiveWake(long eventNow, String wakeMarker, String wakeDetail) {
+        if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
+        screenOn = true;
+        screenOffSinceMs = 0L;
+        long sid = currentSessionId();
+        FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", sid, wakeMarker, wakeDetail);
+        MiHomeNotificationListener.recoverIfNeeded(app);
+        if (pocket != null) pocket.reset();
+        if (engine != null) engine.updatePocketCover(-1L);
+        if (broadcast != null) {
+            long staleMs = broadcast.staleSilenceMs(eventNow);
+            if (broadcast.onScreenOn(
+                    eventNow,
+                    connectedRssi != null && connectedRssi.connected(),
+                    runtime.arbiter.home())) {
+                FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", sid,
+                        FeedbackDiagnosticProbes.MARKER_SCREEN_ON_RECOVERY,
+                        staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+            }
+        }
+        probePolicy.resetBackoff();
+    }
+
     private boolean observingClock;
     private final BroadcastReceiver clockChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
+            long sid = currentSessionId();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                long eventNow = SystemClock.elapsedRealtime();
-                if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
-                screenOn = true;
-                screenOffSinceMs = 0L;
-                MiHomeNotificationListener.recoverIfNeeded(app);
-                if (pocket != null) pocket.reset();
-                if (engine != null) engine.updatePocketCover(-1L);
-                if (broadcast != null) {
-                    broadcast.onScreenOn(
-                            eventNow,
-                            connectedRssi != null && connectedRssi.connected(),
-                            runtime.arbiter.home());
+                boolean locked = FeedbackDiagnosticProbes.isKeyguardLockedSafe(GenericKeyService.this);
+                handleInteractiveWake(
+                        SystemClock.elapsedRealtime(),
+                        FeedbackDiagnosticProbes.MARKER_SCREEN_ON,
+                        "locked=" + locked);
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (!screenOn) {
+                    handleInteractiveWake(
+                            SystemClock.elapsedRealtime(),
+                            FeedbackDiagnosticProbes.MARKER_USER_PRESENT,
+                            "unlocked=true");
+                } else {
+                    FeedbackDiagnosticProbes.recordBleLifecycle(
+                            app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.MARKER_USER_PRESENT, "unlocked=true");
+                    probePolicy.resetBackoff();
                 }
-                probePolicy.resetBackoff();
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 long eventNow = SystemClock.elapsedRealtime();
                 screenOn = false;
                 screenOnSinceMs = 0L;
                 if (screenOffSinceMs == 0L) screenOffSinceMs = eventNow;
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.MARKER_SCREEN_OFF, "");
+            } else if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                long eventNow = SystemClock.elapsedRealtime();
+                PowerManager power = getSystemService(PowerManager.class);
+                boolean idle = power != null && power.isDeviceIdleMode();
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY", sid,
+                        idle ? FeedbackDiagnosticProbes.MARKER_DOZE_ENTER : FeedbackDiagnosticProbes.MARKER_DOZE_EXIT,
+                        "screenOn=" + screenOn);
+                if (!idle) {
+                    if (broadcast != null) {
+                        long staleMs = broadcast.staleSilenceMs(eventNow);
+                        if (broadcast.onDozeExit(
+                                eventNow,
+                                false,
+                                connectedRssi != null && connectedRssi.connected(),
+                                runtime.arbiter.home())) {
+                            FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", sid,
+                                    FeedbackDiagnosticProbes.MARKER_DOZE_EXIT_RECOVERY,
+                                    staleMs >= 0L ? ("silence=" + (staleMs / 1000L) + "s") : "not_scanning");
+                        }
+                    }
+                    probePolicy.onDozeExit(
+                            eventNow,
+                            app != null && app.genericKey != null
+                                    ? app.genericKey.probeSensitivity()
+                                    : probePolicy.sensitivity());
+                }
             } else {
                 window.invalidate();
             }
@@ -239,6 +306,7 @@ public final class GenericKeyService extends Service {
         lastUiPublishAt = -1L;
         activeSampleSource = SOURCE_BLE_SCAN;
         gattConnected = false;
+        gattConnectedSinceMs = -1L;
         lastCarAudioConnected = false;
         lastHomeSuppressed = false;
         window.invalidate();
@@ -417,11 +485,16 @@ public final class GenericKeyService extends Service {
         if (!app.genericKey.current(run)) return;
         long nowElapsed = SystemClock.elapsedRealtime();
         boolean passiveStandby = isPassiveStandby(time.toLocalDateTime());
+        boolean connectedRssiLive = connectedRssi != null && connectedRssi.connected()
+                && (gattConnected || connectedRssi.probeMode());
         boolean connectedDwell = !passiveStandby && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                 screenOn,
-                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                connectedRssiLive,
                 hasPendingProximityProposal(),
+                runtime.carAudioConnected(),
+                engine != null && engine.hasUnlockApproachTrend(nowElapsed),
                 screenOffSinceMs,
+                effectiveKeyConnectedSinceMs(),
                 nowElapsed);
         boolean activeRanging = !runtime.arbiter.home() && !passiveStandby && (gattConnected
                 || runtime.carAudioConnected()
@@ -491,6 +564,7 @@ public final class GenericKeyService extends Service {
             pocket.reset();
             engine.clearPocketApproach();
             engine.cancelReconnectVisit();
+            engine.onMonitoringPaused(now);
             stopConnectedRssi();
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             runtime.stopLocation();
@@ -526,9 +600,12 @@ public final class GenericKeyService extends Service {
         if (gattConnected && !nowGattConnected) {
             onGattDisconnected(now);
         } else if (!gattConnected && nowGattConnected) {
+            gattConnectedSinceMs = now;
             clearGattDisconnectLockGrace();
             runtime.rearmCarAudioDepartureLatch();
             broadcast.resetStaleRestarts();
+            FeedbackDiagnosticProbes.recordBlePostWakeKeyConnected(
+                    app, "GENERIC_KEY", currentSessionId(), FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             keepAwakeForRanging(now);
         }
         gattConnected = nowGattConnected;
@@ -537,13 +614,14 @@ public final class GenericKeyService extends Service {
         BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
         boolean btOff = btAdapter == null || !btAdapter.isEnabled();
 
-        boolean passiveStandby = isPassiveStandby(LocalDateTime.now());
+        LocalDateTime localNow = LocalDateTime.now();
+        boolean passiveStandby = isPassiveStandby(localNow);
         if (btOff) {
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             stopConnectedRssi();
         } else if (passiveStandby) {
             stopConnectedRssi();
-            broadcast.update(now, true, false, true, false, this::recordBroadcast);
+            broadcast.update(now, true, false, true, false, false, this::recordBroadcast);
         } else {
             boolean connectedRssiFresh = gattConnected && connectedRssi != null && connectedRssi.connected()
                     && SOURCE_CONNECTION.equals(activeSampleSource) && engine.sampleFresh(now);
@@ -552,27 +630,45 @@ public final class GenericKeyService extends Service {
             } else {
                 boolean awayIdle = isAwayIdle(now);
                 boolean interactiveAwayIdle = isInteractiveAwayIdle(now);
-                broadcast.update(now, home, home, awayIdle, screenOn, this::recordBroadcast);
+                boolean connectedRssiLive = connectedRssi != null && connectedRssi.connected()
+                        && (gattConnected || connectedRssi.probeMode());
+                boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
+                        screenOn,
+                        connectedRssiLive,
+                        hasPendingProximityProposal(),
+                        runtime.carAudioConnected(),
+                        engine.hasUnlockApproachTrend(now),
+                        screenOffSinceMs,
+                        effectiveKeyConnectedSinceMs(),
+                        now);
+                boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
+                boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
+                        screenOn, home, false, connectedDwell, autoUnlockActive);
+                broadcast.update(now, home, home, awayIdle, keepBalancedForUnlock, screenOn, this::recordBroadcast);
                 broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
                         home, screenOn, false, interactiveAwayIdle);
             }
             updateConnectedRssi(btAdapter, now, liveGattAddress);
         }
 
-        engine.observeBoundLink(gattConnected ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
-        boolean inVehiclePresence = gattConnected || runtime.carAudioStableInCabin(now);
-        engine.onSignalTick(now, inVehiclePresence, lastBroadcastSampleAt, System.currentTimeMillis());
-        if (app.genericKey.noticeDismissed() && engine.currentlyAbsentForVisit(now)
-                && !inVehiclePresence && !engine.sampleFresh(now)) {
-            app.genericKey.setNoticeDismissed(false);
-        }
-        if (engine.resetAfterSignalLoss(now, () -> inVehiclePresence)) {
-            lastBroadcastSampleAt = -1L;
-            refreshCoordinator.resetAll();
-            clearGattDisconnectLockGrace();
-            pocket.reset();
-            quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
-            hideQuickControlNotice();
+        boolean inVehiclePresence = !btOff && (gattConnected || runtime.carAudioStableInCabin(now));
+        if (btOff) {
+            engine.onMonitoringPaused(now);
+        } else {
+            engine.observeBoundLink(gattConnected ? GalaxyKeyAcl.GattState.PRESENT : GalaxyKeyAcl.GattState.ABSENT, now);
+            engine.onSignalTick(now, inVehiclePresence, lastBroadcastSampleAt, System.currentTimeMillis(), true);
+            if (app.genericKey.noticeDismissed() && engine.currentlyAbsentForVisit(now)
+                    && !inVehiclePresence && !engine.sampleFresh(now)) {
+                app.genericKey.setNoticeDismissed(false);
+            }
+            if (engine.resetAfterSignalLoss(now, true, () -> inVehiclePresence)) {
+                lastBroadcastSampleAt = -1L;
+                refreshCoordinator.resetAll();
+                clearGattDisconnectLockGrace();
+                pocket.reset();
+                quickNoticeRssi = new GalaxyProximityPolicy(TUNING);
+                hideQuickControlNotice();
+            }
         }
 
         if (passiveStandby) {
@@ -643,6 +739,11 @@ public final class GenericKeyService extends Service {
             }
             target = decision.targetAddress();
             passiveAutoConnect = decision.passiveAutoConnect();
+            if (passiveAutoConnect && probePolicy.isBroadcastObserved() && !screenOn) {
+                FeedbackDiagnosticProbes.recordBleLifecycle(
+                        app, "GENERIC_KEY", currentSessionId(),
+                        FeedbackDiagnosticProbes.MARKER_PROBE_PASSIVE_FALLBACK, "autoConnect=true");
+            }
         } else {
             probePolicy.onExternalGattActive(now);
             if (bleRecentlySeen) {
@@ -662,11 +763,16 @@ public final class GenericKeyService extends Service {
         }
         connectedRssi.setProbeMode(probing);
         connectedRssi.setAutoConnect(passiveAutoConnect);
+        boolean connectedRssiLive = connectedRssi != null && connectedRssi.connected()
+                && (gattConnected || connectedRssi.probeMode());
         boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                 screenOn,
-                gattConnected && connectedRssi != null && connectedRssi.connected(),
+                connectedRssiLive,
                 hasPendingProximityProposal(),
+                runtime.carAudioConnected(),
+                engine.hasUnlockApproachTrend(now),
                 screenOffSinceMs,
+                effectiveKeyConnectedSinceMs(),
                 now);
         boolean sustainedNearInCar = runtime.arbiter.home()
                 || connectedDwell
@@ -772,6 +878,19 @@ public final class GenericKeyService extends Service {
         }
         boolean allowLockTracking = !runtime.arbiter.home() && lockChoice != null;
         if (engine.recordSample(sample, allowLockTracking, choice != null, true, () -> choice)) {
+            long sid = currentSessionId();
+            FeedbackDiagnosticProbes.recordBlePostWakeSample(
+                    app, "GENERIC_KEY", sid, arbiterSource, sample.rssi());
+            if (SOURCE_CONNECTION.equals(arbiterSource)) {
+                FeedbackDiagnosticProbes.recordBlePostWakeKeyConnected(
+                        app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
+            }
+            if (!screenOn && connectedRssi != null && connectedRssi.connected()
+                    && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
+                    && engine.hasUnlockApproachTrend(now)) {
+                connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                scheduleNow();
+            }
             runtime.observeBleNearForCarAudio(sample.rssi(), engine.farDbm(), sample.atElapsedMs());
             if (sample.rssi() > engine.farDbm() + 3) {
                 clearGattDisconnectLockGrace();
@@ -808,6 +927,7 @@ public final class GenericKeyService extends Service {
             maybeArmGattDisconnectLockGrace(now);
         }
         gattConnected = false;
+        gattConnectedSinceMs = -1L;
         pocket.reset();
         refreshCoordinator.resetAll();
         engine.setAclConnected(false, now);
@@ -890,6 +1010,13 @@ public final class GenericKeyService extends Service {
             manualOverride = false;
         }
 
+        if (!screenOn && choice != null && choice.pocketUnlock()
+                && engine.isPocketSuppressed() && engine.sampleFresh(now)) {
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    app, "GENERIC_KEY", currentSessionId(),
+                    FeedbackDiagnosticProbes.MARKER_POCKET_SUPPRESSED,
+                    "rssi=" + engine.lastRssi() + "dBm");
+        }
         boolean watch = shouldWatchPocket(choice, now);
         pocket.update(watch, now);
         if (watch) engine.updatePocketCover(pocket.coveredSince());
@@ -926,6 +1053,7 @@ public final class GenericKeyService extends Service {
         if (!isPassiveStandby(time)
                 && (engine.sampleFresh(now)
                         || engine.observed() != null
+                        || refreshCoordinator.inFlight()
                         || (gattConnected && connectedRssi != null && connectedRssi.measuring())
                         || (connectedRssi != null && connectedRssi.probeMode() && probePolicy.hasActiveWindow(now))
                         || probePolicy.hasPendingNearYield(now)
@@ -1813,6 +1941,7 @@ public final class GenericKeyService extends Service {
         refreshCoordinator.resetAll();
         clearGattDisconnectLockGrace();
         gattConnected = false;
+        gattConnectedSinceMs = -1L;
         washPhase = 0L;
         hideQuickControlNotice();
         releaseWake();
