@@ -24,7 +24,7 @@ on:
         default: '242'
         type: string
       fp16_models:
-        description: 'Optimize PP-OCRv3 weights to lossless FP16 (~7.7 MiB pack vs ~12.5 MiB FP32)'
+        description: 'Optimize PP-OCRv3 weights to lossless FP16 (~8.5 MiB pack vs ~13.3 MiB FP32)'
         required: false
         default: true
         type: boolean
@@ -74,7 +74,7 @@ jobs:
           SIGN_KEY_CONTENT: ${{ github.event_name == 'workflow_dispatch' && secrets.BRANDPACK_SIGN_KEY_PEM || '' }}
           INPUT_VERSION: ${{ inputs.version || '1.0.0' }}
           INPUT_MIN_CODE: ${{ inputs.min_phone_version_code || '242' }}
-          INPUT_FP16: ${{ inputs.fp16_models == false && 'false' || 'true' }}
+          INPUT_FP16: ${{ (github.event_name == 'workflow_dispatch' && inputs.fp16_models == false) && 'false' || 'true' }}
           INPUT_BASE_URL: ${{ inputs.download_base_url || 'https://car.otrong.com/ocr' }}
         run: |
           set -euo pipefail
