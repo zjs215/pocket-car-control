@@ -18,9 +18,11 @@ import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -141,7 +143,15 @@ public final class MainActivity extends Activity {
     private TextView cockpitAutoRevealTag;
     private Button lynkSample;
     private TextView officialUpgradeBanner;
+    private LinearLayout parkingCardHost;
+    private LinearLayout parkingCardCopyBox;
     private TextView parkingCard;
+    private TextView parkingCardSubtitle;
+    private LinearLayout recentControlsHost;
+    private View authStateDot;
+    private TextView authStateTitle;
+    private CockpitControlBarPolicy.AuthVisualTone activeAuthTone =
+            CockpitControlBarPolicy.AuthVisualTone.DISARMED_BLOCKED;
     private LinearLayout setupPanel;
     private TextView vehicleNameText;
     private TextView homeBrand;
@@ -1232,30 +1242,65 @@ public final class MainActivity extends Activity {
 
         LinearLayout cockpitQuickRow = row();
         cockpitQuickRow.setBaselineAligned(false);
-        parkingCard = text("", 13, INK, true);
-        parkingCard.setPadding(dp(13), dp(10), dp(13), dp(10));
-        parkingCard.setLineSpacing(dp(2), 1f);
-        parkingCard.setMaxLines(2);
-        parkingCard.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        parkingCard.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
-                .putExtra("owner", app.activeVehicleId())));
-        ui.bindSurface(parkingCard, PhoneUiKit.PANEL, 16);
-        MiuixUiPrimitives.attachSpringPress(parkingCard);
-        cockpitQuickRow.addView(parkingCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        recentControls = text("", 13, INK, false);
-        recentControls.setPadding(dp(13), dp(10), dp(13), dp(10));
+        parkingCardHost = row();
+        parkingCardHost.setPadding(dp(15), dp(12), dp(13), dp(12));
+        parkingCardHost.setClickable(true);
+        parkingCardHost.setFocusable(true);
+        parkingCardHost.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
+                .putExtra("owner", app.activeVehicleId())));
+        ui.bindSurface(parkingCardHost, PhoneUiKit.PANEL, 22);
+        MiuixUiPrimitives.attachSpringPress(parkingCardHost);
+
+        ImageView parkingIcon = buildCardHeaderAccentIcon(R.drawable.ic_ledger_parking);
+        parkingCardHost.addView(parkingIcon, new LinearLayout.LayoutParams(dp(21), dp(21)));
+
+        parkingCardCopyBox = row();
+        LinearLayout.LayoutParams parkingCopyBoxLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        parkingCopyBoxLp.setMarginStart(dp(8));
+        parkingCopyBoxLp.setMarginEnd(dp(4));
+
+        parkingCard = text("停车记忆卡", 15, INK, true);
+        parkingCard.setSingleLine(true);
+        parkingCard.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        parkingCardCopyBox.addView(parkingCard, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        parkingCardSubtitle = text("拍照或手填车位", 12, MUTED, false);
+        parkingCardSubtitle.setSingleLine(true);
+        parkingCardSubtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        parkingCardCopyBox.addView(parkingCardSubtitle, new LinearLayout.LayoutParams(-2, -2));
+
+        parkingCardHost.addView(parkingCardCopyBox, parkingCopyBoxLp);
+        parkingCardHost.addView(buildTrailingChevronIcon(), new LinearLayout.LayoutParams(dp(15), dp(15)));
+        cockpitQuickRow.addView(parkingCardHost,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        recentControlsHost = row();
+        recentControlsHost.setPadding(dp(14), dp(11), dp(12), dp(11));
+        recentControlsHost.setVisibility(View.GONE);
+        recentControlsHost.setClickable(true);
+        recentControlsHost.setFocusable(true);
+        recentControlsHost.setOnClickListener(view -> showRecentControls());
+        ui.bindSurface(recentControlsHost, PhoneUiKit.PANEL, 22);
+        MiuixUiPrimitives.attachSpringPress(recentControlsHost);
+
+        ImageView recentIcon = buildCardHeaderAccentIcon(R.drawable.ic_auth_shield);
+        recentControlsHost.addView(recentIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        recentControls = text("", 12, INK, false);
         recentControls.setLineSpacing(dp(2), 1f);
         recentControls.setMaxLines(2);
         recentControls.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        recentControls.setVisibility(View.GONE);
-        recentControls.setOnClickListener(view -> showRecentControls());
-        ui.bindSurface(recentControls, PhoneUiKit.PANEL, 16);
-        MiuixUiPrimitives.attachSpringPress(recentControls);
+        LinearLayout.LayoutParams recentTextLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        recentTextLp.setMarginStart(dp(7));
+        recentTextLp.setMarginEnd(dp(3));
+        recentControlsHost.addView(recentControls, recentTextLp);
+        recentControlsHost.addView(buildTrailingChevronIcon(), new LinearLayout.LayoutParams(dp(14), dp(14)));
+
         LinearLayout.LayoutParams recentLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         recentLp.setMarginStart(dp(8));
-        cockpitQuickRow.addView(recentControls, recentLp);
-        add(screen, cockpitQuickRow, 8);
+        cockpitQuickRow.addView(recentControlsHost, recentLp);
+        add(screen, cockpitQuickRow, 10);
 
         lynkSample = button("查看领克卡片采样", this::showLynkSample);
         lynkSample.setVisibility(View.GONE);
@@ -1298,11 +1343,26 @@ public final class MainActivity extends Activity {
 
         controlPanel = panel();
         LinearLayout controlHeader = row();
-        controlHeader.addView(text("车控授权", 18, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-        mappingStatus = text("", 13, MINT, true);
+        ImageView authHeaderIcon = buildCardHeaderAccentIcon(R.drawable.ic_auth_shield);
+        controlHeader.addView(authHeaderIcon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView authHeading = text("车控授权", 18, INK, true);
+        authHeading.setTextSize(17.5f);
+        LinearLayout.LayoutParams authHeadingLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        authHeadingLp.setMarginStart(dp(7));
+        controlHeader.addView(authHeading, authHeadingLp);
+
+        mappingStatus = text("", 12, MINT, true);
+        mappingStatus.setTextSize(11.8f);
         mappingStatus.setSingleLine(true);
         mappingStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mappingStatus.setPadding(dp(9), dp(3), dp(9), dp(3));
+        themeStyles.bind(mappingStatus, (target, palette) -> {
+            boolean day = palette == ThemeStyles.DAY;
+            ((TextView) target).setTextColor(PhoneUiKit.foreground(MINT, palette));
+            target.setBackground(ui.squircle(day ? 0x16256FF0 : 0x24599CFF, 0, 999));
+        });
         controlHeader.addView(mappingStatus);
+
         mappingFeedbackAction = ui.actionCapsule(
                 WidgetConfigurationPolicy.INCOMPLETE_RECOGNITION_ACTION_LABEL,
                 this::openIncompleteRecognitionFeedback);
@@ -1313,30 +1373,61 @@ public final class MainActivity extends Activity {
         controlHeader.addView(mappingFeedbackAction, feedbackActionBounds);
         add(controlPanel, controlHeader, 0);
 
-        lynkIconStatus = text("", 13, MUTED, false);
+        lynkIconStatus = text("", 12, MUTED, false);
+        lynkIconStatus.setLineSpacing(dp(2), 1f);
         lynkIconStatus.setVisibility(View.GONE);
-        add(controlPanel, lynkIconStatus, 4);
+        add(controlPanel, lynkIconStatus, 6);
 
-        controlStatus = text("", 13, MUTED, false);
-        add(controlPanel, controlStatus, 4);
+        LinearLayout authMasterTile = row();
+        authMasterTile.setPadding(dp(14), dp(12), dp(12), dp(12));
+        ui.bindSurface(authMasterTile, PhoneUiKit.CONTROL, 18);
+
+        LinearLayout authMasterCopy = column();
+        LinearLayout authTitleRow = row();
+        authStateDot = new View(this);
+        authStateDot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(authStateDot, (target, palette) -> applyAuthStateDotStyle(target, palette));
+        authTitleRow.addView(authStateDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+
+        authStateTitle = text("车控未开启", 15, INK, true);
+        authStateTitle.setSingleLine(true);
+        authStateTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams authTitleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        authTitleLp.setMarginStart(dp(7));
+        authTitleRow.addView(authStateTitle, authTitleLp);
+        add(authMasterCopy, authTitleRow, 0);
+
+        controlStatus = text("", 12, MUTED, false);
+        controlStatus.setLineSpacing(dp(2), 1f);
+        add(authMasterCopy, controlStatus, 3);
+
+        LinearLayout.LayoutParams authCopyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        authCopyLp.setMarginEnd(dp(10));
+        authMasterTile.addView(authMasterCopy, authCopyLp);
+
+        liveControl = buildAuthMasterActionPill(this::toggleControl);
+        authMasterTile.addView(liveControl, new LinearLayout.LayoutParams(-2, -2));
+        add(controlPanel, authMasterTile, 10);
+
         configureWidget = button("配置小组件", this::openWidgetConfiguration);
         configureWidget.setVisibility(View.GONE);
         add(controlPanel, configureWidget, 8);
 
         LinearLayout controlActionsRow = row();
-        liveControl = button("允许车控", this::toggleControl);
-        liveControl.setSingleLine(true);
         confirmationSettings = button("授权确认", this::showControlConfirmationSettings);
         confirmationSettings.setSingleLine(true);
+        confirmationSettings.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        confirmationSettings.setMinHeight(dp(43));
+        confirmationSettings.setMinimumHeight(dp(43));
         widgetMoreBtn = button(CockpitControlBarPolicy.MORE_MENU_BUTTON_LABEL, this::showWidgetMaintenanceMenu);
         widgetMoreBtn.setSingleLine(true);
+        widgetMoreBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        widgetMoreBtn.setMinHeight(dp(43));
+        widgetMoreBtn.setMinimumHeight(dp(43));
 
-        LinearLayout.LayoutParams liveActionLp = new LinearLayout.LayoutParams(0, -2, 1.15f);
-        LinearLayout.LayoutParams confirmActionLp = new LinearLayout.LayoutParams(0, -2, 1.15f);
-        confirmActionLp.setMarginStart(dp(6));
-        LinearLayout.LayoutParams moreActionLp = new LinearLayout.LayoutParams(-2, -2);
-        moreActionLp.setMarginStart(dp(6));
-        controlActionsRow.addView(liveControl, liveActionLp);
+        LinearLayout.LayoutParams confirmActionLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams moreActionLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        moreActionLp.setMarginStart(dp(8));
         controlActionsRow.addView(confirmationSettings, confirmActionLp);
         controlActionsRow.addView(widgetMoreBtn, moreActionLp);
         add(controlPanel, controlActionsRow, 8);
@@ -2108,8 +2199,12 @@ public final class MainActivity extends Activity {
         departureCard.setText(report == null ? "" : "智能离车守护　›\n" + report.brief() + "\n" + report.detail());
         String latest = card == null || app.brand.readOnly() ? "" : app.actions.recentControls(true);
         String compactRecent = CockpitControlBarPolicy.formatCompactRecentControlLabel(latest);
-        recentControls.setVisibility(compactRecent.isEmpty() ? View.GONE : View.VISIBLE);
-        recentControls.setText(compactRecent);
+        int recentVis = compactRecent.isEmpty() ? View.GONE : View.VISIBLE;
+        if (recentControlsHost != null) {
+            recentControlsHost.setVisibility(recentVis);
+        }
+        recentControls.setVisibility(recentVis);
+        recentControls.setText(compactRecent.replace("　›", ""));
         runtimeLogs.refreshWifiHintIfThresholdChanged();
         updateParkingCard();
         runtimeLogs.updateLogs();
@@ -2405,14 +2500,27 @@ public final class MainActivity extends Activity {
         String armedHint = ControlPolicy.armedControlStatusHint(
                 app.brand.externalControl(), anyWearableConfirmOn, unnecessaryFgLaunch);
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
-        boolean showInlineHint = CockpitControlBarPolicy.shouldShowInlineControlHint(
-                armed, unnecessaryFgLaunch);
-        controlStatus.setVisibility(showInlineHint ? View.VISIBLE : View.GONE);
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
-        controlStatus.setText(armed ? armedHint
+        String rawDetailHint = armed ? armedHint
                 : strictRefreshStale ? staleControlHint
                 : showsUnavailable ? WidgetConfigurationPolicy.unavailableControlHint(hasSystemConfigure, app.brand.appName)
-                : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
+                : hasReady ? "点击右侧允许后，即可通过穿戴、语音与 NFC 控车" : setupHint;
+        activeAuthTone = CockpitControlBarPolicy.resolveAuthVisualTone(
+                armed, unnecessaryFgLaunch, strictRefreshStale, hasReady);
+        if (authStateTitle != null) {
+            authStateTitle.setText(CockpitControlBarPolicy.resolveAuthMasterTitle(
+                    armed, strictRefreshStale, showsUnavailable, hasReady));
+        }
+        if (authStateDot != null) {
+            applyAuthStateDotStyle(authStateDot, activeHeaderPalette);
+        }
+        if (mappingStatus != null) {
+            CharSequence mapText = mappingStatus.getText();
+            mappingStatus.setVisibility(mapText == null || mapText.length() == 0 ? View.GONE : View.VISIBLE);
+        }
+        controlStatus.setVisibility(View.VISIBLE);
+        controlStatus.setText(CockpitControlBarPolicy.resolveAuthMasterSubtitle(
+                armed, unnecessaryFgLaunch, rawDetailHint));
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
         boolean showConfigure = CockpitControlBarPolicy.shouldShowInlinePrimaryConfigureButton(
                 armed, needsConfig, hasReady, canConfigure);
@@ -2442,6 +2550,7 @@ public final class MainActivity extends Activity {
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
+        applyAuthMasterPillStyle(liveControl, activeHeaderPalette);
         confirmationSettings.setEnabled(strictRefreshStale
                 || controls.values().stream().anyMatch(control -> control.target() != null));
         if (widgetMoreBtn != null) {
@@ -3396,23 +3505,151 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private ImageView buildCardHeaderAccentIcon(int drawableRes) {
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(drawableRes);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(icon, (target, palette) ->
+                ((ImageView) target).setImageTintList(
+                        ColorStateList.valueOf(PhoneUiKit.foreground(MINT, palette))));
+        return icon;
+    }
+
+    private ImageView buildTrailingChevronIcon() {
+        ImageView chevron = new ImageView(this);
+        chevron.setImageResource(R.drawable.ic_ledger_forward);
+        chevron.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(chevron, (target, palette) ->
+                ((ImageView) target).setImageTintList(
+                        ColorStateList.valueOf(PhoneUiKit.foreground(MUTED, palette))));
+        return chevron;
+    }
+
+    private Button buildAuthMasterActionPill(Runnable clicked) {
+        Button pill = new Button(this);
+        pill.setText("允许车控");
+        pill.setAllCaps(false);
+        pill.setSingleLine(true);
+        pill.setTextSize(13f);
+        pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pill.setMinWidth(0);
+        pill.setMinimumWidth(0);
+        pill.setMinHeight(dp(36));
+        pill.setMinimumHeight(dp(36));
+        pill.setPadding(dp(14), dp(5), dp(14), dp(5));
+        pill.setStateListAnimator(null);
+        pill.setElevation(0f);
+        themeStyles.bind(pill, (target, palette) -> applyAuthMasterPillStyle((Button) target, palette));
+        MiuixUiPrimitives.attachSpringPress(pill);
+        pill.setOnClickListener(v -> clicked.run());
+        return pill;
+    }
+
+    private void applyAuthMasterPillStyle(Button pill, ThemeStyles.Palette palette) {
+        if (pill == null) return;
+        boolean day = palette == ThemeStyles.DAY;
+        boolean primaryCallout = pill.isActivated() && pill.isEnabled();
+        int fill;
+        int stroke = 0;
+        int textColor;
+        int ripple;
+        if (!pill.isEnabled()) {
+            fill = day ? 0x55DCE3EE : 0x22FFFFFF;
+            textColor = PhoneUiKit.foreground(0xff81939a, palette);
+            ripple = 0x18000000;
+        } else if (primaryCallout) {
+            fill = day ? MiuixUiPrimitives.HYPER_BLUE_DAY : MiuixUiPrimitives.HYPER_BLUE_DARK;
+            textColor = Color.WHITE;
+            ripple = 0x38FFFFFF;
+        } else {
+            fill = day ? 0xE6FFFFFF : 0x26FFFFFF;
+            stroke = day ? 0x1411141C : 0x1EFFFFFF;
+            textColor = PhoneUiKit.foreground(INK, palette);
+            ripple = PhoneUiKit.rippleColor(palette);
+        }
+        pill.setTextColor(textColor);
+        Drawable surface = ui.squircle(fill, stroke, 999);
+        Drawable mask = ui.squircle(Color.WHITE, 0, 999);
+        pill.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), surface, mask));
+    }
+
+    private void applyAuthStateDotStyle(View dot, ThemeStyles.Palette palette) {
+        if (dot == null) return;
+        boolean day = palette == ThemeStyles.DAY;
+        int color;
+        switch (activeAuthTone) {
+            case ARMED:
+                color = day ? 0xFF18B26B : 0xFF36D383;
+                break;
+            case WARNING:
+                color = day ? 0xFFE58800 : 0xFFFFB74D;
+                break;
+            case DISARMED_READY:
+                color = PhoneUiKit.foreground(MINT, palette);
+                break;
+            default:
+                color = day ? 0xFF9DA7B8 : 0xFF6B778D;
+                break;
+        }
+        GradientDrawable oval = new GradientDrawable();
+        oval.setShape(GradientDrawable.OVAL);
+        oval.setColor(color);
+        dot.setBackground(oval);
+    }
+
     private void updateParkingCard() {
         if (parkingCard == null) return;
+        View cardRoot = parkingCardHost != null ? parkingCardHost : parkingCard;
         String owner = app.activeVehicleId();
         ParkingCard saved = ParkingCard.read(this, owner);
         boolean visible = !owner.isEmpty() && !app.needsBrandSelection();
-        parkingCard.setVisibility(visible ? View.VISIBLE : View.GONE);
-        boolean sideBySide = visible && recentControls != null && recentControls.getVisibility() == View.VISIBLE;
-        if (recentControls != null && recentControls.getLayoutParams() instanceof LinearLayout.LayoutParams) {
-            LinearLayout.LayoutParams recentLp = (LinearLayout.LayoutParams) recentControls.getLayoutParams();
+        cardRoot.setVisibility(visible ? View.VISIBLE : View.GONE);
+        View recentRoot = recentControlsHost != null ? recentControlsHost : recentControls;
+        boolean sideBySide = visible && recentRoot != null && recentRoot.getVisibility() == View.VISIBLE;
+        if (recentRoot != null && recentRoot.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams recentLp = (LinearLayout.LayoutParams) recentRoot.getLayoutParams();
             int wantStart = visible ? dp(8) : 0;
             if (recentLp.getMarginStart() != wantStart) {
                 recentLp.setMarginStart(wantStart);
-                recentControls.setLayoutParams(recentLp);
+                recentRoot.setLayoutParams(recentLp);
             }
         }
-        String label = CockpitControlBarPolicy.formatCompactParkingLabel(saved, sideBySide);
-        if (!label.contentEquals(parkingCard.getText())) parkingCard.setText(label);
+        String primaryTitle = CockpitControlBarPolicy.formatParkingPrimaryTitle(saved, sideBySide);
+        String secondaryHint = CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide);
+        if (!primaryTitle.contentEquals(parkingCard.getText())) {
+            parkingCard.setText(primaryTitle);
+        }
+        if (parkingCardSubtitle != null) {
+            if (!secondaryHint.contentEquals(parkingCardSubtitle.getText())) {
+                parkingCardSubtitle.setText(secondaryHint);
+            }
+            int subtitleTone = saved != null ? MINT : MUTED;
+            themeStyles.bind(parkingCardSubtitle, (target, palette) ->
+                    ((TextView) target).setTextColor(PhoneUiKit.foreground(subtitleTone, palette)));
+        }
+        if (parkingCardCopyBox != null) {
+            int wantOrientation = sideBySide ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL;
+            if (parkingCardCopyBox.getOrientation() != wantOrientation) {
+                parkingCardCopyBox.setOrientation(wantOrientation);
+                parkingCardCopyBox.setGravity(sideBySide
+                        ? (Gravity.START | Gravity.CENTER_VERTICAL)
+                        : Gravity.CENTER_VERTICAL);
+                parkingCard.setLayoutParams(sideBySide
+                        ? new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                if (parkingCardSubtitle != null) {
+                    LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                            sideBySide ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    subLp.topMargin = sideBySide ? dp(2) : 0;
+                    subLp.setMarginStart(sideBySide ? 0 : dp(8));
+                    parkingCardSubtitle.setLayoutParams(subLp);
+                }
+            }
+        }
     }
 
     private void showRecentControls() {
