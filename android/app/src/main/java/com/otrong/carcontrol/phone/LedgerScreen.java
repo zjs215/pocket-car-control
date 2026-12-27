@@ -51,6 +51,8 @@ import java.util.function.Consumer;
 
 final class LedgerScreen {
     static final int FAB_SIZE_DP = 54;
+    static final int HEADER_ICON_BUTTON_SIZE_DP = 40;
+    static final int PAGE_SCROLL_BOTTOM_PADDING_DP = 92;
     private static final int MAX_INITIAL_TIMELINE_ITEMS = 120;
     private static final int IMPORT_REQUEST = 4022;
     private static final int EXPORT_REQUEST = 4023;
@@ -60,11 +62,21 @@ final class LedgerScreen {
     private static final DateTimeFormatter EXPORT_STAMP = DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss", Locale.ROOT);
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
 
+    static String resolveSettingsVehicleScope(String selectedVehicle, String activeVehicleId, String brandId) {
+        if (selectedVehicle != null && !selectedVehicle.isEmpty()) {
+            return selectedVehicle;
+        }
+        if (activeVehicleId != null && !activeVehicleId.isEmpty()) {
+            return activeVehicleId;
+        }
+        return brandId != null ? brandId : "";
+    }
+
     private final LedgerUi ui;
     private final LedgerStore store;
     private final SharedPreferences homeDisplayPrefs;
     private final LinearLayout homePanel, homeEntries, scrollContent, filterChips, timelineContainer, telemetryContainer;
-    private final LinearLayout homeChargeInline;
+    private final LinearLayout homeChargeInline, emptyAddWrap;
     private final FrameLayout page, sceneLayer;
     private final MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
     private final LinearLayout headerColumn;
@@ -79,12 +91,11 @@ final class LedgerScreen {
     private final TextView monthTotal, monthCount, momBadge, allTotal, monthStatus, distributionLabel;
     private final LedgerCharts.EnergyBarView monthEnergyBar;
     private final LedgerCharts.SixMonthTrendView trendView;
-    private final Button monthSelector, importButton, exportButton;
+    private final Button monthSelector;
     private final Button vehicleScope, assignMonth;
     private String selectedVehicle;
     private final View floatingButton;
-
-    private final TextView pricingChargeSummaryView, pricingFuelSummaryView;
+    private final View pageFloatingButton;
 
     private ThemeStyles.Palette activeHeaderPalette;
     private LedgerEditor editor;
@@ -92,6 +103,14 @@ final class LedgerScreen {
     private Dialog receiptDialog;
     private ValueAnimator totalAnimator;
     private long displayedMonthCents = -1L;
+    private boolean transferBusy;
+
+    private final LedgerSettingsSheet.DataTransferActions pageTransferActions =
+            new LedgerSettingsSheet.DataTransferActions() {
+                @Override public void onImportCsv() { pickCsv(false); }
+                @Override public void onExportCsv() { pickCsv(true); }
+                @Override public boolean isBusy() { return transferBusy; }
+            };
 
     private YearMonth selectedMonth = YearMonth.now();
     private YearMonth readyMonth;
@@ -193,12 +212,12 @@ final class LedgerScreen {
         scrollView.setVerticalScrollBarEnabled(false);
         scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeaderScroll());
         scrollContent = ui.column();
-        scrollContent.setPadding(ui.dp(14), ui.dp(62), ui.dp(14), ui.dp(24));
+        scrollContent.setPadding(ui.dp(14), ui.dp(62), ui.dp(14), ui.dp(PAGE_SCROLL_BOTTOM_PADDING_DP));
         scrollView.addView(scrollContent, new ScrollView.LayoutParams(-1, -2));
         sceneLayer.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
         page.addView(sceneLayer, new FrameLayout.LayoutParams(-1, -1));
 
-        // Seamless Edge-to-Edge HyperOS Pinned Header (transparent at rest, full-bleed frosted glass on scroll)
+        // Seamless Edge-to-Edge HyperOS Pinned Header (symmetrical: [Back 40dp] --- Title --- [Settings 40dp])
         headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(activity);
         topBlurView = new MiuixUiPrimitives.BackdropBlurView(activity, ui.dp(22), 0f);
         topBlurView.setSourceView(sceneLayer);
@@ -217,23 +236,22 @@ final class LedgerScreen {
         FrameLayout toolbarRow = new FrameLayout(activity);
         toolbarRow.setPadding(ui.dp(14), 0, ui.dp(14), 0);
 
-        View backButton = ui.circleGlassButton(R.drawable.ic_ledger_back, "返回", close);
-        toolbarRow.addView(backButton, new FrameLayout.LayoutParams(ui.dp(38), ui.dp(38), Gravity.START | Gravity.CENTER_VERTICAL));
+        int headerBtnSize = ui.dp(HEADER_ICON_BUTTON_SIZE_DP);
+        ImageButton backButton = ui.circleGlassButton(R.drawable.ic_ledger_back, "返回", close);
+        backButton.setPadding(ui.dp(9f), ui.dp(9f), ui.dp(9.5f), ui.dp(9f));
+        toolbarRow.addView(backButton, new FrameLayout.LayoutParams(
+                headerBtnSize, headerBtnSize, Gravity.START | Gravity.CENTER_VERTICAL));
 
         pageTitleView = ui.heading("用车账本", 19.5f);
         toolbarRow.addView(pageTitleView, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
-        LinearLayout rightActions = ui.row();
         ImageButton topSettingsBtn = ui.circleGlassButton(
-                R.drawable.ic_ledger_settings, "账本设置", () -> openSettingsSheet(null, null, null));
-        rightActions.addView(topSettingsBtn, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
-        Button topAddPill = ui.glowPillButton(
-                "记一笔", R.drawable.ic_ledger_add, false, true,
-                () -> openEditor(null, LedgerEntry.Category.CHARGE));
-        LinearLayout.LayoutParams topAddBounds = new LinearLayout.LayoutParams(-2, -2);
-        topAddBounds.setMarginStart(ui.dp(6));
-        rightActions.addView(topAddPill, topAddBounds);
-        toolbarRow.addView(rightActions, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+                R.drawable.ic_settings, "账本设置",
+                () -> openSettingsSheet(null, null, null, pageTransferActions));
+        topSettingsBtn.setScaleType(ImageView.ScaleType.CENTER);
+        topSettingsBtn.setPadding(0, 0, 0, 0);
+        toolbarRow.addView(topSettingsBtn, new FrameLayout.LayoutParams(
+                headerBtnSize, headerBtnSize, Gravity.END | Gravity.CENTER_VERTICAL));
         headerColumn.addView(toolbarRow, new LinearLayout.LayoutParams(-1, ui.dp(50)));
 
         headerDivider = new View(activity);
@@ -244,6 +262,15 @@ final class LedgerScreen {
         headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(-1, -2));
         headerGlassHost.setAnchorContentView(headerColumn);
         page.addView(headerGlassHost, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // Bottom-right thumb-zone Floating Action Button matching cockpit habit
+        pageFloatingButton = ui.addButton("记一笔", FAB_SIZE_DP, () -> openEditor(null, null));
+        pageFloatingButton.setElevation(ui.dp(6));
+        FrameLayout.LayoutParams pageFabBounds = new FrameLayout.LayoutParams(
+                ui.dp(FAB_SIZE_DP), ui.dp(FAB_SIZE_DP), Gravity.END | Gravity.BOTTOM);
+        pageFabBounds.setMarginEnd(ui.dp(16));
+        pageFabBounds.bottomMargin = ui.dp(18);
+        page.addView(pageFloatingButton, pageFabBounds);
 
         styles.bind(headerGlassHost, (target, palette) -> {
             activeHeaderPalette = palette;
@@ -349,46 +376,21 @@ final class LedgerScreen {
 
         monthStatus = ui.text("正在加载账目…", 13.5f, LedgerUi.Tone.MUTED, false);
         monthStatus.setGravity(Gravity.CENTER);
-        monthStatus.setPadding(0, ui.dp(18), 0, ui.dp(18));
+        monthStatus.setPadding(0, ui.dp(22), 0, ui.dp(8));
         ui.add(scrollContent, monthStatus, 4);
+
+        emptyAddWrap = ui.row();
+        emptyAddWrap.setGravity(Gravity.CENTER);
+        emptyAddWrap.setPadding(0, 0, 0, ui.dp(14));
+        emptyAddWrap.setVisibility(View.GONE);
+        Button emptyAddBtn = ui.glowPillButton(
+                "记一笔", R.drawable.ic_ledger_add, false, false,
+                () -> openEditor(null, null));
+        emptyAddWrap.addView(emptyAddBtn);
+        ui.add(scrollContent, emptyAddWrap, 4);
 
         timelineContainer = ui.column();
         ui.add(scrollContent, timelineContainer, 4);
-
-        // Pricing & Vehicle Capacity Settings Panel
-        LinearLayout pricingPanel = ui.panel(false);
-        LinearLayout pricingHeader = ui.row();
-        ui.weight(pricingHeader, ui.heading("油电单价与车辆容量", 15.5f), 0);
-        Button openPricingBtn = ui.glowPillButton(
-                "账本设置", R.drawable.ic_ledger_settings, false,
-                () -> openSettingsSheet(null, null, null));
-        pricingHeader.addView(openPricingBtn);
-        ui.add(pricingPanel, pricingHeader, 0);
-
-        LinearLayout pricingInset = ui.insetPanel();
-        pricingChargeSummaryView = ui.text("", 12.2f, LedgerUi.Tone.INK, false);
-        pricingFuelSummaryView = ui.text("", 12.2f, LedgerUi.Tone.INK, false);
-        ui.add(pricingInset, pricingChargeSummaryView, 0);
-        ui.add(pricingInset, pricingFuelSummaryView, 5);
-        ui.clickable(pricingInset, 18, () -> openSettingsSheet(null, null, null));
-        ui.add(pricingPanel, pricingInset, 8);
-        ui.add(pricingPanel, ui.text(
-                "支持按峰谷电度数、燃油升数或起始/结束百分比自动计算金额；插枪充电时自动记录起始电量",
-                11.6f, LedgerUi.Tone.MUTED, false), 6);
-        ui.add(scrollContent, pricingPanel, 14);
-        refreshPricingSummaryCard();
-
-        // CSV Import & Export Panel
-        LinearLayout transfer = ui.panel(false);
-        ui.add(transfer, ui.heading("数据备份与迁移", 15.5f), 0);
-        LinearLayout actions = ui.row();
-        importButton = ui.button("导入 CSV", LedgerUi.Action.NORMAL, () -> pickCsv(false));
-        exportButton = ui.button("导出全部 CSV", LedgerUi.Action.NORMAL, () -> pickCsv(true));
-        ui.weight(actions, importButton, 0);
-        ui.weight(actions, exportButton, 8);
-        ui.add(transfer, actions, 8);
-        ui.add(transfer, ui.text("本地加密沙盒存储 · 导入时自动预览新增、重复与异常行", 11.8f, LedgerUi.Tone.MUTED, false), 6);
-        ui.add(scrollContent, transfer, 14);
 
         if (Build.VERSION.SDK_INT >= 30) {
             page.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -398,7 +400,10 @@ final class LedgerScreen {
                         ui.dp(14) + bounds.left,
                         ui.dp(62) + bounds.top,
                         ui.dp(14) + bounds.right,
-                        ui.dp(24) + bounds.bottom);
+                        ui.dp(PAGE_SCROLL_BOTTOM_PADDING_DP) + bounds.bottom);
+                pageFabBounds.setMarginEnd(ui.dp(16) + bounds.right);
+                pageFabBounds.bottomMargin = ui.dp(18) + bounds.bottom;
+                pageFloatingButton.setLayoutParams(pageFabBounds);
                 return insets;
             });
         }
@@ -495,14 +500,12 @@ final class LedgerScreen {
             topBlurView.setFallbackBaseColor(LedgerUi.colors(activeHeaderPalette).background());
             syncHeaderScroll();
             page.requestApplyInsets();
-            refreshPricingSummaryCard();
             refreshMonth();
         }
     }
 
     void refresh() {
         refreshHome();
-        refreshPricingSummaryCard();
         if (pageOpen) refreshMonth();
     }
 
@@ -616,6 +619,7 @@ final class LedgerScreen {
             monthEnergyBar.setData(List.of(), filter, false);
             distributionLabel.setVisibility(View.GONE);
             renderFilterChips();
+            emptyAddWrap.setVisibility(View.GONE);
             monthStatus.setText("正在加载账目…");
             monthStatus.setVisibility(View.VISIBLE);
         }
@@ -642,6 +646,7 @@ final class LedgerScreen {
             syncHeaderScroll();
         }, message -> {
             if (request == monthRequest) {
+                emptyAddWrap.setVisibility(View.GONE);
                 monthStatus.setText(message);
                 monthStatus.setVisibility(View.VISIBLE);
             }
@@ -771,12 +776,14 @@ final class LedgerScreen {
 
         if (visible.isEmpty()) {
             monthStatus.setText(filter == null
-                    ? "本月还没有账目，点右上角「记一笔」开启用车账本"
+                    ? "本月还没有账目，点右下角「+」记下第一笔开销"
                     : "当前分类在本月暂无记录");
             monthStatus.setVisibility(View.VISIBLE);
+            emptyAddWrap.setVisibility(filter == null ? View.VISIBLE : View.GONE);
             return;
         }
         monthStatus.setVisibility(View.GONE);
+        emptyAddWrap.setVisibility(View.GONE);
 
         int limit = showAllTimelineItems ? visible.size() : Math.min(visible.size(), MAX_INITIAL_TIMELINE_ITEMS);
         List<LedgerEntry> slice = visible.subList(0, limit);
@@ -896,12 +903,9 @@ final class LedgerScreen {
 
     private String currentPricingVehicleScope() {
         GarageApp g = garageApp();
-        if (g == null) return "";
-        String activeId = g.activeVehicleId();
-        if (activeId != null && !activeId.isEmpty()) {
-            return activeId;
-        }
-        return g.brand != null ? g.brand.id : "";
+        String activeId = g != null ? g.activeVehicleId() : null;
+        String brandId = (g != null && g.brand != null) ? g.brand.id : null;
+        return resolveSettingsVehicleScope(selectedVehicle, activeId, brandId);
     }
 
     private VehicleStatus currentLiveVehicleStatus() {
@@ -910,26 +914,20 @@ final class LedgerScreen {
         return g.cockpitEffectiveReading(g.evaluateActiveAntiCrossover());
     }
 
-    private LedgerPricing.Config loadPricingConfig() {
-        return LedgerPricing.load(homeDisplayPrefs, currentPricingVehicleScope());
-    }
-
-    private void refreshPricingSummaryCard() {
-        if (pricingChargeSummaryView == null || pricingFuelSummaryView == null) return;
-        LedgerPricing.Config cfg = loadPricingConfig();
-        pricingChargeSummaryView.setText("充电配置 · " + cfg.formatChargeSummary());
-        pricingFuelSummaryView.setText("加油配置 · " + cfg.formatFuelSummary());
-    }
-
     private void openSettingsSheet(
             LedgerPricing.FuelGrade preferredGrade,
             LedgerSettingsSheet.Slot initialSlot,
-            Consumer<LedgerPricing.Config> onUpdated) {
-        openSettingsFor(currentPricingVehicleScope(), preferredGrade, initialSlot, onUpdated);
+            Consumer<LedgerPricing.Config> onUpdated,
+            LedgerSettingsSheet.DataTransferActions transferActions) {
+        openSettingsFor(currentPricingVehicleScope(), preferredGrade, initialSlot, transferActions, onUpdated);
     }
 
-    private void openSettingsFor(String owner, LedgerPricing.FuelGrade preferredGrade,
-                                 LedgerSettingsSheet.Slot initialSlot, Consumer<LedgerPricing.Config> onUpdated) {
+    private void openSettingsFor(
+            String owner,
+            LedgerPricing.FuelGrade preferredGrade,
+            LedgerSettingsSheet.Slot initialSlot,
+            LedgerSettingsSheet.DataTransferActions transferActions,
+            Consumer<LedgerPricing.Config> onUpdated) {
         if (settingsSheet != null) {
             settingsSheet.dismiss();
         }
@@ -940,9 +938,9 @@ final class LedgerScreen {
                 LedgerVehicles.label(ui, owner),
                 preferredGrade,
                 initialSlot,
+                transferActions,
                 updated -> {
                     LedgerPricing.save(homeDisplayPrefs, owner, updated);
-                    refreshPricingSummaryCard();
                     if (onUpdated != null) {
                         onUpdated.accept(updated);
                     }
@@ -963,7 +961,7 @@ final class LedgerScreen {
                 LedgerPricing.load(homeDisplayPrefs, owner), live, suggestion,
                 suggestion == null ? null : () -> LedgerChargeSessionTracker.markConsumed(
                         ui.activity, tracker, suggestion.pluggedAtMs()),
-                (grade, slot, updated) -> openSettingsFor(owner, grade, slot, updated));
+                (grade, slot, updated) -> openSettingsFor(owner, grade, slot, null, updated));
     }
 
     private void openEditor(LedgerEntry entry, LedgerEntry.Category preferredCategory) {
@@ -1132,6 +1130,10 @@ final class LedgerScreen {
     }
 
     private void pickCsv(boolean export) {
+        if (transferBusy) {
+            toast("正在处理 CSV 数据，请稍候");
+            return;
+        }
         Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(export ? "text/csv" : "*/*");
@@ -1229,8 +1231,10 @@ final class LedgerScreen {
     }
 
     private void setTransferBusy(boolean busy) {
-        importButton.setEnabled(!busy);
-        exportButton.setEnabled(!busy);
+        transferBusy = busy;
+        if (settingsSheet != null) {
+            settingsSheet.setTransferBusy(busy);
+        }
     }
 
     private <T> void run(Callable<T> work, Consumer<T> success, Consumer<String> failure, String errorText) {

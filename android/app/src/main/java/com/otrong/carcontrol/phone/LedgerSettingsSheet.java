@@ -23,9 +23,15 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * MIUIX 28dp floating frosted-glass bottom sheet for configuring Car Ledger fuel grade unit prices,
- * peak/valley electricity tariffs, and vehicle battery/tank capacities using the built-in crystal
- * numeric keypad (zero system IME bounce).
+ * MIUIX 28dp floating frosted-glass bottom sheet unifying Car Ledger fuel/electricity unit prices,
+ * vehicle battery/tank capacities, and CSV data backup/migration.
+ *
+ * <p>When opened from the Ledger page top-right settings button ({@code initialFocus == null}),
+ * starts in single-screen overview mode showing all configured unit prices/capacities alongside
+ * CSV import/export actions without pre-expanding the numeric keypad. Tapping any value slot
+ * smoothly expands the built-in crystal numeric keypad (zero system IME bounce). When opened from
+ * {@link LedgerEditor} ({@code initialFocus != null}), focuses the target slot with the keypad
+ * immediately active.
  */
 final class LedgerSettingsSheet {
 
@@ -37,9 +43,70 @@ final class LedgerSettingsSheet {
         FUEL_TANK_L
     }
 
+    interface DataTransferActions {
+        void onImportCsv();
+        void onExportCsv();
+        boolean isBusy();
+    }
+
+    static final class SheetViewState {
+        private final boolean keypadVisible;
+        private final boolean transferVisible;
+        private final boolean saveVisible;
+        private final boolean transferButtonsEnabled;
+        private final String closeButtonLabel;
+        private final String hintCopy;
+
+        SheetViewState(
+                boolean keypadVisible,
+                boolean transferVisible,
+                boolean saveVisible,
+                boolean transferButtonsEnabled,
+                String closeButtonLabel,
+                String hintCopy) {
+            this.keypadVisible = keypadVisible;
+            this.transferVisible = transferVisible;
+            this.saveVisible = saveVisible;
+            this.transferButtonsEnabled = transferButtonsEnabled;
+            this.closeButtonLabel = closeButtonLabel;
+            this.hintCopy = hintCopy;
+        }
+
+        boolean keypadVisible() { return keypadVisible; }
+        boolean transferVisible() { return transferVisible; }
+        boolean saveVisible() { return saveVisible; }
+        boolean transferButtonsEnabled() { return transferButtonsEnabled; }
+        String closeButtonLabel() { return closeButtonLabel; }
+        String hintCopy() { return hintCopy; }
+    }
+
+    static SheetViewState resolveViewState(
+            Slot activeSlot,
+            boolean hasUnsavedChanges,
+            boolean hasTransferActions,
+            boolean transferBusy) {
+        boolean editing = activeSlot != null;
+        boolean keypadVisible = editing;
+        boolean transferVisible = hasTransferActions && !editing;
+        boolean saveVisible = editing || hasUnsavedChanges;
+        boolean transferEnabled = hasTransferActions && !transferBusy;
+        String closeLabel = (editing || hasUnsavedChanges) ? "取消" : "关闭";
+        String hint = editing
+                ? "设置后记账可按峰谷电度数、加油升数或起始/结束百分比自动计算金额；各标号油价独立记忆。"
+                : "轻点上方任一单价或容量卡片即可修改；各标号油价独立记忆，切换标号自动调取。";
+        return new SheetViewState(
+                keypadVisible,
+                transferVisible,
+                saveVisible,
+                transferEnabled,
+                closeLabel,
+                hint);
+    }
+
     private final LedgerUi ui;
     private final LedgerPricing.Config initialConfig;
     private final Consumer<LedgerPricing.Config> onSave;
+    private final DataTransferActions transferActions;
     private final Dialog dialog;
 
     private final LinearLayout sheet;
@@ -51,7 +118,11 @@ final class LedgerSettingsSheet {
     private final TextView tankSlotLabel, tankSlotValue;
     private final EnumMap<LedgerPricing.FuelGrade, Button> gradeButtons =
             new EnumMap<>(LedgerPricing.FuelGrade.class);
-    private final Button nextSlotButton, saveButton;
+    private final TextView pricingHintView;
+    private final LinearLayout keypadPanel;
+    private final LinearLayout transferSection;
+    private final Button cancelBtn, nextSlotButton, saveButton;
+    private final Button importCsvButton, exportCsvButton;
     private final TextView errorView;
 
     private LedgerPricing.FuelGrade activeGrade;
@@ -62,6 +133,7 @@ final class LedgerSettingsSheet {
     private String batteryText;
     private String tankText;
     private Slot activeSlot;
+    private boolean transferBusy;
 
     LedgerSettingsSheet(
             LedgerUi ui,
@@ -71,8 +143,22 @@ final class LedgerSettingsSheet {
             Slot initialFocus,
             Consumer<LedgerPricing.Config> onSave,
             Runnable onDismissed) {
+        this(ui, config, vehicleDisplayName, preferredFuelGrade, initialFocus, null, onSave, onDismissed);
+    }
+
+    LedgerSettingsSheet(
+            LedgerUi ui,
+            LedgerPricing.Config config,
+            String vehicleDisplayName,
+            LedgerPricing.FuelGrade preferredFuelGrade,
+            Slot initialFocus,
+            DataTransferActions transferActions,
+            Consumer<LedgerPricing.Config> onSave,
+            Runnable onDismissed) {
         this.ui = ui;
         this.initialConfig = config == null ? LedgerPricing.Config.EMPTY : config;
+        this.transferActions = transferActions;
+        this.transferBusy = transferActions != null && transferActions.isBusy();
         this.onSave = onSave;
 
         this.activeGrade = preferredFuelGrade != null ? preferredFuelGrade : this.initialConfig.activeFuelGrade();
@@ -88,7 +174,9 @@ final class LedgerSettingsSheet {
                 ? "" : LedgerPricing.plain(this.initialConfig.batteryCapacityKwh());
         this.tankText = this.initialConfig.fuelTankCapacityLiters() == null
                 ? "" : LedgerPricing.plain(this.initialConfig.fuelTankCapacityLiters());
-        this.activeSlot = initialFocus != null ? initialFocus : Slot.PEAK_ELEC;
+        this.activeSlot = initialFocus != null
+                ? initialFocus
+                : (transferActions == null ? Slot.PEAK_ELEC : null);
 
         Context context = ui.dialogs.context();
         dialog = new Dialog(context) {
@@ -102,7 +190,7 @@ final class LedgerSettingsSheet {
         });
 
         sheet = ui.column();
-        sheet.setPadding(ui.dp(15), ui.dp(4), ui.dp(15), ui.dp(13));
+        sheet.setPadding(ui.dp(15), ui.dp(4), ui.dp(15), ui.dp(14));
         sheet.setAccessibilityPaneTitle("账本设置");
         sheet.addView(ui.dragHandleArea(this::requestClose));
 
@@ -116,7 +204,7 @@ final class LedgerSettingsSheet {
             titleWrap.addView(vehTag, tagLp);
         }
         ui.weight(header, titleWrap, 0);
-        Button cancelBtn = ui.mutedButton("取消", 0, this::requestClose);
+        cancelBtn = ui.mutedButton("关闭", 0, this::requestClose);
         cancelBtn.setMinHeight(ui.dp(36));
         cancelBtn.setMinimumHeight(ui.dp(36));
         header.addView(cancelBtn);
@@ -187,12 +275,11 @@ final class LedgerSettingsSheet {
         ui.weight(fuelSlots, tankSlotCard, 6);
         ui.add(fields, fuelSlots, 6);
 
-        ui.add(fields, ui.text(
-                "设置后记账可按峰谷电度数、加油升数或起始/结束百分比自动计算金额；各标号油价独立记忆，切换标号自动调取。",
-                11.1f, LedgerUi.Tone.MUTED, false), 6);
+        pricingHintView = ui.text("", 11.1f, LedgerUi.Tone.MUTED, false);
+        ui.add(fields, pricingHintView, 6);
 
-        // Section 3: Crystal Numeric Keypad
-        LinearLayout keypadPanel = ui.column();
+        // Section 3: Crystal Numeric Keypad (shown on-demand when a slot is focused)
+        keypadPanel = ui.column();
         LinearLayout keypadToolbar = ui.row();
         LinearLayout clearWrap = ui.row();
         Button clearSlotBtn = ui.mutedButton("清空当前项", 0, this::clearCurrentSlot);
@@ -202,6 +289,16 @@ final class LedgerSettingsSheet {
         clearWrap.addView(clearSlotBtn);
         ui.weight(keypadToolbar, clearWrap, 0);
 
+        if (transferActions != null) {
+            Button collapseBtn = ui.mutedButton("收起键盘", 0, this::collapseKeypad);
+            collapseBtn.setMinHeight(ui.dp(32));
+            collapseBtn.setMinimumHeight(ui.dp(32));
+            collapseBtn.setTextSize(12f);
+            LinearLayout.LayoutParams collapseLp = new LinearLayout.LayoutParams(-2, -2);
+            collapseLp.setMarginEnd(ui.dp(4));
+            keypadToolbar.addView(collapseBtn, collapseLp);
+        }
+
         nextSlotButton = ui.button("下一项", LedgerUi.Action.QUIET, this::advanceSlot);
         nextSlotButton.setMinHeight(ui.dp(32));
         nextSlotButton.setMinimumHeight(ui.dp(32));
@@ -210,6 +307,36 @@ final class LedgerSettingsSheet {
         ui.add(keypadPanel, keypadToolbar, 2);
         addKeypad(keypadPanel);
         ui.add(fields, keypadPanel, 4);
+
+        // Section 4: CSV Data Backup & Migration (consolidated from main page bottom card)
+        transferSection = ui.column();
+        if (transferActions != null) {
+            LinearLayout transferHeader = ui.row();
+            transferHeader.addView(ui.walletIcon(), new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+            ui.weight(transferHeader, ui.text("数据备份与迁移", 13.3f, LedgerUi.Tone.INK, true), 7);
+            transferHeader.addView(ui.microTag("本地加密沙盒", null));
+            ui.add(transferSection, transferHeader, 0);
+
+            LinearLayout transferActionsRow = ui.row();
+            importCsvButton = ui.button("导入 CSV", LedgerUi.Action.NORMAL, () -> triggerDataTransfer(false));
+            importCsvButton.setMinHeight(ui.dp(43));
+            importCsvButton.setMinimumHeight(ui.dp(43));
+            exportCsvButton = ui.button("导出全部 CSV", LedgerUi.Action.NORMAL, () -> triggerDataTransfer(true));
+            exportCsvButton.setMinHeight(ui.dp(43));
+            exportCsvButton.setMinimumHeight(ui.dp(43));
+            ui.weight(transferActionsRow, importCsvButton, 0);
+            ui.weight(transferActionsRow, exportCsvButton, 6);
+            ui.add(transferSection, transferActionsRow, 7);
+
+            ui.add(transferSection, ui.text(
+                    "导入时自动预览新增、重复与异常行；导出包含全部车型与分类明细。",
+                    11.1f, LedgerUi.Tone.MUTED, false), 5);
+        } else {
+            importCsvButton = null;
+            exportCsvButton = null;
+            transferSection.setVisibility(View.GONE);
+        }
+        ui.add(fields, transferSection, 12);
 
         errorView = ui.text("", 12.3f, LedgerUi.Tone.DANGER, true);
         errorView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -241,6 +368,15 @@ final class LedgerSettingsSheet {
         }
     }
 
+    void setTransferBusy(boolean busy) {
+        this.transferBusy = busy;
+        if (importCsvButton != null && exportCsvButton != null) {
+            boolean enabled = !busy;
+            importCsvButton.setEnabled(enabled);
+            exportCsvButton.setEnabled(enabled);
+        }
+    }
+
     private LinearLayout buildSlotCard(TextView label, TextView val, Runnable click) {
         LinearLayout box = ui.column();
         box.setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7));
@@ -263,6 +399,7 @@ final class LedgerSettingsSheet {
     }
 
     private void clearCurrentSlot() {
+        if (activeSlot == null) return;
         sheet.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         setActiveSlotText("");
         errorView.setVisibility(View.GONE);
@@ -270,20 +407,37 @@ final class LedgerSettingsSheet {
     }
 
     private void focusSlot(Slot slot) {
-        activeSlot = slot;
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        if (activeSlot == slot && transferActions != null) {
+            activeSlot = null;
+        } else {
+            activeSlot = slot;
+        }
+        errorView.setVisibility(View.GONE);
+        refreshTextsAndStyles();
+    }
+
+    private void collapseKeypad() {
+        if (activeSlot == null) return;
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        activeSlot = null;
         errorView.setVisibility(View.GONE);
         refreshTextsAndStyles();
     }
 
     private void advanceSlot() {
         sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        activeSlot = switch (activeSlot) {
-            case PEAK_ELEC -> Slot.VALLEY_ELEC;
-            case VALLEY_ELEC -> Slot.BATTERY_KWH;
-            case BATTERY_KWH -> Slot.FUEL_PRICE;
-            case FUEL_PRICE -> Slot.FUEL_TANK_L;
-            case FUEL_TANK_L -> Slot.PEAK_ELEC;
-        };
+        if (activeSlot == null) {
+            activeSlot = Slot.PEAK_ELEC;
+        } else {
+            activeSlot = switch (activeSlot) {
+                case PEAK_ELEC -> Slot.VALLEY_ELEC;
+                case VALLEY_ELEC -> Slot.BATTERY_KWH;
+                case BATTERY_KWH -> Slot.FUEL_PRICE;
+                case FUEL_PRICE -> Slot.FUEL_TANK_L;
+                case FUEL_TANK_L -> Slot.PEAK_ELEC;
+            };
+        }
         errorView.setVisibility(View.GONE);
         refreshTextsAndStyles();
     }
@@ -320,6 +474,7 @@ final class LedgerSettingsSheet {
     }
 
     private String getActiveSlotText() {
+        if (activeSlot == null) return "";
         return switch (activeSlot) {
             case PEAK_ELEC -> peakText;
             case VALLEY_ELEC -> valleyText;
@@ -330,6 +485,7 @@ final class LedgerSettingsSheet {
     }
 
     private void setActiveSlotText(String value) {
+        if (activeSlot == null) return;
         String safe = value == null ? "" : value;
         switch (activeSlot) {
             case PEAK_ELEC -> peakText = safe;
@@ -341,6 +497,7 @@ final class LedgerSettingsSheet {
     }
 
     private void enterKey(String key) {
+        if (activeSlot == null) return;
         String current = getActiveSlotText();
         boolean isCapacity = activeSlot == Slot.BATTERY_KWH || activeSlot == Slot.FUEL_TANK_L;
         String next = isCapacity
@@ -364,7 +521,7 @@ final class LedgerSettingsSheet {
         fuelPriceSlotValue.setText(fp.isEmpty() ? "未设置" : "¥" + fp);
         tankSlotValue.setText(tankText.isEmpty() ? "未设置" : tankText + " L");
 
-        String nextLabel = switch (activeSlot) {
+        String nextLabel = activeSlot == null ? "下一项" : switch (activeSlot) {
             case PEAK_ELEC -> "填谷电价";
             case VALLEY_ELEC -> "填电池度数";
             case BATTERY_KWH -> "填油价";
@@ -381,6 +538,21 @@ final class LedgerSettingsSheet {
             btn.setText(!savedP.isEmpty() && !sel ? (g.shortLabel + "·" + savedP) : g.shortLabel);
             btn.setActivated(sel);
             btn.setSelected(sel);
+        }
+
+        SheetViewState viewState = resolveViewState(
+                activeSlot,
+                hasUnsavedChanges(),
+                transferActions != null,
+                transferBusy || (transferActions != null && transferActions.isBusy()));
+        cancelBtn.setText(viewState.closeButtonLabel());
+        pricingHintView.setText(viewState.hintCopy());
+        keypadPanel.setVisibility(viewState.keypadVisible() ? View.VISIBLE : View.GONE);
+        transferSection.setVisibility(viewState.transferVisible() ? View.VISIBLE : View.GONE);
+        saveButton.setVisibility(viewState.saveVisible() ? View.VISIBLE : View.GONE);
+        if (importCsvButton != null && exportCsvButton != null) {
+            importCsvButton.setEnabled(viewState.transferButtonsEnabled());
+            exportCsvButton.setEnabled(viewState.transferButtonsEnabled());
         }
 
         applyStyles(ui.currentPalette());
@@ -437,7 +609,39 @@ final class LedgerSettingsSheet {
         value.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     }
 
-    private void commitSave() {
+    private void triggerDataTransfer(boolean export) {
+        if (transferActions == null || transferBusy || transferActions.isBusy()) {
+            return;
+        }
+        Runnable runTransfer = () -> {
+            dialog.dismiss();
+            if (export) {
+                transferActions.onExportCsv();
+            } else {
+                transferActions.onImportCsv();
+            }
+        };
+        if (!hasUnsavedChanges()) {
+            runTransfer.run();
+            return;
+        }
+        ui.dialogs.builder()
+                .setTitle("先保存已修改的账本设置？")
+                .setPositiveButton("保存并继续", (d, w) -> {
+                    if (commitSave()) {
+                        if (export) {
+                            transferActions.onExportCsv();
+                        } else {
+                            transferActions.onImportCsv();
+                        }
+                    }
+                })
+                .setNeutralButton("放弃修改", (d, w) -> runTransfer.run())
+                .setNegativeButton("返回", null)
+                .show();
+    }
+
+    private boolean commitSave() {
         LedgerPricing.Config updated;
         try {
             BigDecimal peak = LedgerPricing.parseOptionalUnitPrice(peakText, "峰电单价");
@@ -457,12 +661,13 @@ final class LedgerSettingsSheet {
         } catch (IllegalArgumentException invalid) {
             errorView.setText(invalid.getMessage());
             errorView.setVisibility(View.VISIBLE);
-            return;
+            return false;
         }
         if (onSave != null) {
             onSave.accept(updated);
         }
         dialog.dismiss();
+        return true;
     }
 
     private boolean hasUnsavedChanges() {
