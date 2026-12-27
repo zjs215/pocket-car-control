@@ -3,7 +3,10 @@ package com.otrong.carcontrol.phone;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -18,6 +21,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -28,23 +32,28 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.List;
+import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ParkingActivity extends Activity {
-    private static final int CAPTURE = 321, NOTIFY = 322;
+    private static final int CAPTURE = 321, NOTIFY = 322, IMPORT_OCR_PACK = 323;
     private static final int MUTED = 0xffadbed3, SURFACE = 0xff17283e, ACCENT = 0xff96ccff;
     private static final int[] MINUTES = {0, 30, 60, 120};
     private GarageApp app;
     private String owner;
     private ParkingCard original;
-    private LinearLayout content, results;
+    private LinearLayout content, results, engineSetupRow;
     private EditText floor, zone, number, note;
     private TextView info;
     private CheckBox prompt;
-    private Button timer, camera, save;
+    private Button timer, camera, quarkDownload, localImport, engineManage, save;
     private File pendingPhoto;
     private int minutes;
     private boolean editing;
+    private boolean downloading;
+    private boolean importing;
+    private boolean captureAfterImport;
+    private AtomicBoolean activeCancel;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -59,6 +68,7 @@ public final class ParkingActivity extends Activity {
         original = state == null ? ParkingCard.read(this, owner) : ParkingCard.decode(state.getString("original"));
         editing = state == null ? original != null : state.getBoolean("editing");
         minutes = state == null ? (original == null ? 0 : -1) : state.getInt("minutes");
+        captureAfterImport = state != null && state.getBoolean("captureAfterImport", false);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(0xff09101e);
@@ -83,10 +93,21 @@ public final class ParkingActivity extends Activity {
             previous.setBackground(round(SURFACE));
             add(previous, 15);
         }
-        camera = button("拍照识别车位", this::takePhoto);
+        camera = button("", this::onCameraClicked);
         add(camera, 18);
-        info = text("对准车位柱上的楼层、分区和编号。识别后请核对再保存。", 13, MUTED, false);
+
+        engineSetupRow = row();
+        quarkDownload = compactButton("夸克网盘获取", this::openQuarkOcrShare);
+        localImport = compactButton("本地导入引擎", () -> openLocalOcrPackPicker(false));
+        weighted(engineSetupRow, quarkDownload);
+        weighted(engineSetupRow, localImport);
+        add(engineSetupRow, 6);
+
+        engineManage = compactButton("", this::showInstalledEngineMenu);
+        add(engineManage, 6);
+        info = text("", 13, MUTED, false);
         add(info, 7);
+        refreshOcrState(true);
         results = column();
         add(results, 4);
         LinearLayout inputs = row();
@@ -145,6 +166,261 @@ public final class ParkingActivity extends Activity {
             setFields(original.floor(), original.zone(), original.number(), original.note());
         }
         updateSave();
+    }
+
+    @Override protected void onDestroy() {
+        if (activeCancel != null) {
+            activeCancel.set(true);
+        }
+        super.onDestroy();
+    }
+
+    private void refreshOcrState(boolean resetInfo) {
+        if (downloading) {
+            camera.setEnabled(true);
+            camera.setText("取消下载离线识别引擎");
+            engineSetupRow.setVisibility(View.GONE);
+            engineManage.setVisibility(View.GONE);
+            return;
+        }
+        if (importing) {
+            camera.setEnabled(false);
+            camera.setText("正在验签并导入引擎…");
+            engineSetupRow.setVisibility(View.GONE);
+            engineManage.setVisibility(View.GONE);
+            return;
+        }
+        camera.setEnabled(true);
+        if (ParkingOcrEngine.isReady(this)) {
+            camera.setText("拍照识别车位");
+            engineSetupRow.setVisibility(View.GONE);
+            ParkingOcrEngine.InstalledPack installed = ParkingOcrEngine.readInstalled(this);
+            if (installed != null) {
+                engineManage.setText("离线识别引擎 v" + installed.version
+                        + "（约 " + ParkingOcrEngine.formatSizeMb(installed.installedBytes) + "） · 本地更新 / 清理缓存");
+                engineManage.setVisibility(View.VISIBLE);
+            } else {
+                engineManage.setVisibility(View.GONE);
+            }
+            if (resetInfo) {
+                info.setText("对准车位柱上的楼层、分区和编号。识别后请核对再保存。");
+            }
+        } else {
+            camera.setText("拍照识别车位（首次需准备离线引擎）");
+            boolean arm64 = ParkingOcrEngine.supportsArm64(Build.SUPPORTED_ABIS);
+            engineSetupRow.setVisibility(arm64 ? View.VISIBLE : View.GONE);
+            engineManage.setVisibility(View.GONE);
+            if (resetInfo) {
+                info.setText("首次拍照识别可在线下载或从夸克网盘下载 .ocrpack 手动导入（无需谷歌服务，纯本机识别）；也可直接手动输入。");
+            }
+        }
+    }
+
+    private void onCameraClicked() {
+        if (!validOwner() || importing) return;
+        if (downloading) {
+            if (activeCancel != null) {
+                activeCancel.set(true);
+            }
+            info.setText("正在取消下载…");
+            return;
+        }
+        if (ParkingOcrEngine.isReady(this)) {
+            launchCamera();
+            return;
+        }
+        if (!ParkingOcrEngine.supportsArm64(Build.SUPPORTED_ABIS)) {
+            info.setText("当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。");
+            focusManualInput();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("准备离线车位识别引擎")
+                .setMessage("为保持主安装包轻巧（约 4 MB），车位拍照识别采用按需加载的离线引擎包（无需谷歌服务，照片仅在本机识别后即删）：\n\n"
+                        + "• 在线直连下载：联网一键获取并自动打开相机；\n"
+                        + "• 网盘手动导入：也可从夸克网盘下载官方签名 .ocrpack 后选择本地文件导入；\n"
+                        + "• 若地库信号不佳，可直接手动填写车位号。")
+                .setNegativeButton("手动填写", (d, w) -> focusManualInput())
+                .setNeutralButton("本地导入 .ocrpack", (d, w) -> openLocalOcrPackPicker(true))
+                .setPositiveButton("在线下载并拍照", (d, w) -> startEngineDownloadAndCapture())
+                .show();
+    }
+
+    private void openQuarkOcrShare() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BrandCatalog.QUARK_SHARE_URL)));
+            info.setText("从夸克网盘保存官方 .ocrpack 引擎包到手机后，返回点击「本地导入引擎」即可。");
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", BrandCatalog.QUARK_SHARE_URL));
+            }
+            toast("未找到可用浏览器，已复制夸克网盘链接：" + BrandCatalog.QUARK_SHARE_URL);
+        }
+    }
+
+    private void openLocalOcrPackPicker(boolean launchCameraAfterImport) {
+        if (downloading || importing || !validOwner()) return;
+        if (!ParkingOcrEngine.supportsArm64(Build.SUPPORTED_ABIS)) {
+            info.setText("当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。");
+            focusManualInput();
+            return;
+        }
+        captureAfterImport = launchCameraAfterImport;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*");
+        try {
+            startActivityForResult(intent, IMPORT_OCR_PACK);
+        } catch (ActivityNotFoundException unavailable) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("*/*"), IMPORT_OCR_PACK);
+            } catch (ActivityNotFoundException missing) {
+                captureAfterImport = false;
+                toast("当前系统无法打开文件选择器");
+            }
+        }
+    }
+
+    private void importOcrPackFromUri(Uri uri, boolean shouldLaunchCamera) {
+        if (uri == null || importing || downloading || !validOwner()) return;
+        results.removeAllViews();
+        importing = true;
+        refreshOcrState(false);
+        info.setText("正在校验官方数字签名并导入离线识别引擎包…");
+
+        final Context appContext = getApplicationContext();
+        ParkingPhoto.executor().execute(() -> {
+            try {
+                InputStream stream = appContext.getContentResolver().openInputStream(uri);
+                if (stream == null) {
+                    throw new ParkingOcrEngine.OcrEngineException(
+                            ParkingOcrEngine.FailureKind.INTEGRITY_FAILED, "无法打开所选的引擎包文件");
+                }
+                ParkingOcrEngine.InstalledPack installed;
+                try {
+                    installed = ParkingOcrEngine.importLocalSignedPack(appContext, stream);
+                } finally {
+                    try {
+                        stream.close();
+                    } catch (IOException ignored) {
+                        // Ignore close failure after verification.
+                    }
+                }
+                final ParkingOcrEngine.InstalledPack verified = installed;
+                runOnUiThread(() -> {
+                    importing = false;
+                    if (isDestroyed() || isFinishing() || !validOwner()) return;
+                    refreshOcrState(false);
+                    toast("离线识别引擎 v" + verified.version + " 导入成功");
+                    if (shouldLaunchCamera) {
+                        info.setText("离线识别引擎已导入就绪，正在启动相机…");
+                        launchCamera();
+                    } else {
+                        info.setText("离线识别引擎 v" + verified.version + " 已就绪，点击上方「拍照识别车位」即可使用。");
+                    }
+                });
+            } catch (Throwable failure) {
+                runOnUiThread(() -> {
+                    importing = false;
+                    if (isDestroyed() || isFinishing()) return;
+                    refreshOcrState(false);
+                    String message = ParkingOcrEngine.describeFailure(failure);
+                    info.setText(message);
+                    toast(message);
+                });
+            }
+        });
+    }
+
+    private void startEngineDownloadAndCapture() {
+        if (downloading || importing || !validOwner()) return;
+        results.removeAllViews();
+        final AtomicBoolean cancelToken = new AtomicBoolean(false);
+        activeCancel = cancelToken;
+        downloading = true;
+        refreshOcrState(false);
+        info.setText("正在连接官方镜像获取离线识别引擎…");
+
+        final Context appContext = getApplicationContext();
+        ParkingPhoto.executor().execute(() -> {
+            try {
+                ParkingOcrEngine.downloadAndInstall(appContext, (stageText, percent, downloaded, total) ->
+                        runOnUiThread(() -> {
+                            if (!isDestroyed() && !isFinishing() && activeCancel == cancelToken) {
+                                info.setText(stageText);
+                            }
+                        }), cancelToken);
+                runOnUiThread(() -> {
+                    if (activeCancel != cancelToken) return;
+                    activeCancel = null;
+                    downloading = false;
+                    if (isDestroyed() || isFinishing() || !validOwner()) return;
+                    refreshOcrState(false);
+                    info.setText("离线识别引擎已就绪，正在启动相机…");
+                    launchCamera();
+                });
+            } catch (Throwable failure) {
+                runOnUiThread(() -> {
+                    if (activeCancel != cancelToken) return;
+                    activeCancel = null;
+                    downloading = false;
+                    if (isDestroyed() || isFinishing()) return;
+                    refreshOcrState(false);
+                    ParkingOcrEngine.FailureKind kind = ParkingOcrEngine.classifyFailure(failure);
+                    String message = ParkingOcrEngine.describeFailure(failure);
+                    info.setText(message);
+                    if (kind != ParkingOcrEngine.FailureKind.CANCELLED) {
+                        showDownloadFallbackDialog(kind, message);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showDownloadFallbackDialog(ParkingOcrEngine.FailureKind kind, String message) {
+        String title = kind == ParkingOcrEngine.FailureKind.NOT_PUBLISHED_YET
+                ? "可通过夸克网盘手动导入"
+                : "暂无法在线下载识别引擎";
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton("手动填写车位", (d, w) -> focusManualInput())
+                .setNeutralButton("夸克网盘获取", (d, w) -> openQuarkOcrShare())
+                .setPositiveButton("本地导入 .ocrpack", (d, w) -> openLocalOcrPackPicker(true))
+                .show();
+    }
+
+    private void showInstalledEngineMenu() {
+        ParkingOcrEngine.InstalledPack installed = ParkingOcrEngine.readInstalled(this);
+        if (installed == null) {
+            refreshOcrState(true);
+            return;
+        }
+        String sizeLabel = ParkingOcrEngine.formatSizeMb(installed.installedBytes);
+        new AlertDialog.Builder(this)
+                .setTitle("管理离线车位识别引擎")
+                .setMessage("当前版本：v" + installed.version + "（" + installed.abi + "）\n"
+                        + "本机私有存储占用：约 " + sizeLabel + "\n\n"
+                        + "您可导入新版官方 .ocrpack 覆盖更新，或清理本地引擎缓存释放空间（不影响已保存的停车记录）。")
+                .setNegativeButton("清理缓存", (d, w) -> {
+                    long freed = ParkingOcrEngine.clearCache(this);
+                    results.removeAllViews();
+                    refreshOcrState(true);
+                    toast("已清理离线识别引擎缓存（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）");
+                })
+                .setNeutralButton("夸克网盘", (d, w) -> openQuarkOcrShare())
+                .setPositiveButton("导入新版 .ocrpack", (d, w) -> openLocalOcrPackPicker(false))
+                .show();
+    }
+
+    private void focusManualInput() {
+        EditText target = value(floor).isEmpty() ? floor : number;
+        target.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     private void updateSave() {
@@ -215,7 +491,7 @@ public final class ParkingActivity extends Activity {
         }
     }
 
-    private void takePhoto() {
+    private void launchCamera() {
         if (!validOwner()) return;
         results.removeAllViews();
         try {
@@ -234,6 +510,14 @@ public final class ParkingActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == IMPORT_OCR_PACK) {
+            boolean shouldCapture = captureAfterImport;
+            captureAfterImport = false;
+            if (result == RESULT_OK && data != null && data.getData() != null && validOwner()) {
+                importOcrPackFromUri(data.getData(), shouldCapture);
+            }
+            return;
+        }
         if (code != CAPTURE || pendingPhoto == null) return;
         File photo = pendingPhoto;
         pendingPhoto = null;
@@ -243,11 +527,12 @@ public final class ParkingActivity extends Activity {
         }
         camera.setEnabled(false);
         info.setText("正在本机识别…");
-        ParkingPhoto.read(photo, matches -> {
+        ParkingPhoto.read(this, photo, outcome -> {
             if (isDestroyed() || isFinishing() || !validOwner()) return;
             camera.setEnabled(true);
-            info.setText(matches.isEmpty() ? "未找到清晰车位号，请重拍或手动填写。" : "选择识别结果填入，核对后再保存。");
-            for (ParkingSigns.Candidate sign : matches) {
+            refreshOcrState(false);
+            info.setText(outcome.message);
+            for (ParkingSigns.Candidate sign : outcome.candidates) {
                 results.addView(button(sign.label(), () -> {
                     setFields(sign.floor(), sign.zone(), sign.number(), value(note));
                     results.removeAllViews();
@@ -264,6 +549,7 @@ public final class ParkingActivity extends Activity {
         out.putBoolean("editing", editing);
         out.putBoolean("offer", prompt.isChecked());
         out.putInt("minutes", minutes);
+        out.putBoolean("captureAfterImport", captureAfterImport);
         out.putString("floor", value(floor));
         out.putString("zone", value(zone));
         out.putString("number", value(number));
@@ -325,6 +611,14 @@ public final class ParkingActivity extends Activity {
         button.setMinHeight(dp(46));
         button.setBackground(round(SURFACE));
         button.setOnClickListener(v -> task.run());
+        return button;
+    }
+
+    private Button compactButton(String title, Runnable task) {
+        Button button = button(title, task);
+        button.setTextSize(13);
+        button.setTextColor(MUTED);
+        button.setMinHeight(dp(38));
         return button;
     }
 
