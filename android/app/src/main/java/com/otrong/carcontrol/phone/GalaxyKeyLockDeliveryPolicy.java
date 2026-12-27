@@ -154,4 +154,44 @@ final class GalaxyKeyLockDeliveryPolicy {
         if (freshUnlockedDuringApproach) return false;
         return currentWidgetShowsLocked || inferredLocked;
     }
+
+    /**
+     * Guards automatic or quick-notice LOCK against falsely skipping with "卡片当前已锁" on a
+     * cached pre-unlock widget frame when either:
+     * 1. A recent UNLOCK command was dispatched on this card ({@code effectiveStamp.fromCommandDispatch()
+     *    && effectiveStamp.direction() == ControlDirection.UNLOCK}) at or after {@code widgetObservedWallMs}, or
+     * 2. A fresh official key notification explicitly reports {@code UNLOCKED} with
+     *    {@code officialNoticePostedWallMs > widgetObservedWallMs}.
+     *
+     * <p>Once a subsequent live widget refresh completes ({@code widgetObservedWallMs > triggerWallMs}),
+     * this returns {@code ""} so genuine external re-locks settle cleanly without refresh loops.
+     */
+    static String staleLockedSkipRefreshReason(ControlDirection requestedDirection,
+                                               ControlDirection widgetTargetDirection,
+                                               long widgetObservedWallMs,
+                                               ActionDispatchLedger.EffectiveLockStamp effectiveStamp,
+                                               Boolean officialNoticeLocked,
+                                               long officialNoticePostedWallMs,
+                                               long nowWallMs) {
+        if (requestedDirection != ControlDirection.LOCK
+                || widgetTargetDirection == null
+                || widgetTargetDirection == ControlDirection.LOCK
+                || widgetObservedWallMs <= 0L) {
+            return "";
+        }
+        if (effectiveStamp != null
+                && effectiveStamp.fromCommandDispatch()
+                && effectiveStamp.direction() == ControlDirection.UNLOCK) {
+            long unlockAt = effectiveStamp.dispatchedWallMs();
+            if (unlockAt > 0L && nowWallMs >= unlockAt && widgetObservedWallMs <= unlockAt) {
+                return "等待解锁操作后的最新银河锁态";
+            }
+        }
+        if (Boolean.FALSE.equals(officialNoticeLocked)
+                && !isStaleNotification(officialNoticePostedWallMs, nowWallMs)
+                && officialNoticePostedWallMs > widgetObservedWallMs) {
+            return "官方钥匙通知显示未锁，正在刷新银河卡片核对锁态";
+        }
+        return "";
+    }
 }

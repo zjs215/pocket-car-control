@@ -1543,16 +1543,17 @@ final class ActionRouter {
         if (confirmations.pendingMiHome() != null) {
             return new DispatchResult("blocked", "已有语音车控在等待确认");
         }
+        long now = System.currentTimeMillis();
         if (app.voiceListenerConnected() && proximity.hasUniqueConnectedVehicle(selected)
-                && app.galaxyKeyNotifications.identifies(selected.address(), System.currentTimeMillis())) {
+                && app.galaxyKeyNotifications.identifies(selected.address(), now)) {
             OfficialKeyNotifications.Button direct = app.galaxyKeyNotifications.button(direction);
             if (direct != null) {
-                return dispatchGalaxyKeyNotification(selected, direction, direct, false);
+                return dispatchGalaxyKeyNotification(selected, direction, direct, false, LegacyEntry.QUICK_ISLAND);
             }
         }
         boolean stateCheck = confirmations.switchStateCheckEnabled();
         GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(
-                System.currentTimeMillis(),
+                now,
                 !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
                 !stateCheck && direction == ControlDirection.UNLOCK);
         BrandAdapter.Target target = evidence.target();
@@ -1564,6 +1565,14 @@ final class ActionRouter {
             return new DispatchResult("blocked", evidence.reason());
         }
         if (stateCheck && target.direction() != direction) {
+            String staleSkipReason = galaxyStaleLockedSkipReason(
+                    selected, direction, target, evidence.observedAtWallMs(), now);
+            if (!staleSkipReason.isEmpty()) {
+                if (!app.widgets.showingPrimaryRefresh()) {
+                    refresh((state, note) -> {});
+                }
+                return new DispatchResult("blocked", staleSkipReason);
+            }
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.QUICK_ISLAND, null,
@@ -1963,7 +1972,37 @@ final class ActionRouter {
         if (evidence.target() != null && proximity.cardSignatureState(selected) == GalaxyProximity.SignatureState.CHANGED) {
             return new ProximityLockCheck("车辆图或官方 App 版本已变化，请重新核对绑定");
         }
+        if (evidence.target() != null && !evidence.needsRefresh()) {
+            String staleSkipReason = galaxyStaleLockedSkipReason(
+                    selected, direction, evidence.target(), evidence.observedAtWallMs(), now);
+            if (!staleSkipReason.isEmpty()) {
+                return new ProximityLockCheck(null, null, staleSkipReason, true);
+            }
+        }
         return new ProximityLockCheck(evidence.target(), null, evidence.reason(), evidence.needsRefresh());
+    }
+
+    private String galaxyStaleLockedSkipReason(GalaxyProximity.Binding selected,
+                                               ControlDirection direction,
+                                               BrandAdapter.Target target,
+                                               long observedAtWallMs,
+                                               long nowWallMs) {
+        if (target == null || direction != ControlDirection.LOCK || target.direction() == ControlDirection.LOCK) {
+            return "";
+        }
+        Boolean noticeLock = (selected != null
+                && app.voiceListenerConnected()
+                && app.galaxyKeyNotifications.identifies(selected.address(), nowWallMs))
+                ? app.galaxyKeyNotifications.explicitLockState() : null;
+        long noticePostedAt = noticeLock != null ? app.galaxyKeyNotifications.postedAt() : 0L;
+        return GalaxyKeyLockDeliveryPolicy.staleLockedSkipRefreshReason(
+                direction,
+                target.direction(),
+                observedAtWallMs,
+                ledger.effectiveLockStampForCard(target.cardId()),
+                noticeLock,
+                noticePostedAt,
+                nowWallMs);
     }
 
     private OfficialKeyNotifications.Button automaticKeyButton(ControlDirection direction, long now, boolean staleUnlock) {
@@ -2045,6 +2084,12 @@ final class ActionRouter {
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
                                                          OfficialKeyNotifications.Button button, boolean allowStaleForUnlock) {
+        return dispatchGalaxyKeyNotification(selected, direction, button, allowStaleForUnlock, LegacyEntry.PROXIMITY);
+    }
+
+    private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
+                                                         OfficialKeyNotifications.Button button, boolean allowStaleForUnlock,
+                                                         LegacyEntry entry) {
         long postedAt = app.galaxyKeyNotifications.postedAt();
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
@@ -2065,8 +2110,23 @@ final class ActionRouter {
             return new DispatchResult("unknown", "官方通知交付结果未知，请核对实车");
         }
         lastNotificationLockPostedAt = direction == ControlDirection.LOCK ? postedAt : -1L;
-        Dispatch dispatch = new Dispatch(selected.cardId(), app.widgets.primaryRevision(), System.currentTimeMillis(),
-                CarAction.LOCK, "", "", null, null, null, LegacyEntry.PROXIMITY);
+        LegacyEntry resolvedEntry = entry == null ? LegacyEntry.PROXIMITY : entry;
+        VehicleStatus preReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+        long preRevision = app.widgets == null ? -1L : app.widgets.primaryRevision();
+        Dispatch dispatch = new Dispatch(selected.cardId(), preRevision, System.currentTimeMillis(),
+                CarAction.LOCK, "", "", null, null, direction, direction, resolvedEntry,
+                false, false, preReading.motion(), app.activeVehicleId(), preReading.updatedAt());
+        if (direction == ControlDirection.LOCK || direction == ControlDirection.UNLOCK) {
+            ledger.recordEffectiveLockDispatch(
+                    dispatch.cardId(),
+                    dispatch.widgetRevision(),
+                    dispatch.initialDetail(),
+                    dispatch.dispatchedWall(),
+                    direction);
+            if (resolvedEntry != LegacyEntry.PROXIMITY) {
+                ledger.recordManualLockDirection(direction);
+            }
+        }
         observeControl(dispatch, CarAction.LOCK.id, true, true);
         confirmations.clearWearable();
         confirmations.clearMiHome();
@@ -3205,13 +3265,16 @@ if (app.brand.externalControl())
                 "");
     }
 
+    static String classifySlotState(BrandAdapter.Control ctrl) {
+        if (ctrl == null) return "unmapped";
+        if (ctrl.slotState() != null && !ctrl.slotState().isEmpty()) return ctrl.slotState();
+        return ctrl.blockedReason().isEmpty() ? "ready" : "blocked";
+    }
+
     private String currentSlotStateFor(CarAction action) {
         if (app == null || app.widgets == null || action == null) return "";
         try {
-            BrandAdapter.Control ctrl = app.widgets.resolve().get(action);
-            if (ctrl == null) return "unmapped";
-            if (!ctrl.blockedReason().isEmpty()) return "blocked";
-            return ctrl.slotState().isEmpty() ? "ready" : ctrl.slotState();
+            return classifySlotState(app.widgets.resolve().get(action));
         } catch (RuntimeException ignored) {
             return "";
         }
