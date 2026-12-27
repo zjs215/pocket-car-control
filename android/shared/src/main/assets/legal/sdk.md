@@ -15,7 +15,7 @@
 - 备注：截至 2026-11-25 核查，尚未确认随开源 APK 在 GitHub Releases 公开再分发的书面许可（详见 docs/xiaomi-sdk-license-review.md）
 
 2. 按需离线车位识别组件与 AndroidX Core（手机端）
-- 引入端：Android 手机端（AndroidX Core 1.13.1 FileProvider 随包用于系统相机临时文件授权；离线 OCR 识别引擎包仅在用户首次点击确认后从 car.otrong.com / otrong.com 按需下载并经 SHA-256 校验落盘至私有目录，主安装包不捆绑重型 OCR 库）
+- 引入端：Android 手机端（AndroidX Core 1.13.1 FileProvider 随包用于系统相机临时文件授权；离线 OCR 识别引擎包支持从官方镜像按需下载或从网盘下载官方签名 .ocrpack 手动导入，经内置官方 ECDSA 公钥验签与 SHA-256 校验落盘至私有目录，主安装包不捆绑重型 OCR 库）
 - 用途：停车记忆卡车位号本机离线文字识别，支持随时一键清理本地引擎缓存
 - 联网行为：识别过程纯离线本地执行，不上传照片或识别文本，不向外部第三方发送遥测指标
 

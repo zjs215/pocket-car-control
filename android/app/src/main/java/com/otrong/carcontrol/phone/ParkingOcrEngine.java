@@ -22,14 +22,21 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -40,33 +47,55 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
 
 /**
- * Self-hosted on-demand offline OCR resource pack manager and dynamic loader (Scheme A).
+ * Self-hosted on-demand & local manual-import offline OCR resource pack manager (Scheme A).
  *
- * <p>Lifecycle:
- * <ol>
- *   <li>Fetch {@code https://car.otrong.com/ocr/latest.json} (fallback {@code otrong.com}).</li>
- *   <li>Match device ABI ({@code arm64-v8a}) and {@code minPhoneVersionCode}.</li>
- *   <li>Stream download {@code .ocrpack} (capped at 24 MiB, safely under Cloudflare Pages 25 MiB limit)
- *       with progress reporting and cancellation support.</li>
- *   <li>Verify exact byte size and constant-time SHA-256 digest before extraction.</li>
- *   <li>Extract into {@code getNoBackupFilesDir()/parking-ocr/current/} with Zip-Slip / Zip-Bomb guards,
- *       immediately mark {@code classes.dex} and {@code .so} files read-only (Android 14+ targetSdk 35 W^X),
- *       and persist {@code installed.json} with verified {@code dexSha256} and {@code nativeSha256}.</li>
- *   <li>Load {@code entryClass#recognize(Context, File, Bitmap)} via {@link DexClassLoader}, and support
- *       one-tap cache cleanup to reclaim private storage at any time.</li>
- * </ol>
+ * <p>Supports dual distribution channels for domestic GMS-free phones:
+ * <ul>
+ *   <li><b>Online HTTPS Mirror</b>: {@code https://car.otrong.com/ocr/latest.json} (fallback {@code otrong.com})
+ *       with size + SHA-256 verification (and optional embedded ECDSA signature verification).</li>
+ *   <li><b>Quark Netdisk + Local SAF Manual Import</b>: imports user-selected {@code .ocrpack} via
+ *       {@link android.content.Intent#ACTION_OPEN_DOCUMENT}, enforcing offline {@code SHA256withECDSA}
+ *       public-key signature verification ({@code ocr-manifest.sig}, pinned to the official key
+ *       {@code kid=50d365f3cdc03364} shared with {@code scripts/sign-brand-pack.ps1}) plus per-tree
+ *       SHA-256 verification of {@code classes.dex}, {@code lib/arm64-v8a/*.so}, and {@code models/*}.</li>
+ * </ul>
  */
 final class ParkingOcrEngine {
     static final String PRIMARY_MANIFEST_URL = "https://car.otrong.com/ocr/latest.json";
     static final String FALLBACK_MANIFEST_URL = "https://otrong.com/ocr/latest.json";
     static final String DEFAULT_ENTRY_CLASS = "com.otrong.carcontrol.ocr.OcrPackEntry";
     static final String REQUIRED_ABI = "arm64-v8a";
+    static final String SIGNED_PACK_TYPE = "parking-ocr-pack";
+    static final String FILE_SIGNED_MANIFEST = "ocr-manifest.sig";
 
     static final int MAX_MANIFEST_BYTES = 128 * 1024;
+    static final int MAX_SIGNATURE_ENVELOPE_BYTES = 16 * 1024;
     /** Strictly under Cloudflare Pages 25 MiB per-file limit. */
     static final long MAX_PACK_BYTES = 24L * 1024L * 1024L;
     static final long MAX_UNPACKED_BYTES = 48L * 1024L * 1024L;
     static final int MAX_ARCHIVE_ENTRIES = 64;
+
+    /**
+     * Official unified EC P-256 public key (kid 50d365f3cdc03364, private half in BRANDPACK_SIGN_KEY_PEM).
+     */
+    private static final String OFFICIAL_SIGN_PUBLIC_KEY_B64 =
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzyS2RH57vhtDdOAenxT0i+3PCY2TDMJwmww2JNePHmmZSxiJK7VBMzVW7pjoQxffRSiNiYtNSvSYpdoiKlMjOw==";
+
+    private static final Map<String, PublicKey> OFFICIAL_TRUSTED_KEYS;
+
+    static {
+        try {
+            KeyFactory factory = KeyFactory.getInstance("EC");
+            byte[] spkiDer = Base64.getDecoder().decode(OFFICIAL_SIGN_PUBLIC_KEY_B64);
+            String kid = keyIdFromSpkiDer(spkiDer);
+            PublicKey pub = factory.generatePublic(new X509EncodedKeySpec(spkiDer));
+            Map<String, PublicKey> map = new LinkedHashMap<String, PublicKey>();
+            map.put(kid, pub);
+            OFFICIAL_TRUSTED_KEYS = Collections.unmodifiableMap(map);
+        } catch (GeneralSecurityException impossible) {
+            throw new ExceptionInInitializerError(impossible);
+        }
+    }
 
     private static final String DIR_ROOT = "parking-ocr";
     private static final String DIR_CURRENT = "current";
@@ -90,6 +119,7 @@ final class ParkingOcrEngine {
         NOT_PUBLISHED_YET,
         UNSUPPORTED_ABI,
         PHONE_UPGRADE_REQUIRED,
+        SIGNATURE_INVALID,
         INTEGRITY_FAILED,
         CANCELLED,
         OTHER
@@ -142,6 +172,38 @@ final class ParkingOcrEngine {
         }
     }
 
+    static final class SignedPackManifest {
+        final String kid;
+        final String engineId;
+        final String version;
+        final int minPhoneVersionCode;
+        final String abi;
+        final String entryClass;
+        final String dexSha256;
+        final String nativeSha256;
+        final String modelsSha256;
+
+        SignedPackManifest(String kid,
+                           String engineId,
+                           String version,
+                           int minPhoneVersionCode,
+                           String abi,
+                           String entryClass,
+                           String dexSha256,
+                           String nativeSha256,
+                           String modelsSha256) {
+            this.kid = kid;
+            this.engineId = engineId;
+            this.version = version;
+            this.minPhoneVersionCode = minPhoneVersionCode;
+            this.abi = abi;
+            this.entryClass = entryClass;
+            this.dexSha256 = dexSha256;
+            this.nativeSha256 = nativeSha256;
+            this.modelsSha256 = modelsSha256;
+        }
+    }
+
     static final class InstalledPack {
         final String engineId;
         final String version;
@@ -149,6 +211,7 @@ final class ParkingOcrEngine {
         final String packSha256;
         final String dexSha256;
         final String nativeSha256;
+        final String modelsSha256;
         final String entryClass;
         final long installedBytes;
         final long installedAtMs;
@@ -160,6 +223,7 @@ final class ParkingOcrEngine {
                       String packSha256,
                       String dexSha256,
                       String nativeSha256,
+                      String modelsSha256,
                       String entryClass,
                       long installedBytes,
                       long installedAtMs,
@@ -170,6 +234,7 @@ final class ParkingOcrEngine {
             this.packSha256 = packSha256;
             this.dexSha256 = dexSha256;
             this.nativeSha256 = nativeSha256;
+            this.modelsSha256 = modelsSha256;
             this.entryClass = entryClass;
             this.installedBytes = installedBytes;
             this.installedAtMs = installedAtMs;
@@ -230,6 +295,14 @@ final class ParkingOcrEngine {
 
     private ParkingOcrEngine() {}
 
+    static List<String> officialTrustedKeyIds() {
+        return Collections.unmodifiableList(new ArrayList<String>(OFFICIAL_TRUSTED_KEYS.keySet()));
+    }
+
+    static String keyIdFromSpkiDer(byte[] spkiDer) {
+        return sha256Hex(spkiDer).substring(0, 16);
+    }
+
     static ParkingOcrProvider activeProvider() {
         ParkingOcrProvider override = customOverrideProvider;
         return override != null ? override : DEFAULT_ON_DEMAND_PROVIDER;
@@ -268,6 +341,7 @@ final class ParkingOcrEngine {
             String packSha256 = normalizeSha256(meta.optString("packSha256", ""));
             String dexSha256 = normalizeSha256(meta.optString("dexSha256", ""));
             String nativeSha256 = normalizeSha256(meta.optString("nativeSha256", ""));
+            String modelsSha256 = normalizeSha256(meta.optString("modelsSha256", ""));
             String entryClass = meta.optString("entryClass", DEFAULT_ENTRY_CLASS).trim();
             long installedAtMs = meta.optLong("installedAtMs", 0L);
 
@@ -277,6 +351,7 @@ final class ParkingOcrEngine {
                     || packSha256.isEmpty()
                     || dexSha256.isEmpty()
                     || nativeSha256.isEmpty()
+                    || modelsSha256.isEmpty()
                     || !CLASS_NAME_PATTERN.matcher(entryClass).matches()) {
                 return null;
             }
@@ -286,13 +361,17 @@ final class ParkingOcrEngine {
             if (!verifySha256(actualDexSha, dexSha256)) {
                 return null;
             }
-            String actualNativeSha = computeNativeLibsSha256(new File(new File(currentDir, "lib"), abi));
+            String actualNativeSha = computeTreeManifestSha256(new File(new File(currentDir, "lib"), abi));
             if (!verifySha256(actualNativeSha, nativeSha256)) {
+                return null;
+            }
+            String actualModelsSha = computeTreeManifestSha256(new File(currentDir, "models"));
+            if (!verifySha256(actualModelsSha, modelsSha256)) {
                 return null;
             }
             long bytes = directoryBytes(currentDir);
             return new InstalledPack(
-                    engineId, version, abi, packSha256, dexSha256, nativeSha256,
+                    engineId, version, abi, packSha256, dexSha256, nativeSha256, modelsSha256,
                     entryClass, bytes, installedAtMs, currentDir);
         } catch (IOException | JSONException corrupted) {
             return null;
@@ -324,6 +403,144 @@ final class ParkingOcrEngine {
 
     static boolean supportsArm64(String[] deviceAbis) {
         return supportsAbi(deviceAbis, REQUIRED_ABI);
+    }
+
+    /**
+     * Imports a user-selected {@code .ocrpack} stream (e.g. downloaded from Quark Netdisk via SAF),
+     * enforcing offline ECDSA signature verification against the pinned official public key.
+     */
+    static InstalledPack importLocalSignedPack(Context context, InputStream input) throws OcrEngineException {
+        if (context == null) {
+            throw new OcrEngineException(FailureKind.OTHER, "应用上下文不可用");
+        }
+        return installLocalSignedPack(
+                engineRoot(context),
+                input,
+                Build.SUPPORTED_ABIS,
+                BuildConfig.VERSION_CODE,
+                OFFICIAL_TRUSTED_KEYS);
+    }
+
+    static InstalledPack installLocalSignedPack(File rootDir,
+                                                InputStream input,
+                                                String[] deviceAbis,
+                                                int currentPhoneVersionCode,
+                                                Map<String, PublicKey> trustedKeys) throws OcrEngineException {
+        if (rootDir == null || input == null) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "未读取到有效的引擎包文件");
+        }
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            throw new OcrEngineException(FailureKind.OTHER, "无法创建离线识别引擎私有目录");
+        }
+        File tempArchive = new File(rootDir, "import-" + System.nanoTime() + ".ocrpack.part");
+        try {
+            copyBoundedStreamToFile(input, tempArchive, MAX_PACK_BYTES);
+            if (tempArchive.length() < 512L) {
+                throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "所选文件过小或不是有效的 .ocrpack 引擎包");
+            }
+            String packSha = sha256Hex(tempArchive);
+            return extractAndActivatePack(
+                    rootDir,
+                    tempArchive,
+                    packSha,
+                    null,
+                    true,
+                    deviceAbis,
+                    currentPhoneVersionCode,
+                    trustedKeys == null ? OFFICIAL_TRUSTED_KEYS : trustedKeys);
+        } catch (OcrEngineException known) {
+            throw known;
+        } catch (IOException io) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "读取本地引擎包文件失败", io);
+        } finally {
+            if (tempArchive.exists()) {
+                tempArchive.delete();
+            }
+        }
+    }
+
+    static SignedPackManifest verifySignedPackManifest(byte[] envelopeBytes,
+                                                       Map<String, PublicKey> trustedKeys)
+            throws OcrEngineException {
+        if (envelopeBytes == null || envelopeBytes.length == 0
+                || envelopeBytes.length > MAX_SIGNATURE_ENVELOPE_BYTES) {
+            throw new OcrEngineException(
+                    FailureKind.SIGNATURE_INVALID,
+                    "引擎包缺少有效的官方数字签名信封（请确认选择了官方签发的 .ocrpack 文件）");
+        }
+        Map<String, PublicKey> keys = trustedKeys == null ? OFFICIAL_TRUSTED_KEYS : trustedKeys;
+        try {
+            JSONObject envelope = new JSONObject(new String(envelopeBytes, StandardCharsets.UTF_8));
+            Iterator<String> fields = envelope.keys();
+            while (fields.hasNext()) {
+                String field = fields.next();
+                if (!"kid".equals(field) && !"payload".equals(field) && !"signature".equals(field)) {
+                    throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名信封结构无效");
+                }
+            }
+            String kid = envelope.optString("kid", "").trim();
+            String encodedPayload = envelope.optString("payload", "").trim();
+            String encodedSig = envelope.optString("signature", "").trim();
+            if (!kid.matches("[0-9a-f]{16}") || encodedPayload.isEmpty() || encodedSig.isEmpty()) {
+                throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名字段缺失或格式无效");
+            }
+            PublicKey pubKey = keys.get(kid);
+            if (pubKey == null) {
+                throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名密钥不受信任（非官方签发包）");
+            }
+            Base64.Decoder decoder = Base64.getDecoder();
+            byte[] payloadBytes = decoder.decode(encodedPayload);
+            byte[] sigBytes = decoder.decode(encodedSig);
+            if (payloadBytes.length == 0 || !verifyEcdsaSha256(pubKey, payloadBytes, sigBytes)) {
+                throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包官方数字签名校验未通过");
+            }
+
+            JSONObject payload = new JSONObject(new String(payloadBytes, StandardCharsets.UTF_8));
+            if (payload.optInt("schema", -1) != 1) {
+                throw new OcrEngineException(FailureKind.PHONE_UPGRADE_REQUIRED, "不支持的签名引擎包格式版本");
+            }
+            if (!SIGNED_PACK_TYPE.equals(payload.optString("type", ""))) {
+                throw new OcrEngineException(
+                        FailureKind.SIGNATURE_INVALID,
+                        "所选文件不是车位离线识别引擎包（请勿混用 .brandpack 品牌包）");
+            }
+            String engineId = payload.optString("engineId", "").trim();
+            String version = payload.optString("version", "").trim();
+            int minPhone = payload.optInt("minPhoneVersionCode", 1);
+            String abi = payload.optString("abi", REQUIRED_ABI).trim();
+            String entryClass = payload.optString("entryClass", DEFAULT_ENTRY_CLASS).trim();
+            String dexSha = normalizeSha256(payload.optString("dexSha256", ""));
+            String nativeSha = normalizeSha256(payload.optString("nativeSha256", ""));
+            String modelsSha = normalizeSha256(payload.optString("modelsSha256", ""));
+
+            if (!ENGINE_ID_PATTERN.matcher(engineId).matches()
+                    || !VERSION_PATTERN.matcher(version).matches()
+                    || minPhone < 1
+                    || !ABI_PATTERN.matcher(abi).matches()
+                    || !CLASS_NAME_PATTERN.matcher(entryClass).matches()
+                    || dexSha.isEmpty()
+                    || nativeSha.isEmpty()
+                    || modelsSha.isEmpty()) {
+                throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名载荷缺少必要完整性摘要");
+            }
+            return new SignedPackManifest(
+                    kid, engineId, version, minPhone, abi, entryClass, dexSha, nativeSha, modelsSha);
+        } catch (OcrEngineException known) {
+            throw known;
+        } catch (JSONException | IllegalArgumentException malformed) {
+            throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名解析失败", malformed);
+        }
+    }
+
+    private static boolean verifyEcdsaSha256(PublicKey key, byte[] payload, byte[] sigBytes) {
+        try {
+            Signature sig = Signature.getInstance("SHA256withECDSA");
+            sig.initVerify(key);
+            sig.update(payload);
+            return sig.verify(sigBytes);
+        } catch (GeneralSecurityException invalid) {
+            return false;
+        }
     }
 
     static ManifestSpec parseManifest(String jsonText,
@@ -475,7 +692,26 @@ final class ParkingOcrEngine {
         if (!verifySha256(actualArchiveSha, spec.sha256)) {
             throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包 SHA-256 校验未通过");
         }
+        return extractAndActivatePack(
+                rootDir,
+                archiveFile,
+                spec.sha256,
+                spec,
+                false,
+                new String[]{spec.abi},
+                Integer.MAX_VALUE,
+                OFFICIAL_TRUSTED_KEYS);
+    }
 
+    private static InstalledPack extractAndActivatePack(File rootDir,
+                                                        File archiveFile,
+                                                        String verifiedArchiveSha,
+                                                        ManifestSpec onlineSpec,
+                                                        boolean requireSignature,
+                                                        String[] deviceAbis,
+                                                        int currentPhoneVersionCode,
+                                                        Map<String, PublicKey> trustedKeys)
+            throws OcrEngineException {
         if (!rootDir.exists() && !rootDir.mkdirs()) {
             throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎存储目录");
         }
@@ -486,25 +722,79 @@ final class ParkingOcrEngine {
 
         boolean installedOk = false;
         try {
-            unpackVerifiedArchive(archiveFile, stageDir);
+            List<String> extractedFiles = unpackVerifiedArchive(archiveFile, stageDir);
             File dexFile = new File(stageDir, FILE_CLASSES_DEX);
             if (!dexFile.isFile() || dexFile.length() == 0L) {
                 throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎包缺少核心 classes.dex 组件");
             }
             hardenExtractedFilesReadOnly(stageDir);
-            String dexSha = sha256Hex(dexFile);
-            String nativeSha = computeNativeLibsSha256(new File(new File(stageDir, "lib"), spec.abi));
-            long nowMs = System.currentTimeMillis();
+            String actualDexSha = sha256Hex(dexFile);
 
+            File sigFile = new File(stageDir, FILE_SIGNED_MANIFEST);
+            String engineId;
+            String version;
+            String abi;
+            String entryClass;
+            String actualNativeSha;
+            String actualModelsSha;
+
+            if (requireSignature || sigFile.isFile()) {
+                if (!sigFile.isFile()) {
+                    throw new OcrEngineException(
+                            FailureKind.SIGNATURE_INVALID,
+                            "本地导入失败：引擎包缺少官方数字签名（ocr-manifest.sig），仅允许导入官方签发的 .ocrpack");
+                }
+                if (sigFile.length() > MAX_SIGNATURE_ENVELOPE_BYTES) {
+                    throw new OcrEngineException(FailureKind.SIGNATURE_INVALID, "引擎包签名文件超出大小上限");
+                }
+                byte[] sigBytes = readRawBytes(sigFile, MAX_SIGNATURE_ENVELOPE_BYTES);
+                SignedPackManifest signed = verifySignedPackManifest(sigBytes, trustedKeys);
+                if (!supportsAbi(deviceAbis, signed.abi)) {
+                    throw new OcrEngineException(
+                            FailureKind.UNSUPPORTED_ABI,
+                            "当前设备架构不支持该引擎包（需 " + signed.abi + "），请手动输入车位号。");
+                }
+                if (signed.minPhoneVersionCode > currentPhoneVersionCode) {
+                    throw new OcrEngineException(
+                            FailureKind.PHONE_UPGRADE_REQUIRED,
+                            "当前口袋车控版本较旧，请先升级应用后再导入该引擎包。");
+                }
+                validateStrictExtractedPaths(extractedFiles, signed.abi);
+
+                actualNativeSha = computeTreeManifestSha256(new File(new File(stageDir, "lib"), signed.abi));
+                actualModelsSha = computeTreeManifestSha256(new File(stageDir, "models"));
+                if (!verifySha256(actualDexSha, signed.dexSha256)
+                        || !verifySha256(actualNativeSha, signed.nativeSha256)
+                        || !verifySha256(actualModelsSha, signed.modelsSha256)) {
+                    throw new OcrEngineException(
+                            FailureKind.SIGNATURE_INVALID,
+                            "引擎包内部组件与官方签名摘要不一致（文件已损坏或被篡改），已阻止导入");
+                }
+                engineId = signed.engineId;
+                version = signed.version;
+                abi = signed.abi;
+                entryClass = signed.entryClass;
+            } else {
+                validateStrictExtractedPaths(extractedFiles, onlineSpec.abi);
+                engineId = onlineSpec.engineId;
+                version = onlineSpec.version;
+                abi = onlineSpec.abi;
+                entryClass = onlineSpec.entryClass;
+                actualNativeSha = computeTreeManifestSha256(new File(new File(stageDir, "lib"), abi));
+                actualModelsSha = computeTreeManifestSha256(new File(stageDir, "models"));
+            }
+
+            long nowMs = System.currentTimeMillis();
             JSONObject meta = new JSONObject();
             meta.put("schema", 1);
-            meta.put("engineId", spec.engineId);
-            meta.put("version", spec.version);
-            meta.put("abi", spec.abi);
-            meta.put("packSha256", spec.sha256);
-            meta.put("dexSha256", dexSha);
-            meta.put("nativeSha256", nativeSha);
-            meta.put("entryClass", spec.entryClass);
+            meta.put("engineId", engineId);
+            meta.put("version", version);
+            meta.put("abi", abi);
+            meta.put("packSha256", verifiedArchiveSha);
+            meta.put("dexSha256", actualDexSha);
+            meta.put("nativeSha256", actualNativeSha);
+            meta.put("modelsSha256", actualModelsSha);
+            meta.put("entryClass", entryClass);
             meta.put("installedAtMs", nowMs);
             writeUtf8File(new File(stageDir, FILE_INSTALLED_META), meta.toString());
 
@@ -540,46 +830,69 @@ final class ParkingOcrEngine {
         }
     }
 
-    private static String computeNativeLibsSha256(File abiDir) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            if (abiDir != null && abiDir.isDirectory()) {
-                File[] files = abiDir.listFiles();
-                if (files != null && files.length > 0) {
-                    Arrays.sort(files, new Comparator<File>() {
-                        @Override
-                        public int compare(File left, File right) {
-                            return left.getName().compareTo(right.getName());
-                        }
-                    });
-                    byte[] buffer = new byte[16 * 1024];
-                    for (File file : files) {
-                        if (!file.isFile()) continue;
-                        digest.update(file.getName().getBytes(StandardCharsets.UTF_8));
-                        digest.update((byte) 0);
-                        FileInputStream in = new FileInputStream(file);
-                        try {
-                            int n;
-                            while ((n = in.read(buffer)) != -1) {
-                                digest.update(buffer, 0, n);
-                            }
-                        } finally {
-                            in.close();
-                        }
-                    }
-                }
+    private static void validateStrictExtractedPaths(List<String> relativeFiles, String allowedAbi)
+            throws OcrEngineException {
+        String allowedLibPrefix = "lib/" + allowedAbi + "/";
+        for (String path : relativeFiles) {
+            if (FILE_CLASSES_DEX.equals(path) || FILE_SIGNED_MANIFEST.equals(path)) {
+                continue;
             }
-            return toHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
+            if (path.startsWith(allowedLibPrefix)
+                    && path.endsWith(".so")
+                    && path.indexOf('/', allowedLibPrefix.length()) == -1) {
+                continue;
+            }
+            if (path.startsWith("models/")
+                    && !path.endsWith(".dex")
+                    && !path.endsWith(".so")
+                    && !path.endsWith(".apk")
+                    && !path.endsWith(".jar")) {
+                continue;
+            }
+            throw new OcrEngineException(
+                    FailureKind.INTEGRITY_FAILED,
+                    "引擎包包含未授权的文件路径：" + path);
         }
     }
 
-    private static void unpackVerifiedArchive(File archiveFile, File stageDir) throws IOException {
+    /**
+     * Deterministic tree digest: sorts all regular files under {@code root} by relative forward-slash
+     * path and hashes {@code "<relPath>:<fileSha256>\n"} lines in UTF-8. Empty or absent directory
+     * yields SHA-256 of empty bytes ({@code e3b0c442...}).
+     */
+    static String computeTreeManifestSha256(File root) throws IOException {
+        List<String> relPaths = new ArrayList<String>();
+        if (root != null && root.isDirectory()) {
+            collectRelativeFiles(root, "", relPaths);
+            Collections.sort(relPaths);
+        }
+        StringBuilder lines = new StringBuilder();
+        for (String rel : relPaths) {
+            File file = new File(root, rel.replace('/', File.separatorChar));
+            lines.append(rel).append(':').append(sha256Hex(file)).append('\n');
+        }
+        return sha256Hex(lines.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void collectRelativeFiles(File dir, String prefix, List<String> out) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            String rel = prefix.isEmpty() ? child.getName() : (prefix + "/" + child.getName());
+            if (child.isDirectory()) {
+                collectRelativeFiles(child, rel, out);
+            } else if (child.isFile()) {
+                out.add(rel);
+            }
+        }
+    }
+
+    private static List<String> unpackVerifiedArchive(File archiveFile, File stageDir) throws IOException {
         String stageCanonicalPrefix = stageDir.getCanonicalPath() + File.separator;
         int entryCount = 0;
         long totalBytes = 0L;
         byte[] buffer = new byte[16 * 1024];
+        List<String> extractedFiles = new ArrayList<String>();
 
         ZipInputStream zip = new ZipInputStream(new FileInputStream(archiveFile));
         try {
@@ -620,14 +933,16 @@ final class ParkingOcrEngine {
                 } finally {
                     out.close();
                 }
+                extractedFiles.add(rawName);
                 zip.closeEntry();
             }
         } finally {
             zip.close();
         }
-        if (entryCount == 0) {
+        if (extractedFiles.isEmpty()) {
             throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎压缩包为空");
         }
+        return extractedFiles;
     }
 
     private static void validateArchiveEntryName(String name) throws OcrEngineException {
@@ -659,7 +974,7 @@ final class ParkingOcrEngine {
 
     private static Method resolveBridgeMethod(Context appContext, InstalledPack installed) throws Exception {
         String key = installed.version + ":" + installed.dexSha256 + ":"
-                + installed.nativeSha256 + ":" + installed.entryClass;
+                + installed.nativeSha256 + ":" + installed.modelsSha256 + ":" + installed.entryClass;
         synchronized (LOADER_LOCK) {
             CachedBridge current = cachedBridge;
             if (current != null && key.equals(current.key)) {
@@ -681,6 +996,25 @@ final class ParkingOcrEngine {
             Method method = clazz.getMethod("recognize", Context.class, File.class, Bitmap.class);
             cachedBridge = new CachedBridge(key, loader, method);
             return method;
+        }
+    }
+
+    private static void copyBoundedStreamToFile(InputStream input, File target, long maxBytes)
+            throws IOException {
+        FileOutputStream out = new FileOutputStream(target);
+        try {
+            byte[] buffer = new byte[16 * 1024];
+            long total = 0L;
+            int n;
+            while ((n = input.read(buffer)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "所选引擎包超出 24 MB 安全上限");
+                }
+                out.write(buffer, 0, n);
+            }
+        } finally {
+            out.close();
         }
     }
 
@@ -736,7 +1070,7 @@ final class ParkingOcrEngine {
                 if (status == 404) {
                     throw new OcrEngineException(
                             FailureKind.NOT_PUBLISHED_YET,
-                            "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。");
+                            "在线镜像暂未上架引擎包，您可从夸克网盘下载官方 .ocrpack 后点击「本地导入引擎」，或直接手动填写车位号。");
                 }
                 if (status != 200) {
                     throw new IOException("服务器返回 HTTP " + status);
@@ -792,7 +1126,7 @@ final class ParkingOcrEngine {
                 if (status == 404) {
                     throw new OcrEngineException(
                             FailureKind.NOT_PUBLISHED_YET,
-                            "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。");
+                            "在线镜像暂未上架引擎包，您可从夸克网盘下载官方 .ocrpack 后点击「本地导入引擎」，或直接手动填写车位号。");
                 }
                 if (status != 200) {
                     throw new IOException("下载服务器返回 HTTP " + status);
@@ -915,20 +1249,22 @@ final class ParkingOcrEngine {
             case CANCELLED:
                 return "已取消下载离线识别引擎，您可直接手动填写车位号。";
             case NOT_PUBLISHED_YET:
-                return "离线车位识别引擎包正在准备上架中，当前请先使用下方快捷楼层键或手动输入车位号。";
+                return "在线镜像暂未上架引擎包，您可从夸克网盘下载官方 .ocrpack 后点击「本地导入引擎」，或直接手动填写车位号。";
             case UNSUPPORTED_ABI:
                 return "当前设备架构不支持离线识别引擎（需 64 位 arm64-v8a），请手动输入车位号。";
             case PHONE_UPGRADE_REQUIRED:
-                return "当前口袋车控版本较旧，请先更新应用后再下载离线识别引擎。";
+                return "当前口袋车控版本较旧，请先更新应用后再使用该离线识别引擎。";
+            case SIGNATURE_INVALID:
+                return "引擎包官方数字签名校验未通过，仅允许导入官方签发的 .ocrpack 文件。";
             case INTEGRITY_FAILED:
-                return "离线识别引擎包完整性校验未通过，已清理临时文件，请稍后重试或手动输入车位号。";
+                return "离线识别引擎包完整性校验未通过，已清理临时文件，请重新获取或手动输入车位号。";
             case OFFLINE_OR_TIMEOUT:
-                return "当前网络不可用（地库信号较弱），暂无法下载离线识别引擎。请先手动填写车位号，回到地面联网后可随时重试。";
+                return "当前网络不可用（地库信号较弱），您可先手动填写车位号，或导入已下载到本机的 .ocrpack 引擎包。";
             default:
                 String detail = failure == null || failure.getMessage() == null ? "" : failure.getMessage().trim();
                 return detail.isEmpty()
-                        ? "暂无法准备离线识别引擎，请重试或手动输入车位号。"
-                        : "离线识别引擎准备失败（" + detail + "），请重试或手动输入车位号。";
+                        ? "暂无法准备离线识别引擎，请重试、本地导入或手动输入车位号。"
+                        : "离线识别引擎准备失败（" + detail + "），请重试、本地导入或手动输入车位号。";
         }
     }
 
@@ -954,6 +1290,14 @@ final class ParkingOcrEngine {
         return MessageDigest.isEqual(
                 actual.getBytes(StandardCharsets.US_ASCII),
                 expected.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    static String sha256Hex(byte[] data) {
+        try {
+            return toHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
     }
 
     static String sha256Hex(File file) throws IOException {
@@ -1032,7 +1376,7 @@ final class ParkingOcrEngine {
         }
     }
 
-    private static String readUtf8File(File file, int maxBytes) throws IOException {
+    private static byte[] readRawBytes(File file, int maxBytes) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         FileInputStream in = new FileInputStream(file);
         try {
@@ -1047,7 +1391,11 @@ final class ParkingOcrEngine {
         } finally {
             in.close();
         }
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        return out.toByteArray();
+    }
+
+    private static String readUtf8File(File file, int maxBytes) throws IOException {
+        return new String(readRawBytes(file, maxBytes), StandardCharsets.UTF_8);
     }
 
     private static void writeUtf8File(File file, String text) throws IOException {

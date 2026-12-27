@@ -6,12 +6,21 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -26,13 +35,160 @@ import static org.junit.Assert.fail;
 
 /**
  * 纯 Java 8 单元测试（禁用 Java 9+ API 与 Robolectric）：
- * 覆盖按需离线 OCR 资源包清单解析、域名白名单、SHA-256 强校验、Android 14+ 只读 DEX/SO 加固、
- * Zip-Slip 越界拦截、缓存卸载清理与地库离线/404 降级文案。
+ * 覆盖按需离线 OCR 资源包在线清单解析、夸克网盘本地 .ocrpack 手动导入离线 ECDSA 公钥验签、
+ * SHA-256 强校验、Android 14+ 只读 DEX/SO 加固、Zip-Slip 越界拦截与缓存清理。
  */
 public class ParkingOcrOnDemandTest {
 
     @Rule
     public final TemporaryFolder temp = new TemporaryFolder();
+
+    @Test
+    public void officialPinnedPublicKeyMatchesUnifiedBrandPackSigningKeyId() {
+        assertEquals(Collections.singletonList("50d365f3cdc03364"),
+                ParkingOcrEngine.officialTrustedKeyIds());
+    }
+
+    @Test
+    public void localManualImportVerifiesEcdsaSignatureAndRejectsUnsignedOrTamperedPacks() throws Exception {
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC");
+        keyGen.initialize(256);
+        KeyPair trustedPair = keyGen.generateKeyPair();
+        String trustedKid = ParkingOcrEngine.keyIdFromSpkiDer(trustedPair.getPublic().getEncoded());
+        Map<String, PublicKey> trustedMap = Collections.singletonMap(trustedKid, trustedPair.getPublic());
+
+        KeyPair attackerPair = keyGen.generateKeyPair();
+        String attackerKid = ParkingOcrEngine.keyIdFromSpkiDer(attackerPair.getPublic().getEncoded());
+
+        byte[] dexBytes = fakePayload("DEX_BYTECODE_STUB_", 120);
+        byte[] soBytes = fakePayload("ELF_ARM64_SO_", 200);
+        byte[] modelBytes = fakePayload("NCNN_DET_MODEL_", 150);
+
+        String dexSha = ParkingOcrEngine.sha256Hex(dexBytes);
+        String nativeSha = ParkingOcrEngine.sha256Hex(
+                ("librapidocr.so:" + ParkingOcrEngine.sha256Hex(soBytes) + "\n").getBytes(StandardCharsets.UTF_8));
+        String modelsSha = ParkingOcrEngine.sha256Hex(
+                ("ch_PP-OCRv4_det.param:" + ParkingOcrEngine.sha256Hex(modelBytes) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+
+        JSONObject signedPayload = new JSONObject()
+                .put("schema", 1)
+                .put("type", ParkingOcrEngine.SIGNED_PACK_TYPE)
+                .put("engineId", "rapidocr-ncnn-zh")
+                .put("version", "1.0.0")
+                .put("minPhoneVersionCode", 242)
+                .put("abi", "arm64-v8a")
+                .put("entryClass", ParkingOcrEngine.DEFAULT_ENTRY_CLASS)
+                .put("dexSha256", dexSha)
+                .put("nativeSha256", nativeSha)
+                .put("modelsSha256", modelsSha);
+
+        byte[] validSigEnvelope = signEnvelope(trustedKid, trustedPair.getPrivate(), signedPayload);
+
+        // 1. Valid ECDSA-signed .ocrpack imports cleanly from local stream (Quark Netdisk SAF flow)
+        File rootDir = temp.newFolder("local-import-root");
+        Map<String, byte[]> validZipEntries = new LinkedHashMap<String, byte[]>();
+        validZipEntries.put(ParkingOcrEngine.FILE_SIGNED_MANIFEST, validSigEnvelope);
+        validZipEntries.put("classes.dex", dexBytes);
+        validZipEntries.put("lib/arm64-v8a/librapidocr.so", soBytes);
+        validZipEntries.put("models/ch_PP-OCRv4_det.param", modelBytes);
+        byte[] validPackBytes = buildZipBytes(validZipEntries);
+
+        ParkingOcrEngine.InstalledPack imported = ParkingOcrEngine.installLocalSignedPack(
+                rootDir,
+                new ByteArrayInputStream(validPackBytes),
+                new String[]{"arm64-v8a"},
+                242,
+                trustedMap);
+        assertNotNull(imported);
+        assertEquals("1.0.0", imported.version);
+        assertFalse("classes.dex must be hardened read-only", imported.dexFile().canWrite());
+        assertFalse("native .so must be hardened read-only",
+                new File(imported.nativeLibDir(), "librapidocr.so").canWrite());
+        assertNotNull(ParkingOcrEngine.readInstalled(rootDir));
+
+        // 2. Unsigned pack (missing ocr-manifest.sig) MUST be rejected during local manual import
+        File unsignedRoot = temp.newFolder("unsigned-import-root");
+        Map<String, byte[]> unsignedEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
+        unsignedEntries.remove(ParkingOcrEngine.FILE_SIGNED_MANIFEST);
+        try {
+            ParkingOcrEngine.installLocalSignedPack(
+                    unsignedRoot,
+                    new ByteArrayInputStream(buildZipBytes(unsignedEntries)),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            fail("Unsigned local .ocrpack must be rejected");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.SIGNATURE_INVALID, expected.kind);
+        }
+        assertNull(ParkingOcrEngine.readInstalled(unsignedRoot));
+
+        // 3. Attacker-signed pack MUST be rejected
+        Map<String, byte[]> attackerEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
+        attackerEntries.put(
+                ParkingOcrEngine.FILE_SIGNED_MANIFEST,
+                signEnvelope(attackerKid, attackerPair.getPrivate(), signedPayload));
+        try {
+            ParkingOcrEngine.installLocalSignedPack(
+                    unsignedRoot,
+                    new ByteArrayInputStream(buildZipBytes(attackerEntries)),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            fail("Attacker-signed .ocrpack must be rejected");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.SIGNATURE_INVALID, expected.kind);
+        }
+
+        // 4. Domain separation: a signed .brandpack payload (wrong type) MUST be rejected
+        JSONObject brandLikePayload = new JSONObject(signedPayload.toString()).put("type", "brand-pack");
+        Map<String, byte[]> wrongTypeEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
+        wrongTypeEntries.put(
+                ParkingOcrEngine.FILE_SIGNED_MANIFEST,
+                signEnvelope(trustedKid, trustedPair.getPrivate(), brandLikePayload));
+        try {
+            ParkingOcrEngine.installLocalSignedPack(
+                    unsignedRoot,
+                    new ByteArrayInputStream(buildZipBytes(wrongTypeEntries)),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            fail("Non-parking-ocr-pack envelope must be rejected");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.SIGNATURE_INVALID, expected.kind);
+        }
+
+        // 5. Tampered model or DEX inside an otherwise validly signed pack MUST be rejected
+        Map<String, byte[]> tamperedModelEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
+        tamperedModelEntries.put("models/ch_PP-OCRv4_det.param", fakePayload("TAMPERED_MODEL_", 150));
+        try {
+            ParkingOcrEngine.installLocalSignedPack(
+                    unsignedRoot,
+                    new ByteArrayInputStream(buildZipBytes(tamperedModelEntries)),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            fail("Tampered model inside signed .ocrpack must be rejected");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.SIGNATURE_INVALID, expected.kind);
+        }
+
+        // 6. Unauthorized extra file path inside signed pack MUST be rejected
+        Map<String, byte[]> extraFileEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
+        extraFileEntries.put("unexpected/evil.sh", fakePayload("EXTRA_", 20));
+        try {
+            ParkingOcrEngine.installLocalSignedPack(
+                    unsignedRoot,
+                    new ByteArrayInputStream(buildZipBytes(extraFileEntries)),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            fail("Unauthorized file path inside .ocrpack must be rejected");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.INTEGRITY_FAILED, expected.kind);
+        }
+    }
 
     @Test
     public void manifestParsingSelectsMatchingArm64AbiAndEnforcesTrustedHttpsHosts() throws Exception {
@@ -56,7 +212,6 @@ public class ParkingOcrOnDemandTest {
         assertEquals(validSha, spec.sha256);
         assertEquals(ParkingOcrEngine.DEFAULT_ENTRY_CLASS, spec.entryClass);
 
-        // 32-bit-only device rejects arm64-v8a pack with UNSUPPORTED_ABI
         try {
             ParkingOcrEngine.parseManifest(manifest.toString(), new String[]{"armeabi-v7a"}, 242);
             fail("Expected UNSUPPORTED_ABI for 32-bit-only device");
@@ -64,7 +219,6 @@ public class ParkingOcrOnDemandTest {
             assertEquals(ParkingOcrEngine.FailureKind.UNSUPPORTED_ABI, expected.kind);
         }
 
-        // Older phone versionCode rejects pack requiring newer client
         try {
             ParkingOcrEngine.parseManifest(manifest.toString(), new String[]{"arm64-v8a"}, 241);
             fail("Expected PHONE_UPGRADE_REQUIRED");
@@ -72,7 +226,6 @@ public class ParkingOcrOnDemandTest {
             assertEquals(ParkingOcrEngine.FailureKind.PHONE_UPGRADE_REQUIRED, expected.kind);
         }
 
-        // Oversized pack (>= 25 MiB Cloudflare Pages limit) must be rejected
         JSONObject oversized = new JSONObject(manifest.toString()).put("size", 25L * 1024L * 1024L);
         try {
             ParkingOcrEngine.parseManifest(oversized.toString(), new String[]{"arm64-v8a"}, 242);
@@ -81,7 +234,6 @@ public class ParkingOcrOnDemandTest {
             assertEquals(ParkingOcrEngine.FailureKind.INTEGRITY_FAILED, expected.kind);
         }
 
-        // Untrusted host or plain HTTP must be rejected
         for (String badUrl : new String[]{
                 "http://car.otrong.com/ocr/v1.0.0/pack.ocrpack",
                 "https://evil.example.com/ocr/pack.ocrpack",
@@ -148,7 +300,6 @@ public class ParkingOcrOnDemandTest {
                 "https://car.otrong.com/ocr/v1.0.0/sample.ocrpack",
                 ParkingOcrEngine.DEFAULT_ENTRY_CLASS);
 
-        // Wrong SHA-256 must fail and leave no installed state
         ParkingOcrEngine.ManifestSpec wrongShaSpec = new ParkingOcrEngine.ManifestSpec(
                 "rapidocr-ncnn-zh",
                 "1.0.0",
@@ -166,7 +317,6 @@ public class ParkingOcrOnDemandTest {
         }
         assertNull(ParkingOcrEngine.readInstalled(rootDir));
 
-        // Matching SHA-256 installs cleanly and marks classes.dex & .so read-only (Android 14+ targetSdk 35 W^X)
         ParkingOcrEngine.InstalledPack installed =
                 ParkingOcrEngine.installVerifiedPack(rootDir, validSpec, archive);
         assertNotNull(installed);
@@ -179,7 +329,6 @@ public class ParkingOcrOnDemandTest {
         assertFalse("native .so must be hardened read-only", soFile.canWrite());
         assertTrue(new File(installed.modelsDir(), "ch_PP-OCRv4_det.param").isFile());
 
-        // Post-install tampering of native .so or classes.dex invalidates readInstalled()
         soFile.setWritable(true);
         FileOutputStream corrupt = new FileOutputStream(soFile);
         try {
@@ -190,7 +339,6 @@ public class ParkingOcrOnDemandTest {
         assertNull("Tampered native library must fail integrity re-verification",
                 ParkingOcrEngine.readInstalled(rootDir));
 
-        // Re-install and test cache cleanup
         ParkingOcrEngine.InstalledPack reinstalled =
                 ParkingOcrEngine.installVerifiedPack(rootDir, validSpec, archive);
         assertNotNull(reinstalled);
@@ -232,7 +380,6 @@ public class ParkingOcrOnDemandTest {
         assertFalse(escapeTarget.exists());
         assertNull(ParkingOcrEngine.readInstalled(rootDir));
 
-        // Pack without classes.dex must also be rejected
         File noDexZip = new File(temp.getRoot(), "nodex.ocrpack");
         Map<String, byte[]> modelOnly = new LinkedHashMap<String, byte[]>();
         modelOnly.put("models/only.bin", fakePayload("MODEL_ONLY_", 200));
@@ -256,23 +403,39 @@ public class ParkingOcrOnDemandTest {
     }
 
     @Test
-    public void failureClassificationProvidesGarageFriendlyGuidance() {
+    public void failureClassificationProvidesGarageAndQuarkImportGuidance() {
         assertEquals(ParkingOcrEngine.FailureKind.OFFLINE_OR_TIMEOUT,
                 ParkingOcrEngine.classifyFailure(new UnknownHostException("car.otrong.com")));
         assertEquals(ParkingOcrEngine.FailureKind.OFFLINE_OR_TIMEOUT,
                 ParkingOcrEngine.classifyFailure(new SocketTimeoutException("Read timed out")));
         assertTrue(ParkingOcrEngine.describeFailure(new UnknownHostException("car.otrong.com"))
-                .contains("地库信号较弱"));
+                .contains(".ocrpack"));
 
         IOException notPublished = new IOException("下载服务器返回 HTTP 404");
         assertEquals(ParkingOcrEngine.FailureKind.NOT_PUBLISHED_YET,
                 ParkingOcrEngine.classifyFailure(notPublished));
-        assertTrue(ParkingOcrEngine.describeFailure(notPublished).contains("准备上架"));
+        assertTrue(ParkingOcrEngine.describeFailure(notPublished).contains("夸克网盘"));
 
         ParkingOcrEngine.OcrEngineException cancelled = new ParkingOcrEngine.OcrEngineException(
                 ParkingOcrEngine.FailureKind.CANCELLED, "");
         assertTrue(ParkingOcrEngine.describeFailure(cancelled).contains("已取消下载"));
         assertEquals("7.5 MB", ParkingOcrEngine.formatSizeMb((long) (7.5 * 1024 * 1024)));
+    }
+
+    private static byte[] signEnvelope(String kid, PrivateKey privateKey, JSONObject payloadJson)
+            throws Exception {
+        byte[] payloadBytes = payloadJson.toString().getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign(privateKey);
+        signer.update(payloadBytes);
+        byte[] sigBytes = signer.sign();
+
+        Base64.Encoder encoder = Base64.getEncoder();
+        JSONObject envelope = new JSONObject()
+                .put("kid", kid)
+                .put("payload", encoder.encodeToString(payloadBytes))
+                .put("signature", encoder.encodeToString(sigBytes));
+        return envelope.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] fakePayload(String prefix, int repeats) {
@@ -283,8 +446,9 @@ public class ParkingOcrOnDemandTest {
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static void writeZip(File out, Map<String, byte[]> entries) throws IOException {
-        ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(out));
+    private static byte[] buildZipBytes(Map<String, byte[]> entries) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ZipOutputStream zip = new ZipOutputStream(out);
         try {
             for (Map.Entry<String, byte[]> item : entries.entrySet()) {
                 ZipEntry entry = new ZipEntry(item.getKey());
@@ -294,6 +458,16 @@ public class ParkingOcrOnDemandTest {
             }
         } finally {
             zip.close();
+        }
+        return out.toByteArray();
+    }
+
+    private static void writeZip(File out, Map<String, byte[]> entries) throws IOException {
+        FileOutputStream fos = new FileOutputStream(out);
+        try {
+            fos.write(buildZipBytes(entries));
+        } finally {
+            fos.close();
         }
     }
 }
