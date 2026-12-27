@@ -172,8 +172,9 @@ final class LedgerScreen {
         ui.add(homePanel, summaryTile, 10);
 
         homeEntries = ui.column();
-        ui.add(homePanel, homeEntries, 8);
-        homeEmpty = ui.text("正在加载账目…", 12.8f, LedgerUi.Tone.MUTED, false);
+        homeEntries.setVisibility(View.GONE);
+        homeEmpty = ui.text("", 12.2f, LedgerUi.Tone.MUTED, false);
+        homeEmpty.setVisibility(View.GONE);
         ui.add(homePanel, homeEmpty, 4);
         homePanel.setVisibility(View.GONE);
 
@@ -556,15 +557,7 @@ final class LedgerScreen {
             homeAllTotal.setText(money(summary.allCents()) + " · "
                     + ui.activity.getString(R.string.ledger_display_count, summary.allCount()));
             homeEntries.removeAllViews();
-            for (LedgerEntry entry : summary.recent()) {
-                if (homeEntries.getChildCount() > 0) ui.divider(homeEntries);
-                TransactionRow row = new TransactionRow(false);
-                row.bind(entry);
-                ui.clickable(row.root, 12, () -> showReceiptSheet(entry));
-                ui.add(homeEntries, row.root, 0);
-            }
-            homeEmpty.setText("还没有账目，点右上角「快记充电」或右下角「＋」记一笔");
-            homeEmpty.setVisibility(summary.recent().isEmpty() ? View.VISIBLE : View.GONE);
+            homeEmpty.setVisibility(View.GONE);
         }, message -> {
             if (request == homeRequest) {
                 homeEmpty.setText(message);

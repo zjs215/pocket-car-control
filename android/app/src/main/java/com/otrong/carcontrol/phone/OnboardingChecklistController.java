@@ -69,9 +69,12 @@ final class OnboardingChecklistController {
     private final Actions actions;
 
     private boolean forceShownThisSession;
+    private Boolean userExpandedOverride;
     private ChecklistState lastRawState;
     private LinearLayout cardView;
+    private LinearLayout stepsContainer;
     private TextView headerTitle;
+    private TextView toggleExpandAction;
     private TextView dismissAction;
     private TextView standalonePhoneLink;
     private final TextView[] stepBadges = new TextView[4];
@@ -181,21 +184,37 @@ final class OnboardingChecklistController {
         return completedCount < 4;
     }
 
+    static boolean shouldAutoCollapseSteps(
+            boolean step1BrandDone,
+            boolean step2WidgetControlDone,
+            boolean forceShown,
+            Boolean userExpandedOverride) {
+        if (forceShown) return false;
+        if (userExpandedOverride != null) return !userExpandedOverride.booleanValue();
+        return step1BrandDone && step2WidgetControlDone;
+    }
+
     LinearLayout buildCard() {
         cardView = ui.panel();
         LinearLayout header = ui.row();
-        headerTitle = ui.text("新手快速激活 · 0/4", 16, PhoneUiKit.INK, true);
+        headerTitle = ui.text("新手快速激活 · 0/4", 15, PhoneUiKit.INK, true);
+        headerTitle.setOnClickListener(view -> toggleStepsExpanded());
         header.addView(headerTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        dismissAction = ui.text("收起", 13, PhoneUiKit.MINT, false);
-        dismissAction.setPadding(ui.dp(10), ui.dp(6), ui.dp(4), ui.dp(6));
+        toggleExpandAction = ui.text("展开", 13, PhoneUiKit.MINT, true);
+        toggleExpandAction.setPadding(ui.dp(8), ui.dp(6), ui.dp(6), ui.dp(6));
+        toggleExpandAction.setOnClickListener(view -> toggleStepsExpanded());
+        header.addView(toggleExpandAction);
+        dismissAction = ui.text("收起", 13, PhoneUiKit.MUTED, false);
+        dismissAction.setPadding(ui.dp(8), ui.dp(6), ui.dp(4), ui.dp(6));
         dismissAction.setOnClickListener(view -> dismiss());
         header.addView(dismissAction);
         ui.add(cardView, header, 0);
 
+        stepsContainer = ui.column();
         TextView hint = ui.text(
                 "完成前 3 步即可独立使用纯手机座舱、下拉快捷磁贴、NFC 贴纸与能量账本；有手表 / 手环可继续第 4 步（设置页可重开）",
                 12, PhoneUiKit.MUTED, false);
-        ui.add(cardView, hint, 3);
+        ui.add(stepsContainer, hint, 3);
 
         String[] titles = {
                 "1. 选择车辆品牌",
@@ -232,18 +251,19 @@ final class OnboardingChecklistController {
             ui.add(col, sub, 2);
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
 
-            ui.add(cardView, row, i == 0 ? 10 : 6);
+            ui.add(stepsContainer, row, i == 0 ? 10 : 6);
         }
 
         standalonePhoneLink = ui.text(STANDALONE_PHONE_ACTION_TEXT, 12, PhoneUiKit.MINT, false);
         standalonePhoneLink.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(2));
         standalonePhoneLink.setOnClickListener(v -> markStandalonePhoneConfirmed());
-        ui.add(cardView, standalonePhoneLink, 6);
+        ui.add(stepsContainer, standalonePhoneLink, 6);
 
         TextView videoLink = ui.text(SocialFollowHub.ONBOARDING_VIDEO_LINK_TEXT, 12, PhoneUiKit.MINT, false);
         videoLink.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(2));
         videoLink.setOnClickListener(v -> actions.openVideoTutorials());
-        ui.add(cardView, videoLink, 2);
+        ui.add(stepsContainer, videoLink, 2);
+        ui.add(cardView, stepsContainer, 0);
         cardView.setVisibility(View.GONE);
         return cardView;
     }
@@ -255,8 +275,18 @@ final class OnboardingChecklistController {
 
     boolean isForceShown() { return forceShownThisSession; }
 
+    private void toggleStepsExpanded() {
+        if (stepsContainer == null) return;
+        boolean currentlyCollapsed = stepsContainer.getVisibility() == View.GONE;
+        userExpandedOverride = Boolean.valueOf(currentlyCollapsed);
+        if (lastRawState != null) {
+            refresh(lastRawState);
+        }
+    }
+
     void reopenFromSettings() {
         forceShownThisSession = true;
+        userExpandedOverride = Boolean.TRUE;
         if (prefs != null) {
             prefs.edit().putBoolean(KEY_ONBOARDING_DISMISSED, false).apply();
         }
@@ -295,9 +325,22 @@ final class OnboardingChecklistController {
             return;
         }
         cardView.setVisibility(View.VISIBLE);
+        boolean collapsed = shouldAutoCollapseSteps(
+                effective.step1BrandDone(),
+                effective.step2WidgetControlDone(),
+                forceShownThisSession,
+                userExpandedOverride);
         headerTitle.setText(effective.completedCount() >= 4
                 ? "新手激活与保活体检 · 已全部就绪 (4/4)"
                 : "新手快速激活 · 已完成 " + effective.completedCount() + "/4");
+        if (stepsContainer != null) {
+            stepsContainer.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        }
+        if (toggleExpandAction != null) {
+            boolean showToggle = collapsed || (effective.step1BrandDone() && effective.step2WidgetControlDone());
+            toggleExpandAction.setVisibility(showToggle ? View.VISIBLE : View.GONE);
+            toggleExpandAction.setText(collapsed ? "展开" : "折叠");
+        }
         dismissAction.setText(effective.completedCount() >= 4 ? "完成收起" : "收起");
         if (standalonePhoneLink != null) {
             standalonePhoneLink.setVisibility(effective.step4ChannelDone() ? View.GONE : View.VISIBLE);
