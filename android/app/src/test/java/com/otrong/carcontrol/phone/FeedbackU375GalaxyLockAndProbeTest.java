@@ -192,7 +192,7 @@ public final class FeedbackU375GalaxyLockAndProbeTest {
             }
         }
         assertNotNull("PhoneCockpitCard.java must exist", cardFile);
-        String src = new String(Files.readAllBytes(cardFile.toPath()), StandardCharsets.UTF_8);
+        String src = new String(Files.readAllBytes(cardFile.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n");
 
         int ctorStart = src.indexOf("PhoneCockpitCard(\n            Context context,");
         assertTrue("PhoneCockpitCard constructor must exist", ctorStart >= 0);
