@@ -248,9 +248,9 @@ final class WidgetIcons {
                 return matchJinjianRendered(image, drawable);
             }
             if ("XPENG".equals(config.id)) {
-                Match digestMatch = matchRenderedDigest16(drawable, XPENG_WIDE_V2_DIGEST16, true);
-                if (digestMatch != null) return digestMatch;
-                return matchXpengSupplementalUnlock(resources, drawable);
+                Match supplemental = matchXpengSupplementalUnlock(resources, drawable);
+                if (supplemental != null) return supplemental;
+                return matchRenderedXpengWideV2(drawable);
             }
             return null;
         }
@@ -267,7 +267,7 @@ final class WidgetIcons {
         if (resources == null || drawable == null) return null;
         String[] unlockNames = {"unlock", "unlock_light", "unlock_night"};
         String[] excludeNames = {
-                "car_unlock_open", "car_unlock_open_light", "car_unlock_open_night",
+                "car_unlock_open", "car_unlock_open_light", "car_unlock_open_night", "car_unlock",
                 "car_lock_close", "car_lock_close_light", "car_lock_close_night",
                 "unlock_dis", "unlock_disable"
         };
@@ -454,6 +454,56 @@ final class WidgetIcons {
 
     static Match matchYadeaVehicleDigest16(String digest16) {
         return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
+    }
+
+    private static final int XPENG_MIN_OPAQUE_ALPHA = 64;
+    private static final int XPENG_GREEN_UNLOCK_MIN_AVG_EXCESS = 12;
+
+    private static Match matchRenderedXpengWideV2(Drawable drawable) {
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            return matchXpengWideV2Pixels(pixels);
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchXpengWideV2Pixels(int[] pixels48) {
+        if (pixels48 == null || pixels48.length != DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE) {
+            return null;
+        }
+        String digest16 = SnapshotRedactor.computeIconDigest16(pixels48);
+        Match base = matchXpengWideV2Digest16(digest16);
+        if (base == null) return null;
+        // XPeng WideV2 stateful single-button UNLOCKED (ic_widget_car_unlock_open -> tap to LOCK) renders in vivid
+        // green (avg G - max(R, B) ~ +42), whereas dual-button stateless UNLOCK (ic_widget_unlock -> tap to UNLOCK)
+        // shares the exact 16x16 open-padlock silhouette/dHash in monochrome black (day, excess ~ +1.2) or gray
+        // (night, excess ~ 0.0). Guard by green chroma so monochrome ic_widget_unlock never inverts to LOCK, even
+        // when customized without a companion closed-padlock tile or rendered across widget/system day-night themes.
+        if (base.action() == CarAction.LOCK
+                && base.direction() == ControlDirection.LOCK
+                && !isVividGreenXpengOpenPadlock(pixels48)) {
+            return XPENG_SUPPLEMENTAL_UNLOCK_MATCH;
+        }
+        return base;
+    }
+
+    static boolean isVividGreenXpengOpenPadlock(int[] pixels) {
+        if (pixels == null || pixels.length == 0) return false;
+        long greenExcessSum = 0L;
+        int opaqueCount = 0;
+        for (int p : pixels) {
+            int a = (p >>> 24) & 0xff;
+            if (a < XPENG_MIN_OPAQUE_ALPHA) continue;
+            int r = (p >>> 16) & 0xff;
+            int g = (p >>> 8) & 0xff;
+            int b = p & 0xff;
+            greenExcessSum += g - Math.max(r, b);
+            opaqueCount++;
+        }
+        return opaqueCount > 0 && greenExcessSum >= (long) opaqueCount * XPENG_GREEN_UNLOCK_MIN_AVG_EXCESS;
     }
 
     static Match matchXpengWideV2Digest16(String digest16) {

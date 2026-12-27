@@ -269,4 +269,101 @@ public final class FeedbackBatch2TriageFixesTest {
         assertFalse(GalaxyWidgets.hasDualDirectionalLockButtons(xpeng, Collections.singletonList(closedBtn)));
         assertNull(GalaxyWidgets.resolveDualLockSlotDirection(xpeng, null));
     }
+
+    private static String readMainSourceUtf8(String fileName) throws Exception {
+        String[] candidates = {
+                "src/main/java/com/otrong/carcontrol/phone/" + fileName,
+                "app/src/main/java/com/otrong/carcontrol/phone/" + fileName,
+                "android/app/src/main/java/com/otrong/carcontrol/phone/" + fileName
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            Path p = Paths.get(candidates[i]);
+            if (Files.isRegularFile(p)) {
+                return new String(Files.readAllBytes(p), java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
+        throw new IllegalStateException("Source not found: " + fileName);
+    }
+
+    private static int[] buildPadlockPixelsFromDigest16(String alphaHex64, int baseR, int baseG, int baseB) {
+        int[] pixels = new int[48 * 48];
+        for (int cy = 0; cy < 16; cy++) {
+            int rowMask = Integer.parseInt(alphaHex64.substring(cy * 4, cy * 4 + 4), 16);
+            for (int cx = 0; cx < 16; cx++) {
+                boolean opaque = ((rowMask >>> (15 - cx)) & 1) != 0;
+                if (!opaque) continue;
+                for (int dy = 0; dy < 3; dy++) {
+                    for (int dx = 0; dx < 3; dx++) {
+                        int y = cy * 3 + dy;
+                        int x = cx * 3 + dx;
+                        pixels[y * 48 + x] = (0xE4 << 24) | ((baseR & 0xFF) << 16)
+                                | ((baseG & 0xFF) << 8) | (baseB & 0xFF);
+                    }
+                }
+            }
+        }
+        return pixels;
+    }
+
+    @Test
+    public void xpengApkAudit_monochromeOpenPadlockResolvesToStatelessUnlockEvenWithoutClosedCompanion() throws Exception {
+        // 1. Source priority guard: matchXpengSupplementalUnlock must run BEFORE matchRenderedXpengWideV2
+        // so live R.drawable.ic_widget_unlock is never shadowed by digest16 collision with car_unlock_open.
+        String widgetIconsSrc = readMainSourceUtf8("WidgetIcons.java");
+        int xpengBlock = widgetIconsSrc.indexOf("if (\"XPENG\".equals(config.id))");
+        assertTrue("XPENG block missing in WidgetIcons.identify", xpengBlock > 0);
+        int supplementalCall = widgetIconsSrc.indexOf("matchXpengSupplementalUnlock(resources, drawable)", xpengBlock);
+        int renderedFallbackCall = widgetIconsSrc.indexOf("matchRenderedXpengWideV2(drawable)", xpengBlock);
+        assertTrue("Supplemental unlock must precede rendered digest fallback",
+                supplementalCall > xpengBlock && renderedFallbackCall > supplementalCall);
+
+        // 2. Rendered pixel chroma guard on the shared open-padlock silhouette (ic_widget_unlock vs ic_widget_car_unlock_open):
+        String openAlpha = "000000000000007000d8008800800ff00810099009900ff00ff0000000000000";
+        String closedAlpha = "000000000000018003c0024002400ff00810099009900ff00ff0000000000000";
+
+        int[] dayStatelessUnlock = buildPadlockPixelsFromDigest16(openAlpha, 24, 25, 22);
+        int[] nightStatelessUnlock = buildPadlockPixelsFromDigest16(openAlpha, 204, 204, 204);
+        int[] statefulGreenUnlocked = buildPadlockPixelsFromDigest16(openAlpha, 140, 182, 84);
+        int[] closedPadlock = buildPadlockPixelsFromDigest16(closedAlpha, 24, 25, 22);
+
+        assertFalse(WidgetIcons.isVividGreenXpengOpenPadlock(dayStatelessUnlock));
+        assertFalse(WidgetIcons.isVividGreenXpengOpenPadlock(nightStatelessUnlock));
+        assertTrue(WidgetIcons.isVividGreenXpengOpenPadlock(statefulGreenUnlocked));
+
+        assertEquals(WidgetIcons.XPENG_SUPPLEMENTAL_UNLOCK_MATCH,
+                WidgetIcons.matchXpengWideV2Pixels(dayStatelessUnlock));
+        assertEquals(WidgetIcons.XPENG_SUPPLEMENTAL_UNLOCK_MATCH,
+                WidgetIcons.matchXpengWideV2Pixels(nightStatelessUnlock));
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
+                WidgetIcons.matchXpengWideV2Pixels(statefulGreenUnlocked));
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                WidgetIcons.matchXpengWideV2Pixels(closedPadlock));
+
+        // 3. Customized 4-slot P7(E28)/G3/G3i card keeping ONLY stateless ic_widget_unlock without closed padlock:
+        BrandConfig xpeng = new BrandConfig(loadVerifiedXpengPack());
+        Map<String, WidgetIcons.Match> icons = xpeng.controls.icons();
+        WidgetTree.Button bleBtn = new WidgetTree.Button(
+                null, "ic_widget_1", "fp_ble", null, "", "", null, null);
+        WidgetTree.Button loneStatelessUnlockBtn = new WidgetTree.Button(
+                null, "ic_widget_2", "fp_unlock", null, "解锁", "",
+                WidgetIcons.matchXpengWideV2Pixels(dayStatelessUnlock), null);
+        WidgetTree.Button coolBtn = new WidgetTree.Button(
+                null, "ic_widget_3", "fp_cool", null, "极速降温", "", icons.get("air_cool_close"), null);
+        WidgetTree.Button trunkBtn = new WidgetTree.Button(
+                null, "ic_widget_4", "fp_trunk", null, "后备箱", "", icons.get("trunk_close"), null);
+
+        List<WidgetTree.Button> customizedLoneUnlockButtons = Arrays.asList(
+                bleBtn, loneStatelessUnlockBtn, coolBtn, trunkBtn);
+        assertFalse(GalaxyWidgets.hasDualDirectionalLockButtons(xpeng, customizedLoneUnlockButtons));
+        assertFalse(GalaxyWidgets.hasCompanionSeparateUnlockAndLockButtons(xpeng, customizedLoneUnlockButtons));
+        assertTrue(GalaxyWidgets.hasSupplementalSeparateUnlockButton(xpeng, customizedLoneUnlockButtons));
+
+        // Stateful single-button unlocked card (green ic_widget_car_unlock_open) stays STATEFUL_SINGLE (NOT separate!)
+        WidgetTree.Button loneStatefulGreenBtn = new WidgetTree.Button(
+                null, "ic_widget_1", "fp_green", null, "车锁", "",
+                WidgetIcons.matchXpengWideV2Pixels(statefulGreenUnlocked), null);
+        List<WidgetTree.Button> statefulUnlockedButtons = Arrays.asList(loneStatefulGreenBtn, coolBtn, trunkBtn);
+        assertFalse(GalaxyWidgets.hasSupplementalSeparateUnlockButton(xpeng, statefulUnlockedButtons));
+        assertFalse(GalaxyWidgets.hasCompanionSeparateUnlockAndLockButtons(xpeng, statefulUnlockedButtons));
+    }
 }
