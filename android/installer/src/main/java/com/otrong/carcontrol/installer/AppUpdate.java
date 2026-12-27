@@ -13,8 +13,19 @@ record AppUpdate(String available, boolean online, Comparison comparison) {
                              InstallTarget target, Installed installed) {
         GitHubRelease.Asset asset = newerAsset(bundled, release, target);
         boolean newerOnline = asset != null;
+        if (bundled == null && !newerOnline) {
+            return new AppUpdate("", false, Comparison.UNKNOWN);
+        }
         String available = newerOnline ? asset.version() : bundled.version();
         if (installed == null) return new AppUpdate(available, newerOnline, Comparison.UNKNOWN);
+
+        if (bundled == null) {
+            if (GitHubRelease.isVersion(installed.version())) {
+                int versionOrder = GitHubRelease.compareVersions(available, installed.version());
+                return new AppUpdate(available, true, versionOrder > 0 ? Comparison.UPDATE : Comparison.CURRENT);
+            }
+            return new AppUpdate(available, true, Comparison.UNKNOWN);
+        }
 
         int codeOrder = Long.compare(bundled.versionCode(), installed.code());
         if (GitHubRelease.isVersion(installed.version())) {
@@ -33,10 +44,11 @@ record AppUpdate(String available, boolean online, Comparison comparison) {
     }
 
     static GitHubRelease.Asset newerAsset(BundledPackages.Package bundled, GitHubRelease.Release release,
-                                        InstallTarget target) {
+                                          InstallTarget target) {
         if (release == null) return null;
         try {
             GitHubRelease.Asset asset = release.asset(target);
+            if (bundled == null) return asset;
             return GitHubRelease.compareVersions(asset.version(), bundled.version()) > 0 ? asset : null;
         } catch (IOException unavailable) {
             return null;

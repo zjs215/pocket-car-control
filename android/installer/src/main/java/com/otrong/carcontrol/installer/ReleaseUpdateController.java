@@ -508,6 +508,12 @@ final class ReleaseUpdateController {
             label.setText(detail);
             return update;
         }
+        if (bundled == null && !update.online() && update.available().isEmpty()) {
+            String detail = activity.getString(R.string.update_online_only_unavailable);
+            label.setTextColor(host.secondaryColor());
+            label.setText(installedLabel.isEmpty() ? detail : installedLabel + "\n" + detail);
+            return update;
+        }
         String available = activity.getString(update.online() ? R.string.update_online_version : R.string.update_local_version,
                 update.available());
         boolean newer = update.comparison() == AppUpdate.Comparison.UPDATE;
@@ -516,7 +522,7 @@ final class ReleaseUpdateController {
             case CURRENT -> activity.getString(R.string.update_current, available);
             case UNKNOWN -> activity.getString(R.string.update_package, available);
             case CODE_CONFLICT -> activity.getString(R.string.update_code_conflict, available,
-                    installed.code(), bundled.versionCode());
+                    installed.code(), bundled == null ? 0 : bundled.versionCode());
         };
         label.setTextColor(newer ? host.accentColor() : host.secondaryColor());
         label.setText(installedLabel.isEmpty() ? detail : installedLabel + "\n" + detail);

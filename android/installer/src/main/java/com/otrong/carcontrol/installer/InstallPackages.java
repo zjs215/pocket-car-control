@@ -93,26 +93,33 @@ final class InstallPackages {
             throws IOException, InterruptedException {
         BundledPackages.Package fallback = target.bundled(bundled);
         GitHubRelease.Asset asset = AppUpdate.newerAsset(fallback, release, target);
-        String bundledProgress = "正在验证内置 v" + fallback.version();
+        String bundledProgress = fallback == null ? "" : "正在验证内置 v" + fallback.version();
         if (asset != null) {
             try {
                 progress.report("正在下载并校验 " + asset.tag(), -1);
                 GitHubRelease.Download download = GitHubRelease.download(asset);
                 byte[] bytes = download.bytes();
+                byte[] reference = fallback == null ? null : bundled.verifiedBytes(fallback);
                 Version version = target.isRpk() ? validateRpk(target, bytes)
-                        : validateApk(target, bytes, bundled.verifiedBytes(fallback));
+                        : validateApk(target, bytes, reference);
                 if (!asset.version().equals(version.name)) throw new IOException("发布标签与包内版本不一致");
-                if (version.code < fallback.versionCode()) {
+                if (fallback != null && version.code < fallback.versionCode()) {
                     throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }
                 return new Selected(bytes, version.name, version.code, download.source());
             } catch (LegacyPackage legacy) {
+                if (fallback == null) {
+                    throw new InstallFailure("线上包仍使用旧包名，暂无法安装。", legacy);
+                }
                 bundledProgress = "线上包仍使用旧包名，" + bundledProgress;
             } catch (IOException downloadFailed) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 throw new InstallFailure("新版 " + asset.tag() + " 下载或校验失败。"
                         + downloadFailed.getMessage(), downloadFailed);
             }
+        }
+        if (fallback == null) {
+            throw new InstallFailure("安装包未内置手机端，请检查网络或点击「检查更新」后重试，也可前往 otrong.com 下载。");
         }
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         progress.report(bundledProgress, -1);
@@ -173,8 +180,15 @@ final class InstallPackages {
             throw new IOException("APK 目标设备或应用入口不符");
         }
         Set<Signature> apkSigners = signers(apk);
-        if (!apkSigners.equals(signers(readApk(reference)))) {
-            throw new IOException("APK 签名与内置包不符");
+        if (reference != null) {
+            if (!apkSigners.equals(signers(readApk(reference)))) {
+                throw new IOException("APK 签名与内置包不符");
+            }
+        } else {
+            PackageInfo installed = readInstalledPackage(target.packageName);
+            if (installed != null && !apkSigners.equals(signers(installed))) {
+                throw new IOException("APK 签名与已安装应用不符");
+            }
         }
         return version(apk.versionName, apk.getLongVersionCode());
     }
@@ -182,6 +196,14 @@ final class InstallPackages {
     private static void requirePackage(InstallTarget target, String packageName) throws IOException {
         if (LEGACY_PACKAGE.equals(packageName)) throw new LegacyPackage();
         if (!target.packageName.equals(packageName)) throw new IOException("安装包名与目标不符");
+    }
+
+    private PackageInfo readInstalledPackage(String packageName) {
+        try {
+            return context.getPackageManager().getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+        } catch (PackageManager.NameNotFoundException missing) {
+            return null;
+        }
     }
 
     private PackageInfo readApk(byte[] bytes) throws IOException {
