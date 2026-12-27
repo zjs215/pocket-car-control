@@ -207,7 +207,10 @@ public final class MainActivity extends Activity {
     private LinearLayout vehicleHeaderBar;
     private View vehicleHeaderDivider;
     private Drawable homeBrandChevron;
-    private TextView headerKeepAliveCapsule;
+    private LinearLayout headerKeepAliveCapsule;
+    private ImageView headerKeepAliveBellIcon;
+    private TextView headerKeepAliveTitleText;
+    private TextView headerKeepAliveBadgeText;
     private TopHeaderAndCarAudioPolicy.HealthSummary lastHeaderHealthSummary;
     private ImageButton headerSettingsButton;
     private ThemeStyles.Palette activeHeaderPalette;
@@ -1040,15 +1043,49 @@ public final class MainActivity extends Activity {
                 TopHeaderAndCarAudioPolicy.shouldShowSeparateRightBrandCapsule() ? View.VISIBLE : View.GONE);
         vehicleHeader.addView(homeBrand, new LinearLayout.LayoutParams(-2, dp(38)));
 
-        headerKeepAliveCapsule = text("保活待优化", 12, INK, true);
-        headerKeepAliveCapsule.setGravity(Gravity.CENTER);
-        headerKeepAliveCapsule.setSingleLine(true);
-        headerKeepAliveCapsule.setPaddingRelative(dp(11), 0, dp(11), 0);
+        headerKeepAliveCapsule = new LinearLayout(this);
+        headerKeepAliveCapsule.setOrientation(LinearLayout.HORIZONTAL);
+        headerKeepAliveCapsule.setGravity(Gravity.CENTER_VERTICAL);
+        headerKeepAliveCapsule.setPaddingRelative(dp(11), 0, dp(9), 0);
         headerKeepAliveCapsule.setFocusable(true);
+        headerKeepAliveCapsule.setClickable(true);
         headerKeepAliveCapsule.setVisibility(View.GONE);
+
+        headerKeepAliveBellIcon = new ImageView(this);
+        headerKeepAliveBellIcon.setImageResource(R.drawable.ic_header_bell);
+        headerKeepAliveBellIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        headerKeepAliveBellIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerKeepAliveCapsule.addView(
+                headerKeepAliveBellIcon,
+                new LinearLayout.LayoutParams(dp(16), dp(16)));
+
+        headerKeepAliveTitleText = text("保活", 13, INK, true);
+        headerKeepAliveTitleText.setTextSize(12.5f);
+        headerKeepAliveTitleText.setSingleLine(true);
+        headerKeepAliveTitleText.setIncludeFontPadding(false);
+        headerKeepAliveTitleText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams keepAliveTitleLp = new LinearLayout.LayoutParams(-2, -2);
+        keepAliveTitleLp.setMarginStart(dp(4));
+        headerKeepAliveCapsule.addView(headerKeepAliveTitleText, keepAliveTitleLp);
+
+        headerKeepAliveBadgeText = new TextView(this);
+        headerKeepAliveBadgeText.setText("1");
+        headerKeepAliveBadgeText.setTextSize(10.5f);
+        headerKeepAliveBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
+        headerKeepAliveBadgeText.setSingleLine(true);
+        headerKeepAliveBadgeText.setIncludeFontPadding(false);
+        headerKeepAliveBadgeText.setGravity(Gravity.CENTER);
+        headerKeepAliveBadgeText.setMinimumWidth(dp(17));
+        headerKeepAliveBadgeText.setPaddingRelative(dp(4), 0, dp(4), 0);
+        headerKeepAliveBadgeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams keepAliveBadgeLp = new LinearLayout.LayoutParams(-2, dp(17));
+        keepAliveBadgeLp.setMarginStart(dp(5));
+        headerKeepAliveCapsule.addView(headerKeepAliveBadgeText, keepAliveBadgeLp);
+
         MiuixUiPrimitives.attachSpringPress(headerKeepAliveCapsule);
         headerKeepAliveCapsule.setOnClickListener(v -> showKeepAliveHealthSheet());
-        LinearLayout.LayoutParams healthBounds = new LinearLayout.LayoutParams(-2, dp(36));
+        LinearLayout.LayoutParams healthBounds = new LinearLayout.LayoutParams(
+                -2, dp(TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_HEIGHT_DP));
         healthBounds.setMarginStart(dp(6));
         vehicleHeader.addView(headerKeepAliveCapsule, healthBounds);
 
@@ -1758,11 +1795,27 @@ public final class MainActivity extends Activity {
         }
         if (headerKeepAliveCapsule != null) {
             boolean dayHeader = !photoScrim && MiuixUiPrimitives.isDayPalette(activeHeaderPalette);
-            int amberFill = dayHeader ? 0x24D97706 : 0x38F59E0B;
-            int amberStroke = dayHeader ? 0x45D97706 : 0x52FBBF24;
-            int amberText = dayHeader ? 0xFFB45309 : 0xFFFFCA68;
-            headerKeepAliveCapsule.setTextColor(amberText);
-            headerKeepAliveCapsule.setBackground(ui.squircle(amberFill, amberStroke, 18));
+            if (headerKeepAliveBellIcon != null) {
+                headerKeepAliveBellIcon.setImageTintList(android.content.res.ColorStateList.valueOf(headerInk));
+            }
+            if (headerKeepAliveTitleText != null) {
+                headerKeepAliveTitleText.setTextColor(headerInk);
+            }
+            if (headerKeepAliveBadgeText != null) {
+                int badgeFill = TopHeaderAndCarAudioPolicy.notificationBadgeFillColor(dayHeader);
+                headerKeepAliveBadgeText.setTextColor(TopHeaderAndCarAudioPolicy.notificationBadgeTextColor());
+                headerKeepAliveBadgeText.setBackground(
+                        ui.rounded(badgeFill, TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_BADGE_RADIUS_DP));
+            }
+            Drawable pillSurface = ui.squircle(
+                    pillFill, pillStroke, TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_RADIUS_DP);
+            Drawable pillMask = ui.squircle(
+                    Color.WHITE, 0, TopHeaderAndCarAudioPolicy.HEADER_NOTIFICATION_RADIUS_DP);
+            int ripple = photoScrim && activeHeaderPalette != null && !MiuixUiPrimitives.isDayPalette(activeHeaderPalette)
+                    ? 0x33FFFFFF
+                    : MiuixUiPrimitives.rippleFor(activeHeaderPalette);
+            headerKeepAliveCapsule.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(ripple), pillSurface, pillMask));
         }
         if (headerSettingsButton != null) {
             headerSettingsButton.setImageTintList(android.content.res.ColorStateList.valueOf(headerInk));
@@ -1858,9 +1911,17 @@ public final class MainActivity extends Activity {
             headerKeepAliveCapsule.setVisibility(View.GONE);
             return;
         }
-        headerKeepAliveCapsule.setText(summary.capsuleLabel());
-        headerKeepAliveCapsule.setContentDescription(
-                "后台与控车保活体检：" + summary.issues().size() + " 项待优化，点击查看一键设置");
+        if (headerKeepAliveTitleText != null) {
+            headerKeepAliveTitleText.setText(summary.notificationTitle());
+        }
+        if (headerKeepAliveBadgeText != null) {
+            String badge = summary.notificationBadgeText();
+            headerKeepAliveBadgeText.setText(badge);
+            headerKeepAliveBadgeText.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        String a11y = summary.notificationAccessibilityLabel();
+        headerKeepAliveCapsule.setContentDescription(a11y);
+        headerKeepAliveCapsule.setTooltipText(a11y);
         headerKeepAliveCapsule.setVisibility(View.VISIBLE);
     }
 
