@@ -736,7 +736,7 @@ public final class GenericKeyService extends Service {
         if (app.washMode.active()) {
             lastBroadcastSampleAt = sample.atElapsedMs();
             probePolicy.onBroadcastSample(now);
-            if (!runtime.cabin.saving()) broadcast.requestFastScan(sample.atElapsedMs());
+            broadcast.accepted(sample.atElapsedMs());
             recordWashSignal(SOURCE_BLE_SCAN, sample.rssi(), sample.atElapsedMs(), now);
             return;
         }
@@ -747,7 +747,7 @@ public final class GenericKeyService extends Service {
         lastBroadcastSampleAt = sample.atElapsedMs();
         probePolicy.onBroadcastSample(now);
         engine.observeOwnBroadcast(sample.atElapsedMs());
-        if (!runtime.cabin.saving()) broadcast.requestFastScan(sample.atElapsedMs());
+        broadcast.accepted(sample.atElapsedMs());
 
         if (!SOURCE_BLE_SCAN.equals(activeSampleSource)) {
             activeSampleSource = SOURCE_BLE_SCAN;

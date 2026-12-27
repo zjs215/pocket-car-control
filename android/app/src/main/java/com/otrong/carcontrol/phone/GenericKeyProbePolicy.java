@@ -260,6 +260,18 @@ final class GenericKeyProbePolicy {
         probeWindowUntilMs = departureWindowUntilMs;
     }
 
+    private void reconcileDepartureWindow(long now, Sensitivity tier) {
+        if (departureWindowUntilMs > 0L) {
+            // Changing the setting must cancel only the extra AUTO probe opened on exit.
+            if (tier != Sensitivity.AUTO && probeWindowUntilMs == departureWindowUntilMs) {
+                probeWindowUntilMs = -1L;
+            }
+            if (now >= departureWindowUntilMs || probeWindowUntilMs != departureWindowUntilMs) {
+                departureWindowUntilMs = -1L;
+            }
+        }
+    }
+
     boolean hasActiveWindow(long nowElapsedMs) {
         return probeWindowUntilMs > nowElapsedMs;
     }
@@ -296,15 +308,6 @@ final class GenericKeyProbePolicy {
                       Sensitivity activeSensitivity) {
         Sensitivity tier = activeSensitivity == null ? Sensitivity.AUTO : activeSensitivity;
         this.sensitivity = tier;
-        if (departureWindowUntilMs > 0L) {
-            // Changing the setting must cancel only the extra AUTO probe opened on exit.
-            if (tier != Sensitivity.AUTO && probeWindowUntilMs == departureWindowUntilMs) {
-                probeWindowUntilMs = -1L;
-            }
-            if (now >= departureWindowUntilMs || probeWindowUntilMs != departureWindowUntilMs) {
-                departureWindowUntilMs = -1L;
-            }
-        }
         if (wakeResetPending) {
             wakeResetPending = false;
             if (probeWindowUntilMs > 0L && probeWindowUntilMs <= now) {
@@ -312,6 +315,7 @@ final class GenericKeyProbePolicy {
             }
             nextProbeAtMs = -1L;
         }
+        reconcileDepartureWindow(now, tier);
         String target = bondedTargetAddress == null ? "" : bondedTargetAddress.trim();
         if (carAudioConnected || bleRecentlySeen || target.isEmpty()) {
             probeWindowUntilMs = -1L;

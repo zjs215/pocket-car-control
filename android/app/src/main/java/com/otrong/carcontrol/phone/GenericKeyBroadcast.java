@@ -173,6 +173,10 @@ final class GenericKeyBroadcast {
                 GenericKeyProfile liveProfile = key.profile();
                 if (!liveProfile.matchesAdvertisement(seenAddress, parsed.name())) return;
 
+                // Discovery-only Geely hints must not restart the official app during a trip.
+                if (cabin.saving() && liveProfile.isGenericGeelyAutoRule()
+                        && !liveProfile.isKnownKeyAddress(seenAddress)) return;
+
                 long timestamp = result.getTimestampNanos();
                 long at = timestamp / 1_000_000L;
                 if (at <= 0L || at > callbackElapsed) at = callbackElapsed;
@@ -180,8 +184,7 @@ final class GenericKeyBroadcast {
 
                 if (liveProfile.isGenericGeelyAutoRule() && !liveProfile.isKnownKeyAddress(seenAddress)) {
                     if (result.getRssi() >= GalaxyKeyWakePolicy.GENERIC_AUTO_WAKE_DBM && result.getRssi() < 0) {
-                        if (cabin.saving()) return;
-                        requestFastScan(at);
+                        accepted(at);
                         key.onUnverifiedGenericAutoDiscovery(run, result, callbackElapsed);
                     }
                     return;
@@ -286,6 +289,10 @@ final class GenericKeyBroadcast {
         consecutiveStaleRestarts++;
         stopScanning();
         state = GalaxyProximity.ScanState.RECOVERING;
+    }
+
+    void accepted(long at) {
+        if (!cabin.saving()) requestFastScan(at);
     }
 
     // Priority timer only. This does not feed distance samples or vehicle presence to the engine.
