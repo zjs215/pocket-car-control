@@ -411,6 +411,29 @@ public final class MainActivity extends Activity {
                     if (homeScroll != null) homeScroll.post(() -> homeScroll.smoothScrollTo(0, 0));
                 }
             }
+            @Override public void openRuntimeLogs() {
+                setSettingsOpen(false);
+                View logsPanel = homeFeaturePanels.get(HomeFeature.LOGS);
+                if (homeLayoutMode == HomeLayoutMode.Mode.THREE_TAB) {
+                    selectHomeTab(HomeLayoutMode.Tab.WEARABLE, false);
+                    if (wearableTabScroll != null && logsPanel != null) {
+                        wearableTabScroll.post(() -> wearableTabScroll.smoothScrollTo(0, Math.max(0, logsPanel.getTop())));
+                    }
+                } else {
+                    if (!settingsController.showsHomeFeature(HomeFeature.LOGS)) {
+                        homeDisplay.edit().putBoolean(HomeFeature.LOGS.key, true).apply();
+                        updateHomeFeature(HomeFeature.LOGS);
+                    }
+                    if (homeScroll != null && logsPanel != null) {
+                        homeScroll.post(() -> {
+                            int y = logsPanel.getTop()
+                                    + (homeFeatures == null ? 0 : homeFeatures.getTop())
+                                    + (classicFeaturesHost == null ? 0 : classicFeaturesHost.getTop());
+                            homeScroll.smoothScrollTo(0, Math.max(0, y));
+                        });
+                    }
+                }
+            }
             @Override public void checkForUpdates() {
                 if (appUpdater != null) appUpdater.checkManually();
             }

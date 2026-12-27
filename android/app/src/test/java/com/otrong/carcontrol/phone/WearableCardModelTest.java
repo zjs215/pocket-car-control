@@ -34,9 +34,11 @@ public final class WearableCardModelTest {
     }
 
     @Test public void progressiveDisclosureHidesSteadyStateSetupButtonsAndSurfacesAlerts() {
-        // Primary Start CTA only shows when service is stopped.
-        assertTrue(WearableCardModel.shouldShowPrimaryStartCta(false));
-        assertFalse(WearableCardModel.shouldShowPrimaryStartCta(true));
+        // Primary Start CTA avoids duplicating header Switch in steady state; surfaces only for installer handshake prompt.
+        assertFalse(WearableCardModel.shouldShowPrimaryStartCta(false));
+        assertFalse(WearableCardModel.shouldShowPrimaryStartCta(false, false));
+        assertTrue(WearableCardModel.shouldShowPrimaryStartCta(false, true));
+        assertFalse(WearableCardModel.shouldShowPrimaryStartCta(true, true));
 
         // Installer CTA hides in normal installed/connected steady state, shows on first-time or update.
         assertFalse(WearableCardModel.shouldShowTopLevelInstallerCta(
