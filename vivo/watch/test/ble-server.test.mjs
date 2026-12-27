@@ -385,6 +385,94 @@ test('promotes connection on GATT read/write when BlueOS skips subscribeConnectS
   server.close()
 })
 
+test('lost first reads across RESETs expose only the newest handshake, never earlier requests', () => {
+  const env = createFakeBleEnvironment()
+  let hello = 0
+  function handshake() { server.sendJson({ type: 'hello', id: 'fresh_' + (++hello) }) }
+  const server = createBleMailboxServer({
+    ...env,
+    hooks: {
+      onConnectionChange(online) { if (online) handshake() },
+      onSessionReset: handshake
+    }
+  })
+  server.start()
+  const lost = []
+  for (let i = 0; i < 2; i++) {
+    env.phoneWrite(buildPhoneResetFrame())
+    env.advance(0)
+    // The watch submitted a response, but the phone never received it and sent no cursor.
+    lost.push(parseFrame(env.phoneRead()).msgId)
+    server.sendJson({ type: 'refresh', id: 'old_' + i })
+  }
+  env.phoneWrite(buildPhoneResetFrame())
+  env.advance(0)
+  const rx = createChunkAssembler(TYPE_WATCH_CHUNK)
+  let step = rx.accept(env.phoneRead())
+  while (step.status === 'partial') {
+    env.phoneWrite(buildPhoneCursorFrame(step.msgId, step.nextIndex))
+    step = rx.accept(env.phoneRead())
+  }
+  assert.equal(step.status, 'complete')
+  assert.equal(JSON.parse(step.text).id, 'fresh_3')
+  for (const id of lost) env.phoneWrite(buildPhoneCursorFrame(id, CURSOR_DONE))
+  assert.equal(parseFrame(env.phoneRead()).msgId, step.msgId)
+  env.phoneWrite(buildPhoneCursorFrame(step.msgId, CURSOR_DONE))
+  assert.equal(parseFrame(env.phoneRead()).type, TYPE_WATCH_IDLE)
+  server.close()
+})
+
+test('a valid RESET cancels queued deliveries and closes the gap before the new session callback', () => {
+  const env = createFakeBleEnvironment()
+  const delivered = []
+  const server = createBleMailboxServer({
+    ...env,
+    allowDynamicMtu: true,
+    hooks: {
+      onMessage(text) { delivered.push(text) },
+      onSessionReset() { delivered.push('reset'); server.sendJson({ type: 'hello', id: 'new' }) }
+    }
+  })
+  server.start()
+  env.phoneWrite(buildPhoneResetFrame())
+  server.sendJson({ type: 'execute', id: 'old' })
+  const original = env.phoneRead()
+  const invalid = buildPhoneResetFrame()
+  invalid[1] = 0
+  env.phoneWrite(invalid)
+  env.phoneWrite(buildPhoneResetFrame(), 8, true, VIVO_HEALTH_CHAR, VIVO_HEALTH_SERVICE)
+  assert.deepEqual(env.phoneRead(), original, 'unrelated traffic must not cancel a live request')
+  for (const packet of packetizeMessage(TYPE_PHONE_CHUNK, 5, 'previous reply')) env.phoneWrite(packet)
+  env.phoneWrite(buildPhoneResetFrame())
+  env.phoneWrite(buildPhoneResetFrame(244))
+  assert.equal(server.sendJson({ type: 'cancel', id: 'expired' }), 0)
+  assert.equal(parseFrame(env.phoneRead()).type, TYPE_WATCH_IDLE)
+  env.advance(0)
+  assert.deepEqual(delivered, ['reset'])
+  assert.equal(server.sessionMaxAttBytes(), 244)
+  const step = createChunkAssembler(TYPE_WATCH_CHUNK).accept(env.phoneRead())
+  assert.equal(step.status, 'complete')
+  assert.equal(JSON.parse(step.text).id, 'new')
+  server.close()
+})
+
+test('disconnect drops unacknowledged actions even if the next client reads before RESET', () => {
+  const env = createFakeBleEnvironment()
+  const server = createBleMailboxServer(env)
+  server.start()
+  env.phoneWrite(buildPhoneResetFrame())
+  server.sendJson({ type: 'prepare', id: 'old' })
+  server.sendJson({ type: 'execute', id: 'old_followup' })
+  assert.equal(parseFrame(env.phoneRead()).type, TYPE_WATCH_CHUNK)
+  server.prepareExit()
+  env.triggerConnectUsingState('AA:BB:CC:DD:EE:FF', 0)
+  assert.equal(server.isConnected(), false)
+  const next = parseFrame(env.phoneRead())
+  assert.equal(next.type, TYPE_WATCH_IDLE)
+  assert.notEqual(next.rxState & RX_STANDBY_FLAG, 0)
+  server.close()
+})
+
 test('prepareExit pauses background re-advertising when disconnected and preserves connected session across Doze', () => {
   const env = createFakeBleEnvironment()
   const server = createBleMailboxServer({

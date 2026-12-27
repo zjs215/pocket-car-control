@@ -95,6 +95,7 @@ export function createBleMailboxServer(options) {
   let watchdogTimer = null
   let readvertiseTimer = null
   let deliveryTimer = null
+  let resetPending = false
   const pendingDeliveries = []
   let stage = 'stopped'
   let lastError = ''
@@ -111,6 +112,7 @@ export function createBleMailboxServer(options) {
     cancelSchedule(deliveryTimer)
     deliveryTimer = null
     pendingDeliveries.length = 0
+    resetPending = false
   }
 
   function flushDeliveries() {
@@ -195,7 +197,8 @@ export function createBleMailboxServer(options) {
     cccdValue = new Uint8Array([0x00, 0x00])
     lastClientActivityMs = 0
     clearPendingDeliveries()
-    mailbox.resetSession()
+    mailbox.clearAll()
+    mailbox.setStandby(inBackground)
     stage = serviceReady ? (inBackground ? 'standby' : 'advertising') : 'disconnected'
     if (wasConnected && typeof hooks.onConnectionChange === 'function') {
       try { hooks.onConnectionChange(false) } catch (_e) {}
@@ -289,8 +292,6 @@ export function createBleMailboxServer(options) {
           if (serverEpoch === failedEpoch) teardownNativeServer()
         }, 0)
       }
-      mailbox.clearAll()
-      mailbox.setStandby(inBackground)
       markDisconnected(false)
       stage = reason
       lastError = detail
@@ -416,6 +417,10 @@ export function createBleMailboxServer(options) {
           const outcome = mailbox.handleWrite(writeBytes)
           if (outcome.kind === 'invalid') return
           if (outcome.kind === 'reset') {
+            // A shared ACL can outlive several failed phone sessions. Drop their unacknowledged
+            // requests and deferred replies before markConnected can enqueue a fresh HELLO.
+            clearPendingDeliveries()
+            mailbox.discardOutbound()
             firstReadPending = true
             trace('收到手机重置')
           }
@@ -423,7 +428,11 @@ export function createBleMailboxServer(options) {
           // Offload JSON parsing, Flash storage writes, and UI re-renders out of the native
           // BlueOS C++ GATT write callback stack so heavy JS work cannot trip the BLE watchdog.
           if (!promoted && connected && outcome.kind === 'reset' && typeof hooks.onSessionReset === 'function') {
-            enqueueDelivery(function () { hooks.onSessionReset() })
+            resetPending = true
+            enqueueDelivery(function () {
+              resetPending = false
+              hooks.onSessionReset()
+            })
           }
           if (outcome.kind === 'message' && typeof hooks.onMessage === 'function') {
             const text = outcome.text
@@ -580,7 +589,7 @@ export function createBleMailboxServer(options) {
   }
 
   function sendJson(obj) {
-    if (!running) return 0
+    if (!running || resetPending) return 0
     const text = typeof obj === 'string' ? obj : JSON.stringify(obj)
     const id = mailbox.enqueue(text)
     pushMailboxNotificationIfSubscribed()

@@ -311,6 +311,7 @@ export function createWatchMailbox(maxQueue) {
       closing = false
       inbound.reset()
       rxState = RX_IDLE
+      lastRxMsgId = 0
       const nextAtt = parsed.requestedMaxAttBytes > MAX_ATT_BYTES
         ? clampMaxAttBytes(parsed.requestedMaxAttBytes)
         : MAX_ATT_BYTES
@@ -391,8 +392,13 @@ export function createWatchMailbox(maxQueue) {
     return readNextPacket()
   }
 
-  function clearAll() {
+  // The application may start a new session after RESET without undoing its MTU negotiation.
+  function discardOutbound() {
     queue.length = 0
+  }
+
+  function clearAll() {
+    discardOutbound()
     standby = false
     resetSession()
   }
@@ -405,6 +411,7 @@ export function createWatchMailbox(maxQueue) {
     setStandby,
     resetSession,
     downgradeToLegacyAtt,
+    discardOutbound,
     clearAll,
     isClosing: function () { return closing },
     isStandby: function () { return standby },
