@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,6 +45,7 @@ final class WearLink {
     private boolean discoveringVela;
     private String lastStatus = "通信服务未启动";
     private String lastVelaEnvironment = "未检查";
+    private XiaomiNodeDiscovery.Result lastNodeResult = XiaomiNodeDiscovery.Result.INACTIVE;
     private String lastBlueOsStatus = "";
     private String lastZeppStatus = "";
     private boolean lastZeppPendingPair;
@@ -102,6 +102,11 @@ final class WearLink {
 
     List<String> connectedDevices() {
         return connectedDevices;
+    }
+
+    XiaomiNodeDiscovery.Result velaNodeResult() {
+        XiaomiLink xiaomi = vela();
+        return xiaomi == null ? XiaomiNodeDiscovery.Result.INACTIVE : xiaomi.nodeResult();
     }
 
     String diagnosticSummary() {
@@ -478,7 +483,7 @@ final class WearLink {
                     context,
                     deviceMode(),
                     true,
-                    Collections.<String>emptyList(),
+                    XiaomiNodeDiscovery.Result.EMPTY,
                     "等待手环连接",
                     false,
                     false,
@@ -720,7 +725,9 @@ final class WearLink {
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
+        XiaomiNodeDiscovery.Result nodeResult = velaNodeResult();
         if (combined.equals(lastStatus)
+                && nodeResult == lastNodeResult
                 && blueStatus.equals(lastBlueOsStatus)
                 && zStatus.equals(lastZeppStatus)
                 && zPending == lastZeppPendingPair
@@ -732,6 +739,7 @@ final class WearLink {
             return;
         }
         lastStatus = combined;
+        lastNodeResult = nodeResult;
         lastBlueOsStatus = blueStatus;
         lastZeppStatus = zStatus;
         lastZeppPendingPair = zPending;
