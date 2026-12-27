@@ -132,6 +132,16 @@ final class WidgetIcons {
             new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
             "000000000006001e003e3fe6ff86c006fe06ffc6c6f67e3e780e000400000000:0001029c9c926100",
             new Match(CarAction.FIND, ""));
+    private static final Map<String, Match> XPENG_WIDE_V2_DIGEST16 = createXpengWideV2Digest16();
+
+    private static Map<String, Match> createXpengWideV2Digest16() {
+        Map<String, Match> map = new LinkedHashMap<>();
+        map.put("000000000000007000d8008800800ff00810099009900ff00ff0000000000000:0002050e2a2a0600",
+                new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK));
+        map.put("000000000000018003c0024002400ff00810099009900ff00ff0000000000000:000814162a2a0600",
+                new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK));
+        return Collections.unmodifiableMap(map);
+    }
     private static final String JINJIAN_DARK_CIRCLE_ALPHA =
             "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0";
     private static final String JINJIAN_LIGHT_CIRCLE_ALPHA =
@@ -234,6 +244,9 @@ final class WidgetIcons {
             if ("YADEA".equals(config.id)) {
                 return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
             }
+            if ("XPENG".equals(config.id)) {
+                return matchRenderedDigest16(drawable, XPENG_WIDE_V2_DIGEST16, true);
+            }
             if ("JINJIAN".equals(config.id)) {
                 return matchJinjianRendered(image, drawable);
             }
@@ -292,6 +305,10 @@ final class WidgetIcons {
 
     static Match matchYadeaVehicleDigest16(String digest16) {
         return matchDigest16(digest16, YADEA_VEHICLE_DIGEST16);
+    }
+
+    static Match matchXpengWideV2Digest16(String digest16) {
+        return matchDigest16AllowingDirectionalPair(digest16, XPENG_WIDE_V2_DIGEST16);
     }
 
     private static Match matchJinjianRendered(ImageView image, Drawable drawable) {

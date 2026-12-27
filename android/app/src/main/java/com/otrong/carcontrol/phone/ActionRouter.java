@@ -661,13 +661,12 @@ final class ActionRouter {
                             finishControlObservation(flight, true);
                             continue;
                         }
-                    } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-                        if (genericLockReadBack(sent)) {
+                    } else {
+                        if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY && genericLockReadBack(sent)) {
                             flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
                             finishControlObservation(flight, true);
                             continue;
                         }
-                    } else {
                         ReadBackVerdict verdict = evaluateReadBack(
                                 current.get(sent.action()),
                                 sent,
@@ -3724,7 +3723,9 @@ if (app.brand.externalControl())
         // 2. Dedicated separate lock/unlock buttons: verify fresh reading motion explicitly matches target.
         if (readingAdvanced && (dispatched.action() == CarAction.LOCK || dispatched.action() == CarAction.UNLOCK)) {
             ControlDirection desired = dispatched.action() == CarAction.UNLOCK
-                    ? ControlDirection.UNLOCK : dispatched.targetDirection();
+                    ? ControlDirection.UNLOCK
+                    : (dispatched.targetDirection() != null
+                            ? dispatched.targetDirection() : dispatched.phoneLockDirection());
             Boolean locked = parseExplicitMotionLockState(currentMotionText);
             if (desired == ControlDirection.LOCK && Boolean.TRUE.equals(locked)) {
                 return ReadBackVerdict.VERIFIED_TARGET_STATE;

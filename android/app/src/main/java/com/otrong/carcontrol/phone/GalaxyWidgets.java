@@ -1485,6 +1485,9 @@ class GalaxyWidgets implements BrandAdapter {
             ControlDirection effectiveLockDir = baseAction == CarAction.LOCK
                     ? (rawDirection != null ? rawDirection : ControlDirection.forLockState(binding.lockState()))
                     : null;
+            if (dualLockButtons && baseAction == CarAction.LOCK) {
+                effectiveLockDir = resolveDualLockSlotDirection(config, effectiveLockDir);
+            }
             CarAction action;
             if (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null) {
                 CarAction desiredLockAction = effectiveLockDir == ControlDirection.UNLOCK
@@ -1573,8 +1576,10 @@ class GalaxyWidgets implements BrandAdapter {
                     || config.externalControl() && baseAction == CarAction.TRUNK)
                     && rawDirection == null;
             // Preserve the icon direction for display and directional voice/tiles without changing the v1 trunk confirmation target.
-            ControlDirection display = promotedCompanion && rawDirection != null
-                    ? rawDirection : resolveDisplayDirection(config, baseAction, button.match(), direction);
+            ControlDirection display = (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null)
+                    ? effectiveLockDir
+                    : (promotedCompanion && rawDirection != null
+                            ? rawDirection : resolveDisplayDirection(config, baseAction, button.match(), direction));
             String slotLabel = (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null)
                     ? (effectiveLockDir == ControlDirection.UNLOCK ? "解锁" : "上锁")
                     : (baseAction == CarAction.FIND && !variantLabel.isEmpty()
@@ -1658,6 +1663,18 @@ class GalaxyWidgets implements BrandAdapter {
             return "一键熄火";
         }
         return (direction == ControlDirection.OPEN ? "开启" : "关闭") + rawTitle;
+    }
+
+    static ControlDirection resolveDualLockSlotDirection(BrandConfig config, ControlDirection rawOrStateLockDir) {
+        if (rawOrStateLockDir == null) return null;
+        // XPeng's pack maps closed padlock (car_lock_close*) to UNLOCK and open padlock to LOCK for stateful
+        // single-button widgets; when a vehicle's WideV2 widget exposes dedicated open + closed padlock tiles
+        // side by side (e.g. PHY3), open padlock is stateless UNLOCK and closed padlock is LOCK.
+        if (config != null && "XPENG".equals(config.id)) {
+            return rawOrStateLockDir == ControlDirection.UNLOCK
+                    ? ControlDirection.LOCK : ControlDirection.UNLOCK;
+        }
+        return rawOrStateLockDir;
     }
 
     static boolean hasDualDirectionalLockButtons(BrandConfig config, List<WidgetTree.Button> buttons) {
