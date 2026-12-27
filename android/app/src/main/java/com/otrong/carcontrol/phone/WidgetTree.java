@@ -422,27 +422,64 @@ final class WidgetTree {
         return targetView.performClick();
     }
 
+    static String formatCollectionItemState(
+            String slotKey,
+            int hostWidth,
+            int hostHeight,
+            boolean loading,
+            boolean activeSlotView,
+            int drawableIdentity,
+            int bitmapIdentity,
+            int bitmapGenerationId,
+            String labelText) {
+        String safeKey = slotKey == null ? "" : slotKey;
+        if (hostWidth < 0 || hostHeight < 0) {
+            return safeKey + "=null;";
+        }
+        String safeLabel = labelText == null ? "" : labelText.replace(';', ',');
+        return safeKey + '=' + hostWidth + 'x' + hostHeight
+                + (loading ? ":L1" : ":L0")
+                + (activeSlotView ? ":A1" : ":A0")
+                + '@' + drawableIdentity + ':' + bitmapIdentity + ':' + bitmapGenerationId
+                + '#' + safeLabel + ';';
+    }
+
     String collectionStateSignature(View root) {
         if (root == null || !config.hasCollectionSlots()) return "";
         StringBuilder sb = new StringBuilder();
         for (BrandConfig.Slot model : config.slotModels) {
             if (!model.isCollectionItem()) continue;
             ResolvedSlot resolved = resolveSlot(root, model);
-            sb.append(model.slotKey()).append('=');
             if (resolved == null) {
-                sb.append("null;");
+                sb.append(formatCollectionItemState(
+                        model.slotKey(), -1, -1, false, false, 0, 0, 0, ""));
                 continue;
             }
-            View iconView = named(resolved.slotRoot(), model.icon());
+            View slot = resolved.slotRoot();
+            boolean loading = slotLoading(slot, model);
+            View activeIcon = model.activeIcon().isEmpty() ? null : named(slot, model.activeIcon());
+            View inactiveIcon = resolveSlotIcon(slot, model);
+            boolean activeSlotView = activeIcon != null && inactiveIcon == null;
+            View iconView = activeIcon != null ? activeIcon : inactiveIcon;
             Drawable drawable = iconView instanceof ImageView iv ? iv.getDrawable() : null;
+            int drawableId = drawable != null ? System.identityHashCode(drawable) : 0;
+            int bitmapId = 0;
             int bitmapGen = 0;
             if (drawable instanceof BitmapDrawable bd && bd.getBitmap() != null && !bd.getBitmap().isRecycled()) {
+                bitmapId = System.identityHashCode(bd.getBitmap());
                 bitmapGen = bd.getBitmap().getGenerationId();
-            } else if (drawable != null) {
-                bitmapGen = System.identityHashCode(drawable);
             }
-            sb.append(resolved.itemHost().getWidth()).append('x').append(resolved.itemHost().getHeight())
-                    .append('@').append(bitmapGen).append(';');
+            String slotLabelText = model.labelView().isEmpty() ? "" : text(named(slot, model.labelView()));
+            sb.append(formatCollectionItemState(
+                    model.slotKey(),
+                    resolved.itemHost().getWidth(),
+                    resolved.itemHost().getHeight(),
+                    loading,
+                    activeSlotView,
+                    drawableId,
+                    bitmapId,
+                    bitmapGen,
+                    slotLabelText));
         }
         return sb.toString();
     }
