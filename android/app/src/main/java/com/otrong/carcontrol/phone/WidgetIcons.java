@@ -237,9 +237,159 @@ final class WidgetIcons {
             if ("JINJIAN".equals(config.id)) {
                 return matchJinjianRendered(image, drawable);
             }
+            if ("XPENG".equals(config.id)) {
+                return matchXpengSupplementalUnlock(resources, drawable);
+            }
             return null;
         }
         return null;
+    }
+
+    static final Match XPENG_SUPPLEMENTAL_UNLOCK_MATCH =
+            new Match(CarAction.UNLOCK, "", ControlDirection.UNLOCK);
+    private static final double XPENG_SUPPLEMENTAL_UNLOCK_MAX_L1 = 2.5;
+    private static final double XPENG_SUPPLEMENTAL_UNLOCK_MIN_GAP = 2.0;
+
+    @SuppressLint("DiscouragedApi")
+    private Match matchXpengSupplementalUnlock(Resources resources, Drawable drawable) {
+        if (resources == null || drawable == null) return null;
+        String[] unlockNames = {"unlock", "unlock_light", "unlock_night"};
+        String[] excludeNames = {
+                "car_unlock_open", "car_unlock_open_light", "car_unlock_open_night",
+                "car_lock_close", "car_lock_close_light", "car_lock_close_night",
+                "unlock_dis", "unlock_disable"
+        };
+        List<Bitmap> unlockBitmaps = new ArrayList<>(unlockNames.length);
+        List<Bitmap> excludeBitmaps = new ArrayList<>(excludeNames.length);
+        try {
+            loadSupplementalBitmaps(resources, unlockNames, unlockBitmaps);
+            if (unlockBitmaps.isEmpty()) return null;
+            loadSupplementalBitmaps(resources, excludeNames, excludeBitmaps);
+            if (drawable instanceof BitmapDrawable bitmapDrawable) {
+                Bitmap live = bitmapDrawable.getBitmap();
+                if (live != null && !live.isRecycled()) {
+                    boolean matchesUnlockExact = false;
+                    for (Bitmap ref : unlockBitmaps) {
+                        if (live.sameAs(ref)) {
+                            matchesUnlockExact = true;
+                            break;
+                        }
+                    }
+                    if (matchesUnlockExact) {
+                        for (Bitmap ex : excludeBitmaps) {
+                            if (live.sameAs(ex)) return null;
+                        }
+                        return XPENG_SUPPLEMENTAL_UNLOCK_MATCH;
+                    }
+                }
+            }
+            Bitmap rendered = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            try {
+                int[] sample = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+                rendered.getPixels(sample, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+                List<int[]> unlockRefs = extract48x48PixelList(resources, unlockNames);
+                List<int[]> excludeRefs = extract48x48PixelList(resources, excludeNames);
+                return matchXpengSupplementalUnlockPixels(sample, unlockRefs, excludeRefs);
+            } finally {
+                rendered.recycle();
+            }
+        } finally {
+            // Do not recycle shared resource BitmapDrawables; only scaled/rendered temporaries are recycled in helpers.
+        }
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private void loadSupplementalBitmaps(Resources resources, String[] names, List<Bitmap> out) {
+        for (String name : names) {
+            int id = resolveDrawableId(resources, name);
+            if (id == 0) continue;
+            try {
+                Drawable d = resources.getDrawable(id, null);
+                if (d instanceof BitmapDrawable bd && bd.getBitmap() != null && !bd.getBitmap().isRecycled()) {
+                    out.add(bd.getBitmap());
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private List<int[]> extract48x48PixelList(Resources resources, String[] names) {
+        List<int[]> refs = new ArrayList<>(names.length);
+        for (String name : names) {
+            int id = resolveDrawableId(resources, name);
+            if (id == 0) continue;
+            try {
+                Drawable d = resources.getDrawable(id, null);
+                if (d == null) continue;
+                Bitmap bmp = renderIcon(d, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+                try {
+                    int[] px = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+                    bmp.getPixels(px, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+                    refs.add(px);
+                } finally {
+                    bmp.recycle();
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return refs;
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private int resolveDrawableId(Resources resources, String name) {
+        int id = resources.getIdentifier(config.iconPrefix + name, "mipmap", config.packageName);
+        if (id == 0) id = resources.getIdentifier(config.iconPrefix + name, "drawable", config.packageName);
+        if (id == 0) id = resources.getIdentifier(name, "mipmap", config.packageName);
+        if (id == 0) id = resources.getIdentifier(name, "drawable", config.packageName);
+        return id;
+    }
+
+    static double premultipliedL1Average(int[] sample, int[] reference) {
+        if (sample == null || reference == null || sample.length == 0 || sample.length != reference.length) {
+            return Double.POSITIVE_INFINITY;
+        }
+        long cost = 0L;
+        for (int i = 0; i < sample.length; i++) {
+            int a = sample[i], b = reference[i];
+            int aa = (a >>> 24) & 0xff, ba = (b >>> 24) & 0xff;
+            int ar = (((a >>> 16) & 0xff) * aa + 127) / 255;
+            int ag = (((a >>> 8) & 0xff) * aa + 127) / 255;
+            int ab = ((a & 0xff) * aa + 127) / 255;
+            int br = (((b >>> 16) & 0xff) * ba + 127) / 255;
+            int bg = (((b >>> 8) & 0xff) * ba + 127) / 255;
+            int bb = ((b & 0xff) * ba + 127) / 255;
+            cost += Math.abs(aa - ba) + Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
+        }
+        return cost / (sample.length * 4.0);
+    }
+
+    static Match matchXpengSupplementalUnlockPixels(int[] sample,
+                                                    List<int[]> unlockRefs,
+                                                    List<int[]> excludeRefs) {
+        if (sample == null || sample.length < MIN_NATIVE_RENDER_SIZE * MIN_NATIVE_RENDER_SIZE
+                || unlockRefs == null || unlockRefs.isEmpty()) {
+            return null;
+        }
+        double bestUnlock = Double.POSITIVE_INFINITY;
+        for (int[] ref : unlockRefs) {
+            double avg = premultipliedL1Average(sample, ref);
+            if (avg < bestUnlock) bestUnlock = avg;
+        }
+        if (bestUnlock > XPENG_SUPPLEMENTAL_UNLOCK_MAX_L1) {
+            return null;
+        }
+        if (excludeRefs != null && !excludeRefs.isEmpty()) {
+            double bestExclude = Double.POSITIVE_INFINITY;
+            for (int[] ex : excludeRefs) {
+                double avg = premultipliedL1Average(sample, ex);
+                if (avg < bestExclude) bestExclude = avg;
+            }
+            if (bestExclude - bestUnlock < XPENG_SUPPLEMENTAL_UNLOCK_MIN_GAP) {
+                return null;
+            }
+        }
+        return XPENG_SUPPLEMENTAL_UNLOCK_MATCH;
     }
 
     private static Match matchChanganDigest16(Drawable drawable) {

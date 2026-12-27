@@ -392,11 +392,28 @@ class GalaxyWidgets implements BrandAdapter {
 
     private boolean allowForegroundLaunchClick;
     private volatile boolean sawActivityIntentSender;
+    private volatile boolean observedActivityRedirectInSession;
     private volatile ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind =
             ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
 
+    static boolean shouldRecordActivityRedirect(ForegroundLaunchPolicy.ClickTargetKind kind) {
+        return kind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY;
+    }
+
+    private void recordObservedClickTarget(ForegroundLaunchPolicy.ClickTargetKind kind) {
+        lastClickTargetKind = kind;
+        if (shouldRecordActivityRedirect(kind)) {
+            sawActivityIntentSender = true;
+            observedActivityRedirectInSession = true;
+        }
+    }
+
     boolean sawActivityIntentSender() {
         return sawActivityIntentSender;
+    }
+
+    boolean observedActivityRedirectInSession() {
+        return observedActivityRedirectInSession;
     }
 
     ForegroundLaunchPolicy.ClickTargetKind lastClickTargetKind() {
@@ -409,9 +426,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         @Override public void startActivity(Intent intent) {
-            lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY;
+            recordObservedClickTarget(ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY);
             if (allowForegroundLaunchClick) {
-                sawActivityIntentSender = true;
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
                     super.startActivity(intent, bal);
@@ -422,8 +438,7 @@ class GalaxyWidgets implements BrandAdapter {
         }
 
         @Override public void startActivity(Intent intent, Bundle options) {
-            lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY;
-            if (allowForegroundLaunchClick) sawActivityIntentSender = true;
+            recordObservedClickTarget(ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY);
             super.startActivity(intent, allowForegroundLaunchClick
                     ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
                     : options);
@@ -432,13 +447,8 @@ class GalaxyWidgets implements BrandAdapter {
         @Override public void startIntentSender(IntentSender intent, Intent fillInIntent,
                                                 int flagsMask, int flagsValues, int extraFlags)
                 throws IntentSender.SendIntentException {
-            ForegroundLaunchPolicy.ClickTargetKind kind =
-                    ForegroundLaunchPolicy.classifyIntentSender(intent);
-            lastClickTargetKind = kind;
+            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
             if (allowForegroundLaunchClick) {
-                if (kind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
-                    sawActivityIntentSender = true;
-                }
                 Bundle bal = ForegroundLaunchPolicy.backgroundActivityLaunchOptions();
                 if (bal != null) {
                     super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, bal);
@@ -452,12 +462,7 @@ class GalaxyWidgets implements BrandAdapter {
                                                 int flagsMask, int flagsValues, int extraFlags,
                                                 Bundle options)
                 throws IntentSender.SendIntentException {
-            ForegroundLaunchPolicy.ClickTargetKind kind =
-                    ForegroundLaunchPolicy.classifyIntentSender(intent);
-            lastClickTargetKind = kind;
-            if (allowForegroundLaunchClick && kind == ForegroundLaunchPolicy.ClickTargetKind.DIRECT_ACTIVITY) {
-                sawActivityIntentSender = true;
-            }
+            recordObservedClickTarget(ForegroundLaunchPolicy.classifyIntentSender(intent));
             super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags,
                     allowForegroundLaunchClick
                             ? ForegroundLaunchPolicy.mergeBackgroundActivityLaunchOptions(options)
@@ -614,6 +619,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (configureSession.widgetId() == id) configureSession.clear();
         Card removed = cards.remove(id);
         if (removed == null) return false;
+        observedActivityRedirectInSession = false;
         wearCache.clear(id);
         if (refresh != null && refresh.card == removed) finishRefresh("blocked", "车况卡片已移除");
         persist();
@@ -796,6 +802,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     void recheckAfterConfiguration() {
+        observedActivityRedirectInSession = false;
         Card card = primary();
         if (card != null) {
             card.plug.observe(null, SystemClock.elapsedRealtime());
@@ -1470,6 +1477,8 @@ class GalaxyWidgets implements BrandAdapter {
         Map<String, CarAction> liveSlots = new LinkedHashMap<>();
         List<WidgetTree.Button> buttons = buttons(card);
         boolean dualLockButtons = hasDualDirectionalLockButtons(config, buttons);
+        boolean companionSeparateLockButtons = !dualLockButtons
+                && hasCompanionSeparateUnlockAndLockButtons(config, buttons);
         Set<CarAction> seenOwnerActions = new HashSet<>();
         Set<CarAction> duplicateOwnerActions = new HashSet<>();
         for (WidgetTree.Button button : buttons) {
@@ -1502,8 +1511,20 @@ class GalaxyWidgets implements BrandAdapter {
             String blockedReason = "";
             ControlDirection direction = rawDirection;
             boolean statelessTap = direction == null && config.controls != null && config.controls.isStatelessTap(baseAction);
-            if (baseAction == CarAction.LOCK) {
-                if (dualLockButtons && effectiveLockDir != null) {
+            if (companionSeparateLockButtons && baseAction == CarAction.UNLOCK) {
+                lockState = "";
+                blockedReason = "";
+                direction = ControlDirection.UNLOCK;
+                title = "解锁";
+                statelessTap = true;
+            } else if (baseAction == CarAction.LOCK) {
+                if (companionSeparateLockButtons) {
+                    lockState = "";
+                    blockedReason = "";
+                    direction = ControlDirection.LOCK;
+                    title = "上锁";
+                    statelessTap = false;
+                } else if (dualLockButtons && effectiveLockDir != null) {
                     lockState = "";
                     blockedReason = "";
                     direction = effectiveLockDir;
@@ -1575,7 +1596,10 @@ class GalaxyWidgets implements BrandAdapter {
             // Preserve the icon direction for display and directional voice/tiles without changing the v1 trunk confirmation target.
             ControlDirection display = promotedCompanion && rawDirection != null
                     ? rawDirection : resolveDisplayDirection(config, baseAction, button.match(), direction);
-            String slotLabel = (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null)
+            String slotLabel = (companionSeparateLockButtons
+                    && (baseAction == CarAction.UNLOCK || baseAction == CarAction.LOCK) && direction != null)
+                    ? (direction == ControlDirection.UNLOCK ? "解锁" : "上锁")
+                    : (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null)
                     ? (effectiveLockDir == ControlDirection.UNLOCK ? "解锁" : "上锁")
                     : (baseAction == CarAction.FIND && !variantLabel.isEmpty()
                             ? variantLabel
@@ -1658,6 +1682,23 @@ class GalaxyWidgets implements BrandAdapter {
             return "一键熄火";
         }
         return (direction == ControlDirection.OPEN ? "开启" : "关闭") + rawTitle;
+    }
+
+    static boolean hasCompanionSeparateUnlockAndLockButtons(BrandConfig config, List<WidgetTree.Button> buttons) {
+        if (config == null || config.controls == null || !config.controls.isIconButtons()
+                || config.controls.actionLabels().containsKey(CarAction.UNLOCK)
+                || buttons == null || buttons.isEmpty()) {
+            return false;
+        }
+        int unlockButtons = 0;
+        int lockButtons = 0;
+        for (WidgetTree.Button button : buttons) {
+            if (button == null || !button.role().isEmpty() || button.match() == null) continue;
+            CarAction matched = button.match().action();
+            if (matched == CarAction.UNLOCK) unlockButtons++;
+            else if (matched == CarAction.LOCK) lockButtons++;
+        }
+        return unlockButtons == 1 && lockButtons == 1;
     }
 
     static boolean hasDualDirectionalLockButtons(BrandConfig config, List<WidgetTree.Button> buttons) {
@@ -1957,7 +1998,9 @@ class GalaxyWidgets implements BrandAdapter {
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
             return false;
         }
-        return hasDualDirectionalLockButtons(config, buttons(card))
+        List<WidgetTree.Button> liveButtons = buttons(card);
+        return hasDualDirectionalLockButtons(config, liveButtons)
+                || hasCompanionSeparateUnlockAndLockButtons(config, liveButtons)
                 || (card.lastMapped.containsValue(CarAction.UNLOCK) && card.lastMapped.containsValue(CarAction.LOCK));
     }
 
