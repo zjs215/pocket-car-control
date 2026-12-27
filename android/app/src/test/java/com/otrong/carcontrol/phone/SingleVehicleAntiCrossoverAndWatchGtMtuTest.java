@@ -30,8 +30,13 @@ public final class SingleVehicleAntiCrossoverAndWatchGtMtuTest {
 
     @Test
     public void blueOsDynamicMtuFallsBackToLegacy20BOnlyWhenHandshakeFailsBeforeFirstWatchFrame() {
-        assertTrue(BlueOsWatchLink.shouldAttemptDynamicMtu(false));
+        // Default production policy locks safe 20B ATT framing (zero ATT_EXCHANGE_MTU_REQ on shared vivo Health ACL)
+        assertFalse(BlueOsWatchLink.DEFAULT_DYNAMIC_MTU_ENABLED);
+        assertFalse(BlueOsWatchLink.shouldAttemptDynamicMtu(false));
         assertFalse(BlueOsWatchLink.shouldAttemptDynamicMtu(true));
+        // Opt-in dynamic MTU helper remains gated by target fallback latch
+        assertTrue(BlueOsWatchLink.shouldAttemptDynamicMtu(true, false));
+        assertFalse(BlueOsWatchLink.shouldAttemptDynamicMtu(true, true));
 
         // 1. 800ms requestMtu(247) stall or 10s ATT read/write timeout before any valid watch frame -> fallback!
         assertTrue(BlueOsWatchLink.shouldFallbackToLegacy20BMtu(true, false, "mtu_negotiation_timeout"));

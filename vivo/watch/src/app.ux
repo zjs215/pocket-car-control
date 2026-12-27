@@ -1,12 +1,6 @@
 <script>
-import { bootAppBleHost, shutdownAppBleHost } from './lib/runtime.js'
-
 export default {
-  onCreate() {
-    bootAppBleHost()
-  },
-  onDestroy() {
-    shutdownAppBleHost()
-  }
+  onCreate() {},
+  onDestroy() {}
 }
 </script>

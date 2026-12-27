@@ -5,12 +5,12 @@
 - **零厂商鉴权、不挑手机品牌**：不依赖 vivo 开放平台企业密钥（`appid` / `encryStr`）与官方 `interconnect` 桥接，运行期也不依赖安装器后台；任意 Android 9+ 手机（含 vivo OriginOS、小米澎湃 HyperOS、OPPO ColorOS、荣耀/华为 MagicOS 等）安装「口袋车控」APK 即可与已配对的蓝河手表直连，且不断开 `vivo 运动健康` 通知同步。
 - **既有系统 BLE 链路即连即握手与跨 ROM 空名称 RPA 自动认领**：
   - 针对蓝河手表保持系统级 BLE ACL 连接时固件可能跳过 `subscribeConnectStateChange(2)` 或压制空中广播的特性，手表端在收到手机首次 `MAILBOX_UUID` GATT 读写时即时晋升连接并自动发起 `hello → status` 握手，手动点击手表「刷新连接状态」也会发出节流唤醒广播脉冲；
-  - 针对第三方手机 ROM 上 `vivo 运动健康` 占用未绑定随机 BLE RPA（`BluetoothDevice.getName()` 为空）的场景，手机端在严格排除已配置汽车蓝牙钥匙、车载音频与非手表已配对外设后，执行只读 `SERVICE_UUID` 服务探测，命中 `MAILBOX_UUID` 后自动认领持久化 RPA 并协商 `requestMtu(247)` 大分片高速通道（表端退出时零 `requestMtu` 注入、息屏零周期性 GATT 缓存刷新）。
+  - 针对第三方手机 ROM 上 `vivo 运动健康` 占用未绑定随机 BLE RPA（`BluetoothDevice.getName()` 为空）的场景，手机端在严格排除已配置汽车蓝牙钥匙、车载音频与非手表已配对外设后，执行只读 `SERVICE_UUID` 服务探测，命中 `MAILBOX_UUID` 后自动认领持久化 RPA 并采用零 `ATT_EXCHANGE_MTU_REQ` 的 `20B` 标准 ATT 安全分片握手（避免共享 ACL 链路 MTU 变更或 `>20B` 原生响应缓冲异常，息屏零周期性 GATT 缓存刷新）。
 - **全面对齐「腕上车控」视觉与交互（`0.9.0`）**：
   - 按 `$device.deviceType` 自动适配**方表/矩形全屏布局**（`watch-square`，如 iQOO WATCH GT / vivo WATCH GT 2 `390×450` 全高铺满无黑边、无孤字折行）与**圆表安全弦宽表盘布局**（`watch-round`，如 vivo WATCH 3 / 5 / 6 `466×466`）；
   - 内置全部 6 套穿戴主题（`经典`、`蓝天与星空`、`山脊营地`、`城市天际线`、`海岸灯塔`、`雪山映湖` 日景/夜景壁纸与玻璃拟态卡片）、油电双进度条及全部 22 组日夜车控图标，并提供 `Lite` 轻量纯色流畅包；
   - 支持与手机端实时同步**单屏 / 双屏纵向滑动布局**、**弹框确认 / 长按蓄力直发车控**、**车控震动**、**息屏自动退出**及无状态 `tap` 车控开关，表端设置页原生支持物理表冠旋转滚动。
-- **短会话防卡顿与零额外待机耗电**：未绑定蓝河手表时手机端 `BlueOsWatchLink` 完全休眠；表端声明 `config.background.features: ["blueos.bluetooth.ble"]` 并在 `app.ux` 常驻托管 `GattServer`，落腕息屏时通过 `RX_STANDBY_FLAG` 通知手机降频轮询。
+- **短会话防卡顿与零额外待机耗电**：未绑定蓝河手表时手机端 `BlueOsWatchLink` 完全休眠；表端严格保持 `Garage` 页面级单实例 `GattServer`（`app.ux` 零蓝牙引入避免 `blueos-pack` 多入口打包产生双 `GattServer` 冲突，退出页面即 `close()` 干净释放，落腕息屏 `onHide` 时通过 `RX_STANDBY_FLAG` 通知手机降频轮询）。
 
 ## 1. 构建手机 APK 与手表 RPK
 

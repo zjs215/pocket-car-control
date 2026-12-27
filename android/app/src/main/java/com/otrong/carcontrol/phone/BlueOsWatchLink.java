@@ -93,6 +93,7 @@ final class BlueOsWatchLink implements WearTransport {
     static final long ACTIVE_GATT_REFRESH_COOLDOWN_MS = 12_000L;
     static final long BACKGROUND_GATT_REFRESH_COOLDOWN_MS = 120_000L;
     static final long PASSIVE_BOUND_WAKE_COOLDOWN_MS = 6_000L;
+    static final boolean DEFAULT_DYNAMIC_MTU_ENABLED = false;
     static final int REQUESTED_BLE_MTU = 247;
     static final long MTU_NEGOTIATION_TIMEOUT_MS = 800L;
     static final long FAST_LEGACY_MTU_FALLBACK_RETRY_MS = 350L;
@@ -461,7 +462,11 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     static boolean shouldAttemptDynamicMtu(boolean dynamicMtuDisabledForTarget) {
-        return !dynamicMtuDisabledForTarget;
+        return shouldAttemptDynamicMtu(DEFAULT_DYNAMIC_MTU_ENABLED, dynamicMtuDisabledForTarget);
+    }
+
+    static boolean shouldAttemptDynamicMtu(boolean dynamicMtuEnabled, boolean dynamicMtuDisabledForTarget) {
+        return dynamicMtuEnabled && !dynamicMtuDisabledForTarget;
     }
 
     static boolean shouldFallbackToLegacy20BMtu(boolean sessionAttemptedDynamicMtu,
@@ -490,7 +495,9 @@ final class BlueOsWatchLink implements WearTransport {
     static boolean shouldRefreshCachedServiceAfterHandshakeStall(int consecutiveHandshakeStalls,
                                                                  boolean alreadyRefreshedInThisAttempt,
                                                                  boolean gattRefreshOnCooldown) {
-        return consecutiveHandshakeStalls > 0 && !alreadyRefreshedInThisAttempt && !gattRefreshOnCooldown;
+        // Cap stale-handle BluetoothGatt.refresh() to AT MOST ONCE per continuous pre-frame stall
+        // streak so vivo Health's shared OS GATT table is never wiped every 12-20s in a timeout loop.
+        return consecutiveHandshakeStalls == 1 && !alreadyRefreshedInThisAttempt && !gattRefreshOnCooldown;
     }
 
     static boolean shouldSuppressPassiveBoundWakeAfterFailure(boolean sessionReceivedValidWatchFrame,
@@ -500,8 +507,20 @@ final class BlueOsWatchLink implements WearTransport {
                 || "service_discovery_timeout".equals(failureReasonCode);
     }
 
+    static long computeHandshakeStallWakeCooldownMs(int consecutiveHandshakeStalls, boolean screenInteractive) {
+        if (consecutiveHandshakeStalls <= 0) return WAKE_COOLDOWN_MS;
+        if (consecutiveHandshakeStalls == 1) return 4_000L;
+        if (consecutiveHandshakeStalls == 2) return 10_000L;
+        if (consecutiveHandshakeStalls == 3) return 20_000L;
+        return screenInteractive ? 30_000L : 45_000L;
+    }
+
     static boolean shouldResetConnectFailuresOnScanMatch(ScanMatchKind match) {
-        return match == ScanMatchKind.FOREGROUND_SERVICE;
+        return shouldResetConnectFailuresOnScanMatch(match, 0);
+    }
+
+    static boolean shouldResetConnectFailuresOnScanMatch(ScanMatchKind match, int consecutiveHandshakeStalls) {
+        return consecutiveHandshakeStalls <= 0 && match == ScanMatchKind.FOREGROUND_SERVICE;
     }
 
     static String classifyAttTimeoutCode(boolean isWriteOp,
@@ -1267,6 +1286,10 @@ final class BlueOsWatchLink implements WearTransport {
                 isTargetWatchOsConnected(),
                 isWithinRecentSessionWindow(now, lastSessionConnectedMs),
                 bleConnected);
+        if (!watchBye && consecutiveHandshakeStalls > 0) {
+            delayMs = Math.max(delayMs,
+                    computeHandshakeStallWakeCooldownMs(consecutiveHandshakeStalls, screenInteractive));
+        }
         main.postDelayed(autoRetryTask, delayMs);
     }
 
@@ -2139,7 +2162,8 @@ final class BlueOsWatchLink implements WearTransport {
                 long failNow = SystemClock.elapsedRealtime();
                 requireServiceSignalForPassiveWake = true;
                 passiveBoundWakeBlockedUntilMs = failNow + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
-                wakeCooldownUntilMs = failNow + WAKE_COOLDOWN_MS;
+                wakeCooldownUntilMs = failNow + computeHandshakeStallWakeCooldownMs(
+                        consecutiveHandshakeStalls, screenInteractive);
             }
         }
         String resolvedStatus = triggerLegacyMtuFallback
@@ -2390,7 +2414,7 @@ final class BlueOsWatchLink implements WearTransport {
                     ScanMatchKind match = evaluateScanResult(result);
                     if (!shouldConnectOnScanMatch(match, true, requireServiceSignalForPassiveWake)) return;
                     lastActiveScanEndMs = SystemClock.elapsedRealtime();
-                    if (shouldResetConnectFailuresOnScanMatch(match)) {
+                    if (shouldResetConnectFailuresOnScanMatch(match, consecutiveHandshakeStalls)) {
                         consecutiveConnectFailures = 0;
                         consecutiveHandshakeStalls = 0;
                     }
@@ -2494,7 +2518,7 @@ final class BlueOsWatchLink implements WearTransport {
                     if (match == ScanMatchKind.BOUND_ADDRESS_ONLY) {
                         requireServiceSignalForPassiveWake = true;
                         passiveBoundWakeBlockedUntilMs = cbNow + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
-                    } else if (shouldResetConnectFailuresOnScanMatch(match)) {
+                    } else if (shouldResetConnectFailuresOnScanMatch(match, consecutiveHandshakeStalls)) {
                         consecutiveConnectFailures = 0;
                         consecutiveHandshakeStalls = 0;
                     }
