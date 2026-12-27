@@ -191,7 +191,9 @@ public final class FourNewBrandPacksTest {
     }
 
     @Test public void buickPackValidatesDualSplitLockGenericBluetoothKeyAndDedicatedUnlockVoice() throws Exception {
-        BrandPack pack = verifySignedAndAssets("buick", "BUICK", "别克",
+        BrandPack legacyV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("buick-v1.brandpack")));
+        assertEquals(1, legacyV1.version());
+        BrandPack pack = verifySignedAndAssets("buick", 2, "BUICK", "别克",
                 "com.buick",
                 "com.example.drive_link_widget.widget.MyWidgetProvider", 340L, false);
         BrandConfig config = new BrandConfig(pack);
@@ -215,7 +217,7 @@ public final class FourNewBrandPacksTest {
                 Set.of("main_widget")::contains, bars -> null, now, zone, true);
         assertEquals(Integer.valueOf(550), reading.totalKm());
         assertEquals(Integer.valueOf(80), reading.electricPercent());
-        assertEquals("车辆位置", reading.motion());
+        assertEquals("", reading.motion());
 
         for (String overlay : List.of("no_login_s", "no_bind_s", "ly_no_data", "text_no_bind")) {
             assertEquals(overlay, VehicleStatus.EMPTY, pack.read(key -> ev.getOrDefault(key, ""),
