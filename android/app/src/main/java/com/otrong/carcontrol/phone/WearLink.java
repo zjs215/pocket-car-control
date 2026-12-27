@@ -398,7 +398,11 @@ final class WearLink {
     }
 
     void confirm(WearTransport.Session session) {
-        if (isCurrent(session) && confirmedSessions.add(session) && discovery != null) queueDiscoveryUpdate();
+        if (!isCurrent(session) || !confirmedSessions.add(session)) return;
+        if (active.get(session.transport()) instanceof BlueOsWatchLink blueOs) {
+            blueOs.confirmApplication(session.node());
+        }
+        if (discovery != null) queueDiscoveryUpdate();
     }
 
     void attachSession(WearTransport.Session session, WearTransport transport) {

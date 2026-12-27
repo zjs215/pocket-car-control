@@ -7,8 +7,9 @@ import java.util.function.Consumer;
 final class BlueOsHandshake {
     static final long DISCOVERY_TIMEOUT_MS = 10_000L;
 
-    private enum Phase { CONNECTING, DISCOVERING, SERVICES, WAITING_MTU, READY, CLOSED }
+    private enum Phase { CONNECTING, DISCOVERING, SERVICES, WAITING_MTU, MAILBOX, CONFIRMED, CLOSED }
 
+    private final String node;
     private final BiConsumer<Runnable, Long> schedule;
     private final Consumer<Runnable> cancel;
     private Phase phase = Phase.CONNECTING;
@@ -16,7 +17,8 @@ final class BlueOsHandshake {
     private boolean largeWriteSucceeded;
     private int attBytes = BlueOsBleFrames.MAX_ATT_BYTES;
 
-    BlueOsHandshake(BiConsumer<Runnable, Long> schedule, Consumer<Runnable> cancel) {
+    BlueOsHandshake(String node, BiConsumer<Runnable, Long> schedule, Consumer<Runnable> cancel) {
+        this.node = node;
         this.schedule = schedule;
         this.cancel = cancel;
     }
@@ -47,8 +49,24 @@ final class BlueOsHandshake {
         if (phase != (fromMtuCallback ? Phase.WAITING_MTU : Phase.SERVICES)) return false;
         clearTimer();
         if (fromMtuCallback) attBytes = BlueOsBleFrames.attBytesFromMtu(mtu);
-        phase = Phase.READY;
+        phase = Phase.MAILBOX;
         return true;
+    }
+
+    String node() { return node; }
+
+    // RESET, IDLE and individual chunks are transport progress. Only WearLink can
+    // confirm a decoded BandMessage from this live session.
+    boolean confirmApplication(String source) {
+        if (phase != Phase.MAILBOX || !node.equals(source)) return false;
+        phase = Phase.CONFIRMED;
+        return true;
+    }
+
+    boolean applicationConfirmed() { return phase == Phase.CONFIRMED; }
+
+    String applicationStatus() {
+        return applicationConfirmed() ? "已收到手表消息" : "蓝河服务已发现，等待「腕上车控」握手";
     }
 
     int attBytes() { return attBytes; }
@@ -59,7 +77,8 @@ final class BlueOsHandshake {
     }
 
     boolean firstLargeWriteStalled(byte[] packet) {
-        return phase == Phase.READY && attBytes > BlueOsBleFrames.MAX_ATT_BYTES && !largeWriteSucceeded
+        return (phase == Phase.MAILBOX || phase == Phase.CONFIRMED)
+                && attBytes > BlueOsBleFrames.MAX_ATT_BYTES && !largeWriteSucceeded
                 && packet != null && packet.length > BlueOsBleFrames.MAX_ATT_BYTES;
     }
 
