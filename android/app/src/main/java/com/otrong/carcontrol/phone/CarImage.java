@@ -1,6 +1,7 @@
 package com.otrong.carcontrol.phone;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -27,6 +28,8 @@ final class CarImage {
     static final int CHUNK_CHARS = 1400;
     static final int MAX_CHUNKS = 160;
     static final int TARGET_CHUNKS = 48;
+    static final int LITE_TARGET_CHUNKS = 14;
+    static final int LITE_MAX_CHUNKS = 18;
     private static final int LEGACY_PRE208_TARGET_CHUNKS = 96;
     private static final int KEY_FINGERPRINT_WIDTH = 96;
     private static final int KEY_FINGERPRINT_HEIGHT = 40;
@@ -40,6 +43,12 @@ final class CarImage {
             {200, 86},
             {180, 76}
     };
+    private static final int[][] LITE_TIERS = {
+            {180, 76},
+            {148, 62},
+            {120, 50},
+            {96, 40}
+    };
     private static final int[][] LEGACY_PRE208_TIERS = {
             {420, 180},
             {360, 154},
@@ -50,8 +59,17 @@ final class CarImage {
 
     record Packaged(String hash, List<String> chunks) {}
 
-    record ExtractionResult(Packaged packaged, boolean rejectedBackdrop,
+    record ExtractionResult(Packaged packaged, Packaged litePackaged, boolean rejectedBackdrop,
                             String canonicalKeyHash, Set<String> compatibleKeyHashes) {
+        ExtractionResult(Packaged packaged, boolean rejectedBackdrop,
+                         String canonicalKeyHash, Set<String> compatibleKeyHashes) {
+            this(packaged,
+                    packaged != null && packaged.chunks().size() <= LITE_MAX_CHUNKS ? packaged : null,
+                    rejectedBackdrop,
+                    canonicalKeyHash,
+                    compatibleKeyHashes);
+        }
+
         ExtractionResult(Packaged packaged, boolean rejectedBackdrop) {
             this(packaged, rejectedBackdrop,
                     packaged == null ? "" : packaged.hash(),
@@ -141,13 +159,15 @@ final class CarImage {
                     if (candidate.chunks().size() <= TARGET_CHUNKS) break;
                 }
                 if (best == null) return new ExtractionResult(null, false);
+                Packaged liteBest = selectLitePackaged(best, subject);
                 String primaryKeyHash = canonicalKeyHash.isEmpty() ? best.hash() : canonicalKeyHash;
                 LinkedHashSet<String> compatible = new LinkedHashSet<>();
                 compatible.add(primaryKeyHash);
                 compatible.add(best.hash());
+                if (liteBest != null) compatible.add(liteBest.hash());
                 String legacyHash = extractLegacyPre208Hash(subject, bestW, bestH, best.hash());
                 if (!legacyHash.isEmpty()) compatible.add(legacyHash);
-                return new ExtractionResult(best, false, primaryKeyHash, Collections.unmodifiableSet(compatible));
+                return new ExtractionResult(best, liteBest, false, primaryKeyHash, Collections.unmodifiableSet(compatible));
             } finally {
                 subject.recycle();
             }
@@ -365,6 +385,56 @@ final class CarImage {
             return "px_" + b64.substring(0, 12);
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
+        }
+    }
+
+    static Packaged resolveWearCarImage(Packaged standard, Packaged liteVariant, boolean velaLiteSession) {
+        if (!velaLiteSession) return standard;
+        if (liteVariant != null && liteVariant.chunks().size() <= LITE_MAX_CHUNKS) return liteVariant;
+        if (standard != null && standard.chunks().size() <= LITE_MAX_CHUNKS) return standard;
+        return null;
+    }
+
+    static Packaged selectLitePackaged(Packaged fullPackaged, Bitmap subject) {
+        if (fullPackaged != null && fullPackaged.chunks().size() <= LITE_TARGET_CHUNKS) {
+            return fullPackaged;
+        }
+        if (subject == null) {
+            return fullPackaged != null && fullPackaged.chunks().size() <= LITE_MAX_CHUNKS ? fullPackaged : null;
+        }
+        Packaged bestLite = null;
+        for (int[] tier : LITE_TIERS) {
+            Bitmap scaled = scaleDown(subject, tier[0], tier[1]);
+            if (scaled == null) continue;
+            byte[] png;
+            try {
+                png = toPng(scaled);
+            } finally {
+                if (scaled != subject) scaled.recycle();
+            }
+            if (png == null) continue;
+            Packaged candidate = packagePng(png, LITE_MAX_CHUNKS);
+            if (candidate == null) continue;
+            bestLite = candidate;
+            if (candidate.chunks().size() <= LITE_TARGET_CHUNKS) break;
+        }
+        return bestLite;
+    }
+
+    static Packaged packageLiteFromPngBytes(byte[] pngBytes) {
+        if (pngBytes == null || pngBytes.length == 0) return null;
+        Packaged direct = packagePng(pngBytes, LITE_TARGET_CHUNKS);
+        if (direct != null) return direct;
+        try {
+            Bitmap decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.length);
+            if (decoded == null) return packagePng(pngBytes, LITE_MAX_CHUNKS);
+            try {
+                return selectLitePackaged(null, decoded);
+            } finally {
+                decoded.recycle();
+            }
+        } catch (RuntimeException stubbedInUnitTest) {
+            return packagePng(pngBytes, LITE_MAX_CHUNKS);
         }
     }
 

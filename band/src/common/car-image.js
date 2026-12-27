@@ -1,25 +1,97 @@
 const CACHE_KEY = 'car-image-cache'
 export const MAX_CACHED_CAR_IMAGES = 4
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const B64_LOOKUP = (() => {
+  const table = new Int8Array(128)
+  for (let i = 0; i < 128; i++) table[i] = -1
+  for (let i = 0; i < B64_ALPHABET.length; i++) table[B64_ALPHABET.charCodeAt(i)] = i
+  return table
+})()
 let orphanSweepDone = false
+
+function lookupBase64Code(code) {
+  return code >= 0 && code < 128 ? B64_LOOKUP[code] : -1
+}
+
+export function decodeBase64Chunks(chunks) {
+  if (!Array.isArray(chunks) || !chunks.length) return new Uint8Array(0)
+  let totalChars = 0
+  let padChars = 0
+  let lastNonEmpty = -1
+  for (let c = 0; c < chunks.length; c++) {
+    const part = chunks[c]
+    if (typeof part !== 'string') return new Uint8Array(0)
+    if (part.length > 0) {
+      totalChars += part.length
+      lastNonEmpty = c
+    }
+  }
+  if (totalChars === 0 || lastNonEmpty < 0) return new Uint8Array(0)
+  const tail = chunks[lastNonEmpty]
+  for (let k = tail.length - 1; k >= 0 && tail.charCodeAt(k) === 61; k--) {
+    padChars++
+  }
+  const cleanLength = totalChars - padChars
+  if (cleanLength <= 0 || cleanLength % 4 === 1) return new Uint8Array(0)
+  const out = new Uint8Array(Math.floor((cleanLength * 3) / 4))
+  let pos = 0
+  let quad = 0
+  let quadCount = 0
+  let seen = 0
+  for (let c = 0; c < chunks.length && seen < cleanLength; c++) {
+    const part = chunks[c]
+    const limit = Math.min(part.length, cleanLength - seen)
+    for (let i = 0; i < limit; i++) {
+      const val = lookupBase64Code(part.charCodeAt(i))
+      if (val < 0) return new Uint8Array(0)
+      quad = (quad << 6) | val
+      quadCount++
+      if (quadCount === 4) {
+        out[pos++] = (quad >> 16) & 0xff
+        out[pos++] = (quad >> 8) & 0xff
+        out[pos++] = quad & 0xff
+        quad = 0
+        quadCount = 0
+      }
+    }
+    seen += limit
+  }
+  if (quadCount === 2) {
+    out[pos++] = (quad >> 4) & 0xff
+  } else if (quadCount === 3) {
+    out[pos++] = (quad >> 10) & 0xff
+    out[pos++] = (quad >> 2) & 0xff
+  }
+  return out
+}
 
 export function decodeBase64(input) {
   if (typeof input !== 'string' || !input.length) return new Uint8Array(0)
-  const clean = input.replace(/=+$/, '')
-  const out = new Uint8Array(Math.floor((clean.length * 3) / 4))
-  let pos = 0
-  for (let i = 0; i < clean.length; i += 4) {
-    const c1 = B64_ALPHABET.indexOf(clean[i])
-    const c2 = B64_ALPHABET.indexOf(clean[i + 1])
-    const c3 = i + 2 < clean.length ? B64_ALPHABET.indexOf(clean[i + 2]) : -1
-    const c4 = i + 3 < clean.length ? B64_ALPHABET.indexOf(clean[i + 3]) : -1
-    if (c1 < 0 || c2 < 0) return new Uint8Array(0)
-    const triple = (c1 << 18) | (c2 << 12) | ((c3 >= 0 ? c3 : 0) << 6) | (c4 >= 0 ? c4 : 0)
-    out[pos++] = (triple >> 16) & 0xff
-    if (c3 >= 0 && pos < out.length) out[pos++] = (triple >> 8) & 0xff
-    if (c4 >= 0 && pos < out.length) out[pos++] = triple & 0xff
+  return decodeBase64Chunks([input])
+}
+
+function encodeBase64DataUri(bytes) {
+  if (!bytes || !bytes.length) return ''
+  const parts = ['data:image/png;base64,']
+  let i = 0
+  for (; i + 2 < bytes.length; i += 3) {
+    const triple = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
+    parts.push(
+      B64_ALPHABET[(triple >> 18) & 0x3f]
+      + B64_ALPHABET[(triple >> 12) & 0x3f]
+      + B64_ALPHABET[(triple >> 6) & 0x3f]
+      + B64_ALPHABET[triple & 0x3f]
+    )
   }
-  return out
+  const rem = bytes.length - i
+  if (rem === 1) {
+    const v = bytes[i]
+    parts.push(B64_ALPHABET[(v >> 2) & 0x3f] + B64_ALPHABET[(v << 4) & 0x3f] + '==')
+  } else if (rem === 2) {
+    const v = (bytes[i] << 8) | bytes[i + 1]
+    parts.push(B64_ALPHABET[(v >> 10) & 0x3f] + B64_ALPHABET[(v >> 4) & 0x3f] + B64_ALPHABET[(v << 2) & 0x3f] + '=')
+  }
+  return parts.join('')
 }
 
 function validPartial(partial) {
@@ -246,12 +318,22 @@ export function saveCarImageCheckpoint(cacheState, brand, sync) {
 }
 
 export function saveCarImage(hash, base64Text, cacheState, previousUri, onSaved, brand = 'GALAXY') {
-  const bytes = decodeBase64(base64Text)
+  if (typeof base64Text !== 'string' || !base64Text.length) return
+  saveCarImageChunks(hash, [base64Text], cacheState, previousUri, onSaved, brand)
+}
+
+export function saveCarImageChunks(hash, chunks, cacheState, previousUri, onSaved, brand = 'GALAXY') {
+  const bytes = decodeBase64Chunks(chunks)
+  if (Array.isArray(chunks)) chunks.length = 0
   if (!bytes.length) return
   const state = cacheState || createCarImageCacheState()
   const activeBrand = brand || 'GALAXY'
   const targetUri = 'internal://files/car_' + hash + '.png'
-  const fallbackDataUri = 'data:image/png;base64,' + base64Text
+  let fallbackDataUri = ''
+  const resolveFallbackDataUri = () => {
+    if (!fallbackDataUri) fallbackDataUri = encodeBase64DataUri(bytes)
+    return fallbackDataUri
+  }
 
   const finalize = (uri, fileApi) => {
     const staleCandidates = []
@@ -296,7 +378,7 @@ export function saveCarImage(hash, base64Text, cacheState, previousUri, onSaved,
           success: () => finalize(targetUri, file),
           fail: () => {
             if (!allowRecovery) {
-              finalize(fallbackDataUri, null)
+              finalize(resolveFallbackDataUri(), null)
               return
             }
             const evictedUris = []
@@ -315,7 +397,7 @@ export function saveCarImage(hash, base64Text, cacheState, previousUri, onSaved,
               if (reclaimed || evictedUris.length > 0) {
                 writeOnce(false)
               } else {
-                finalize(fallbackDataUri, null)
+                finalize(resolveFallbackDataUri(), null)
               }
             })
           }
@@ -327,7 +409,7 @@ export function saveCarImage(hash, base64Text, cacheState, previousUri, onSaved,
   } catch (_) {
     // File API unavailable; fall back to inline data URI for current session.
   }
-  finalize(fallbackDataUri, null)
+  finalize(resolveFallbackDataUri(), null)
 }
 
 export function clearCachedCarImage(cacheState, brand, previousUri) {

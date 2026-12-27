@@ -2,7 +2,7 @@ import { rangeText, readSnapshot, writeSnapshot, parkingFor } from './snapshot.j
 import { actionIcon } from './action-icons.js'
 import { THEME_ASSET, THEME_SYNC_FEATURE, THEME_CHUNK_RETRIES, acceptThemeChunk, createThemeTransfer, readOnlineTheme,
   sameOnlineTheme, saveThemeImage, themeRequest, validThemeToken } from './online-theme.js'
-import { clearCachedCarImage, createCarImageCacheState, persistCarImageCache, readCachedCarImage, saveCarImage,
+import { clearCachedCarImage, createCarImageCacheState, persistCarImageCache, readCachedCarImage, saveCarImageChunks,
   saveCarImageCheckpoint } from './car-image.js'
 import { persistControlIconCache, readCachedControlIcons, saveControlIcon } from './control-icons.js'
 import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, themeVariant,
@@ -3452,11 +3452,11 @@ export function createGaragePage(options = {}) {
         return
       }
       const completedHash = this.imageSync.hash
-      const base64Text = this.imageSync.chunks.join('')
+      const completedChunks = this.imageSync.chunks
       this.imageSync = null
       const imageKey = this.carImageCacheKey()
       const previousUri = imageKey === this.carImageCacheKey() ? this.carImageUri : ''
-      saveCarImage(completedHash, base64Text, this.carImageCache, previousUri, (uri, savedHash) => {
+      saveCarImageChunks(completedHash, completedChunks, this.carImageCache, previousUri, (uri, savedHash) => {
         if (this.destroyed || imageKey !== this.carImageCacheKey()) return
         this.cachedCarImage = { uri, hash: savedHash, brand: imageKey }
         this.carImageHash = savedHash
