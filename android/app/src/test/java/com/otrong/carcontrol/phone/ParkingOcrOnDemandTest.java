@@ -22,6 +22,7 @@ import java.security.Signature;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -36,7 +37,8 @@ import static org.junit.Assert.fail;
 /**
  * 纯 Java 8 单元测试（禁用 Java 9+ API 与 Robolectric）：
  * 覆盖按需离线 OCR 资源包在线清单解析、夸克网盘本地 .ocrpack 手动导入离线 ECDSA 公钥验签、
- * SHA-256 强校验、Android 14+ 只读 DEX/SO 加固、Zip-Slip 越界拦截与缓存清理。
+ * SHA-256 强校验、Android 14+ 只读 DEX/SO 加固、Zip-Slip 越界拦截、
+ * 旧版 current/ 单槽位自动迁移及多版本 .ocrpack 并存/切换/单版删除/一键清理。
  */
 public class ParkingOcrOnDemandTest {
 
@@ -66,9 +68,10 @@ public class ParkingOcrOnDemandTest {
 
         String dexSha = ParkingOcrEngine.sha256Hex(dexBytes);
         String nativeSha = ParkingOcrEngine.sha256Hex(
-                ("librapidocr.so:" + ParkingOcrEngine.sha256Hex(soBytes) + "\n").getBytes(StandardCharsets.UTF_8));
+                ("libparking_rapidocr.so:" + ParkingOcrEngine.sha256Hex(soBytes) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
         String modelsSha = ParkingOcrEngine.sha256Hex(
-                ("ch_PP-OCRv4_det.param:" + ParkingOcrEngine.sha256Hex(modelBytes) + "\n")
+                ("ch_PP-OCRv3_det_infer.param:" + ParkingOcrEngine.sha256Hex(modelBytes) + "\n")
                         .getBytes(StandardCharsets.UTF_8));
 
         JSONObject signedPayload = new JSONObject()
@@ -90,8 +93,8 @@ public class ParkingOcrOnDemandTest {
         Map<String, byte[]> validZipEntries = new LinkedHashMap<String, byte[]>();
         validZipEntries.put(ParkingOcrEngine.FILE_SIGNED_MANIFEST, validSigEnvelope);
         validZipEntries.put("classes.dex", dexBytes);
-        validZipEntries.put("lib/arm64-v8a/librapidocr.so", soBytes);
-        validZipEntries.put("models/ch_PP-OCRv4_det.param", modelBytes);
+        validZipEntries.put("lib/arm64-v8a/libparking_rapidocr.so", soBytes);
+        validZipEntries.put("models/ch_PP-OCRv3_det_infer.param", modelBytes);
         byte[] validPackBytes = buildZipBytes(validZipEntries);
 
         ParkingOcrEngine.InstalledPack imported = ParkingOcrEngine.installLocalSignedPack(
@@ -104,7 +107,7 @@ public class ParkingOcrOnDemandTest {
         assertEquals("1.0.0", imported.version);
         assertFalse("classes.dex must be hardened read-only", imported.dexFile().canWrite());
         assertFalse("native .so must be hardened read-only",
-                new File(imported.nativeLibDir(), "librapidocr.so").canWrite());
+                new File(imported.nativeLibDir(), "libparking_rapidocr.so").canWrite());
         assertNotNull(ParkingOcrEngine.readInstalled(rootDir));
 
         // 2. Unsigned pack (missing ocr-manifest.sig) MUST be rejected during local manual import
@@ -161,7 +164,7 @@ public class ParkingOcrOnDemandTest {
 
         // 5. Tampered model or DEX inside an otherwise validly signed pack MUST be rejected
         Map<String, byte[]> tamperedModelEntries = new LinkedHashMap<String, byte[]>(validZipEntries);
-        tamperedModelEntries.put("models/ch_PP-OCRv4_det.param", fakePayload("TAMPERED_MODEL_", 150));
+        tamperedModelEntries.put("models/ch_PP-OCRv3_det_infer.param", fakePayload("TAMPERED_MODEL_", 150));
         try {
             ParkingOcrEngine.installLocalSignedPack(
                     unsignedRoot,
@@ -188,6 +191,148 @@ public class ParkingOcrOnDemandTest {
         } catch (ParkingOcrEngine.OcrEngineException expected) {
             assertEquals(ParkingOcrEngine.FailureKind.INTEGRITY_FAILED, expected.kind);
         }
+    }
+
+    @Test
+    public void legacySingleSlotCurrentDirectoryMigratesAutomaticallyToMultiVersionLayout() throws Exception {
+        File rootDir = temp.newFolder("legacy-migration-root");
+        File legacyCurrent = new File(rootDir, "current");
+        File legacyLibDir = new File(new File(legacyCurrent, "lib"), "arm64-v8a");
+        File legacyModelsDir = new File(legacyCurrent, "models");
+        assertTrue(legacyLibDir.mkdirs());
+        assertTrue(legacyModelsDir.mkdirs());
+
+        byte[] dexBytes = fakePayload("LEGACY_DEX_", 80);
+        byte[] soBytes = fakePayload("LEGACY_SO_", 120);
+        byte[] modelBytes = fakePayload("LEGACY_MODEL_", 100);
+
+        File dexFile = new File(legacyCurrent, "classes.dex");
+        File soFile = new File(legacyLibDir, "libparking_rapidocr.so");
+        File modelFile = new File(legacyModelsDir, "ch_PP-OCRv3_det_infer.param");
+        writeBytes(dexFile, dexBytes);
+        writeBytes(soFile, soBytes);
+        writeBytes(modelFile, modelBytes);
+
+        JSONObject legacyMeta = new JSONObject()
+                .put("schema", 1)
+                .put("engineId", "rapidocr-ncnn-zh")
+                .put("version", "1.0.0")
+                .put("abi", "arm64-v8a")
+                .put("packSha256", ParkingOcrEngine.sha256Hex(fakePayload("LEGACY_ARCHIVE_", 10)))
+                .put("dexSha256", ParkingOcrEngine.sha256Hex(dexFile))
+                .put("nativeSha256", ParkingOcrEngine.computeTreeManifestSha256(legacyLibDir))
+                .put("modelsSha256", ParkingOcrEngine.computeTreeManifestSha256(legacyModelsDir))
+                .put("entryClass", ParkingOcrEngine.DEFAULT_ENTRY_CLASS)
+                .put("installedAtMs", 1700000000000L);
+        writeBytes(new File(legacyCurrent, "installed.json"),
+                legacyMeta.toString().getBytes(StandardCharsets.UTF_8));
+
+        ParkingOcrEngine.InstalledPack migrated = ParkingOcrEngine.readInstalled(rootDir);
+        assertNotNull("Legacy current/ pack should migrate seamlessly", migrated);
+        assertEquals("rapidocr-ncnn-zh", migrated.engineId);
+        assertEquals("1.0.0", migrated.version);
+        assertFalse("Legacy current/ directory must be moved away after migration", legacyCurrent.exists());
+        assertTrue("Migrated slot directory must exist under packages/<engineId>/<version>",
+                ParkingOcrEngine.slotDir(rootDir, "rapidocr-ncnn-zh", "1.0.0").isDirectory());
+        assertTrue("active.json pointer must be written on migration",
+                new File(rootDir, "active.json").isFile());
+
+        // Installing a new version after migration preserves 1.0.0 side-by-side
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC");
+        keyGen.initialize(256);
+        KeyPair trustedPair = keyGen.generateKeyPair();
+        String trustedKid = ParkingOcrEngine.keyIdFromSpkiDer(trustedPair.getPublic().getEncoded());
+        Map<String, PublicKey> trustedMap = Collections.singletonMap(trustedKid, trustedPair.getPublic());
+
+        byte[] v110Pack = buildSignedPackBytes(
+                trustedKid, trustedPair.getPrivate(), "rapidocr-ncnn-zh", "1.1.0", "V110_");
+        ParkingOcrEngine.InstalledPack v110 = ParkingOcrEngine.installLocalSignedPack(
+                rootDir,
+                new ByteArrayInputStream(v110Pack),
+                new String[]{"arm64-v8a"},
+                242,
+                trustedMap);
+        assertEquals("1.1.0", v110.version);
+
+        List<ParkingOcrEngine.InstalledPack> all = ParkingOcrEngine.listInstalled(rootDir);
+        assertEquals(2, all.size());
+        assertEquals("1.1.0", all.get(0).version);
+        assertEquals("1.0.0", all.get(1).version);
+    }
+
+    @Test
+    public void multiVersionCoexistenceSupportsSwitchingSingleDeleteFallbackAndTotalClear() throws Exception {
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EC");
+        keyGen.initialize(256);
+        KeyPair trustedPair = keyGen.generateKeyPair();
+        String trustedKid = ParkingOcrEngine.keyIdFromSpkiDer(trustedPair.getPublic().getEncoded());
+        Map<String, PublicKey> trustedMap = Collections.singletonMap(trustedKid, trustedPair.getPublic());
+
+        File rootDir = temp.newFolder("multi-version-root");
+
+        for (String ver : new String[]{"1.0.0", "1.2.0", "1.10.0"}) {
+            byte[] packBytes = buildSignedPackBytes(
+                    trustedKid, trustedPair.getPrivate(), "rapidocr-ncnn-zh", ver, "VER_" + ver + "_");
+            ParkingOcrEngine.InstalledPack installed = ParkingOcrEngine.installLocalSignedPack(
+                    rootDir,
+                    new ByteArrayInputStream(packBytes),
+                    new String[]{"arm64-v8a"},
+                    242,
+                    trustedMap);
+            assertEquals(ver, installed.version);
+        }
+
+        // Semantic version descending order: 1.10.0 > 1.2.0 > 1.0.0
+        List<ParkingOcrEngine.InstalledPack> installedList = ParkingOcrEngine.listInstalled(rootDir);
+        assertEquals(3, installedList.size());
+        assertEquals("1.10.0", installedList.get(0).version);
+        assertEquals("1.2.0", installedList.get(1).version);
+        assertEquals("1.0.0", installedList.get(2).version);
+        assertEquals("1.10.0", ParkingOcrEngine.readInstalled(rootDir).version);
+
+        long expectedTotal = installedList.get(0).installedBytes
+                + installedList.get(1).installedBytes
+                + installedList.get(2).installedBytes;
+        assertEquals(expectedTotal, ParkingOcrEngine.totalInstalledBytes(installedList));
+
+        // Switch active version back to 1.0.0 while keeping 1.10.0 and 1.2.0 installed
+        ParkingOcrEngine.InstalledPack switched =
+                ParkingOcrEngine.setActiveVersion(rootDir, "rapidocr-ncnn-zh", "1.0.0");
+        assertEquals("1.0.0", switched.version);
+        assertEquals("1.0.0", ParkingOcrEngine.readInstalled(rootDir).version);
+        assertEquals(3, ParkingOcrEngine.listInstalled(rootDir).size());
+
+        // Delete non-active version 1.2.0 -> active remains 1.0.0
+        long freedMiddle = ParkingOcrEngine.deleteVersion(rootDir, "rapidocr-ncnn-zh", "1.2.0");
+        assertTrue(freedMiddle > 0L);
+        assertEquals("1.0.0", ParkingOcrEngine.readInstalled(rootDir).version);
+        assertEquals(2, ParkingOcrEngine.listInstalled(rootDir).size());
+
+        // Switch active to 1.10.0, then delete active 1.10.0 -> auto-fallback to 1.0.0
+        ParkingOcrEngine.setActiveVersion(rootDir, "rapidocr-ncnn-zh", "1.10.0");
+        assertEquals("1.10.0", ParkingOcrEngine.readInstalled(rootDir).version);
+        long freedActive = ParkingOcrEngine.deleteVersion(rootDir, "rapidocr-ncnn-zh", "1.10.0");
+        assertTrue(freedActive > 0L);
+        ParkingOcrEngine.InstalledPack autoFallback = ParkingOcrEngine.readInstalled(rootDir);
+        assertNotNull("Deleting active version must auto-fallback to remaining version", autoFallback);
+        assertEquals("1.0.0", autoFallback.version);
+        assertEquals(1, ParkingOcrEngine.listInstalled(rootDir).size());
+
+        // Reject switching to a non-existent version while preserving current active version
+        try {
+            ParkingOcrEngine.setActiveVersion(rootDir, "rapidocr-ncnn-zh", "9.9.9");
+            fail("Switching to missing version must fail");
+        } catch (ParkingOcrEngine.OcrEngineException expected) {
+            assertEquals(ParkingOcrEngine.FailureKind.INTEGRITY_FAILED, expected.kind);
+        }
+        assertEquals("1.0.0", ParkingOcrEngine.readInstalled(rootDir).version);
+
+        // Delete final remaining version -> clean empty state
+        long freedLast = ParkingOcrEngine.deleteVersion(rootDir, "rapidocr-ncnn-zh", "1.0.0");
+        assertTrue(freedLast > 0L);
+        assertTrue(ParkingOcrEngine.listInstalled(rootDir).isEmpty());
+        assertNull(ParkingOcrEngine.readInstalled(rootDir));
+        assertFalse(new File(rootDir, "active.json").exists());
     }
 
     @Test
@@ -285,8 +430,8 @@ public class ParkingOcrOnDemandTest {
 
         Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
         entries.put("classes.dex", fakePayload("DEX_BYTECODE_STUB_", 120));
-        entries.put("lib/arm64-v8a/librapidocr.so", fakePayload("ELF_ARM64_SO_", 200));
-        entries.put("models/ch_PP-OCRv4_det.param", fakePayload("NCNN_DET_MODEL_", 150));
+        entries.put("lib/arm64-v8a/libparking_rapidocr.so", fakePayload("ELF_ARM64_SO_", 200));
+        entries.put("models/ch_PP-OCRv3_det_infer.param", fakePayload("NCNN_DET_MODEL_", 150));
         writeZip(archive, entries);
 
         String actualSha = ParkingOcrEngine.sha256Hex(archive);
@@ -324,10 +469,10 @@ public class ParkingOcrOnDemandTest {
         assertTrue(installed.dexFile().isFile());
         assertFalse("classes.dex must be read-only for Android 14+ DexClassLoader",
                 installed.dexFile().canWrite());
-        File soFile = new File(installed.nativeLibDir(), "librapidocr.so");
+        File soFile = new File(installed.nativeLibDir(), "libparking_rapidocr.so");
         assertTrue(soFile.isFile());
         assertFalse("native .so must be hardened read-only", soFile.canWrite());
-        assertTrue(new File(installed.modelsDir(), "ch_PP-OCRv4_det.param").isFile());
+        assertTrue(new File(installed.modelsDir(), "ch_PP-OCRv3_det_infer.param").isFile());
 
         soFile.setWritable(true);
         FileOutputStream corrupt = new FileOutputStream(soFile);
@@ -422,6 +567,43 @@ public class ParkingOcrOnDemandTest {
         assertEquals("7.5 MB", ParkingOcrEngine.formatSizeMb((long) (7.5 * 1024 * 1024)));
     }
 
+    private static byte[] buildSignedPackBytes(String kid,
+                                               PrivateKey privateKey,
+                                               String engineId,
+                                               String version,
+                                               String seedPrefix) throws Exception {
+        byte[] dexBytes = fakePayload(seedPrefix + "DEX_", 110);
+        byte[] soBytes = fakePayload(seedPrefix + "SO_", 180);
+        byte[] modelBytes = fakePayload(seedPrefix + "MODEL_", 140);
+
+        String dexSha = ParkingOcrEngine.sha256Hex(dexBytes);
+        String nativeSha = ParkingOcrEngine.sha256Hex(
+                ("libparking_rapidocr.so:" + ParkingOcrEngine.sha256Hex(soBytes) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+        String modelsSha = ParkingOcrEngine.sha256Hex(
+                ("ch_PP-OCRv3_det_infer.param:" + ParkingOcrEngine.sha256Hex(modelBytes) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+
+        JSONObject payload = new JSONObject()
+                .put("schema", 1)
+                .put("type", ParkingOcrEngine.SIGNED_PACK_TYPE)
+                .put("engineId", engineId)
+                .put("version", version)
+                .put("minPhoneVersionCode", 242)
+                .put("abi", "arm64-v8a")
+                .put("entryClass", ParkingOcrEngine.DEFAULT_ENTRY_CLASS)
+                .put("dexSha256", dexSha)
+                .put("nativeSha256", nativeSha)
+                .put("modelsSha256", modelsSha);
+
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put(ParkingOcrEngine.FILE_SIGNED_MANIFEST, signEnvelope(kid, privateKey, payload));
+        entries.put("classes.dex", dexBytes);
+        entries.put("lib/arm64-v8a/libparking_rapidocr.so", soBytes);
+        entries.put("models/ch_PP-OCRv3_det_infer.param", modelBytes);
+        return buildZipBytes(entries);
+    }
+
     private static byte[] signEnvelope(String kid, PrivateKey privateKey, JSONObject payloadJson)
             throws Exception {
         byte[] payloadBytes = payloadJson.toString().getBytes(StandardCharsets.UTF_8);
@@ -446,6 +628,15 @@ public class ParkingOcrOnDemandTest {
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    private static void writeBytes(File target, byte[] data) throws IOException {
+        FileOutputStream fos = new FileOutputStream(target);
+        try {
+            fos.write(data);
+        } finally {
+            fos.close();
+        }
+    }
+
     private static byte[] buildZipBytes(Map<String, byte[]> entries) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ZipOutputStream zip = new ZipOutputStream(out);
@@ -463,11 +654,6 @@ public class ParkingOcrOnDemandTest {
     }
 
     private static void writeZip(File out, Map<String, byte[]> entries) throws IOException {
-        FileOutputStream fos = new FileOutputStream(out);
-        try {
-            fos.write(buildZipBytes(entries));
-        } finally {
-            fos.close();
-        }
+        writeBytes(out, buildZipBytes(entries));
     }
 }

@@ -1,0 +1,169 @@
+name: build-ocr-pack
+
+# Build and sign the on-demand offline parking OCR resource pack
+# (`parking-ocr-arm64-v8a.ocrpack`, RapidOCR-NCNN + PP-OCRv3 FP16).
+#
+# - Always produces and uploads `parking-ocr-pack-unsigned` (`parking-ocr-arm64-v8a-unsigned.ocrpack`
+#   + `ocr-manifest.json`).
+# - On manual `workflow_dispatch`, when the unified repository signing key
+#   (`kid=50d365f3cdc03364`, shared with `sign-brand-pack.yml`) is configured, signs
+#   `ocr-manifest.sig` into `parking-ocr-arm64-v8a.ocrpack` alongside `latest.json`
+#   and `SHA256SUMS.txt`, uploaded as `parking-ocr-pack-signed` ready for Quark Netdisk
+#   and/or `car.otrong.com/ocr/`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'OCR pack semantic version (X.Y.Z, supports side-by-side multi-version installs)'
+        required: false
+        default: '1.0.0'
+        type: string
+      min_phone_version_code:
+        description: 'Minimum phone versionCode required (default 242 = v1.0.4+)'
+        required: false
+        default: '242'
+        type: string
+      fp16_models:
+        description: 'Optimize PP-OCRv3 weights to lossless FP16 (~8.5 MiB pack vs ~13.3 MiB FP32)'
+        required: false
+        default: true
+        type: boolean
+      download_base_url:
+        description: 'HTTPS mirror base URL written into latest.json'
+        required: false
+        default: 'https://car.otrong.com/ocr'
+        type: string
+  pull_request:
+    paths:
+      - 'ocr-pack/**'
+      - 'scripts/build-ocr-pack.sh'
+      - '.github/workflows/build-ocr-pack.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build-ocr-pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;30.0.16248370'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Ensure cmake and ninja are installed
+        run: |
+          if ! command -v ninja >/dev/null 2>&1 || ! command -v cmake >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+          fi
+
+      - name: Build and optionally sign parking-ocr-arm64-v8a.ocrpack
+        env:
+          SIGN_KEY_CONTENT: ${{ github.event_name == 'workflow_dispatch' && secrets.BRANDPACK_SIGN_KEY_PEM || '' }}
+          INPUT_VERSION: ${{ inputs.version || '1.0.0' }}
+          INPUT_MIN_CODE: ${{ inputs.min_phone_version_code || '242' }}
+          INPUT_FP16: ${{ (github.event_name == 'workflow_dispatch' && inputs.fp16_models == false) && 'false' || 'true' }}
+          INPUT_BASE_URL: ${{ inputs.download_base_url || 'https://car.otrong.com/ocr' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_PATH=""
+          cleanup_key() {
+            if [ -n "${KEY_PATH}" ] && [ -f "${KEY_PATH}" ]; then
+              rm -f "${KEY_PATH}"
+            fi
+          }
+          trap cleanup_key EXIT
+
+          if [ -n "${SIGN_KEY_CONTENT}" ]; then
+            KEY_PATH="$(mktemp /tmp/ocr-sign-key-XXXXXX.pem)"
+            printf '%s' "${SIGN_KEY_CONTENT}" > "${KEY_PATH}"
+          fi
+
+          ARGS=(
+            --version "${INPUT_VERSION}"
+            --min-phone-code "${INPUT_MIN_CODE}"
+            --fp16 "${INPUT_FP16}"
+            --download-base-url "${INPUT_BASE_URL}"
+            --ndk-home "${ANDROID_HOME}/ndk/30.0.16248370"
+            --out-dir "artifacts/ocr-pack"
+          )
+          if [ -n "${KEY_PATH}" ]; then
+            ARGS+=(--sign-key-file "${KEY_PATH}")
+          fi
+
+          bash scripts/build-ocr-pack.sh "${ARGS[@]}"
+
+          # In PR verification (where production secrets are absent), also run a dry-run signing
+          # self-test with an ephemeral EC P-256 key into an isolated temp dir to verify the
+          # end-to-end OpenSSL ECDSA envelope pipeline before discarding the ephemeral key.
+          if [ -z "${KEY_PATH}" ]; then
+            EPHEMERAL_DIR="$(mktemp -d /tmp/ocr-ephemeral-verify-XXXXXX)"
+            openssl ecparam -name prime256v1 -genkey -noout -out "${EPHEMERAL_DIR}/ephemeral.pem"
+            mkdir -p "${EPHEMERAL_DIR}/stage"
+            unzip -q artifacts/ocr-pack/parking-ocr-arm64-v8a-unsigned.ocrpack -d "${EPHEMERAL_DIR}/stage"
+            bash scripts/build-ocr-pack.sh \
+              --version "${INPUT_VERSION}" \
+              --min-phone-code "${INPUT_MIN_CODE}" \
+              --package-stage "${EPHEMERAL_DIR}/stage" \
+              --sign-key-file "${EPHEMERAL_DIR}/ephemeral.pem" \
+              --out-dir "${EPHEMERAL_DIR}/signed-check"
+            test -s "${EPHEMERAL_DIR}/signed-check/parking-ocr-arm64-v8a.ocrpack"
+            test -s "${EPHEMERAL_DIR}/signed-check/latest.json"
+            rm -rf "${EPHEMERAL_DIR}"
+          fi
+
+          UNSIGNED_FILE="artifacts/ocr-pack/parking-ocr-arm64-v8a-unsigned.ocrpack"
+          UNSIGNED_BYTES="$(stat -c%s "${UNSIGNED_FILE}")"
+          UNSIGNED_MIB="$(python3 -c "print(f'{${UNSIGNED_BYTES}/(1024*1024):.2f}')")"
+          UNSIGNED_SHA="$(sha256sum "${UNSIGNED_FILE}" | awk '{print $1}')"
+
+          {
+            echo "### 停车位离线识别引擎包构建结果 (v${INPUT_VERSION}, FP16=${INPUT_FP16})"
+            echo ""
+            echo "| 产物 | 体积 (Bytes / MiB) | SHA-256 |"
+            echo "| :--- | ---: | :--- |"
+            echo "| \`parking-ocr-arm64-v8a-unsigned.ocrpack\` | ${UNSIGNED_BYTES} B (**${UNSIGNED_MIB} MiB**) | \`${UNSIGNED_SHA}\` |"
+            if [ -f "artifacts/ocr-pack/parking-ocr-arm64-v8a.ocrpack" ]; then
+              SIGNED_FILE="artifacts/ocr-pack/parking-ocr-arm64-v8a.ocrpack"
+              SIGNED_BYTES="$(stat -c%s "${SIGNED_FILE}")"
+              SIGNED_MIB="$(python3 -c "print(f'{${SIGNED_BYTES}/(1024*1024):.2f}')")"
+              SIGNED_SHA="$(sha256sum "${SIGNED_FILE}" | awk '{print $1}')"
+              echo "| \`parking-ocr-arm64-v8a.ocrpack\` (已签名) | ${SIGNED_BYTES} B (**${SIGNED_MIB} MiB**) | \`${SIGNED_SHA}\` |"
+            fi
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload unsigned OCR pack & manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: parking-ocr-pack-unsigned
+          path: |
+            artifacts/ocr-pack/parking-ocr-arm64-v8a-unsigned.ocrpack
+            artifacts/ocr-pack/ocr-manifest.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload signed OCR pack & latest.json (when signing secret available)
+        if: hashFiles('artifacts/ocr-pack/parking-ocr-arm64-v8a.ocrpack') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: parking-ocr-pack-signed
+          path: |
+            artifacts/ocr-pack/parking-ocr-arm64-v8a.ocrpack
+            artifacts/ocr-pack/latest.json
+            artifacts/ocr-pack/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

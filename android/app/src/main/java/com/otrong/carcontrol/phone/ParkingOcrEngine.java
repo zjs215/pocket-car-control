@@ -32,6 +32,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,7 +50,9 @@ import javax.net.ssl.SSLException;
 /**
  * Self-hosted on-demand & local manual-import offline OCR resource pack manager (Scheme A).
  *
- * <p>Supports dual distribution channels for domestic GMS-free phones:
+ * <p>Supports dual distribution channels for domestic GMS-free phones and multi-version
+ * side-by-side storage ({@code packages/<engineId>/<version>/} + {@code active.json}, with
+ * automatic migration from legacy {@code current/}):
  * <ul>
  *   <li><b>Online HTTPS Mirror</b>: {@code https://car.otrong.com/ocr/latest.json} (fallback {@code otrong.com})
  *       with size + SHA-256 verification (and optional embedded ECDSA signature verification).</li>
@@ -76,7 +79,7 @@ final class ParkingOcrEngine {
     static final int MAX_ARCHIVE_ENTRIES = 64;
 
     /**
-     * Official unified EC P-256 public key (kid 50d365f3cdc03364, private half in BRANDPACK_SIGN_KEY_PEM).
+     * Official unified EC P-256 public key (kid 50d365f3cdc03364, private half in repository secret).
      */
     private static final String OFFICIAL_SIGN_PUBLIC_KEY_B64 =
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzyS2RH57vhtDdOAenxT0i+3PCY2TDMJwmww2JNePHmmZSxiJK7VBMzVW7pjoQxffRSiNiYtNSvSYpdoiKlMjOw==";
@@ -99,6 +102,8 @@ final class ParkingOcrEngine {
 
     private static final String DIR_ROOT = "parking-ocr";
     private static final String DIR_CURRENT = "current";
+    private static final String DIR_PACKAGES = "packages";
+    private static final String FILE_ACTIVE_POINTER = "active.json";
     private static final String FILE_INSTALLED_META = "installed.json";
     private static final String FILE_CLASSES_DEX = "classes.dex";
     private static final int METADATA_TIMEOUT_SECONDS = 15;
@@ -109,6 +114,17 @@ final class ParkingOcrEngine {
     private static final Pattern ABI_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{1,23}");
     private static final Pattern CLASS_NAME_PATTERN =
             Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)+");
+
+    private static final Comparator<InstalledPack> INSTALLED_PACK_COMPARATOR = new Comparator<InstalledPack>() {
+        @Override
+        public int compare(InstalledPack a, InstalledPack b) {
+            int cmpVer = compareVersions(b.version, a.version);
+            if (cmpVer != 0) return cmpVer;
+            int cmpTime = Long.compare(b.installedAtMs, a.installedAtMs);
+            if (cmpTime != 0) return cmpTime;
+            return a.engineId.compareTo(b.engineId);
+        }
+    };
 
     private static final Object LOADER_LOCK = new Object();
     private static volatile CachedBridge cachedBridge;
@@ -253,6 +269,24 @@ final class ParkingOcrEngine {
             File sub = new File(packDir, "models");
             return sub.isDirectory() ? sub : packDir;
         }
+
+        boolean matchesSlot(String targetEngineId, String targetVersion) {
+            return engineId.equals(targetEngineId) && version.equals(targetVersion);
+        }
+
+        boolean sameSlot(InstalledPack other) {
+            return other != null && matchesSlot(other.engineId, other.version);
+        }
+    }
+
+    private static final class ActivePointer {
+        final String engineId;
+        final String version;
+
+        ActivePointer(String engineId, String version) {
+            this.engineId = engineId;
+            this.version = version;
+        }
     }
 
     private static final class CachedBridge {
@@ -320,16 +354,242 @@ final class ParkingOcrEngine {
         return new File(context.getNoBackupFilesDir(), DIR_ROOT);
     }
 
+    static File slotDir(File rootDir, String engineId, String version) {
+        return new File(new File(new File(rootDir, DIR_PACKAGES), engineId), version);
+    }
+
     static InstalledPack readInstalled(Context context) {
         if (context == null) return null;
         return readInstalled(engineRoot(context));
     }
 
     static InstalledPack readInstalled(File rootDir) {
-        if (rootDir == null) return null;
-        File currentDir = new File(rootDir, DIR_CURRENT);
-        File metaFile = new File(currentDir, FILE_INSTALLED_META);
-        File dexFile = new File(currentDir, FILE_CLASSES_DEX);
+        if (rootDir == null || !rootDir.isDirectory()) return null;
+        migrateLegacyCurrentIfNeeded(rootDir);
+
+        ActivePointer pointer = readActivePointer(rootDir);
+        if (pointer != null) {
+            File pointedDir = slotDir(rootDir, pointer.engineId, pointer.version);
+            if (pointedDir.exists()) {
+                InstalledPack active = readVerifiedSlotDir(pointedDir);
+                if (active != null && active.matchesSlot(pointer.engineId, pointer.version)) {
+                    return active;
+                }
+                return null;
+            }
+        }
+
+        List<InstalledPack> installed = listInstalled(rootDir);
+        if (installed.isEmpty()) {
+            return null;
+        }
+        InstalledPack fallback = installed.get(0);
+        writeActivePointerQuietly(rootDir, fallback.engineId, fallback.version);
+        return fallback;
+    }
+
+    static List<InstalledPack> listInstalled(Context context) {
+        if (context == null) return Collections.emptyList();
+        return listInstalled(engineRoot(context));
+    }
+
+    static List<InstalledPack> listInstalled(File rootDir) {
+        if (rootDir == null || !rootDir.isDirectory()) return Collections.emptyList();
+        migrateLegacyCurrentIfNeeded(rootDir);
+
+        File packagesDir = new File(rootDir, DIR_PACKAGES);
+        if (!packagesDir.isDirectory()) {
+            return Collections.emptyList();
+        }
+        File[] engineDirs = packagesDir.listFiles();
+        if (engineDirs == null || engineDirs.length == 0) {
+            return Collections.emptyList();
+        }
+
+        List<InstalledPack> result = new ArrayList<InstalledPack>();
+        for (File engineDir : engineDirs) {
+            if (!engineDir.isDirectory()) continue;
+            String dirEngineId = engineDir.getName();
+            if (!ENGINE_ID_PATTERN.matcher(dirEngineId).matches()) continue;
+
+            File[] versionDirs = engineDir.listFiles();
+            if (versionDirs == null) continue;
+            for (File versionDir : versionDirs) {
+                if (!versionDir.isDirectory()) continue;
+                String dirVersion = versionDir.getName();
+                if (!VERSION_PATTERN.matcher(dirVersion).matches()) continue;
+
+                InstalledPack verified = readVerifiedSlotDir(versionDir);
+                if (verified != null && verified.matchesSlot(dirEngineId, dirVersion)) {
+                    result.add(verified);
+                }
+            }
+        }
+        Collections.sort(result, INSTALLED_PACK_COMPARATOR);
+        return Collections.unmodifiableList(result);
+    }
+
+    static InstalledPack setActiveVersion(Context context, String engineId, String version)
+            throws OcrEngineException {
+        if (context == null) {
+            throw new OcrEngineException(FailureKind.OTHER, "应用上下文不可用");
+        }
+        return setActiveVersion(engineRoot(context), engineId, version);
+    }
+
+    static InstalledPack setActiveVersion(File rootDir, String engineId, String version)
+            throws OcrEngineException {
+        String cleanEngine = engineId == null ? "" : engineId.trim();
+        String cleanVersion = version == null ? "" : version.trim();
+        if (rootDir == null
+                || !ENGINE_ID_PATTERN.matcher(cleanEngine).matches()
+                || !VERSION_PATTERN.matcher(cleanVersion).matches()) {
+            throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "目标引擎版本参数无效");
+        }
+        migrateLegacyCurrentIfNeeded(rootDir);
+
+        File targetDir = slotDir(rootDir, cleanEngine, cleanVersion);
+        InstalledPack verified = readVerifiedSlotDir(targetDir);
+        if (verified == null || !verified.matchesSlot(cleanEngine, cleanVersion)) {
+            throw new OcrEngineException(
+                    FailureKind.INTEGRITY_FAILED,
+                    "目标离线识别引擎版本不存在或完整性校验未通过");
+        }
+        synchronized (LOADER_LOCK) {
+            cachedBridge = null;
+            try {
+                writeActivePointer(rootDir, cleanEngine, cleanVersion);
+            } catch (IOException io) {
+                throw new OcrEngineException(FailureKind.OTHER, "写入激活引擎版本指针失败", io);
+            }
+        }
+        return verified;
+    }
+
+    static long deleteVersion(Context context, String engineId, String version) {
+        if (context == null) return 0L;
+        return deleteVersion(engineRoot(context), engineId, version);
+    }
+
+    static long deleteVersion(File rootDir, String engineId, String version) {
+        if (rootDir == null || !rootDir.isDirectory() || engineId == null || version == null) {
+            return 0L;
+        }
+        String cleanEngine = engineId.trim();
+        String cleanVersion = version.trim();
+        if (!ENGINE_ID_PATTERN.matcher(cleanEngine).matches()
+                || !VERSION_PATTERN.matcher(cleanVersion).matches()) {
+            return 0L;
+        }
+        migrateLegacyCurrentIfNeeded(rootDir);
+
+        synchronized (LOADER_LOCK) {
+            File targetDir = slotDir(rootDir, cleanEngine, cleanVersion);
+            if (!targetDir.exists()) {
+                return 0L;
+            }
+            long freed = directoryBytes(targetDir);
+            cachedBridge = null;
+            deleteRecursively(targetDir);
+
+            File engineDir = targetDir.getParentFile();
+            deleteIfEmptyDirectory(engineDir);
+            File packagesDir = new File(rootDir, DIR_PACKAGES);
+            deleteIfEmptyDirectory(packagesDir);
+
+            ActivePointer pointer = readActivePointer(rootDir);
+            if (pointer == null
+                    || (cleanEngine.equals(pointer.engineId) && cleanVersion.equals(pointer.version))
+                    || !slotDir(rootDir, pointer.engineId, pointer.version).isDirectory()) {
+                List<InstalledPack> remaining = listInstalled(rootDir);
+                if (!remaining.isEmpty()) {
+                    InstalledPack fallback = remaining.get(0);
+                    writeActivePointerQuietly(rootDir, fallback.engineId, fallback.version);
+                } else {
+                    deleteRecursively(new File(rootDir, FILE_ACTIVE_POINTER));
+                }
+            }
+            return freed;
+        }
+    }
+
+    static long totalInstalledBytes(List<InstalledPack> packs) {
+        if (packs == null || packs.isEmpty()) return 0L;
+        long total = 0L;
+        for (InstalledPack pack : packs) {
+            if (pack != null && pack.installedBytes > 0L) {
+                total += pack.installedBytes;
+            }
+        }
+        return total;
+    }
+
+    static int compareVersions(String left, String right) {
+        if (left == null && right == null) return 0;
+        if (left == null) return -1;
+        if (right == null) return 1;
+        String[] lp = left.trim().split("\\.");
+        String[] rp = right.trim().split("\\.");
+        int len = Math.max(lp.length, rp.length);
+        for (int i = 0; i < len; i++) {
+            int lv = i < lp.length ? parseVersionSegment(lp[i]) : 0;
+            int rv = i < rp.length ? parseVersionSegment(rp[i]) : 0;
+            if (lv != rv) {
+                return Integer.compare(lv, rv);
+            }
+        }
+        return 0;
+    }
+
+    private static int parseVersionSegment(String raw) {
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    private static void migrateLegacyCurrentIfNeeded(File rootDir) {
+        if (rootDir == null || !rootDir.isDirectory()) return;
+        File legacyDir = new File(rootDir, DIR_CURRENT);
+        if (!legacyDir.exists()) return;
+
+        synchronized (LOADER_LOCK) {
+            if (!legacyDir.exists()) return;
+            InstalledPack legacy = readVerifiedSlotDir(legacyDir);
+            if (legacy == null) {
+                return;
+            }
+            File targetDir = slotDir(rootDir, legacy.engineId, legacy.version);
+            File parentDir = targetDir.getParentFile();
+            if (parentDir != null && !parentDir.isDirectory() && !parentDir.mkdirs()) {
+                return;
+            }
+            if (targetDir.exists()) {
+                InstalledPack existing = readVerifiedSlotDir(targetDir);
+                if (existing != null && existing.matchesSlot(legacy.engineId, legacy.version)) {
+                    deleteRecursively(legacyDir);
+                } else {
+                    deleteRecursively(targetDir);
+                    if (!legacyDir.renameTo(targetDir)) {
+                        return;
+                    }
+                }
+            } else if (!legacyDir.renameTo(targetDir)) {
+                return;
+            }
+            cachedBridge = null;
+            ActivePointer pointer = readActivePointer(rootDir);
+            if (pointer == null || !slotDir(rootDir, pointer.engineId, pointer.version).isDirectory()) {
+                writeActivePointerQuietly(rootDir, legacy.engineId, legacy.version);
+            }
+        }
+    }
+
+    private static InstalledPack readVerifiedSlotDir(File slotDir) {
+        if (slotDir == null || !slotDir.isDirectory()) return null;
+        File metaFile = new File(slotDir, FILE_INSTALLED_META);
+        File dexFile = new File(slotDir, FILE_CLASSES_DEX);
         if (!metaFile.isFile() || !dexFile.isFile() || metaFile.length() > MAX_MANIFEST_BYTES) {
             return null;
         }
@@ -356,25 +616,88 @@ final class ParkingOcrEngine {
                 return null;
             }
             // Android 14+ (targetSdk >= 34) requires dynamically loaded DEX and native libs to be read-only.
-            hardenExtractedFilesReadOnly(currentDir);
+            hardenExtractedFilesReadOnly(slotDir);
             String actualDexSha = sha256Hex(dexFile);
             if (!verifySha256(actualDexSha, dexSha256)) {
                 return null;
             }
-            String actualNativeSha = computeTreeManifestSha256(new File(new File(currentDir, "lib"), abi));
+            String actualNativeSha = computeTreeManifestSha256(new File(new File(slotDir, "lib"), abi));
             if (!verifySha256(actualNativeSha, nativeSha256)) {
                 return null;
             }
-            String actualModelsSha = computeTreeManifestSha256(new File(currentDir, "models"));
+            String actualModelsSha = computeTreeManifestSha256(new File(slotDir, "models"));
             if (!verifySha256(actualModelsSha, modelsSha256)) {
                 return null;
             }
-            long bytes = directoryBytes(currentDir);
+            long bytes = directoryBytes(slotDir);
             return new InstalledPack(
                     engineId, version, abi, packSha256, dexSha256, nativeSha256, modelsSha256,
-                    entryClass, bytes, installedAtMs, currentDir);
+                    entryClass, bytes, installedAtMs, slotDir);
         } catch (IOException | JSONException corrupted) {
             return null;
+        }
+    }
+
+    private static ActivePointer readActivePointer(File rootDir) {
+        if (rootDir == null) return null;
+        File activeFile = new File(rootDir, FILE_ACTIVE_POINTER);
+        if (!activeFile.isFile() || activeFile.length() == 0L || activeFile.length() > MAX_MANIFEST_BYTES) {
+            return null;
+        }
+        try {
+            JSONObject obj = new JSONObject(readUtf8File(activeFile, MAX_MANIFEST_BYTES));
+            String engineId = obj.optString("engineId", "").trim();
+            String version = obj.optString("version", "").trim();
+            if (!ENGINE_ID_PATTERN.matcher(engineId).matches()
+                    || !VERSION_PATTERN.matcher(version).matches()) {
+                return null;
+            }
+            return new ActivePointer(engineId, version);
+        } catch (IOException | JSONException malformed) {
+            return null;
+        }
+    }
+
+    private static void writeActivePointer(File rootDir, String engineId, String version) throws IOException {
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            throw new IOException("无法创建离线引擎根目录");
+        }
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("schema", 1);
+            obj.put("engineId", engineId);
+            obj.put("version", version);
+            obj.put("updatedAtMs", System.currentTimeMillis());
+        } catch (JSONException impossible) {
+            throw new IOException("构建激活指针 JSON 失败", impossible);
+        }
+        File activeFile = new File(rootDir, FILE_ACTIVE_POINTER);
+        File tmpFile = new File(rootDir, FILE_ACTIVE_POINTER + ".tmp");
+        writeUtf8File(tmpFile, obj.toString());
+        if (!tmpFile.renameTo(activeFile)) {
+            if (activeFile.exists()) {
+                activeFile.delete();
+            }
+            if (!tmpFile.renameTo(activeFile)) {
+                writeUtf8File(activeFile, obj.toString());
+                tmpFile.delete();
+            }
+        }
+    }
+
+    private static void writeActivePointerQuietly(File rootDir, String engineId, String version) {
+        try {
+            writeActivePointer(rootDir, engineId, version);
+        } catch (IOException ignored) {
+            // Best-effort pointer healing during read/migration.
+        }
+    }
+
+    private static void deleteIfEmptyDirectory(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] children = dir.listFiles();
+        if (children != null && children.length == 0) {
+            dir.delete();
         }
     }
 
@@ -649,9 +972,10 @@ final class ParkingOcrEngine {
         ManifestSpec spec = parseManifest(manifestJson, abis, BuildConfig.VERSION_CODE);
 
         File rootDir = engineRoot(context);
-        InstalledPack existing = readInstalled(rootDir);
-        if (existing != null && verifySha256(existing.packSha256, spec.sha256)) {
-            return existing;
+        migrateLegacyCurrentIfNeeded(rootDir);
+        InstalledPack existingSlot = readVerifiedSlotDir(slotDir(rootDir, spec.engineId, spec.version));
+        if (existingSlot != null && verifySha256(existingSlot.packSha256, spec.sha256)) {
+            return setActiveVersion(rootDir, spec.engineId, spec.version);
         }
 
         if (!rootDir.exists() && !rootDir.mkdirs()) {
@@ -715,6 +1039,8 @@ final class ParkingOcrEngine {
         if (!rootDir.exists() && !rootDir.mkdirs()) {
             throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎存储目录");
         }
+        migrateLegacyCurrentIfNeeded(rootDir);
+
         File stageDir = new File(rootDir, "stage-" + System.nanoTime());
         if (!stageDir.mkdirs()) {
             throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎解压暂存目录");
@@ -798,24 +1124,29 @@ final class ParkingOcrEngine {
             meta.put("installedAtMs", nowMs);
             writeUtf8File(new File(stageDir, FILE_INSTALLED_META), meta.toString());
 
-            File currentDir = new File(rootDir, DIR_CURRENT);
+            File targetSlot = slotDir(rootDir, engineId, version);
+            File engineParent = targetSlot.getParentFile();
+            if (engineParent != null && !engineParent.isDirectory() && !engineParent.mkdirs()) {
+                throw new OcrEngineException(FailureKind.OTHER, "无法创建引擎版本目录");
+            }
             File backupDir = new File(rootDir, "backup-" + System.nanoTime());
             synchronized (LOADER_LOCK) {
                 cachedBridge = null;
-                if (currentDir.exists() && !currentDir.renameTo(backupDir)) {
-                    deleteRecursively(currentDir);
+                if (targetSlot.exists() && !targetSlot.renameTo(backupDir)) {
+                    deleteRecursively(targetSlot);
                 }
-                if (!stageDir.renameTo(currentDir)) {
-                    if (backupDir.exists()) backupDir.renameTo(currentDir);
-                    throw new OcrEngineException(FailureKind.OTHER, "切换离线识别引擎目录失败");
+                if (!stageDir.renameTo(targetSlot)) {
+                    if (backupDir.exists()) backupDir.renameTo(targetSlot);
+                    throw new OcrEngineException(FailureKind.OTHER, "落盘离线识别引擎版本目录失败");
                 }
                 if (backupDir.exists()) {
                     deleteRecursively(backupDir);
                 }
+                writeActivePointer(rootDir, engineId, version);
             }
             installedOk = true;
             InstalledPack verified = readInstalled(rootDir);
-            if (verified == null) {
+            if (verified == null || !verified.matchesSlot(engineId, version)) {
                 throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "引擎落盘后复核未通过");
             }
             return verified;
@@ -973,7 +1304,8 @@ final class ParkingOcrEngine {
     }
 
     private static Method resolveBridgeMethod(Context appContext, InstalledPack installed) throws Exception {
-        String key = installed.version + ":" + installed.dexSha256 + ":"
+        String key = installed.engineId + ":" + installed.version + ":"
+                + installed.packDir.getAbsolutePath() + ":" + installed.dexSha256 + ":"
                 + installed.nativeSha256 + ":" + installed.modelsSha256 + ":" + installed.entryClass;
         synchronized (LOADER_LOCK) {
             CachedBridge current = cachedBridge;
