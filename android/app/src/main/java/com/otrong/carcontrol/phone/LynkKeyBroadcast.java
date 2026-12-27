@@ -194,7 +194,9 @@ final class LynkKeyBroadcast {
         state = GalaxyProximity.ScanState.RECOVERING;
     }
 
-    void accepted(long at) {
+    // Priority timer only. This does not feed distance samples or vehicle presence to the engine.
+    void requestFastScan(long at) {
+        if (at <= lastSeen) return;
         lastSeen = at;
         if (!fast && onUpgradeToFast != null) onUpgradeToFast.run();
     }

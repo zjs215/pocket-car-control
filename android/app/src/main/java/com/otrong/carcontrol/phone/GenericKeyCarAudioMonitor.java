@@ -68,6 +68,7 @@ final class GenericKeyCarAudioMonitor {
     private boolean connected;
     private boolean aclActive;
     private long connectedSinceElapsedMs = -1L;
+    private long verifiedProfileSinceMs = -1L;
     private long lastDisconnectedSessionDurationMs;
     private long disconnectedAtElapsedMs = -1L;
 
@@ -248,6 +249,7 @@ final class GenericKeyCarAudioMonitor {
                     if (state != BluetoothAdapter.STATE_ON) {
                         aclActive = false;
                         updateConnected(false, SystemClock.elapsedRealtime(), true);
+                        clearPendingDisconnect();
                     }
                     return;
                 }
@@ -286,6 +288,10 @@ final class GenericKeyCarAudioMonitor {
         }
     }
 
+    // Only a matching A2DP or HFP proxy may lower discovery power. A dual-mode key's
+    // ACL/GATT connection alone can already be present while approaching a locked car.
+    long verifiedProfileSinceMs() { return verifiedProfileSinceMs; }
+
     void pollNow(long nowElapsedMs) {
         if (!started) return;
         recomputeConnectionState(nowElapsedMs, true);
@@ -293,25 +299,37 @@ final class GenericKeyCarAudioMonitor {
 
     @SuppressLint("MissingPermission")
     private void recomputeConnectionState(long nowElapsedMs, boolean notify) {
-        if (!started || adapter == null || boundContext == null || !canConnectBluetooth(boundContext)) return;
+        if (!started || adapter == null || boundContext == null) return;
+        boolean proxyUp = false;
         boolean live;
+        boolean available = false;
         try {
-            if (!adapter.isEnabled()) {
+            available = canConnectBluetooth(boundContext) && adapter.isEnabled();
+            if (!available) {
                 aclActive = false;
                 live = false;
             } else {
                 BluetoothManager manager = boundContext.getSystemService(BluetoothManager.class);
                 BluetoothDevice device = safeRemoteDevice(adapter, targetAddress);
-                boolean proxyUp = isProfileProxyConnected();
+                proxyUp = isProfileProxyConnected();
                 boolean deviceUp = queryDeviceConnectedFallback(manager, device);
                 if (!proxyUp && !deviceUp) aclActive = false;
                 live = resolveLiveAudioConnection(
                         true, a2dpProxyReady, headsetProxyReady, proxyUp, aclActive || deviceUp);
             }
         } catch (RuntimeException unavailable) {
+            available = false;
             live = false;
         }
+        boolean profileLost = verifiedProfileSinceMs >= 0L && !proxyUp;
+        if (proxyUp && verifiedProfileSinceMs < 0L) verifiedProfileSinceMs = nowElapsedMs;
+        if (!proxyUp) verifiedProfileSinceMs = -1L;
         updateConnected(live, nowElapsedMs, notify);
+        if (!available) clearPendingDisconnect();
+        // A fallback ACL may still be up when the last audio profile goes away.
+        if (profileLost && live && notify && main != null && onStateChanged != null) {
+            main.post(onStateChanged);
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -337,6 +355,7 @@ final class GenericKeyCarAudioMonitor {
     private void updateConnected(boolean nextConnected, long nowElapsedMs, boolean notify) {
         boolean wasConnected = this.connected;
         this.connected = nextConnected;
+        if (!nextConnected) verifiedProfileSinceMs = -1L;
         if (nextConnected) {
             if (!wasConnected) {
                 this.connectedSinceElapsedMs = nowElapsedMs > 0L ? nowElapsedMs : -1L;
@@ -380,6 +399,7 @@ final class GenericKeyCarAudioMonitor {
         main = null;
         onStateChanged = null;
         targetAddress = "";
+        verifiedProfileSinceMs = -1L;
         connected = false;
         aclActive = false;
         connectedSinceElapsedMs = -1L;

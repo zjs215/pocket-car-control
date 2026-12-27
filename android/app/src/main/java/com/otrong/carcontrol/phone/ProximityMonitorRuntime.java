@@ -16,10 +16,12 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 
 /**
@@ -49,6 +51,11 @@ final class ProximityMonitorRuntime {
 
     record WidgetSnapshot(KeyLockRefreshCoordinator.LockState state, long observedWallMs) {
         static final WidgetSnapshot UNKNOWN = new WidgetSnapshot(KeyLockRefreshCoordinator.LockState.UNKNOWN, 0L);
+
+        GalaxyKeyLockDeliveryPolicy.LockEvidence lockEvidence() {
+            return new GalaxyKeyLockDeliveryPolicy.LockEvidence(state != KeyLockRefreshCoordinator.LockState.UNKNOWN,
+                    state == KeyLockRefreshCoordinator.LockState.LOCKED, observedWallMs);
+        }
     }
 
     final ChargingGate charging = new ChargingGate();
@@ -56,6 +63,7 @@ final class ProximityMonitorRuntime {
     final NetworkProximityArbiter arbiter = new NetworkProximityArbiter();
     final KeyPeerEncryption peerEncryption = new KeyPeerEncryption();
     final GenericKeyCarAudioMonitor carAudio = new GenericKeyCarAudioMonitor();
+    final CabinPowerPolicy cabin = new CabinPowerPolicy();
 
     private String monitoredCarAudioAddress = "";
     private long lastBleNearAtElapsedMs = -1L;
@@ -151,6 +159,7 @@ final class ProximityMonitorRuntime {
     }
 
     void resetSessionCarAudioState() {
+        cabin.reset();
         lastBleNearAtElapsedMs = -1L;
         carAudioDepartureLatched = false;
         clearCarAudioDeparture();
@@ -168,20 +177,44 @@ final class ProximityMonitorRuntime {
         if (!Objects.equals(monitoredCarAudioAddress, normalized)) {
             carAudio.stop(context);
             monitoredCarAudioAddress = normalized;
-            clearCarAudioDeparture();
+            resetSessionCarAudioState();
             if (!normalized.isEmpty()) {
                 carAudio.start(context, main, normalized, onChanged);
             }
         }
         carAudio.pollNow(nowElapsedMs);
+        cabin.observeAudio(carAudio.connected(), carAudio.verifiedProfileSinceMs(), nowElapsedMs);
     }
 
     void stopCarAudio(Context context) {
         carAudio.stop(context);
         monitoredCarAudioAddress = "";
-        lastBleNearAtElapsedMs = -1L;
-        carAudioDepartureLatched = false;
-        clearCarAudioDeparture();
+        resetSessionCarAudioState();
+    }
+
+    void updateCabinPower(long now, CarProximityEngine engine, GalaxyWidgets widgets,
+                          LongFunction<GalaxyKeyLockDeliveryPolicy.LockEvidence> readEvidence,
+                          boolean busy, boolean needsDistance, boolean unlockedVisit) {
+        if (!cabin.stable(now) || busy || engine.observed() != null || hasPendingCarAudioDeparture()
+                || carAudioRefreshInFlight || arbiter.home() || environmentPaused()) {
+            cabin.interrupt();
+            return;
+        }
+        long wall = System.currentTimeMillis();
+        long approach = engine.currentApproachStartedWallMs();
+        boolean nearVisit = unlockedVisit && GenericKeyCarAudioMonitor.isBleNearRecently(lastBleNearAtElapsedMs, now);
+        var evidence = CabinPowerPolicy.evidence(readEvidence.apply(wall), drivingReportAt(widgets, approach, wall),
+                approach, wall, engine.isInferredLocked(), nearVisit);
+        cabin.evaluate(now, needsDistance, evidence);
+    }
+
+    private static long drivingReportAt(GalaxyWidgets widgets, long approach, long wall) {
+        var card = widgets == null ? null : widgets.primary();
+        if (card == null) return 0L;
+        var status = widgets.read();
+        if (!CabinPowerPolicy.freshForApproach(status.updatedAt(), approach, wall)
+                || !CabinPowerPolicy.reportsDriving(status.motion())) return 0L;
+        return widgets.freshLockObservedAt(card, wall);
     }
 
     void observeBleNearForCarAudio(int rssi, int farDbm, long sampleAtElapsedMs) {
@@ -382,7 +415,7 @@ final class ProximityMonitorRuntime {
 
     void updateWakeLock(boolean shouldHold, long nowElapsedMs) {
         if (rangingWake == null) return;
-        if (shouldHold) {
+        if (shouldHold && !cabin.saving()) {
             if (shouldRenewWake(rangingWake.isHeld(), nowElapsedMs, nextWakeRenewAtMs)) {
                 rangingWake.acquire(RANGE_WAKE_MS);
                 nextWakeRenewAtMs = nowElapsedMs + WAKE_RENEW_MS;
@@ -492,6 +525,10 @@ final class ProximityMonitorRuntime {
         }
         boolean unlockPlaces = unlockEnabled && profiles.hasEnabledPlaces(ControlDirection.UNLOCK);
         boolean lockPlaces = lockEnabled && profiles.hasEnabledPlaces(ControlDirection.LOCK);
+        if (cabin.saving() && !lockPlaces) {
+            location.cancelInFlight();
+            return;
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !(unlockPlaces || lockPlaces)
                 || !GalaxyUnlockLocation.allowed(service)) {
             location.stop();
@@ -508,7 +545,7 @@ final class ProximityMonitorRuntime {
                 || (lockPlaces && profiles.hasActivePlaces(time, ControlDirection.LOCK));
         if (!activePlaces) {
             location.stop();
-        } else if (hasRecentSignal) {
+        } else if (hasRecentSignal || (lockPlaces && cabin.recovering(SystemClock.elapsedRealtime()))) {
             location.startIfAvailable();
         } else if (stopWhenSignalIdle) {
             location.stop();

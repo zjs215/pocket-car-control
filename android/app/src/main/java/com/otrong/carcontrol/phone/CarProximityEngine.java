@@ -233,6 +233,14 @@ final class CarProximityEngine {
         lastOwnSignalAtMs = Math.max(lastOwnSignalAtMs, at);
     }
 
+    /** A sleeping phone may not have ticked during a trip. Start the absence clocks
+     * when monitoring resumes, without synthesizing a beacon, a link or a distance. */
+    void resumeAfterCabin(long now) {
+        lastPresentAtMs = now;
+        absentStartedAtMs = -1L;
+        if (boundLink == GattState.ABSENT) linkLostAt = now;
+    }
+
     void onSignalTick(long nowMs, boolean linkConnected, long lastOwnBeaconAtMs) {
         onSignalTick(nowMs, linkConnected, lastOwnBeaconAtMs, System.currentTimeMillis(), true);
     }

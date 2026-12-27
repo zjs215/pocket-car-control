@@ -114,6 +114,7 @@ final class GenericKeyProbePolicy {
     private long lastSignalAtMs = -1L;
     private long lastGattActiveAtMs = -1L;
     private long probeWindowUntilMs = -1L;
+    private long departureWindowUntilMs = -1L;
     private long probeConnectedSinceMs = -1L;
     private long nextProbeAtMs = -1L;
     private int probeFailures;
@@ -151,6 +152,7 @@ final class GenericKeyProbePolicy {
     }
 
     void reset() {
+        departureWindowUntilMs = -1L;
         lastSignalAtMs = -1L;
         lastGattActiveAtMs = -1L;
         probeWindowUntilMs = -1L;
@@ -307,6 +309,26 @@ final class GenericKeyProbePolicy {
                 ? "" : rawConnectedAddress;
     }
 
+    /** One bounded AUTO window after a verified trip. evaluate() still requires a bonded
+     * target, no recent beacon or external GATT, and no HOME or audio suppression. */
+    void startDepartureWindow(long nowElapsedMs, Sensitivity tier) {
+        if (tier != Sensitivity.AUTO) return;
+        departureWindowUntilMs = nowElapsedMs + PROBE_WINDOW_MS;
+        probeWindowUntilMs = departureWindowUntilMs;
+    }
+
+    private void reconcileDepartureWindow(long now, Sensitivity tier) {
+        if (departureWindowUntilMs > 0L) {
+            // Changing the setting must cancel only the extra AUTO probe opened on exit.
+            if (tier != Sensitivity.AUTO && probeWindowUntilMs == departureWindowUntilMs) {
+                probeWindowUntilMs = -1L;
+            }
+            if (now >= departureWindowUntilMs || probeWindowUntilMs != departureWindowUntilMs) {
+                departureWindowUntilMs = -1L;
+            }
+        }
+    }
+
     boolean hasActiveWindow(long nowElapsedMs) {
         return probeWindowUntilMs > nowElapsedMs;
     }
@@ -356,6 +378,7 @@ final class GenericKeyProbePolicy {
             }
             nextProbeAtMs = -1L;
         }
+        reconcileDepartureWindow(now, tier);
         String target = bondedTargetAddress == null ? "" : bondedTargetAddress.trim();
         if (carAudioConnected || bleRecentlySeen || target.isEmpty()) {
             probeWindowUntilMs = -1L;
