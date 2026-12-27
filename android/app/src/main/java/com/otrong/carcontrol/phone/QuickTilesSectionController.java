@@ -23,6 +23,8 @@ import java.util.Map;
  * Renders the Quick Settings Tiles home card and drives system tile picker/addition flows.
  */
 final class QuickTilesSectionController {
+    static final String CARD_TITLE = "快捷开关与 NFC";
+
     private final Activity activity;
     private final GarageApp app;
     private final ThemeDialogs dialogs;
@@ -49,13 +51,13 @@ final class QuickTilesSectionController {
     LinearLayout buildPanel() {
         LinearLayout card = ui.panel();
         LinearLayout header = ui.row();
-        header.addView(ui.text("控制中心快捷开关", 18, PhoneUiKit.INK, true),
+        header.addView(ui.text(CARD_TITLE, 18, PhoneUiKit.INK, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         Switch option = ui.styledSwitch("启用控制中心快捷开关");
         option.setChecked(app.quickTilesEnabled());
         header.addView(option, new LinearLayout.LayoutParams(-2, ui.dp(48)));
         ui.add(card, header, 0);
-        ui.add(card, ui.text("使用官方小组件已映射的功能，操作前需解锁手机。", 13, PhoneUiKit.MUTED, false), 2);
+        ui.add(card, ui.text("下拉控制中心点按控车，或写入车载 NFC 碰一碰标签。", 13, PhoneUiKit.MUTED, false), 2);
         LinearLayout picker = ui.column();
         ui.addSettingsRow(picker, "添加快捷开关", "选择要放入系统控制中心的功能", this::openQuickTilesPicker);
         ui.add(card, picker, 0);

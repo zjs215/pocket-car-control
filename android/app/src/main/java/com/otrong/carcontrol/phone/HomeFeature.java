@@ -9,7 +9,7 @@ import java.util.List;
  */
 enum HomeFeature {
     BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
-    QUICK_TILES("quick_tiles", "控制中心快捷开关"),
+    QUICK_TILES("quick_tiles", "快捷开关与 NFC"),
     VOICE("voice", "语音助手"),
     WEARABLE("wearable", "穿戴设备"),
     LOGS("logs", "运行日志");

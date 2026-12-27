@@ -37,6 +37,10 @@ public final class WatchProtocolTest {
         assertEquals("climate.png", WatchProtocol.iconAsset("climate_toggle", ""));
         assertEquals("lock-open.png", WatchProtocol.iconAsset("lock", "lock"));
         assertEquals("lock.png", WatchProtocol.iconAsset("lock", "unlock"));
+        assertEquals("find.png", WatchProtocol.iconAsset("li_left", "", "闪灯", false));
+        assertEquals("find.png", WatchProtocol.iconAsset("li_left", "", "鸣笛", false));
+        assertEquals("window_open.png", WatchProtocol.iconAsset("li_left", "open", "左侧滑门", false));
+        assertEquals("window_open.png", WatchProtocol.iconAsset("li_left", "open", "", false));
         assertFalse(WatchProtocol.isActionActive("lock", "lock", true, true, false));
         assertTrue(WatchProtocol.isActionActive("lock", "lock", true, true, true));
         assertTrue(WatchProtocol.isVehicleUnlocked("unlocked", ""));

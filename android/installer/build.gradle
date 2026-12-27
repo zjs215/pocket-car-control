@@ -20,7 +20,6 @@ if (installerStore.isFile()) {
 def fullRpk = 'wrist-car-control.rpk'
 def liteRpk = 'wrist-car-control-lite.rpk'
 def watchApk = 'wrist-car-control-watch.apk'
-def phoneApk = 'pocket-car-control.apk'
 def bandManifest = new JsonSlurper().parse(file('../../band/src/manifest.json'))
 def phonePackage = bandManifest.package
 def watchPackage = 'com.otrong.carcontrol.watch'
@@ -86,8 +85,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
     def rpkFile = new File(packageDir, fullRpk)
     def liteFile = new File(packageDir, liteRpk)
     def watchFile = new File(packageDir, watchApk)
-    def phoneFile = new File(packageDir, phoneApk)
-    inputs.files(checksumsFile, rpkFile, liteFile, watchFile, phoneFile)
+    inputs.files(checksumsFile, rpkFile, liteFile, watchFile)
     outputs.dir(assetsDir)
     doLast {
         def checksums = [:]
@@ -98,12 +96,12 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
 
         def sealedDir = assetsDir.get().dir('wearable').asFile
         sealedDir.mkdirs()
-        def retained = [fullRpk, liteRpk, watchApk, phoneApk, 'packages.properties']
+        def retained = [fullRpk, liteRpk, watchApk, 'packages.properties']
         sealedDir.listFiles()?.findAll { it.isFile() && !retained.contains(it.name) }?.each { obsolete ->
             if (!obsolete.delete()) throw new GradleException('Cannot remove obsolete generated asset ' + obsolete.name)
         }
         def metadata = new Properties()
-        [band: rpkFile, lite: liteFile, watch: watchFile, phone: phoneFile].each { target, source ->
+        [band: rpkFile, lite: liteFile, watch: watchFile].each { target, source ->
             byte[] data = source.bytes
             String digest = MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()
             if (data.length == 0 || digest != checksums[source.name]) {
@@ -151,21 +149,6 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
                 details.group(2).toLong() <= 0 || !(details.group(3) ==~ /\d{1,6}\.\d{1,6}\.\d{1,6}/)) {
             throw new GradleException('wrist-car-control-watch.apk must be the wrist app APK')
         }
-        def phoneBadging = providers.exec {
-            commandLine aapt, 'dump', 'badging', new File(sealedDir, phoneApk)
-        }.standardOutput.asText.get()
-        def phoneDetails = phoneBadging =~ /(?m)^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/
-        def phoneManifest = providers.exec {
-            commandLine aapt, 'dump', 'xmltree', new File(sealedDir, phoneApk), 'AndroidManifest.xml'
-        }.standardOutput.asText.get()
-        if (!phoneDetails.find() || phoneDetails.group(1) != phonePackage ||
-                !phoneManifest.contains('com.otrong.carcontrol.phone.MainActivity') ||
-                phoneManifest.contains('android.hardware.type.watch') ||
-                phoneDetails.group(2).toLong() <= 0 || !(phoneDetails.group(3) ==~ /\d{1,6}\.\d{1,6}\.\d{1,6}/)) {
-            throw new GradleException('pocket-car-control.apk must be the phone app APK')
-        }
-        metadata.setProperty('phone.version', phoneDetails.group(3))
-        metadata.setProperty('phone.versionCode', phoneDetails.group(2))
         metadata.setProperty('band.version', manifest.versionName.toString())
         metadata.setProperty('band.versionCode', manifest.versionCode.toString())
         metadata.setProperty('lite.version', lite.versionName.toString())

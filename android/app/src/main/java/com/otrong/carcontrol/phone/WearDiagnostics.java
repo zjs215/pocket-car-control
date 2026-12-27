@@ -343,7 +343,14 @@ final class WearDiagnostics {
             CarAction action = entry.getKey();
             BrandAdapter.Control control = entry.getValue();
             BrandAdapter.Target target = control == null ? null : control.target();
+            CarAction canonical = brand != null ? brand.canonicalControlAction(action) : action;
             out.append("  - action=").append(action.id);
+            if (canonical != null && canonical != action) {
+                out.append('(').append(canonical.id).append(')');
+            }
+            if (control != null && !control.slotLabel().isEmpty()) {
+                out.append(" | label=").append(sanitizeText(control.slotLabel()));
+            }
             if (target == null) {
                 out.append(" | target=null");
             } else {

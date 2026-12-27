@@ -145,7 +145,35 @@ final class LockedActionQueue {
             boolean awaitingPostUnlockConfirm,
             boolean canDisableInAuthSettings,
             long enqueuedAtElapsedMs,
-            long expiresAtElapsedMs) {
+            long expiresAtElapsedMs,
+            String customActionLabel) {
+
+        QueuedContinuation {
+            customActionLabel = customActionLabel == null ? "" : customActionLabel.trim();
+        }
+
+        QueuedContinuation(
+                long id,
+                String brandId,
+                String vehicleId,
+                String packageName,
+                String appName,
+                CarAction action,
+                ControlDirection expectedDirection,
+                boolean twoWheel,
+                RiskTier riskTier,
+                HighRiskMode highRiskMode,
+                ContinuationStage stage,
+                boolean explicitContinueRequired,
+                boolean awaitingPostUnlockConfirm,
+                boolean canDisableInAuthSettings,
+                long enqueuedAtElapsedMs,
+                long expiresAtElapsedMs) {
+            this(id, brandId, vehicleId, packageName, appName, action, expectedDirection, twoWheel,
+                    riskTier, highRiskMode, stage, explicitContinueRequired,
+                    awaitingPostUnlockConfirm, canDisableInAuthSettings,
+                    enqueuedAtElapsedMs, expiresAtElapsedMs, "");
+        }
 
         QueuedContinuation(
                 long id,
@@ -165,7 +193,7 @@ final class LockedActionQueue {
             this(id, brandId, vehicleId, packageName, appName, action, expectedDirection, twoWheel,
                     riskTier, highRiskMode, ContinuationStage.PENDING_CLICK, false,
                     awaitingPostUnlockConfirm, canDisableInAuthSettings,
-                    enqueuedAtElapsedMs, expiresAtElapsedMs);
+                    enqueuedAtElapsedMs, expiresAtElapsedMs, "");
         }
 
         QueuedContinuation(
@@ -215,7 +243,7 @@ final class LockedActionQueue {
         }
 
         String actionLabel() {
-            return actionDisplayLabel(action, twoWheel);
+            return !customActionLabel.isEmpty() ? customActionLabel : actionDisplayLabel(action, twoWheel);
         }
 
         boolean requiresPostUnlockConfirm() {
@@ -252,6 +280,29 @@ final class LockedActionQueue {
         return action.label;
     }
 
+    static String actionDisplayLabel(BrandConfig brand, CarAction action, String slotLabel) {
+        if (action == null) return "车控";
+        CarAction canonical = brand == null ? action : brand.canonicalControlAction(action);
+        if (slotLabel != null && !slotLabel.trim().isEmpty()) {
+            String trimmed = slotLabel.trim();
+            return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, trimmed) : trimmed;
+        }
+        if (brand != null) {
+            if (brand.isTwoWheel()) {
+                if (canonical == CarAction.ENGINE) return "电驱启停";
+                if (canonical == CarAction.TRUNK) return "开座桶";
+            }
+            String resolved = brand.defaultActionLabel(action);
+            if (!resolved.isEmpty()) return resolved;
+        }
+        return actionDisplayLabel(canonical, brand != null && brand.isTwoWheel());
+    }
+
+    static RiskTier classifyRisk(BrandConfig brand, CarAction action, ControlDirection direction) {
+        CarAction effective = brand == null ? action : brand.canonicalControlAction(action);
+        return classifyRisk(effective, direction, brand != null && brand.isTwoWheel());
+    }
+
     static RiskTier classifyRisk(CarAction action, ControlDirection direction, boolean twoWheel) {
         if (action == null) return RiskTier.L2_ELEVATED;
         return switch (action) {
@@ -276,8 +327,12 @@ final class LockedActionQueue {
     }
 
     static String unlockedOnlyBlockedHint(CarAction action, boolean twoWheel) {
-        String label = actionDisplayLabel(action, twoWheel);
-        return "高风险动作「" + label + "」已设为仅亮屏解锁态可用，请先解锁手机后再操作";
+        return unlockedOnlyBlockedHint(actionDisplayLabel(action, twoWheel));
+    }
+
+    static String unlockedOnlyBlockedHint(String actionLabel) {
+        String safe = (actionLabel == null || actionLabel.trim().isEmpty()) ? "车控" : actionLabel.trim();
+        return "高风险动作「" + safe + "」已设为仅亮屏解锁态可用，请先解锁手机后再操作";
     }
 
     /**
@@ -354,7 +409,29 @@ final class LockedActionQueue {
         }
         String safeAppName = (appName == null || appName.isBlank()) ? "官方 App" : appName.trim();
         String safeVehicleId = vehicleId == null ? "" : vehicleId.trim();
-        RiskTier tier = classifyRisk(action, expectedDirection, twoWheel);
+        return enqueue(brandId, vehicleId, packageName, appName, action,
+                expectedDirection, twoWheel, configuredHighRiskMode, canDisableInAuthSettings,
+                classifyRisk(action, expectedDirection, twoWheel), "", nowElapsedMs);
+    }
+
+    synchronized QueuedContinuation enqueue(String brandId,
+                                            String vehicleId,
+                                            String packageName,
+                                            String appName,
+                                            CarAction action,
+                                            ControlDirection expectedDirection,
+                                            boolean twoWheel,
+                                            HighRiskMode configuredHighRiskMode,
+                                            boolean canDisableInAuthSettings,
+                                            RiskTier resolvedRiskTier,
+                                            String customActionLabel,
+                                            long nowElapsedMs) {
+        if (brandId == null || brandId.isEmpty() || packageName == null || packageName.isEmpty() || action == null) {
+            return null;
+        }
+        String safeAppName = (appName == null || appName.isBlank()) ? "官方 App" : appName.trim();
+        String safeVehicleId = vehicleId == null ? "" : vehicleId.trim();
+        RiskTier tier = resolvedRiskTier == null ? classifyRisk(action, expectedDirection, twoWheel) : resolvedRiskTier;
         HighRiskMode mode = configuredHighRiskMode == null ? HighRiskMode.CONFIRM_AFTER_UNLOCK : configuredHighRiskMode;
         QueuedContinuation slot = new QueuedContinuation(
                 nextId++,
@@ -372,7 +449,8 @@ final class LockedActionQueue {
                 false,
                 canDisableInAuthSettings,
                 nowElapsedMs,
-                nowElapsedMs + tier.ttlMs);
+                nowElapsedMs + tier.ttlMs,
+                customActionLabel);
         activeSlot = slot;
         return slot;
     }
@@ -451,7 +529,8 @@ final class LockedActionQueue {
                     activeSlot.awaitingPostUnlockConfirm(),
                     activeSlot.canDisableInAuthSettings(),
                     activeSlot.enqueuedAtElapsedMs(),
-                    activeSlot.expiresAtElapsedMs());
+                    activeSlot.expiresAtElapsedMs(),
+                    activeSlot.customActionLabel());
         }
         return activeSlot;
     }
@@ -565,7 +644,8 @@ final class LockedActionQueue {
                     true,
                     slot.canDisableInAuthSettings(),
                     slot.enqueuedAtElapsedMs(),
-                    confirmExpiry);
+                    confirmExpiry,
+                    slot.customActionLabel());
             activeSlot = awaiting;
             return new PollOutcome(PollStatus.AWAITING_POST_UNLOCK_CONFIRM, awaiting);
         }
@@ -647,8 +727,17 @@ final class LockedActionQueue {
                                      RiskTier tier,
                                      HighRiskMode mode,
                                      boolean canDisableInAuthSettings) {
+        return queuedDispatchNoteForLabel(
+                appName, actionDisplayLabel(action, twoWheel), tier, mode, canDisableInAuthSettings);
+    }
+
+    static String queuedDispatchNoteForLabel(String appName,
+                                             String actionLabel,
+                                             RiskTier tier,
+                                             HighRiskMode mode,
+                                             boolean canDisableInAuthSettings) {
         String safeName = (appName == null || appName.isBlank()) ? "官方 App" : appName.trim();
-        String label = actionDisplayLabel(action, twoWheel);
+        String label = (actionLabel == null || actionLabel.trim().isEmpty()) ? "车控" : actionLabel.trim();
         RiskTier safeTier = tier == null ? RiskTier.L1_LOW : tier;
         long sec = safeTier.ttlSeconds();
         String base = (safeTier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK)
@@ -663,12 +752,23 @@ final class LockedActionQueue {
         return notificationTitle(appName, action, false, RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK);
     }
 
+    static String notificationTitle(QueuedContinuation slot) {
+        if (slot == null) return notificationTitleForLabel("车控", RiskTier.L1_LOW, HighRiskMode.AUTO_ON_UNLOCK);
+        return notificationTitleForLabel(slot.actionLabel(), slot.riskTier(), slot.highRiskMode());
+    }
+
     static String notificationTitle(String appName,
                                     CarAction action,
                                     boolean twoWheel,
                                     RiskTier tier,
                                     HighRiskMode mode) {
-        String label = actionDisplayLabel(action, twoWheel);
+        return notificationTitleForLabel(actionDisplayLabel(action, twoWheel), tier, mode);
+    }
+
+    private static String notificationTitleForLabel(String actionLabel,
+                                                    RiskTier tier,
+                                                    HighRiskMode mode) {
+        String label = (actionLabel == null || actionLabel.trim().isEmpty()) ? "车控" : actionLabel.trim();
         RiskTier safeTier = tier == null ? RiskTier.L1_LOW : tier;
         long sec = safeTier.ttlSeconds();
         if (safeTier == RiskTier.L3_HIGH_PHYSICAL && mode == HighRiskMode.CONFIRM_AFTER_UNLOCK) {

@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "FAWVW",
   "name": "一汽大众",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "4.29.1",
   "packageName": "com.timanetworks.android.faw.vw.aftermarket.release",
@@ -11,10 +11,10 @@
   "certificate": "34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf",
   "layout": "mdk_meb_widget_2x4",
   "icon": {
-    "path": "fawvw/v1/icon.webp",
+    "path": "fawvw/v2/icon.webp",
     "sha256": "5125cb8d5c15783f11d9f7b6364884e92c16a1eada179c542bf94e6a39016a6b"
   },
-  "changeNotes": "新增一汽大众 4.29.1 桌面车控小组件（CarWidget2x4Provider）试装适配：覆盖 MDK 与 MOS CEA 多套布局，支持续航、油电进度条、充电状态同步，支持开锁/上锁、空调、尾箱、通风与闪灯鸣笛。",
+  "changeNotes": "v2 基于一汽大众 4.29.1（MOS CEA）真机快照实证升级：修正单键「车锁」开闭锁图标方向反相（cea_ic_widget_locked 对应已闭锁待解锁），清理中性文案对空调/尾箱/通风开关图标的遮蔽并扩充寻车鸣笛/喇叭/闪灯双槽标签。",
   "fields": {
     "vehicleName": "txt_widget_car_type",
     "vehicleImage": "img_widget_car_model",
@@ -86,11 +86,11 @@
         "label": "车锁",
         "unlock": [
           "ic_mdk_widget_unlock",
-          "cea_ic_widget_unlock"
+          "cea_ic_widget_locked"
         ],
         "lock": [
           "ic_mdk_widget_locked",
-          "cea_ic_widget_locked"
+          "cea_ic_widget_unlock"
         ],
         "unlockLabels": [
           "开锁",
@@ -114,9 +114,9 @@
           "cea_ic_widget_air_conditioner_on"
         ],
         "openLabels": [
-          "空调",
           "开启空调",
-          "开空调"
+          "开空调",
+          "打开空调"
         ],
         "closeLabels": [
           "关闭空调",
@@ -134,11 +134,10 @@
           "cea_ic_widget_trunk_open"
         ],
         "openLabels": [
-          "尾箱",
-          "后备箱",
-          "尾门",
           "打开尾箱",
-          "打开后备箱"
+          "打开后备箱",
+          "开启尾箱",
+          "开启后备箱"
         ],
         "closeLabels": [
           "关闭尾箱",
@@ -155,8 +154,8 @@
           "cea_ic_widget_ventilation_on"
         ],
         "openLabels": [
-          "通风",
-          "开启通风"
+          "开启通风",
+          "打开通风"
         ],
         "closeLabels": [
           "关闭通风"
@@ -173,9 +172,16 @@
         ],
         "tapLabels": [
           "闪灯",
+          "双闪",
+          "寻车闪灯",
           "鸣笛",
+          "喇叭",
+          "寻车鸣笛",
+          "鸣笛寻车",
+          "寻车喇叭",
           "寻车",
-          "闪灯鸣笛"
+          "闪灯鸣笛",
+          "鸣笛闪灯"
         ]
       }
     ],

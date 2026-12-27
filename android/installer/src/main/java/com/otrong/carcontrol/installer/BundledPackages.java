@@ -30,7 +30,12 @@ final class BundledPackages {
         band = readMetadata(metadata, "band", "wrist-car-control.rpk");
         lite = readMetadata(metadata, "lite", "wrist-car-control-lite.rpk");
         watch = readMetadata(metadata, "watch", "wrist-car-control-watch.apk");
-        phone = readMetadata(metadata, "phone", "pocket-car-control.apk");
+        phone = readOptionalMetadata(metadata, "phone", "pocket-car-control.apk");
+    }
+
+    private static Package readOptionalMetadata(Properties metadata, String key, String expected) throws IOException {
+        if (metadata.getProperty(key + ".name", "").isEmpty()) return null;
+        return readMetadata(metadata, key, expected);
     }
 
     private static Package readMetadata(Properties metadata, String key, String expected) throws IOException {

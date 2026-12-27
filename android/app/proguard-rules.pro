@@ -6,6 +6,9 @@
 -keep public class com.garage.bandcontrol.** { *; }
 -keep public class com.otrong.carcontrol.phone.QuickTiles$* { *; }
 
+# 保留可插拔停车位 OCR 提供方接口（按需加载离线引擎桥接兼容）
+-keep public interface com.otrong.carcontrol.phone.ParkingOcrProvider { *; }
+
 # 保留行号与脱敏源文件名以便崩溃日志定位
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

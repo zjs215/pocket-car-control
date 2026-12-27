@@ -9,14 +9,9 @@ import android.os.Looper;
 
 import androidx.core.content.FileProvider;
 
-import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
-
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,6 +20,31 @@ import java.util.function.Consumer;
 final class ParkingPhoto {
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final int MAX_SIDE = 1920;
+
+    enum Status {
+        RECOGNIZED,
+        NO_MATCH,
+        ENGINE_MISSING,
+        FAILED
+    }
+
+    static final class RecognitionResult {
+        final Status status;
+        final List<ParkingSigns.Candidate> candidates;
+        final String message;
+
+        RecognitionResult(Status status, List<ParkingSigns.Candidate> candidates, String message) {
+            this.status = status;
+            this.candidates = candidates == null
+                    ? Collections.<ParkingSigns.Candidate>emptyList()
+                    : Collections.unmodifiableList(candidates);
+            this.message = message == null ? "" : message;
+        }
+    }
+
+    static ExecutorService executor() {
+        return WORK;
+    }
 
     static File directory(Context context) {
         return new File(context.getCacheDir(), "parking-camera");
@@ -46,29 +66,58 @@ final class ParkingPhoto {
         return FileProvider.getUriForFile(context, context.getPackageName() + ".parking", file);
     }
 
-    static void read(File photo, Consumer<List<ParkingSigns.Candidate>> callback) {
+    static void read(Context context, File photo, Consumer<RecognitionResult> callback) {
+        readWithProvider(context, photo, ParkingOcrEngine.activeProvider(), callback);
+    }
+
+    static void readWithProvider(Context context,
+                                 File photo,
+                                 ParkingOcrProvider provider,
+                                 Consumer<RecognitionResult> callback) {
+        final Context appContext = context == null ? null : context.getApplicationContext();
         WORK.execute(() -> {
             Bitmap image = null;
-            TextRecognizer recognizer = null;
-            List<ParkingSigns.Candidate> signs = List.of();
+            RecognitionResult outcome;
             try {
-                image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
-                    int max = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                    decoder.setTargetSampleSize(Math.max(1, (max + MAX_SIDE - 1) / MAX_SIDE));
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                });
-                recognizer = TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
-                String text = Tasks.await(recognizer.process(InputImage.fromBitmap(image, 0))).getText();
-                signs = ParkingSigns.parse(text);
+                if (provider == null || !provider.isReady(appContext)) {
+                    outcome = new RecognitionResult(
+                            Status.ENGINE_MISSING,
+                            Collections.<ParkingSigns.Candidate>emptyList(),
+                            "离线识别引擎尚未就绪，请先下载引擎或手动填写车位号。");
+                } else {
+                    image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
+                        int max = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                        decoder.setTargetSampleSize(Math.max(1, (max + MAX_SIDE - 1) / MAX_SIDE));
+                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    });
+                    String text = provider.recognizeText(appContext, image);
+                    List<ParkingSigns.Candidate> signs = ParkingSigns.parse(text);
+                    if (signs.isEmpty()) {
+                        outcome = new RecognitionResult(
+                                Status.NO_MATCH,
+                                signs,
+                                "未找到清晰车位号，请重拍或手动填写。");
+                    } else {
+                        outcome = new RecognitionResult(
+                                Status.RECOGNIZED,
+                                signs,
+                                "选择识别结果填入，核对后再保存。");
+                    }
+                }
             } catch (Exception | OutOfMemoryError unavailable) {
-                if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (unavailable instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                outcome = new RecognitionResult(
+                        Status.FAILED,
+                        Collections.<ParkingSigns.Candidate>emptyList(),
+                        "本机识别未能完成，请重拍或手动填写车位号。");
             } finally {
                 if (image != null) image.recycle();
-                photo.delete();
-                if (recognizer != null) recognizer.close();
+                if (photo != null) photo.delete();
             }
-            List<ParkingSigns.Candidate> result = signs;
-            new Handler(Looper.getMainLooper()).post(() -> callback.accept(result));
+            final RecognitionResult finalOutcome = outcome;
+            new Handler(Looper.getMainLooper()).post(() -> callback.accept(finalOutcome));
         });
     }
 }

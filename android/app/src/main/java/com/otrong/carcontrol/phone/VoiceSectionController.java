@@ -126,7 +126,7 @@ final class VoiceSectionController {
         accessBounds.setMarginStart(ui.dp(8));
         voiceSetup = ui.button("配置与测试", this::showVoiceSetup);
         voiceActions.addView(voiceSetup, accessBounds);
-        ui.add(voicePanel, voiceActions, 10);
+        ui.add(voicePanel, voiceActions, 8);
         oppoTrial = ui.button("小布语音试点", this::showOppoTrial);
         ui.add(voicePanel, oppoTrial, 10);
         oppoConfirmation = ui.button("查看小布确认请求", () -> showOppoConfirmation(null));
@@ -205,9 +205,20 @@ final class VoiceSectionController {
             voiceStatus.postDelayed(checkVoiceListener, VOICE_LISTENER_CONNECT_TIMEOUT_MS);
         }
         boolean needsRecovery = voiceListenerCheckTimedOut();
+        boolean showAccessBtn = shouldShowTopLevelNotificationAccessButton(
+                hasAccess, needsRecovery, repairingVoiceListener);
+        voiceNotificationAccess.setVisibility(showAccessBtn ? View.VISIBLE : View.GONE);
         voiceNotificationAccess.setEnabled(!repairingVoiceListener);
         voiceNotificationAccess.setText(repairingVoiceListener ? "正在修复…"
                 : !hasAccess ? "授予通知使用权" : needsRecovery ? "修复通知读取" : "通知使用权");
+        if (voiceSetup != null && voiceSetup.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams setupLp = (LinearLayout.LayoutParams) voiceSetup.getLayoutParams();
+            int wantStart = showAccessBtn ? ui.dp(8) : 0;
+            if (setupLp.getMarginStart() != wantStart) {
+                setupLp.setMarginStart(wantStart);
+                voiceSetup.setLayoutParams(setupLp);
+            }
+        }
         String warning = !enabled ? "" : !hasAccess ? "米家语音已暂停\n请授予口袋车控通知使用权。"
                 : needsRecovery ? "通知读取已失效 · 米家语音已暂停\n点「修复通知读取」尝试自动重连；若仍未恢复，请在系统设置关闭后重新开启口袋车控的通知使用权。" : "";
         if (!warning.contentEquals(voiceNotificationWarning.getText())) voiceNotificationWarning.setText(warning);
@@ -248,6 +259,11 @@ final class VoiceSectionController {
         if (voiceListenerConnectDeadline == 0L) return;
         if (voiceStatus != null) voiceStatus.removeCallbacks(checkVoiceListener);
         voiceListenerConnectDeadline = 0L;
+    }
+
+    static boolean shouldShowTopLevelNotificationAccessButton(
+            boolean hasAccess, boolean needsRecovery, boolean repairing) {
+        return !hasAccess || needsRecovery || repairing;
     }
 
     private boolean voiceListenerCheckTimedOut() {

@@ -94,11 +94,16 @@ final class ConfirmationCoordinator {
     }
 
     static boolean isStatelessQuickAction(CarAction action, BrandAdapter.Target target) {
-        return action == CarAction.FIND || (target != null && target.isLynkFind());
+        return isStatelessQuickAction(null, action, target);
+    }
+
+    static boolean isStatelessQuickAction(BrandConfig brand, CarAction action, BrandAdapter.Target target) {
+        CarAction canonical = brand == null ? action : brand.canonicalControlAction(action);
+        return canonical == CarAction.FIND || (target != null && target.isLynkFind());
     }
 
     static boolean defaultWearable(BrandConfig brand, CarAction action, BrandAdapter.Target target) {
-        return !isStatelessQuickAction(action, target);
+        return !isStatelessQuickAction(brand, action, target);
     }
 
     static boolean defaultVoice(BrandConfig brand) {
@@ -123,7 +128,8 @@ final class ConfirmationCoordinator {
                 default -> false;
             };
         }
-        return switch (action) {
+        CarAction effective = brand == null ? action : brand.canonicalControlAction(action);
+        return switch (effective) {
             case TRUNK, LI_FRUNK, LI_LEFT, LI_RIGHT, ENGINE, LI_REMOTE,
                     WINDOW_VENT, WINDOW_OPEN, WINDOW_TOGGLE, SUNROOF -> true;
             default -> false;

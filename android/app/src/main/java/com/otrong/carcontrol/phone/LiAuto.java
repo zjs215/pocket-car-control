@@ -687,7 +687,7 @@ final class LiAuto {
             if (t.contains("闪灯") || t.contains("双闪")) {
                 return t.contains("鸣笛") ? "闪灯鸣笛" : "闪灯";
             }
-            if (t.contains("鸣笛") || t.contains("音效")) {
+            if (t.contains("鸣笛") || t.contains("音效") || t.contains("喇叭")) {
                 return "鸣笛";
             }
             if (t.contains("位置")) {

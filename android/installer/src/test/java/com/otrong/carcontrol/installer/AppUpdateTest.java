@@ -76,6 +76,35 @@ public class AppUpdateTest {
                 AppUpdate.compare(current, online, InstallTarget.PHONE, installed("0.3.7", 59)).comparison());
     }
 
+    @Test
+    public void supportsOnlineOnlyPhoneTargetWithoutBundledPackage() throws Exception {
+        AppUpdate offline = AppUpdate.compare(null, null, InstallTarget.PHONE, installed("1.0.3", 242));
+        assertEquals("", offline.available());
+        assertFalse(offline.online());
+        assertEquals(AppUpdate.Comparison.UNKNOWN, offline.comparison());
+
+        GitHubRelease.Release online = release("1.0.4", InstallTarget.PHONE);
+        assertEquals("1.0.4", AppUpdate.newerAsset(null, online, InstallTarget.PHONE).version());
+
+        AppUpdate update = AppUpdate.compare(null, online, InstallTarget.PHONE, installed("1.0.3", 242));
+        assertEquals("1.0.4", update.available());
+        assertTrue(update.online());
+        assertEquals(AppUpdate.Comparison.UPDATE, update.comparison());
+
+        AppUpdate current = AppUpdate.compare(null, online, InstallTarget.PHONE, installed("1.0.4", 243));
+        assertEquals("1.0.4", current.available());
+        assertTrue(current.online());
+        assertEquals(AppUpdate.Comparison.CURRENT, current.comparison());
+
+        AppUpdate notInstalled = AppUpdate.compare(null, online, InstallTarget.PHONE, null);
+        assertEquals("1.0.4", notInstalled.available());
+        assertTrue(notInstalled.online());
+        assertEquals(AppUpdate.Comparison.UNKNOWN, notInstalled.comparison());
+
+        AppUpdate unknownInstalled = AppUpdate.compare(null, online, InstallTarget.PHONE, installed("", 242));
+        assertEquals(AppUpdate.Comparison.UNKNOWN, unknownInstalled.comparison());
+    }
+
     private static AppUpdate.Installed installed(String version, long code) {
         return new AppUpdate.Installed(version, code);
     }
