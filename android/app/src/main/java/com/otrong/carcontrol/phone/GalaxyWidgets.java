@@ -1621,7 +1621,9 @@ class GalaxyWidgets implements BrandAdapter {
             String blockedReason = "";
             ControlDirection direction = rawDirection;
             boolean statelessTap = direction == null && config.controls != null && config.controls.isStatelessTap(baseAction);
-            if (companionSeparateLockButtons && baseAction == CarAction.UNLOCK) {
+            boolean supplementalSeparateUnlock = baseAction == CarAction.UNLOCK
+                    && (companionSeparateLockButtons || !config.explicitlyDeclaresControlAction(CarAction.UNLOCK));
+            if (supplementalSeparateUnlock) {
                 lockState = "";
                 blockedReason = "";
                 direction = ControlDirection.UNLOCK;
@@ -1708,8 +1710,9 @@ class GalaxyWidgets implements BrandAdapter {
                     ? effectiveLockDir
                     : (promotedCompanion && rawDirection != null
                             ? rawDirection : resolveDisplayDirection(config, baseAction, button.match(), direction));
-            String slotLabel = (companionSeparateLockButtons
-                    && (baseAction == CarAction.UNLOCK || baseAction == CarAction.LOCK) && direction != null)
+            String slotLabel = (((companionSeparateLockButtons
+                    && (baseAction == CarAction.UNLOCK || baseAction == CarAction.LOCK))
+                    || supplementalSeparateUnlock) && direction != null)
                     ? (direction == ControlDirection.UNLOCK ? "解锁" : "上锁")
                     : (dualLockButtons && baseAction == CarAction.LOCK && effectiveLockDir != null)
                     ? (effectiveLockDir == ControlDirection.UNLOCK ? "解锁" : "上锁")
@@ -1811,6 +1814,21 @@ class GalaxyWidgets implements BrandAdapter {
             else if (matched == CarAction.LOCK) lockButtons++;
         }
         return unlockButtons == 1 && lockButtons == 1;
+    }
+
+    static boolean hasSupplementalSeparateUnlockButton(BrandConfig config, List<WidgetTree.Button> buttons) {
+        if (config == null || config.controls == null || !config.controls.isIconButtons()
+                || config.controls.actionLabels().containsKey(CarAction.UNLOCK)
+                || buttons == null || buttons.isEmpty()) {
+            return false;
+        }
+        for (WidgetTree.Button button : buttons) {
+            if (button != null && button.role().isEmpty() && button.match() != null
+                    && button.match().action() == CarAction.UNLOCK) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static ControlDirection resolveDualLockSlotDirection(BrandConfig config, ControlDirection rawOrStateLockDir) {
@@ -2125,7 +2143,10 @@ class GalaxyWidgets implements BrandAdapter {
         List<WidgetTree.Button> liveButtons = buttons(card);
         return hasDualDirectionalLockButtons(config, liveButtons)
                 || hasCompanionSeparateUnlockAndLockButtons(config, liveButtons)
-                || (card.lastMapped.containsValue(CarAction.UNLOCK) && card.lastMapped.containsValue(CarAction.LOCK));
+                || hasSupplementalSeparateUnlockButton(config, liveButtons)
+                || (card.lastMapped.containsValue(CarAction.UNLOCK)
+                        && (card.lastMapped.containsValue(CarAction.LOCK)
+                                || !config.explicitlyDeclaresControlAction(CarAction.UNLOCK)));
     }
 
     GenericLockCheck checkGenericAutomaticLock(long now,
