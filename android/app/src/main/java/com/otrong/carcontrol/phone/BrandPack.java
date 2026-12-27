@@ -508,7 +508,8 @@ record BrandPack(String id, String name, int version, String packageName, String
             return VehicleStatus.EMPTY;
         }
         boolean svwIngeekControlOnly = isSvwIngeekControlOnlyPanel(text, visible)
-                || isVwAnhuiControlOnlyPanel(visible);
+                || isVwAnhuiControlOnlyPanel(visible)
+                || isTrumpchiControlOnlyPanel(text, visible);
         String distance = firstText(text, electrics);
         String percent = firstText(text, batteries);
         if (owner == null && percent.isEmpty() && units(distance, "").percent() != null) {
@@ -691,7 +692,9 @@ record BrandPack(String id, String name, int version, String packageName, String
             long updated = usedHostTime ? now : parsedStamp + seconds * 1000L;
             if (updated > now + WidgetReadings.FUTURE_CLOCK_SKEW_TOLERANCE_MS) return VehicleStatus.EMPTY;
             if (updated > now) updated = now;
-            String ingeekDetail = detail.isEmpty() ? ("VWANHUI".equals(id) ? "大众安徽车控" : "数字钥匙车控") : detail;
+            String ingeekDetail = detail.isEmpty()
+                    ? ("VWANHUI".equals(id) ? "大众安徽车控" : ("TRUMPCHI".equals(id) ? "广汽传祺车控" : "数字钥匙车控"))
+                    : detail;
             return new VehicleStatus(null, null, null, null, null, ingeekDetail, updated, label);
         }
         var reading = WidgetReadings.parse(totalDistance,
@@ -709,6 +712,21 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (updated > now) updated = now;
         return new VehicleStatus(reading.totalKm(), reading.electricKm(), reading.fuelKm(), reading.electricPercent(),
                 reading.fuelPercent(), reading.motion(), updated, label);
+    }
+
+    private boolean isTrumpchiControlOnlyPanel(Function<String, String> text, Predicate<String> visible) {
+        if (!"TRUMPCHI".equals(id)) return false;
+        if (visible.test("layout_empty") || !visible.test("rr_back_ground")) return false;
+        if (controls != null && controls.loading().stream().anyMatch(visible)) return false;
+        boolean hasControlSlot = visible.test("iv_01")
+                || visible.test("iv_02")
+                || visible.test("iv_03")
+                || visible.test("iv_04");
+        if (!hasControlSlot) return false;
+        String rawTime = firstText(text, times);
+        if (isPlaceholderTelemetryText(rawTime)) return false;
+        String rawTotal = total.isEmpty() ? "" : text.apply(total);
+        return !isDashPlaceholder(rawTotal);
     }
 
     private boolean isVwAnhuiControlOnlyPanel(Predicate<String> visible) {
