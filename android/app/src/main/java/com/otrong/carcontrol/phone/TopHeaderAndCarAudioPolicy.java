@@ -25,6 +25,9 @@ import java.util.List;
 final class TopHeaderAndCarAudioPolicy {
 
     static final String UNIFIED_CAR_AUDIO_PREFIX = "vehicleCarAudio.v1.";
+    static final int HEADER_NOTIFICATION_HEIGHT_DP = 40;
+    static final int HEADER_NOTIFICATION_RADIUS_DP = 20;
+    static final int HEADER_NOTIFICATION_BADGE_RADIUS_DP = 9;
 
     enum TopCapsuleTarget {
         BRAND_CENTER,
@@ -48,7 +51,27 @@ final class TopHeaderAndCarAudioPolicy {
     record HealthSummary(
             boolean visible,
             String capsuleLabel,
-            List<HealthIssue> issues) {}
+            List<HealthIssue> issues) {
+
+        int issueCount() {
+            return issues == null ? 0 : issues.size();
+        }
+
+        String notificationTitle() {
+            return visible && issueCount() > 0 ? "保活" : "";
+        }
+
+        String notificationBadgeText() {
+            int count = issueCount();
+            return visible && count > 0 ? String.valueOf(count) : "";
+        }
+
+        String notificationAccessibilityLabel() {
+            int count = issueCount();
+            if (!visible || count <= 0) return "";
+            return "保活通知提醒：" + count + " 项待优化，点击查看一键设置";
+        }
+    }
 
     record CarAudioBinding(String address, String name) {
         static final CarAudioBinding EMPTY = new CarAudioBinding("", "");
@@ -135,6 +158,14 @@ final class TopHeaderAndCarAudioPolicy {
 
     static boolean shouldSuppressCardLevelDuplicateBatteryBanners() {
         return true;
+    }
+
+    static int notificationBadgeFillColor(boolean dayHeader) {
+        return dayHeader ? 0xFFE5484D : 0xFFF05D5E;
+    }
+
+    static int notificationBadgeTextColor() {
+        return 0xFFFFFFFF;
     }
 
     static HealthSummary evaluateKeepAliveHealth(
