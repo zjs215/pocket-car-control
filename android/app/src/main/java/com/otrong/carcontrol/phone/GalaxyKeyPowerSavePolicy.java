@@ -13,6 +13,8 @@ final class GalaxyKeyPowerSavePolicy {
     static final long DRIVING_NEAR_DWELL_MS = 60_000L;
     static final long FRESH_KEY_CONNECTION_RANGING_MS = 15_000L;
     static final long NORMAL_CONNECTED_RSSI_INTERVAL_MS = 500L;
+    // Between far and near, a fresh weak seed can still lead to a short return.
+    static final long GUARDED_CONNECTED_RSSI_INTERVAL_MS = 1_000L;
     static final long DRIVING_CONNECTED_RSSI_INTERVAL_MS = 2_000L;
 
     private GalaxyKeyPowerSavePolicy() {}
@@ -76,7 +78,8 @@ final class GalaxyKeyPowerSavePolicy {
      * Returns {@code true} when the phone remains BLE-connected to the vehicle while screen-off
      * for at least {@link #DRIVING_NEAR_DWELL_MS} (60s) with no pending unlock/lock proposal and
      * no active approaching trend, relaxing 500ms connected-RSSI and evaluation ticks to
-     * {@link #DRIVING_CONNECTED_RSSI_INTERVAL_MS} (2s).
+     * {@link #DRIVING_CONNECTED_RSSI_INTERVAL_MS} (2s). A fresh weak return between far and
+     * near uses {@link #GUARDED_CONNECTED_RSSI_INTERVAL_MS} (1s) during this dwell instead.
      *
      * <p>When infotainment car-audio is disconnected (approaching a parked car after the phone
      * screen has already been off for minutes), preserves {@link #FRESH_KEY_CONNECTION_RANGING_MS}
@@ -155,6 +158,11 @@ final class GalaxyKeyPowerSavePolicy {
     }
 
     static long connectedRssiIntervalMs(boolean sustainedNearInCar) {
-        return sustainedNearInCar ? DRIVING_CONNECTED_RSSI_INTERVAL_MS : NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+        return connectedRssiIntervalMs(sustainedNearInCar, false);
+    }
+
+    static long connectedRssiIntervalMs(boolean dwell, boolean guardWeakReturn) {
+        if (!dwell) return NORMAL_CONNECTED_RSSI_INTERVAL_MS;
+        return guardWeakReturn ? GUARDED_CONNECTED_RSSI_INTERVAL_MS : DRIVING_CONNECTED_RSSI_INTERVAL_MS;
     }
 }

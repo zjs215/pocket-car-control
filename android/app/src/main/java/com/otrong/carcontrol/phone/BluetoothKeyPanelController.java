@@ -474,8 +474,8 @@ final class BluetoothKeyPanelController {
         Button rehearsalBtn = ui.button("蓝牙钥匙演练", () -> showRehearsal(backend, proximity), true);
         rehearsalBtn.setMinimumHeight(ui.dp(38));
         rehearsalBtn.setMinHeight(ui.dp(38));
-        Button historyBtn = ui.button("蓝牙钥匙运行明细", () -> dialogs.builder()
-                .setTitle("蓝牙钥匙运行明细")
+        Button historyBtn = ui.button("为什么在耗电", () -> dialogs.builder()
+                .setTitle("耗电诊断 · 蓝牙钥匙运行明细")
                 .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
                         android.os.SystemClock.elapsedRealtime()))
                 .setPositiveButton("关闭", null).show(), true);

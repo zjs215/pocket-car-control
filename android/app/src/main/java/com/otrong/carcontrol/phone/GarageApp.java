@@ -2492,6 +2492,7 @@ public final class GarageApp extends Application {
                     });
                 }
                 case "status" -> {
+                    KeyRuntimeHistory.INSTANCE.statusRequested(SystemClock.elapsedRealtime());
                     if (link.sessions().recordStatusRequest(session)) changed();
                     if (session.transport() == ModuleRegistry.Wear.VELA) {
                         WearSessionRegistry.StatusLiteDecision decision =

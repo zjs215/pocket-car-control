@@ -77,6 +77,7 @@ final class ProximityMonitorRuntime {
     private long networkSuppressions;
 
     private PowerManager.WakeLock rangingWake;
+    private final Object wakeTiming = new Object();
     private long nextWakeRenewAtMs;
 
     private GalaxyUnlockLocation location;
@@ -418,6 +419,7 @@ final class ProximityMonitorRuntime {
         if (shouldHold && !cabin.saving()) {
             if (shouldRenewWake(rangingWake.isHeld(), nowElapsedMs, nextWakeRenewAtMs)) {
                 rangingWake.acquire(RANGE_WAKE_MS);
+                KeyRuntimeHistory.INSTANCE.wake(wakeTiming, nowElapsedMs, RANGE_WAKE_MS);
                 nextWakeRenewAtMs = nowElapsedMs + WAKE_RENEW_MS;
             }
         } else {
@@ -426,7 +428,10 @@ final class ProximityMonitorRuntime {
     }
 
     void releaseWakeLock() {
-        nextWakeRenewAtMs = 0L;
+        if (nextWakeRenewAtMs != 0L) {
+            KeyRuntimeHistory.INSTANCE.wake(wakeTiming, SystemClock.elapsedRealtime(), 0L);
+            nextWakeRenewAtMs = 0L;
+        }
         if (rangingWake != null && rangingWake.isHeld()) {
             rangingWake.release();
         }

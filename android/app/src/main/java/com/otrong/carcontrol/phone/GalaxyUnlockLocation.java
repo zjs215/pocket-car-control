@@ -62,6 +62,7 @@ final class GalaxyUnlockLocation {
         long now = SystemClock.elapsedRealtime();
         if (inFlight != null || now < nextStartAt || !allowed(context)) return;
         nextStartAt = now + UPDATE_MS;
+        KeyRuntimeHistory.INSTANCE.locationRequested(now);
         CancellationSignal signal = new CancellationSignal();
         inFlight = signal;
         capture(context, signal, result -> {

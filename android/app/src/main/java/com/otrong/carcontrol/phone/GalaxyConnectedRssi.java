@@ -36,6 +36,8 @@ final class GalaxyConnectedRssi {
     private final GalaxyKeyBondProbe bondProbe = new GalaxyKeyBondProbe();
     private BluetoothGatt gatt;
     private final Object rangeTiming = new Object();
+    private final Object pollTiming = new Object();
+    private KeyRuntimeHistory.FastReason pollReason = KeyRuntimeHistory.FastReason.CONNECTION;
     private boolean connected;
     private long connectedSinceMs = -1L;
     private boolean checkingOriginalBond;
@@ -67,6 +69,7 @@ final class GalaxyConnectedRssi {
                 connected = true;
                 if (context instanceof android.app.Service) {
                     KeyRuntimeHistory.INSTANCE.change(rangeTiming, KeyRuntimeHistory.Mode.RANGE, now);
+                    KeyRuntimeHistory.INSTANCE.ranging(pollTiming, pollIntervalMs, pollReason, now);
                 }
                 authRejectBackoffUntil = -1L;
                 consecutiveReadFailures = 0;
@@ -111,8 +114,18 @@ final class GalaxyConnectedRssi {
     }
 
     void setPollIntervalMs(long intervalMs) {
-        pollIntervalMs = Math.max(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS,
+        setPollIntervalMs(intervalMs, KeyRuntimeHistory.FastReason.MOTION);
+    }
+
+    void setPollIntervalMs(long intervalMs, KeyRuntimeHistory.FastReason reason) {
+        long next = Math.max(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS,
                 Math.min(5_000L, intervalMs));
+        if (pollIntervalMs == next && pollReason == reason) return;
+        pollIntervalMs = next;
+        pollReason = reason;
+        if (connected && context instanceof android.app.Service) {
+            KeyRuntimeHistory.INSTANCE.ranging(pollTiming, next, reason, SystemClock.elapsedRealtime());
+        }
     }
 
     long currentPollIntervalMs() {
@@ -320,6 +333,7 @@ final class GalaxyConnectedRssi {
         BluetoothGatt old = gatt;
         gatt = null;
         KeyRuntimeHistory.INSTANCE.stop(rangeTiming);
+        KeyRuntimeHistory.INSTANCE.ranging(pollTiming, 0L, null, SystemClock.elapsedRealtime());
         connected = false;
         connectedSinceMs = -1L;
         checkingOriginalBond = false;

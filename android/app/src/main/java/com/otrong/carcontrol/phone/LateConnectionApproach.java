@@ -118,7 +118,12 @@ final class LateConnectionApproach {
 
     boolean isConfirming() { return plan != null && lastConnectionAt >= 0; }
 
-    boolean hasArmedReturn() { return plan != null || weakPlan != null; }
+    boolean hasArmedReturn(boolean includeWeak) { return plan != null || (includeWeak && weakPlan != null); }
+
+    boolean hasRecentWeakSignal(long now, GalaxyProximityPolicy.Tuning tuning) {
+        return weakPlan != null && weakSignalAt >= 0 && now >= weakSignalAt
+                && now - weakSignalAt <= tuning.lateHandoffAgeMs();
+    }
 
     String endedReason() { return endedReason; }
 

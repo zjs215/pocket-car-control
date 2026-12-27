@@ -618,6 +618,7 @@ public final class CarProximityEngineTest {
         assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_000L, 31_000L, "ble_scan"),
                 true, true, false, false, () -> profile));
         assertTrue(engine.shouldPreRefreshForUnlock(31_000L));
+        assertTrue(engine.hasUnlockApproachTrend(31_000L));
         assertNull(engine.nextProposal(31_000L));
         assertTrue(engine.recordSample(new CarTransport.Sample("bound", -65, 31_800L, 31_800L, "ble_scan"),
                 true, true, false, false, () -> profile));
