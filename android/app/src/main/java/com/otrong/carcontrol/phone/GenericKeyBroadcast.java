@@ -38,6 +38,7 @@ final class GenericKeyBroadcast {
     private boolean legacyOnlyFallback;
     private int currentScanMode = ScanSettings.SCAN_MODE_BALANCED;
     private final Object scanTiming = new Object();
+    private final CabinPowerPolicy cabin;
     private boolean fast;
     private long retryAt;
     private long lastSeen = -1L;
@@ -52,12 +53,13 @@ final class GenericKeyBroadcast {
                         GalaxyKeyScanHealthPolicy.StartBudget budget,
                         GenericKeyAutomation key,
                         GenericKeyAutomation.Run run,
-                        Runnable onUpgradeToFast) {
+                        Runnable onUpgradeToFast, CabinPowerPolicy cabin) {
         this.context = context;
         this.budget = budget;
         this.key = key;
         this.run = run;
         this.onUpgradeToFast = onUpgradeToFast;
+        this.cabin = cabin;
     }
 
     GalaxyProximity.ScanState state() {
@@ -178,13 +180,14 @@ final class GenericKeyBroadcast {
 
                 if (liveProfile.isGenericGeelyAutoRule() && !liveProfile.isKnownKeyAddress(seenAddress)) {
                     if (result.getRssi() >= GalaxyKeyWakePolicy.GENERIC_AUTO_WAKE_DBM && result.getRssi() < 0) {
-                        accepted(at);
+                        if (cabin.saving()) return;
+                        requestFastScan(at);
                         key.onUnverifiedGenericAutoDiscovery(run, result, callbackElapsed);
                     }
                     return;
                 }
 
-                key.maybeWakeOfficialGeelyApp(run, result, false, callbackElapsed);
+                if (!cabin.saving()) key.maybeWakeOfficialGeelyApp(run, result, false, callbackElapsed);
                 key.maybeLearnBroadcastObservation(run, seenAddress, parsed.firstServiceUuid(), parsed.firstManufacturerId());
                 samples.accept(new CarTransport.Sample(seenAddress, result.getRssi(), at, callbackElapsed, "ble_scan"));
             }
@@ -285,7 +288,9 @@ final class GenericKeyBroadcast {
         state = GalaxyProximity.ScanState.RECOVERING;
     }
 
-    void accepted(long at) {
+    // Priority timer only. This does not feed distance samples or vehicle presence to the engine.
+    void requestFastScan(long at) {
+        if (at <= lastSeen) return;
         lastSeen = at;
         if (!fast && onUpgradeToFast != null) onUpgradeToFast.run();
     }

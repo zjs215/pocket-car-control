@@ -280,6 +280,7 @@ public final class GalaxyProximityService extends Service {
         boolean sameCard = selected != null && selected.cardId() == target.cardId()
                 && selected.cardSignature().equals(target.cardSignature());
         if (!sameCard) {
+            runtime.resetSessionCarAudioState();
             runtime.arbiter.reset();
             confirmedSignatureThisBinding = false;
             refreshCoordinator.clearSnapshot();
@@ -919,7 +920,7 @@ public final class GalaxyProximityService extends Service {
     private void onDiscoveryHint(ScanResult result, String address, long at, long now) {
         boolean waitingForOwnSignal = !sampleFresh(now) && !hasLiveKeyLink()
                 && (connectedRssi == null || !connectedRssi.connected());
-        if (discoveryBoost.onDiscoveryHint(now, waitingForOwnSignal, fastScan || scanModePinned)) {
+        if (!runtime.cabin.saving() && discoveryBoost.onDiscoveryHint(now, waitingForOwnSignal, fastScan || scanModePinned)) {
             requestEvaluation();
         }
         if (selected != null && !selected.address().equalsIgnoreCase(address)) {
@@ -968,7 +969,7 @@ public final class GalaxyProximityService extends Service {
         String previousCandidate = reconnectDiscovery.candidate(now);
         boolean waitingForOwnSignal = !sampleFresh(now)
                 && (connectedRssi == null || !connectedRssi.connected());
-        if (discoveryBoost.onMatchedReconnect(now, waitingForOwnSignal, !previousCandidate.isEmpty(),
+        if (!runtime.cabin.saving() && discoveryBoost.onMatchedReconnect(now, waitingForOwnSignal, !previousCandidate.isEmpty(),
                 fastScan || scanModePinned)) {
             requestEvaluation();
         }
@@ -1051,7 +1052,7 @@ public final class GalaxyProximityService extends Service {
         pocket.observe(watch && (source == SampleSource.BROADCAST || verified), at, now, rssi > engine.farDbm());
         if (verified) engine.recordPocketApproach(pocket.coveredSince(), now);
         else engine.clearPocketApproach();
-        if (source == SampleSource.BROADCAST) fastScanUntil = now + FAST_SCAN_IDLE_MS;
+        if (source == SampleSource.BROADCAST && !runtime.cabin.saving()) fastScanUntil = now + FAST_SCAN_IDLE_MS;
         if (rssi > engine.farDbm()) clearDisconnectLockGrace();
         if (pendingLockRetry != null && (!sampleFresh(now)
                 || !engine.inDepartureFarRun()
@@ -1157,7 +1158,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private boolean shouldWatchPocket(GalaxyUnlockProfiles.Choice choice, long now) {
-        return choice != null && pendingLockRetry == null && engine.pocketMonitoring(now)
+        return !runtime.cabin.saving() && choice != null && pendingLockRetry == null && engine.pocketMonitoring(now)
                 && signatureState() != GalaxyProximity.SignatureState.CHANGED;
     }
 
@@ -1364,6 +1365,7 @@ public final class GalaxyProximityService extends Service {
         long phase = app.washMode.state();
         if (phase != washPhase) {
             washPhase = phase;
+            runtime.cabin.reset();
             getSystemService(NotificationManager.class).notify(NOTICE_ID, notification());
             washSampleFloor = lastEvaluatedAt;
             runtime.arbiter.reset();
@@ -1423,6 +1425,7 @@ public final class GalaxyProximityService extends Service {
                 adapter = manager == null ? null : manager.getAdapter();
             }
             if (adapter == null || !adapter.isEnabled()) {
+                runtime.cabin.reset();
                 pauseForBluetoothOff(now);
                 return;
             }
@@ -1466,6 +1469,7 @@ public final class GalaxyProximityService extends Service {
             checkConnectedKey(unlock, nameRecoveryAllowed, nameRecoveryAllowed || rotatableNameDiscovery);
         }
         long evalWall = System.currentTimeMillis();
+        if (runtime.cabin.takeRecoveryStart(lastEvaluatedAt)) engine.resumeAfterCabin(lastEvaluatedAt);
         boolean inVehiclePresence = hasLiveKeyLink() || keyAcl.recentlyConnected(lastEvaluatedAt)
                 || runtime.carAudioConnected();
         engine.onSignalTick(lastEvaluatedAt, inVehiclePresence, lastAcceptedBroadcastAtMs, evalWall);
@@ -1491,24 +1495,51 @@ public final class GalaxyProximityService extends Service {
         if (sampleFresh(lastEvaluatedAt) && hasLiveKeyLink()) {
             discoveryBoost.clearWindow();
         }
-        boolean discoveryBoostActive = discoveryBoost.active(lastEvaluatedAt);
         boolean pendingProximityWork = engine.observed() != null
                 || pendingDisconnectLock != null
                 || pendingLockRetry != null
                 || runtime.hasPendingCarAudioDeparture();
+        boolean matched = cardState == GalaxyProximity.SignatureState.MATCHED;
+        runtime.updateCabinPower(lastEvaluatedAt, engine, app.widgets,
+                wall -> readLockEvidence(wall, lastEvaluatedAt, matched),
+                !matched || pendingProximityWork || refreshCoordinator.inFlight() || app.washMode.blocked(),
+                lock || quickNotice || engine.pocketUnlockDispatchWall() > 0L, engine.unlockedThisVisit());
+        boolean recoveringCabin = runtime.cabin.recovering(lastEvaluatedAt);
+        if (runtime.cabin.saving()) {
+            discoveryBoost.clearWindow();
+            fastScanUntil = 0L;
+            scanModePinned = false;
+            if (runtime.cabin.paused()) {
+                // Keep the audio receiver and visit alive. stopRanging() also clears departure state.
+                stopActiveScan();
+                connectedRssi.stop();
+                pocket.reset();
+                engine.clearPocketApproach();
+                runtime.cancelInFlightLocationOnly();
+                releaseWakeLock();
+                hideQuickControlNotice();
+                updateScanNotice(runtime.cabin.status());
+                showStatus(runtime.cabin.status());
+                scheduleEvaluation(now, runtime.cabin.tickDelay(lastEvaluatedAt, TICK_MS, false));
+                return;
+            }
+        } else if (recoveringCabin) {
+            scanModePinned = false;
+        }
+        boolean discoveryBoostActive = discoveryBoost.active(lastEvaluatedAt);
         boolean activeLinkOrAudio = hasLiveKeyLink()
                 || connectedRssi.connected()
                 || keyAcl.recentlyConnected(lastEvaluatedAt)
                 || runtime.carAudioConnected();
-        boolean awayIdle = !discoveryBoostActive && GalaxyKeyPowerSavePolicy.isAwayIdle(
+        boolean awayIdle = !recoveringCabin && !discoveryBoostActive && GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(),
                 pendingProximityWork,
                 lastVehicleActivityAtMs, screenOffSinceMs, lastEvaluatedAt);
-        boolean interactiveAwayIdle = !discoveryBoostActive && GalaxyKeyPowerSavePolicy.isInteractiveAwayIdle(
+        boolean interactiveAwayIdle = !recoveringCabin && !discoveryBoostActive && GalaxyKeyPowerSavePolicy.isInteractiveAwayIdle(
                 screenOn, activeLinkOrAudio,
                 pendingProximityWork,
                 lastVehicleActivityAtMs, screenOnSinceMs, lastEvaluatedAt);
-        evaluateScanHealth(false, interactiveAwayIdle, lastEvaluatedAt);
+        if (!runtime.cabin.saving()) evaluateScanHealth(false, interactiveAwayIdle, lastEvaluatedAt);
         if (awayIdle || interactiveAwayIdle || scanRecovery != GalaxyKeyScanHealthPolicy.Action.NONE
                 || (scanModePinned && lastEvaluatedAt >= scanModePinnedUntilMs)) {
             scanModePinned = false;
@@ -1519,12 +1550,12 @@ public final class GalaxyProximityService extends Service {
                 unlock, lock, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), now.toLocalDateTime());
         boolean passiveStandby = !homeSuppressed && GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
                 screenOn, pendingProximityWork, unlock || lock, allPlansPausedByPlug);
-        boolean connectedDwell = !homeSuppressed && !passiveStandby
+        boolean connectedDwell = runtime.cabin.saving() || !recoveringCabin && !homeSuppressed && !passiveStandby
                 && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                         screenOn, connectedRssi.connected(), pendingProximityWork, screenOffSinceMs, lastEvaluatedAt);
         boolean lowPowerScan = awayIdle || passiveStandby || connectedDwell;
         boolean desiredFast = !homeSuppressed && !passiveStandby && (scanModePinned ? fastScan
-                : discoveryBoostActive || !lowPowerScan && lastEvaluatedAt < fastScanUntil);
+                : recoveringCabin || discoveryBoostActive || !lowPowerScan && lastEvaluatedAt < fastScanUntil);
         String reconnectName = !passiveStandby && (nameRecoveryAllowed || rotatableNameDiscovery)
                 && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
@@ -1544,6 +1575,7 @@ public final class GalaxyProximityService extends Service {
         }
         String scanNotice = !lock && !unlock && quickNotice ? "正在监测近距离车锁通知"
                 : (lock && !unlock ? "仅监测离开上锁" : SCANNING_NOTICE);
+        if (runtime.cabin.saving()) scanNotice = runtime.cabin.status();
         updateScanNotice(app.washMode.blocked() ? "洗车已结束 · 确认远离后恢复靠近解锁"
                 : runtime.arbiter.status().isEmpty() ? scanNotice : runtime.arbiter.status());
         if ((unlock || lock || hasNotificationRoute(now.toLocalDateTime())) && app.voiceListenerConnected()
@@ -1566,7 +1598,7 @@ public final class GalaxyProximityService extends Service {
         }
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
-        connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(
+        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(lastEvaluatedAt,
                 sustainedNearInCar || runtime.arbiter.home() || connectedDwell));
         boolean mayCheckBond = !passiveStandby
                 && (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
@@ -1642,13 +1674,17 @@ public final class GalaxyProximityService extends Service {
         }
         if (proposal == null) {
             if (engine.observed() == null) refreshCoordinator.clearProposalOnly();
-            if (!app.washMode.blocked() && !runtime.arbiter.blockUnlock()) maybePreRefreshUnlockCard(unlock, cardState, lastEvaluatedAt);
+            if (!runtime.cabin.saving() && !app.washMode.blocked() && !runtime.arbiter.blockUnlock()) {
+                maybePreRefreshUnlockCard(unlock, cardState, lastEvaluatedAt);
+            }
             evaluatePendingDisconnectLock(lastEvaluatedAt, lock, cardState);
             if (!proximity.current(session)) return;
             evaluateCarAudioDepartureAssist(lastEvaluatedAt, lock, cardState);
             if (!proximity.current(session)) return;
             if (pendingDisconnectLock != null) {
                 showStatus("离开自动上锁 · 正在复核断开前车锁");
+            } else if (runtime.cabin.saving()) {
+                showStatus(runtime.cabin.status());
             } else if (lock && runtime.suppressesAutoLockForInCabinAudio()) {
                 showStatus(ProximityMonitorRuntime.CAR_AUDIO_IN_CABIN_STATUS);
             } else if (lock && runtime.hasPendingCarAudioDeparture()) {
@@ -1671,7 +1707,8 @@ public final class GalaxyProximityService extends Service {
         }
         if (proximity.current(session)) {
             updateQuickControlNotice(unlock, lock, cardState);
-            boolean activeRanging = sampleFresh(lastEvaluatedAt) || connectedRssi.measuring()
+            if (proposal != null || refreshCoordinator.inFlight() || pendingLockRetry != null) runtime.cabin.interrupt();
+            boolean activeRanging = recoveringCabin || sampleFresh(lastEvaluatedAt) || connectedRssi.measuring()
                     || keyAcl.recentlyConnected(lastEvaluatedAt) || pendingDisconnectLock != null
                     || runtime.carAudioConnected() || runtime.hasPendingCarAudioDeparture();
             updateWakeLock(activeRanging && !awayIdle,
@@ -1681,7 +1718,8 @@ public final class GalaxyProximityService extends Service {
             long delay = (pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture())
                     ? Math.min(TICK_MS, 500L)
                     : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayBackedOff, false, connectedDwell);
-            if (!sampleFresh(lastEvaluatedAt)
+            delay = runtime.cabin.tickDelay(lastEvaluatedAt, delay, connectedRssi.measuring());
+            if (!runtime.cabin.saving() && !sampleFresh(lastEvaluatedAt)
                     && nextWaitingLinkCheckAt > lastEvaluatedAt
                     && (!awayBackedOff || waitingLinkImmediateRecheck)) {
                 delay = Math.min(delay, Math.max(1L, nextWaitingLinkCheckAt - lastEvaluatedAt));
@@ -2429,7 +2467,7 @@ public final class GalaxyProximityService extends Service {
         boolean fresh = sampleFresh(now);
         boolean connectedSample = sampleSource == SampleSource.CONNECTION;
         StringJoiner details = new StringJoiner("\n");
-        if (!fresh) details.add(waitingForSamples());
+        if (!fresh && !runtime.cabin.paused()) details.add(waitingForSamples());
         if (!fresh && callback != null) {
             if (lastScanCallbackAtMs == 0L || lastScanCallbackAtMs < scanStartedAtMs
                     || now - lastScanCallbackAtMs >= GalaxyKeyScanHealthPolicy.STALE_CALLBACK_MS) {
@@ -2461,7 +2499,7 @@ public final class GalaxyProximityService extends Service {
         var signal = BluetoothKeyDisplay.signal(engine, now, connectedSample, canMonitorUnlock(localTime),
                 engine.lockProfile() != null);
         proximity.updateTransitions(session, engine.recentTransitions());
-        ScanState state = callback != null
+        ScanState state = runtime.cabin.paused() ? ScanState.PAUSED : callback != null
                 ? (fastScan ? ScanState.FAST
                         : (currentScanMode == ScanSettings.SCAN_MODE_LOW_POWER ? ScanState.LOW_POWER : ScanState.BALANCED))
                 : scanErrorCode != 0 || scanStartedAtMs != 0L ? ScanState.RECOVERING : ScanState.STARTING;
@@ -2561,6 +2599,7 @@ public final class GalaxyProximityService extends Service {
 
 
     private void stopRanging() {
+        runtime.cabin.interrupt();
         hideQuickControlNotice();
         if (pocket != null) pocket.reset();
         discoveryBoost.clearWindow();
