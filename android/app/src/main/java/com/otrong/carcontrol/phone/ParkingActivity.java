@@ -2,52 +2,102 @@ package com.otrong.carcontrol.phone;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.otrong.carcontrol.appearance.ThemeClock;
+import com.otrong.carcontrol.appearance.ThemeConfig;
+import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Xiaomi HyperOS / MIUIX day-night frosted-glass Parking Memory Card screen.
+ *
+ * <p>Synchronizes live with the host phone's {@link ThemeClock} / {@link ThemeStyles} and
+ * {@link ThemeDialogs} 28dp floating frosted bottom-sheet drawers while preserving full
+ * multi-version offline {@code .ocrpack} management, Quark Netdisk + SAF manual import,
+ * and online mirror download with automatic failover.
+ */
 public final class ParkingActivity extends Activity {
     private static final int CAPTURE = 321, NOTIFY = 322, IMPORT_OCR_PACK = 323;
-    private static final int MUTED = 0xffadbed3, SURFACE = 0xff17283e, ACCENT = 0xff96ccff;
     private static final int[] MINUTES = {0, 30, 60, 120};
+    private static final String[] QUICK_FLOORS = {"B1", "B2", "B3", "B4", "地面"};
+
     private GarageApp app;
     private String owner;
     private ParkingCard original;
-    private LinearLayout content, results, engineSetupRow;
+    private SharedPreferences homeDisplayPrefs;
+    private final ThemeStyles themeStyles = new ThemeStyles();
+    private final ThemeDialogs dialogs = new ThemeDialogs(this, themeStyles);
+    private PhoneUiKit ui;
+    private ThemeClock themeClock;
+    private ThemeStyles.Palette activePalette;
+
+    private FrameLayout rootHost;
+    private FrameLayout sceneLayer;
+    private ScrollView scrollView;
+    private LinearLayout content;
+    private MiuixUiPrimitives.AnchoredGlassBarHost headerGlassHost;
+    private MiuixUiPrimitives.BackdropBlurView topBlurView;
+    private View topChromeOverlay;
+    private LinearLayout headerColumn;
+    private View headerDivider;
+
+    private LinearLayout savedBannerCard;
+    private LinearLayout results;
+    private LinearLayout engineSetupRow;
+    private final List<Button> floorChipButtons = new ArrayList<Button>(QUICK_FLOORS.length);
     private EditText floor, zone, number, note;
+    private TextView ocrStatusBadge;
     private TextView info;
-    private CheckBox prompt;
-    private Button timer, camera, quarkDownload, localImport, engineManage, save;
+    private TextView timerValueView;
+    private Switch promptSwitch;
+    private Button camera, quarkDownload, localImport, engineManage, save, cancelBtn;
     private File pendingPhoto;
     private int minutes;
     private boolean editing;
@@ -66,107 +116,62 @@ public final class ParkingActivity extends Activity {
             finish();
             return;
         }
+        homeDisplayPrefs = getSharedPreferences("home_display", MODE_PRIVATE);
+        dialogs.setMiuixBottomSheetEnabled(true);
+        dialogs.setMiuixGlassBlurEnabled(MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplayPrefs));
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        ui = new PhoneUiKit(this, themeStyles);
+
         original = state == null ? ParkingCard.read(this, owner) : ParkingCard.decode(state.getString("original"));
         editing = state == null ? original != null : state.getBoolean("editing");
         minutes = state == null ? (original == null ? 0 : -1) : state.getInt("minutes");
         captureAfterImport = state != null && state.getBoolean("captureAfterImport", false);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(0xff09101e);
-        content = column();
-        content.setPadding(dp(21), dp(20), dp(21), dp(30));
-        scroll.addView(content);
-        if (Build.VERSION.SDK_INT >= 35) {
-            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-                var bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                        | WindowInsets.Type.ime());
-                v.setPadding(bounds.left, bounds.top, bounds.right, bounds.bottom);
-                return insets;
-            });
-        }
-        setContentView(scroll);
-        add(text("停车记忆卡", 25, Color.WHITE, true), 0);
-        add(text(app.vehicleName(), 15, ACCENT, true), 3);
-        if (original != null) {
-            TextView previous = text(original.description() + "\n" + original.time() + " 停车 · 已停 "
-                    + original.elapsed(System.currentTimeMillis()), 17, Color.WHITE, true);
-            previous.setPadding(dp(14), dp(13), dp(14), dp(13));
-            previous.setBackground(round(SURFACE));
-            add(previous, 15);
-        }
-        camera = button("", this::onCameraClicked);
-        add(camera, 18);
 
-        engineSetupRow = row();
-        quarkDownload = compactButton("夸克网盘获取", this::openQuarkOcrShare);
-        localImport = compactButton("本地导入引擎", () -> openLocalOcrPackPicker(false));
-        weighted(engineSetupRow, quarkDownload);
-        weighted(engineSetupRow, localImport);
-        add(engineSetupRow, 6);
+        setContentView(buildScreen());
 
-        engineManage = compactButton("", this::showInstalledEngineMenu);
-        add(engineManage, 6);
-        info = text("", 13, MUTED, false);
-        add(info, 7);
-        refreshOcrState(true);
-        results = column();
-        add(results, 4);
-        LinearLayout inputs = row();
-        floor = field(inputs, "楼层", "B2", 5);
-        zone = field(inputs, "分区", "C", 4);
-        number = field(inputs, "车位号", "058", 8);
-        add(inputs, 13);
-        LinearLayout floors = row();
-        for (String f : new String[]{"B1", "B2", "B3", "B4"}) {
-            weighted(floors, button(f, () -> floor.setText(f)));
-        }
-        add(floors, 7);
-        LinearLayout landmarks = row();
-        note = field(landmarks, "地标或备注", "例如 3 号电梯旁", 18);
-        add(landmarks, 13);
-        timer = button("", this::chooseTime);
-        updateTimer();
-        add(timer, 16);
-        prompt = new CheckBox(this);
-        prompt.setText("跟随离车提醒，提示我记车位");
-        prompt.setTextColor(Color.WHITE);
-        prompt.setChecked(ParkingCard.prefs(this).getBoolean("offer." + owner, false));
-        add(prompt, 8);
-        add(text("需要已开启本车离车提醒。只发通知，不自动记录。定时提醒从保存时开始，可能受系统省电影响。", 12, MUTED, false), 0);
-        save = button("", () -> {
-            if (Build.VERSION.SDK_INT >= 33 && (minutes > 0 || prompt.isChecked())
-                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
-            } else persist();
-        });
-        save.setBackground(round(0xff235fa4));
-        add(save, 17);
-        if (original != null) {
-            add(button("记录一次新停车", () -> {
-                editing = false;
-                minutes = 0;
-                setFields("", "", "", "");
-                updateTimer();
-                updateSave();
-                info.setText("保存后会替换上一次停车记录，返回可取消。");
-            }), 8);
-            add(button("清除本车车位", () -> new AlertDialog.Builder(this).setTitle("清除停车记录？")
-                    .setMessage("停车计时将取消。手表在下一次收到本车车况后清除记录。")
-                    .setNegativeButton("取消", null).setPositiveButton("清除", (d, w) -> {
-                        if (validOwner()) finishWith(null);
-                    }).show()), 8);
-        }
-        add(button("取消", this::finish), 8);
-        add(text("保存后，下次同步会把车位、时间和备注发给已连接的腕端。照片仅用于本机识别。", 12, MUTED, false), 9);
+        themeClock = new ThemeClock(this, app::phoneTheme, this::renderParkingTheme);
         if (state != null) {
-            setFields(state.getString("floor"), state.getString("zone"), state.getString("number"), state.getString("note"));
-            prompt.setChecked(state.getBoolean("offer"));
+            setFields(state.getString("floor"), state.getString("zone"),
+                    state.getString("number"), state.getString("note"));
+            promptSwitch.setChecked(state.getBoolean("offer"));
             String name = state.getString("capture");
             if (name != null) pendingPhoto = new File(ParkingPhoto.directory(this), new File(name).getName());
         } else if (original != null) {
             setFields(original.floor(), original.zone(), original.number(), original.note());
         }
+        syncFloorChipHighlights();
+        updateTimer();
         updateSave();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (themeClock != null) {
+            themeClock.start();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (homeDisplayPrefs != null) {
+            boolean glass = MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplayPrefs);
+            dialogs.setMiuixGlassBlurEnabled(glass);
+            if (topBlurView != null) topBlurView.setBlurEnabled(glass);
+        }
+        if (themeClock != null) {
+            themeClock.refresh();
+        }
+    }
+
+    @Override protected void onStop() {
+        if (themeClock != null) {
+            themeClock.stop();
+        }
+        super.onStop();
     }
 
     @Override protected void onDestroy() {
@@ -176,56 +181,621 @@ public final class ParkingActivity extends Activity {
         super.onDestroy();
     }
 
+    private View buildScreen() {
+        rootHost = new FrameLayout(this);
+        sceneLayer = new FrameLayout(this);
+        ui.bindSurface(sceneLayer, PhoneUiKit.BG, 0);
+
+        scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncHeaderScroll());
+
+        content = ui.column();
+        content.setPadding(dp(16), dp(64), dp(16), dp(28));
+        scrollView.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sceneLayer.addView(scrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootHost.addView(sceneLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildPinnedFrostedHeader();
+        buildBodyCards();
+        installWindowInsets();
+        return rootHost;
+    }
+
+    private void buildPinnedFrostedHeader() {
+        headerGlassHost = new MiuixUiPrimitives.AnchoredGlassBarHost(this);
+        topBlurView = new MiuixUiPrimitives.BackdropBlurView(this, dp(22), 0f);
+        topBlurView.setSourceView(sceneLayer);
+        topBlurView.setAlpha(0f);
+        topBlurView.setVisibility(View.INVISIBLE);
+        headerGlassHost.addView(topBlurView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        topChromeOverlay = new View(this);
+        topChromeOverlay.setAlpha(0f);
+        topChromeOverlay.setVisibility(View.INVISIBLE);
+        topChromeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerGlassHost.addView(topChromeOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        headerColumn = ui.column();
+        headerColumn.setPadding(0, dp(6), 0, 0);
+        FrameLayout toolbarRow = new FrameLayout(this);
+        toolbarRow.setPadding(dp(14), 0, dp(14), 0);
+
+        ImageButton backBtn = buildHeaderBackButton();
+        toolbarRow.addView(backBtn, new FrameLayout.LayoutParams(
+                dp(40), dp(40), Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout centerTitleBox = ui.column();
+        centerTitleBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView titleView = ui.text("停车记忆卡", 18, PhoneUiKit.INK, true);
+        titleView.setSingleLine(true);
+        centerTitleBox.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView vehicleSubtitle = ui.text(app.vehicleName(), 11, PhoneUiKit.MINT, true);
+        vehicleSubtitle.setSingleLine(true);
+        vehicleSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        centerTitleBox.addView(vehicleSubtitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams centerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        centerLp.setMarginStart(dp(52));
+        centerLp.setMarginEnd(dp(52));
+        toolbarRow.addView(centerTitleBox, centerLp);
+
+        headerColumn.addView(toolbarRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+
+        headerDivider = new View(this);
+        headerDivider.setAlpha(0f);
+        headerDivider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        headerColumn.addView(headerDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(
+                        getResources().getDisplayMetrics().density * 0.8f))));
+
+        headerGlassHost.addView(headerColumn, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        headerGlassHost.setAnchorContentView(headerColumn);
+        rootHost.addView(headerGlassHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        themeStyles.bind(headerGlassHost, (target, palette) -> {
+            activePalette = palette;
+            topBlurView.setFallbackBaseColor(PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette));
+            headerDivider.setBackgroundColor(MiuixUiPrimitives.headerHairlineDividerColor(palette));
+            syncHeaderScroll();
+        });
+    }
+
+    private ImageButton buildHeaderBackButton() {
+        ImageButton btn = new ImageButton(this);
+        btn.setImageResource(R.drawable.ic_ledger_back);
+        btn.setContentDescription("返回");
+        btn.setTooltipText("返回");
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setPadding(dp(9), dp(9), dp(10), dp(9));
+        btn.setStateListAnimator(null);
+        btn.setElevation(0f);
+        themeStyles.bind(btn, (view, palette) -> {
+            ((ImageButton) view).setImageTintList(
+                    ColorStateList.valueOf(PhoneUiKit.foreground(PhoneUiKit.INK, palette)));
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette));
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            view.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(PhoneUiKit.rippleColor(palette)), circle, mask));
+        });
+        MiuixUiPrimitives.attachSpringPress(btn);
+        btn.setOnClickListener(v -> finish());
+        return btn;
+    }
+
+    private void buildBodyCards() {
+        if (original != null) {
+            savedBannerCard = ui.panel();
+            LinearLayout bannerHeader = ui.row();
+            bannerHeader.addView(buildAccentIcon(R.drawable.ic_ledger_parking),
+                    new LinearLayout.LayoutParams(dp(20), dp(20)));
+            TextView savedTag = ui.text("当前已记车位", 13, PhoneUiKit.MINT, true);
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            tagLp.setMarginStart(dp(7));
+            bannerHeader.addView(savedTag, tagLp);
+            TextView elapsedTag = buildSoftBadge(
+                    original.time() + " · 已停 " + original.elapsed(System.currentTimeMillis()), true);
+            bannerHeader.addView(elapsedTag);
+            ui.add(savedBannerCard, bannerHeader, 0);
+
+            TextView spotTitle = ui.text(original.description(), 20, PhoneUiKit.INK, true);
+            ui.add(savedBannerCard, spotTitle, 8);
+
+            LinearLayout savedActions = ui.row();
+            Button newParkBtn = ui.button("记录新停车", () -> {
+                editing = false;
+                minutes = 0;
+                setFields("", "", "", "");
+                updateTimer();
+                updateSave();
+                info.setText("保存后会替换上一次停车记录，点击左上角返回可取消。");
+            });
+            newParkBtn.setMinHeight(dp(40));
+            newParkBtn.setMinimumHeight(dp(40));
+            newParkBtn.setTextSize(13.5f);
+            Button clearSpotBtn = ui.button("清除车位", this::confirmClearSpot);
+            clearSpotBtn.setMinHeight(dp(40));
+            clearSpotBtn.setMinimumHeight(dp(40));
+            clearSpotBtn.setTextSize(13.5f);
+            weighted(savedActions, newParkBtn);
+            weighted(savedActions, clearSpotBtn);
+            ui.add(savedBannerCard, savedActions, 11);
+            ui.add(content, savedBannerCard, 6);
+        }
+
+        // ======================== CARD 1: CAMERA & OFFLINE OCR ========================
+        LinearLayout ocrCard = ui.panel();
+        LinearLayout ocrHeader = ui.row();
+        ocrHeader.addView(buildAccentIcon(R.drawable.ic_ledger_parking),
+                new LinearLayout.LayoutParams(dp(21), dp(21)));
+        TextView ocrTitle = ui.text("拍照识别车位", 16, PhoneUiKit.INK, true);
+        LinearLayout.LayoutParams ocrTitleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        ocrTitleLp.setMarginStart(dp(7));
+        ocrHeader.addView(ocrTitle, ocrTitleLp);
+        ocrStatusBadge = buildSoftBadge("纯本机识别", false);
+        ocrHeader.addView(ocrStatusBadge);
+        ui.add(ocrCard, ocrHeader, 0);
+
+        camera = ui.button("", this::onCameraClicked);
+        camera.setActivated(true);
+        camera.setSingleLine(true);
+        camera.setEllipsize(TextUtils.TruncateAt.END);
+        ui.add(ocrCard, camera, 12);
+
+        engineSetupRow = ui.row();
+        quarkDownload = buildCompactAction("夸克网盘获取", this::openQuarkOcrShare);
+        localImport = buildCompactAction("本地导入引擎", () -> openLocalOcrPackPicker(false));
+        weighted(engineSetupRow, quarkDownload);
+        weighted(engineSetupRow, localImport);
+        ui.add(ocrCard, engineSetupRow, 8);
+
+        engineManage = buildCompactAction("", this::showInstalledEngineMenu);
+        ui.add(ocrCard, engineManage, 8);
+
+        info = ui.text("", 12, PhoneUiKit.MUTED, false);
+        info.setLineSpacing(dp(2), 1f);
+        ui.add(ocrCard, info, 9);
+
+        results = ui.column();
+        ui.add(ocrCard, results, 4);
+        ui.add(content, ocrCard, original != null ? 12 : 6);
+        refreshOcrState(true);
+
+        // ======================== CARD 2: MANUAL SPOT POSITION ========================
+        LinearLayout spotCard = ui.panel();
+        LinearLayout spotHeader = ui.row();
+        TextView spotCardTitle = ui.text("车位位置", 16, PhoneUiKit.INK, true);
+        spotHeader.addView(spotCardTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView spotHint = ui.text("支持手填或识别后微调", 12, PhoneUiKit.MUTED, false);
+        spotHeader.addView(spotHint);
+        ui.add(spotCard, spotHeader, 0);
+
+        LinearLayout inputsRow = ui.row();
+        inputsRow.setBaselineAligned(false);
+        floor = addInsetInputSlot(inputsRow, "楼层", "B2", 5, true, 1f);
+        zone = addInsetInputSlot(inputsRow, "分区", "C", 4, true, 0.95f);
+        number = addInsetInputSlot(inputsRow, "车位号", "058", 8, true, 1.25f);
+        ui.add(spotCard, inputsRow, 12);
+
+        floor.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { syncFloorChipHighlights(); }
+        });
+
+        LinearLayout floorChipsRow = ui.row();
+        floorChipButtons.clear();
+        for (final String f : QUICK_FLOORS) {
+            Button chip = buildFloorChip(f, () -> {
+                floor.setText(f);
+                floor.setSelection(floor.getText().length());
+            });
+            floorChipButtons.add(chip);
+            weightedCompact(floorChipsRow, chip);
+        }
+        ui.add(spotCard, floorChipsRow, 9);
+
+        LinearLayout noteRow = ui.row();
+        note = addInsetInputSlot(noteRow, "地标或备注", "例如 3 号电梯旁、近超市出口", 18, false, 1f);
+        ui.add(spotCard, noteRow, 9);
+        ui.add(content, spotCard, 12);
+
+        // ======================== CARD 3: REMINDER & WEAR SYNC ========================
+        LinearLayout reminderCard = ui.panel();
+        ui.add(reminderCard, ui.text("提醒与穿戴同步", 16, PhoneUiKit.INK, true), 0);
+
+        LinearLayout timerRow = buildInsetClickableRow(this::chooseTime);
+        TextView timerTitle = ui.text("定时停车提醒", 15, PhoneUiKit.INK, false);
+        timerTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        timerRow.addView(timerTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        timerValueView = ui.text("关闭 ›", 13, PhoneUiKit.MUTED, true);
+        timerRow.addView(timerValueView);
+        ui.add(reminderCard, timerRow, 11);
+
+        promptSwitch = ui.styledSwitch("跟随离车提醒，提示我记车位");
+        promptSwitch.setChecked(ParkingCard.prefs(this).getBoolean("offer." + owner, false));
+        LinearLayout followRow = buildInsetClickableRow(() -> promptSwitch.toggle());
+        LinearLayout followCopy = ui.column();
+        TextView followTitle = ui.text("跟随离车提醒记车位", 15, PhoneUiKit.INK, false);
+        followTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        ui.add(followCopy, followTitle, 0);
+        TextView followSub = ui.text("需已开启本车离车提醒；只发通知，不自动覆盖记录", 12, PhoneUiKit.MUTED, false);
+        followSub.setLineSpacing(dp(2), 1f);
+        ui.add(followCopy, followSub, 2);
+        LinearLayout.LayoutParams followCopyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        followCopyLp.setMarginEnd(dp(10));
+        followRow.addView(followCopy, followCopyLp);
+        followRow.addView(promptSwitch, new LinearLayout.LayoutParams(-2, -2));
+        ui.add(reminderCard, followRow, 8);
+
+        ui.add(content, reminderCard, 12);
+
+        // ======================== PRIMARY SAVE & CANCEL ========================
+        save = buildPrimarySaveButton(() -> {
+            if (Build.VERSION.SDK_INT >= 33 && (minutes > 0 || promptSwitch.isChecked())
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
+            } else {
+                persist();
+            }
+        });
+        ui.add(content, save, 16);
+
+        cancelBtn = ui.button("取消", this::finish);
+        cancelBtn.setMinHeight(dp(44));
+        cancelBtn.setMinimumHeight(dp(44));
+        ui.add(content, cancelBtn, 8);
+
+        TextView footerNote = ui.text(
+                "保存后，下次同步会将车位、时间与备注发送至已连接腕端；照片仅在本机识别后即刻清除。",
+                12, PhoneUiKit.MUTED, false);
+        footerNote.setGravity(Gravity.CENTER_HORIZONTAL);
+        footerNote.setLineSpacing(dp(2), 1f);
+        ui.add(content, footerNote, 10);
+    }
+
+    private ImageView buildAccentIcon(int drawableRes) {
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(drawableRes);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        themeStyles.bind(icon, (target, palette) ->
+                ((ImageView) target).setImageTintList(
+                        ColorStateList.valueOf(PhoneUiKit.foreground(PhoneUiKit.MINT, palette))));
+        return icon;
+    }
+
+    private TextView buildSoftBadge(String label, boolean highlight) {
+        TextView badge = new TextView(this);
+        badge.setText(label);
+        badge.setTextSize(11.5f);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setSingleLine(true);
+        badge.setPadding(dp(9), dp(3), dp(9), dp(3));
+        badge.setTag(Boolean.valueOf(highlight));
+        themeStyles.bind(badge, (target, palette) -> styleSoftBadge((TextView) target, palette));
+        return badge;
+    }
+
+    private void setSoftBadgeState(TextView badge, String label, boolean highlight) {
+        if (badge == null) return;
+        badge.setText(label);
+        badge.setTag(Boolean.valueOf(highlight));
+        styleSoftBadge(badge, activePalette);
+    }
+
+    private void styleSoftBadge(TextView badge, ThemeStyles.Palette palette) {
+        boolean highlight = Boolean.TRUE.equals(badge.getTag());
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        int fg = highlight
+                ? PhoneUiKit.foreground(PhoneUiKit.MINT, palette)
+                : PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+        int fill = highlight
+                ? (day ? 0x18256FF0 : 0x28599CFF)
+                : PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
+        badge.setTextColor(fg);
+        badge.setBackground(ui.squircle(fill, 0, 999));
+    }
+
+    private Button buildCompactAction(String title, Runnable task) {
+        Button btn = ui.button(title, task);
+        btn.setTextSize(13f);
+        btn.setMinHeight(dp(40));
+        btn.setMinimumHeight(dp(40));
+        btn.setSingleLine(true);
+        btn.setEllipsize(TextUtils.TruncateAt.END);
+        btn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return btn;
+    }
+
+    private Button buildFloorChip(String title, Runnable task) {
+        Button chip = ui.button(title, task);
+        chip.setTextSize(13f);
+        chip.setMinHeight(dp(36));
+        chip.setMinimumHeight(dp(36));
+        chip.setSingleLine(true);
+        chip.setPadding(dp(6), dp(2), dp(6), dp(2));
+        return chip;
+    }
+
+    private LinearLayout buildInsetClickableRow(Runnable clicked) {
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(dp(48));
+        row.setPaddingRelative(dp(13), dp(10), dp(13), dp(10));
+        row.setClickable(true);
+        row.setFocusable(true);
+        themeStyles.bind(row, (view, palette) -> ui.applyButtonBackground(view, palette, false));
+        MiuixUiPrimitives.attachSpringPress(row);
+        row.setOnClickListener(v -> clicked.run());
+        return row;
+    }
+
+    private Button buildPrimarySaveButton(Runnable clicked) {
+        Button btn = new Button(this);
+        btn.setAllCaps(false);
+        btn.setTextSize(15.5f);
+        btn.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        btn.setMinHeight(dp(49));
+        btn.setMinimumHeight(dp(49));
+        btn.setStateListAnimator(null);
+        btn.setElevation(0f);
+        themeStyles.bind(btn, (view, palette) -> {
+            ((Button) view).setTextColor(Color.WHITE);
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            int accent = day ? MiuixUiPrimitives.HYPER_BLUE_DAY : MiuixUiPrimitives.HYPER_BLUE_DARK;
+            Drawable surface = ui.squircle(accent, 0, 16);
+            Drawable mask = ui.squircle(Color.WHITE, 0, 16);
+            view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x38FFFFFF), surface, mask));
+        });
+        MiuixUiPrimitives.attachSpringPress(btn);
+        btn.setOnClickListener(v -> clicked.run());
+        return btn;
+    }
+
+    private EditText addInsetInputSlot(
+            LinearLayout parent,
+            String title,
+            String hint,
+            int limit,
+            boolean capCharacters,
+            float weight) {
+        final LinearLayout slot = ui.column();
+        slot.setPadding(dp(12), dp(8), dp(12), dp(9));
+
+        TextView label = ui.text(title, 11, PhoneUiKit.MUTED, true);
+        slot.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText field = new EditText(this);
+        field.setContentDescription(title);
+        field.setHint(hint);
+        int inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (capCharacters) {
+            inputType |= InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;
+        }
+        field.setInputType(inputType);
+        field.setSingleLine(true);
+        field.setBackground(null);
+        field.setPadding(0, dp(3), 0, 0);
+        field.setTextSize(capCharacters ? 17.5f : 15f);
+        field.setTypeface(Typeface.DEFAULT, capCharacters ? Typeface.BOLD : Typeface.NORMAL);
+        field.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});
+
+        themeStyles.bind(field, (target, palette) -> {
+            EditText edit = (EditText) target;
+            edit.setTextColor(PhoneUiKit.foreground(PhoneUiKit.INK, palette));
+            int muted = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+            edit.setHintTextColor((muted & 0x00FFFFFF) | 0x8A000000);
+        });
+
+        final Runnable refreshSlotBg = () -> applyInputSlotBackground(slot, field.hasFocus(), activePalette);
+        themeStyles.bind(slot, (target, palette) -> applyInputSlotBackground(target, field.hasFocus(), palette));
+        field.setOnFocusChangeListener((v, hasFocus) -> refreshSlotBg.run());
+        slot.setOnClickListener(v -> {
+            field.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+        });
+
+        slot.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        if (parent.getChildCount() > 0) {
+            lp.setMarginStart(dp(8));
+        }
+        parent.addView(slot, lp);
+        return field;
+    }
+
+    private void applyInputSlotBackground(View slot, boolean focused, ThemeStyles.Palette palette) {
+        int fill = PhoneUiKit.surfaceColor(PhoneUiKit.CONTROL, palette);
+        int stroke = 0;
+        if (focused) {
+            boolean day = MiuixUiPrimitives.isDayPalette(palette);
+            int accent = PhoneUiKit.foreground(PhoneUiKit.MINT, palette);
+            stroke = (accent & 0x00FFFFFF) | (day ? 0x66000000 : 0x80000000);
+        }
+        slot.setBackground(ui.squircle(fill, stroke, 15));
+    }
+
+    private void syncFloorChipHighlights() {
+        if (floor == null) return;
+        String current = value(floor).toUpperCase(Locale.ROOT);
+        for (int i = 0; i < floorChipButtons.size() && i < QUICK_FLOORS.length; i++) {
+            String target = QUICK_FLOORS[i].toUpperCase(Locale.ROOT);
+            floorChipButtons.get(i).setActivated(target.equals(current));
+        }
+    }
+
+    private void installWindowInsets() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            rootHost.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                int bottomInset = Math.max(bars.bottom, ime.bottom);
+                headerColumn.setPadding(bars.left, bars.top + dp(6), bars.right, 0);
+                content.setPadding(
+                        bars.left + dp(16),
+                        bars.top + dp(64),
+                        bars.right + dp(16),
+                        bottomInset + dp(28));
+                return insets;
+            });
+        }
+    }
+
+    private void renderParkingTheme(ZonedDateTime now) {
+        ThemeConfig config = app.phoneTheme();
+        ThemeConfig.Variant system = ThemeStyles.systemVariant(this);
+        ThemeConfig.Variant active = config.activeVariant(now, system);
+        boolean day = active == ThemeConfig.Variant.DAY;
+        boolean glassEnabled = MiuixUiPrimitives.isPhoneGlassEnabled(homeDisplayPrefs);
+        dialogs.setMiuixGlassBlurEnabled(glassEnabled);
+        if (topBlurView != null) topBlurView.setBlurEnabled(glassEnabled);
+
+        ThemeStyles.Palette palette = glassEnabled
+                ? ThemeStyles.forVariant(active)
+                : (day ? ThemeStyles.DAY : null);
+        activePalette = palette;
+        boolean backdropChanged = ui.updateBackdropState(glassEnabled, false);
+        themeStyles.apply(palette);
+        if (backdropChanged) {
+            themeStyles.reapply();
+        }
+        int rootBg = PhoneUiKit.surfaceColor(PhoneUiKit.BG, palette);
+        rootHost.setBackgroundColor(rootBg);
+        int barColor = Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : rootBg;
+        ThemeStyles.applySystemBars(getWindow(), barColor, day);
+        syncHeaderScroll();
+    }
+
+    private void syncHeaderScroll() {
+        if (scrollView == null || headerDivider == null) return;
+        float range = Math.max(1f, dp(26));
+        float fraction = Math.max(0f, Math.min(1f, scrollView.getScrollY() / range));
+        headerDivider.setAlpha(fraction);
+        boolean glass = ui.isGlassEffectEnabled();
+        boolean liveBlur = topBlurView != null && topBlurView.isLiveBlurActive();
+        boolean showChrome = fraction > 0.01f;
+
+        if (topBlurView != null) {
+            if (showChrome && glass && liveBlur) {
+                if (topBlurView.getVisibility() != View.VISIBLE) {
+                    topBlurView.setVisibility(View.VISIBLE);
+                }
+                topBlurView.setAlpha(fraction);
+                topBlurView.invalidate();
+            } else {
+                topBlurView.setAlpha(0f);
+                if (topBlurView.getVisibility() == View.VISIBLE) {
+                    topBlurView.setVisibility(View.INVISIBLE);
+                }
+            }
+        }
+        if (topChromeOverlay != null) {
+            if (showChrome) {
+                topChromeOverlay.setBackgroundColor(
+                        MiuixUiPrimitives.glassChromeFill(activePalette, glass, liveBlur));
+                if (topChromeOverlay.getVisibility() != View.VISIBLE) {
+                    topChromeOverlay.setVisibility(View.VISIBLE);
+                }
+                topChromeOverlay.setAlpha(fraction);
+            } else {
+                topChromeOverlay.setAlpha(0f);
+                if (topChromeOverlay.getVisibility() == View.VISIBLE) {
+                    topChromeOverlay.setVisibility(View.INVISIBLE);
+                }
+            }
+        }
+    }
+
+    private void confirmClearSpot() {
+        dialogs.builder()
+                .setTitle("清除停车记录？")
+                .setMessage("当前座驾的停车计时将取消，手表在下一次收到车况同步后也会一并清除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清除记录", (d, w) -> {
+                    if (validOwner()) finishWith(null);
+                })
+                .show();
+    }
+
     private void refreshOcrState(boolean resetInfo) {
         if (downloading) {
             camera.setEnabled(true);
+            camera.setActivated(false);
             camera.setText("取消下载离线识别引擎");
+            setSoftBadgeState(ocrStatusBadge, "下载中", true);
             engineSetupRow.setVisibility(View.GONE);
             engineManage.setVisibility(View.GONE);
             return;
         }
         if (importing) {
             camera.setEnabled(false);
+            camera.setActivated(false);
             camera.setText("正在验签并导入引擎…");
+            setSoftBadgeState(ocrStatusBadge, "验签中", true);
             engineSetupRow.setVisibility(View.GONE);
             engineManage.setVisibility(View.GONE);
             return;
         }
         camera.setEnabled(true);
+        camera.setActivated(true);
         List<ParkingOcrEngine.InstalledPack> allPacks = ParkingOcrEngine.listInstalled(this);
         if (ParkingOcrEngine.isReady(this)) {
             camera.setText("拍照识别车位");
             engineSetupRow.setVisibility(View.GONE);
             ParkingOcrEngine.InstalledPack active = ParkingOcrEngine.readInstalled(this);
             if (active != null) {
+                setSoftBadgeState(ocrStatusBadge, "已就绪 · v" + active.version, true);
                 long totalBytes = ParkingOcrEngine.totalInstalledBytes(allPacks);
                 if (allPacks.size() > 1) {
-                    engineManage.setText("离线识别引擎 v" + active.version
-                            + "（共 " + allPacks.size() + " 个版本 · 约 "
-                            + ParkingOcrEngine.formatSizeMb(totalBytes) + "） · 切换 / 管理");
+                    engineManage.setText("离线引擎 v" + active.version
+                            + "（共 " + allPacks.size() + " 个版本 · "
+                            + ParkingOcrEngine.formatSizeMb(totalBytes) + "） · 切换 / 管理 ›");
                 } else {
-                    engineManage.setText("离线识别引擎 v" + active.version
-                            + "（约 " + ParkingOcrEngine.formatSizeMb(active.installedBytes) + "） · 版本管理 / 清理");
+                    engineManage.setText("离线引擎 v" + active.version
+                            + "（" + ParkingOcrEngine.formatSizeMb(active.installedBytes) + "） · 版本与清理 ›");
                 }
                 engineManage.setVisibility(View.VISIBLE);
             } else {
+                setSoftBadgeState(ocrStatusBadge, "已就绪", true);
                 engineManage.setVisibility(View.GONE);
             }
             if (resetInfo) {
-                info.setText("对准车位柱上的楼层、分区和编号。识别后请核对再保存。");
+                info.setText("对准车位柱或地面上的楼层、分区与编号拍照，识别后核对无误再保存。");
             }
         } else {
-            camera.setText("拍照识别车位（首次需准备离线引擎）");
+            setSoftBadgeState(ocrStatusBadge, "首次按需加载", false);
+            camera.setText("拍照识别车位（首次准备离线引擎）");
             boolean arm64 = ParkingOcrEngine.supportsArm64(Build.SUPPORTED_ABIS);
             engineSetupRow.setVisibility(arm64 ? View.VISIBLE : View.GONE);
             if (!allPacks.isEmpty()) {
-                engineManage.setText("管理已安装的离线识别引擎（共 " + allPacks.size() + " 个版本）");
+                engineManage.setText("管理已安装引擎（共 " + allPacks.size() + " 个版本） ›");
                 engineManage.setVisibility(View.VISIBLE);
             } else {
                 engineManage.setVisibility(View.GONE);
             }
             if (resetInfo) {
-                info.setText("首次拍照识别可在线下载或从夸克网盘下载 .ocrpack 手动导入（无需谷歌服务，纯本机识别）；也可直接手动输入。");
+                info.setText("支持在线一键下载或从夸克网盘导入 .ocrpack（免谷歌服务，纯本机识别）；地库无网也可直接在下方填写。");
             }
         }
     }
@@ -248,14 +818,14 @@ public final class ParkingActivity extends Activity {
             focusManualInput();
             return;
         }
-        new AlertDialog.Builder(this)
+        dialogs.builder()
                 .setTitle("准备离线车位识别引擎")
-                .setMessage("为保持主安装包轻巧（约 4 MB），车位拍照识别采用按需加载的离线引擎包（无需谷歌服务，照片仅在本机识别后即删）：\n\n"
+                .setMessage("为保持主安装包轻巧（约 4 MB），车位拍照识别采用按需加载的离线引擎包（约 8.5 MB，无需谷歌服务，照片仅在本机识别后即删）：\n\n"
                         + "• 在线直连下载：联网一键获取并自动打开相机；\n"
-                        + "• 网盘手动导入：也可从夸克网盘下载官方签名 .ocrpack 后选择本地文件导入；\n"
-                        + "• 若地库信号不佳，可直接手动填写车位号。")
+                        + "• 网盘手动导入：也可从夸克网盘保存官方签名 .ocrpack 后导入；\n"
+                        + "• 若地库信号较弱，可直接手动填写车位号。")
                 .setNegativeButton("手动填写", (d, w) -> focusManualInput())
-                .setNeutralButton("本地导入 .ocrpack", (d, w) -> openLocalOcrPackPicker(true))
+                .setNeutralButton("本地导入", (d, w) -> openLocalOcrPackPicker(true))
                 .setPositiveButton("在线下载并拍照", (d, w) -> startEngineDownloadAndCapture())
                 .show();
     }
@@ -396,11 +966,11 @@ public final class ParkingActivity extends Activity {
         String title = kind == ParkingOcrEngine.FailureKind.NOT_PUBLISHED_YET
                 ? "可通过夸克网盘手动导入"
                 : "暂无法在线下载识别引擎";
-        new AlertDialog.Builder(this)
+        dialogs.builder()
                 .setTitle(title)
                 .setMessage(message)
-                .setNegativeButton("手动填写车位", (d, w) -> focusManualInput())
-                .setNeutralButton("夸克网盘获取", (d, w) -> openQuarkOcrShare())
+                .setNegativeButton("手动填写", (d, w) -> focusManualInput())
+                .setNeutralButton("夸克网盘", (d, w) -> openQuarkOcrShare())
                 .setPositiveButton("本地导入 .ocrpack", (d, w) -> openLocalOcrPackPicker(true))
                 .show();
     }
@@ -421,10 +991,10 @@ public final class ParkingActivity extends Activity {
             String sizeLabel = ParkingOcrEngine.formatSizeMb(pack.installedBytes);
             items[i] = isActive
                     ? ("✓ v" + pack.version + " · 当前使用（" + pack.engineId + " · " + sizeLabel + "）")
-                    : ("   v" + pack.version + " · 点击切换或删除（" + pack.engineId + " · " + sizeLabel + "）");
+                    : ("v" + pack.version + " · 点击切换或删除（" + pack.engineId + " · " + sizeLabel + "）");
         }
 
-        new AlertDialog.Builder(this)
+        dialogs.builder()
                 .setTitle("离线识别引擎（共 " + packs.size() + " 个版本 · "
                         + ParkingOcrEngine.formatSizeMb(totalBytes) + "）")
                 .setItems(items, (d, which) -> {
@@ -433,7 +1003,7 @@ public final class ParkingActivity extends Activity {
                         showVersionActionDialog(chosen, chosen.sameSlot(active), packs.size());
                     }
                 })
-                .setNegativeButton("一键清理缓存", (d, w) -> {
+                .setNegativeButton("清理全部", (d, w) -> {
                     long freed = ParkingOcrEngine.clearCache(this);
                     results.removeAllViews();
                     refreshOcrState(true);
@@ -458,7 +1028,7 @@ public final class ParkingActivity extends Activity {
             statusHint = "您可以立即切换到该版本用于本机车位识别，或单独删除该版本释放空间。";
         }
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder builder = dialogs.builder()
                 .setTitle("引擎版本 v" + target.version + (isActive ? "（当前激活）" : ""))
                 .setMessage("引擎标识：" + target.engineId + "（" + target.abi + "）\n"
                         + "本机占用：约 " + ParkingOcrEngine.formatSizeMb(target.installedBytes) + "\n"
@@ -511,27 +1081,52 @@ public final class ParkingActivity extends Activity {
     }
 
     private void updateSave() {
+        if (save == null) return;
         save.setText(editing ? "保存修改 · 保留原停车时间" : "保存车位并开始计时");
     }
 
     private void chooseTime() {
-        new AlertDialog.Builder(this).setTitle("从现在起提醒我")
-                .setItems(new String[]{"不提醒", "30 分钟后", "1 小时后", "2 小时后"}, (dialog, which) -> {
-                    minutes = MINUTES[which];
-                    updateTimer();
-                }).show();
+        int currentIndex = 0;
+        for (int i = 0; i < MINUTES.length; i++) {
+            if (MINUTES[i] == minutes) {
+                currentIndex = i;
+                break;
+            }
+        }
+        dialogs.builder()
+                .setTitle("从现在起提醒我")
+                .setSingleChoiceItems(
+                        new String[]{"不提醒", "30 分钟后", "1 小时后", "2 小时后"},
+                        currentIndex,
+                        (dialog, which) -> {
+                            if (which >= 0 && which < MINUTES.length) {
+                                minutes = MINUTES[which];
+                                updateTimer();
+                            }
+                            dialog.dismiss();
+                        })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void updateTimer() {
+        if (timerValueView == null) return;
         long now = System.currentTimeMillis();
+        boolean active = minutes > 0 || (minutes < 0 && original != null && original.remindAt() > now);
         String delay = minutes > 0 ? minutes + " 分钟后"
-                : minutes < 0 && original != null && original.remindAt() > now
-                ? "约 " + ((original.remindAt() - now + 59999) / 60000) + " 分钟后" : "关闭";
-        timer.setText("停车提醒　" + delay + "  ›");
+                : (minutes < 0 && original != null && original.remindAt() > now)
+                ? "约 " + ((original.remindAt() - now + 59999) / 60000) + " 分钟后"
+                : "关闭";
+        timerValueView.setText(delay + "  ›");
+        int tone = active ? PhoneUiKit.MINT : PhoneUiKit.MUTED;
+        themeStyles.bind(timerValueView, (target, palette) ->
+                ((TextView) target).setTextColor(PhoneUiKit.foreground(tone, palette)));
     }
 
     private boolean validOwner() {
-        if (ParkingCard.canEdit(owner, app.activeVehicleId(), original, ParkingCard.read(this, owner))) return true;
+        if (ParkingCard.canEdit(owner, app.activeVehicleId(), original, ParkingCard.read(this, owner))) {
+            return true;
+        }
         toast("座驾或停车记录已变化，请重新打开");
         finish();
         return false;
@@ -544,9 +1139,10 @@ public final class ParkingActivity extends Activity {
         long reminder = minutes < 0 && original != null ? Math.max(0L, original.remindAt())
                 : minutes > 0 ? now + minutes * 60000L : 0L;
         try {
-            ParkingCard card = new ParkingCard(value(floor), value(zone), value(number), value(note),
+            ParkingCard card = new ParkingCard(
+                    value(floor), value(zone), value(number), value(note),
                     at, reminder > now ? reminder : 0L);
-            ParkingCard.prefs(this).edit().putBoolean("offer." + owner, prompt.isChecked()).apply();
+            ParkingCard.prefs(this).edit().putBoolean("offer." + owner, promptSwitch.isChecked()).apply();
             finishWith(card);
         } catch (IllegalArgumentException invalid) {
             toast(invalid.getMessage());
@@ -561,16 +1157,18 @@ public final class ParkingActivity extends Activity {
         }
         ParkingCard.save(this, owner, card);
         app.changed();
-        toast(card == null ? "已清除车位" : scheduled ? "已保存，打开腕上车控同步车位" : "已保存，停车提醒未启用，请检查通知权限");
+        toast(card == null ? "已清除车位"
+                : scheduled ? "已保存，打开腕上车控即可同步车位"
+                : "已保存，停车提醒未启用，请检查通知权限");
         finish();
     }
 
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(code, permissions, grantResults);
         if (code == NOTIFY) {
-            if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
+            if (grantResults.length == 0 || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
                 toast("未获通知权限，仍可保存车位");
-                prompt.setChecked(false);
+                promptSwitch.setChecked(false);
                 minutes = 0;
                 updateTimer();
             }
@@ -591,7 +1189,7 @@ public final class ParkingActivity extends Activity {
         } catch (IOException | RuntimeException unavailable) {
             if (pendingPhoto != null) pendingPhoto.delete();
             pendingPhoto = null;
-            info.setText("无法启动相机，请手动填写车位。");
+            info.setText("无法启动相机，请直接在下方手动填写车位。");
         }
     }
 
@@ -613,18 +1211,22 @@ public final class ParkingActivity extends Activity {
             return;
         }
         camera.setEnabled(false);
-        info.setText("正在本机识别…");
+        info.setText("正在本机离线识别车位…");
         ParkingPhoto.read(this, photo, outcome -> {
             if (isDestroyed() || isFinishing() || !validOwner()) return;
             camera.setEnabled(true);
             refreshOcrState(false);
             info.setText(outcome.message);
-            for (ParkingSigns.Candidate sign : outcome.candidates) {
-                results.addView(button(sign.label(), () -> {
+            for (final ParkingSigns.Candidate sign : outcome.candidates) {
+                Button candidateBtn = ui.button("填入识别结果：" + sign.label(), () -> {
                     setFields(sign.floor(), sign.zone(), sign.number(), value(note));
                     results.removeAllViews();
-                    info.setText("已填入识别结果，请核对楼层和车位号。");
-                }));
+                    info.setText("已填入识别结果，请核对楼层和车位号后保存。");
+                });
+                candidateBtn.setActivated(true);
+                candidateBtn.setMinHeight(dp(42));
+                candidateBtn.setMinimumHeight(dp(42));
+                ui.add(results, candidateBtn, 6);
             }
         });
     }
@@ -634,7 +1236,7 @@ public final class ParkingActivity extends Activity {
         if (floor == null) return;
         if (original != null) out.putString("original", original.encode());
         out.putBoolean("editing", editing);
-        out.putBoolean("offer", prompt.isChecked());
+        out.putBoolean("offer", promptSwitch != null && promptSwitch.isChecked());
         out.putInt("minutes", minutes);
         out.putBoolean("captureAfterImport", captureAfterImport);
         out.putString("floor", value(floor));
@@ -645,84 +1247,34 @@ public final class ParkingActivity extends Activity {
     }
 
     private void setFields(String level, String block, String bay, String landmark) {
-        floor.setText(level);
-        zone.setText(block);
-        number.setText(bay);
-        note.setText(landmark);
+        floor.setText(level == null ? "" : level);
+        zone.setText(block == null ? "" : block);
+        number.setText(bay == null ? "" : bay);
+        note.setText(landmark == null ? "" : landmark);
+        syncFloorChipHighlights();
     }
 
-    private String value(EditText field) { return field.getText().toString().trim(); }
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
-    private LinearLayout row() { return new LinearLayout(this); }
-    private LinearLayout column() {
-        LinearLayout box = row();
-        box.setOrientation(LinearLayout.VERTICAL);
-        return box;
+    private String value(EditText field) {
+        return field == null || field.getText() == null ? "" : field.getText().toString().trim();
     }
 
-    private void add(View view, int space) {
-        var params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(space);
-        content.addView(view, params);
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private void weighted(LinearLayout box, View view) {
-        var params = new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
         if (box.getChildCount() > 0) params.setMarginStart(dp(8));
         box.addView(view, params);
     }
 
-    private TextView text(String value, int size, int color, boolean bold) {
-        TextView label = new TextView(this);
-        label.setText(value);
-        label.setTextSize(size);
-        label.setTextColor(color);
-        if (bold) label.setTypeface(Typeface.DEFAULT_BOLD);
-        return label;
-    }
-
-    private GradientDrawable round(int color) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(dp(13));
-        return bg;
-    }
-
-    private Button button(String title, Runnable task) {
-        Button button = new Button(this);
-        button.setText(title);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(15);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(46));
-        button.setBackground(round(SURFACE));
-        button.setOnClickListener(v -> task.run());
-        return button;
-    }
-
-    private Button compactButton(String title, Runnable task) {
-        Button button = button(title, task);
-        button.setTextSize(13);
-        button.setTextColor(MUTED);
-        button.setMinHeight(dp(38));
-        return button;
-    }
-
-    private EditText field(LinearLayout box, String title, String hint, int limit) {
-        LinearLayout slot = column();
-        slot.addView(text(title, 13, MUTED, true));
-        EditText field = new EditText(this);
-        field.setContentDescription(title);
-        field.setHint(hint);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setSingleLine();
-        field.setTextColor(Color.WHITE);
-        field.setGravity(Gravity.CENTER_VERTICAL);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});
-        slot.addView(field);
-        weighted(box, slot);
-        return field;
+    private void weightedCompact(LinearLayout box, View view) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (box.getChildCount() > 0) params.setMarginStart(dp(6));
+        box.addView(view, params);
     }
 }

@@ -30,6 +30,7 @@ import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
@@ -70,6 +71,12 @@ final class ParkingOcrEngine {
     static final String REQUIRED_ABI = "arm64-v8a";
     static final String SIGNED_PACK_TYPE = "parking-ocr-pack";
     static final String FILE_SIGNED_MANIFEST = "ocr-manifest.sig";
+    static final String NOT_PUBLISHED_MESSAGE =
+            "在线镜像暂未上架引擎包，您可从夸克网盘下载官方 .ocrpack 后点击「本地导入引擎」，或直接手动填写车位号。";
+
+    interface ManifestTextFetcher {
+        String fetch(String manifestUrl) throws IOException;
+    }
 
     static final int MAX_MANIFEST_BYTES = 128 * 1024;
     static final int MAX_SIGNATURE_ENVELOPE_BYTES = 16 * 1024;
@@ -866,11 +873,38 @@ final class ParkingOcrEngine {
         }
     }
 
+    static boolean isHtmlContentType(String contentType) {
+        return contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/html");
+    }
+
+    static boolean looksLikeHtmlDocument(String text) {
+        if (text == null) return false;
+        int start = 0;
+        int len = text.length();
+        if (len > 0 && text.charAt(0) == '\uFEFF') {
+            start = 1;
+        }
+        while (start < len && Character.isWhitespace(text.charAt(start))) {
+            start++;
+        }
+        if (start >= len || text.charAt(start) != '<') {
+            return false;
+        }
+        String head = text.substring(start, Math.min(len, start + 64)).toLowerCase(Locale.ROOT);
+        return head.startsWith("<!doctype html")
+                || head.startsWith("<html")
+                || head.startsWith("<head")
+                || head.startsWith("<body");
+    }
+
     static ManifestSpec parseManifest(String jsonText,
                                       String[] deviceAbis,
                                       int currentPhoneVersionCode) throws OcrEngineException {
         if (jsonText == null || jsonText.trim().isEmpty()) {
             throw new OcrEngineException(FailureKind.INTEGRITY_FAILED, "离线识别引擎清单为空");
+        }
+        if (looksLikeHtmlDocument(jsonText)) {
+            throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
         }
         try {
             JSONObject root = new JSONObject(jsonText);
@@ -968,32 +1002,52 @@ final class ParkingOcrEngine {
         if (progress != null) {
             progress.onStage("正在获取离线识别引擎清单…", -1, 0L, 0L);
         }
-        String manifestJson = fetchManifestWithFallback(cancelled);
-        ManifestSpec spec = parseManifest(manifestJson, abis, BuildConfig.VERSION_CODE);
-
         File rootDir = engineRoot(context);
         migrateLegacyCurrentIfNeeded(rootDir);
-        InstalledPack existingSlot = readVerifiedSlotDir(slotDir(rootDir, spec.engineId, spec.version));
-        if (existingSlot != null && verifySha256(existingSlot.packSha256, spec.sha256)) {
-            return setActiveVersion(rootDir, spec.engineId, spec.version);
-        }
+        List<String> mirrors = Arrays.asList(PRIMARY_MANIFEST_URL, FALLBACK_MANIFEST_URL);
+        IOException lastFailure = null;
 
-        if (!rootDir.exists() && !rootDir.mkdirs()) {
-            throw new OcrEngineException(FailureKind.OTHER, "无法创建离线识别引擎私有目录");
-        }
-        File tempArchive = new File(rootDir, "download-" + System.nanoTime() + ".ocrpack.part");
-        try {
-            downloadToFile(spec.downloadUrl, tempArchive, spec.size, progress, cancelled);
-            checkCancelled(cancelled);
-            if (progress != null) {
-                progress.onStage("正在校验 SHA-256 并初始化离线引擎…", 100, spec.size, spec.size);
+        for (int i = 0; i < mirrors.size(); i++) {
+            String manifestUrl = mirrors.get(i);
+            try {
+                String manifestJson = new String(
+                        httpGetBytes(manifestUrl, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS, cancelled),
+                        StandardCharsets.UTF_8);
+                ManifestSpec spec = parseManifest(manifestJson, abis, BuildConfig.VERSION_CODE);
+
+                InstalledPack existingSlot = readVerifiedSlotDir(slotDir(rootDir, spec.engineId, spec.version));
+                if (existingSlot != null && verifySha256(existingSlot.packSha256, spec.sha256)) {
+                    return setActiveVersion(rootDir, spec.engineId, spec.version);
+                }
+                if (!rootDir.exists() && !rootDir.mkdirs()) {
+                    throw new OcrEngineException(FailureKind.OTHER, "无法创建离线识别引擎私有目录");
+                }
+                File tempArchive = new File(rootDir, "download-" + System.nanoTime() + ".ocrpack.part");
+                try {
+                    downloadToFile(spec.downloadUrl, tempArchive, spec.size, progress, cancelled);
+                    checkCancelled(cancelled);
+                    if (progress != null) {
+                        progress.onStage("正在校验 SHA-256 并初始化离线引擎…", 100, spec.size, spec.size);
+                    }
+                    return installVerifiedPack(rootDir, spec, tempArchive);
+                } finally {
+                    if (tempArchive.exists()) {
+                        tempArchive.delete();
+                    }
+                }
+            } catch (OcrEngineException known) {
+                if (known.kind == FailureKind.CANCELLED || known.kind == FailureKind.UNSUPPORTED_ABI) {
+                    throw known;
+                }
+                lastFailure = selectPreferredFailure(lastFailure, known);
+            } catch (IOException io) {
+                lastFailure = selectPreferredFailure(lastFailure, io);
             }
-            return installVerifiedPack(rootDir, spec, tempArchive);
-        } finally {
-            if (tempArchive.exists()) {
-                tempArchive.delete();
-            }
         }
+        if (lastFailure != null) {
+            throw lastFailure;
+        }
+        throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
     }
 
     static InstalledPack installVerifiedPack(File rootDir,
@@ -1350,29 +1404,43 @@ final class ParkingOcrEngine {
         }
     }
 
-    private static String fetchManifestWithFallback(AtomicBoolean cancelled) throws IOException {
-        IOException firstFailure;
-        try {
-            return new String(
-                    httpGetBytes(PRIMARY_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS, cancelled),
-                    StandardCharsets.UTF_8);
-        } catch (OcrEngineException primaryKnown) {
-            if (primaryKnown.kind == FailureKind.CANCELLED) throw primaryKnown;
-            firstFailure = primaryKnown;
-        } catch (IOException primaryIo) {
-            firstFailure = primaryIo;
+    static ManifestSpec resolveManifestWithFallback(ManifestTextFetcher fetcher,
+                                                    List<String> candidateUrls,
+                                                    String[] deviceAbis,
+                                                    int currentPhoneVersionCode) throws IOException {
+        if (fetcher == null || candidateUrls == null || candidateUrls.isEmpty()) {
+            throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
         }
-        try {
-            return new String(
-                    httpGetBytes(FALLBACK_MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TIMEOUT_SECONDS, cancelled),
-                    StandardCharsets.UTF_8);
-        } catch (IOException fallbackIo) {
-            if (fallbackIo instanceof OcrEngineException
-                    && ((OcrEngineException) fallbackIo).kind == FailureKind.CANCELLED) {
-                throw fallbackIo;
+        IOException lastFailure = null;
+        for (int i = 0; i < candidateUrls.size(); i++) {
+            String url = candidateUrls.get(i);
+            try {
+                String text = fetcher.fetch(url);
+                return parseManifest(text, deviceAbis, currentPhoneVersionCode);
+            } catch (OcrEngineException known) {
+                if (known.kind == FailureKind.CANCELLED || known.kind == FailureKind.UNSUPPORTED_ABI) {
+                    throw known;
+                }
+                lastFailure = selectPreferredFailure(lastFailure, known);
+            } catch (IOException io) {
+                lastFailure = selectPreferredFailure(lastFailure, io);
             }
-            throw firstFailure;
         }
+        if (lastFailure != null) {
+            throw lastFailure;
+        }
+        throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
+    }
+
+    private static IOException selectPreferredFailure(IOException previous, IOException latest) {
+        if (previous == null) return latest;
+        if (latest == null) return previous;
+        FailureKind prevKind = classifyFailure(previous);
+        FailureKind nextKind = classifyFailure(latest);
+        if (prevKind == FailureKind.NOT_PUBLISHED_YET && nextKind != FailureKind.NOT_PUBLISHED_YET) {
+            return latest;
+        }
+        return previous;
     }
 
     private static byte[] httpGetBytes(String source,
@@ -1406,6 +1474,9 @@ final class ParkingOcrEngine {
                 }
                 if (status != 200) {
                     throw new IOException("服务器返回 HTTP " + status);
+                }
+                if (isHtmlContentType(connection.getContentType())) {
+                    throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
                 }
                 InputStream input = connection.getInputStream();
                 try {
@@ -1462,6 +1533,9 @@ final class ParkingOcrEngine {
                 }
                 if (status != 200) {
                     throw new IOException("下载服务器返回 HTTP " + status);
+                }
+                if (isHtmlContentType(connection.getContentType())) {
+                    throw new OcrEngineException(FailureKind.NOT_PUBLISHED_YET, NOT_PUBLISHED_MESSAGE);
                 }
                 long contentLength = connection.getContentLengthLong();
                 long total = expectedSize > 0L ? expectedSize : Math.max(0L, contentLength);
