@@ -85,6 +85,10 @@ final class GalaxyLiveIsland {
         return Math.round((Math.min(-66, Math.max(-100, dbm)) + 100) * 100f / 34);
     }
 
+    static boolean shouldShowWashRestoreAction(long until) {
+        return until > 0L;
+    }
+
     static String formatTitle(String brandLabel, String fallbackBrandLabel, String status) {
         String brand = (brandLabel == null || brandLabel.trim().isEmpty())
                 ? ((fallbackBrandLabel == null || fallbackBrandLabel.trim().isEmpty()) ? "通用" : fallbackBrandLabel.trim())
@@ -170,7 +174,7 @@ final class GalaxyLiveIsland {
             controls.sync(0, false);
         }
         washUntil = until;
-        washToken = actionable || until > 0 ? UUID.randomUUID().toString() : null;
+        washToken = shouldShowWashRestoreAction(until) ? UUID.randomUUID().toString() : null;
         if (dismissToken == null) dismissToken = UUID.randomUUID().toString();
         String token = controls.sync(session, actionable);
         String status = band == null ? "已连接" : switch (band) {
@@ -254,7 +258,7 @@ final class GalaxyLiveIsland {
             PendingIntent wash = PendingIntent.getService(context, ID + 4, washIntent(context),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
             builder.addAction(new Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_garage),
-                    washUntil > 0 ? "恢复" : "洗车", wash).setAuthenticationRequired(true).build());
+                    "恢复", wash).setAuthenticationRequired(true).build());
             if (washUntil > 0 && washUntil != GalaxyWashMode.MANUAL) {
                 builder.setWhen(washUntil).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
             }
