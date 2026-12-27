@@ -18,7 +18,9 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -33,11 +35,17 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
- * Xiaomi HyperOS / MIUIX 28dp frosted-glass bottom-sheet date and time wheel pickers,
+ * Xiaomi HyperOS / MIUIX 28dp frosted-glass bottom-sheet date, time, and time-range wheel pickers,
  * replacing legacy system {@code DatePickerDialog} and {@code TimePickerDialog} popups,
  * plus shared translucent inner-card tokens for complex phone bottom-sheet drawers.
  */
 final class MiuixDateTimeSheet {
+
+    interface TimeRangeConsumer {
+        void accept(int startMinuteOfDay, int endMinuteOfDay);
+    }
+
+    record TimeRangePreset(String label, int startMinuteOfDay, int endMinuteOfDay) {}
 
     private MiuixDateTimeSheet() {}
 
@@ -48,6 +56,21 @@ final class MiuixDateTimeSheet {
     static String formatMinuteOfDay(int minuteOfDay) {
         int normalized = clampMinuteOfDay(minuteOfDay);
         return String.format(Locale.ROOT, "%02d:%02d", normalized / 60, normalized % 60);
+    }
+
+    static String formatRangeSummary(int startMinuteOfDay, int endMinuteOfDay) {
+        int s = clampMinuteOfDay(startMinuteOfDay);
+        int e = clampMinuteOfDay(endMinuteOfDay);
+        if (s == e) {
+            return "开始与结束时间不能相同";
+        }
+        int mins = ((e - s) % 1440 + 1440) % 1440;
+        int hours = mins / 60;
+        int remMins = mins % 60;
+        String dur = remMins == 0
+                ? (hours + " 小时")
+                : (hours > 0 ? (hours + " 小时 " + remMins + " 分") : (remMins + " 分钟"));
+        return LedgerPricing.formatTimeWindow(s, e) + " · 共 " + dur;
     }
 
     static int maxDaysInMonth(int year, int month1To12) {
@@ -207,6 +230,241 @@ final class MiuixDateTimeSheet {
                     }
                 })
                 .show();
+    }
+
+    static AlertDialog showTimeRangePicker(
+            ThemeDialogs dialogs,
+            String title,
+            int initialStartMinute,
+            int initialEndMinute,
+            TimeRangePreset[] presets,
+            TimeRangeConsumer onConfirmed) {
+        Context ctx = dialogs.context();
+        ThemeStyles.Palette palette = dialogs.palette();
+        boolean day = MiuixUiPrimitives.isDayPalette(palette);
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int dangerColor = day ? 0xFFE03A56 : 0xFFFF7288;
+
+        final int[] range = new int[]{
+                clampMinuteOfDay(initialStartMinute),
+                clampMinuteOfDay(initialEndMinute)
+        };
+        final int[] activeEndpoint = new int[]{0}; // 0 = start, 1 = end
+
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(density, 18), dp(density, 6), dp(density, 18), dp(density, 10));
+
+        // 1. Start / End selectable endpoint cards
+        LinearLayout endpointsRow = new LinearLayout(ctx);
+        endpointsRow.setOrientation(LinearLayout.HORIZONTAL);
+        endpointsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView startLabel = new TextView(ctx);
+        startLabel.setText("开始时间");
+        startLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        TextView startValue = new TextView(ctx);
+        startValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        startValue.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout startCard = buildEndpointCard(ctx, density, startLabel, startValue);
+
+        TextView arrowSep = new TextView(ctx);
+        arrowSep.setText("—");
+        arrowSep.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        arrowSep.setTextColor(palette.muted());
+        arrowSep.setPadding(dp(density, 8), 0, dp(density, 8), 0);
+
+        TextView endLabel = new TextView(ctx);
+        endLabel.setText("结束时间");
+        endLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        TextView endValue = new TextView(ctx);
+        endValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        endValue.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout endCard = buildEndpointCard(ctx, density, endLabel, endValue);
+
+        endpointsRow.addView(startCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        endpointsRow.addView(arrowSep);
+        endpointsRow.addView(endCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(endpointsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 2. Live span & duration summary readout
+        TextView summaryView = new TextView(ctx);
+        summaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        summaryView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumLp.topMargin = dp(density, 8);
+        root.addView(summaryView, sumLp);
+
+        GlassWheelColumnView[] wheels = new GlassWheelColumnView[2];
+        Runnable syncUi = () -> {
+            startValue.setText(formatMinuteOfDay(range[0]));
+            endValue.setText(formatMinuteOfDay(range[1]));
+            styleEndpointCard(dialogs, palette, density, startCard, startLabel, startValue, activeEndpoint[0] == 0);
+            styleEndpointCard(dialogs, palette, density, endCard, endLabel, endValue, activeEndpoint[0] == 1);
+            boolean invalid = range[0] == range[1];
+            summaryView.setText(formatRangeSummary(range[0], range[1]));
+            summaryView.setTextColor(invalid ? dangerColor : palette.accent());
+        };
+
+        Runnable switchToStart = () -> {
+            activeEndpoint[0] = 0;
+            wheels[0].setSelectedIndex(range[0] / 60, true);
+            wheels[1].setSelectedIndex(range[0] % 60, true);
+            syncUi.run();
+        };
+        Runnable switchToEnd = () -> {
+            activeEndpoint[0] = 1;
+            wheels[0].setSelectedIndex(range[1] / 60, true);
+            wheels[1].setSelectedIndex(range[1] % 60, true);
+            syncUi.run();
+        };
+
+        startCard.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            switchToStart.run();
+        });
+        endCard.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            switchToEnd.run();
+        });
+
+        // 3. Presets + sharp-hour quick strip
+        HorizontalScrollView chipScroll = new HorizontalScrollView(ctx);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chipRow = new LinearLayout(ctx);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        if (presets != null) {
+            for (TimeRangePreset preset : presets) {
+                if (preset == null) continue;
+                TextView chip = makeQuickChip(ctx, dialogs, palette, density, preset.label(), () -> {
+                    range[0] = clampMinuteOfDay(preset.startMinuteOfDay());
+                    range[1] = clampMinuteOfDay(preset.endMinuteOfDay());
+                    int cur = range[activeEndpoint[0]];
+                    wheels[0].setSelectedIndex(cur / 60, true);
+                    wheels[1].setSelectedIndex(cur % 60, true);
+                    syncUi.run();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (chipRow.getChildCount() > 0) lp.setMarginStart(dp(density, 6));
+                chipRow.addView(chip, lp);
+            }
+        }
+
+        TextView sharpChip = makeQuickChip(ctx, dialogs, palette, density, "整点", () -> {
+            int idx = activeEndpoint[0];
+            range[idx] = (range[idx] / 60) * 60;
+            wheels[1].setSelectedIndex(0, true);
+            syncUi.run();
+        });
+        LinearLayout.LayoutParams sharpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (chipRow.getChildCount() > 0) sharpLp.setMarginStart(dp(density, 6));
+        chipRow.addView(sharpChip, sharpLp);
+
+        chipScroll.addView(chipRow, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chipScrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipScrollLp.topMargin = dp(density, 8);
+        root.addView(chipScroll, chipScrollLp);
+
+        // 4. Frosted-glass dual drum stage
+        FrameLayout stage = buildWheelStage(ctx, dialogs, palette, density, 176);
+        LinearLayout columns = new LinearLayout(ctx);
+        columns.setOrientation(LinearLayout.HORIZONTAL);
+        columns.setGravity(Gravity.CENTER);
+
+        String[] hourLabels = buildRangeLabels(0, 23, "%02d 时");
+        String[] minLabels = buildRangeLabels(0, 59, "%02d 分");
+        wheels[0] = new GlassWheelColumnView(ctx, palette, hourLabels, range[0] / 60, true, hourIdx -> {
+            int idx = activeEndpoint[0];
+            range[idx] = hourIdx * 60 + (range[idx] % 60);
+            syncUi.run();
+        });
+        wheels[1] = new GlassWheelColumnView(ctx, palette, minLabels, range[0] % 60, true, minIdx -> {
+            int idx = activeEndpoint[0];
+            range[idx] = (range[idx] / 60) * 60 + minIdx;
+            syncUi.run();
+        });
+
+        columns.addView(wheels[0], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        columns.addView(wheels[1], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        stage.addView(columns, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(density, 176));
+        stageLp.topMargin = dp(density, 10);
+        root.addView(stage, stageLp);
+
+        syncUi.run();
+
+        AlertDialog dialog = dialogs.builder()
+                .setTitle(title)
+                .setView(root)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", null)
+                .show();
+        Button confirmButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (confirmButton != null) {
+            confirmButton.setOnClickListener(v -> {
+                if (range[0] == range[1]) {
+                    v.performHapticFeedback(HapticFeedbackConstants.REJECT);
+                    syncUi.run();
+                    return;
+                }
+                dialog.dismiss();
+                if (onConfirmed != null) {
+                    onConfirmed.accept(clampMinuteOfDay(range[0]), clampMinuteOfDay(range[1]));
+                }
+            });
+        }
+        return dialog;
+    }
+
+    private static LinearLayout buildEndpointCard(
+            Context ctx,
+            float density,
+            TextView label,
+            TextView value) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(density, 12), dp(density, 7), dp(density, 12), dp(density, 7));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.addView(label);
+        LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vLp.topMargin = dp(density, 2);
+        card.addView(value, vLp);
+        MiuixUiPrimitives.attachSpringPress(card);
+        return card;
+    }
+
+    private static void styleEndpointCard(
+            ThemeDialogs dialogs,
+            ThemeStyles.Palette palette,
+            float density,
+            LinearLayout card,
+            TextView label,
+            TextView value,
+            boolean selected) {
+        int fill = resolveDrawerInnerTileFill(dialogs);
+        int stroke = resolveDrawerInnerTileStroke(dialogs, selected);
+        float strokePx = stroke == 0 ? 0f : Math.max(1f, density * (selected ? 1.15f : 0.65f));
+        MiuixUiPrimitives.SquircleDrawable base =
+                new MiuixUiPrimitives.SquircleDrawable(fill, stroke, dp(density, 14), strokePx);
+        MiuixUiPrimitives.SquircleDrawable mask =
+                new MiuixUiPrimitives.SquircleDrawable(Color.WHITE, 0, dp(density, 14), 0f);
+        card.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(MiuixUiPrimitives.rippleFor(palette)), base, mask));
+        label.setTextColor(selected ? palette.accent() : palette.muted());
+        value.setTextColor(selected ? palette.accent() : palette.ink());
     }
 
     static AlertDialog showDateTimePicker(

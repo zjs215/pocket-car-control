@@ -4,21 +4,33 @@ import android.content.SharedPreferences;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Pure-JVM configuration, persistence codec, keypad input rules, and chained auto-calculation
- * engine ({@code % -> kWh / L -> CNY}) for Car Ledger fuel pricing, peak/valley electricity
- * tariffs, and vehicle battery/tank capacities.
+ * Pure-JVM configuration, persistence codec, keypad input rules, user-customizable Peak/Valley
+ * Time-of-Use (TOU) schedule engine, and chained auto-calculation engine
+ * ({@code % / time-window -> kWh / L -> CNY}) for Car Ledger.
  */
 final class LedgerPricing {
+    static final int MINUTES_PER_DAY = 24 * 60;
+    static final int DEFAULT_VALLEY_START_MINUTE = 22 * 60;
+    static final int DEFAULT_VALLEY_END_MINUTE = 8 * 60;
+
     static final String PREF_ACTIVE_FUEL_GRADE = "ledger.pricing.activeFuelGrade";
     static final String PREF_FUEL_PRICE_PREFIX = "ledger.pricing.fuel.";
     static final String PREF_PEAK_ELEC_PRICE = "ledger.pricing.elec.peak";
     static final String PREF_VALLEY_ELEC_PRICE = "ledger.pricing.elec.valley";
+    static final String PREF_VALLEY_START_MIN = "ledger.pricing.elec.valleyStartMin";
+    static final String PREF_VALLEY_END_MIN = "ledger.pricing.elec.valleyEndMin";
+    static final String PREF_EXTRA_VALLEY_START_MIN = "ledger.pricing.elec.extraValleyStartMin";
+    static final String PREF_EXTRA_VALLEY_END_MIN = "ledger.pricing.elec.extraValleyEndMin";
     static final String PREF_BATTERY_KWH = "ledger.pricing.batteryKwh";
     static final String PREF_FUEL_TANK_L = "ledger.pricing.fuelTankL";
     private static final String PREF_VEHICLE_PREFIX = "ledger.pricing.v.";
@@ -66,7 +78,11 @@ final class LedgerPricing {
             BigDecimal peakElecPrice,
             BigDecimal valleyElecPrice,
             BigDecimal batteryCapacityKwh,
-            BigDecimal fuelTankCapacityLiters) {
+            BigDecimal fuelTankCapacityLiters,
+            int valleyStartMinute,
+            int valleyEndMinute,
+            Integer extraValleyStartMinute,
+            Integer extraValleyEndMinute) {
 
         static final Config EMPTY = new Config(
                 FuelGrade.GASOLINE_92,
@@ -74,7 +90,53 @@ final class LedgerPricing {
                 null,
                 null,
                 null,
+                null,
+                DEFAULT_VALLEY_START_MINUTE,
+                DEFAULT_VALLEY_END_MINUTE,
+                null,
                 null);
+
+        Config(
+                FuelGrade activeFuelGrade,
+                Map<FuelGrade, BigDecimal> fuelPrices,
+                BigDecimal peakElecPrice,
+                BigDecimal valleyElecPrice,
+                BigDecimal batteryCapacityKwh,
+                BigDecimal fuelTankCapacityLiters) {
+            this(
+                    activeFuelGrade,
+                    fuelPrices,
+                    peakElecPrice,
+                    valleyElecPrice,
+                    batteryCapacityKwh,
+                    fuelTankCapacityLiters,
+                    DEFAULT_VALLEY_START_MINUTE,
+                    DEFAULT_VALLEY_END_MINUTE,
+                    null,
+                    null);
+        }
+
+        Config(
+                FuelGrade activeFuelGrade,
+                Map<FuelGrade, BigDecimal> fuelPrices,
+                BigDecimal peakElecPrice,
+                BigDecimal valleyElecPrice,
+                BigDecimal batteryCapacityKwh,
+                BigDecimal fuelTankCapacityLiters,
+                int valleyStartMinute,
+                int valleyEndMinute) {
+            this(
+                    activeFuelGrade,
+                    fuelPrices,
+                    peakElecPrice,
+                    valleyElecPrice,
+                    batteryCapacityKwh,
+                    fuelTankCapacityLiters,
+                    valleyStartMinute,
+                    valleyEndMinute,
+                    null,
+                    null);
+        }
 
         Config {
             activeFuelGrade = activeFuelGrade == null ? FuelGrade.GASOLINE_92 : activeFuelGrade;
@@ -91,6 +153,30 @@ final class LedgerPricing {
             valleyElecPrice = normalizePositive(valleyElecPrice);
             batteryCapacityKwh = normalizePositive(batteryCapacityKwh);
             fuelTankCapacityLiters = normalizePositive(fuelTankCapacityLiters);
+
+            int normStart = MiuixDateTimeSheet.clampMinuteOfDay(valleyStartMinute);
+            int normEnd = MiuixDateTimeSheet.clampMinuteOfDay(valleyEndMinute);
+            if (normStart == normEnd) {
+                normStart = DEFAULT_VALLEY_START_MINUTE;
+                normEnd = DEFAULT_VALLEY_END_MINUTE;
+            }
+            valleyStartMinute = normStart;
+            valleyEndMinute = normEnd;
+
+            if (extraValleyStartMinute != null && extraValleyEndMinute != null) {
+                int es = MiuixDateTimeSheet.clampMinuteOfDay(extraValleyStartMinute);
+                int ee = MiuixDateTimeSheet.clampMinuteOfDay(extraValleyEndMinute);
+                if (es == ee || (es == valleyStartMinute && ee == valleyEndMinute)) {
+                    extraValleyStartMinute = null;
+                    extraValleyEndMinute = null;
+                } else {
+                    extraValleyStartMinute = es;
+                    extraValleyEndMinute = ee;
+                }
+            } else {
+                extraValleyStartMinute = null;
+                extraValleyEndMinute = null;
+            }
         }
 
         BigDecimal fuelPrice(FuelGrade grade) {
@@ -130,8 +216,80 @@ final class LedgerPricing {
             return fuelTankCapacityLiters != null && fuelTankCapacityLiters.signum() > 0;
         }
 
+        boolean hasExtraValleyWindow() {
+            return extraValleyStartMinute != null && extraValleyEndMinute != null;
+        }
+
+        boolean hasCustomValleySchedule() {
+            return valleyStartMinute != DEFAULT_VALLEY_START_MINUTE
+                    || valleyEndMinute != DEFAULT_VALLEY_END_MINUTE
+                    || hasExtraValleyWindow();
+        }
+
+        int peakStartMinute() {
+            return valleyEndMinute;
+        }
+
+        int peakEndMinute() {
+            return valleyStartMinute;
+        }
+
+        boolean isValleyMinute(int minuteOfDay) {
+            return LedgerPricing.isValleyMinute(
+                    minuteOfDay,
+                    valleyStartMinute,
+                    valleyEndMinute,
+                    extraValleyStartMinute,
+                    extraValleyEndMinute);
+        }
+
+        boolean isValleyTime(LocalDateTime when) {
+            if (when == null) {
+                return true;
+            }
+            return isValleyMinute(when.getHour() * 60 + when.getMinute());
+        }
+
+        String formatValleyWindow() {
+            String primary = formatTimeWindow(valleyStartMinute, valleyEndMinute);
+            if (!hasExtraValleyWindow()) {
+                return primary;
+            }
+            return formatTimeWindowCompact(valleyStartMinute, valleyEndMinute)
+                    + " / "
+                    + formatTimeWindowCompact(extraValleyStartMinute, extraValleyEndMinute);
+        }
+
+        String formatValleyWindowCompact() {
+            String primary = formatTimeWindowCompact(valleyStartMinute, valleyEndMinute);
+            if (!hasExtraValleyWindow()) {
+                return primary;
+            }
+            return primary + "、" + formatTimeWindowCompact(extraValleyStartMinute, extraValleyEndMinute);
+        }
+
+        String formatPeakWindow() {
+            if (!hasExtraValleyWindow()) {
+                return formatTimeWindow(peakStartMinute(), peakEndMinute());
+            }
+            return formatDerivedPeakWindows(
+                    valleyStartMinute, valleyEndMinute, extraValleyStartMinute, extraValleyEndMinute, false);
+        }
+
+        String formatPeakWindowCompact() {
+            if (!hasExtraValleyWindow()) {
+                return formatTimeWindowCompact(peakStartMinute(), peakEndMinute());
+            }
+            return formatDerivedPeakWindows(
+                    valleyStartMinute, valleyEndMinute, extraValleyStartMinute, extraValleyEndMinute, true);
+        }
+
         boolean isConfigured() {
-            return hasAnyFuelPrice() || hasAnyElecPrice() || hasBatteryCapacity() || hasFuelTankCapacity();
+            return hasAnyFuelPrice()
+                    || hasAnyElecPrice()
+                    || hasBatteryCapacity()
+                    || hasFuelTankCapacity()
+                    || hasCustomValleySchedule();
         }
 
         String formatElecRatesInline() {
@@ -195,7 +353,379 @@ final class LedgerPricing {
 
     record PeakValleySplit(String peakKwhText, String valleyKwhText) {}
 
+    record TimeWindowOverlap(
+            int totalMinutes,
+            int peakMinutes,
+            int valleyMinutes) {
+
+        boolean hasMixedPeakAndValley() {
+            return totalMinutes > 0 && peakMinutes > 0 && valleyMinutes > 0;
+        }
+
+        boolean isPureValley() {
+            return valleyMinutes > 0 && peakMinutes == 0;
+        }
+
+        boolean isPurePeak() {
+            return peakMinutes > 0 && valleyMinutes == 0;
+        }
+
+        String formatBreakdownCompact() {
+            if (totalMinutes <= 0) {
+                return isPureValley() ? "谷电时段" : "峰电时段";
+            }
+            if (isPureValley()) {
+                return "全段谷电 " + formatHoursCompact(valleyMinutes);
+            }
+            if (isPurePeak()) {
+                return "全段峰电 " + formatHoursCompact(peakMinutes);
+            }
+            return "峰 " + formatHoursCompact(peakMinutes) + " / 谷 " + formatHoursCompact(valleyMinutes);
+        }
+    }
+
+    record ScheduleChargeCalcResult(
+            PeakValleySplit split,
+            TimeWindowOverlap overlap,
+            AutoCalcResult calc,
+            String badgePrefix) {}
+
     private LedgerPricing() {}
+
+    static String formatHoursCompact(int minutes) {
+        if (minutes <= 0) return "0h";
+        if (minutes % 60 == 0) {
+            return (minutes / 60) + "h";
+        }
+        if (minutes % 30 == 0) {
+            return (minutes / 60) + ".5h";
+        }
+        int h = minutes / 60;
+        int m = minutes % 60;
+        return h > 0 ? (h + "h" + m + "m") : (m + "m");
+    }
+
+    static String formatTimeWindow(int startMinuteOfDay, int endMinuteOfDay) {
+        int s = MiuixDateTimeSheet.clampMinuteOfDay(startMinuteOfDay);
+        int e = MiuixDateTimeSheet.clampMinuteOfDay(endMinuteOfDay);
+        String startText = MiuixDateTimeSheet.formatMinuteOfDay(s);
+        if (e == 0 && s > 0) {
+            return startText + " - 24:00";
+        }
+        String endText = MiuixDateTimeSheet.formatMinuteOfDay(e);
+        if (s > e) {
+            return startText + " - 次日" + endText;
+        }
+        return startText + " - " + endText;
+    }
+
+    static String formatTimeWindowCompact(int startMinuteOfDay, int endMinuteOfDay) {
+        int s = MiuixDateTimeSheet.clampMinuteOfDay(startMinuteOfDay);
+        int e = MiuixDateTimeSheet.clampMinuteOfDay(endMinuteOfDay);
+        String startText = MiuixDateTimeSheet.formatMinuteOfDay(s);
+        if (e == 0 && s > 0) {
+            return startText + "-24:00";
+        }
+        String endText = MiuixDateTimeSheet.formatMinuteOfDay(e);
+        if (s > e) {
+            return startText + "-次日" + endText;
+        }
+        return startText + "-" + endText;
+    }
+
+    static boolean isMinuteInWindow(int minuteOfDay, int windowStartMin, int windowEndMin) {
+        int m = MiuixDateTimeSheet.clampMinuteOfDay(minuteOfDay);
+        int s = MiuixDateTimeSheet.clampMinuteOfDay(windowStartMin);
+        int e = MiuixDateTimeSheet.clampMinuteOfDay(windowEndMin);
+        if (s == e) {
+            return false;
+        }
+        if (s < e) {
+            return m >= s && m < e;
+        }
+        return m >= s || m < e;
+    }
+
+    static boolean isValleyMinute(int minuteOfDay, int valleyStartMin, int valleyEndMin) {
+        return isValleyMinute(minuteOfDay, valleyStartMin, valleyEndMin, null, null);
+    }
+
+    static boolean isValleyMinute(
+            int minuteOfDay,
+            int valleyStartMin,
+            int valleyEndMin,
+            Integer extraValleyStartMin,
+            Integer extraValleyEndMin) {
+        if (isMinuteInWindow(minuteOfDay, valleyStartMin, valleyEndMin)) {
+            return true;
+        }
+        return extraValleyStartMin != null
+                && extraValleyEndMin != null
+                && isMinuteInWindow(minuteOfDay, extraValleyStartMin, extraValleyEndMin);
+    }
+
+    static void validateSchedule(
+            int valleyStartMin,
+            int valleyEndMin,
+            Integer extraValleyStartMin,
+            Integer extraValleyEndMin) {
+        int s = MiuixDateTimeSheet.clampMinuteOfDay(valleyStartMin);
+        int e = MiuixDateTimeSheet.clampMinuteOfDay(valleyEndMin);
+        if (s == e) {
+            throw new IllegalArgumentException("谷电开始与结束时间不能相同");
+        }
+        if (extraValleyStartMin != null && extraValleyEndMin != null) {
+            int es = MiuixDateTimeSheet.clampMinuteOfDay(extraValleyStartMin);
+            int ee = MiuixDateTimeSheet.clampMinuteOfDay(extraValleyEndMin);
+            if (es == ee) {
+                throw new IllegalArgumentException("第二谷电段开始与结束时间不能相同");
+            }
+        }
+    }
+
+    private static String formatDerivedPeakWindows(
+            int valleyStartMin,
+            int valleyEndMin,
+            Integer extraStart,
+            Integer extraEnd,
+            boolean compact) {
+        int firstValley = -1;
+        int valleyCount = 0;
+        for (int m = 0; m < MINUTES_PER_DAY; m++) {
+            if (isValleyMinute(m, valleyStartMin, valleyEndMin, extraStart, extraEnd)) {
+                valleyCount++;
+                if (firstValley < 0) firstValley = m;
+            }
+        }
+        if (valleyCount == 0) {
+            return compact ? "00:00-24:00" : "00:00 - 24:00";
+        }
+        if (valleyCount >= MINUTES_PER_DAY) {
+            return "无峰电时段";
+        }
+        List<int[]> peakRuns = new ArrayList<>(2);
+        int offset = 0;
+        while (offset < MINUTES_PER_DAY) {
+            int m = (firstValley + offset) % MINUTES_PER_DAY;
+            if (isValleyMinute(m, valleyStartMin, valleyEndMin, extraStart, extraEnd)) {
+                offset++;
+                continue;
+            }
+            int runStart = m;
+            int endOffset = offset + 1;
+            while (endOffset < MINUTES_PER_DAY) {
+                int nextM = (firstValley + endOffset) % MINUTES_PER_DAY;
+                if (isValleyMinute(nextM, valleyStartMin, valleyEndMin, extraStart, extraEnd)) {
+                    break;
+                }
+                endOffset++;
+            }
+            int runEnd = (firstValley + endOffset) % MINUTES_PER_DAY;
+            peakRuns.add(new int[]{runStart, runEnd});
+            offset = endOffset;
+        }
+        peakRuns.sort((a, b) -> Integer.compare(a[0], b[0]));
+        List<String> parts = new ArrayList<>(peakRuns.size());
+        for (int[] run : peakRuns) {
+            parts.add(compact ? formatTimeWindowCompact(run[0], run[1]) : formatTimeWindow(run[0], run[1]));
+        }
+        return String.join(compact ? "、" : " / ", parts);
+    }
+
+    static TimeWindowOverlap computeWindowOverlap(
+            int chargeStartMin,
+            int chargeEndMin,
+            Config config) {
+        Config safe = config == null ? Config.EMPTY : config;
+        return computeWindowOverlap(
+                chargeStartMin,
+                chargeEndMin,
+                safe.valleyStartMinute(),
+                safe.valleyEndMinute(),
+                safe.extraValleyStartMinute(),
+                safe.extraValleyEndMinute());
+    }
+
+    static TimeWindowOverlap computeWindowOverlap(
+            int chargeStartMin,
+            int chargeEndMin,
+            int valleyStartMin,
+            int valleyEndMin) {
+        return computeWindowOverlap(chargeStartMin, chargeEndMin, valleyStartMin, valleyEndMin, null, null);
+    }
+
+    static TimeWindowOverlap computeWindowOverlap(
+            int chargeStartMin,
+            int chargeEndMin,
+            int valleyStartMin,
+            int valleyEndMin,
+            Integer extraValleyStartMin,
+            Integer extraValleyEndMin) {
+        int s = MiuixDateTimeSheet.clampMinuteOfDay(chargeStartMin);
+        int e = MiuixDateTimeSheet.clampMinuteOfDay(chargeEndMin);
+        if (s == e) {
+            boolean valley = isValleyMinute(s, valleyStartMin, valleyEndMin, extraValleyStartMin, extraValleyEndMin);
+            return new TimeWindowOverlap(0, valley ? 0 : 1, valley ? 1 : 0);
+        }
+        int duration = ((e - s) % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+        int valleyMins = countValleyMinutes(
+                s, duration, valleyStartMin, valleyEndMin, extraValleyStartMin, extraValleyEndMin);
+        return new TimeWindowOverlap(duration, duration - valleyMins, valleyMins);
+    }
+
+    static TimeWindowOverlap computeDateTimeOverlap(
+            LocalDateTime start,
+            LocalDateTime end,
+            Config config) {
+        Config safe = config == null ? Config.EMPTY : config;
+        if (start == null) {
+            return new TimeWindowOverlap(0, 0, 1);
+        }
+        if (end == null || !end.isAfter(start)) {
+            boolean valley = safe.isValleyTime(start);
+            return new TimeWindowOverlap(0, valley ? 0 : 1, valley ? 1 : 0);
+        }
+        long rawMinutes = Duration.between(start, end).toMinutes();
+        if (rawMinutes <= 0L) {
+            boolean valley = safe.isValleyTime(start);
+            return new TimeWindowOverlap(0, valley ? 0 : 1, valley ? 1 : 0);
+        }
+        int boundedMinutes = (int) Math.min(rawMinutes, 14L * MINUTES_PER_DAY);
+        int fullDays = boundedMinutes / MINUTES_PER_DAY;
+        int remMinutes = boundedMinutes % MINUTES_PER_DAY;
+        int valleyPerDay = fullDays > 0
+                ? countValleyMinutes(
+                        0,
+                        MINUTES_PER_DAY,
+                        safe.valleyStartMinute(),
+                        safe.valleyEndMinute(),
+                        safe.extraValleyStartMinute(),
+                        safe.extraValleyEndMinute())
+                : 0;
+        int startMin = start.getHour() * 60 + start.getMinute();
+        int remValley = countValleyMinutes(
+                startMin,
+                remMinutes,
+                safe.valleyStartMinute(),
+                safe.valleyEndMinute(),
+                safe.extraValleyStartMinute(),
+                safe.extraValleyEndMinute());
+        int totalValley = fullDays * valleyPerDay + remValley;
+        return new TimeWindowOverlap(boundedMinutes, boundedMinutes - totalValley, totalValley);
+    }
+
+    private static int countValleyMinutes(
+            int startMin,
+            int durationMinutes,
+            int valleyStartMin,
+            int valleyEndMin,
+            Integer extraValleyStartMin,
+            Integer extraValleyEndMin) {
+        int valley = 0;
+        for (int i = 0; i < durationMinutes; i++) {
+            int minute = (startMin + i) % MINUTES_PER_DAY;
+            if (isValleyMinute(minute, valleyStartMin, valleyEndMin, extraValleyStartMin, extraValleyEndMin)) {
+                valley++;
+            }
+        }
+        return valley;
+    }
+
+    static PeakValleySplit splitQuantityByOverlap(BigDecimal totalKwh, TimeWindowOverlap overlap) {
+        if (totalKwh == null || totalKwh.signum() <= 0 || overlap == null) {
+            return new PeakValleySplit("", "");
+        }
+        BigDecimal cleanTotal = stripDecimal(totalKwh);
+        if (overlap.isPureValley()) {
+            return new PeakValleySplit("", plain(cleanTotal));
+        }
+        if (overlap.isPurePeak()) {
+            return new PeakValleySplit(plain(cleanTotal), "");
+        }
+        int totalMins = overlap.totalMinutes();
+        if (totalMins <= 0) {
+            return new PeakValleySplit("", plain(cleanTotal));
+        }
+        BigDecimal peakPart = cleanTotal
+                .multiply(BigDecimal.valueOf(overlap.peakMinutes()))
+                .divide(BigDecimal.valueOf(totalMins), 3, RoundingMode.HALF_UP);
+        if (peakPart.signum() <= 0) {
+            return new PeakValleySplit("", plain(cleanTotal));
+        }
+        if (peakPart.compareTo(cleanTotal) >= 0) {
+            return new PeakValleySplit(plain(cleanTotal), "");
+        }
+        BigDecimal valleyPart = stripDecimal(cleanTotal.subtract(peakPart));
+        return new PeakValleySplit(plain(peakPart), plain(valleyPart));
+    }
+
+    static PeakValleySplit allocateTotalKwhForSchedule(
+            BigDecimal totalKwh,
+            Config config,
+            LocalDateTime entryWhen,
+            Integer chargeSpanStartMin,
+            Integer chargeSpanEndMin,
+            boolean fastCharge,
+            boolean homeCharge) {
+        if (totalKwh == null || totalKwh.signum() <= 0 || fastCharge) {
+            return new PeakValleySplit("", "");
+        }
+        Config safe = config == null ? Config.EMPTY : config;
+        if (chargeSpanStartMin != null
+                && chargeSpanEndMin != null
+                && !chargeSpanStartMin.equals(chargeSpanEndMin)) {
+            TimeWindowOverlap overlap = computeWindowOverlap(chargeSpanStartMin, chargeSpanEndMin, safe);
+            return splitQuantityByOverlap(totalKwh, overlap);
+        }
+        if (homeCharge) {
+            if (safe.hasValleyElecPrice() || !safe.hasPeakElecPrice()) {
+                return new PeakValleySplit("", plain(totalKwh));
+            }
+            return new PeakValleySplit(plain(totalKwh), "");
+        }
+        boolean inValley = safe.isValleyTime(entryWhen);
+        return inValley
+                ? new PeakValleySplit("", plain(totalKwh))
+                : new PeakValleySplit(plain(totalKwh), "");
+    }
+
+    static ScheduleChargeCalcResult calculateScheduledCharge(
+            BigDecimal totalKwh,
+            Config config,
+            LocalDateTime entryWhen,
+            Integer chargeSpanStartMin,
+            Integer chargeSpanEndMin,
+            boolean fastCharge,
+            boolean homeCharge,
+            String rawDiscountYuan) {
+        Config safe = config == null ? Config.EMPTY : config;
+        boolean hasSpan = !fastCharge
+                && chargeSpanStartMin != null
+                && chargeSpanEndMin != null
+                && !chargeSpanStartMin.equals(chargeSpanEndMin);
+        TimeWindowOverlap overlap = hasSpan
+                ? computeWindowOverlap(chargeSpanStartMin, chargeSpanEndMin, safe)
+                : (safe.isValleyTime(entryWhen)
+                        ? new TimeWindowOverlap(0, 0, 1)
+                        : new TimeWindowOverlap(0, 1, 0));
+        PeakValleySplit split = allocateTotalKwhForSchedule(
+                totalKwh, safe, entryWhen, chargeSpanStartMin, chargeSpanEndMin, fastCharge, homeCharge);
+        AutoCalcResult calc = computePeakValleyCharge(
+                split.peakKwhText(),
+                split.valleyKwhText(),
+                safe.peakElecPrice(),
+                safe.valleyElecPrice(),
+                rawDiscountYuan);
+        String prefix;
+        if (!split.peakKwhText().isEmpty() && !split.valleyKwhText().isEmpty()) {
+            prefix = "跨峰谷时段算费";
+        } else if (!split.valleyKwhText().isEmpty()) {
+            prefix = hasSpan || !homeCharge ? "谷电时段算费" : "家充谷电算费";
+        } else {
+            prefix = "峰电时段算费";
+        }
+        return new ScheduleChargeCalcResult(split, overlap, calc, prefix);
+    }
 
     static String normalizeVehicleScope(String rawScope) {
         if (rawScope == null) return "";
@@ -233,6 +763,18 @@ final class LedgerPricing {
         BigDecimal peak = safePositiveDecimal(stringVal(map, PREF_PEAK_ELEC_PRICE), MAX_UNIT_PRICE, 4);
         BigDecimal valley = safePositiveDecimal(stringVal(map, PREF_VALLEY_ELEC_PRICE), MAX_UNIT_PRICE, 4);
 
+        Integer parsedStart = parseMinuteOfDayOptional(stringVal(map, PREF_VALLEY_START_MIN));
+        Integer parsedEnd = parseMinuteOfDayOptional(stringVal(map, PREF_VALLEY_END_MIN));
+        int valleyStart = parsedStart != null ? parsedStart : DEFAULT_VALLEY_START_MINUTE;
+        int valleyEnd = parsedEnd != null ? parsedEnd : DEFAULT_VALLEY_END_MINUTE;
+        if (valleyStart == valleyEnd) {
+            valleyStart = DEFAULT_VALLEY_START_MINUTE;
+            valleyEnd = DEFAULT_VALLEY_END_MINUTE;
+        }
+
+        Integer extraStart = parseMinuteOfDayOptional(stringVal(map, PREF_EXTRA_VALLEY_START_MIN));
+        Integer extraEnd = parseMinuteOfDayOptional(stringVal(map, PREF_EXTRA_VALLEY_END_MIN));
+
         String gradeRaw = readScopedOrGlobal(map, scope, "activeFuelGrade", PREF_ACTIVE_FUEL_GRADE);
         FuelGrade activeGrade = FuelGrade.fromNameOrDefault(gradeRaw);
 
@@ -242,7 +784,7 @@ final class LedgerPricing {
         String tankRaw = stringVal(map, scope.isEmpty() ? PREF_FUEL_TANK_L : PREF_VEHICLE_PREFIX + scope + ".fuelTankL");
         BigDecimal tank = safePositiveDecimal(tankRaw, MAX_CAPACITY, 2);
 
-        return new Config(activeGrade, prices, peak, valley, battery, tank);
+        return new Config(activeGrade, prices, peak, valley, battery, tank, valleyStart, valleyEnd, extraStart, extraEnd);
     }
 
     static Map<String, String> toStringMap(Config config, String vehicleScope) {
@@ -257,6 +799,12 @@ final class LedgerPricing {
         }
         out.put(PREF_PEAK_ELEC_PRICE, safe.peakElecPrice() == null ? "" : plain(safe.peakElecPrice()));
         out.put(PREF_VALLEY_ELEC_PRICE, safe.valleyElecPrice() == null ? "" : plain(safe.valleyElecPrice()));
+        out.put(PREF_VALLEY_START_MIN, String.valueOf(safe.valleyStartMinute()));
+        out.put(PREF_VALLEY_END_MIN, String.valueOf(safe.valleyEndMinute()));
+        out.put(PREF_EXTRA_VALLEY_START_MIN,
+                safe.extraValleyStartMinute() == null ? "" : String.valueOf(safe.extraValleyStartMinute()));
+        out.put(PREF_EXTRA_VALLEY_END_MIN,
+                safe.extraValleyEndMinute() == null ? "" : String.valueOf(safe.extraValleyEndMinute()));
         if (scope.isEmpty()) {
             out.put(PREF_BATTERY_KWH, safe.batteryCapacityKwh() == null ? "" : plain(safe.batteryCapacityKwh()));
             out.put(PREF_FUEL_TANK_L, safe.fuelTankCapacityLiters() == null ? "" : plain(safe.fuelTankCapacityLiters()));
@@ -269,6 +817,34 @@ final class LedgerPricing {
             out.put(prefix + "fuelTankL", safe.fuelTankCapacityLiters() == null ? "" : plain(safe.fuelTankCapacityLiters()));
         }
         return out;
+    }
+
+    static Integer parseMinuteOfDayOptional(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.isEmpty()) return null;
+        if (t.matches("[0-9]{1,4}")) {
+            int val = Integer.parseInt(t);
+            if (val >= 0 && val < MINUTES_PER_DAY) {
+                return val;
+            }
+            if (val == MINUTES_PER_DAY) {
+                return 0;
+            }
+            return null;
+        }
+        if (t.matches("[0-2]?[0-9]:[0-5][0-9]")) {
+            int colon = t.indexOf(':');
+            int h = Integer.parseInt(t.substring(0, colon));
+            int m = Integer.parseInt(t.substring(colon + 1));
+            if (h == 24 && m == 0) {
+                return 0;
+            }
+            if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+                return h * 60 + m;
+            }
+        }
+        return null;
     }
 
     private static String readScopedOrGlobal(Map<String, ?> map, String scope, String scopedSuffix, String globalKey) {
@@ -422,11 +998,11 @@ final class LedgerPricing {
 
         if (hasPeakInput && (peakPrice == null || peakPrice.signum() <= 0)) {
             return new AutoCalcResult(
-                    false, 0L, 0L, "", totalKwh, "尚未设置峰电单价，点「单价与容量」补充后自动算费");
+                    false, 0L, 0L, "", totalKwh, "尚未设置峰电单价，点「单价与时段」补充后自动算费");
         }
         if (hasValleyInput && (valleyPrice == null || valleyPrice.signum() <= 0)) {
             return new AutoCalcResult(
-                    false, 0L, 0L, "", totalKwh, "尚未设置谷电单价，点「单价与容量」补充后自动算费");
+                    false, 0L, 0L, "", totalKwh, "尚未设置谷电单价，点「单价与时段」补充后自动算费");
         }
 
         BigDecimal peakYuan = hasPeakInput ? safePeak.multiply(peakPrice) : BigDecimal.ZERO;

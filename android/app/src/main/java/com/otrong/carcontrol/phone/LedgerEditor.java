@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -23,15 +24,27 @@ import android.window.OnBackInvokedDispatcher;
 import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 final class LedgerEditor {
+    private static final DateTimeFormatter HM_FMT = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
+    private static final MiuixDateTimeSheet.TimeRangePreset[] CHARGE_SPAN_PRESETS = {
+            new MiuixDateTimeSheet.TimeRangePreset("20:30-01:30", 20 * 60 + 30, 60 + 30),
+            new MiuixDateTimeSheet.TimeRangePreset("22:00-06:00", 22 * 60, 6 * 60),
+            new MiuixDateTimeSheet.TimeRangePreset("18:30-23:30", 18 * 60 + 30, 23 * 60 + 30)
+    };
+
     interface Save {
         void submit(LedgerEntry entry, boolean edit, Runnable saved, Consumer<String> failed);
     }
@@ -76,7 +89,7 @@ final class LedgerEditor {
             new EnumMap<>(LedgerPricing.FuelGrade.class);
 
     private final LinearLayout sheet, fields, amountPod, slotRow, chargeSceneRow, fuelSceneRow, keypadPanel;
-    private final LinearLayout chargeCalcPanel, plugBannerRow, fuelCalcPanel;
+    private final LinearLayout chargeCalcPanel, plugBannerRow, chargeScheduleRow, chargeScheduleCard, fuelCalcPanel;
     private final LedgerUi.CategoryBadge heroBadge;
     private final TextView heroCategoryTitle, unitPriceBadge, amountView, errorView;
     private final LinearLayout amountSlotCard, quantitySlotCard, discountSlotCard;
@@ -85,7 +98,8 @@ final class LedgerEditor {
     private final TextView discountSlotLabel, discountSlotValue;
 
     private final TextView plugBannerTextView, chargeRateSummaryView, chargeCalcHintView;
-    private final Button clearPlugBannerBtn, liveChargePctBtn, openChargeSettingsBtn;
+    private final TextView chargeScheduleTextView, chargeScheduleActionTag;
+    private final Button clearPlugBannerBtn, clearChargeSpanBtn, liveChargePctBtn, openChargeSettingsBtn;
     private final LinearLayout peakSlotCard, valleySlotCard, chargeStartPctCard, chargeEndPctCard;
     private final TextView peakSlotLabel, peakSlotValue, valleySlotLabel, valleySlotValue;
     private final TextView chargeStartPctLabel, chargeStartPctValue, chargeEndPctLabel, chargeEndPctValue;
@@ -114,6 +128,9 @@ final class LedgerEditor {
     private String chargeEndPctText = "";
     private String fuelStartPctText = "";
     private String fuelEndPctText = "";
+    private Integer chargeSpanStartMin;
+    private Integer chargeSpanEndMin;
+    private boolean peakValleyManualOverride;
     private LedgerPricing.FuelGrade selectedFuelGrade;
     private boolean fuelGradeExplicit;
     private KeypadSlot activeSlot = KeypadSlot.AMOUNT;
@@ -168,6 +185,7 @@ final class LedgerEditor {
             fullCharge = parsed.fullCharge();
             peakKwhText = parsed.peakKwh() == null ? "" : LedgerPricing.plain(parsed.peakKwh());
             valleyKwhText = parsed.valleyKwh() == null ? "" : LedgerPricing.plain(parsed.valleyKwh());
+            peakValleyManualOverride = !peakKwhText.isEmpty() || !valleyKwhText.isEmpty();
             initialCleanNote = parsed.cleanNote();
         } else if (original != null && original.category() == LedgerEntry.Category.FUEL) {
             LedgerAnalytics.ParsedFuelNote parsedFuel = LedgerAnalytics.parseFuelNote(original.note());
@@ -269,7 +287,7 @@ final class LedgerEditor {
         ui.weight(slotRow, discountSlotCard, 6);
         ui.add(fields, slotRow, 6);
 
-        // 2B. Charge Peak/Valley & Battery Percentage Auto-Calculation Panel
+        // 2B. Charge Peak/Valley Time-of-Use & Battery Percentage Auto-Calculation Panel
         chargeCalcPanel = ui.column();
         plugBannerRow = ui.row();
         plugBannerRow.setPadding(ui.dp(11), ui.dp(6), ui.dp(8), ui.dp(6));
@@ -287,6 +305,7 @@ final class LedgerEditor {
         LinearLayout chargeCalcHeader = ui.row();
         chargeRateSummaryView = ui.text("", 11.1f, LedgerUi.Tone.MUTED, false);
         chargeRateSummaryView.setSingleLine(true);
+        chargeRateSummaryView.setEllipsize(TextUtils.TruncateAt.END);
         ui.weight(chargeCalcHeader, chargeRateSummaryView, 0);
         liveChargePctBtn = ui.mutedButton("", 0, this::applyLiveBatteryPercent);
         liveChargePctBtn.setMinHeight(ui.dp(28));
@@ -296,7 +315,7 @@ final class LedgerEditor {
         liveChargePctBtn.setVisibility(View.GONE);
         chargeCalcHeader.addView(liveChargePctBtn);
 
-        openChargeSettingsBtn = ui.button("单价与容量", LedgerUi.Action.QUIET, () -> openSettingsSheet(
+        openChargeSettingsBtn = ui.button("单价与时段", LedgerUi.Action.QUIET, () -> openSettingsSheet(
                 null,
                 !pricing.hasAnyElecPrice() ? LedgerSettingsSheet.Slot.PEAK_ELEC : LedgerSettingsSheet.Slot.BATTERY_KWH));
         openChargeSettingsBtn.setMinHeight(ui.dp(28));
@@ -306,6 +325,31 @@ final class LedgerEditor {
         if (editorContext.openSettings() == null) openChargeSettingsBtn.setVisibility(View.GONE);
         chargeCalcHeader.addView(openChargeSettingsBtn);
         ui.add(chargeCalcPanel, chargeCalcHeader, 2);
+
+        chargeScheduleRow = ui.row();
+        chargeScheduleCard = ui.row();
+        chargeScheduleCard.setPadding(ui.dp(10), ui.dp(6), ui.dp(8), ui.dp(6));
+        chargeScheduleTextView = ui.text("", 11.3f, LedgerUi.Tone.INK, false);
+        chargeScheduleTextView.setSingleLine(true);
+        chargeScheduleTextView.setEllipsize(TextUtils.TruncateAt.END);
+        ui.weight(chargeScheduleCard, chargeScheduleTextView, 0);
+        chargeScheduleActionTag = ui.microTag("设充电时段", LedgerEntry.Category.CHARGE);
+        LinearLayout.LayoutParams actTagLp = new LinearLayout.LayoutParams(-2, -2);
+        actTagLp.setMarginStart(ui.dp(6));
+        chargeScheduleCard.addView(chargeScheduleActionTag, actTagLp);
+        ui.clickable(chargeScheduleCard, 14, this::pickChargeTimeSpan);
+        ui.weight(chargeScheduleRow, chargeScheduleCard, 0);
+
+        clearChargeSpanBtn = ui.mutedButton("按记账时间", 0, this::clearChargeTimeSpan);
+        clearChargeSpanBtn.setMinHeight(ui.dp(28));
+        clearChargeSpanBtn.setMinimumHeight(ui.dp(28));
+        clearChargeSpanBtn.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), ui.dp(1));
+        clearChargeSpanBtn.setTextSize(11f);
+        clearChargeSpanBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams clearSpanLp = new LinearLayout.LayoutParams(-2, -2);
+        clearSpanLp.setMarginStart(ui.dp(4));
+        chargeScheduleRow.addView(clearChargeSpanBtn, clearSpanLp);
+        ui.add(chargeCalcPanel, chargeScheduleRow, 4);
 
         LinearLayout peakValleyRow = ui.row();
         peakSlotLabel = ui.text("峰电 (kWh)", 10.6f, LedgerUi.Tone.MUTED, false);
@@ -322,7 +366,7 @@ final class LedgerEditor {
 
         ui.weight(peakValleyRow, peakSlotCard, 0);
         ui.weight(peakValleyRow, valleySlotCard, 6);
-        ui.add(chargeCalcPanel, peakValleyRow, 3);
+        ui.add(chargeCalcPanel, peakValleyRow, 5);
 
         LinearLayout chargePctRow = ui.row();
         chargeStartPctLabel = ui.text("起始电量 (%)", 10.6f, LedgerUi.Tone.MUTED, false);
@@ -409,7 +453,21 @@ final class LedgerEditor {
         chargeSceneRow = ui.row();
         fastChargeChip = ui.sceneCapsuleChip("快充/超充", R.drawable.ic_ledger_bolt, LedgerEntry.Category.CHARGE, () -> {
             fastCharge = !fastCharge;
-            if (fastCharge) homeCharge = false;
+            if (fastCharge) {
+                homeCharge = false;
+                chargeSpanStartMin = null;
+                chargeSpanEndMin = null;
+                peakValleyManualOverride = false;
+                peakKwhText = "";
+                valleyKwhText = "";
+                if (amountAutoCalculated) {
+                    amount = "";
+                    amountAutoCalculated = false;
+                    autoCalcBadgeOverride = null;
+                }
+            } else if (canAutoOverwriteAmount()) {
+                recalculateChargeScheduleDriven();
+            }
             userTouched = true;
             syncSceneChips();
             updateSlotTexts();
@@ -418,7 +476,10 @@ final class LedgerEditor {
             homeCharge = !homeCharge;
             if (homeCharge) {
                 fastCharge = false;
+                peakValleyManualOverride = false;
                 onHomeValleyActivated();
+            } else if (!peakValleyManualOverride && canAutoOverwriteAmount()) {
+                recalculateChargeScheduleDriven();
             }
             userTouched = true;
             syncSceneChips();
@@ -486,13 +547,15 @@ final class LedgerEditor {
                 boolean derived = !chargeStartPctText.isEmpty() || !fuelStartPctText.isEmpty();
                 if (derived) quantityText = peakKwhText = valleyKwhText = "";
                 chargeStartPctText = chargeEndPctText = fuelStartPctText = fuelEndPctText = "";
+                chargeSpanStartMin = chargeSpanEndMin = null;
+                peakValleyManualOverride = false;
                 activePlugBannerText = "";
                 plugPrefillActive = amountAutoCalculated = false;
                 autoCalcBadgeOverride = null;
                 amount = manual;
                 vehicleId = selected;
                 editorContext = contextForVehicle.apply(selected);
-                pricing = editorContext.pricing();
+                pricing = editorContext.pricing() == null ? LedgerPricing.Config.EMPTY : editorContext.pricing();
                 if (!fuelGradeExplicit) selectedFuelGrade = pricing.activeFuelGrade();
                 if (category == LedgerEntry.Category.CHARGE && editorContext.plugSuggestion() != null
                         && quantityText.isEmpty() && peakKwhText.isEmpty() && valleyKwhText.isEmpty() && manual.isEmpty()) {
@@ -571,6 +634,72 @@ final class LedgerEditor {
         focusKeypadSlot(resolveDefaultInitialSlot());
     }
 
+    private boolean canAutoOverwriteAmount() {
+        return amount.isEmpty() || amountAutoCalculated;
+    }
+
+    private boolean hasChargeTimeSpan() {
+        return chargeSpanStartMin != null
+                && chargeSpanEndMin != null
+                && !chargeSpanStartMin.equals(chargeSpanEndMin);
+    }
+
+    private void pickChargeTimeSpan() {
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        int initStart;
+        int initEnd;
+        if (hasChargeTimeSpan()) {
+            initStart = chargeSpanStartMin;
+            initEnd = chargeSpanEndMin;
+        } else if (plugPrefillActive
+                && editorContext.plugSuggestion() != null
+                && editorContext.plugSuggestion().pluggedAtMs() > 0L) {
+            LocalTime plugLocal = Instant.ofEpochMilli(editorContext.plugSuggestion().pluggedAtMs())
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalTime();
+            initStart = plugLocal.getHour() * 60 + plugLocal.getMinute();
+            initEnd = when.getHour() * 60 + when.getMinute();
+            if (initStart == initEnd) {
+                initEnd = MiuixDateTimeSheet.clampMinuteOfDay(initStart + 240);
+            }
+        } else {
+            initEnd = when.getHour() * 60 + when.getMinute();
+            initStart = MiuixDateTimeSheet.clampMinuteOfDay(initEnd - 180);
+        }
+
+        MiuixDateTimeSheet.showTimeRangePicker(
+                ui.dialogs,
+                "本次充电起止时段（跨峰谷自动拆分算费）",
+                initStart,
+                initEnd,
+                CHARGE_SPAN_PRESETS,
+                (pickedStart, pickedEnd) -> {
+                    chargeSpanStartMin = pickedStart;
+                    chargeSpanEndMin = pickedEnd;
+                    fastCharge = false;
+                    peakValleyManualOverride = false;
+                    userTouched = true;
+                    if (canAutoOverwriteAmount()) {
+                        recalculateChargeScheduleDriven();
+                    }
+                    syncSceneChips();
+                    updateSlotTexts();
+                });
+    }
+
+    private void clearChargeTimeSpan() {
+        if (!hasChargeTimeSpan()) return;
+        sheet.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        chargeSpanStartMin = null;
+        chargeSpanEndMin = null;
+        peakValleyManualOverride = false;
+        userTouched = true;
+        if (canAutoOverwriteAmount()) {
+            recalculateChargeScheduleDriven();
+        }
+        updateSlotTexts();
+    }
+
     private KeypadSlot resolveDefaultInitialSlot() {
         if (original != null) {
             return KeypadSlot.AMOUNT;
@@ -603,6 +732,9 @@ final class LedgerEditor {
         activePlugBannerText = "";
         chargeStartPctText = "";
         chargeEndPctText = "";
+        chargeSpanStartMin = null;
+        chargeSpanEndMin = null;
+        peakValleyManualOverride = false;
         peakKwhText = "";
         valleyKwhText = "";
         quantityText = "";
@@ -685,8 +817,14 @@ final class LedgerEditor {
         if (category == LedgerEntry.Category.CHARGE) {
             if (!chargeStartPctText.isEmpty() && !chargeEndPctText.isEmpty()) {
                 recalculateFromChargePercentage();
+            } else if (!peakValleyManualOverride && !quantityText.isEmpty() && canAutoOverwriteAmount()) {
+                recalculateChargeFromQuantity();
             } else if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
-                recalculateFromPeakValley();
+                if (!peakValleyManualOverride && canAutoOverwriteAmount()) {
+                    recalculateChargeScheduleDriven();
+                } else {
+                    recalculateFromPeakValley();
+                }
             }
         } else if (category == LedgerEntry.Category.FUEL) {
             if (!fuelStartPctText.isEmpty() && !fuelEndPctText.isEmpty()) {
@@ -694,6 +832,25 @@ final class LedgerEditor {
             } else if (!quantityText.isEmpty() && (original == null || amountAutoCalculated || amount.isEmpty())) {
                 recalculateFuelAmountFromQuantity();
             }
+        }
+    }
+
+    private void recalculateChargeScheduleDriven() {
+        if (!chargeStartPctText.isEmpty() && !chargeEndPctText.isEmpty() && pricing.hasBatteryCapacity()) {
+            recalculateFromChargePercentage();
+            return;
+        }
+        if (!quantityText.isEmpty()) {
+            recalculateChargeFromQuantity();
+            return;
+        }
+        BigDecimal existingPeak = LedgerPricing.parseNonNegativeQuantityLenient(peakKwhText);
+        BigDecimal existingValley = LedgerPricing.parseNonNegativeQuantityLenient(valleyKwhText);
+        BigDecimal sum = (existingPeak == null ? BigDecimal.ZERO : existingPeak)
+                .add(existingValley == null ? BigDecimal.ZERO : existingValley);
+        if (sum.signum() > 0) {
+            quantityText = LedgerPricing.plain(sum);
+            recalculateChargeFromQuantity();
         }
     }
 
@@ -715,13 +872,12 @@ final class LedgerEditor {
             recalculateFromChargePercentage();
             return;
         }
-        if (peakKwhText.isEmpty() && valleyKwhText.isEmpty()) {
-            if (!quantityText.isEmpty()) {
-                valleyKwhText = quantityText;
-                recalculateFromPeakValley();
-            } else if (pricing.hasValleyElecPrice()) {
-                focusKeypadSlot(KeypadSlot.VALLEY_KWH);
-            }
+        if (!quantityText.isEmpty() && canAutoOverwriteAmount()) {
+            recalculateChargeFromQuantity();
+            return;
+        }
+        if (peakKwhText.isEmpty() && valleyKwhText.isEmpty() && pricing.hasValleyElecPrice()) {
+            focusKeypadSlot(KeypadSlot.VALLEY_KWH);
         }
     }
 
@@ -819,6 +975,19 @@ final class LedgerEditor {
         int chargeColor = LedgerEntry.Category.CHARGE.colorForDay(day);
         plugBannerRow.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
                 chargeColor, day, glass, false, ui.dp(14), density));
+
+        boolean spanActive = hasChargeTimeSpan() && !fastCharge;
+        if (spanActive) {
+            chargeScheduleCard.setBackground(LedgerUi.FrostedGlassPodDrawable.aurora(
+                    chargeColor, day, glass, true, ui.dp(14), density));
+            chargeScheduleTextView.setTextColor(chargeColor);
+        } else {
+            chargeScheduleCard.setBackground(ui.squircle(
+                    LedgerUi.resolveDrawerFrostedFill(day, glass, colors.control()),
+                    14,
+                    LedgerUi.resolveDrawerFrostedStroke(day, glass, colors.border())));
+            chargeScheduleTextView.setTextColor(fastCharge ? colors.muted() : colors.ink());
+        }
 
         styleSingleSlot(amountSlotCard, amountSlotLabel, amountSlotValue,
                 0, activeSlot == KeypadSlot.AMOUNT, amount.isEmpty(), focusAccent, colors, day, glass, density);
@@ -919,6 +1088,9 @@ final class LedgerEditor {
                             valleyKwhText = "";
                             chargeStartPctText = "";
                             chargeEndPctText = "";
+                            chargeSpanStartMin = null;
+                            chargeSpanEndMin = null;
+                            peakValleyManualOverride = false;
                             fuelStartPctText = "";
                             fuelEndPctText = "";
                             if (amountAutoCalculated) {
@@ -1043,6 +1215,7 @@ final class LedgerEditor {
         when = LocalDateTime.of(target, when.toLocalTime());
         userTouched = true;
         updateDateChips();
+        updateSlotTexts();
     }
 
     private void updateDateChips() {
@@ -1062,7 +1235,14 @@ final class LedgerEditor {
         MiuixDateTimeSheet.showDateTimePicker(ui.dialogs, "选择记账时间", when, picked -> {
             when = picked;
             userTouched = true;
+            if (category == LedgerEntry.Category.CHARGE
+                    && !hasChargeTimeSpan()
+                    && !peakValleyManualOverride
+                    && canAutoOverwriteAmount()) {
+                recalculateChargeScheduleDriven();
+            }
             updateDateChips();
+            updateSlotTexts();
         });
     }
 
@@ -1144,9 +1324,17 @@ final class LedgerEditor {
                 if (category == LedgerEntry.Category.CHARGE) {
                     chargeStartPctText = "";
                     chargeEndPctText = "";
-                    if (homeCharge && pricing.hasValleyElecPrice() && peakKwhText.isEmpty()) {
-                        valleyKwhText = next;
-                        recalculateFromPeakValley();
+                    peakValleyManualOverride = false;
+                    if (next.trim().isEmpty()) {
+                        peakKwhText = "";
+                        valleyKwhText = "";
+                        if (amountAutoCalculated) {
+                            amount = "";
+                            amountAutoCalculated = false;
+                            autoCalcBadgeOverride = null;
+                        }
+                    } else if (!fastCharge && canAutoOverwriteAmount() && pricing.hasAnyElecPrice()) {
+                        recalculateChargeFromQuantity();
                     } else {
                         peakKwhText = "";
                         valleyKwhText = "";
@@ -1171,12 +1359,18 @@ final class LedgerEditor {
             case PEAK_KWH -> {
                 peakKwhText = next;
                 fastCharge = false;
+                chargeSpanStartMin = null;
+                chargeSpanEndMin = null;
+                peakValleyManualOverride = !peakKwhText.isEmpty() || !valleyKwhText.isEmpty();
                 syncSceneChips();
                 reconcilePeakValleyEdit(true);
             }
             case VALLEY_KWH -> {
                 valleyKwhText = next;
                 fastCharge = false;
+                chargeSpanStartMin = null;
+                chargeSpanEndMin = null;
+                peakValleyManualOverride = !peakKwhText.isEmpty() || !valleyKwhText.isEmpty();
                 syncSceneChips();
                 reconcilePeakValleyEdit(false);
             }
@@ -1205,6 +1399,32 @@ final class LedgerEditor {
                 recalculateFromFuelPercentage();
             }
         }
+    }
+
+    private void recalculateChargeFromQuantity() {
+        BigDecimal totalKwh = LedgerPricing.parsePositiveQuantityLenient(quantityText);
+        if (totalKwh == null) {
+            peakKwhText = "";
+            valleyKwhText = "";
+            if (amountAutoCalculated) {
+                amount = "";
+                amountAutoCalculated = false;
+                autoCalcBadgeOverride = null;
+            }
+            return;
+        }
+        LedgerPricing.ScheduleChargeCalcResult scheduled = LedgerPricing.calculateScheduledCharge(
+                totalKwh,
+                pricing,
+                when,
+                chargeSpanStartMin,
+                chargeSpanEndMin,
+                fastCharge,
+                homeCharge,
+                discountText);
+        peakKwhText = scheduled.split().peakKwhText();
+        valleyKwhText = scheduled.split().valleyKwhText();
+        applyScheduledChargeCalcResult(scheduled);
     }
 
     private void reconcilePeakValleyEdit(boolean editedPeak) {
@@ -1248,18 +1468,48 @@ final class LedgerEditor {
             autoCalcBadgeOverride = null;
             return;
         }
-        LedgerPricing.PeakValleySplit split = LedgerPricing.allocatePercentTotalToPeakValley(
+        if (peakValleyManualOverride && !hasChargeTimeSpan() && !homeCharge) {
+            LedgerPricing.PeakValleySplit preserved = LedgerPricing.allocatePercentTotalToPeakValley(
+                    res.quantity(),
+                    peakKwhText,
+                    valleyKwhText,
+                    pricing.peakElecPrice(),
+                    pricing.valleyElecPrice(),
+                    false,
+                    false);
+            peakKwhText = preserved.peakKwhText();
+            valleyKwhText = preserved.valleyKwhText();
+            if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
+                recalculateFromPeakValley();
+            }
+            return;
+        }
+        LedgerPricing.ScheduleChargeCalcResult scheduled = LedgerPricing.calculateScheduledCharge(
                 res.quantity(),
-                peakKwhText,
-                valleyKwhText,
-                pricing.peakElecPrice(),
-                pricing.valleyElecPrice(),
+                pricing,
+                when,
+                chargeSpanStartMin,
+                chargeSpanEndMin,
                 false,
-                homeCharge);
-        peakKwhText = split.peakKwhText();
-        valleyKwhText = split.valleyKwhText();
-        if (!peakKwhText.isEmpty() || !valleyKwhText.isEmpty()) {
-            recalculateFromPeakValley();
+                homeCharge,
+                discountText);
+        peakKwhText = scheduled.split().peakKwhText();
+        valleyKwhText = scheduled.split().valleyKwhText();
+        applyScheduledChargeCalcResult(scheduled);
+    }
+
+    private void applyScheduledChargeCalcResult(LedgerPricing.ScheduleChargeCalcResult scheduled) {
+        LedgerPricing.AutoCalcResult calc = scheduled.calc();
+        if (calc.active()) {
+            amount = calc.formattedAmount();
+            amountAutoCalculated = true;
+            String liveUnit = LedgerAnalytics.formatLiveUnitPrice(LedgerEntry.Category.CHARGE, amount, quantityText);
+            String prefix = scheduled.badgePrefix();
+            autoCalcBadgeOverride = liveUnit != null ? (prefix + " · " + liveUnit) : prefix;
+        } else if (amountAutoCalculated) {
+            amount = "";
+            amountAutoCalculated = false;
+            autoCalcBadgeOverride = null;
         }
     }
 
@@ -1271,9 +1521,11 @@ final class LedgerEditor {
                 pricing.valleyElecPrice(),
                 discountText);
         if (calc.totalQuantity() != null && calc.totalQuantity().signum() > 0) {
-            quantityText = LedgerPricing.plain(calc.totalQuantity());
+            if (activeSlot != KeypadSlot.QUANTITY) {
+                quantityText = LedgerPricing.plain(calc.totalQuantity());
+            }
         } else if (peakKwhText.isEmpty() && valleyKwhText.isEmpty()) {
-            if (chargeStartPctText.isEmpty() && chargeEndPctText.isEmpty()) {
+            if (chargeStartPctText.isEmpty() && chargeEndPctText.isEmpty() && activeSlot != KeypadSlot.QUANTITY) {
                 quantityText = "";
             }
             if (amountAutoCalculated) {
@@ -1288,8 +1540,14 @@ final class LedgerEditor {
             amountAutoCalculated = true;
             String liveUnit = LedgerAnalytics.formatLiveUnitPrice(LedgerEntry.Category.CHARGE, amount, quantityText);
             boolean both = !peakKwhText.isEmpty() && !valleyKwhText.isEmpty();
-            String prefix = both ? "峰谷算费" : (!valleyKwhText.isEmpty() ? "谷电算费" : "峰电算费");
+            String prefix = both
+                    ? (hasChargeTimeSpan() ? "跨峰谷时段算费" : "峰谷算费")
+                    : (!valleyKwhText.isEmpty() ? "谷电算费" : "峰电算费");
             autoCalcBadgeOverride = liveUnit != null ? (prefix + " · " + liveUnit) : prefix;
+        } else if (amountAutoCalculated) {
+            amount = "";
+            amountAutoCalculated = false;
+            autoCalcBadgeOverride = null;
         }
     }
 
@@ -1336,6 +1594,26 @@ final class LedgerEditor {
         }
     }
 
+    private String formatChargeScheduleStripText() {
+        if (fastCharge) {
+            return "快充/超充模式 · 不按家充峰谷时段拆算";
+        }
+        if (hasChargeTimeSpan()) {
+            LedgerPricing.TimeWindowOverlap overlap =
+                    LedgerPricing.computeWindowOverlap(chargeSpanStartMin, chargeSpanEndMin, pricing);
+            return "充电 " + LedgerPricing.formatTimeWindowCompact(chargeSpanStartMin, chargeSpanEndMin)
+                    + " · " + overlap.formatBreakdownCompact();
+        }
+        if (homeCharge) {
+            return "家充谷电 · 谷时 " + pricing.formatValleyWindowCompact();
+        }
+        String hm = when.format(HM_FMT);
+        if (pricing.isValleyTime(when)) {
+            return "按 " + hm + " 谷电时段 (" + pricing.formatValleyWindowCompact() + ")";
+        }
+        return "按 " + hm + " 峰电时段 (" + pricing.formatPeakWindowCompact() + ")";
+    }
+
     private void updateSlotTexts() {
         String displayAmt = amount.isEmpty() ? "0.00" : amount;
         amountView.setText(ui.activity.getString(R.string.ledger_display_amount, displayAmt));
@@ -1358,6 +1636,11 @@ final class LedgerEditor {
         }
 
         chargeRateSummaryView.setText(pricing.formatChargeSummary());
+        chargeScheduleTextView.setText(formatChargeScheduleStripText());
+        boolean spanActive = hasChargeTimeSpan() && !fastCharge;
+        chargeScheduleActionTag.setText(spanActive ? "改时段" : "设充电时段");
+        clearChargeSpanBtn.setVisibility(spanActive ? View.VISIBLE : View.GONE);
+
         VehicleStatus live = editorContext.liveVehicleStatus();
         if (!plugPrefillActive && live != null && live.electricPercent() != null
                 && live.electricPercent() >= 0 && live.electricPercent() <= 100) {
@@ -1512,6 +1795,9 @@ final class LedgerEditor {
             valleyKwhText = "";
             chargeStartPctText = "";
             chargeEndPctText = "";
+            chargeSpanStartMin = null;
+            chargeSpanEndMin = null;
+            peakValleyManualOverride = false;
             fuelStartPctText = "";
             fuelEndPctText = "";
             amountAutoCalculated = false;
