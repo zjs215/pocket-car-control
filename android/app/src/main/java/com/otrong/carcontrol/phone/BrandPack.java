@@ -24,7 +24,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                  String motion, String time, List<String> times, boolean hostObservedTime,
                  OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
-                 String changeNotes, String payloadSha256, VehicleType vehicleType) {
+                 String changeNotes, String payloadSha256, VehicleType vehicleType,
+                 boolean contentDescriptionFallback) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -49,6 +50,19 @@ record BrandPack(String id, String name, int version, String packageName, String
             Pattern.CASE_INSENSITIVE);
     private static final Pattern TIME_SUFFIX = Pattern.compile(" *(?:已?从车辆上?同步|更新)$");
     private static final Pattern DATED_SECONDS = Pattern.compile("(.* [0-9]{1,2}:[0-5][0-9]):([0-5][0-9])");
+    private static final Pattern EMBEDDED_TIME_CLAUSE = Pattern.compile(
+            "((?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|同步(?:于|时间)?[:：]?)\\s*"
+                    + "(?:(?:(?:昨天|yesterday)\\s*)?(?:(?:凌晨|上午|早上|中午|下午|傍晚|晚上)\\s*)?"
+                    + "[0-9]{1,2}:[0-5][0-9](?::[0-5][0-9])?(?:\\s*(?:AM|PM))?"
+                    + "|刚刚|[0-9]{1,4}\\s*(?:分钟前|分钟之前|分钟以前|小时前|小时之前|小时以前|天前|天之前|天以前)))",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMPOSITE_VEHICLE_TAIL = Pattern.compile(
+            "[，,]\\s*(?:续航|电量|油量|剩余电量|表显续航|(?:(?:车况|最后|上次)?更新(?:于|时间)?)|(?:同步(?:于|时间)?)|哨兵模式|打开).*");
+    private static final Pattern COMPOSITE_PURE_TELEMETRY_CLAUSE = Pattern.compile(
+            "^(?:续航\\s*[0-9]+(?:\\.[0-9]+)?\\s*(?:公里|km)|(?:剩余)?(?:电量|油量)\\s*[0-9]+(?:\\.[0-9]+)?\\s*%"
+                    + "|(?:(?:车况|最后|上次)?更新(?:于|时间)?[:：]?|同步(?:于|时间)?[:：]?).*"
+                    + "|打开.*|.*同步车况)$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern UNAVAILABLE = Pattern.compile(
             "未登录|登录已?失效|未选择车辆|无可用车辆|暂无车辆|无车辆|未绑定|离线|升级中|OTA|不可用|当前车辆不支持|车端已关闭数据分享|开启你的蔚来之旅|开启乐道之旅|开启您的爱车之旅|开启您的随车管家|绑定爱车并激活车控|暂时不支持此功能|维修中|开启您的爱车生活|车型适配中|开始探索红旗之旅");
 
@@ -72,7 +86,24 @@ record BrandPack(String id, String name, int version, String packageName, String
                 login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
                 motion, time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR, false);
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256, VehicleType vehicleType) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, vehicleType, false);
     }
 
     boolean isTwoWheel() {
@@ -253,6 +284,14 @@ record BrandPack(String id, String name, int version, String packageName, String
         boolean hostObservedTime = TIME_POLICY_HOST_OBSERVED.equals(timePolicy);
         List<String> times = resourceOrList(fields, "time", hostObservedTime);
         String time = times.isEmpty() ? "" : times.get(0);
+        boolean contentDescriptionFallback = false;
+        if (fields.has("contentDescriptionFallback")) {
+            Object rawFallback = fields.get("contentDescriptionFallback");
+            if (!(rawFallback instanceof Boolean flag)) {
+                throw new JSONException("无效字段 contentDescriptionFallback");
+            }
+            contentDescriptionFallback = flag;
+        }
         return new BrandPack(id, field(value, "name", "[^\\p{C}]{1,24}"), version, packageName,
                 field(value, "provider", "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"),
                 value.getLong("officialVersion"), field(value, "certificate", "[a-f0-9]{64}"), resource(value, "layout"),
@@ -262,7 +301,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
                 resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
-                vehicleType);
+                vehicleType, contentDescriptionFallback);
     }
 
     private static void validateTwoWheelActionRestrictions(
@@ -484,6 +523,11 @@ record BrandPack(String id, String name, int version, String packageName, String
                     candidate = candidate.minusDays(1);
                 }
                 stamp = candidate.toLocalDate() + " " + candidate.getHour() + ":" + clock.group(3);
+            } else if (contentDescriptionFallback) {
+                String embedded = extractEmbeddedTimestampClause(label);
+                if (!embedded.isEmpty() && !embedded.equals(label.trim())) {
+                    return normalizeTimestamp(embedded, now, zone, clock24);
+                }
             }
         }
         var datedSeconds = DATED_SECONDS.matcher(stamp);
@@ -496,9 +540,13 @@ record BrandPack(String id, String name, int version, String packageName, String
 
     VehicleStatus read(Function<String, String> text, Predicate<String> visible, Function<List<String>, Integer> progressPercent,
                        long now, ZoneId zone, boolean clock24) {
-        String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
+        String rawVehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
+        String vehicle = contentDescriptionFallback ? sanitizeCompositeVehicleName(rawVehicle) : rawVehicle;
         String rawStatus = text.apply(motion);
         String status = (rawStatus == null || isDashPlaceholder(rawStatus)) ? "" : rawStatus;
+        if (contentDescriptionFallback && isSharedCompositeMotionField()) {
+            status = sanitizeCompositeMotion(status);
+        }
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         boolean deepalMedium = "car_app_widget_medium".equals(layout);
         boolean zhijiNormal = "vehicle_widget_normal".equals(layout);
@@ -529,6 +577,12 @@ record BrandPack(String id, String name, int version, String packageName, String
             usedHostTime = true;
         } else {
             normalized = normalizeTimestamp(label, now, zone, clock24);
+            if (contentDescriptionFallback) {
+                String embeddedClause = extractEmbeddedTimestampClause(label);
+                if (!embeddedClause.isEmpty() && !embeddedClause.equals(label.trim())) {
+                    label = embeddedClause;
+                }
+            }
         }
         if (normalized == null) return VehicleStatus.EMPTY;
         String stamp = normalized.stamp();
@@ -763,9 +817,13 @@ record BrandPack(String id, String name, int version, String packageName, String
         if (!VehicleStatus.EMPTY.equals(read(text, visible, progressPercent, now, zone, clock24))) {
             return "";
         }
-        String vehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
+        String rawVehicle = vehicleName.isEmpty() ? "" : text.apply(vehicleName);
+        String vehicle = contentDescriptionFallback ? sanitizeCompositeVehicleName(rawVehicle) : rawVehicle;
         String rawStatus = text.apply(motion);
         String status = (rawStatus == null || isDashPlaceholder(rawStatus)) ? "" : rawStatus;
+        if (contentDescriptionFallback && isSharedCompositeMotionField()) {
+            status = sanitizeCompositeMotion(status);
+        }
         boolean tradCar = "widget_trad_car_4x2".equals(layout);
         if (owner != null && !visible.test(owner.panel())) return "owner_panel_hidden";
         if (owner != null && visible.test(owner.loading())) return "widget_loading";
@@ -934,5 +992,46 @@ record BrandPack(String id, String name, int version, String packageName, String
     private static WidgetReadings.Distance units(String text, String unit) {
         String safe = text == null ? "" : text.replace('\u00a0', ' ').trim();
         return new WidgetReadings.Distance(safe, safe.matches("[0-9]+") ? unit : "");
+    }
+
+    private boolean isSharedCompositeMotionField() {
+        return !motion.isEmpty()
+                && (times.contains(motion)
+                        || electrics.contains(motion)
+                        || batteries.contains(motion)
+                        || motion.equals(vehicleName));
+    }
+
+    static String extractEmbeddedTimestampClause(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        var matcher = EMBEDDED_TIME_CLAUSE.matcher(raw);
+        return matcher.find() ? matcher.group(1).trim() : "";
+    }
+
+    static String sanitizeCompositeVehicleName(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String trimmed = raw.trim();
+        var matcher = COMPOSITE_VEHICLE_TAIL.matcher(trimmed);
+        if (matcher.find()) {
+            return trimmed.substring(0, matcher.start()).trim();
+        }
+        return trimmed;
+    }
+
+    static String sanitizeCompositeMotion(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String trimmed = raw.trim();
+        if (!trimmed.contains("，") && !trimmed.contains(",")) return trimmed;
+        String[] parts = trimmed.split("[，,]");
+        boolean hasCompositeTelemetry = COMPOSITE_VEHICLE_TAIL.matcher(trimmed).find();
+        List<String> kept = new ArrayList<>();
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i].trim();
+            if (part.isEmpty()) continue;
+            if (i == 0 && hasCompositeTelemetry) continue;
+            if (COMPOSITE_PURE_TELEMETRY_CLAUSE.matcher(part).matches()) continue;
+            kept.add(part);
+        }
+        return String.join(" · ", kept);
     }
 }

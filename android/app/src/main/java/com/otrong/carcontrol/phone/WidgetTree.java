@@ -183,7 +183,8 @@ final class WidgetTree {
         if (view instanceof ProgressBar bar) return bar.isIndeterminate();
         if (view instanceof TextView) {
             String entry = resource(view);
-            if (java.util.Objects.equals(config.time, entry)
+            if (config.contentDescriptionFallback
+                    || java.util.Objects.equals(config.time, entry)
                     || java.util.Objects.equals(config.motion, entry)
                     || (config.pack != null && config.pack.times().contains(entry))) {
                 return isTimeLoadingText(text(view));
@@ -559,7 +560,19 @@ final class WidgetTree {
                 && isAnimatedLoadingDrawable(iv.getDrawable())) {
             return true;
         }
+        if (config.contentDescriptionFallback) {
+            View labelNode = (model.labelView() == null || model.labelView().isEmpty())
+                    ? slot : named(slot, model.labelView());
+            if (isSlotActionLoadingText(text(labelNode))) {
+                return true;
+            }
+        }
         return false;
+    }
+
+    static boolean isSlotActionLoadingText(String raw) {
+        return raw != null && raw.trim().matches(
+                "(?i)^(处理中|执行中|加载中|请求中|指令发送中|指令下发中|正在刷新|正在刷新车况|refreshing|loading)$");
     }
 
     private WidgetReadings.Energy energy(View root, String containerName, String barName) {
@@ -919,7 +932,8 @@ final class WidgetTree {
     }
 
     String liVehicle(View root) {
-        return text(named(root, config.mileageValue));
+        String raw = text(named(root, config.mileageValue));
+        return config.contentDescriptionFallback ? BrandPack.sanitizeCompositeVehicleName(raw) : raw;
     }
 
     private String liLabel(View slot, String name) {
@@ -1348,7 +1362,15 @@ final class WidgetTree {
     }
 
     private String text(View view) {
-        return view instanceof TextView text && text.getText() != null ? text.getText().toString().trim() : "";
+        if (view instanceof TextView tv) {
+            CharSequence raw = tv.getText();
+            String plain = raw == null ? "" : raw.toString().trim();
+            if (!plain.isEmpty()) return plain;
+            if (config.contentDescriptionFallback) {
+                return description(tv);
+            }
+        }
+        return "";
     }
 
     private View named(View root, String name) {
