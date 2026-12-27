@@ -142,12 +142,18 @@ final class LynkKeyAutomation {
     }
 
     String carAudioAddress() {
-        return GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        String direct = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        if (!direct.isEmpty()) return direct;
+        return TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.LYNKCO).address();
     }
 
     String carAudioName() {
-        String raw = prefs.getString(CAR_AUDIO_NAME, "");
-        return raw == null ? "" : raw.trim();
+        String directAddr = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        if (!directAddr.isEmpty()) {
+            String raw = prefs.getString(CAR_AUDIO_NAME, "");
+            return raw == null ? "" : raw.trim();
+        }
+        return TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.LYNKCO).name();
     }
 
     enum ProposalLinkDecision {
@@ -235,6 +241,12 @@ final class LynkKeyAutomation {
         String history = prefs.getString(REVIEWED_HISTORY, "");
         String audioAddr = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
         String audioName = prefs.getString(CAR_AUDIO_NAME, "");
+        if (audioAddr.isEmpty()) {
+            TopHeaderAndCarAudioPolicy.CarAudioBinding inherited =
+                    TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.LYNKCO);
+            audioAddr = inherited.address();
+            audioName = inherited.name();
+        }
         GenericKeyProfile.MatchMode explicit = readPickerMatchMode(prefs);
         GenericKeyProfile.MatchMode mode = explicit != null ? explicit : defaultPickerMatchMode(name, addr);
         return new GenericKeyProfile(
@@ -618,6 +630,8 @@ final class LynkKeyAutomation {
             if (app.washMode != null) app.washMode.clear();
         }
         editor.apply();
+        TopHeaderAndCarAudioPolicy.syncFromBrandKeySave(
+                prefs, app.activeVehicleId(), BrandConfig.LYNKCO, mapped.carAudioAddress(), mapped.carAudioName());
         GalaxyLiveIsland.cancel(app);
         if (!sameVehicle) unlockProfiles().clearPocketUnlock();
         link.clear();

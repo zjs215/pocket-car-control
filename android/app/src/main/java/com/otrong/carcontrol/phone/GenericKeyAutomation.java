@@ -187,8 +187,14 @@ final class GenericKeyAutomation {
         String uuid = source.getString(KEY_SERVICE_UUID, "");
         int mfgId = source.getInt(KEY_MANUFACTURER_ID, GenericKeyProfile.NO_MANUFACTURER_ID);
         String confirmed = source.getString(KEY_CONFIRMED_ADDRESSES, "");
-        String carAudioAddr = source.getString(KEY_CAR_AUDIO_ADDRESS, "");
+        String carAudioAddr = GenericKeyProfile.normalizeMac(source.getString(KEY_CAR_AUDIO_ADDRESS, ""));
         String carAudioName = source.getString(KEY_CAR_AUDIO_NAME, "");
+        if (carAudioAddr.isEmpty()) {
+            TopHeaderAndCarAudioPolicy.CarAudioBinding inherited =
+                    TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(source, null);
+            carAudioAddr = inherited.address();
+            carAudioName = inherited.name();
+        }
         return new GenericKeyProfile(
                 address,
                 name,
@@ -509,6 +515,8 @@ final class GenericKeyAutomation {
             if (app.washMode != null) app.washMode.clear();
         }
         editor.apply();
+        TopHeaderAndCarAudioPolicy.syncFromBrandKeySave(
+                prefs, app.activeVehicleId(), app.brand, updatedProfile.carAudioAddress(), updatedProfile.carAudioName());
         GalaxyLiveIsland.cancel(app);
         if (!keepActionToggles) {
             unlockProfiles().clearPocketUnlock();

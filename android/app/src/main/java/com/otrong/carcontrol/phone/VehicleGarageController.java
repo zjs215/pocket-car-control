@@ -50,6 +50,7 @@ final class VehicleGarageController {
     interface Host {
         void switchToVehicle(String vehicleId);
         void openBrandCenterForNewVehicle();
+        void openBrandCenterForActiveVehicle();
         void openCustomImageAndDialStudioForVehicle(String vehicleId);
         void bindOrRebindWidgetForVehicle(String vehicleId);
         Drawable brandIcon(BrandConfig brand);
@@ -991,6 +992,32 @@ final class VehicleGarageController {
                     host.bindOrRebindWidgetForVehicle(target.vehicleId());
                 }), 8);
 
+        TopHeaderAndCarAudioPolicy.CarAudioBinding initialCarAudio = app.carAudioForVehicle(target.vehicleId());
+        final String[] carAudioSubtitleHolder = {initialCarAudio.garageRowSubtitle()};
+        final View[] carAudioRowRef = new View[1];
+        carAudioRowRef[0] = buildSheetActionRow(
+                "关联车载多媒体蓝牙",
+                carAudioSubtitleHolder[0],
+                () -> showVehicleCarAudioPickerDialog(target, updated -> {
+                    carAudioSubtitleHolder[0] = updated.garageRowSubtitle();
+                    if (carAudioRowRef[0] instanceof ViewGroup group && group.getChildCount() > 0
+                            && group.getChildAt(0) instanceof ViewGroup copyCol && copyCol.getChildCount() > 1
+                            && copyCol.getChildAt(1) instanceof TextView subTv) {
+                        subTv.setText(carAudioSubtitleHolder[0]);
+                    }
+                }));
+        ui.add(box, carAudioRowRef[0], 8);
+
+        if (target.active()) {
+            ui.add(box, buildSheetActionRow(
+                    "车辆品牌与在线适配包",
+                    target.brandDisplayName() + "（" + target.packBadgeText() + "）· 点击切换品牌或更新适配包",
+                    () -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        host.openBrandCenterForActiveVehicle();
+                    }), 8);
+        }
+
         if (target.active() && target.widgetBound()
                 && (app.boundVehiclesForBrand(target.brandId()).size() >= 2
                         || (target.protection() != null && target.protection().warning()))) {
@@ -1072,6 +1099,51 @@ final class VehicleGarageController {
         holder[0] = dialogs.builder()
                 .setTitle("车辆设置 · " + target.displayName())
                 .setView(scroll)
+                .show();
+    }
+
+    private void showVehicleCarAudioPickerDialog(
+            GarageVehicleCardModel target,
+            java.util.function.Consumer<TopHeaderAndCarAudioPolicy.CarAudioBinding> onUpdated) {
+        if (!GenericKeyCarAudioMonitor.canConnectBluetooth(activity)) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                activity.requestPermissions(
+                        new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},
+                        SmartVehicleAlerts.LOW_BATTERY_ALERT_NOTIFICATION_ID);
+            }
+            host.toast("请先授予附近设备（蓝牙连接）权限后再选择车载蓝牙");
+            return;
+        }
+        TopHeaderAndCarAudioPolicy.CarAudioBinding current = app.carAudioForVehicle(target.vehicleId());
+        List<GenericKeyCarAudioMonitor.BondedCandidate> candidates =
+                GenericKeyCarAudioMonitor.listBondedCarAudioCandidates(activity);
+        List<String> labels = new ArrayList<>(candidates.size() + 1);
+        labels.add("不指定 / 清除关联（恢复自动识别）");
+        int checked = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            GenericKeyCarAudioMonitor.BondedCandidate c = candidates.get(i);
+            labels.add(c.displayLabel());
+            if (current.isBound() && current.address().equalsIgnoreCase(c.address())) {
+                checked = i + 1;
+            }
+        }
+        dialogs.builder()
+                .setTitle(target.displayName() + " · 车载多媒体蓝牙")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                    TopHeaderAndCarAudioPolicy.CarAudioBinding saved;
+                    if (which <= 0) {
+                        saved = app.setUnifiedCarAudioForVehicle(target.vehicleId(), "", "");
+                        host.toast("已清除「" + target.displayName() + "」车载蓝牙关联");
+                    } else {
+                        GenericKeyCarAudioMonitor.BondedCandidate picked = candidates.get(which - 1);
+                        saved = app.setUnifiedCarAudioForVehicle(target.vehicleId(), picked.address(), picked.name());
+                        host.toast("已关联车载蓝牙：" + saved.shortDisplayTitle() + "（蓝牙钥匙与离车守护已同步）");
+                    }
+                    if (onUpdated != null) onUpdated.accept(saved);
+                    host.onGarageStateMutated(false);
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
                 .show();
     }
 

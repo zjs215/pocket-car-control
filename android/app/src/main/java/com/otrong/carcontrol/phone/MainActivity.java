@@ -197,6 +197,8 @@ public final class MainActivity extends Activity {
     private LinearLayout vehicleHeaderBar;
     private View vehicleHeaderDivider;
     private Drawable homeBrandChevron;
+    private TextView headerKeepAliveCapsule;
+    private TopHeaderAndCarAudioPolicy.HealthSummary lastHeaderHealthSummary;
     private ImageButton headerSettingsButton;
     private ThemeStyles.Palette activeHeaderPalette;
     private Boolean lastAppliedHeaderLightBars;
@@ -303,6 +305,10 @@ public final class MainActivity extends Activity {
             }
             @Override public void openBrandCenterForNewVehicle() {
                 pendingAddNewVehicleFromGarage = true;
+                MainActivity.this.chooseBrand();
+            }
+            @Override public void openBrandCenterForActiveVehicle() {
+                pendingAddNewVehicleFromGarage = false;
                 MainActivity.this.chooseBrand();
             }
             @Override public void openCustomImageAndDialStudioForVehicle(String vehicleId) {
@@ -754,7 +760,9 @@ public final class MainActivity extends Activity {
         app.syncNotificationListener();
         if (app.xiaomiRearCard() != null) app.xiaomiRearCard().onHostResumed(this::updateScreen);
         if (app.link != null) app.link.onHostUiForeground();
-        showBrandIcon(homeBrand, app.brand, 22);
+        if (vehicleNameText != null) showBrandIcon(vehicleNameText, app.brand, 20);
+        if (homeBrand != null) showBrandIcon(homeBrand, app.brand, 22);
+        refreshTopHeaderKeepAliveCapsule();
         settingsController.updateSettingsSummary();
         settingsController.applyRecentTaskVisibility(app.hideFromRecents());
         voiceSection.updateVoiceControls();
@@ -982,35 +990,57 @@ public final class MainActivity extends Activity {
         LinearLayout vehicleHeader = row();
         vehicleHeaderBar = vehicleHeader;
         vehicleHeader.setPadding(horizontal, dp(10), horizontal, dp(6));
-        vehicleNameText = text(app.vehicleName(), 21, INK, true);
+        FrameLayout leftGarageSlot = new FrameLayout(this);
+        vehicleNameText = text(
+                TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleTitle(app.needsBrandSelection(), app.vehicleName()),
+                17, INK, true);
         vehicleNameText.setSingleLine(true);
         vehicleNameText.setEllipsize(TextUtils.TruncateAt.END);
         vehicleNameText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        vehicleNameText.setPaddingRelative(dp(11), 0, dp(10), 0);
         vehicleNameText.setFocusable(true);
-        vehicleNameText.setContentDescription("当前车辆：" + app.vehicleName() + "，点击打开我的车库");
-        vehicleNameText.setOnClickListener(v -> {
-            if (vehicleGarage != null) vehicleGarage.showGarageManagerDialog();
-        });
-        vehicleHeader.addView(vehicleNameText, new LinearLayout.LayoutParams(0, dp(44), 1));
-        String brandLabel = app.brand == BrandConfig.GEELY ? "吉利" : app.brand.name;
-        homeBrand = text(brandLabel, 13, INK, true);
-        homeBrand.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        homeBrand.setSingleLine(true);
-        homeBrand.setPaddingRelative(dp(11), 0, dp(9), 0);
-        homeBrand.setContentDescription("车辆品牌：" + app.brand.name + "，点击切换");
-        homeBrand.setFocusable(true);
         Drawable brandChevron = getDrawable(R.drawable.ic_chevron_down);
         if (brandChevron != null) {
             Drawable trailing = brandChevron.mutate();
             trailing.setBounds(0, 0, dp(13), dp(13));
-            homeBrand.setCompoundDrawablesRelative(null, null, trailing, null);
+            vehicleNameText.setCompoundDrawablesRelative(null, null, trailing, null);
             homeBrandChevron = trailing;
         }
-        MiuixUiPrimitives.attachSpringPress(homeBrand);
-        homeBrand.setOnClickListener(view -> chooseBrand());
-        LinearLayout.LayoutParams brandBounds = new LinearLayout.LayoutParams(-2, dp(38));
-        brandBounds.setMarginStart(dp(6));
-        vehicleHeader.addView(homeBrand, brandBounds);
+        showBrandIcon(vehicleNameText, app.brand, 20);
+        vehicleNameText.setContentDescription(
+                TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleAccessibilityLabel(
+                        app.needsBrandSelection(), app.brand.name, app.vehicleName(), app.boundVehicles().size()));
+        MiuixUiPrimitives.attachSpringPress(vehicleNameText);
+        vehicleNameText.setOnClickListener(v -> {
+            if (TopHeaderAndCarAudioPolicy.resolveTopCapsuleTarget(app.needsBrandSelection())
+                    == TopHeaderAndCarAudioPolicy.TopCapsuleTarget.BRAND_CENTER) {
+                pendingAddNewVehicleFromGarage = false;
+                chooseBrand();
+            } else if (vehicleGarage != null) {
+                vehicleGarage.showGarageManagerDialog();
+            }
+        });
+        leftGarageSlot.addView(vehicleNameText,
+                new FrameLayout.LayoutParams(-2, dp(40), Gravity.START | Gravity.CENTER_VERTICAL));
+        vehicleHeader.addView(leftGarageSlot, new LinearLayout.LayoutParams(0, dp(44), 1));
+
+        String brandLabel = app.brand == BrandConfig.GEELY ? "吉利" : app.brand.name;
+        homeBrand = text(brandLabel, 13, INK, true);
+        homeBrand.setVisibility(
+                TopHeaderAndCarAudioPolicy.shouldShowSeparateRightBrandCapsule() ? View.VISIBLE : View.GONE);
+        vehicleHeader.addView(homeBrand, new LinearLayout.LayoutParams(-2, dp(38)));
+
+        headerKeepAliveCapsule = text("保活待优化", 12, INK, true);
+        headerKeepAliveCapsule.setGravity(Gravity.CENTER);
+        headerKeepAliveCapsule.setSingleLine(true);
+        headerKeepAliveCapsule.setPaddingRelative(dp(11), 0, dp(11), 0);
+        headerKeepAliveCapsule.setFocusable(true);
+        headerKeepAliveCapsule.setVisibility(View.GONE);
+        MiuixUiPrimitives.attachSpringPress(headerKeepAliveCapsule);
+        headerKeepAliveCapsule.setOnClickListener(v -> showKeepAliveHealthSheet());
+        LinearLayout.LayoutParams healthBounds = new LinearLayout.LayoutParams(-2, dp(36));
+        healthBounds.setMarginStart(dp(6));
+        vehicleHeader.addView(headerKeepAliveCapsule, healthBounds);
 
         headerSettingsButton = addHeaderIcon(
                 vehicleHeader, R.drawable.ic_settings, "设置", () -> setSettingsOpen(true), true);
@@ -1622,17 +1652,26 @@ public final class MainActivity extends Activity {
             float scale = MiuixUiPrimitives.headerTitleScale(fraction);
             vehicleNameText.setPivotX(vehicleNameText.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
                     ? vehicleNameText.getWidth() : 0f);
-            vehicleNameText.setPivotY(vehicleNameText.getHeight() > 0 ? vehicleNameText.getHeight() / 2f : dp(22));
+            vehicleNameText.setPivotY(vehicleNameText.getHeight() > 0 ? vehicleNameText.getHeight() / 2f : dp(20));
             vehicleNameText.setScaleX(scale);
             vehicleNameText.setScaleY(scale);
             vehicleNameText.setTextColor(headerInk);
-        }
-        if (homeBrand != null) {
-            homeBrand.setTextColor(headerInk);
             if (homeBrandChevron != null) {
                 homeBrandChevron.setTint(headerMuted);
             }
+            vehicleNameText.setBackground(ui.squircle(pillFill, pillStroke, 20));
+        }
+        if (homeBrand != null) {
+            homeBrand.setTextColor(headerInk);
             homeBrand.setBackground(ui.squircle(pillFill, pillStroke, 20));
+        }
+        if (headerKeepAliveCapsule != null) {
+            boolean dayHeader = !photoScrim && MiuixUiPrimitives.isDayPalette(activeHeaderPalette);
+            int amberFill = dayHeader ? 0x24D97706 : 0x38F59E0B;
+            int amberStroke = dayHeader ? 0x45D97706 : 0x52FBBF24;
+            int amberText = dayHeader ? 0xFFB45309 : 0xFFFFCA68;
+            headerKeepAliveCapsule.setTextColor(amberText);
+            headerKeepAliveCapsule.setBackground(ui.squircle(amberFill, amberStroke, 18));
         }
         if (headerSettingsButton != null) {
             headerSettingsButton.setImageTintList(android.content.res.ColorStateList.valueOf(headerInk));
@@ -1691,6 +1730,121 @@ public final class MainActivity extends Activity {
                     : (activeHeaderPalette != null ? rootBg : PhoneUiKit.BG);
             ThemeStyles.applySystemBars(getWindow(), barColor, lightBars);
         }
+    }
+
+    private TopHeaderAndCarAudioPolicy.HealthSummary computeKeepAliveHealthSummary() {
+        boolean hasVehicle = !app.needsBrandSelection()
+                && app.widgets != null
+                && app.widgets.primary() != null;
+        boolean wearActive = app.hasService() || app.wearServiceEnabled();
+        boolean backgroundActive = hasVehicle || wearActive || app.wantsAnyKeyMonitoring();
+        boolean batteryExempt = VendorKeepAlive.isIgnoringBatteryOptimizations(this);
+        String officialName = app.brand.appName.isEmpty() ? app.brand.name : app.brand.appName;
+        boolean officialRestricted = VendorKeepAlive.shouldShowOfficialAppBatteryHint(
+                hasVehicle && (app.isArmed() || wearActive || app.wantsAnyKeyMonitoring()),
+                app.isArmed() || wearActive || app.wantsAnyKeyMonitoring(),
+                app.brand.readOnly(),
+                VendorKeepAlive.isInstalledPackageBatteryRestricted(this, app.brand.packageName));
+        boolean wearNotifBlocked = VendorKeepAlive.isWearNotificationBlocked(this, wearActive);
+        boolean voiceMissing = (app.voiceEnabled() || app.oppoEnabled())
+                && !MiHomeNotificationListener.hasAccess(this);
+        boolean recentReclaim = !app.activeReclaimBanner().isEmpty();
+        return TopHeaderAndCarAudioPolicy.evaluateKeepAliveHealth(
+                backgroundActive,
+                batteryExempt,
+                officialRestricted,
+                officialName,
+                wearNotifBlocked,
+                voiceMissing,
+                recentReclaim);
+    }
+
+    private void refreshTopHeaderKeepAliveCapsule() {
+        if (headerKeepAliveCapsule == null) return;
+        TopHeaderAndCarAudioPolicy.HealthSummary summary = computeKeepAliveHealthSummary();
+        this.lastHeaderHealthSummary = summary;
+        if (!summary.visible()) {
+            headerKeepAliveCapsule.setVisibility(View.GONE);
+            return;
+        }
+        headerKeepAliveCapsule.setText(summary.capsuleLabel());
+        headerKeepAliveCapsule.setContentDescription(
+                "后台与控车保活体检：" + summary.issues().size() + " 项待优化，点击查看一键设置");
+        headerKeepAliveCapsule.setVisibility(View.VISIBLE);
+    }
+
+    private void showKeepAliveHealthSheet() {
+        TopHeaderAndCarAudioPolicy.HealthSummary summary = computeKeepAliveHealthSummary();
+        this.lastHeaderHealthSummary = summary;
+        if (!summary.visible()) {
+            refreshTopHeaderKeepAliveCapsule();
+            toast("当前后台保活与权限状态全部正常");
+            return;
+        }
+        ScrollView sheetScroll = new ScrollView(dialogs.context());
+        sheetScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout box = ui.column();
+        box.setPadding(dp(20), dp(8), dp(20), dp(14));
+        sheetScroll.addView(box, new ScrollView.LayoutParams(-1, -2));
+
+        ui.add(box, ui.text(
+                "检出以下后台权限或省电限制可能影响锁屏静默控车、无感钥匙或穿戴连接，全部完成后顶栏提示将自动隐藏：",
+                13, MUTED, false), 0);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
+        String officialName = app.brand.appName.isEmpty() ? app.brand.name : app.brand.appName;
+        String officialPkg = app.brand.packageName;
+
+        for (int i = 0; i < summary.issues().size(); i++) {
+            TopHeaderAndCarAudioPolicy.HealthIssue issue = summary.issues().get(i);
+            LinearLayout card = ui.row();
+            card.setPadding(dp(13), dp(12), dp(13), dp(12));
+            ui.bindSurface(card, PhoneUiKit.CONTROL, 16);
+
+            LinearLayout copy = ui.column();
+            ui.add(copy, ui.text(issue.title(), 15, INK, true), 0);
+            ui.add(copy, ui.text(issue.subtitle(), 12, MUTED, false), 2);
+            card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            Button fixBtn = button(issue.actionLabel(), () -> {
+                if (holder[0] != null) holder[0].dismiss();
+                switch (issue.kind()) {
+                    case HOST_BATTERY_RESTRICTED ->
+                            VendorKeepAlive.requestIgnoreBatteryOptimizations(this, this::toast);
+                    case OFFICIAL_APP_BATTERY_RESTRICTED -> {
+                        if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS
+                                && officialPkg != null && !officialPkg.trim().isEmpty()) {
+                            VendorKeepAlive.openXiaomiPermissionsEditorForPackage(
+                                    this, officialPkg, officialName, this::toast);
+                        } else {
+                            VendorKeepAlive.openPackageApplicationDetails(
+                                    this, officialPkg, officialName, this::toast);
+                        }
+                    }
+                    case WEAR_NOTIFICATION_BLOCKED ->
+                            VendorKeepAlive.openAppNotificationSettings(this, this::toast);
+                    case VOICE_NOTIFICATION_ACCESS_MISSING ->
+                            runtimeLogs.openNotificationAccess();
+                    case RECENT_SYSTEM_RECLAIM ->
+                            runtimeLogs.showBatteryGuide();
+                }
+            });
+            fixBtn.setActivated(true);
+            fixBtn.setSingleLine(true);
+            fixBtn.setTextSize(12.5f);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
+            btnLp.setMarginStart(dp(10));
+            card.addView(fixBtn, btnLp);
+            ui.add(box, card, i == 0 ? 12 : 8);
+        }
+
+        holder[0] = dialogs.builder()
+                .setTitle("后台与控车保活体检")
+                .setView(sheetScroll)
+                .setNeutralButton("后台运行设置", (d, w) -> setSettingsOpen(true))
+                .setNegativeButton("稍后", null)
+                .show();
     }
 
     private void addHomeFeature(HomeFeature feature, View card) {
@@ -1874,8 +2028,14 @@ public final class MainActivity extends Activity {
         String officialVehicleName = antiCrossover.allowCacheWrite() ? rawOfficialVehicleName : "";
         String resolvedHeaderTitle = PhoneCockpitCard.resolveCockpitTitle(
                 app.brand, app.vehicleName(), officialVehicleName);
-        vehicleNameText.setText(resolvedHeaderTitle);
-        vehicleNameText.setContentDescription("当前车辆：" + resolvedHeaderTitle + "，点击打开我的车库");
+        String capsuleTitle = TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleTitle(
+                app.needsBrandSelection(), resolvedHeaderTitle);
+        vehicleNameText.setText(capsuleTitle);
+        showBrandIcon(vehicleNameText, app.brand, 20);
+        vehicleNameText.setContentDescription(
+                TopHeaderAndCarAudioPolicy.formatTopGarageCapsuleAccessibilityLabel(
+                        app.needsBrandSelection(), app.brand.name, resolvedHeaderTitle, app.boundVehicles().size()));
+        refreshTopHeaderKeepAliveCapsule();
         settingsController.updateVehicleNameSetting(app.vehicleName());
         boolean prefersCockpit = PhoneCockpitCard.isNativeCockpitPreferred(homeDisplay);
         boolean rearStageAvailable = app.xiaomiRearCard() != null && app.xiaomiRearCard().shouldShowStageThirdPage();
