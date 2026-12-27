@@ -540,7 +540,8 @@ final class BluetoothKeyPanelController {
             }
             information.setVisibility(!collapsed && (bound || !detail.isEmpty()) ? View.VISIBLE : View.GONE);
             String officialAppName = app.brand.appName.isEmpty() ? app.brand.name : app.brand.appName;
-            boolean showOfficialHint = VendorKeepAlive.shouldShowOfficialAppBatteryHint(
+            boolean showOfficialHint = !TopHeaderAndCarAudioPolicy.shouldSuppressCardLevelDuplicateBatteryBanners()
+                    && VendorKeepAlive.shouldShowOfficialAppBatteryHint(
                     bound && (monitoring || unlockOn || lockOn),
                     app.isArmed(),
                     app.brand.readOnly(),

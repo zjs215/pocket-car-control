@@ -624,12 +624,13 @@ final class WearableSectionController {
         }
 
         boolean wearActive = serviceRunning || app.wearServiceEnabled();
+        boolean suppressCardBanners = TopHeaderAndCarAudioPolicy.shouldSuppressCardLevelDuplicateBatteryBanners();
         notificationKeepAliveHint.setVisibility(
-                VendorKeepAlive.isWearNotificationBlocked(activity, wearActive)
+                (!suppressCardBanners && VendorKeepAlive.isWearNotificationBlocked(activity, wearActive))
                         ? View.VISIBLE : View.GONE);
         boolean batteryExempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
         VendorKeepAlive.RomFamily currentRom = VendorKeepAlive.currentRomFamily();
-        String keepAliveLabel = VendorKeepAlive.wearableKeepAliveHintLabel(
+        String keepAliveLabel = suppressCardBanners ? "" : VendorKeepAlive.wearableKeepAliveHintLabel(
                 serviceRunning, batteryExempt,
                 currentRom, app.vendorKeepAliveConfirmed(currentRom));
         if (!keepAliveLabel.isEmpty()) {
@@ -639,7 +640,7 @@ final class WearableSectionController {
             batteryKeepAliveHint.setVisibility(View.GONE);
         }
         String officialAppName = app.brand.appName.isEmpty() ? app.brand.name : app.brand.appName;
-        boolean showOfficialHint = VendorKeepAlive.shouldShowOfficialAppBatteryHint(
+        boolean showOfficialHint = !suppressCardBanners && VendorKeepAlive.shouldShowOfficialAppBatteryHint(
                 wearActive,
                 app.isArmed(),
                 app.brand.readOnly(),

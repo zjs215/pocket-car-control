@@ -523,6 +523,42 @@ public final class GarageApp extends Application {
         }
     }
 
+    TopHeaderAndCarAudioPolicy.CarAudioBinding carAudioForVehicle(String targetVehicleId) {
+        String resolvedId = (targetVehicleId == null || targetVehicleId.isBlank())
+                ? activeVehicleId()
+                : targetVehicleId.trim();
+        if (resolvedId.isEmpty()) return TopHeaderAndCarAudioPolicy.CarAudioBinding.EMPTY;
+        boolean isActive = resolvedId.equals(activeVehicleId());
+        VehicleProfile target = vehicleProfiles == null ? null : vehicleProfiles.getVehicle(resolvedId);
+        BrandConfig targetBrand = isActive
+                ? brand
+                : (target == null ? brand : findBrandConfigById(target.brandId()));
+        return TopHeaderAndCarAudioPolicy.resolveForVehicle(prefs, resolvedId, targetBrand, isActive);
+    }
+
+    TopHeaderAndCarAudioPolicy.CarAudioBinding setUnifiedCarAudioForVehicle(
+            String targetVehicleId,
+            String rawAddress,
+            String rawName) {
+        String resolvedId = (targetVehicleId == null || targetVehicleId.isBlank())
+                ? activeVehicleId()
+                : targetVehicleId.trim();
+        if (resolvedId.isEmpty()) return TopHeaderAndCarAudioPolicy.CarAudioBinding.EMPTY;
+        boolean isActive = resolvedId.equals(activeVehicleId());
+        VehicleProfile target = vehicleProfiles == null ? null : vehicleProfiles.getVehicle(resolvedId);
+        BrandConfig targetBrand = isActive
+                ? brand
+                : (target == null ? brand : findBrandConfigById(target.brandId()));
+        TopHeaderAndCarAudioPolicy.CarAudioBinding saved = TopHeaderAndCarAudioPolicy.writeForVehicle(
+                prefs, resolvedId, targetBrand, isActive, rawAddress, rawName);
+        if (isActive) {
+            if (genericKey != null) genericKey.recheckMonitoring();
+            if (smartAlerts != null) smartAlerts.syncManifestReceiver();
+        }
+        changed();
+        return saved;
+    }
+
     private Set<Integer> collectSiblingBoundWidgetIds(String targetBrandId, String excludeVehicleId) {
         if (vehicleProfiles == null || targetBrandId == null || targetBrandId.isBlank()) return Set.of();
         java.util.LinkedHashSet<Integer> ids = new java.util.LinkedHashSet<>();

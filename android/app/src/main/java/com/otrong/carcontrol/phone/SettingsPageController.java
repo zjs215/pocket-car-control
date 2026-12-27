@@ -286,14 +286,12 @@ final class SettingsPageController {
         ui.add(fields, ui.text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 13, PhoneUiKit.MUTED, false), 0);
         LinearLayout vehicle = ui.addSettingsGroup(fields, "车辆", 12);
-        garageManageSetting = ui.addSettingsRow(vehicle, VehicleGarageController.GARAGE_TITLE,
+        garageManageSetting = ui.addSettingsRow(vehicle, "我的车库与车辆档案",
                 host.garageSettingsSubtitle(), host::openVehicleGarage);
-        brandSetting = ui.addSettingsRow(vehicle, "车辆品牌", app.brand.name, host::chooseBrand);
-        vehicleNameSetting = ui.addSettingsRow(vehicle, "车辆名称", app.vehicleName(), this::editVehicleName);
-        widgetManageSetting = ui.addSettingsRow(vehicle, "官方小组件", "", this::showWidgetManagement);
         smartAlertsSetting = ui.addSettingsRow(vehicle, "智能离车守护", "",
                 () -> app.smartAlerts().showSettingsDialog(activity, dialogs, ui, this::updateSettingsSummary));
-        ui.addSettingsRow(vehicle, "适配快照与探测沙盒", "导出组件快照或采集未收录品牌", this::showSnapshotAndSandboxMenu);
+        brandSetting = ui.addSettingsRow(vehicle, "品牌中心与适配沙盒",
+                app.brand.name + " · 在线包更新、新品牌申请与探测", this::showSnapshotAndSandboxMenu);
 
         LinearLayout appearance = ui.addSettingsGroup(fields, "外观", 12);
         phoneThemeSetting = ui.addSettingsRow(appearance, "手机主题", "", host::openPhoneTheme);
@@ -579,20 +577,22 @@ final class SettingsPageController {
             garageManageSetting.setText(host.garageSettingsSubtitle());
         }
         if (brandSetting != null) {
-            brandSetting.setText(app.brand.name);
+            brandSetting.setText(app.brand.name + " · 在线包更新、新品牌申请与探测");
+            host.showBrandIcon(brandSetting, app.brand, 20);
         }
         if (vehicleNameSetting != null) {
             vehicleNameSetting.setText(app.vehicleName());
         }
-        host.showBrandIcon(brandSetting, app.brand, 20);
         if (smartAlertsSetting != null && app.smartAlerts() != null) {
             smartAlertsSetting.setText(app.smartAlerts().settingsSubtitle());
         }
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
-        widgetManageSetting.setText(app.needsBrandSelection() ? "请先选择车辆品牌"
-                : card == null ? "未添加"
-                : app.widgets.needsConfiguration(card) ? "待配置"
-                : app.widgets.canConfigure(card) ? "配置或重新绑定" : "重新绑定");
+        if (widgetManageSetting != null) {
+            widgetManageSetting.setText(app.needsBrandSelection() ? "请先选择车辆品牌"
+                    : card == null ? "未添加"
+                    : app.widgets.needsConfiguration(card) ? "待配置"
+                    : app.widgets.canConfigure(card) ? "配置或重新绑定" : "重新绑定");
+        }
         refreshLauncherIconTitle();
         boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
@@ -693,7 +693,11 @@ final class SettingsPageController {
     }
 
     private void showSnapshotAndSandboxMenu() {
-        if (probeSandbox == null) return;
+        String brandCenterLabel = "品牌中心（切换品牌 / 更新在线适配包）";
+        if (probeSandbox == null) {
+            host.chooseBrand();
+            return;
+        }
         boolean hasActiveBrand = !app.needsBrandSelection() && app.widgets != null && app.widgets.primary() != null;
         String activeLabel = hasActiveBrand
                 ? "导出" + app.brand.name + "当前小组件快照"
@@ -703,10 +707,11 @@ final class SettingsPageController {
                 ? "未收录品牌探测沙盒（进行中）"
                 : "未收录品牌探测沙盒";
         dialogs.builder()
-                .setTitle("适配快照与探测沙盒")
-                .setItems(new String[]{activeLabel, adaptFlowLabel, sandboxLabel}, (dialog, which) -> {
-                    if (which == 0) probeSandbox.openActiveBrandSnapshot();
-                    else if (which == 1) probeSandbox.openFeedback(FeedbackUploader.Category.BRAND_ADAPT, "");
+                .setTitle("品牌中心与适配沙盒")
+                .setItems(new String[]{brandCenterLabel, activeLabel, adaptFlowLabel, sandboxLabel}, (dialog, which) -> {
+                    if (which == 0) host.chooseBrand();
+                    else if (which == 1) probeSandbox.openActiveBrandSnapshot();
+                    else if (which == 2) probeSandbox.openFeedback(FeedbackUploader.Category.BRAND_ADAPT, "");
                     else probeSandbox.openProbeSandbox();
                 })
                 .setNegativeButton("取消", null)

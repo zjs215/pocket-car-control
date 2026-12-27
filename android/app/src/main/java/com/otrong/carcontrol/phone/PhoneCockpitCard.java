@@ -2097,6 +2097,8 @@ final class PhoneCockpitCard extends LinearLayout {
         fleetManageButtonView.setFocusable(true);
         fleetManageButtonView.setContentDescription("打开我的车库");
         fleetManageButtonView.setOnClickListener(v -> this.onOpenGarageManagerClicked.run());
+        fleetManageButtonView.setVisibility(
+                TopHeaderAndCarAudioPolicy.shouldShowInnerCockpitGarageButton() ? View.VISIBLE : View.GONE);
         LayoutParams manageLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         manageLp.setMarginStart(ui.dp(5));
         capsuleBarWrap.addView(fleetManageButtonView, manageLp);

@@ -195,7 +195,11 @@ final class SmartVehicleAlerts {
         if (config != null && !config.carAudioAddress().isEmpty()) {
             return config.carAudioAddress();
         }
-        if (prefs == null || brand == null) return "";
+        if (prefs == null) return "";
+        TopHeaderAndCarAudioPolicy.CarAudioBinding unified =
+                TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, brand);
+        if (unified.isBound()) return unified.address();
+        if (brand == null) return "";
         if (brand == BrandConfig.GALAXY) {
             return normalizeMac(prefs.getString(GalaxyProximity.CAR_AUDIO_ADDRESS, ""));
         }
@@ -206,7 +210,11 @@ final class SmartVehicleAlerts {
     }
 
     static String resolveInheritedCarAudioName(SharedPreferences prefs, BrandConfig brand) {
-        if (prefs == null || brand == null) return "";
+        if (prefs == null) return "";
+        TopHeaderAndCarAudioPolicy.CarAudioBinding unified =
+                TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, brand);
+        if (unified.isBound()) return unified.name();
+        if (brand == null) return "";
         String raw;
         if (brand == BrandConfig.GALAXY) {
             raw = prefs.getString(GalaxyProximity.CAR_AUDIO_NAME, "");
@@ -755,12 +763,20 @@ final class SmartVehicleAlerts {
             return;
         }
         Config initial = currentConfig();
+        TopHeaderAndCarAudioPolicy.CarAudioBinding unifiedInitial =
+                app.carAudioForVehicle(app.activeVehicleId());
+        String initialAudioAddr = !initial.carAudioAddress().isEmpty()
+                ? initial.carAudioAddress()
+                : unifiedInitial.address();
+        String initialAudioName = !initial.carAudioAddress().isEmpty()
+                ? initial.carAudioName()
+                : unifiedInitial.name();
         final boolean[] unlockedEnabled = {initial.unlockedEnabled()};
         final int[] delayMinutes = {initial.delayMinutes()};
         final boolean[] lowBatteryEnabled = {initial.lowBatteryEnabled()};
         final int[] batteryThreshold = {initial.lowBatteryThreshold()};
-        final String[] carAudioAddress = {initial.carAudioAddress()};
-        final String[] carAudioName = {initial.carAudioName()};
+        final String[] carAudioAddress = {initialAudioAddr};
+        final String[] carAudioName = {initialAudioName};
 
         ScrollView scroll = new ScrollView(dialogs.context());
         LinearLayout container = ui.column();
@@ -851,7 +867,7 @@ final class SmartVehicleAlerts {
         refreshAudioCopy.run();
         ui.add(container, audioSummary, 14);
 
-        Button pickAudioBtn = ui.button("选择触发车载蓝牙音频（可选）", () -> {
+        Button pickAudioBtn = ui.button("关联车载多媒体蓝牙（与蓝牙钥匙共用）", () -> {
             if (!ensureRuntimePermissions(activity, true, false)) return;
             showCarAudioPicker(activity, dialogs, carAudioAddress, carAudioName, refreshAudioCopy);
         });
@@ -883,6 +899,7 @@ final class SmartVehicleAlerts {
                         return;
                     }
                     writeConfig(prefs, owner, updated);
+                    app.setUnifiedCarAudioForVehicle(app.activeVehicleId(), carAudioAddress[0], carAudioName[0]);
                     prefs.edit().remove(key(owner, "review")).apply();
                     if (!updated.equals(initial) || !updated.anyEnabled()) {
                         cancelPendingCheck(true);

@@ -123,12 +123,18 @@ final class GalaxyProximity {
     }
 
     String carAudioAddress() {
-        return GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        String direct = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        if (!direct.isEmpty()) return direct;
+        return TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.GALAXY).address();
     }
 
     String carAudioName() {
-        String raw = prefs.getString(CAR_AUDIO_NAME, "");
-        return raw == null ? "" : raw.trim();
+        String directAddr = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
+        if (!directAddr.isEmpty()) {
+            String raw = prefs.getString(CAR_AUDIO_NAME, "");
+            return raw == null ? "" : raw.trim();
+        }
+        return TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.GALAXY).name();
     }
 
     static boolean shouldSuppressAutoLock(boolean carAudioConnected) {
@@ -149,6 +155,12 @@ final class GalaxyProximity {
         String confirmed = prefs.getString(CONFIRMED_ADDRESSES, "");
         String audioAddr = GenericKeyProfile.normalizeMac(prefs.getString(CAR_AUDIO_ADDRESS, ""));
         String audioName = prefs.getString(CAR_AUDIO_NAME, "");
+        if (audioAddr.isEmpty()) {
+            TopHeaderAndCarAudioPolicy.CarAudioBinding inherited =
+                    TopHeaderAndCarAudioPolicy.resolveInheritedForActiveVehicle(prefs, BrandConfig.GALAXY);
+            audioAddr = inherited.address();
+            audioName = inherited.name();
+        }
         return new GenericKeyProfile(
                 address,
                 name,
@@ -800,6 +812,8 @@ final class GalaxyProximity {
                     .remove(POCKET_UNLOCK);
         }
         editor.apply();
+        TopHeaderAndCarAudioPolicy.syncFromBrandKeySave(
+                prefs, app.activeVehicleId(), BrandConfig.GALAXY, mapped.carAudioAddress(), mapped.carAudioName());
         if (!sameVehicle) unlockProfiles().clearPocketUnlock();
         revision++;
         app.note("银河钥匙档案已保存",
