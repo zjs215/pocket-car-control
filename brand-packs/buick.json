@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "BUICK",
   "name": "别克",
-  "version": 1,
+  "version": 2,
   "minPhoneVersionCode": 203,
   "officialVersionName": "12.12.1",
   "packageName": "com.buick",
@@ -11,10 +11,10 @@
   "certificate": "b02ab85559279170451c1aceee62c53aa215af99086f22219b048fc57dad690d",
   "layout": "layout_widget",
   "icon": {
-    "path": "buick/v1/icon.webp",
+    "path": "buick/v2/icon.webp",
     "sha256": "0730d3b3499be8a2bb5e50c02023acb3c2921df68d0a1695f455578d7863596b"
   },
-  "changeNotes": "新增别克 iBuick 12.12.1 4x2 桌面车控小组件（MyWidgetProvider）试装适配：支持总续航、电量/燃油车况、位置状态、实车图与更新时间同步，支持独立上锁、独立解锁、远程启动、空调、寻车五项后台车控、语音、快捷磁贴与通用蓝牙钥匙。",
+  "changeNotes": "升级别克 iBuick 12.12.1 4x2 车控小组件 v2 适配：剔除 tv_car_condition 街道定位地址映射以消除位置隐私外露，保留续航、电量/燃油、更新时间回读与五项后台车控及通用蓝牙钥匙。",
   "fields": {
     "vehicleName": "text_nickname",
     "vehicleImage": "car_blank_model",
@@ -30,7 +30,7 @@
     "battery": "tv_charging",
     "fuel": "tv_fuel",
     "fuelPercent": "tv_fuel",
-    "motion": "tv_car_condition",
+    "motion": "tv_placeholder",
     "time": "text_update_time"
   },
   "controls": {

@@ -56,7 +56,7 @@ public final class GenericBluetoothKeyTest {
 
         // Separate dual-button (CarAction.UNLOCK + CarAction.LOCK(direction=LOCK)) external brandpacks
         for (String packFile : List.of(
-                "buick-v1.brandpack", "byd-v1.brandpack", "changan-v2.brandpack", "changan-v4.brandpack", "gwm-v1.brandpack", "trumpchi-v1.brandpack", "trumpchi-v2.brandpack", "volvo-v1.brandpack")) {
+                "buick-v1.brandpack", "buick-v2.brandpack", "byd-v1.brandpack", "changan-v2.brandpack", "changan-v4.brandpack", "gwm-v1.brandpack", "trumpchi-v1.brandpack", "trumpchi-v2.brandpack", "volvo-v1.brandpack")) {
             BrandConfig cfg = loadPackConfig(dir, packFile);
             assertEquals(packFile, GenericKeyEligibility.LockMode.SEPARATE_BUTTONS, GenericKeyEligibility.lockMode(cfg));
             assertTrue(packFile, GenericKeyEligibility.supportsBrand(cfg));
