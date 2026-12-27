@@ -149,41 +149,59 @@ public final class SingleGarageBrandAndVelaLiteImageTest {
     }
 
     @Test
-    public void velaLiteCarImagePolicyCapsChunksWithoutMutatingStandardSessions() throws Exception {
-        byte[] compactBytes = new byte[8_000];
-        Arrays.fill(compactBytes, (byte) 0x5A);
-        CarImage.Packaged compact = CarImage.packagePng(compactBytes);
-        assertNotNull(compact);
-        assertTrue(compact.chunks().size() <= CarImage.LITE_TARGET_CHUNKS);
+    public void velaLiteCarImagePolicyPreservesStandard320x136ClarityAndBlocksOnlyExtremeOutliers() throws Exception {
+        assertEquals(CarImage.TARGET_CHUNKS, CarImage.LITE_TARGET_CHUNKS);
+        assertEquals(48, CarImage.LITE_TARGET_CHUNKS);
 
-        byte[] heavyBytes = new byte[45_000];
-        Arrays.fill(heavyBytes, (byte) 0x3C);
-        CarImage.Packaged heavy = CarImage.packagePng(heavyBytes);
-        assertNotNull(heavy);
-        assertTrue(heavy.chunks().size() > CarImage.LITE_MAX_CHUNKS);
+        // Standard full-resolution (320x136, ~45 KB / 43 chunks <= 48 TARGET_CHUNKS) car image
+        // must be delivered 100% intact to Vela Lite without aggressive downscaling.
+        byte[] standardHdBytes = new byte[45_000];
+        Arrays.fill(standardHdBytes, (byte) 0x5A);
+        CarImage.Packaged standardHd = CarImage.packagePng(standardHdBytes);
+        assertNotNull(standardHd);
+        assertTrue(standardHd.chunks().size() > 30);
+        assertTrue(standardHd.chunks().size() <= CarImage.LITE_TARGET_CHUNKS);
+        assertEquals(standardHd, CarImage.resolveWearCarImage(standardHd, standardHd, true));
+        assertEquals(standardHd, CarImage.resolveWearCarImage(standardHd, null, true));
+        assertEquals(standardHd, CarImage.selectLitePackaged(standardHd, null));
 
-        // Non-lite sessions continue receiving full standard packaged artwork.
-        assertEquals(heavy, CarImage.resolveWearCarImage(heavy, compact, false));
-        // Vela Lite receives the compact variant when available.
-        assertEquals(compact, CarImage.resolveWearCarImage(heavy, compact, true));
-        // When no compact variant fits within LITE_MAX_CHUNKS, Vela Lite drops back to digital hero
-        // (null -> noCarImage=true) rather than sending 40+ chunks that OOM a 512 KB QuickJS heap.
-        assertNull(CarImage.resolveWearCarImage(heavy, null, true));
-        assertEquals(compact, CarImage.resolveWearCarImage(compact, null, true));
+        // Slightly above TARGET_CHUNKS (e.g. 56 KB / 54 chunks <= 64 LITE_MAX_CHUNKS) also passes intact.
+        byte[] upperNormalBytes = new byte[56_000];
+        Arrays.fill(upperNormalBytes, (byte) 0x4B);
+        CarImage.Packaged upperNormal = CarImage.packagePng(upperNormalBytes);
+        assertNotNull(upperNormal);
+        assertTrue(upperNormal.chunks().size() > CarImage.TARGET_CHUNKS);
+        assertTrue(upperNormal.chunks().size() <= CarImage.LITE_MAX_CHUNKS);
+        assertEquals(upperNormal, CarImage.resolveWearCarImage(upperNormal, null, true));
+        assertEquals(upperNormal, CarImage.selectLitePackaged(upperNormal, null));
 
-        // CustomCarImageStore respects velaLiteSession flag as well.
+        // Extreme un-normalized raw payload (> 64 LITE_MAX_CHUNKS, e.g. 90 KB / 86 chunks)
+        // stays intact on non-Lite sessions, while Vela Lite uses the normalized TIERS variant or drops safely.
+        byte[] extremeBytes = new byte[90_000];
+        Arrays.fill(extremeBytes, (byte) 0x3C);
+        CarImage.Packaged extreme = CarImage.packagePng(extremeBytes);
+        assertNotNull(extreme);
+        assertTrue(extreme.chunks().size() > CarImage.LITE_MAX_CHUNKS);
+
+        assertEquals(extreme, CarImage.resolveWearCarImage(extreme, standardHd, false));
+        assertEquals(standardHd, CarImage.resolveWearCarImage(extreme, standardHd, true));
+        assertNull(CarImage.resolveWearCarImage(extreme, null, true));
+
+        // CustomCarImageStore delivers full 45 KB standard HD custom image to Vela Lite untouched,
+        // and only blocks un-decodable raw payloads exceeding LITE_MAX_CHUNKS.
         File tempDir = Files.createTempDirectory("lite_custom_car_test").toFile();
         try {
             CustomCarImageStore store = new CustomCarImageStore(tempDir);
-            store.saveCustomPngBytes("veh_byd_1", heavyBytes);
-            assertNotNull(store.packagedForVehicleMode("veh_byd_1", "BYD", WearDialConfig.CarMode.CUSTOM, false));
-            assertNull(store.packagedForVehicleMode("veh_byd_1", "BYD", WearDialConfig.CarMode.CUSTOM, true));
+            store.saveCustomPngBytes("veh_byd_hd", standardHdBytes);
+            CarImage.Packaged liteHdCustom = store.packagedForVehicleMode(
+                    "veh_byd_hd", "BYD", WearDialConfig.CarMode.CUSTOM, true);
+            assertNotNull(liteHdCustom);
+            assertEquals(standardHd.hash(), liteHdCustom.hash());
+            assertEquals(standardHd.chunks().size(), liteHdCustom.chunks().size());
 
-            store.saveCustomPngBytes("veh_byd_2", compactBytes);
-            CarImage.Packaged liteCustom = store.packagedForVehicleMode(
-                    "veh_byd_2", "BYD", WearDialConfig.CarMode.CUSTOM, true);
-            assertNotNull(liteCustom);
-            assertTrue(liteCustom.chunks().size() <= CarImage.LITE_MAX_CHUNKS);
+            store.saveCustomPngBytes("veh_byd_extreme", extremeBytes);
+            assertNotNull(store.packagedForVehicleMode("veh_byd_extreme", "BYD", WearDialConfig.CarMode.CUSTOM, false));
+            assertNull(store.packagedForVehicleMode("veh_byd_extreme", "BYD", WearDialConfig.CarMode.CUSTOM, true));
         } finally {
             File[] children = tempDir.listFiles();
             if (children != null) {

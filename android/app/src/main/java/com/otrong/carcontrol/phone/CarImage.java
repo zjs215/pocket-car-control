@@ -28,8 +28,8 @@ final class CarImage {
     static final int CHUNK_CHARS = 1400;
     static final int MAX_CHUNKS = 160;
     static final int TARGET_CHUNKS = 48;
-    static final int LITE_TARGET_CHUNKS = 14;
-    static final int LITE_MAX_CHUNKS = 18;
+    static final int LITE_TARGET_CHUNKS = TARGET_CHUNKS;
+    static final int LITE_MAX_CHUNKS = 64;
     private static final int LEGACY_PRE208_TARGET_CHUNKS = 96;
     private static final int KEY_FINGERPRINT_WIDTH = 96;
     private static final int KEY_FINGERPRINT_HEIGHT = 40;
@@ -42,12 +42,6 @@ final class CarImage {
             {240, 102},
             {200, 86},
             {180, 76}
-    };
-    private static final int[][] LITE_TIERS = {
-            {180, 76},
-            {148, 62},
-            {120, 50},
-            {96, 40}
     };
     private static final int[][] LEGACY_PRE208_TIERS = {
             {420, 180},
@@ -396,14 +390,14 @@ final class CarImage {
     }
 
     static Packaged selectLitePackaged(Packaged fullPackaged, Bitmap subject) {
-        if (fullPackaged != null && fullPackaged.chunks().size() <= LITE_TARGET_CHUNKS) {
+        if (fullPackaged != null && fullPackaged.chunks().size() <= LITE_MAX_CHUNKS) {
             return fullPackaged;
         }
         if (subject == null) {
-            return fullPackaged != null && fullPackaged.chunks().size() <= LITE_MAX_CHUNKS ? fullPackaged : null;
+            return null;
         }
         Packaged bestLite = null;
-        for (int[] tier : LITE_TIERS) {
+        for (int[] tier : TIERS) {
             Bitmap scaled = scaleDown(subject, tier[0], tier[1]);
             if (scaled == null) continue;
             byte[] png;
