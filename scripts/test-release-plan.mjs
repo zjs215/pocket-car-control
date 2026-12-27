@@ -386,3 +386,18 @@ test('readRepoReleaseState and CLI plan dry-run work on real repo without side e
   assert.match(stdout, /phone-v99\.0\.0/);
   assert.match(stdout, /wear-v99\.0\.0/);
 });
+
+test('release-cf.yml and publish-cf-pages.ps1 guard against oversized historical archive assets', () => {
+  const wf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-cf.yml'), 'utf8');
+  assert.match(wf, /\$cfMaxAssetBytes\s*=\s*25690112/);
+  assert.match(wf, /\$activeTags\.Contains\(\$rec\.tag_name\)/);
+  assert.match(wf, /Write-Warning\s+"Skipping historical archive release/);
+
+  const ps = fs.readFileSync(path.join(REPO_ROOT, 'scripts/publish-cf-pages.ps1'), 'utf8');
+  assert.match(ps, /\[int64\]\$MaxAssetBytes\s*=\s*25690112/);
+  assert.match(ps, /function Copy-VerifiedRelease\([^)]*\[switch\]\$AllowOversizedSkip\)/);
+  assert.match(ps, /Write-Warning\s+"Skipping oversized historical archive asset/);
+  assert.match(ps, /throw\s+"Active release asset \$ReleaseTag\/\$name exceeds Cloudflare Pages single-file limit/);
+  assert.match(ps, /-AllowOversizedSkip:\(-not \$isActiveArchive\)/);
+  assert.match(ps, /Remove-Item\s+-LiteralPath\s+\$versionDir\s+-Recurse\s+-Force/);
+});
