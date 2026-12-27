@@ -1,5 +1,6 @@
 package com.otrong.carcontrol.phone;
 
+import android.content.SharedPreferences;
 import android.view.Display;
 
 import org.json.JSONObject;
@@ -10,6 +11,9 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 import java.io.File;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -40,6 +44,63 @@ public final class XiaomiRearScreenCockpitTest {
             if (f.isFile()) return f;
         }
         throw new AssertionError("File not found: " + relativeFromModule + " (cwd=" + new File(".").getAbsolutePath() + ")");
+    }
+
+    private static SharedPreferences createInMemoryPrefs() {
+        final Map<String, Object> store = new HashMap<>();
+        final SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
+                SharedPreferences.Editor.class.getClassLoader(),
+                new Class<?>[]{SharedPreferences.Editor.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        String name = method.getName();
+                        if ("putBoolean".equals(name) || "putString".equals(name)
+                                || "putInt".equals(name) || "putLong".equals(name) || "putFloat".equals(name)) {
+                            store.put((String) args[0], args[1]);
+                            return proxy;
+                        }
+                        if ("remove".equals(name)) {
+                            store.remove((String) args[0]);
+                            return proxy;
+                        }
+                        if ("clear".equals(name)) {
+                            store.clear();
+                            return proxy;
+                        }
+                        if ("commit".equals(name)) {
+                            return Boolean.TRUE;
+                        }
+                        return null;
+                    }
+                });
+        return (SharedPreferences) Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(),
+                new Class<?>[]{SharedPreferences.class},
+                new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) {
+                        String name = method.getName();
+                        if ("edit".equals(name)) {
+                            return editor;
+                        }
+                        if ("contains".equals(name)) {
+                            return store.containsKey((String) args[0]);
+                        }
+                        if ("getBoolean".equals(name)) {
+                            Object val = store.get((String) args[0]);
+                            return val instanceof Boolean ? val : args[1];
+                        }
+                        if ("getString".equals(name)) {
+                            Object val = store.get((String) args[0]);
+                            return val instanceof String ? val : args[1];
+                        }
+                        if ("getAll".equals(name)) {
+                            return Collections.unmodifiableMap(new HashMap<>(store));
+                        }
+                        return null;
+                    }
+                });
     }
 
     @Test
@@ -142,7 +203,7 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void matchesBuiltInXiaomiRearDisplayAndExcludesPrivateVirtualDisplays() {
+    public void matchesBuiltInXiaomiRearDisplayAndVerified17ProModelCodesWhileExcludingSlabAndFoldPhones() {
         assertTrue(XiaomiRearScreenModel.isXiaomiManufacturer("Xiaomi", "Xiaomi"));
         assertTrue(XiaomiRearScreenModel.isXiaomiManufacturer("Xiaomi", "REDMI"));
         assertFalse(XiaomiRearScreenModel.isXiaomiManufacturer("OPPO", "OnePlus"));
@@ -156,7 +217,8 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
                 3, "scrcpy", 0, "内置屏幕"));
 
-        // Compact rear-deco dimensions accepted; full foldable cover screen rejected
+        // Compact rear-deco dimensions accepted (17 Pro 904x572 & 17/18 Pro Max 976x596); foldable cover rejected
+        assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(904, 572, 1220, 2656));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(976, 596, 1440, 3200));
         assertTrue(XiaomiRearScreenModel.isCompactRearDisplayDimensions(596, 976, 1220, 2712));
         assertFalse(XiaomiRearScreenModel.isCompactRearDisplayDimensions(1080, 2520, 2224, 2488));
@@ -167,13 +229,17 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 false, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "PKB110", "OPPO Find X8"));
 
-        // Regular Xiaomi / Redmi / POCO slab phones without rear screen -> strictly hidden
+        // Regular Xiaomi / Redmi / POCO slab phones without rear screen (including standard Xiaomi 17 25099PN0BC) -> hidden
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24129PN74C", "Xiaomi 15"));
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "25099PN0BC", "Xiaomi 17"));
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "25099PN0BC", ""));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "24117RK2CC", "REDMI K80"));
+        assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "23116PN5BC", ""));
 
         // Xiaomi foldables / flips without com.xiaomi.subscreencenter -> strictly hidden
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
@@ -181,13 +247,19 @@ public final class XiaomiRearScreenCockpitTest {
         assertFalse(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2405CPX3DC", "Xiaomi MIX Flip"));
 
-        // Real Xiaomi 17 Pro / 18 Pro (SubScreenCenter installed or hardware rear display) -> supported
+        // Real Xiaomi 17 Pro (25098PN5AC) / 17 Pro Max (2509FPN0BC) / 18 Pro (M154FF / M610BB) -> supported even if marketName empty
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "25098PN5AC", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2509FPN0BC", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "M154FF", ""));
+        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
+                true, false, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "M610BB", ""));
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, true, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "2509FPN0BC", "Xiaomi 17 Pro"));
         assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
                 true, false, XiaomiRearScreenModel.SubScreenCenterStatus.READY, "M1544F", "Xiaomi 18 Pro"));
-        assertTrue(XiaomiRearScreenModel.isSupportedRearScreenDevice(
-                true, true, XiaomiRearScreenModel.SubScreenCenterStatus.NOT_INSTALLED, "2509FPN0BC", "Xiaomi 17 Pro Max"));
 
         // Unsupported phones never show Studio tab or Stage 3rd page even if preview toggle was true
         assertFalse(XiaomiRearScreenModel.shouldShowStudioRearScope(false));
@@ -199,31 +271,27 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void buildsSubscreenCenterLiveUpdateDualParamsAndStaysWithinParcelBitmapBudget() throws Exception {
+    public void buildsPureV100RearParamWithoutUnwhitelistedFocusParamOrDestructiveChannelDelete() throws Exception {
         assertEquals("xiaomi_rear_cockpit_card_v2", XiaomiRearCardController.CHANNEL_ID);
+        assertEquals("xiaomi_rear_cockpit_card", XiaomiRearCardController.LEGACY_CHANNEL_ID);
 
         String json = XiaomiRearScreenModel.buildRearParamJson();
+        assertEquals("{\"rear_param_v1\":{\"business\":\"live_update_progress\"}}", json);
         JSONObject parsed = new JSONObject(json);
         JSONObject v1 = parsed.getJSONObject("rear_param_v1");
-        String business = v1.getString("business");
-        assertTrue("Business must start with live_update_ to pass subscreencenter package registry",
-                business.startsWith("live_update_"));
-        assertEquals("live_update_progress", business);
-        assertEquals(500, v1.getInt("priority"));
-        assertTrue(v1.getBoolean("disable_popup"));
-        assertFalse(v1.getBoolean("enableFloat"));
+        assertEquals(1, v1.length());
+        assertEquals("live_update_progress", v1.getString("business"));
 
-        String focusJson = XiaomiRearScreenModel.buildFocusParamJson("领克03+", "500 km · 98%", "12/26 00:04");
-        JSONObject focusParsed = new JSONObject(focusJson);
-        assertEquals("live_update_progress", focusParsed.getString("business"));
-        assertTrue(focusParsed.getBoolean("disable_popup"));
-        assertFalse(focusParsed.getBoolean("enableFloat"));
-        JSONObject paramV2 = focusParsed.getJSONObject("param_v2");
-        assertEquals(1, paramV2.getInt("protocol"));
-        assertEquals("live_update_progress", paramV2.getString("business"));
-        assertTrue(paramV2.getBoolean("updatable"));
-        assertFalse(paramV2.getBoolean("enableFloat"));
-        assertTrue(paramV2.getString("aodTitle").contains("领克03+"));
+        // Regression guard for Xiaomi 17 Pro (v1.0.0 worked, v1.0.1-v1.0.5 broke):
+        // Never attach miui.focus.param (requires Xiaomi official APP_ID signature) and never delete legacy channel
+        File ctrlFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearCardController.java");
+        String ctrlSrc = new String(Files.readAllBytes(ctrlFile.toPath()), StandardCharsets.UTF_8);
+        assertFalse("Must NEVER attach miui.focus.param to rear notification extras on unwhitelisted APK",
+                ctrlSrc.contains("miui.focus.param") || ctrlSrc.contains("EXTRA_FOCUS_PARAM"));
+        assertFalse("Must NOT call deleteNotificationChannel which resets user lockscreen grants on HyperOS",
+                ctrlSrc.contains("deleteNotificationChannel("));
+        assertFalse("Must NOT force Notification.CATEGORY_STATUS on v1.0.0 rear card notification",
+                ctrlSrc.contains("CATEGORY_STATUS"));
 
         int maxRvBytes = XiaomiRearScreenModel.estimateSingleRvBitmapBytes(
                 XiaomiRearScreenModel.CAR_THUMB_MAX_W_PX,
@@ -233,6 +301,34 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals(278_528, maxRvBytes);
         assertTrue("Single RemoteViews bitmap payload (enlarged car + bg + 3 slot icons) must remain well below 500 KB",
                 maxRvBytes < XiaomiRearScreenModel.MAX_SINGLE_RV_BITMAP_BYTES);
+    }
+
+    @Test
+    public void migratesLegacyFalsePreviewPagePrefOnceWhileRespectingSubsequentUserOffToggle() {
+        // 1. Legacy v1.0.0-v1.0.3 user who saved Studio while rear.stage.previewEnabled defaulted to false
+        SharedPreferences legacyPrefs = createInMemoryPrefs();
+        legacyPrefs.edit()
+                .putBoolean(XiaomiRearScreenModel.KEY_ENABLED, true)
+                .putBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE, false)
+                .apply();
+
+        XiaomiRearScreenModel.Config healed = XiaomiRearScreenModel.loadConfig(legacyPrefs, "GALAXY#v1", true);
+        assertTrue("Legacy v1.0.0-v1.0.3 false previewPage pref must auto-heal to true on supported rear-screen device",
+                healed.previewPageEnabled());
+        assertTrue(legacyPrefs.getBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE_MIGRATED_V2, false));
+
+        // 2. Subsequent intentional OFF toggle in v1.0.5+ must be respected (migration does not overwrite again)
+        XiaomiRearScreenModel.savePreviewPageEnabled(legacyPrefs, false);
+        XiaomiRearScreenModel.Config afterUserTurnedOff = XiaomiRearScreenModel.loadConfig(legacyPrefs, "GALAXY#v1", true);
+        assertFalse("Intentional user OFF toggle after migration must remain respected",
+                afterUserTurnedOff.previewPageEnabled());
+
+        // 3. Unsupported phone must never be migrated to true
+        SharedPreferences slabPrefs = createInMemoryPrefs();
+        slabPrefs.edit().putBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE, false).apply();
+        XiaomiRearScreenModel.Config slabCfg = XiaomiRearScreenModel.loadConfig(slabPrefs, "GALAXY#v1", false);
+        assertFalse(slabCfg.previewPageEnabled());
+        assertFalse(slabPrefs.getBoolean(XiaomiRearScreenModel.KEY_PREVIEW_PAGE_MIGRATED_V2, false));
     }
 
     @Test
@@ -261,6 +357,8 @@ public final class XiaomiRearScreenCockpitTest {
         assertEquals("1.0.261210",
                 XiaomiRearScreenModel.formatSubScreenVersionShort("RELEASE-1.0.2612101509", 426_121_015L));
 
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("25098PN5AC", ""));
+        assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("2509FPN0BC", ""));
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("2509FPN0BC", "Xiaomi 17 Pro"));
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("Xiaomi 17 Pro Max", ""));
         assertFalse(XiaomiRearScreenModel.isLikelyXiaomi17Series("25099PN0BC", "Xiaomi 17"));
@@ -334,10 +432,10 @@ public final class XiaomiRearScreenCockpitTest {
                 legacy17Pro.primaryIssueAction(true, false));
         assertTrue(legacy17Pro.primaryIssueBanner(true, false).contains("1.0.251015"));
 
-        // 5. Channel lockscreen visibility disabled or demoted to silent/low importance -> jumps to channel settings
+        // 5. Channel lockscreen visibility disabled (including MIUI canShowOnKeyguard = false) -> jumps to channel settings
         XiaomiRearDisplayHelper.EnvironmentHealth channelDemoted = new XiaomiRearDisplayHelper.EnvironmentHealth(
                 true, true, true, 1, false,
-                true, true, false, false,
+                true, true, true, false,
                 Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, true,
                 XiaomiRearScreenModel.SubScreenCenterStatus.READY,
                 426_121_015L, "1.0.261210");

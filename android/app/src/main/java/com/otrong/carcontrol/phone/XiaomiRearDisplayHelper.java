@@ -45,10 +45,18 @@ import java.util.function.Consumer;
 final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private static final int MIUI_OP_AUTO_START = 10008;
+    private static final String DISPLAY_CATEGORY_ALL_INCLUDING_DISABLED =
+            "android.hardware.display.category.ALL_INCLUDING_DISABLED";
     private static final Uri FOCUS_PROVIDER_URI = Uri.parse("content://miui.statusbar.notification.public");
     private static final ComponentName MIUI_AUTOSTART_COMPONENT = new ComponentName(
             "com.miui.securitycenter",
             "com.miui.permcenter.autostart.AutoStartManagementActivity");
+
+    private static final String[] MARKET_NAME_SYSTEM_PROPS = {
+            "ro.product.marketname",
+            "ro.product.odm.marketname",
+            "ro.product.vendor.marketname"
+    };
 
     private static final String[] SUBSCREEN_SETTINGS_ACTIONS = {
             "miui.intent.action.SUBSCREEN_SETTINGS",
@@ -176,7 +184,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 return "「小米背屏常驻车控卡」通知渠道已被关闭 · 点此开启 ›";
             }
             if (!channelLockscreenAllowed || !channelImportanceAdequate) {
-                return "「小米背屏常驻车控卡」渠道需开启锁屏通知与常规展示优先级 · 点此设置 ›";
+                return "「小米背屏常驻车控卡」渠道需开启澎湃「锁屏通知」权限 · 点此去开启 ›";
             }
             if (Boolean.FALSE.equals(subScreenNotificationEnabled)) {
                 return "检测到系统「背屏通知」开关未开启，背屏将只显示默认时钟 · 点此去开启 ›";
@@ -189,7 +197,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 return "「主屏焦点通知」未开启，部分澎湃版本会联动拦截背屏动态卡片 · 点此开启 ›";
             }
             if (cardEnabled && isXiaomi17Series) {
-                return "小米 17 Pro 提示：若背屏只显示时钟，请在「妙享背屏 → 背屏通知」勾选口袋车控并锁屏反扣查看 · 排查引导 ›";
+                return "小米 17 Pro 提示：若背屏只显示时钟，请核对「背屏通知渠道 → 锁屏通知」与「妙享背屏 → 背屏通知」 · 排查引导 ›";
             }
             return "";
         }
@@ -208,6 +216,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
     private volatile int matchedRearDisplayId = -1;
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
     private volatile Boolean cachedFocusAllowed;
+    private volatile Boolean cachedMiuiKeyguardAllowed;
     private volatile long lastFocusProbeWallMs;
     private volatile SubScreenPackageProbe cachedSubScreenProbe;
     private volatile long lastSubScreenProbeWallMs;
@@ -296,26 +305,37 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         Display.Mode defMode = def == null ? null : def.getMode();
         int defW = defMode == null ? 0 : defMode.getPhysicalWidth();
         int defH = defMode == null ? 0 : defMode.getPhysicalHeight();
-        int foundId = -1;
-        int foundState = Display.STATE_UNKNOWN;
-        Display[] all = displayManager.getDisplays();
-        if (all != null) {
-            for (Display d : all) {
-                if (d == null) continue;
-                Display.Mode mode = d.getMode();
-                int dw = mode == null ? 0 : mode.getPhysicalWidth();
-                int dh = mode == null ? 0 : mode.getPhysicalHeight();
-                if (XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
-                        d.getDisplayId(), d.getName(), d.getFlags(), defName)
-                        && XiaomiRearScreenModel.isCompactRearDisplayDimensions(dw, dh, defW, defH)) {
-                    foundId = d.getDisplayId();
-                    foundState = d.getState();
-                    break;
-                }
+
+        Display matched = findMatchingRearDisplay(displayManager.getDisplays(), defName, defW, defH);
+        if (matched == null) {
+            try {
+                Display[] includingDisabled = displayManager.getDisplays(DISPLAY_CATEGORY_ALL_INCLUDING_DISABLED);
+                matched = findMatchingRearDisplay(includingDisabled, defName, defW, defH);
+            } catch (RuntimeException ignored) {
             }
         }
-        matchedRearDisplayId = foundId;
-        lastDisplayState = foundState;
+        matchedRearDisplayId = matched == null ? -1 : matched.getDisplayId();
+        lastDisplayState = matched == null ? Display.STATE_UNKNOWN : matched.getState();
+    }
+
+    private static Display findMatchingRearDisplay(
+            Display[] candidates,
+            String defName,
+            int defW,
+            int defH) {
+        if (candidates == null) return null;
+        for (Display d : candidates) {
+            if (d == null) continue;
+            Display.Mode mode = d.getMode();
+            int dw = mode == null ? 0 : mode.getPhysicalWidth();
+            int dh = mode == null ? 0 : mode.getPhysicalHeight();
+            if (XiaomiRearScreenModel.isMatchingRearBuiltInDisplay(
+                    d.getDisplayId(), d.getName(), d.getFlags(), defName)
+                    && XiaomiRearScreenModel.isCompactRearDisplayDimensions(dw, dh, defW, defH)) {
+                return d;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -353,8 +373,9 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
         lastFocusProbeWallMs = now;
         probeExecutor.execute(() -> {
-            Boolean result = queryMiuiCanShowFocus(appContext);
-            cachedFocusAllowed = result;
+            String activeChannel = XiaomiRearCardController.resolveActiveChannelId(appContext);
+            cachedFocusAllowed = queryMiuiCanShowFocus(appContext);
+            cachedMiuiKeyguardAllowed = queryMiuiCanShowOnKeyguard(appContext, activeChannel);
             if (onCompleteMain != null) {
                 mainHandler.post(onCompleteMain);
             }
@@ -373,15 +394,16 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         boolean channelImportanceOk = true;
         boolean channelLockscreenOk = true;
         if (notifOk) {
-            XiaomiRearCardController.ensureNotificationChannel(appContext);
+            String activeChannelId = XiaomiRearCardController.ensureNotificationChannel(appContext);
             NotificationManager nm = appContext.getSystemService(NotificationManager.class);
             if (nm != null) {
-                NotificationChannel ch = nm.getNotificationChannel(XiaomiRearCardController.CHANNEL_ID);
+                NotificationChannel ch = nm.getNotificationChannel(activeChannelId);
                 if (ch != null) {
                     int imp = ch.getImportance();
                     channelAllowed = imp != NotificationManager.IMPORTANCE_NONE;
-                    channelImportanceOk = imp >= NotificationManager.IMPORTANCE_DEFAULT;
-                    channelLockscreenOk = ch.getLockscreenVisibility() != Notification.VISIBILITY_SECRET;
+                    channelImportanceOk = imp >= NotificationManager.IMPORTANCE_LOW;
+                    channelLockscreenOk = ch.getLockscreenVisibility() != Notification.VISIBILITY_SECRET
+                            && !Boolean.FALSE.equals(cachedMiuiKeyguardAllowed);
                 }
             }
         }
@@ -422,9 +444,13 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
             @SuppressLint("PrivateApi")
             Class<?> sp = Class.forName("android.os.SystemProperties");
             Method get = sp.getMethod("get", String.class, String.class);
-            Object val = get.invoke(null, "ro.product.marketname", "");
-            if (val instanceof String s) {
-                resolved = s.trim();
+            for (int i = 0; i < MARKET_NAME_SYSTEM_PROPS.length; i++) {
+                String prop = MARKET_NAME_SYSTEM_PROPS[i];
+                Object val = get.invoke(null, prop, "");
+                if (val instanceof String s && !s.trim().isEmpty()) {
+                    resolved = s.trim();
+                    break;
+                }
             }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
         }
@@ -442,19 +468,25 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private static SubScreenPackageProbe probeSubScreenCenterPackage(Context context) {
         if (context == null) return SubScreenPackageProbe.ABSENT;
+        PackageManager pm = context.getPackageManager();
+        PackageInfo pi = null;
         try {
-            PackageInfo pi = context.getPackageManager().getPackageInfo(
-                    XiaomiRearScreenModel.SUBSCREEN_CENTER_PACKAGE, 0);
-            if (pi == null) return SubScreenPackageProbe.ABSENT;
-            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-            String verName = pi.versionName;
-            XiaomiRearScreenModel.SubScreenCenterStatus st =
-                    XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, code, verName);
-            String shortVer = XiaomiRearScreenModel.formatSubScreenVersionShort(verName, code);
-            return new SubScreenPackageProbe(st, code, shortVer);
-        } catch (PackageManager.NameNotFoundException | RuntimeException absent) {
-            return SubScreenPackageProbe.ABSENT;
+            pi = pm.getPackageInfo(XiaomiRearScreenModel.SUBSCREEN_CENTER_PACKAGE, 0);
+        } catch (PackageManager.NameNotFoundException | RuntimeException notActive) {
+            try {
+                pi = pm.getPackageInfo(
+                        XiaomiRearScreenModel.SUBSCREEN_CENTER_PACKAGE,
+                        PackageManager.MATCH_DISABLED_COMPONENTS);
+            } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+            }
         }
+        if (pi == null) return SubScreenPackageProbe.ABSENT;
+        long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        String verName = pi.versionName;
+        XiaomiRearScreenModel.SubScreenCenterStatus st =
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, code, verName);
+        String shortVer = XiaomiRearScreenModel.formatSubScreenVersionShort(verName, code);
+        return new SubScreenPackageProbe(st, code, shortVer);
     }
 
     private static Boolean querySubScreenNotificationMasterEnabled(Context context) {
@@ -505,6 +537,25 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         return null;
     }
 
+    private static Boolean queryMiuiCanShowOnKeyguard(Context context, String channelId) {
+        if (context == null) return null;
+        try {
+            Bundle args = new Bundle();
+            args.putString("package", context.getPackageName());
+            if (channelId != null && !channelId.isEmpty()) {
+                args.putString("channel_id", channelId);
+            }
+            Bundle reply = context.getContentResolver().call(
+                    FOCUS_PROVIDER_URI, "canShowOnKeyguard", null, args);
+            if (reply != null && reply.containsKey("canShowOnKeyguard")) {
+                return reply.getBoolean("canShowOnKeyguard");
+            }
+        } catch (RuntimeException ignored) {
+            // Unsupported on this ROM build; fail open without false alarm.
+        }
+        return null;
+    }
+
     private static Boolean queryMiuiAutostartAllowed(Context context) {
         try {
             AppOpsManager ops = context.getSystemService(AppOpsManager.class);
@@ -533,10 +584,10 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     static void openRearChannelSettings(Context context, Consumer<String> toast) {
         if (context == null) return;
-        XiaomiRearCardController.ensureNotificationChannel(context);
+        String activeChannelId = XiaomiRearCardController.ensureNotificationChannel(context);
         Intent channelIntent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
-                .putExtra(Settings.EXTRA_CHANNEL_ID, XiaomiRearCardController.CHANNEL_ID)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, activeChannelId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (toast != null) {
             toast.accept("请确认已开启「允许通知」「锁屏通知」与「焦点通知」");
@@ -691,7 +742,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
         String cardStateLine = "常驻卡片："
                 + (!ctrl.isEnabled() ? "开关未开启"
-                : shadeDismissed ? "主屏通知已被手动划掉（请点下方「重推背屏卡」）"
+                : shadeDismissed ? "主屏通知已被手动划掉（请点下方「立即重推背屏卡」）"
                 : activeInShade ? "已驻留通知栏 ✓" : "等待绑定车辆小组件或通知权限");
         TextView cardStateTv = ui.text(cardStateLine, 12,
                 (ctrl.isEnabled() && activeInShade && !shadeDismissed) ? PhoneUiKit.MUTED : 0xFFF59E0B,
@@ -711,11 +762,11 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
         // 4 structured checklist steps tailored to 17 Pro vs 18 Pro
         appendGuideStep(root, ui,
-                "1. 开启系统「妙享 / 百变背屏」通知开关（最常漏项）",
-                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知 / 动态通知」，打开总开关并在应用列表中勾选「口袋车控」。");
+                "1. 开启背屏卡片渠道「锁屏通知」（升级后必核对）",
+                "澎湃系统对新建通知渠道默认关闭锁屏显示。请点击下方「2. 背屏通知渠道」，确认「小米背屏常驻车控卡」已开启「允许通知」与「锁屏通知」，并在应用通知管理中开启焦点通知。");
         appendGuideStep(root, ui,
-                "2. 开启背屏卡片渠道「锁屏通知」与「焦点通知」",
-                "点击下方「背屏通知渠道」，确认「小米背屏常驻车控卡」已开启允许通知、锁屏通知，并在应用通知管理中开启焦点通知。");
+                "2. 开启系统「妙享 / 百变背屏」通知开关",
+                "App 自检里的「主屏焦点 ✓」只能检测正面屏幕权限，无法代替系统背屏独立开关。请进入系统「设置 → 妙享背屏（17 Pro）或 百变背屏（18 Pro）→ 背屏通知 / 动态通知」，打开总开关并在应用列表中勾选「口袋车控」。");
         appendGuideStep(root, ui,
                 "3. 按电源键锁死主屏后反扣 + 在时钟页滑动切页",
                 "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
