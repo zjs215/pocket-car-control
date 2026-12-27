@@ -96,6 +96,8 @@ final class BlueOsWatchLink implements WearTransport {
     static final int REQUESTED_BLE_MTU = 247;
     static final long MTU_NEGOTIATION_TIMEOUT_MS = 800L;
     static final long FAST_LEGACY_MTU_FALLBACK_RETRY_MS = 350L;
+    static final long ATT_TIMEOUT_MTU_FALLBACK_SETTLE_MS = 1_200L;
+    static final int HANDSHAKE_STALL_PROMPT_THRESHOLD = 2;
     static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     static final long FAST_POLL_MS = 260L;
     static final long IDLE_POLL_MS = 1_200L;
@@ -212,6 +214,7 @@ final class BlueOsWatchLink implements WearTransport {
     private long wakeCooldownUntilMs;
     private long passiveBoundWakeBlockedUntilMs;
     private int consecutiveConnectFailures;
+    private int consecutiveHandshakeStalls;
     private int consecutiveAttFailures;
     private String lastConnectedBleAddress = "";
     private String currentAttemptAddress = "";
@@ -222,6 +225,7 @@ final class BlueOsWatchLink implements WearTransport {
     private boolean dynamicMtuDisabledForTarget;
     private boolean sessionAttemptedDynamicMtu;
     private boolean sessionReceivedValidWatchFrame;
+    private boolean sessionResetWriteCompleted;
     private boolean mailboxNotifyActive;
     private BluetoothLeScanner activeScanner;
     private ScanCallback activeScanCallback;
@@ -475,6 +479,53 @@ final class BlueOsWatchLink implements WearTransport {
                 || "peer_disconnected".equals(failureReasonCode)
                 || failureReasonCode.startsWith("write_status_")
                 || failureReasonCode.startsWith("read_status_");
+    }
+
+    static long legacyMtuFallbackRetryDelayMs(String failureReasonCode) {
+        return "att_timeout".equals(failureReasonCode)
+                ? ATT_TIMEOUT_MTU_FALLBACK_SETTLE_MS
+                : FAST_LEGACY_MTU_FALLBACK_RETRY_MS;
+    }
+
+    static boolean shouldRefreshCachedServiceAfterHandshakeStall(int consecutiveHandshakeStalls,
+                                                                 boolean alreadyRefreshedInThisAttempt,
+                                                                 boolean gattRefreshOnCooldown) {
+        return consecutiveHandshakeStalls > 0 && !alreadyRefreshedInThisAttempt && !gattRefreshOnCooldown;
+    }
+
+    static boolean shouldSuppressPassiveBoundWakeAfterFailure(boolean sessionReceivedValidWatchFrame,
+                                                              String failureReasonCode) {
+        if (sessionReceivedValidWatchFrame || failureReasonCode == null) return false;
+        return "att_timeout".equals(failureReasonCode)
+                || "service_discovery_timeout".equals(failureReasonCode);
+    }
+
+    static boolean shouldResetConnectFailuresOnScanMatch(ScanMatchKind match) {
+        return match == ScanMatchKind.FOREGROUND_SERVICE;
+    }
+
+    static String classifyAttTimeoutCode(boolean isWriteOp,
+                                         boolean sessionResetWriteCompleted,
+                                         boolean sessionReceivedValidWatchFrame) {
+        if (!sessionReceivedValidWatchFrame) {
+            if (isWriteOp && !sessionResetWriteCompleted) {
+                return "att_timeout_reset_write";
+            }
+            if (!isWriteOp) {
+                return "att_timeout_initial_read";
+            }
+        }
+        return isWriteOp ? "att_timeout_write" : "att_timeout_read";
+    }
+
+    static String resolveSessionFailureStatus(String defaultStatus,
+                                              String failureReasonCode,
+                                              int consecutiveHandshakeStallsAfterFailure) {
+        if ("att_timeout".equals(failureReasonCode)
+                && consecutiveHandshakeStallsAfterFailure >= HANDSHAKE_STALL_PROMPT_THRESHOLD) {
+            return "蓝河手表未响应：请点亮手表并将「腕上车控」切回前台（建议将 vivo 运动健康设为电池无限制）";
+        }
+        return defaultStatus;
     }
 
     static long computeReconnectDelayMs(int consecutiveFailures, boolean watchBye,
@@ -737,6 +788,7 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveHandshakeStalls = 0;
         consecutiveServiceMissing = 0;
         consecutiveUnnamedProbeMisses = 0;
         loggedUnnamedCoexistPeer = false;
@@ -769,6 +821,7 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveHandshakeStalls = 0;
         consecutiveServiceMissing = 0;
         consecutiveUnnamedProbeMisses = 0;
         loggedUnnamedCoexistPeer = false;
@@ -818,6 +871,7 @@ final class BlueOsWatchLink implements WearTransport {
         requireServiceSignalForPassiveWake = false;
         passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveConnectFailures = 0;
+        consecutiveHandshakeStalls = 0;
         consecutiveServiceMissing = 0;
         consecutiveUnnamedProbeMisses = 0;
         loggedUnnamedCoexistPeer = false;
@@ -934,6 +988,7 @@ final class BlueOsWatchLink implements WearTransport {
                 int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
                 if (state == BluetoothAdapter.STATE_ON && hasTarget() && !connected && gatt == null) {
                     consecutiveConnectFailures = 0;
+                    consecutiveHandshakeStalls = 0;
                     consecutiveServiceMissing = 0;
                     consecutiveUnnamedProbeMisses = 0;
                     loggedUnnamedCoexistPeer = false;
@@ -977,6 +1032,7 @@ final class BlueOsWatchLink implements WearTransport {
                     prefs.edit().putString(PREF_BLE_ADDRESS, addr).apply();
                 }
                 consecutiveConnectFailures = 0;
+                consecutiveHandshakeStalls = 0;
                 consecutiveServiceMissing = 0;
                 consecutiveUnnamedProbeMisses = 0;
                 loggedUnnamedCoexistPeer = false;
@@ -1011,6 +1067,7 @@ final class BlueOsWatchLink implements WearTransport {
                 now, lastForegroundWakeMs)) {
             lastForegroundWakeMs = now;
             consecutiveConnectFailures = 0;
+            consecutiveHandshakeStalls = 0;
             consecutiveServiceMissing = 0;
             consecutiveUnnamedProbeMisses = 0;
             loggedUnnamedCoexistPeer = false;
@@ -1041,6 +1098,7 @@ final class BlueOsWatchLink implements WearTransport {
         if (shouldResetRetryOnInteractiveWake(
                 wasInteractive, gatt == null, activeConnectScanRunning, passiveWakeRunning)) {
             consecutiveConnectFailures = 0;
+            consecutiveHandshakeStalls = 0;
             consecutiveServiceMissing = 0;
             consecutiveUnnamedProbeMisses = 0;
             unnamedPeerProbeCooldownUntilMs.clear();
@@ -1359,6 +1417,7 @@ final class BlueOsWatchLink implements WearTransport {
         handshake = new BlueOsHandshake(main::postDelayed, main::removeCallbacks);
         sessionAttemptedDynamicMtu = false;
         sessionReceivedValidWatchFrame = false;
+        sessionResetWriteCompleted = false;
         mailboxNotifyActive = false;
         connectingViaScanDevice = viaScan;
         currentAttemptTargetBleConnected = targetBleConnected;
@@ -1440,23 +1499,18 @@ final class BlueOsWatchLink implements WearTransport {
         mailbox = found;
         connected = true;
         watchInStandby = false;
-        consecutiveConnectFailures = 0;
         consecutiveAttFailures = 0;
-        lastGattCacheRefreshMs = 0L;
-        lastActiveScanEndMs = 0L;
-        requireServiceSignalForPassiveWake = false;
-        passiveBoundWakeBlockedUntilMs = 0L;
         consecutiveServiceMissing = 0;
-        consecutiveUnnamedProbeMisses = 0;
-        unnamedPeerProbeCooldownUntilMs.clear();
-        loggedUnnamedCoexistPeer = false;
         rxAssembler.reset();
-        markTraffic();
+        armFastPollWindow();
         enableOptionalMailboxNotifications(client, found);
         setStatus("蓝河手表已连接");
         logEvent("session_ready", false);
         enqueueAtt(new AttOp(OpKind.WRITE, BlueOsBleFrames.buildPhoneResetFrame(handshake.attBytes()),
-                () -> schedulePoll(40L), reason -> {}));
+                () -> {
+                    sessionResetWriteCompleted = true;
+                    schedulePoll(40L);
+                }, reason -> {}));
     }
 
     @SuppressLint("MissingPermission")
@@ -1656,6 +1710,21 @@ final class BlueOsWatchLink implements WearTransport {
                             return;
                         }
                         handleServiceMissingFinal(sessionGen);
+                        return;
+                    }
+                    long discoveredNow = SystemClock.elapsedRealtime();
+                    boolean recentVerifiedSession = isWithinRecentSessionWindow(discoveredNow, lastSessionConnectedMs);
+                    boolean refreshOnCooldown = isGattRefreshOnCooldown(
+                            discoveredNow, lastGattCacheRefreshMs, recentVerifiedSession, screenInteractive);
+                    if (!probingUnverifiedUnnamedPeer
+                            && shouldRefreshCachedServiceAfterHandshakeStall(
+                                    consecutiveHandshakeStalls, gattCacheRefreshed, refreshOnCooldown)
+                            && invokeGattRefresh(client)) {
+                        gattCacheRefreshed = true;
+                        lastGattCacheRefreshMs = discoveredNow;
+                        setStatus("正在刷新蓝河蓝牙服务缓存…");
+                        logEvent("gatt_stale_handle_refresh", false);
+                        scheduleServiceRediscovery(sessionGen, client);
                         return;
                     }
                     boolean claimedUnnamedPeer = probingUnverifiedUnnamedPeer;
@@ -1875,7 +1944,19 @@ final class BlueOsWatchLink implements WearTransport {
         BlueOsBleFrames.WatchRxAssembler.Step step = rxAssembler.onReadPacket(rawValue);
         if (step.status() != BlueOsBleFrames.WatchRxAssembler.Status.INVALID
                 && step.status() != BlueOsBleFrames.WatchRxAssembler.Status.CORRUPT) {
-            sessionReceivedValidWatchFrame = true;
+            if (!sessionReceivedValidWatchFrame) {
+                sessionReceivedValidWatchFrame = true;
+                consecutiveConnectFailures = 0;
+                consecutiveHandshakeStalls = 0;
+                lastGattCacheRefreshMs = 0L;
+                lastActiveScanEndMs = 0L;
+                requireServiceSignalForPassiveWake = false;
+                passiveBoundWakeBlockedUntilMs = 0L;
+                consecutiveUnnamedProbeMisses = 0;
+                unnamedPeerProbeCooldownUntilMs.clear();
+                loggedUnnamedCoexistPeer = false;
+            }
+            lastSessionConnectedMs = SystemClock.elapsedRealtime();
         }
         if (step.watchMtuNegotiated()
                 && handshake.attBytes() > BlueOsBleFrames.MAX_ATT_BYTES
@@ -2022,8 +2103,13 @@ final class BlueOsWatchLink implements WearTransport {
         AttOp timedOut = inFlight;
         int sessionGen = generation;
         boolean firstLargeWrite = handshake.firstLargeWriteStalled(timedOut.payload());
+        String timeoutCode = classifyAttTimeoutCode(
+                timedOut.kind() == OpKind.WRITE,
+                sessionResetWriteCompleted,
+                sessionReceivedValidWatchFrame);
         inFlight = null;
         timedOut.onError().accept("att_timeout");
+        logEvent(timeoutCode, true);
         // Fail the original send. Only the next connection changes framing, never replay the queue.
         onSessionFailed(sessionGen, "att_timeout", "蓝河手表响应超时，正在自动重连…", true, firstLargeWrite);
     }
@@ -2035,23 +2121,37 @@ final class BlueOsWatchLink implements WearTransport {
     private void onSessionFailed(int sessionGen, String reasonCode, String nextStatus, boolean allowRetry,
                                  boolean firstLargeWriteStalled) {
         if (generation != sessionGen) return;
+        boolean wasActivatedSession = connected;
+        boolean hadVerifiedWatchFrame = sessionReceivedValidWatchFrame;
         boolean triggerLegacyMtuFallback = !dynamicMtuDisabledForTarget
                 && (firstLargeWriteStalled || shouldFallbackToLegacy20BMtu(
-                        sessionAttemptedDynamicMtu, sessionReceivedValidWatchFrame, reasonCode));
+                        sessionAttemptedDynamicMtu, hadVerifiedWatchFrame, reasonCode));
         if (triggerLegacyMtuFallback) {
             dynamicMtuDisabledForTarget = true;
             consecutiveConnectFailures = 0;
             logEvent("mtu_att_fallback_20b", false);
         } else {
             consecutiveConnectFailures++;
+            if (wasActivatedSession && !hadVerifiedWatchFrame) {
+                consecutiveHandshakeStalls++;
+            }
+            if (shouldSuppressPassiveBoundWakeAfterFailure(hadVerifiedWatchFrame, reasonCode)) {
+                long failNow = SystemClock.elapsedRealtime();
+                requireServiceSignalForPassiveWake = true;
+                passiveBoundWakeBlockedUntilMs = failNow + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
+                wakeCooldownUntilMs = failNow + WAKE_COOLDOWN_MS;
+            }
         }
+        String resolvedStatus = triggerLegacyMtuFallback
+                ? "正在切换蓝河兼容通道重连…"
+                : resolveSessionFailureStatus(nextStatus, reasonCode, consecutiveHandshakeStalls);
         teardownGatt(reasonCode, true);
-        setStatus(triggerLegacyMtuFallback ? "正在切换蓝河兼容通道重连…" : nextStatus);
+        setStatus(resolvedStatus);
         startWakeScanIfPermitted();
         if (allowRetry && active && hasTarget()) {
             if (triggerLegacyMtuFallback) {
                 main.removeCallbacks(autoRetryTask);
-                main.postDelayed(autoRetryTask, FAST_LEGACY_MTU_FALLBACK_RETRY_MS);
+                main.postDelayed(autoRetryTask, legacyMtuFallbackRetryDelayMs(reasonCode));
             } else {
                 scheduleAutoRetry(false);
             }
@@ -2072,10 +2172,11 @@ final class BlueOsWatchLink implements WearTransport {
         mailboxNotifyActive = false;
         generation++;
         boolean wasConnected = connected;
-        if (wasConnected) {
+        if (wasConnected && sessionReceivedValidWatchFrame) {
             lastSessionConnectedMs = SystemClock.elapsedRealtime();
         }
         connected = false;
+        sessionResetWriteCompleted = false;
         watchInStandby = false;
         gattCacheRefreshed = false;
         probingUnverifiedUnnamedPeer = false;
@@ -2289,7 +2390,10 @@ final class BlueOsWatchLink implements WearTransport {
                     ScanMatchKind match = evaluateScanResult(result);
                     if (!shouldConnectOnScanMatch(match, true, requireServiceSignalForPassiveWake)) return;
                     lastActiveScanEndMs = SystemClock.elapsedRealtime();
-                    consecutiveConnectFailures = 0;
+                    if (shouldResetConnectFailuresOnScanMatch(match)) {
+                        consecutiveConnectFailures = 0;
+                        consecutiveHandshakeStalls = 0;
+                    }
                     connectScannedDevice(result.getDevice());
                 });
             }
@@ -2390,8 +2494,10 @@ final class BlueOsWatchLink implements WearTransport {
                     if (match == ScanMatchKind.BOUND_ADDRESS_ONLY) {
                         requireServiceSignalForPassiveWake = true;
                         passiveBoundWakeBlockedUntilMs = cbNow + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
+                    } else if (shouldResetConnectFailuresOnScanMatch(match)) {
+                        consecutiveConnectFailures = 0;
+                        consecutiveHandshakeStalls = 0;
                     }
-                    consecutiveConnectFailures = 0;
                     connectScannedDevice(result.getDevice());
                 });
             }
@@ -2439,6 +2545,12 @@ final class BlueOsWatchLink implements WearTransport {
             } catch (RuntimeException ignored) {
             }
         }
+    }
+
+    private void armFastPollWindow() {
+        long now = SystemClock.elapsedRealtime();
+        lastTrafficMs = now;
+        fastUntilMs = now + FAST_WINDOW_MS;
     }
 
     private void markTraffic() {
