@@ -72,6 +72,8 @@ final class SettingsPageController {
         void showBatteryGuide();
         void showLockGuide();
         void showNotificationKeepAliveGuide();
+        String keepAliveReminderSubtitle();
+        void openKeepAliveReminderManager();
         void reopenOnboardingChecklist();
         void openRuntimeLogs();
         void checkForUpdates();
@@ -104,6 +106,7 @@ final class SettingsPageController {
     private Button classicModeBtn;
     private TextView layoutModeHintView;
     private Switch hideFromRecentsSwitch;
+    private TextView keepAliveReminderSetting;
     private TextView batteryStatus;
     private TextView lockGuideStatus;
     private TextView reclaimDiagStatus;
@@ -344,6 +347,8 @@ final class SettingsPageController {
         ui.addSettingsRow(data, "账本管理", "查看记录、导入或导出", host::openLedger);
 
         LinearLayout background = ui.addSettingsGroup(fields, "后台运行", 12);
+        keepAliveReminderSetting = ui.addSettingsRow(background, "后台运行提醒", "",
+                host::openKeepAliveReminderManager);
         ui.addSettingsRow(background, "新手激活与保活体检", "重新展开首页激活与权限自检向导",
                 host::reopenOnboardingChecklist);
         ui.addSettingsRow(background, "应用权限与系统信息", "前往系统设置管理蓝牙、位置与通知权限",
@@ -594,6 +599,9 @@ final class SettingsPageController {
                     : app.widgets.canConfigure(card) ? "配置或重新绑定" : "重新绑定");
         }
         refreshLauncherIconTitle();
+        if (keepAliveReminderSetting != null) {
+            keepAliveReminderSetting.setText(host.keepAliveReminderSubtitle());
+        }
         boolean exempt = VendorKeepAlive.isIgnoringBatteryOptimizations(activity);
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         String reclaimBanner = app.activeReclaimBanner();

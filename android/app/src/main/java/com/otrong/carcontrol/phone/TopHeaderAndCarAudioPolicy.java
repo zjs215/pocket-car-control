@@ -7,16 +7,20 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * Pure-Java policies and lossless migration/synchronization rules for Layout Streamline Batch 3:
+ * Pure-Java policies and lossless migration/synchronization rules for Layout Streamline Batch 3
+ * and Header Notification Reminder entry:
  * <ul>
  *   <li>Unified top-left {@code [品牌标 · 车名 ▾]} garage capsule (eliminating the separate right-side
  *       brand-switch capsule and duplicate inner cockpit garage button);</li>
- *   <li>Dynamic top-right keep-alive health capsule ({@code 0dp} hidden when healthy, aggregating
- *       host battery, official car-app battery, wearable foreground notification, voice notification
- *       listener, and recent system reclaim alerts);</li>
+ *   <li>Dynamic top-right icon-only notification reminder entry ({@code [铃铛 + 数字角标]}, omitting any
+ *       "保活" label, {@code 0dp} hidden when healthy or when all active reminders are ignored,
+ *       supporting per-item ignore, ignore-all, and restore);</li>
  *   <li>Per-vehicle unified {@code 车载多媒体蓝牙} ("一次绑定、双处共享") across Vehicle Garage Archive,
  *       Bluetooth Key in-cabin anti-mislock / departure assist, and Smart Departure Alerts, with
  *       lossless fallback from legacy Bluetooth Key or Smart Alerts preferences.</li>
@@ -25,6 +29,7 @@ import java.util.List;
 final class TopHeaderAndCarAudioPolicy {
 
     static final String UNIFIED_CAR_AUDIO_PREFIX = "vehicleCarAudio.v1.";
+    static final String IGNORED_HEALTH_REMINDERS_KEY = "keepAliveHealth.ignored.v1";
     static final int HEADER_NOTIFICATION_HEIGHT_DP = 40;
     static final int HEADER_NOTIFICATION_RADIUS_DP = 20;
     static final int HEADER_NOTIFICATION_BADGE_RADIUS_DP = 9;
@@ -44,21 +49,47 @@ final class TopHeaderAndCarAudioPolicy {
 
     record HealthIssue(
             HealthIssueKind kind,
+            String ignoreKey,
             String title,
             String subtitle,
-            String actionLabel) {}
+            String actionLabel) {
+
+        HealthIssue(
+                HealthIssueKind kind,
+                String title,
+                String subtitle,
+                String actionLabel) {
+            this(kind, ignoreKeyForIssue(kind, ""), title, subtitle, actionLabel);
+        }
+    }
 
     record HealthSummary(
             boolean visible,
             String capsuleLabel,
-            List<HealthIssue> issues) {
+            List<HealthIssue> issues,
+            List<HealthIssue> ignoredIssues) {
+
+        HealthSummary(
+                boolean visible,
+                String capsuleLabel,
+                List<HealthIssue> issues) {
+            this(visible, capsuleLabel, issues, Collections.<HealthIssue>emptyList());
+        }
 
         int issueCount() {
             return issues == null ? 0 : issues.size();
         }
 
+        int ignoredCount() {
+            return ignoredIssues == null ? 0 : ignoredIssues.size();
+        }
+
+        boolean hasAnyDetectedIssues() {
+            return issueCount() > 0 || ignoredCount() > 0;
+        }
+
         String notificationTitle() {
-            return visible && issueCount() > 0 ? "保活" : "";
+            return "";
         }
 
         String notificationBadgeText() {
@@ -69,7 +100,25 @@ final class TopHeaderAndCarAudioPolicy {
         String notificationAccessibilityLabel() {
             int count = issueCount();
             if (!visible || count <= 0) return "";
-            return "保活通知提醒：" + count + " 项待优化，点击查看一键设置";
+            return "运行提醒：" + count + " 项待处理，点击查看或忽略";
+        }
+
+        String formatSettingsReminderSubtitle(int totalSavedIgnoreRules) {
+            int active = issueCount();
+            int ignored = ignoredCount();
+            if (active > 0 && ignored > 0) {
+                return active + " 项待处理 · 已忽略 " + ignored + " 项（点击管理）";
+            }
+            if (active > 0) {
+                return active + " 项待处理 · 点击查看或忽略";
+            }
+            if (ignored > 0) {
+                return "已忽略 " + ignored + " 项提醒 · 点击查看或恢复";
+            }
+            if (totalSavedIgnoreRules > 0) {
+                return "当前状态正常 · 含 " + totalSavedIgnoreRules + " 项历史忽略规则";
+            }
+            return "当前后台运行与权限状态正常";
         }
     }
 
@@ -154,7 +203,7 @@ final class TopHeaderAndCarAudioPolicy {
         return false;
     }
 
-    // --- 2. Top-Right Dynamic Keep-Alive Health Capsule Rules (0dp when healthy) ---
+    // --- 2. Top-Right Dynamic Notification Reminder Entry & Ignore Rules (0dp when healthy/ignored) ---
 
     static boolean shouldSuppressCardLevelDuplicateBatteryBanners() {
         return true;
@@ -168,6 +217,102 @@ final class TopHeaderAndCarAudioPolicy {
         return 0xFFFFFFFF;
     }
 
+    static String ignoreKeyForIssue(HealthIssueKind kind, String officialBrandScope) {
+        if (kind == null) return "";
+        if (kind == HealthIssueKind.OFFICIAL_APP_BATTERY_RESTRICTED) {
+            String cleanScope = normalizeScopeToken(officialBrandScope);
+            return cleanScope.isEmpty()
+                    ? kind.name()
+                    : (kind.name() + ":" + cleanScope);
+        }
+        return kind.name();
+    }
+
+    private static String normalizeScopeToken(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s,|]+", "_");
+        return cleaned;
+    }
+
+    static boolean isIssueIgnored(Set<String> ignoredKeys, HealthIssue issue) {
+        if (ignoredKeys == null || ignoredKeys.isEmpty() || issue == null) {
+            return false;
+        }
+        return ignoredKeys.contains(issue.ignoreKey())
+                || (issue.kind() != null && ignoredKeys.contains(issue.kind().name()));
+    }
+
+    static Set<String> loadIgnoredReminderKeys(SharedPreferences prefs) {
+        if (prefs == null) return Collections.<String>emptySet();
+        String raw = prefs.getString(IGNORED_HEALTH_REMINDERS_KEY, "");
+        if (raw == null || raw.trim().isEmpty()) {
+            return Collections.<String>emptySet();
+        }
+        Set<String> out = new LinkedHashSet<String>();
+        String[] parts = raw.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String token = parts[i] == null ? "" : parts[i].trim();
+            if (!token.isEmpty()) {
+                out.add(token);
+            }
+        }
+        return out.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(out);
+    }
+
+    static void setReminderIgnored(SharedPreferences prefs, String ignoreKey, boolean ignored) {
+        if (prefs == null || ignoreKey == null) return;
+        String cleanKey = ignoreKey.trim();
+        if (cleanKey.isEmpty()) return;
+        Set<String> updated = new LinkedHashSet<String>(loadIgnoredReminderKeys(prefs));
+        if (ignored) {
+            updated.add(cleanKey);
+        } else {
+            updated.remove(cleanKey);
+            int colon = cleanKey.indexOf(':');
+            if (colon > 0) {
+                updated.remove(cleanKey.substring(0, colon));
+            }
+        }
+        persistIgnoredReminderKeys(prefs, updated);
+    }
+
+    static void ignoreAllReminders(SharedPreferences prefs, List<HealthIssue> issues) {
+        if (prefs == null || issues == null || issues.isEmpty()) return;
+        Set<String> updated = new LinkedHashSet<String>(loadIgnoredReminderKeys(prefs));
+        for (int i = 0; i < issues.size(); i++) {
+            HealthIssue issue = issues.get(i);
+            if (issue != null && issue.ignoreKey() != null && !issue.ignoreKey().trim().isEmpty()) {
+                updated.add(issue.ignoreKey().trim());
+            }
+        }
+        persistIgnoredReminderKeys(prefs, updated);
+    }
+
+    static void clearAllIgnoredReminders(SharedPreferences prefs) {
+        if (prefs == null) return;
+        prefs.edit().remove(IGNORED_HEALTH_REMINDERS_KEY).apply();
+    }
+
+    private static void persistIgnoredReminderKeys(SharedPreferences prefs, Set<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            prefs.edit().remove(IGNORED_HEALTH_REMINDERS_KEY).apply();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String key : keys) {
+            if (key == null || key.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(key.trim());
+        }
+        if (sb.length() == 0) {
+            prefs.edit().remove(IGNORED_HEALTH_REMINDERS_KEY).apply();
+        } else {
+            prefs.edit().putString(IGNORED_HEALTH_REMINDERS_KEY, sb.toString()).apply();
+        }
+    }
+
     static HealthSummary evaluateKeepAliveHealth(
             boolean hasActiveVehicle,
             boolean pocketBatteryExempt,
@@ -176,10 +321,33 @@ final class TopHeaderAndCarAudioPolicy {
             boolean wearNotificationBlocked,
             boolean voiceNotificationMissing,
             boolean hasRecentReclaim) {
-        List<HealthIssue> issues = new ArrayList<HealthIssue>(5);
+        return evaluateKeepAliveHealth(
+                hasActiveVehicle,
+                pocketBatteryExempt,
+                officialAppBatteryRestricted,
+                officialAppName,
+                officialAppName,
+                wearNotificationBlocked,
+                voiceNotificationMissing,
+                hasRecentReclaim,
+                Collections.<String>emptySet());
+    }
+
+    static HealthSummary evaluateKeepAliveHealth(
+            boolean hasActiveVehicle,
+            boolean pocketBatteryExempt,
+            boolean officialAppBatteryRestricted,
+            String officialAppName,
+            String officialBrandScope,
+            boolean wearNotificationBlocked,
+            boolean voiceNotificationMissing,
+            boolean hasRecentReclaim,
+            Set<String> ignoredKeys) {
+        List<HealthIssue> detected = new ArrayList<HealthIssue>(5);
         if (hasActiveVehicle && !pocketBatteryExempt) {
-            issues.add(new HealthIssue(
+            detected.add(new HealthIssue(
                     HealthIssueKind.HOST_BATTERY_RESTRICTED,
+                    ignoreKeyForIssue(HealthIssueKind.HOST_BATTERY_RESTRICTED, ""),
                     "口袋车控省电策略受限",
                     "锁屏后易冻结后台车控、蓝牙钥匙与穿戴通信",
                     "设为无限制"));
@@ -188,38 +356,73 @@ final class TopHeaderAndCarAudioPolicy {
             String safeApp = (officialAppName == null || officialAppName.trim().isEmpty())
                     ? "官方车主 App"
                     : officialAppName.trim();
-            issues.add(new HealthIssue(
+            String scope = (officialBrandScope == null || officialBrandScope.trim().isEmpty())
+                    ? safeApp
+                    : officialBrandScope.trim();
+            detected.add(new HealthIssue(
                     HealthIssueKind.OFFICIAL_APP_BATTERY_RESTRICTED,
+                    ignoreKeyForIssue(HealthIssueKind.OFFICIAL_APP_BATTERY_RESTRICTED, scope),
                     "「" + safeApp + "」省电受限",
                     "官方宿主后台被系统冻结会导致锁屏静默控车失败",
                     "去设置"));
         }
         if (wearNotificationBlocked) {
-            issues.add(new HealthIssue(
+            detected.add(new HealthIssue(
                     HealthIssueKind.WEAR_NOTIFICATION_BLOCKED,
+                    ignoreKeyForIssue(HealthIssueKind.WEAR_NOTIFICATION_BLOCKED, ""),
                     "穿戴常驻通知未开启",
                     "关闭常驻通知会导致手表 / 手环后台断连",
                     "开启通知"));
         }
         if (voiceNotificationMissing) {
-            issues.add(new HealthIssue(
+            detected.add(new HealthIssue(
                     HealthIssueKind.VOICE_NOTIFICATION_ACCESS_MISSING,
+                    ignoreKeyForIssue(HealthIssueKind.VOICE_NOTIFICATION_ACCESS_MISSING, ""),
                     "语音通知使用权未开启",
                     "米家 / 小布语音控车依赖通知监听权限",
                     "去授权"));
         }
         if (hasActiveVehicle && pocketBatteryExempt && hasRecentReclaim) {
-            issues.add(new HealthIssue(
+            detected.add(new HealthIssue(
                     HealthIssueKind.RECENT_SYSTEM_RECLAIM,
+                    ignoreKeyForIssue(HealthIssueKind.RECENT_SYSTEM_RECLAIM, ""),
                     "近期曾被系统后台回收",
                     "建议核对自启动与多任务卡片锁定",
                     "查看指引"));
         }
-        if (issues.isEmpty()) {
-            return new HealthSummary(false, "", Collections.<HealthIssue>emptyList());
+
+        if (detected.isEmpty()) {
+            return new HealthSummary(
+                    false,
+                    "",
+                    Collections.<HealthIssue>emptyList(),
+                    Collections.<HealthIssue>emptyList());
         }
-        String label = issues.size() == 1 ? "保活待优化" : ("保活 · " + issues.size());
-        return new HealthSummary(true, label, Collections.unmodifiableList(issues));
+
+        List<HealthIssue> activeIssues = new ArrayList<HealthIssue>(detected.size());
+        List<HealthIssue> ignoredIssues = new ArrayList<HealthIssue>(detected.size());
+        for (int i = 0; i < detected.size(); i++) {
+            HealthIssue issue = detected.get(i);
+            if (isIssueIgnored(ignoredKeys, issue)) {
+                ignoredIssues.add(issue);
+            } else {
+                activeIssues.add(issue);
+            }
+        }
+
+        if (activeIssues.isEmpty()) {
+            return new HealthSummary(
+                    false,
+                    "",
+                    Collections.<HealthIssue>emptyList(),
+                    Collections.unmodifiableList(ignoredIssues));
+        }
+        String label = String.valueOf(activeIssues.size());
+        return new HealthSummary(
+                true,
+                label,
+                Collections.unmodifiableList(activeIssues),
+                Collections.unmodifiableList(ignoredIssues));
     }
 
     // --- 3. Unified Per-Vehicle Car Audio Bluetooth ("一次绑定、双处共享" + Lossless Legacy Migration) ---
