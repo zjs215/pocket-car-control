@@ -1468,3 +1468,112 @@ test('Lite honors cancel_ack three-state receipts, 5s timeout, disconnect fallba
     assert.equal(link.page.waitingUnlockToken, '')
   }
 })
+
+test('all wearable .ux stylesheets keep @import before selector rules and compile garage-base.css into Lite bytecode', () => {
+  const { readdirSync } = require('node:fs')
+  function collectUxFiles(dir) {
+    const out = []
+    if (!existsSync(dir)) return out
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...collectUxFiles(full))
+      else if (entry.isFile() && entry.name.endsWith('.ux')) out.push(full)
+    }
+    return out
+  }
+
+  const uxFiles = [
+    ...collectUxFiles(path.join(__dirname, '../src')),
+    ...collectUxFiles(path.join(__dirname, '../../vivo/watch/src'))
+  ]
+  assert.ok(uxFiles.length >= 5, 'Expected wearable .ux templates to be scanned')
+
+  for (const file of uxFiles) {
+    const content = readFileSync(file, 'utf8')
+    const styleRegex = /<style[^>]*>([\s\S]*?)<\/style>/gi
+    let match
+    while ((match = styleRegex.exec(content)) !== null) {
+      const css = match[1].replace(/\/\*[\s\S]*?\*\//g, '')
+      const firstBrace = css.indexOf('{')
+      const importRegex = /@import\s+[^;]+;/g
+      let imp
+      while ((imp = importRegex.exec(css)) !== null) {
+        assert.ok(
+          firstBrace === -1 || imp.index < firstBrace,
+          `${path.relative(path.join(__dirname, '../..'), file)} places @import after a CSS rule; aiot-toolkit drops @import rules that do not precede all selectors`
+        )
+      }
+    }
+  }
+
+  function loadCompiledStyleMap(bundleSource) {
+    const runtime = { aiot: {}, $translateStyle$: v => v, $app_require$: () => ({}) }
+    const exports = {}
+    vm.runInNewContext('(' + bundleSource + ')', runtime)(runtime, runtime, runtime, exports, null)
+    const component = {}
+    exports.entry(component)
+    const rules = (component.default && component.default.style) || []
+    const bySingleClass = new Map()
+    const allClasses = new Set()
+    for (const rule of rules) {
+      const selectorList = Array.isArray(rule[0]) ? rule[0] : []
+      const props = rule[1] || {}
+      for (const chain of selectorList) {
+        if (!Array.isArray(chain)) continue
+        if (chain.length === 2 && chain[0] === 0 && typeof chain[1] === 'string') {
+          allClasses.add(chain[1])
+          bySingleClass.set(chain[1], { ...(bySingleClass.get(chain[1]) || {}), ...props })
+        } else {
+          for (let i = 0; i < chain.length; i += 2) {
+            if (chain[i] === 0 && typeof chain[i + 1] === 'string') {
+              allClasses.add(chain[i + 1])
+            }
+          }
+        }
+      }
+    }
+    return { ruleCount: rules.length, allClasses, bySingleClass }
+  }
+
+  const rectStyles = loadCompiledStyleMap(compiledGarage)
+  for (const requiredClass of [
+    'page', 'scroll-page', 'home-screen', 'range', 'range-header', 'model',
+    'distance', 'total-label', 'unit', 'range-breakdown', 'vehicle-meta',
+    'control-row', 'tile', 'watch-shell', 'watch-swiper', 'watch-mileage-page',
+    'watch-controls-page', 'watch-grid', 'watch-cell', 'vehicle-picker-overlay',
+    'toast', 'parking-line', 'range-total', 'setup-card'
+  ]) {
+    assert.equal(
+      rectStyles.allClasses.has(requiredClass),
+      true,
+      `Lite rect compiled bundle is missing .${requiredClass} (garage-base.css @import dropped)`
+    )
+  }
+  assert.equal(rectStyles.bySingleClass.get('page').backgroundColor, '#10161b')
+  assert.equal(rectStyles.bySingleClass.get('home-screen').flexDirection, 'column')
+  assert.equal(rectStyles.bySingleClass.get('range').flexDirection, 'column')
+  assert.equal(rectStyles.bySingleClass.get('total-label').fontSize, '18px')
+  assert.equal(rectStyles.bySingleClass.get('unit').fontSize, '15px')
+  assert.equal(rectStyles.bySingleClass.get('parking-line').color, '#9cdecb')
+
+  const roundStyles = loadCompiledStyleMap(compiledRound)
+  for (const requiredClass of [
+    'page', 'watch-shell', 'watch-swiper', 'watch-mileage-page',
+    'watch-controls-page', 'vehicle-picker-overlay', 'toast', 'round-dial'
+  ]) {
+    assert.equal(
+      roundStyles.allClasses.has(requiredClass),
+      true,
+      `Lite round compiled bundle is missing .${requiredClass}`
+    )
+  }
+
+  const fullBuildPath = path.join(__dirname, '../build/pages/garage/index.js')
+  if (existsSync(fullBuildPath)) {
+    const fullCompiled = readFileSync(fullBuildPath, 'utf8').trim().replace(/^export default /, '')
+    const fullStyles = loadCompiledStyleMap(fullCompiled)
+    assert.equal(fullStyles.allClasses.has('page'), true)
+    assert.equal(fullStyles.allClasses.has('home-screen'), true)
+    assert.equal(fullStyles.allClasses.has('watch-shell'), true)
+  }
+})
