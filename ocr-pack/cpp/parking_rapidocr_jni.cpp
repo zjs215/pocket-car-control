@@ -100,7 +100,8 @@ std::vector<TextBox> findTextBoxesFromMap(const cv::Mat &predMat,
     return boxes;
 }
 
-void configureCpuFp16SafeOptions(ncnn::Net &net) {
+void configureCpuFp16SafeOptions(ncnn::Net &net, int numThreads) {
+    net.opt.num_threads = std::max(1, std::min(4, numThreads));
     net.opt.use_vulkan_compute = false;
     net.opt.use_fp16_packed = true;
     net.opt.use_fp16_storage = true;
@@ -109,9 +110,9 @@ void configureCpuFp16SafeOptions(ncnn::Net &net) {
 
 class FileDbNet {
 public:
-    bool init(const std::string &paramPath, const std::string &binPath) {
+    bool init(const std::string &paramPath, const std::string &binPath, int numThreads) {
         net_.clear();
-        configureCpuFp16SafeOptions(net_);
+        configureCpuFp16SafeOptions(net_, numThreads);
         int rp = net_.load_param(paramPath.c_str());
         int rb = net_.load_model(binPath.c_str());
         if (rp != 0 || rb != 0) {
@@ -123,7 +124,6 @@ public:
 
     std::vector<TextBox> detectBoxes(const cv::Mat &src,
                                      const ScaleParam &s,
-                                     int numThreads,
                                      float boxScoreThresh,
                                      float boxThresh,
                                      float unClipRatio) const {
@@ -134,7 +134,6 @@ public:
         input.substract_mean_normalize(meanValues_, normValues_);
 
         ncnn::Extractor ex = net_.create_extractor();
-        ex.set_num_threads(numThreads);
         ex.input("input", input);
         ncnn::Mat out;
         if (ex.extract("output", out) != 0 || out.data == nullptr) {
@@ -157,9 +156,9 @@ private:
 
 class FileAngleNet {
 public:
-    bool init(const std::string &paramPath, const std::string &binPath) {
+    bool init(const std::string &paramPath, const std::string &binPath, int numThreads) {
         net_.clear();
-        configureCpuFp16SafeOptions(net_);
+        configureCpuFp16SafeOptions(net_, numThreads);
         int rp = net_.load_param(paramPath.c_str());
         int rb = net_.load_model(binPath.c_str());
         if (rp != 0 || rb != 0) {
@@ -169,7 +168,7 @@ public:
         return true;
     }
 
-    void normalizeAngles(std::vector<cv::Mat> &crops, int numThreads) const {
+    void normalizeAngles(std::vector<cv::Mat> &crops) const {
         if (crops.empty()) return;
         std::vector<int> indices(crops.size(), 0);
         for (size_t i = 0; i < crops.size(); i++) {
@@ -181,7 +180,6 @@ public:
             input.substract_mean_normalize(meanValues_, normValues_);
 
             ncnn::Extractor ex = net_.create_extractor();
-            ex.set_num_threads(numThreads);
             ex.input("input", input);
             ncnn::Mat out;
             if (ex.extract("output", out) == 0 && out.w >= 2 && out.data != nullptr) {
@@ -212,10 +210,11 @@ class FileCrnnNet {
 public:
     bool init(const std::string &paramPath,
               const std::string &binPath,
-              const std::string &keysPath) {
+              const std::string &keysPath,
+              int numThreads) {
         net_.clear();
         keys_.clear();
-        configureCpuFp16SafeOptions(net_);
+        configureCpuFp16SafeOptions(net_, numThreads);
         int rp = net_.load_param(paramPath.c_str());
         int rb = net_.load_model(binPath.c_str());
         if (rp != 0 || rb != 0) {
@@ -239,7 +238,7 @@ public:
         return keys_.size() > 10;
     }
 
-    std::string recognizeLine(const cv::Mat &crop, int numThreads) const {
+    std::string recognizeLine(const cv::Mat &crop) const {
         if (crop.empty() || crop.rows <= 0 || crop.cols <= 0) {
             return "";
         }
@@ -253,7 +252,6 @@ public:
         input.substract_mean_normalize(meanValues_, normValues_);
 
         ncnn::Extractor ex = net_.create_extractor();
-        ex.set_num_threads(numThreads);
         ex.input("input", input);
         ncnn::Mat out;
         if (ex.extract("output", out) != 0 || out.data == nullptr || out.h <= 0 || out.w <= 0) {
@@ -290,17 +288,17 @@ private:
 
 class ParkingRapidOcrPipeline {
 public:
-    bool init(const std::string &dir) {
+    bool init(const std::string &dir, int numThreads) {
         const std::string detBase = dir + "/ch_PP-OCRv3_det_infer";
         const std::string clsBase = dir + "/ch_ppocr_mobile_v2.0_cls_infer";
         const std::string recBase = dir + "/ch_PP-OCRv3_rec_infer";
         const std::string keysPath = dir + "/ppocr_keys_v1.txt";
-        return dbNet_.init(detBase + ".param", detBase + ".bin")
-                && angleNet_.init(clsBase + ".param", clsBase + ".bin")
-                && crnnNet_.init(recBase + ".param", recBase + ".bin", keysPath);
+        return dbNet_.init(detBase + ".param", detBase + ".bin", numThreads)
+                && angleNet_.init(clsBase + ".param", clsBase + ".bin", numThreads)
+                && crnnNet_.init(recBase + ".param", recBase + ".bin", keysPath, numThreads);
     }
 
-    std::string recognize(const cv::Mat &bgr, int numThreads) const {
+    std::string recognize(const cv::Mat &bgr) const {
         if (bgr.empty() || bgr.cols <= 0 || bgr.rows <= 0) {
             return "";
         }
@@ -316,7 +314,7 @@ public:
 
         ScaleParam scale = getScaleParam(padded, targetResize);
         std::vector<TextBox> boxes = dbNet_.detectBoxes(
-                padded, scale, numThreads, kBoxScoreThresh, kBoxThresh, kUnClipRatio);
+                padded, scale, kBoxScoreThresh, kBoxThresh, kUnClipRatio);
         if (boxes.empty()) {
             return "";
         }
@@ -326,11 +324,11 @@ public:
         for (size_t i = 0; i < boxes.size(); i++) {
             crops.push_back(getRotateCropImage(padded, boxes[i].boxPoint));
         }
-        angleNet_.normalizeAngles(crops, numThreads);
+        angleNet_.normalizeAngles(crops);
 
         std::string result;
         for (size_t i = 0; i < crops.size(); i++) {
-            std::string line = crnnNet_.recognizeLine(crops[i], numThreads);
+            std::string line = crnnNet_.recognizeLine(crops[i]);
             if (!line.empty()) {
                 if (!result.empty()) {
                     result.push_back('\n');
@@ -349,6 +347,7 @@ private:
 
 std::mutex g_mutex;
 std::string g_loadedDir;
+int g_loadedThreads = 0;
 std::unique_ptr<ParkingRapidOcrPipeline> g_pipeline;
 
 bool extractBgrFromBitmap(JNIEnv *env, jobject jBitmap, cv::Mat &outBgr) {
@@ -410,17 +409,18 @@ Java_com_otrong_carcontrol_ocr_OcrPackEntry_nativeRecognize(
 
     const int threads = std::max(1, std::min(4, static_cast<int>(numThreads)));
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_pipeline || g_loadedDir != modelsDir) {
+    if (!g_pipeline || g_loadedDir != modelsDir || g_loadedThreads != threads) {
         std::unique_ptr<ParkingRapidOcrPipeline> fresh(new ParkingRapidOcrPipeline());
-        if (!fresh->init(modelsDir)) {
+        if (!fresh->init(modelsDir, threads)) {
             OCR_LOGE("Failed to initialize RapidOCR models from %s", modelsDir.c_str());
             return env->NewStringUTF("");
         }
         g_pipeline = std::move(fresh);
         g_loadedDir = modelsDir;
-        OCR_LOGI("Initialized RapidOCR-NCNN pipeline from %s", modelsDir.c_str());
+        g_loadedThreads = threads;
+        OCR_LOGI("Initialized RapidOCR-NCNN pipeline from %s (threads=%d)", modelsDir.c_str(), threads);
     }
 
-    std::string recognized = g_pipeline->recognize(bgr, threads);
+    std::string recognized = g_pipeline->recognize(bgr);
     return env->NewStringUTF(recognized.c_str());
 }
