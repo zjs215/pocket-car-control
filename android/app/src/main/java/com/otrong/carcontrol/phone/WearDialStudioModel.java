@@ -9,12 +9,13 @@ import java.util.Set;
 /**
  * Pure, deterministic JVM view-model &amp; interaction policy for {@link WearDialStudioDialog} 2.0.
  *
- * <p>Centralizes top-level {@link StudioScope} ({@code 手机座舱} | {@code 穿戴表盘}) separation,
- * auto-matched wearable bezel routing, side-by-side dual-screen wearable preview compilation
- * ({@code 第 1 屏 · 车况主屏} + {@code 第 2 屏 · 车控副屏}), interactive canvas hotspot targeting,
- * Screen 1 / Screen 2 control-slot visual grouping, preset matching, custom-car-image protection,
- * two-wheel/four-wheel hero-metric filtering, Lynk unverified-slot sanitization, and honest
- * wearable session sync receipts.
+ * <p>Centralizes top-level {@link StudioScope} ({@code 手机座舱} | {@code 穿戴表盘} | {@code 妙享背屏})
+ * separation, 2nd-tier {@link StudioTab} ({@code 画面与读数} | {@code 按键与车名}) progressive card
+ * filtering, auto-matched wearable bezel routing, side-by-side dual-screen wearable preview
+ * compilation ({@code 第 1 屏 · 车况主屏} + {@code 第 2 屏 · 车控副屏}), interactive canvas hotspot
+ * targeting, Screen 1 / Screen 2 control-slot visual grouping, preset matching, custom-car-image
+ * protection, two-wheel/four-wheel hero-metric filtering, Lynk unverified-slot sanitization, and
+ * honest wearable session sync receipts.
  */
 final class WearDialStudioModel {
 
@@ -29,8 +30,8 @@ final class WearDialStudioModel {
 
     enum StudioScope {
         PHONE_COCKPIT("手机座舱"),
-        REAR_SCREEN("背屏卡片"),
-        WEARABLE_DIAL("穿戴表盘");
+        WEARABLE_DIAL("穿戴表盘"),
+        REAR_SCREEN("妙享背屏");
 
         final String title;
 
@@ -47,6 +48,13 @@ final class WearDialStudioModel {
                 return rearScreenSupported ? REAR_SCREEN : PHONE_COCKPIT;
             }
             return source == EntrySource.WEARABLE ? WEARABLE_DIAL : PHONE_COCKPIT;
+        }
+
+        static List<StudioScope> visibleScopes(boolean rearScreenSupported) {
+            if (rearScreenSupported) {
+                return List.of(PHONE_COCKPIT, WEARABLE_DIAL, REAR_SCREEN);
+            }
+            return List.of(PHONE_COCKPIT, WEARABLE_DIAL);
         }
     }
 
@@ -133,6 +141,18 @@ final class WearDialStudioModel {
         }
     }
 
+    enum StudioCardKind {
+        PHONE_SYNC_HINT,
+        REAR_SCREEN_VISUAL,
+        REAR_QUICK_SLOTS,
+        WEAR_PRESET_TYPOGRAPHY,
+        WEAR_SPACE_LAYOUT,
+        CAR_IMAGE,
+        HERO_METRIC,
+        CONTROL_SLOTS,
+        VEHICLE_TITLE
+    }
+
     enum SlotScreenGroup {
         WEAR_SCREEN_1_QUICK("穿戴第 1 屏 · 首屏快捷", "首屏"),
         WEAR_SCREEN_2_CONTROLS("穿戴第 2 屏 · 控车副屏", "第2屏"),
@@ -160,6 +180,84 @@ final class WearDialStudioModel {
     private static final int MAX_CAPSULE_TWO_PAGE_BUTTONS = 4;
 
     private WearDialStudioModel() {}
+
+    static StudioScope sanitizeScope(StudioScope scope, boolean rearScreenSupported) {
+        if (scope == null) {
+            return StudioScope.PHONE_COCKPIT;
+        }
+        if (!rearScreenSupported && scope == StudioScope.REAR_SCREEN) {
+            return StudioScope.PHONE_COCKPIT;
+        }
+        return scope;
+    }
+
+    static String dialogTitleFor(StudioScope scope, boolean rearScreenSupported) {
+        StudioScope safe = sanitizeScope(scope, rearScreenSupported);
+        return switch (safe) {
+            case PHONE_COCKPIT -> "自定义 · 手机座舱";
+            case WEARABLE_DIAL -> "自定义 · 穿戴表盘";
+            case REAR_SCREEN -> "自定义 · 妙享背屏";
+        };
+    }
+
+    static StudioTab resolveSubTabForHotspot(HotspotTarget target) {
+        if (target == null) {
+            return StudioTab.VISUAL;
+        }
+        return switch (target) {
+            case VEHICLE_NAME, CONTROL_SLOTS, REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2 -> StudioTab.CONTROLS;
+            case HERO_METRIC, CAR_IMAGE, WEAR_SETTINGS -> StudioTab.VISUAL;
+        };
+    }
+
+    static boolean isCardVisible(
+            StudioScope scope,
+            StudioTab tab,
+            StudioCardKind card,
+            boolean rearScreenSupported) {
+        if (card == null) {
+            return false;
+        }
+        StudioScope safeScope = sanitizeScope(scope, rearScreenSupported);
+        StudioTab safeTab = tab == null ? StudioTab.VISUAL : tab;
+        if (safeTab == StudioTab.VISUAL) {
+            return switch (card) {
+                case PHONE_SYNC_HINT -> safeScope == StudioScope.PHONE_COCKPIT;
+                case REAR_SCREEN_VISUAL -> rearScreenSupported && safeScope == StudioScope.REAR_SCREEN;
+                case WEAR_PRESET_TYPOGRAPHY, WEAR_SPACE_LAYOUT -> safeScope == StudioScope.WEARABLE_DIAL;
+                case CAR_IMAGE, HERO_METRIC -> true;
+                case REAR_QUICK_SLOTS, CONTROL_SLOTS, VEHICLE_TITLE -> false;
+            };
+        }
+        return switch (card) {
+            case REAR_QUICK_SLOTS -> rearScreenSupported && safeScope == StudioScope.REAR_SCREEN;
+            case CONTROL_SLOTS -> safeScope == StudioScope.PHONE_COCKPIT || safeScope == StudioScope.WEARABLE_DIAL;
+            case VEHICLE_TITLE -> true;
+            case PHONE_SYNC_HINT, REAR_SCREEN_VISUAL, WEAR_PRESET_TYPOGRAPHY,
+                    WEAR_SPACE_LAYOUT, CAR_IMAGE, HERO_METRIC -> false;
+        };
+    }
+
+    static String formatPhonePreviewBadge(int enabledSlotCount, boolean readOnly) {
+        if (readOnly) {
+            return "只读车况模式 · 保存后实时生效";
+        }
+        if (enabledSlotCount <= 0) {
+            return "原生图形座舱 · 待绑定小组件";
+        }
+        return "原生图形座舱 · 已启用 " + enabledSlotCount + " 项快捷控车";
+    }
+
+    static String formatSlotsHint(StudioScope scope, boolean twoPage, int quickCap) {
+        if (scope == StudioScope.PHONE_COCKPIT) {
+            return "按住右侧把手拖动排序：手机原生座舱按此顺序全量展示，前 5 项同步至穿戴表盘。";
+        }
+        if (twoPage) {
+            return "按住右侧把手拖动排序：穿戴双屏模式下，前 5 项展示在「第 2 屏 · 控车副屏」，手机座舱同步全量展示。";
+        }
+        return "按住右侧把手拖动排序：穿戴单屏模式下，前 " + quickCap
+                + " 项在「第 1 屏 · 首屏快捷」，第 " + (quickCap + 1) + "~5 项在「第 2 屏 · 下滑控车」。";
+    }
 
     static boolean supportsPhoneSyncedTwoPageToggle(WearDeviceMode mode) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;

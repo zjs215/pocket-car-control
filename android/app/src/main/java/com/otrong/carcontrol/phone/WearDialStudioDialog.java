@@ -88,7 +88,13 @@ final class WearDialStudioDialog {
     private final Consumer<Consumer<Uri>> imagePickerLauncher;
 
     private WearDialStudioModel.StudioScope activeScope;
+    private WearDialStudioModel.StudioTab activeSubTab = WearDialStudioModel.StudioTab.VISUAL;
     private WearDialStudioModel.PreviewFrame wearableBezel;
+    private AlertDialog studioAlertDialog;
+    private LinearLayout secondarySubTabBar;
+    private Button visualSubTabButton;
+    private Button controlsSubTabButton;
+    private LinearLayout rearQuickSlotsCard;
     private WearDialConfig.CarMode draftCarMode;
     private WearDialConfig.TextScale draftScale;
     private WearDialConfig.HeroMetric draftHeroMetric;
@@ -285,13 +291,17 @@ final class WearDialStudioDialog {
         outerRoot.setFocusableInTouchMode(true);
         outerRoot.setPadding(ui.dp(16), ui.dp(2), ui.dp(16), ui.dp(2));
 
-        // 1. Top-Level 1st-Tier Scope Switcher (手机座舱 | 穿戴表盘)
+        // 1. Top-Level 1st-Tier Scope Switcher (手机座舱 | 穿戴表盘 | 妙享背屏)
         LinearLayout scopeBar = buildTopScopeBar();
         ui.add(outerRoot, scopeBar, 0);
 
-        // 2. Pinned Real-Time Preview Stage (Single HD Cockpit Card OR Side-by-Side Dual-Screen Wearable)
+        // 2. Pinned Real-Time Preview Stage (Single HD Cockpit Card / Dual-Screen Wearable / Rear Deco)
         LinearLayout stageCard = buildPinnedPreviewStage();
         ui.add(outerRoot, stageCard, 7);
+
+        // 2B. Pinned 2nd-Tier Sub-Tab Switcher (画面与读数 | 按键与车名)
+        secondarySubTabBar = buildSecondarySubTabBar();
+        ui.add(outerRoot, secondarySubTabBar, 6);
 
         // 3. Anti-Clip Scrollable MIUIX Grouped Flow (weight = 1f + AT_MOST clamp prevents bottom-bar guillotine)
         int screenHeightPx = activity.getResources().getDisplayMetrics().heightPixels;
@@ -310,18 +320,19 @@ final class WearDialStudioDialog {
 
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        scrollLp.topMargin = ui.dp(6);
+        scrollLp.topMargin = ui.dp(4);
         outerRoot.addView(bodyScroll, scrollLp);
 
         refreshUiState();
 
         AlertDialog alertDialog = dialogs.builder()
-                .setTitle("自定义座舱与穿戴表盘")
+                .setTitle(WearDialStudioModel.dialogTitleFor(activeScope, rearScreenSupported))
                 .setView(outerRoot)
                 .setNeutralButton("恢复默认", null)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (d, w) -> commitChanges())
                 .show();
+        studioAlertDialog = alertDialog;
 
         neutralResetButton = alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         if (neutralResetButton != null) {
@@ -331,6 +342,7 @@ final class WearDialStudioDialog {
 
         alertDialog.setOnDismissListener(d -> {
             dialogOpen = false;
+            studioAlertDialog = null;
             if (highlightAnimator != null) {
                 highlightAnimator.cancel();
                 highlightAnimator = null;
@@ -347,25 +359,45 @@ final class WearDialStudioDialog {
         phoneScopeButton = compactSegmentButton(
                 WearDialStudioModel.StudioScope.PHONE_COCKPIT.title,
                 () -> selectStudioScope(WearDialStudioModel.StudioScope.PHONE_COCKPIT));
-        rearScopeButton = compactSegmentButton(
-                WearDialStudioModel.StudioScope.REAR_SCREEN.title,
-                () -> selectStudioScope(WearDialStudioModel.StudioScope.REAR_SCREEN));
         wearScopeButton = compactSegmentButton(
                 WearDialStudioModel.StudioScope.WEARABLE_DIAL.title,
                 () -> selectStudioScope(WearDialStudioModel.StudioScope.WEARABLE_DIAL));
+        rearScopeButton = compactSegmentButton(
+                WearDialStudioModel.StudioScope.REAR_SCREEN.title,
+                () -> selectStudioScope(WearDialStudioModel.StudioScope.REAR_SCREEN));
 
         bar.addView(phoneScopeButton, new LinearLayout.LayoutParams(0, ui.dp(36), 1f));
+        LinearLayout.LayoutParams wearLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
+        wearLp.setMarginStart(ui.dp(4));
+        bar.addView(wearScopeButton, wearLp);
         if (rearScreenSupported) {
-            LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
-            midLp.setMarginStart(ui.dp(4));
-            bar.addView(rearScopeButton, midLp);
+            LinearLayout.LayoutParams rearLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
+            rearLp.setMarginStart(ui.dp(4));
+            bar.addView(rearScopeButton, rearLp);
         } else {
             rearScopeButton.setVisibility(View.GONE);
         }
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ui.dp(36), 1f);
-        rightLp.setMarginStart(ui.dp(4));
-        bar.addView(wearScopeButton, rightLp);
         return bar;
+    }
+
+    private LinearLayout buildSecondarySubTabBar() {
+        LinearLayout row = ui.row();
+        visualSubTabButton = compactPillButton(
+                WearDialStudioModel.StudioTab.VISUAL.title,
+                () -> selectStudioSubTab(WearDialStudioModel.StudioTab.VISUAL));
+        visualSubTabButton.setMinHeight(ui.dp(32));
+        visualSubTabButton.setMinimumHeight(ui.dp(32));
+        controlsSubTabButton = compactPillButton(
+                WearDialStudioModel.StudioTab.CONTROLS.title,
+                () -> selectStudioSubTab(WearDialStudioModel.StudioTab.CONTROLS));
+        controlsSubTabButton.setMinHeight(ui.dp(32));
+        controlsSubTabButton.setMinimumHeight(ui.dp(32));
+
+        row.addView(visualSubTabButton, new LinearLayout.LayoutParams(0, ui.dp(32), 1f));
+        LinearLayout.LayoutParams ctrlLp = new LinearLayout.LayoutParams(0, ui.dp(32), 1f);
+        ctrlLp.setMarginStart(ui.dp(6));
+        row.addView(controlsSubTabButton, ctrlLp);
+        return row;
     }
 
     private void selectStudioScope(WearDialStudioModel.StudioScope nextScope) {
@@ -375,6 +407,15 @@ final class WearDialStudioDialog {
             bodyScroll.scrollTo(0, 0);
         }
         rebuildSlotRows();
+        refreshUiState();
+    }
+
+    private void selectStudioSubTab(WearDialStudioModel.StudioTab nextTab) {
+        if (nextTab == null || activeSubTab == nextTab) return;
+        activeSubTab = nextTab;
+        if (bodyScroll != null) {
+            bodyScroll.scrollTo(0, 0);
+        }
         refreshUiState();
     }
 
@@ -437,7 +478,7 @@ final class WearDialStudioDialog {
     }
 
     private void buildUnifiedGroupedCards(LinearLayout container) {
-        // 0. Phone-only gentle cross-device sync notice
+        // 0. Phone-only gentle cross-device sync notice (VISUAL sub-tab)
         phoneSyncHintCard = ui.column();
         phoneSyncHintCard.setPadding(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         ui.bindSurface(phoneSyncHintCard, PhoneUiKit.CONTROL, 12);
@@ -450,7 +491,7 @@ final class WearDialStudioDialog {
         if (rearScreenSupported) {
             phoneRearPreviewToggleSwitch = ui.styledSwitch("在座舱栏显示小米背屏卡片页");
             ui.add(phoneSyncHintCard, buildInlineSwitchRow(
-                    "在座舱栏并列显示「背屏卡片」第 3 页",
+                    "在座舱栏并列显示「妙享背屏」第 3 页",
                     "与首页「原生座舱」「官方卡片」同栏左右滑动切换",
                     phoneRearPreviewToggleSwitch,
                     checked -> {
@@ -460,9 +501,9 @@ final class WearDialStudioDialog {
         }
         ui.add(container, phoneSyncHintCard, 0);
 
-        // 0B. Xiaomi 17/18 Pro Rear Screen Card Configuration (shown in REAR_SCREEN scope)
+        // 0B. Xiaomi 17/18 Pro Rear Screen Card Visual & Environment Configuration (REAR_SCREEN + VISUAL)
         rearScreenCard = settingCard();
-        ui.add(rearScreenCard, ui.text("小米 17 / 18 Pro 背屏卡片", 13, PhoneUiKit.INK, true), 0);
+        ui.add(rearScreenCard, ui.text("小米 17 / 18 Pro 妙享背屏", 13, PhoneUiKit.INK, true), 0);
         rearEnabledSwitch = ui.styledSwitch("常驻背屏车控卡");
         ui.add(rearScreenCard, buildInlineSwitchRow(
                 "常驻背屏车控卡",
@@ -481,24 +522,6 @@ final class WearDialStudioDialog {
                     draftRearPreviewPage = checked;
                     refreshUiState();
                 }), 8);
-        rearDoubleTapSwitch = ui.styledSwitch("防误触双击确认");
-        ui.add(rearScreenCard, buildInlineSwitchRow(
-                "防误触双击确认（推荐）",
-                "背屏点按控车键后 3.5 秒内再点一次才下发，防止手机反扣桌面误触",
-                rearDoubleTapSwitch,
-                checked -> {
-                    draftRearDoubleTap = checked;
-                    refreshUiState();
-                }), 8);
-        rearAllowLockedSwitch = ui.styledSwitch("锁屏允许背屏直控");
-        ui.add(rearScreenCard, buildInlineSwitchRow(
-                "锁屏允许背屏直控",
-                "支持后台直控的品牌无需翻转解锁主屏（需配合双击防误触使用）",
-                rearAllowLockedSwitch,
-                checked -> {
-                    draftRearAllowLocked = checked;
-                    refreshUiState();
-                }), 8);
         ui.add(rearScreenCard, ui.text("背屏底色风格", 12, PhoneUiKit.MUTED, false), 8);
         LinearLayout rearBgRow = ui.row();
         XiaomiRearScreenModel.BackgroundStyle[] bgStyles = XiaomiRearScreenModel.BackgroundStyle.values();
@@ -514,17 +537,6 @@ final class WearDialStudioDialog {
             rearBgButtons.add(pill);
         }
         ui.add(rearScreenCard, rearBgRow, 6);
-        ui.add(rearScreenCard, ui.text("背屏快捷按键（轻点预览或下方槽位可更换）", 12, PhoneUiKit.MUTED, false), 8);
-        LinearLayout rearSlotsRow = ui.row();
-        for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
-            final int slotIdx = i;
-            Button slotBtn = compactPillButton("槽" + (i + 1), () -> promptRearSlotPicker(slotIdx));
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
-            if (i > 0) slp.setMarginStart(ui.dp(6));
-            rearSlotsRow.addView(slotBtn, slp);
-            rearSlotButtons.add(slotBtn);
-        }
-        ui.add(rearScreenCard, rearSlotsRow, 6);
         rearEnvHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
         ui.add(rearScreenCard, rearEnvHintView, 8);
         LinearLayout rearGuideRow = ui.row();
@@ -542,9 +554,46 @@ final class WearDialStudioDialog {
         trLp.setMarginStart(ui.dp(6));
         rearGuideRow.addView(rearTroubleBtn, trLp);
         ui.add(rearScreenCard, rearGuideRow, 6);
-        ui.add(container, rearScreenCard, 8);
+        ui.add(container, rearScreenCard, 0);
 
-        // 1. Wearable-only Layout & Screen Space Card (Dual-Page vs Single-Page + Wear Settings Button + Minimal Meta)
+        // 1. Wearable-only Presets & Typography Scale Card (WEARABLE_DIAL + VISUAL, surfaced first)
+        wearTypographyPresetCard = settingCard();
+        LinearLayout presetHeader = ui.row();
+        presetHeader.addView(ui.text("表盘预设与字号", 13, PhoneUiKit.INK, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        presetStatusView = ui.text("", 11, PhoneUiKit.MINT, false);
+        presetHeader.addView(presetStatusView);
+        ui.add(wearTypographyPresetCard, presetHeader, 0);
+
+        LinearLayout presetRow = ui.row();
+        WearDialConfig.Preset[] presets = WearDialConfig.Preset.values();
+        for (int i = 0; i < presets.length; i++) {
+            WearDialConfig.Preset preset = presets[i];
+            Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            presetRow.addView(btn, lp);
+            presetButtons.add(btn);
+        }
+        ui.add(wearTypographyPresetCard, presetRow, 6);
+
+        LinearLayout scaleRow = ui.row();
+        WearDialConfig.TextScale[] scales = WearDialConfig.TextScale.values();
+        for (int i = 0; i < scales.length; i++) {
+            WearDialConfig.TextScale scale = scales[i];
+            Button pill = compactPillButton("字号 · " + scale.label, () -> {
+                draftScale = scale;
+                refreshUiState();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            scaleRow.addView(pill, lp);
+            scaleButtons.add(pill);
+        }
+        ui.add(wearTypographyPresetCard, scaleRow, 6);
+        ui.add(container, wearTypographyPresetCard, 0);
+
+        // 2. Wearable-only Layout & Screen Space Card (WEARABLE_DIAL + VISUAL)
         wearSpaceCard = settingCard();
         ui.add(wearSpaceCard, ui.text("穿戴分页与空间释放", 13, PhoneUiKit.INK, true), 0);
 
@@ -598,44 +647,7 @@ final class WearDialStudioDialog {
                     draftMinimalMeta = checked;
                     refreshUiState();
                 }), 8);
-        ui.add(container, wearSpaceCard, 0);
-
-        // 2. Wearable-only Presets & Typography Scale Card
-        wearTypographyPresetCard = settingCard();
-        LinearLayout presetHeader = ui.row();
-        presetHeader.addView(ui.text("表盘预设与字号", 13, PhoneUiKit.INK, true),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        presetStatusView = ui.text("", 11, PhoneUiKit.MINT, false);
-        presetHeader.addView(presetStatusView);
-        ui.add(wearTypographyPresetCard, presetHeader, 0);
-
-        LinearLayout presetRow = ui.row();
-        WearDialConfig.Preset[] presets = WearDialConfig.Preset.values();
-        for (int i = 0; i < presets.length; i++) {
-            WearDialConfig.Preset preset = presets[i];
-            Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
-            presetRow.addView(btn, lp);
-            presetButtons.add(btn);
-        }
-        ui.add(wearTypographyPresetCard, presetRow, 6);
-
-        LinearLayout scaleRow = ui.row();
-        WearDialConfig.TextScale[] scales = WearDialConfig.TextScale.values();
-        for (int i = 0; i < scales.length; i++) {
-            WearDialConfig.TextScale scale = scales[i];
-            Button pill = compactPillButton("字号 · " + scale.label, () -> {
-                draftScale = scale;
-                refreshUiState();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
-            scaleRow.addView(pill, lp);
-            scaleButtons.add(pill);
-        }
-        ui.add(wearTypographyPresetCard, scaleRow, 6);
-        ui.add(container, wearTypographyPresetCard, 8);
+        ui.add(container, wearSpaceCard, 8);
 
         // 3. Car Image Mode Card (Shared: Phone Cockpit & Wearable Dial)
         carImageCard = settingCard();
@@ -734,12 +746,71 @@ final class WearDialStudioDialog {
                 }), 8);
         ui.add(container, heroMetricCard, 8);
 
-        // 5. Vehicle Title & Inline Live Editor Card (Shared)
+        // 5. Rear Quick Slots & Mistouch Safety Card (REAR_SCREEN + CONTROLS, surfaced at top)
+        rearQuickSlotsCard = settingCard();
+        ui.add(rearQuickSlotsCard, ui.text("背屏快捷按键与防误触", 13, PhoneUiKit.INK, true), 0);
+        ui.add(rearQuickSlotsCard, ui.text("轻点上方预览画布或下方槽位可更换背屏快捷按键", 11, PhoneUiKit.MUTED, false), 4);
+        LinearLayout rearSlotsRow = ui.row();
+        for (int i = 0; i < XiaomiRearScreenModel.MAX_QUICK_SLOTS; i++) {
+            final int slotIdx = i;
+            Button slotBtn = compactPillButton("槽" + (i + 1), () -> promptRearSlotPicker(slotIdx));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) slp.setMarginStart(ui.dp(6));
+            rearSlotsRow.addView(slotBtn, slp);
+            rearSlotButtons.add(slotBtn);
+        }
+        ui.add(rearQuickSlotsCard, rearSlotsRow, 6);
+        rearDoubleTapSwitch = ui.styledSwitch("防误触双击确认");
+        ui.add(rearQuickSlotsCard, buildInlineSwitchRow(
+                "防误触双击确认（推荐）",
+                "背屏点按控车键后 3.5 秒内再点一次才下发，防止手机反扣桌面误触",
+                rearDoubleTapSwitch,
+                checked -> {
+                    draftRearDoubleTap = checked;
+                    refreshUiState();
+                }), 8);
+        rearAllowLockedSwitch = ui.styledSwitch("锁屏允许背屏直控");
+        ui.add(rearQuickSlotsCard, buildInlineSwitchRow(
+                "锁屏允许背屏直控",
+                "支持后台直控的品牌无需翻转解锁主屏（需配合双击防误触使用）",
+                rearAllowLockedSwitch,
+                checked -> {
+                    draftRearAllowLocked = checked;
+                    refreshUiState();
+                }), 8);
+        ui.add(container, rearQuickSlotsCard, 0);
+
+        // 6. Control Slots Reorder & Screen 1 / Screen 2 Grouping Card (PHONE & WEARABLE + CONTROLS, surfaced at top)
+        controlSlotsCard = settingCard();
+        LinearLayout slotsHeader = ui.row();
+        slotsHeader.addView(ui.text("车控按键排序与显隐 · " + app.brand.name, 13, PhoneUiKit.INK, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        slotsSummaryView = ui.text("", 11, PhoneUiKit.MINT, false);
+        slotsHeader.addView(slotsSummaryView);
+        ui.add(controlSlotsCard, slotsHeader, 0);
+
+        if (app.brand.readOnly()) {
+            TextView note = ui.text("当前品牌为只读车况模式，不包含可点击车控按键。", 12, PhoneUiKit.MUTED, false);
+            ui.add(controlSlotsCard, note, 6);
+        } else if (draftOrder.isEmpty()) {
+            TextView note = ui.text("尚未读取到小组件按钮映射，在首页绑定并刷新" + app.brand.name + "小组件后即可在此排序与改名。",
+                    12, PhoneUiKit.MUTED, false);
+            ui.add(controlSlotsCard, note, 6);
+        } else {
+            slotsHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
+            ui.add(controlSlotsCard, slotsHintView, 4);
+            slotRowsView = new ReorderableRows(dialogs.context(), bodyScroll, this::moveSlotRow);
+            ui.add(controlSlotsCard, slotRowsView, 8);
+            rebuildSlotRows();
+        }
+        ui.add(container, controlSlotsCard, 0);
+
+        // 7. Vehicle Title & Inline Live Editor Card (Shared across all 3 scopes under CONTROLS)
         titleCard = settingCard();
         showTitleSwitch = ui.styledSwitch("显示顶部车辆名称");
         ui.add(titleCard, buildInlineSwitchRow(
                 "显示顶部车辆名称",
-                "关闭后隐藏座舱与表盘顶部的车辆标题",
+                "关闭后隐藏座舱、表盘与背屏卡片顶部的车辆标题",
                 showTitleSwitch,
                 checked -> {
                     draftShowTitle = checked;
@@ -798,31 +869,6 @@ final class WearDialStudioDialog {
         ui.add(titleCard, vehicleNameEditorRow, 8);
         ui.add(container, titleCard, 8);
 
-        // 6. Control Slots Reorder & Screen 1 / Screen 2 Grouping Card (Shared)
-        controlSlotsCard = settingCard();
-        LinearLayout slotsHeader = ui.row();
-        slotsHeader.addView(ui.text("车控按键排序与显隐 · " + app.brand.name, 13, PhoneUiKit.INK, true),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        slotsSummaryView = ui.text("", 11, PhoneUiKit.MINT, false);
-        slotsHeader.addView(slotsSummaryView);
-        ui.add(controlSlotsCard, slotsHeader, 0);
-
-        if (app.brand.readOnly()) {
-            TextView note = ui.text("当前品牌为只读车况模式，不包含可点击车控按键。", 12, PhoneUiKit.MUTED, false);
-            ui.add(controlSlotsCard, note, 6);
-        } else if (draftOrder.isEmpty()) {
-            TextView note = ui.text("尚未读取到小组件按钮映射，在首页绑定并刷新" + app.brand.name + "小组件后即可在此排序与改名。",
-                    12, PhoneUiKit.MUTED, false);
-            ui.add(controlSlotsCard, note, 6);
-        } else {
-            slotsHintView = ui.text("", 11, PhoneUiKit.MUTED, false);
-            ui.add(controlSlotsCard, slotsHintView, 4);
-            slotRowsView = new ReorderableRows(dialogs.context(), bodyScroll, this::moveSlotRow);
-            ui.add(controlSlotsCard, slotRowsView, 8);
-            rebuildSlotRows();
-        }
-        ui.add(container, controlSlotsCard, 8);
-
         TextView showcaseLink = ui.text(SocialFollowHub.DIAL_SHOWCASE_LINK_TEXT, 12, PhoneUiKit.MINT, false);
         showcaseLink.setGravity(Gravity.CENTER_HORIZONTAL);
         showcaseLink.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
@@ -833,6 +879,11 @@ final class WearDialStudioDialog {
 
     private void jumpToHotspotTarget(WearDialStudioModel.HotspotTarget target) {
         if (target == null || bodyScroll == null) return;
+        WearDialStudioModel.StudioTab wantedTab = WearDialStudioModel.resolveSubTabForHotspot(target);
+        if (activeSubTab != wantedTab) {
+            activeSubTab = wantedTab;
+            refreshUiState();
+        }
         if (target == WearDialStudioModel.HotspotTarget.REAR_SLOT_0) {
             previewView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             promptRearSlotPicker(0);
@@ -854,7 +905,7 @@ final class WearDialStudioDialog {
             case CAR_IMAGE -> carImageCard;
             case CONTROL_SLOTS -> controlSlotsCard;
             case WEAR_SETTINGS -> wearSpaceCard;
-            case REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2 -> rearScreenCard;
+            case REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2 -> rearQuickSlotsCard;
         };
         if (targetCard == null || targetCard.getVisibility() != View.VISIBLE) return;
 
@@ -1240,12 +1291,7 @@ final class WearDialStudioDialog {
                 wearableBezel, twoPage, showCar, draftShowBars);
 
         if (slotsHintView != null) {
-            if (twoPage) {
-                slotsHintView.setText("按住右侧把手拖动排序：穿戴双屏模式下，前 5 项展示在「第 2 屏 · 控车副屏」，手机座舱同步全量展示。");
-            } else {
-                slotsHintView.setText("按住右侧把手拖动排序：穿戴单屏模式下，前 " + quickCap
-                        + " 项在「第 1 屏 · 首屏快捷」，第 " + (quickCap + 1) + "~5 项在「第 2 屏 · 下滑控车」。");
-            }
+            slotsHintView.setText(WearDialStudioModel.formatSlotsHint(activeScope, twoPage, quickCap));
         }
 
         int visibleRank = 0;
@@ -1432,14 +1478,18 @@ final class WearDialStudioDialog {
     private void refreshUiState() {
         syncingControls = true;
         try {
-            if (!rearScreenSupported && activeScope == WearDialStudioModel.StudioScope.REAR_SCREEN) {
-                activeScope = WearDialStudioModel.StudioScope.PHONE_COCKPIT;
+            activeScope = WearDialStudioModel.sanitizeScope(activeScope, rearScreenSupported);
+            if (activeSubTab == null) {
+                activeSubTab = WearDialStudioModel.StudioTab.VISUAL;
             }
             boolean isPhoneScope = activeScope == WearDialStudioModel.StudioScope.PHONE_COCKPIT;
             boolean isRearScope = rearScreenSupported
                     && activeScope == WearDialStudioModel.StudioScope.REAR_SCREEN;
             boolean isWearScope = activeScope == WearDialStudioModel.StudioScope.WEARABLE_DIAL;
             boolean showRearTab = rearScreenSupported;
+            if (studioAlertDialog != null) {
+                studioAlertDialog.setTitle(WearDialStudioModel.dialogTitleFor(activeScope, rearScreenSupported));
+            }
             if (phoneScopeButton != null && wearScopeButton != null) {
                 phoneScopeButton.setActivated(isPhoneScope);
                 wearScopeButton.setActivated(isWearScope);
@@ -1448,12 +1498,17 @@ final class WearDialStudioDialog {
                     rearScopeButton.setActivated(isRearScope);
                 }
             }
+            if (visualSubTabButton != null && controlsSubTabButton != null) {
+                visualSubTabButton.setActivated(activeSubTab == WearDialStudioModel.StudioTab.VISUAL);
+                controlsSubTabButton.setActivated(activeSubTab == WearDialStudioModel.StudioTab.CONTROLS);
+            }
 
             XiaomiRearDisplayHelper.EnvironmentHealth rearEnv =
                     (rearScreenSupported && app.xiaomiRearCard() != null)
                             ? app.xiaomiRearCard().displayHelper().inspectEnvironment()
                             : null;
 
+            int enabledSlotsForBadge = enabledSlotCount();
             if (onlineSyncBadgeView != null) {
                 if (isRearScope) {
                     boolean hasHwRear = rearEnv != null && rearEnv.hasHardwareRearDisplay();
@@ -1464,6 +1519,15 @@ final class WearDialStudioDialog {
                     ui.themeStyles().bind(onlineSyncBadgeView, (v, palette) ->
                             ((TextView) v).setTextColor(PhoneUiKit.foreground(
                                     rearBadgeMint ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+                } else if (isPhoneScope) {
+                    boolean readOnlyBrand = app.brand.readOnly();
+                    int activeCount = draftOrder.isEmpty() ? 0 : enabledSlotsForBadge;
+                    onlineSyncBadgeView.setText(WearDialStudioModel.formatPhonePreviewBadge(
+                            activeCount, readOnlyBrand));
+                    boolean phoneReadyMint = !readOnlyBrand && activeCount > 0;
+                    ui.themeStyles().bind(onlineSyncBadgeView, (v, palette) ->
+                            ((TextView) v).setTextColor(PhoneUiKit.foreground(
+                                    phoneReadyMint ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
                 } else {
                     List<String> devices = app.connectedWearDevices();
                     boolean online = hasReadyWearSyncSession();
@@ -1492,15 +1556,19 @@ final class WearDialStudioDialog {
                 }
             }
 
-            // Filter phone-effective, rear-screen, and wearable-only configuration cards
-            if (phoneSyncHintCard != null) {
-                phoneSyncHintCard.setVisibility(isPhoneScope ? View.VISIBLE : View.GONE);
-            }
+            // Filter cards deterministically by 1st-tier StudioScope x 2nd-tier StudioTab
+            applyCardVisibility(phoneSyncHintCard, WearDialStudioModel.StudioCardKind.PHONE_SYNC_HINT);
+            applyCardVisibility(rearScreenCard, WearDialStudioModel.StudioCardKind.REAR_SCREEN_VISUAL);
+            applyCardVisibility(rearQuickSlotsCard, WearDialStudioModel.StudioCardKind.REAR_QUICK_SLOTS);
+            applyCardVisibility(wearTypographyPresetCard, WearDialStudioModel.StudioCardKind.WEAR_PRESET_TYPOGRAPHY);
+            applyCardVisibility(wearSpaceCard, WearDialStudioModel.StudioCardKind.WEAR_SPACE_LAYOUT);
+            applyCardVisibility(carImageCard, WearDialStudioModel.StudioCardKind.CAR_IMAGE);
+            applyCardVisibility(heroMetricCard, WearDialStudioModel.StudioCardKind.HERO_METRIC);
+            applyCardVisibility(controlSlotsCard, WearDialStudioModel.StudioCardKind.CONTROL_SLOTS);
+            applyCardVisibility(titleCard, WearDialStudioModel.StudioCardKind.VEHICLE_TITLE);
+
             if (phoneRearPreviewToggleSwitch != null) {
                 phoneRearPreviewToggleSwitch.setChecked(draftRearPreviewPage);
-            }
-            if (rearScreenCard != null) {
-                rearScreenCard.setVisibility(isRearScope ? View.VISIBLE : View.GONE);
             }
             if (rearEnabledSwitch != null) rearEnabledSwitch.setChecked(draftRearEnabled);
             if (rearPreviewPageSwitch != null) rearPreviewPageSwitch.setChecked(draftRearPreviewPage);
@@ -1531,15 +1599,6 @@ final class WearDialStudioDialog {
                 rearEnvHintView.setText(banner.isEmpty()
                         ? ("澎湃环境体检：" + rearEnv.summaryLine())
                         : banner);
-            }
-            if (wearSpaceCard != null) {
-                wearSpaceCard.setVisibility(isWearScope ? View.VISIBLE : View.GONE);
-            }
-            if (wearTypographyPresetCard != null) {
-                wearTypographyPresetCard.setVisibility(isWearScope ? View.VISIBLE : View.GONE);
-            }
-            if (controlSlotsCard != null) {
-                controlSlotsCard.setVisibility(isRearScope ? View.GONE : View.VISIBLE);
             }
 
             if (twoPageSplitButton != null && singlePageScrollButton != null) {
@@ -1664,6 +1723,13 @@ final class WearDialStudioDialog {
         } finally {
             syncingControls = false;
         }
+    }
+
+    private void applyCardVisibility(View card, WearDialStudioModel.StudioCardKind kind) {
+        if (card == null) return;
+        boolean visible = WearDialStudioModel.isCardVisible(
+                activeScope, activeSubTab, kind, rearScreenSupported);
+        card.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     private LinearLayout settingCard() {
