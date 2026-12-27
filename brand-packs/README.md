@@ -33,7 +33,7 @@
 - [五菱汽车 v1](wuling-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [捷途汽车 v2](jetour-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [梅赛德斯-奔驰 v2](mercedes-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
-- [别克 v1](buick-v1.brandpack)
+- [别克 v2](buick-v2.brandpack)
 - [星途汽车 v1](exeed-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [东风日产 v1](nissan-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [启辰 v1](venucia-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
@@ -281,7 +281,7 @@
 
 官方 App 12.12.1（340，`com.buick`，iBuick），支持官方 4×2 桌面车控小组件 `com.example.drive_link_widget.widget.MyWidgetProvider`（布局 `layout_widget`）；不要绑定无车控按钮的 2×2 `MyLittleWidget`。官方 `MyWidgetProvider` 直接声明 `CLICK_ACTION_LOCK`、`CLICK_ACTION_UNLOCK`、`CLICK_ACTION_TEMPERATURE`、`CLICK_ACTION_VEHICLE_RESERVATION`、`CLICK_ACTION_FIND_CAR` 后台广播，建议在系统多任务锁定「**iBuick**」App 并设为电池无限制以保持后台直控响应。
 
-支持车辆昵称（`text_nickname`）、实车图片（`car_blank_model`）、总续航（`text_endurance` + `text_endurance_km`）、纯电/插混与燃油车型的电量或油量（`tv_charging`、`tv_fuel`）、位置/车况提示（`tv_car_condition`）及分钟精度更新时间（`text_update_time`）回读，并在未登录层（`no_login_s`「登录我的iBuick」）、未绑车层（`no_bind_s` / `text_no_bind`）或无数据层（`ly_no_data`）可见时自动拦截。底部五固定槽位 `icon_buttons`（`btn_lock` / `btn_unlock` / `btn_temperature` / `btn_vehicle_reservation` / `btn_find_car`）识别独立上锁、独立解锁、远程启动、空调与寻车五项后台车控，接入米家语音（`BUICK_EXTERNAL` 共 6 条指令）、OPPO 小布确认页、系统快捷磁贴及 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `b02ab85559279170451c1aceee62c53aa215af99086f22219b048fc57dad690d`。
+支持车辆昵称（`text_nickname`）、实车图片（`car_blank_model`）、总续航（`text_endurance` + `text_endurance_km`）、纯电/插混与燃油车型的电量或油量（`tv_charging`、`tv_fuel`）及分钟精度更新时间（`text_update_time`）回读（v2 起不再读取 `tv_car_condition` 街道定位地址以避免位置隐私外露；官方 `layout_widget` 无独立刷新按钮，依赖官方后台自动推送回帧），并在未登录层（`no_login_s`「登录我的iBuick」）、未绑车层（`no_bind_s` / `text_no_bind`）或无数据层（`ly_no_data`）可见时自动拦截。底部五固定槽位 `icon_buttons`（`btn_lock` / `btn_unlock` / `btn_temperature` / `btn_vehicle_reservation` / `btn_find_car`）识别独立上锁、独立解锁、远程启动、空调与寻车五项后台车控，接入米家语音（`BUICK_EXTERNAL` 共 6 条指令）、OPPO 小布确认页、系统快捷磁贴及 `SEPARATE_BUTTONS` 通用蓝牙靠近钥匙联动。官方 App 签名证书 SHA-256 为 `b02ab85559279170451c1aceee62c53aa215af99086f22219b048fc57dad690d`。
 
 ## 星途汽车 v1（需跳转官方 App 执行）
 

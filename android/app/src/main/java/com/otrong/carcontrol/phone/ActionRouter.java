@@ -232,6 +232,7 @@ final class ActionRouter {
         final LynkKeyAutomation.Run lynkRun;
         final GenericKeyAutomation.Run genericRun;
         final long manualSequence;
+        final long preOfficialUpdatedAtMs;
         final long diagTraceId;
         final ControlReceipts.Entry receipt;
         boolean sharedConfirmation;
@@ -249,6 +250,7 @@ final class ActionRouter {
             this.exclusive = exclusive;
             this.clicked = clicked;
             this.sawNonFailureDetail = extractOfficialControlFailure(dispatch.initialDetail()).isEmpty();
+            this.preOfficialUpdatedAtMs = app.widgets == null ? 0L : app.widgets.read().updatedAt();
             this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
             String vehicle = dispatch.vehicleId();
             if (vehicle == null || vehicle.isBlank()) vehicle = app.activeVehicleId();
@@ -3173,36 +3175,93 @@ if (app.brand.externalControl())
                 reason);
     }
 
+    static FeedbackDiagnosticProbes.ControlTraceOutcome resolveControlMicroTraceOutcome(
+            String observedOfficialFailure,
+            boolean confirming,
+            boolean widgetUpdated,
+            boolean timedOut,
+            ReadBackVerdict readBackVerdict,
+            long preOfficialUpdatedAtMs,
+            long postOfficialUpdatedAtMs) {
+        if (observedOfficialFailure != null && !observedOfficialFailure.isEmpty()) {
+            return FeedbackDiagnosticProbes.ControlTraceOutcome.OFFICIAL_FAILURE;
+        }
+        if (confirming) {
+            return FeedbackDiagnosticProbes.ControlTraceOutcome.CONFIRM_OVERLAY;
+        }
+        boolean officialTimestampAdvanced = preOfficialUpdatedAtMs > 0L
+                && postOfficialUpdatedAtMs > preOfficialUpdatedAtMs;
+        if ((widgetUpdated && !timedOut)
+                || readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
+                || readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY
+                || officialTimestampAdvanced) {
+            return FeedbackDiagnosticProbes.ControlTraceOutcome.WIDGET_UPDATED;
+        }
+        if (timedOut) {
+            return FeedbackDiagnosticProbes.ControlTraceOutcome.TIMEOUT_NO_FRAME;
+        }
+        return FeedbackDiagnosticProbes.ControlTraceOutcome.CANCELLED;
+    }
+
+    static String resolveControlMicroTraceNote(
+            FeedbackDiagnosticProbes.ControlTraceOutcome outcome,
+            boolean timedOut,
+            ReadBackVerdict readBackVerdict,
+            long preRev,
+            long postRev,
+            long preOfficialUpdatedAtMs,
+            long postOfficialUpdatedAtMs) {
+        boolean officialTimestampAdvanced = preOfficialUpdatedAtMs > 0L
+                && postOfficialUpdatedAtMs > preOfficialUpdatedAtMs;
+        if (outcome == FeedbackDiagnosticProbes.ControlTraceOutcome.WIDGET_UPDATED
+                && timedOut
+                && readBackVerdict != ReadBackVerdict.VERIFIED_TARGET_STATE) {
+            return "官方卡片无锁态文本翻转，已回刷待核状态";
+        }
+        if (outcome == FeedbackDiagnosticProbes.ControlTraceOutcome.TIMEOUT_NO_FRAME
+                && postRev > preRev
+                && !officialTimestampAdvanced) {
+            return "官方卡片已重绘回帧，异步车况时间戳尚未推进";
+        }
+        return "";
+    }
+
     private void completeControlMicroTrace(PendingControl pending,
                                            boolean confirming,
                                            boolean widgetUpdated,
                                            boolean timedOut) {
         if (app == null || app.diagnosticProbes == null || pending == null || pending.diagTraceId <= 0L) return;
-        FeedbackDiagnosticProbes.ControlTraceOutcome outcome;
-        if (!pending.observedOfficialFailure.isEmpty()) {
-            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.OFFICIAL_FAILURE;
-        } else if (confirming) {
-            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.CONFIRM_OVERLAY;
-        } else if (widgetUpdated && !timedOut) {
-            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.WIDGET_UPDATED;
-        } else if (timedOut) {
-            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.TIMEOUT_NO_FRAME;
-        } else {
-            outcome = FeedbackDiagnosticProbes.ControlTraceOutcome.CANCELLED;
-        }
-        long postRev = app.widgets == null ? pending.dispatch.widgetRevision() : app.widgets.primaryRevision();
+        long preRev = pending.dispatch.widgetRevision();
+        long postRev = app.widgets == null ? preRev : app.widgets.primaryRevision();
         VehicleStatus postReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+        long postUpdatedAt = postReading.updatedAt();
+        FeedbackDiagnosticProbes.ControlTraceOutcome outcome = resolveControlMicroTraceOutcome(
+                pending.observedOfficialFailure,
+                confirming,
+                widgetUpdated,
+                timedOut,
+                pending.readBackVerdict,
+                pending.preOfficialUpdatedAtMs,
+                postUpdatedAt);
+        String traceNote = resolveControlMicroTraceNote(
+                outcome,
+                timedOut,
+                pending.readBackVerdict,
+                preRev,
+                postRev,
+                pending.preOfficialUpdatedAtMs,
+                postUpdatedAt);
         String postSlotState = currentSlotStateFor(pending.dispatch.action());
         app.diagnosticProbes.controlTraces().finishTrace(
                 pending.diagTraceId,
                 System.currentTimeMillis(),
                 outcome,
                 postRev,
-                postReading.updatedAt(),
+                postUpdatedAt,
                 postReading.motion(),
                 postSlotState,
                 pending.observedOfficialFailure,
-                "");
+                traceNote);
     }
 
     private String currentSlotStateFor(CarAction action) {
