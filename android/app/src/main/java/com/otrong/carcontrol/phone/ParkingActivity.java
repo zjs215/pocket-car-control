@@ -33,6 +33,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ParkingActivity extends Activity {
@@ -191,13 +192,21 @@ public final class ParkingActivity extends Activity {
             return;
         }
         camera.setEnabled(true);
+        List<ParkingOcrEngine.InstalledPack> allPacks = ParkingOcrEngine.listInstalled(this);
         if (ParkingOcrEngine.isReady(this)) {
             camera.setText("拍照识别车位");
             engineSetupRow.setVisibility(View.GONE);
-            ParkingOcrEngine.InstalledPack installed = ParkingOcrEngine.readInstalled(this);
-            if (installed != null) {
-                engineManage.setText("离线识别引擎 v" + installed.version
-                        + "（约 " + ParkingOcrEngine.formatSizeMb(installed.installedBytes) + "） · 本地更新 / 清理缓存");
+            ParkingOcrEngine.InstalledPack active = ParkingOcrEngine.readInstalled(this);
+            if (active != null) {
+                long totalBytes = ParkingOcrEngine.totalInstalledBytes(allPacks);
+                if (allPacks.size() > 1) {
+                    engineManage.setText("离线识别引擎 v" + active.version
+                            + "（共 " + allPacks.size() + " 个版本 · 约 "
+                            + ParkingOcrEngine.formatSizeMb(totalBytes) + "） · 切换 / 管理");
+                } else {
+                    engineManage.setText("离线识别引擎 v" + active.version
+                            + "（约 " + ParkingOcrEngine.formatSizeMb(active.installedBytes) + "） · 版本管理 / 清理");
+                }
                 engineManage.setVisibility(View.VISIBLE);
             } else {
                 engineManage.setVisibility(View.GONE);
@@ -209,7 +218,12 @@ public final class ParkingActivity extends Activity {
             camera.setText("拍照识别车位（首次需准备离线引擎）");
             boolean arm64 = ParkingOcrEngine.supportsArm64(Build.SUPPORTED_ABIS);
             engineSetupRow.setVisibility(arm64 ? View.VISIBLE : View.GONE);
-            engineManage.setVisibility(View.GONE);
+            if (!allPacks.isEmpty()) {
+                engineManage.setText("管理已安装的离线识别引擎（共 " + allPacks.size() + " 个版本）");
+                engineManage.setVisibility(View.VISIBLE);
+            } else {
+                engineManage.setVisibility(View.GONE);
+            }
             if (resetInfo) {
                 info.setText("首次拍照识别可在线下载或从夸克网盘下载 .ocrpack 手动导入（无需谷歌服务，纯本机识别）；也可直接手动输入。");
             }
@@ -312,12 +326,12 @@ public final class ParkingActivity extends Activity {
                     importing = false;
                     if (isDestroyed() || isFinishing() || !validOwner()) return;
                     refreshOcrState(false);
-                    toast("离线识别引擎 v" + verified.version + " 导入成功");
+                    toast("离线识别引擎 v" + verified.version + " 导入并已激活");
                     if (shouldLaunchCamera) {
                         info.setText("离线识别引擎已导入就绪，正在启动相机…");
                         launchCamera();
                     } else {
-                        info.setText("离线识别引擎 v" + verified.version + " 已就绪，点击上方「拍照识别车位」即可使用。");
+                        info.setText("离线识别引擎 v" + verified.version + " 已激活，旧版本可随时在引擎管理中切换或清理。");
                     }
                 });
             } catch (Throwable failure) {
@@ -392,26 +406,99 @@ public final class ParkingActivity extends Activity {
     }
 
     private void showInstalledEngineMenu() {
-        ParkingOcrEngine.InstalledPack installed = ParkingOcrEngine.readInstalled(this);
-        if (installed == null) {
+        final List<ParkingOcrEngine.InstalledPack> packs = ParkingOcrEngine.listInstalled(this);
+        if (packs.isEmpty()) {
             refreshOcrState(true);
             return;
         }
-        String sizeLabel = ParkingOcrEngine.formatSizeMb(installed.installedBytes);
+        final ParkingOcrEngine.InstalledPack active = ParkingOcrEngine.readInstalled(this);
+        long totalBytes = ParkingOcrEngine.totalInstalledBytes(packs);
+
+        String[] items = new String[packs.size()];
+        for (int i = 0; i < packs.size(); i++) {
+            ParkingOcrEngine.InstalledPack pack = packs.get(i);
+            boolean isActive = pack.sameSlot(active);
+            String sizeLabel = ParkingOcrEngine.formatSizeMb(pack.installedBytes);
+            items[i] = isActive
+                    ? ("✓ v" + pack.version + " · 当前使用（" + pack.engineId + " · " + sizeLabel + "）")
+                    : ("   v" + pack.version + " · 点击切换或删除（" + pack.engineId + " · " + sizeLabel + "）");
+        }
+
         new AlertDialog.Builder(this)
-                .setTitle("管理离线车位识别引擎")
-                .setMessage("当前版本：v" + installed.version + "（" + installed.abi + "）\n"
-                        + "本机私有存储占用：约 " + sizeLabel + "\n\n"
-                        + "您可导入新版官方 .ocrpack 覆盖更新，或清理本地引擎缓存释放空间（不影响已保存的停车记录）。")
-                .setNegativeButton("清理缓存", (d, w) -> {
+                .setTitle("离线识别引擎（共 " + packs.size() + " 个版本 · "
+                        + ParkingOcrEngine.formatSizeMb(totalBytes) + "）")
+                .setItems(items, (d, which) -> {
+                    if (which >= 0 && which < packs.size()) {
+                        ParkingOcrEngine.InstalledPack chosen = packs.get(which);
+                        showVersionActionDialog(chosen, chosen.sameSlot(active), packs.size());
+                    }
+                })
+                .setNegativeButton("一键清理缓存", (d, w) -> {
                     long freed = ParkingOcrEngine.clearCache(this);
                     results.removeAllViews();
                     refreshOcrState(true);
-                    toast("已清理离线识别引擎缓存（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）");
+                    toast("已清理全部离线识别引擎缓存（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）");
                 })
                 .setNeutralButton("夸克网盘", (d, w) -> openQuarkOcrShare())
-                .setPositiveButton("导入新版 .ocrpack", (d, w) -> openLocalOcrPackPicker(false))
+                .setPositiveButton("导入新版本", (d, w) -> openLocalOcrPackPicker(false))
                 .show();
+    }
+
+    private void showVersionActionDialog(final ParkingOcrEngine.InstalledPack target,
+                                         final boolean isActive,
+                                         final int totalInstalledCount) {
+        String shortSha = target.packSha256.length() >= 12
+                ? target.packSha256.substring(0, 12) : target.packSha256;
+        String statusHint;
+        if (isActive) {
+            statusHint = totalInstalledCount > 1
+                    ? "该版本当前正在使用。单独删除后将自动切换至其余已安装的最新版本。"
+                    : "该版本当前正在使用。删除后拍照识别需重新导入或在线下载引擎。";
+        } else {
+            statusHint = "您可以立即切换到该版本用于本机车位识别，或单独删除该版本释放空间。";
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("引擎版本 v" + target.version + (isActive ? "（当前激活）" : ""))
+                .setMessage("引擎标识：" + target.engineId + "（" + target.abi + "）\n"
+                        + "本机占用：约 " + ParkingOcrEngine.formatSizeMb(target.installedBytes) + "\n"
+                        + "包摘要前 12 位：" + shortSha + "\n\n"
+                        + statusHint)
+                .setNegativeButton("删除此版本", (d, w) -> {
+                    long freed = ParkingOcrEngine.deleteVersion(this, target.engineId, target.version);
+                    results.removeAllViews();
+                    ParkingOcrEngine.InstalledPack fallback = ParkingOcrEngine.readInstalled(this);
+                    refreshOcrState(fallback == null);
+                    String freedLabel = ParkingOcrEngine.formatSizeMb(freed);
+                    if (fallback != null && isActive) {
+                        String msg = "已删除 v" + target.version + "（释放 " + freedLabel
+                                + "），已自动切换至 v" + fallback.version;
+                        info.setText(msg + "。");
+                        toast(msg);
+                    } else {
+                        toast("已删除离线识别引擎 v" + target.version + "（释放 " + freedLabel + "）");
+                    }
+                })
+                .setNeutralButton("返回列表", (d, w) -> showInstalledEngineMenu());
+
+        if (!isActive) {
+            builder.setPositiveButton("切换为此版本", (d, w) -> {
+                try {
+                    ParkingOcrEngine.InstalledPack switched =
+                            ParkingOcrEngine.setActiveVersion(this, target.engineId, target.version);
+                    results.removeAllViews();
+                    refreshOcrState(false);
+                    info.setText("已切换至离线识别引擎 v" + switched.version + "，点击上方「拍照识别车位」即可使用。");
+                    toast("已切换至离线识别引擎 v" + switched.version);
+                } catch (ParkingOcrEngine.OcrEngineException err) {
+                    refreshOcrState(false);
+                    String message = ParkingOcrEngine.describeFailure(err);
+                    info.setText(message);
+                    toast(message);
+                }
+            });
+        }
+        builder.show();
     }
 
     private void focusManualInput() {
