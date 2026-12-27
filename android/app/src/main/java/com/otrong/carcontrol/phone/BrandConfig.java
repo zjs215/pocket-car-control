@@ -136,6 +136,7 @@ final class BrandConfig {
     final String slotIcon;
     final String iconPrefix;
     final String namespace;
+    final boolean contentDescriptionFallback;
     BrandConfig(BrandPack pack) {
         this.pack = pack;
         controls = pack.controls();
@@ -174,6 +175,7 @@ final class BrandConfig {
         energyValue = energyUnit = slotLoading = slotIcon = null;
         iconPrefix = controls == null ? null : controls.iconPrefix();
         namespace = id + "_EXTERNAL";
+        contentDescriptionFallback = pack.contentDescriptionFallback();
     }
 
     private BrandConfig(Brand brand) {
@@ -182,6 +184,7 @@ final class BrandConfig {
         pack = null;
         controls = null;
         ownerButtons = null;
+        contentDescriptionFallback = false;
         if (brand == Brand.ZEEKR) {
             name = "极氪";
             appName = name;
