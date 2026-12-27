@@ -5,10 +5,18 @@ import java.util.List;
 
 /**
  * Pure-Java presentation and progressive-disclosure rules for the streamlined Cockpit quick strip
- * (co-located Parking Memory + Recent Controls) and compact Vehicle Control Authorization bar.
+ * (co-located Parking Memory + Recent Controls) and structured Vehicle Control Authorization card.
  */
 final class CockpitControlBarPolicy {
-    static final String MORE_MENU_BUTTON_LABEL = "组件 ⋯";
+    static final String MORE_MENU_BUTTON_LABEL = "组件与记录";
+    static final String ARMED_CONCISE_SUBTITLE = "穿戴、语音与无感车控已就绪";
+
+    enum AuthVisualTone {
+        ARMED,
+        WARNING,
+        DISARMED_READY,
+        DISARMED_BLOCKED
+    }
 
     enum MaintenanceItem {
         CONFIGURE_WIDGET("配置小组件槽位"),
@@ -41,8 +49,8 @@ final class CockpitControlBarPolicy {
     }
 
     /**
-     * Keeps the armed state compact (single header + 1 action row) unless an actionable warning
-     * such as accidental foreground-launch on a background-capable brand requires explanation,
+     * Keeps the armed state compact unless an actionable warning such as accidental
+     * foreground-launch on a background-capable brand requires detailed explanation,
      * while preserving full guidance whenever disarmed.
      */
     static boolean shouldShowInlineControlHint(
@@ -51,10 +59,47 @@ final class CockpitControlBarPolicy {
         return !armed || unnecessaryFgLaunch;
     }
 
+    static AuthVisualTone resolveAuthVisualTone(
+            boolean armed,
+            boolean unnecessaryFgLaunch,
+            boolean strictRefreshStale,
+            boolean hasReady) {
+        if (armed) {
+            return unnecessaryFgLaunch ? AuthVisualTone.WARNING : AuthVisualTone.ARMED;
+        }
+        if (strictRefreshStale || !hasReady) {
+            return AuthVisualTone.DISARMED_BLOCKED;
+        }
+        return AuthVisualTone.DISARMED_READY;
+    }
+
+    static String resolveAuthMasterTitle(
+            boolean armed,
+            boolean strictRefreshStale,
+            boolean showsUnavailable,
+            boolean hasReady) {
+        if (armed) return "车控已开启";
+        if (strictRefreshStale) return "车况待刷新";
+        if (showsUnavailable) return "小组件暂不可用";
+        if (hasReady) return "车控未开启";
+        return "待完成组件准备";
+    }
+
+    static String resolveAuthMasterSubtitle(
+            boolean armed,
+            boolean unnecessaryFgLaunch,
+            String detailedHint) {
+        String safeDetail = detailedHint == null ? "" : detailedHint.trim();
+        if (armed && !unnecessaryFgLaunch) {
+            return ARMED_CONCISE_SUBTITLE;
+        }
+        return safeDetail.isEmpty() ? ARMED_CONCISE_SUBTITLE : safeDetail;
+    }
+
     /**
      * Surfaces a dedicated primary "配置小组件" button inline only while disarmed and blocked on
      * initial widget configuration (e.g., BYD unconfigured card or 0/4 unready configurable card).
-     * Once controls are ready or armed, widget maintenance moves cleanly into the "组件 ⋯" menu.
+     * Once controls are ready or armed, widget maintenance moves cleanly into the "组件与记录" menu.
      */
     static boolean shouldShowInlinePrimaryConfigureButton(
             boolean armed,
@@ -85,6 +130,20 @@ final class CockpitControlBarPolicy {
             items.add(MaintenanceItem.REBIND_WIDGET);
         }
         return items;
+    }
+
+    static String formatParkingPrimaryTitle(ParkingCard saved, boolean sideBySideWithRecent) {
+        if (saved == null) {
+            return sideBySideWithRecent ? "停车记忆" : "停车记忆卡";
+        }
+        return "停车 " + saved.description();
+    }
+
+    static String formatParkingSecondaryHint(ParkingCard saved, boolean sideBySideWithRecent) {
+        if (saved == null) {
+            return "拍照或手填车位";
+        }
+        return sideBySideWithRecent ? saved.time() : (saved.time() + " 记录");
     }
 
     static String formatCompactParkingLabel(ParkingCard saved, boolean sideBySideWithRecent) {
