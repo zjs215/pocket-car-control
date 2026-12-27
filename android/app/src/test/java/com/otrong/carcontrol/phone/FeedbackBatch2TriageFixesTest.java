@@ -231,4 +231,42 @@ public final class FeedbackBatch2TriageFixesTest {
         assertEquals("ll_widget_3",
                 ActionRouter.resolveVoiceControl(phy3Controls, CarAction.LOCK, ControlDirection.LOCK).control().target().slot());
     }
+
+    @Test
+    public void phy3_ewug_xpengWideV2Digest16FallbackAndDualLockDirectionResolution() throws Exception {
+        String openPadlockDigest =
+                "000000000000007000d8008800800ff00810099009900ff00ff0000000000000:0002050e2a2a0600";
+        String closedPadlockDigest =
+                "000000000000018003c0024002400ff00810099009900ff00ff0000000000000:000814162a2a0600";
+        String kq7nNightClosedPadlockDigest =
+                "000000000000018003c0024002400ff00810099008100ff00ff0000000000000:000c14162a2a0600";
+        String bleKeyShortcutDigest =
+                "000000600030017807e804600c200c6006c00380018001000180008000000000:0000000000000000";
+        String chargeMapShortcutDigest =
+                "00000000000007e00c3008901918199809900810066003c00180000000000000:00062b2b2b160c00";
+
+        WidgetIcons.Match openMatch = WidgetIcons.matchXpengWideV2Digest16(openPadlockDigest);
+        WidgetIcons.Match closedMatch = WidgetIcons.matchXpengWideV2Digest16(closedPadlockDigest);
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK), openMatch);
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK), closedMatch);
+        assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
+                WidgetIcons.matchXpengWideV2Digest16(kq7nNightClosedPadlockDigest));
+
+        // Pure app-jump shortcuts must never match lock.
+        assertNull(WidgetIcons.matchXpengWideV2Digest16(bleKeyShortcutDigest));
+        assertNull(WidgetIcons.matchXpengWideV2Digest16(chargeMapShortcutDigest));
+
+        BrandPack xpengPack = loadVerifiedXpengPack();
+        BrandConfig xpeng = new BrandConfig(xpengPack);
+        WidgetTree.Button openBtn = new WidgetTree.Button(null, "ic_widget_2", "fp_open", null, "车锁", "", openMatch, null);
+        WidgetTree.Button closedBtn = new WidgetTree.Button(null, "ic_widget_3", "fp_closed", null, "车锁", "", closedMatch, null);
+        assertTrue(GalaxyWidgets.hasDualDirectionalLockButtons(xpeng, Arrays.asList(openBtn, closedBtn)));
+        assertEquals(ControlDirection.UNLOCK,
+                GalaxyWidgets.resolveDualLockSlotDirection(xpeng, WidgetTree.effectiveLockDirection(openMatch)));
+        assertEquals(ControlDirection.LOCK,
+                GalaxyWidgets.resolveDualLockSlotDirection(xpeng, WidgetTree.effectiveLockDirection(closedMatch)));
+        // Single-button widgets (Y7M4 / KQ7N) remain stateful single-button toggles.
+        assertFalse(GalaxyWidgets.hasDualDirectionalLockButtons(xpeng, Collections.singletonList(closedBtn)));
+        assertNull(GalaxyWidgets.resolveDualLockSlotDirection(xpeng, null));
+    }
 }
