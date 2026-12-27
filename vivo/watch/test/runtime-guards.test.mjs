@@ -85,11 +85,10 @@ test('manifest.json, 114x114 icon.png, and all bundled car/action/theme assets e
   assert.notEqual(manifest.package, 'com.otrong.carcontrol.phone', 'BlueOS package must differ from native phone package')
   assert.ok(Array.from(manifest.name).length <= 6, 'BlueOS app name must be <= 6 Chinese chars')
   assert.equal(manifest.config.designWidth, 466)
-  assert.ok(
-    manifest.config.background &&
-      Array.isArray(manifest.config.background.features) &&
-      manifest.config.background.features.includes('blueos.bluetooth.ble'),
-    'manifest.json must declare blueos.bluetooth.ble in config.background.features for wrist-down background survival'
+  assert.equal(
+    manifest.config.background,
+    undefined,
+    'manifest.json must NOT declare config.background: pinning quick-app BLE in background prevents clean teardown and wedges relaunches'
   )
   assert.ok(manifest.permissions.some(p => p.name === 'blueos.permission.BLUETOOTH'))
   assert.ok(manifest.features.some(f => f.name === 'blueos.bluetooth.ble'))
@@ -163,4 +162,19 @@ test('BlueOS resolves promoted find companion li_left to find glyph while keepin
   assert.equal(resolveActionIcon('li_left', '', '鸣笛', false, true), '/common/day-icons/find.png')
   assert.equal(resolveConfirmIcon('li_left', '', '闪灯', false, false), '/common/images/find.png')
   assert.equal(resolveActionIcon('li_left', 'open', '左侧滑门', false, false), '/common/images/window_open.png')
+})
+
+test('app.ux and runtime.js prevent multi-bundle duplicate GattServer instantiation in blueos-pack', () => {
+  const appUx = stripComments(fs.readFileSync(path.join(srcRoot, 'app.ux'), 'utf8'))
+  assert.equal(/\bimport\b/.test(appUx), false, 'app.ux must not import modules (blueos-pack compiles app.js and Garage/index.js as separate isolated bundles)')
+  assert.equal(/bootAppBleHost|createAppBleHost|createBleMailboxServer/.test(appUx), false, 'app.ux must not instantiate a second BLE server')
+
+  const runtimeSrc = stripComments(fs.readFileSync(path.join(srcRoot, 'lib/runtime.js'), 'utf8'))
+  assert.equal(/\bcreateAppBleHost\b/.test(runtimeSrc), false, 'runtime.js must not create a module-top-level AppBleHost singleton')
+  const fnIdx = runtimeSrc.indexOf('export function createWatchAppSession')
+  assert.ok(fnIdx > 0, 'runtime.js must export createWatchAppSession')
+  const beforeSessionFn = runtimeSrc.slice(0, fnIdx)
+  assert.equal(/createBleMailboxServer\s*\(/.test(beforeSessionFn), false, 'GattServer must only be created inside page-scoped createWatchAppSession')
+  const insideSessionFn = runtimeSrc.slice(fnIdx)
+  assert.equal(/allowDynamicMtu\s*:\s*false/.test(insideSessionFn), true, 'production runtime must lock 20B ATT responses for BlueOS C++ bridge safety')
 })

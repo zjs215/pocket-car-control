@@ -68,6 +68,7 @@ export function createBleMailboxServer(options) {
   const cfg = options || {}
   const ble = cfg.ble
   const enableNotify = !!cfg.enableNotify
+  const allowDynamicMtu = cfg.allowDynamicMtu === true
   const hooks = cfg.hooks || {}
   const schedule = cfg.schedule || function (fn, ms) {
     return typeof setTimeout === 'function' ? setTimeout(fn, ms) : null
@@ -358,7 +359,14 @@ export function createBleMailboxServer(options) {
             } catch (_e) {}
           }
           if (!req.value) return
-          const outcome = mailbox.handleWrite(new Uint8Array(req.value))
+          const rawBytes = new Uint8Array(req.value)
+          // BlueOS C++ GattServer.sendResponse returns undefined without error when native fixed 20B
+          // characteristic buffers drop or overflow >20B ATT responses (vivo WATCH 5 / GT2). Keep watch
+          // responses strictly <= 20B unless allowDynamicMtu is explicitly opted into.
+          const writeBytes = (!allowDynamicMtu && rawBytes.length === 4 && rawBytes[0] === 0xb4)
+            ? new Uint8Array([rawBytes[0], rawBytes[1], 0x00, rawBytes[3]])
+            : rawBytes
+          const outcome = mailbox.handleWrite(writeBytes)
           if (outcome.kind === 'invalid') return
           const promoted = !mailbox.isClosing() && markConnected(req.deviceId || '')
           // Offload JSON parsing, Flash storage writes, and UI re-renders out of the native

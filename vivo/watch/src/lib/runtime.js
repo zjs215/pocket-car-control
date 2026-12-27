@@ -1,12 +1,14 @@
 // Single native binding layer for BlueOS watch modules.
 // All protocol, chunking, and UI controller decisions live in pure .mjs files for Node unit testing.
+// IMPORTANT: Never instantiate GattServer at module top-level or import runtime.js from app.ux —
+// blueos-pack compiles app.ux and Garage/index.ux as isolated QuickJS bundles without shared state.
 
 import bluetooth from '@blueos.bluetooth.ble'
 import storage from '@blueos.storage.storage'
 import vibrator from '@blueos.hardware.vibrator.vibrator'
 import brightness from '@blueos.hardware.display.brightness'
 import manifest from '../manifest.json'
-import { createAppBleHost } from './ble-server-core.mjs'
+import { createBleMailboxServer } from './ble-server-core.mjs'
 import { createGarageController } from './garage-controller.mjs'
 import { IS_LITE_BUILD } from './lite-flag.mjs'
 
@@ -57,16 +59,6 @@ const brightnessAdapter = {
   }
 }
 
-const appBleHost = createAppBleHost({ ble: bluetooth })
-
-export function bootAppBleHost() {
-  return appBleHost.boot()
-}
-
-export function shutdownAppBleHost() {
-  appBleHost.shutdown()
-}
-
 export function createWatchAppSession(onRender, hostHooks) {
   let controller = null
   const missing = checkRuntimeCapabilities()
@@ -79,20 +71,24 @@ export function createWatchAppSession(onRender, hostHooks) {
     : (typeof hooks.appVersionCode === 'number' ? hooks.appVersionCode : 0)
   const isLite = typeof hooks.lite === 'boolean' ? hooks.lite : IS_LITE_BUILD
 
-  const pageTransport = appBleHost.attachPageSession({
-    onMessage: function (text) {
-      if (controller) controller.onPhoneMessage(text)
-    },
-    onConnectionChange: function (isOnline) {
-      if (controller) controller.onConnectionChange(isOnline)
-    },
-    onSessionReset: function () {
-      if (controller) controller.onSessionReset()
+  const bleServer = createBleMailboxServer({
+    ble: bluetooth,
+    allowDynamicMtu: false,
+    hooks: {
+      onMessage: function (text) {
+        if (controller) controller.onPhoneMessage(text)
+      },
+      onConnectionChange: function (isOnline) {
+        if (controller) controller.onConnectionChange(isOnline)
+      },
+      onSessionReset: function () {
+        if (controller) controller.onSessionReset()
+      }
     }
   })
 
   controller = createGarageController({
-    transport: pageTransport,
+    transport: bleServer,
     storage: storageAdapter,
     haptics: hapticsAdapter,
     brightness: brightnessAdapter,
@@ -109,8 +105,6 @@ export function createWatchAppSession(onRender, hostHooks) {
     }
   })
 
-  if (pageTransport.isConnected()) {
-    controller.onConnectionChange(true)
-  }
+  bleServer.start()
   return controller
 }

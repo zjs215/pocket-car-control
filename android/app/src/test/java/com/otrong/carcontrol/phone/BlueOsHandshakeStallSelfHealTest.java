@@ -47,7 +47,9 @@ public final class BlueOsHandshakeStallSelfHealTest {
     public void cachedServiceRefreshesOnNextDiscoveryAfterPreFrameHandshakeStall() {
         assertFalse(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(0, false, false));
         assertTrue(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(1, false, false));
-        assertTrue(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(2, false, false));
+        // Cap stale-handle BluetoothGatt.refresh() to once per stall streak so vivo Health GATT cache is never wiped in a loop
+        assertFalse(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(2, false, false));
+        assertFalse(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(3, false, false));
 
         // Never double-refresh inside the same GATT connection attempt or while refresh cooldown is active
         assertFalse(BlueOsWatchLink.shouldRefreshCachedServiceAfterHandshakeStall(1, true, false));
@@ -66,6 +68,21 @@ public final class BlueOsHandshakeStallSelfHealTest {
         // BOUND_ADDRESS_ONLY watch-name beacons must preserve backoff when watch app is closed/frozen
         assertTrue(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(
                 BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE));
+        assertTrue(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(
+                BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE, 0));
+        // Ongoing pre-frame handshake stall must NOT let continuous watch advertisements wipe backoff counters
+        assertFalse(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(
+                BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE, 1));
+        assertFalse(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(
+                BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE, 2));
+
+        // Progressive wake-scan cooldown prevents 1.5s scan reconnect storm when watch JS engine is stalled
+        assertEquals(1_500L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(0, true));
+        assertEquals(4_000L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(1, true));
+        assertEquals(10_000L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(2, true));
+        assertEquals(20_000L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(3, true));
+        assertEquals(30_000L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(4, true));
+        assertEquals(45_000L, BlueOsWatchLink.computeHandshakeStallWakeCooldownMs(4, false));
         assertFalse(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(
                 BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY));
         assertFalse(BlueOsWatchLink.shouldResetConnectFailuresOnScanMatch(

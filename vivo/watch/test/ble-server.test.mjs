@@ -559,6 +559,7 @@ test('opt-in enableNotify filters vivo Health CCCD writes strictly by MAILBOX_UU
   const server = createBleMailboxServer({
     ble: env.ble,
     enableNotify: true,
+    allowDynamicMtu: true,
     schedule: env.schedule,
     cancelSchedule: env.cancelSchedule,
     now: env.now
@@ -644,6 +645,7 @@ test('synchronously downgrades >20B ATT read response to legacy 20B chunks when 
 
     const server = createBleMailboxServer({
       ble: env.ble,
+      allowDynamicMtu: true,
       schedule: env.schedule,
       cancelSchedule: env.cancelSchedule,
       now: env.now
@@ -684,4 +686,51 @@ test('synchronously downgrades >20B ATT read response to legacy 20B chunks when 
 
     server.close()
   }
+})
+
+test('default production BleMailboxServer clamps incoming 244B phone reset to safe 20B ATT chunks and omits MTU negotiated flag', () => {
+  const env = createFakeBleEnvironment()
+  const server = createBleMailboxServer({
+    ble: env.ble,
+    schedule: env.schedule,
+    cancelSchedule: env.cancelSchedule,
+    now: env.now
+  })
+  assert.equal(server.start(), true)
+
+  // Older 1.0.0~1.0.8 phone sends ResetFrame requesting 244B dynamic ATT payload
+  env.phoneWrite(buildPhoneResetFrame(244), 10, true)
+  assert.equal(server.sessionMaxAttBytes(), 20, 'default server must stay locked at 20B ATT buffer')
+
+  // Idle frame must NOT advertise RX_MTU_NEGOTIATED_FLAG (0x40) so phone keeps TX at 20B too
+  const idle = env.phoneRead(11)
+  assert.equal(idle.length, 8)
+  assert.equal((idle[2] & 0x40), 0, 'must not set RX_MTU_NEGOTIATED_FLAG')
+
+  const helloJson = JSON.stringify({
+    v: 1,
+    id: 'hello_safe20',
+    type: 'hello',
+    bandApp: '1.0.8',
+    features: ['refresh', 'confirm', 'cancel', 'open_phone']
+  })
+  server.sendJson(helloJson)
+
+  const rx = createChunkAssembler(TYPE_WATCH_CHUNK)
+  const firstChunk = env.phoneRead(12)
+  assert.equal(firstChunk.length, 20)
+  let res = rx.accept(firstChunk)
+  assert.equal(res.status, 'partial')
+  let cursor = 1
+  while (res.status === 'partial') {
+    env.phoneWrite(buildPhoneCursorFrame(firstChunk[1], cursor), 20 + cursor, true)
+    const nextChunk = env.phoneRead(60 + cursor)
+    assert.ok(nextChunk.length <= 20, 'every watch sendResponse buffer must be <= 20 bytes')
+    res = rx.accept(nextChunk)
+    cursor += 1
+  }
+  assert.equal(res.status, 'complete')
+  assert.equal(res.text, helloJson)
+
+  server.close()
 })
