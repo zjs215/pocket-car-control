@@ -1,0 +1,107 @@
+package com.otrong.carcontrol.phone;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Pure-Java presentation and progressive-disclosure rules for the streamlined Cockpit quick strip
+ * (co-located Parking Memory + Recent Controls) and compact Vehicle Control Authorization bar.
+ */
+final class CockpitControlBarPolicy {
+    static final String MORE_MENU_BUTTON_LABEL = "组件 ⋯";
+
+    enum MaintenanceItem {
+        CONFIGURE_WIDGET("配置小组件槽位"),
+        LYNK_MANUAL_MARK("手动标记领克待验证按钮"),
+        RECENT_CONTROLS("查看最近车控记录"),
+        EXPORT_SNAPSHOT("导出适配诊断快照"),
+        REBIND_WIDGET("重新绑定官方小组件");
+
+        final String title;
+
+        MaintenanceItem(String title) {
+            this.title = title;
+        }
+    }
+
+    private CockpitControlBarPolicy() {}
+
+    /**
+     * Suppresses the redundant "自动识别 · 1 车锁、2 空调..." line when the user is already viewing
+     * the native graphical cockpit with 100% recognized slots and no 10-minute refresh expiry.
+     */
+    static boolean shouldShowRecognizedSlotSummary(
+            boolean strictRefreshStale,
+            boolean incompleteRecognitionVisible,
+            boolean showingNativeCockpit,
+            boolean hasRecognizedItems) {
+        if (strictRefreshStale) return true;
+        if (!hasRecognizedItems) return false;
+        return incompleteRecognitionVisible || !showingNativeCockpit;
+    }
+
+    /**
+     * Keeps the armed state compact (single header + 1 action row) unless an actionable warning
+     * such as accidental foreground-launch on a background-capable brand requires explanation,
+     * while preserving full guidance whenever disarmed.
+     */
+    static boolean shouldShowInlineControlHint(
+            boolean armed,
+            boolean unnecessaryFgLaunch) {
+        return !armed || unnecessaryFgLaunch;
+    }
+
+    /**
+     * Surfaces a dedicated primary "配置小组件" button inline only while disarmed and blocked on
+     * initial widget configuration (e.g., BYD unconfigured card or 0/4 unready configurable card).
+     * Once controls are ready or armed, widget maintenance moves cleanly into the "组件 ⋯" menu.
+     */
+    static boolean shouldShowInlinePrimaryConfigureButton(
+            boolean armed,
+            boolean needsConfig,
+            boolean hasReady,
+            boolean canConfigure) {
+        if (armed || !canConfigure) return false;
+        return needsConfig || !hasReady;
+    }
+
+    static List<MaintenanceItem> buildMaintenanceMenuItems(
+            boolean canConfigure,
+            boolean showLynkManualMark,
+            boolean hasRecentControls,
+            boolean hasBoundCard) {
+        List<MaintenanceItem> items = new ArrayList<MaintenanceItem>(5);
+        if (canConfigure) {
+            items.add(MaintenanceItem.CONFIGURE_WIDGET);
+        }
+        if (showLynkManualMark) {
+            items.add(MaintenanceItem.LYNK_MANUAL_MARK);
+        }
+        if (hasRecentControls) {
+            items.add(MaintenanceItem.RECENT_CONTROLS);
+        }
+        if (hasBoundCard) {
+            items.add(MaintenanceItem.EXPORT_SNAPSHOT);
+            items.add(MaintenanceItem.REBIND_WIDGET);
+        }
+        return items;
+    }
+
+    static String formatCompactParkingLabel(ParkingCard saved, boolean sideBySideWithRecent) {
+        if (saved == null) {
+            return sideBySideWithRecent
+                    ? "停车记忆　›\n拍照或手填车位"
+                    : "停车记忆卡　·　拍照或手填车位　›";
+        }
+        return sideBySideWithRecent
+                ? ("停车 " + saved.description() + "　›\n" + saved.time())
+                : ("停车　" + saved.description() + "　›\n" + saved.time() + " 记录");
+    }
+
+    static String formatCompactRecentControlLabel(String latestSummary) {
+        if (latestSummary == null) return "";
+        String trimmed = latestSummary.trim();
+        if (trimmed.isEmpty()) return "";
+        return "最近车控　›\n" + trimmed;
+    }
+}

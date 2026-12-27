@@ -170,6 +170,8 @@ public final class MainActivity extends Activity {
     private Button configureWidget;
     private Button rebindWidget;
     private Button liveControl;
+    private Button widgetMoreBtn;
+    private LinearLayout externalControlRow;
     private Button phoneConfirmation;
     private Button externalControl;
     private Button externalRefresh;
@@ -1155,24 +1157,13 @@ public final class MainActivity extends Activity {
         pendingConfirmationBanner.setVisibility(View.GONE);
         add(screen, pendingConfirmationBanner, 8);
 
-        departureCard = text("", 14, INK, true);
-        departureCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        departureCard = text("", 13, INK, true);
+        departureCard.setPadding(dp(14), dp(11), dp(14), dp(11));
         departureCard.setVisibility(View.GONE);
         departureCard.setOnClickListener(view -> showDepartureGuard());
-        themeStyles.bind(departureCard, (view, palette) -> {
-            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffedf3fc : 0xff233245, 12));
-            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff254567 : 0xffdceaff);
-        });
+        ui.bindSurface(departureCard, PhoneUiKit.PANEL, 16);
+        MiuixUiPrimitives.attachSpringPress(departureCard);
         add(screen, departureCard, 8);
-        recentControls = text("", 13, INK, false);
-        recentControls.setPadding(dp(14), dp(12), dp(14), dp(12));
-        recentControls.setVisibility(View.GONE);
-        recentControls.setOnClickListener(view -> showRecentControls());
-        themeStyles.bind(recentControls, (view, palette) -> {
-            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffedf3fc : 0xff233245, 12));
-            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff254567 : 0xffdceaff);
-        });
-        add(screen, recentControls, 8);
 
         officialUpgradeBanner = text("", 13, INK, true);
         officialUpgradeBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -1185,15 +1176,33 @@ public final class MainActivity extends Activity {
         officialUpgradeBanner.setOnClickListener(view -> showOfficialUpgradeAlertDialog());
         officialUpgradeBanner.setVisibility(View.GONE);
         add(screen, officialUpgradeBanner, 8);
-        parkingCard = text("", 14, INK, true);
-        parkingCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+
+        LinearLayout cockpitQuickRow = row();
+        cockpitQuickRow.setBaselineAligned(false);
+        parkingCard = text("", 13, INK, true);
+        parkingCard.setPadding(dp(13), dp(10), dp(13), dp(10));
+        parkingCard.setLineSpacing(dp(2), 1f);
+        parkingCard.setMaxLines(2);
+        parkingCard.setEllipsize(android.text.TextUtils.TruncateAt.END);
         parkingCard.setOnClickListener(view -> startActivity(new Intent(this, ParkingActivity.class)
                 .putExtra("owner", app.activeVehicleId())));
-        themeStyles.bind(parkingCard, (view, palette) -> {
-            view.setBackground(rounded(palette == ThemeStyles.DAY ? 0xffe9f4f0 : 0xff183736, 14));
-            ((TextView) view).setTextColor(palette == ThemeStyles.DAY ? 0xff13544a : 0xffc5eee4);
-        });
-        add(screen, parkingCard, 8);
+        ui.bindSurface(parkingCard, PhoneUiKit.PANEL, 16);
+        MiuixUiPrimitives.attachSpringPress(parkingCard);
+        cockpitQuickRow.addView(parkingCard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        recentControls = text("", 13, INK, false);
+        recentControls.setPadding(dp(13), dp(10), dp(13), dp(10));
+        recentControls.setLineSpacing(dp(2), 1f);
+        recentControls.setMaxLines(2);
+        recentControls.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        recentControls.setVisibility(View.GONE);
+        recentControls.setOnClickListener(view -> showRecentControls());
+        ui.bindSurface(recentControls, PhoneUiKit.PANEL, 16);
+        MiuixUiPrimitives.attachSpringPress(recentControls);
+        LinearLayout.LayoutParams recentLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        recentLp.setMarginStart(dp(8));
+        cockpitQuickRow.addView(recentControls, recentLp);
+        add(screen, cockpitQuickRow, 8);
 
         lynkSample = button("查看领克卡片采样", this::showLynkSample);
         lynkSample.setVisibility(View.GONE);
@@ -1255,37 +1264,57 @@ public final class MainActivity extends Activity {
         lynkIconStatus.setVisibility(View.GONE);
         add(controlPanel, lynkIconStatus, 4);
 
-        controlStatus = text("", 14, MUTED, false);
+        controlStatus = text("", 13, MUTED, false);
         add(controlPanel, controlStatus, 4);
         configureWidget = button("配置小组件", this::openWidgetConfiguration);
         configureWidget.setVisibility(View.GONE);
-        add(controlPanel, configureWidget, 12);
+        add(controlPanel, configureWidget, 8);
+
+        LinearLayout controlActionsRow = row();
         liveControl = button("允许车控", this::toggleControl);
-        add(controlPanel, liveControl, 8);
+        liveControl.setSingleLine(true);
         confirmationSettings = button("授权确认", this::showControlConfirmationSettings);
-        add(controlPanel, confirmationSettings, 8);
+        confirmationSettings.setSingleLine(true);
+        widgetMoreBtn = button(CockpitControlBarPolicy.MORE_MENU_BUTTON_LABEL, this::showWidgetMaintenanceMenu);
+        widgetMoreBtn.setSingleLine(true);
+
+        LinearLayout.LayoutParams liveActionLp = new LinearLayout.LayoutParams(0, -2, 1.15f);
+        LinearLayout.LayoutParams confirmActionLp = new LinearLayout.LayoutParams(0, -2, 1.15f);
+        confirmActionLp.setMarginStart(dp(6));
+        LinearLayout.LayoutParams moreActionLp = new LinearLayout.LayoutParams(-2, -2);
+        moreActionLp.setMarginStart(dp(6));
+        controlActionsRow.addView(liveControl, liveActionLp);
+        controlActionsRow.addView(confirmationSettings, confirmActionLp);
+        controlActionsRow.addView(widgetMoreBtn, moreActionLp);
+        add(controlPanel, controlActionsRow, 8);
+
         lynkManualMark = button("手动标记待验证按钮", this::showLynkManualMarkDialog);
         lynkManualMark.setVisibility(View.GONE);
-        add(controlPanel, lynkManualMark, 8);
-        voiceConfirmation = button("确认米家语音操作", () -> showVoiceConfirmation(null));
-        voiceConfirmation.setActivated(true);
-        add(controlPanel, voiceConfirmation, 8);
-        phoneConfirmation = button("处理银河官方确认".replace("银河", app.brand.name), this::showOfficialConfirmation);
-        phoneConfirmation.setActivated(true);
-        add(controlPanel, phoneConfirmation, 8);
+        add(controlPanel, lynkManualMark, 6);
+
+        externalControlRow = row();
         externalControl = button("在手机控车", this::chooseExternalControl);
-        externalControl.setVisibility(View.GONE);
-        add(controlPanel, externalControl, 8);
+        externalControl.setSingleLine(true);
         externalRefresh = button("刷新车况", () -> app.actions.refresh((state, note) -> {
             toast(note);
             updateScreen();
         }));
-        externalRefresh.setVisibility(View.GONE);
-        add(controlPanel, externalRefresh, 8);
+        externalRefresh.setSingleLine(true);
+        LinearLayout.LayoutParams extCtrlLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams extRefLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        extRefLp.setMarginStart(dp(6));
+        externalControlRow.addView(externalControl, extCtrlLp);
+        externalControlRow.addView(externalRefresh, extRefLp);
+        externalControlRow.setVisibility(View.GONE);
+        add(controlPanel, externalControlRow, 6);
+
+        voiceConfirmation = button("确认米家语音操作", () -> showVoiceConfirmation(null));
+        voiceConfirmation.setVisibility(View.GONE);
+        phoneConfirmation = button("处理银河官方确认".replace("银河", app.brand.name), this::showOfficialConfirmation);
+        phoneConfirmation.setVisibility(View.GONE);
         rebindWidget = button("重新绑定小组件", this::confirmRebindWidget);
         rebindWidget.setVisibility(View.GONE);
-        add(controlPanel, rebindWidget, 8);
-        add(screen, controlPanel, 14);
+        add(screen, controlPanel, 10);
 
         classicFeaturesHost = column();
         add(screen, classicFeaturesHost, 0);
@@ -1895,8 +1924,9 @@ public final class MainActivity extends Activity {
         departureCard.setVisibility(report == null ? View.GONE : View.VISIBLE);
         departureCard.setText(report == null ? "" : "智能离车守护　›\n" + report.brief() + "\n" + report.detail());
         String latest = card == null || app.brand.readOnly() ? "" : app.actions.recentControls(true);
-        recentControls.setVisibility(latest.isEmpty() ? View.GONE : View.VISIBLE);
-        recentControls.setText(latest.isEmpty() ? "" : latest + "　查看记录 ›");
+        String compactRecent = CockpitControlBarPolicy.formatCompactRecentControlLabel(latest);
+        recentControls.setVisibility(compactRecent.isEmpty() ? View.GONE : View.VISIBLE);
+        recentControls.setText(compactRecent);
         runtimeLogs.refreshWifiHintIfThresholdChanged();
         updateParkingCard();
         runtimeLogs.updateLogs();
@@ -2176,6 +2206,9 @@ public final class MainActivity extends Activity {
                     : recognitionGuide.actionLabel());
             mappingFeedbackAction.setVisibility(recognitionGuide.visible() ? View.VISIBLE : View.GONE);
         }
+        boolean showRecognizedSlots = CockpitControlBarPolicy.shouldShowRecognizedSlotSummary(
+                strictRefreshStale, recognitionGuide.visible(), showingCockpit, !recognized.isEmpty());
+        lynkIconStatus.setVisibility(showRecognizedSlots ? View.VISIBLE : View.GONE);
         String setupHint = !legacyCardHint.isEmpty()
                 ? legacyCardHint
                 : recognitionGuide.visible()
@@ -2191,45 +2224,52 @@ public final class MainActivity extends Activity {
         String armedHint = ControlPolicy.armedControlStatusHint(
                 app.brand.externalControl(), anyWearableConfirmOn, unnecessaryFgLaunch);
         String staleControlHint = "车况已超过 10 分钟 · 请先点击" + refreshTarget + "更新车况";
-        boolean compactControl = !ControlPolicy.shouldExpandArmedControlHint(
-                armed,
-                anyWearableConfirmOn,
-                unnecessaryFgLaunch,
-                app.actions.confirmations.pendingMiHome() != null,
-                app.actions.phoneConfirmationCard() != null);
-        controlStatus.setVisibility(compactControl ? View.GONE : View.VISIBLE);
+        boolean showInlineHint = CockpitControlBarPolicy.shouldShowInlineControlHint(
+                armed, unnecessaryFgLaunch);
+        controlStatus.setVisibility(showInlineHint ? View.VISIBLE : View.GONE);
         boolean showsUnavailable = card != null && app.widgets.showsUnavailable(card);
         controlStatus.setText(armed ? armedHint
                 : strictRefreshStale ? staleControlHint
                 : showsUnavailable ? WidgetConfigurationPolicy.unavailableControlHint(hasSystemConfigure, app.brand.appName)
                 : hasReady ? "车控未授权 · 点击下方允许后即可控车" : setupHint);
         boolean idleForControl = !externalControlBusy && app.actions.controlPause() == ActionRouter.ControlPause.NONE;
-        boolean showConfigure = WidgetConfigurationPolicy.showsConfigureButton(
-                armed, hasReady, hasSystemConfigure, canConfigure);
+        boolean showConfigure = CockpitControlBarPolicy.shouldShowInlinePrimaryConfigureButton(
+                armed, needsConfig, hasReady, canConfigure);
         configureWidget.setVisibility(showConfigure ? View.VISIBLE : View.GONE);
         configureWidget.setActivated(needsConfig);
         configureWidget.setEnabled(idleForControl);
-        LinearLayout.LayoutParams liveBounds = (LinearLayout.LayoutParams) liveControl.getLayoutParams();
-        int desiredTop = dp(showConfigure ? 8 : 12);
-        if (liveBounds != null && liveBounds.topMargin != desiredTop) {
-            liveBounds.topMargin = desiredTop;
-            liveControl.setLayoutParams(liveBounds);
-        }
-        externalRefresh.setVisibility(app.brand.externalControl() && !showingCockpit ? View.VISIBLE : View.GONE);
+
+        boolean showExtRefresh = app.brand.externalControl() && !showingCockpit;
+        boolean showExtControl = app.brand.externalControl() && armed && !showingCockpit;
+        externalRefresh.setVisibility(showExtRefresh ? View.VISIBLE : View.GONE);
         externalRefresh.setEnabled(idleForControl);
-        externalControl.setVisibility(app.brand.externalControl() && armed && !showingCockpit ? View.VISIBLE : View.GONE);
+        externalControl.setVisibility(showExtControl ? View.VISIBLE : View.GONE);
         externalControl.setEnabled(hasReady && idleForControl);
-        rebindWidget.setVisibility(WidgetConfigurationPolicy.showsRebindButton(armed, hasReady) ? View.VISIBLE : View.GONE);
+        if (externalControlRow != null) {
+            externalControlRow.setVisibility((showExtRefresh || showExtControl) ? View.VISIBLE : View.GONE);
+            if (externalRefresh.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams extRefLp = (LinearLayout.LayoutParams) externalRefresh.getLayoutParams();
+                int wantStart = showExtControl ? dp(6) : 0;
+                if (extRefLp.getMarginStart() != wantStart) {
+                    extRefLp.setMarginStart(wantStart);
+                    externalRefresh.setLayoutParams(extRefLp);
+                }
+            }
+        }
+        rebindWidget.setVisibility(View.GONE);
         rebindWidget.setEnabled(idleForControl);
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
         confirmationSettings.setEnabled(strictRefreshStale
                 || controls.values().stream().anyMatch(control -> control.target() != null));
+        if (widgetMoreBtn != null) {
+            widgetMoreBtn.setEnabled(idleForControl && card != null);
+        }
         boolean showLynkMark = app.brand == BrandConfig.LYNKCO && hasMarkableLynkSlot();
-        lynkManualMark.setVisibility(showLynkMark ? View.VISIBLE : View.GONE);
-        voiceConfirmation.setVisibility(app.actions.confirmations.pendingMiHome() != null ? View.VISIBLE : View.GONE);
-        phoneConfirmation.setVisibility(app.actions.phoneConfirmationCard() != null ? View.VISIBLE : View.GONE);
+        lynkManualMark.setVisibility((showLynkMark && !armed) ? View.VISIBLE : View.GONE);
+        voiceConfirmation.setVisibility(View.GONE);
+        phoneConfirmation.setVisibility(View.GONE);
         boolean hasVoicePending = app.actions.confirmations.pendingMiHome() != null;
         boolean hasPhonePending = app.actions.phoneConfirmationCard() != null;
         if (hasVoicePending) {
@@ -3139,13 +3179,55 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void showWidgetMaintenanceMenu() {
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        if (card == null) {
+            toast("请先绑定官方小组件");
+            return;
+        }
+        boolean canConfigure = app.widgets.canConfigure(card);
+        boolean showLynkMark = app.brand == BrandConfig.LYNKCO && hasMarkableLynkSlot();
+        boolean hasRecent = !app.actions.recentControls(false).isEmpty();
+        List<CockpitControlBarPolicy.MaintenanceItem> items =
+                CockpitControlBarPolicy.buildMaintenanceMenuItems(canConfigure, showLynkMark, hasRecent, true);
+        String[] labels = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            labels[i] = items.get(i).title;
+        }
+        dialogs.builder()
+                .setTitle(app.vehicleName() + " · 小组件与记录")
+                .setItems(labels, (d, which) -> {
+                    if (which < 0 || which >= items.size()) return;
+                    switch (items.get(which)) {
+                        case CONFIGURE_WIDGET -> openWidgetConfiguration();
+                        case LYNK_MANUAL_MARK -> showLynkManualMarkDialog();
+                        case RECENT_CONTROLS -> showRecentControls();
+                        case EXPORT_SNAPSHOT -> {
+                            if (probeSandbox != null) probeSandbox.openActiveBrandSnapshot();
+                        }
+                        case REBIND_WIDGET -> confirmRebindWidget();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     private void updateParkingCard() {
         if (parkingCard == null) return;
         String owner = app.activeVehicleId();
         ParkingCard saved = ParkingCard.read(this, owner);
-        parkingCard.setVisibility(owner.isEmpty() || app.needsBrandSelection() ? View.GONE : View.VISIBLE);
-        String label = saved == null ? "停车记忆卡　·　拍照或手填车位　›"
-                : "停车　" + saved.description() + "　›\n" + saved.time() + " 记录";
+        boolean visible = !owner.isEmpty() && !app.needsBrandSelection();
+        parkingCard.setVisibility(visible ? View.VISIBLE : View.GONE);
+        boolean sideBySide = visible && recentControls != null && recentControls.getVisibility() == View.VISIBLE;
+        if (recentControls != null && recentControls.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams recentLp = (LinearLayout.LayoutParams) recentControls.getLayoutParams();
+            int wantStart = visible ? dp(8) : 0;
+            if (recentLp.getMarginStart() != wantStart) {
+                recentLp.setMarginStart(wantStart);
+                recentControls.setLayoutParams(recentLp);
+            }
+        }
+        String label = CockpitControlBarPolicy.formatCompactParkingLabel(saved, sideBySide);
         if (!label.contentEquals(parkingCard.getText())) parkingCard.setText(label);
     }
 
@@ -3173,6 +3255,8 @@ public final class MainActivity extends Activity {
                         refreshCockpitReading();
                     } else toast("本轮守护已结束");
                 })
+                .setNeutralButton("守护设置", (dialog, which) ->
+                        app.smartAlerts().showSettingsDialog(this, dialogs, ui, this::updateScreen))
                 .setNegativeButton("关闭", null).show();
     }
 
