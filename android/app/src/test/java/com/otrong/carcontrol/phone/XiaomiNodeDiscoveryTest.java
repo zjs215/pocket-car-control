@@ -40,6 +40,24 @@ public final class XiaomiNodeDiscoveryTest {
         }
     }
 
+    @Test public void manualAuthorizationSupersedesOldPollAndEarlierPromptForTheSameNode() {
+        var checks = new XiaomiNodeDiscovery.Checks();
+        var poll = checks.begin("watch", 0, 10_000);
+        var other = checks.begin("other", 0, 10_000);
+        checks.cancel("watch");
+        assertFalse(checks.finish(poll));
+        assertTrue(checks.finish(other));
+
+        var nodes = Set.of("watch");
+        var first = new XiaomiNodeDiscovery.PermissionRequest("watch", 4);
+        var retry = new XiaomiNodeDiscovery.PermissionRequest("watch", 4);
+        assertFalse(first.isCurrent(null, 4, nodes));
+        assertFalse(first.isCurrent(retry, 4, nodes));
+        assertFalse(retry.isCurrent(retry, 5, nodes));
+        assertFalse(retry.isCurrent(retry, 4, Set.of("other")));
+        assertTrue(retry.isCurrent(retry, 4, nodes));
+    }
+
     @Test public void checksExpireOnNextPollAndIgnoreOldCallbacksEvenWhenNodeReturns() {
         var checks = new XiaomiNodeDiscovery.Checks();
         var first = checks.begin("watch", 0, 10_000);

@@ -17,6 +17,13 @@ final class XiaomiNodeDiscovery {
     private long lastEmptyMs;
     private int visible;
 
+    // Two taps separated by a timeout can target the same node on the same SDK binding.
+    record PermissionRequest(String node, int generation) {
+        boolean isCurrent(PermissionRequest pending, int currentGeneration, Set<String> connected) {
+            return this == pending && generation == currentGeneration && connected.contains(node);
+        }
+    }
+
     /** Read-only checks share the normal node poll cadence. No extra wakeups or permission prompts. */
     static final class Checks {
         record Ticket(String node, long expiresAtMs) {}
@@ -41,6 +48,7 @@ final class XiaomiNodeDiscovery {
             return true;
         }
 
+        void cancel(String id) { pending.remove(id); }
         void retainAll(Set<String> nodes) { pending.keySet().retainAll(nodes); }
         void clear() { pending.clear(); }
     }

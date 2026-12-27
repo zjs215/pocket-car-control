@@ -146,7 +146,7 @@ final class XiaomiLink implements WearTransport {
                 if (active && !parkedWithoutService) {
                     if (isServiceBound()) {
                         long nextMs = targetNodePollMs(
-                                screenInteractive, true, listenerReady, listenerRetiring, authorizing);
+                                screenInteractive, true, listenerReady, listenerRetiring, isAuthorizing());
                         idlePollMs = nextMs > 0L ? nextMs : SCREEN_OFF_NODE_POLL_MS;
                         schedulePoll(0);
                     } else if (shouldTriggerImmediateRecheckOnBroadcast(action, false)) {
@@ -162,9 +162,8 @@ final class XiaomiLink implements WearTransport {
     private boolean interactiveReceiverRegistered;
     private boolean screenInteractive = true;
     private boolean active;
-    private boolean authorizing;
+    private XiaomiNodeDiscovery.PermissionRequest pendingAuthorization;
     private int generation;
-    private int authorizeGeneration;
     private int pollSequence;
     private int lastPollResult;
     private long idlePollMs = NODE_POLL_MS;
@@ -299,21 +298,21 @@ final class XiaomiLink implements WearTransport {
     XiaomiNodeDiscovery.Result nodeResult() { return discovery.result(); }
 
     boolean isAuthorizing() {
-        return active && authorizing;
+        return active && pendingAuthorization != null;
     }
 
     boolean hasVerifiedWearApp() { return !verifiedWearApps.isEmpty(); }
 
     boolean canAuthorize() {
-        return active && listener == null && !permissionNeeded.isEmpty() && !authorizing;
+        return active && listener == null && !permissionNeeded.isEmpty() && pendingAuthorization == null;
     }
 
     void authorize() {
         if (!canAuthorize()) return;
         String node = permissionNeeded.iterator().next();
-        int requestGeneration = generation;
-        authorizing = true;
-        authorizeGeneration = requestGeneration;
+        var request = new XiaomiNodeDiscovery.PermissionRequest(node, generation);
+        pendingAuthorization = request;
+        permissionChecks.cancel(node);
         main.removeCallbacks(authorizeTimeout);
         main.postDelayed(authorizeTimeout, AUTHORIZE_TIMEOUT_MS);
         setStatus("请在小米运动健康中确认设备授权");
@@ -321,8 +320,7 @@ final class XiaomiLink implements WearTransport {
         try {
             auth.requestPermission(node, Permission.DEVICE_MANAGER)
                     .addOnSuccessListener(granted -> main.post(() -> {
-                        if (!active || generation != requestGeneration) return;
-                        cancelAuthorizationWait();
+                        if (!consumeAuthorization(request)) return;
                         List<String> grantedNames = new ArrayList<>();
                         boolean hasDeviceManager = false;
                         if (granted != null) {
@@ -334,29 +332,26 @@ final class XiaomiLink implements WearTransport {
                                 }
                             }
                         }
-                        if (hasDeviceManager && connected.contains(node)) {
+                        if (hasDeviceManager) {
                             permissionNeeded.remove(node);
                             diagnostics.log("设备授权已通过", String.join(", ", grantedNames), false);
-                            prepareListener(node, requestGeneration);
+                            prepareListener(node, request.generation());
                             return;
-                        }
-                        if (grantedNames.isEmpty() && !connected.contains(node)) {
-                            permissionNeeded.remove(node);
                         }
                         diagnostics.log("设备授权未授予",
                                 grantedNames.isEmpty() ? "未返回已授予权限" : "返回权限: " + String.join(", ", grantedNames),
                                 true);
                         setStatus("小米设备通信权限未授予");
                     }))
-                    .addOnFailureListener(error -> main.post(() -> authorizationFailed(requestGeneration, node, error)));
+                    .addOnFailureListener(error -> main.post(() -> authorizationFailed(request, error)));
         } catch (RuntimeException unavailable) {
-            authorizationFailed(requestGeneration, node, unavailable);
+            authorizationFailed(request, unavailable);
         }
     }
 
     private void onAuthorizeTimeout() {
-        if (!active || !authorizing || generation != authorizeGeneration) return;
-        authorizing = false;
+        if (!isAuthorizing()) return;
+        cancelAuthorizationWait();
         diagnostics.log(
                 "设备授权超时",
                 "15 秒内未收到小米运动健康回调。请检查「小米运动健康」的后台弹出界面权限，并确认手表是否运行 Vela 系统且已安装腕上车控 RPK",
@@ -365,15 +360,20 @@ final class XiaomiLink implements WearTransport {
     }
 
     private void cancelAuthorizationWait() {
-        authorizing = false;
+        pendingAuthorization = null;
         main.removeCallbacks(authorizeTimeout);
     }
 
-    private void authorizationFailed(int requestGeneration, String node, Throwable error) {
-        if (!active || generation != requestGeneration) return;
+    private boolean consumeAuthorization(XiaomiNodeDiscovery.PermissionRequest request) {
+        if (!active || !request.isCurrent(pendingAuthorization, generation, connected)) return false;
         cancelAuthorizationWait();
+        return true;
+    }
+
+    private void authorizationFailed(XiaomiNodeDiscovery.PermissionRequest request, Throwable error) {
+        if (!consumeAuthorization(request)) return;
         if (WearDiagnostics.isMissingWearAppError(error)) {
-            permissionNeeded.remove(node);
+            permissionNeeded.remove(request.node());
         }
         String detail = WearDiagnostics.describeSdkError(error);
         Log.w(TAG, "Authorization failed: " + detail, error);
@@ -671,12 +671,12 @@ final class XiaomiLink implements WearTransport {
     }
 
     private boolean isSteadyState() {
-        return isSteadyReady(isServiceBound(), listenerReady, listenerRetiring, authorizing);
+        return isSteadyReady(isServiceBound(), listenerReady, listenerRetiring, isAuthorizing());
     }
 
     private void applyScheduledPollPolicy() {
         long nextPollMs = targetNodePollMs(
-                screenInteractive, isServiceBound(), listenerReady, listenerRetiring, authorizing);
+                screenInteractive, isServiceBound(), listenerReady, listenerRetiring, isAuthorizing());
         if (nextPollMs < 0L) {
             main.removeCallbacks(poll);
             return;
@@ -976,6 +976,9 @@ final class XiaomiLink implements WearTransport {
         if (listener != null && !current.contains(listener.node())) retireListener();
         else if (listenerRetiring) removeRetiredListener();
         permissionNeeded.retainAll(current);
+        if (pendingAuthorization != null && !current.contains(pendingAuthorization.node())) {
+            cancelAuthorizationWait();
+        }
         permissionChecks.retainAll(current);
         installChecks.retainAll(current);
         checkedWearApp.retainAll(current);
@@ -1010,7 +1013,7 @@ final class XiaomiLink implements WearTransport {
             setStatus(deviceMode == WearDeviceMode.XIAOMI_VELA ? "小米运动健康返回空设备列表" : "等待手环连接");
             return;
         }
-        if (lastNodeSignature.isEmpty() && listener == null && !authorizing) {
+        if (lastNodeSignature.isEmpty() && listener == null && !isAuthorizing()) {
             setStatus("已发现小米穿戴设备，正在检查通信状态");
         }
         lastEmptyNodesSignature = "";
@@ -1033,7 +1036,7 @@ final class XiaomiLink implements WearTransport {
                     && isMissingWearAppCoolingDown(id, missingWearAppCooldownUntilMs, nowElapsed)) {
                 continue;
             }
-            if (authorizing && permissionNeeded.contains(id)) continue;
+            if (isAuthorizing() && permissionNeeded.contains(id)) continue;
             if (generation != requestGeneration) return;
             checkNodePermission(id, requestGeneration, nowElapsed);
         }
