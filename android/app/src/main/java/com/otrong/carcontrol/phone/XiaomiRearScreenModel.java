@@ -19,8 +19,7 @@ import java.util.regex.Pattern;
 /**
  * Pure, deterministic JVM policy, configuration store, double-tap anti-mistouch state machine,
  * slot visual-state resolver, Xiaomi 17 Pro / 18 Pro {@code com.xiaomi.subscreencenter} readiness
- * classifier, and {@code miui.rear.*} / {@code miui.focus.param} contract helper for rear-screen
- * car control cards.
+ * classifier, and {@code miui.rear.*} contract helper for rear-screen car control cards.
  *
  * <p>Operates strictly as a read-only telemetry &amp; command-proxy consumer alongside
  * {@link PhoneCockpitCard}:
@@ -34,6 +33,8 @@ final class XiaomiRearScreenModel {
     static final String PREFS_NAME = "xiaomi_rear_cockpit_prefs";
     static final String KEY_ENABLED = "rear.card.enabled";
     static final String KEY_PREVIEW_PAGE = "rear.stage.previewEnabled";
+    static final String KEY_PREVIEW_PAGE_MIGRATED_V2 = "rear.stage.previewMigratedV2";
+    static final String KEY_CLEAN_PAYLOAD_MIGRATED_V3 = "rear.card.cleanPayloadMigratedV3";
     static final String KEY_DOUBLE_TAP = "rear.card.doubleTapConfirm";
     static final String KEY_ALLOW_LOCKED = "rear.card.allowWhileLocked";
     static final String KEY_BG_STYLE = "rear.card.bgStyle";
@@ -43,6 +44,24 @@ final class XiaomiRearScreenModel {
     static final String SUBSCREEN_CENTER_PACKAGE = "com.xiaomi.subscreencenter";
     static final String SETTING_SUBSCREEN_NOTIFICATION_ENABLE = "sub_screen_notification_enable";
     static final String SETTING_SUBSCREEN_NOTIFICATION_DETAIL_ENABLE = "sub_screen_notification_detail_enable";
+
+    /**
+     * Verified Xiaomi 17 Pro / 17 Pro Max hardware {@code Build.MODEL} prefixes (excluding
+     * standard non-rear-screen Xiaomi 17 {@code 25099PN0BC}).
+     */
+    private static final Set<String> KNOWN_XIAOMI_17_PRO_MODELS = Set.of(
+            "25098pn5ac",
+            "25098pn5ag",
+            "2509fpn0bc",
+            "2509fpn0bg");
+
+    /**
+     * Verified Xiaomi 18 Pro / 18 Pro Max hardware {@code Build.MODEL} codes observed on device.
+     */
+    private static final Set<String> KNOWN_XIAOMI_18_PRO_MODELS = Set.of(
+            "m154ff",
+            "m1544f",
+            "m610bb");
 
     /**
      * Minimum {@code com.xiaomi.subscreencenter} numeric versionCode introducing the HyperOS 4
@@ -66,10 +85,14 @@ final class XiaomiRearScreenModel {
      * SubscreenCenter whitelist-exempt business identifier: packages outside
      * {@code sub_screen_app_registry.xml} pass the whitelist check when business starts with
      * {@code live_update_}, and attaching {@code miui.rear.rv} renders our custom RemoteViews.
+     *
+     * <p>IMPORTANT: Never attach {@code miui.focus.param} to this notification. In HyperOS,
+     * {@code miui.focus.param} enforces official {@code com.xiaomi.xms.APP_ID} signature
+     * verification and causes SystemUI / SubScreenCenter on Xiaomi 17 Pro to reject or strip
+     * unwhitelisted third-party rear cards that otherwise succeed via pure {@code miui.rear.param}.
      */
     static final String REAR_BUSINESS_LIVE_UPDATE = "live_update_progress";
     static final String EXTRA_REAR_PARAM = "miui.rear.param";
-    static final String EXTRA_FOCUS_PARAM = "miui.focus.param";
     static final String EXTRA_REAR_RV = "miui.rear.rv";
     static final String EXTRA_REAR_RV_AOD = "miui.rear.rvAOD";
     static final String EXTRA_REAR_PICS = "miui.rear.pics";
@@ -172,6 +195,25 @@ final class XiaomiRearScreenModel {
                 List.of(CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK));
     }
 
+    /**
+     * Heals legacy v1.0.0–v1.0.3 {@code rear.stage.previewEnabled = false} values persisted when
+     * users saved {@link WearDialStudioDialog} while {@link Config#DEFAULT} defaulted the preview
+     * toggle to {@code false} (relying on the old {@code hasHardwareRearDisplay || cardEnabled}
+     * fallback). Runs at most once on supported rear-screen devices so subsequent intentional user
+     * toggles in v1.0.5+ remain respected.
+     */
+    static void migrateLegacyPreviewPrefIfNeeded(
+            SharedPreferences prefs,
+            boolean isSupportedRearScreenDevice) {
+        if (prefs == null || !isSupportedRearScreenDevice) return;
+        if (prefs.getBoolean(KEY_PREVIEW_PAGE_MIGRATED_V2, false)) return;
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(KEY_PREVIEW_PAGE_MIGRATED_V2, true);
+        if (!prefs.getBoolean(KEY_PREVIEW_PAGE, false)) {
+            editor.putBoolean(KEY_PREVIEW_PAGE, true);
+        }
+        editor.apply();
+    }
+
     static Config loadConfig(SharedPreferences prefs, String vehicleScopeKey) {
         return loadConfig(prefs, vehicleScopeKey, false);
     }
@@ -188,6 +230,9 @@ final class XiaomiRearScreenModel {
                     Config.DEFAULT.allowWhileLocked(),
                     Config.DEFAULT.backgroundStyle(),
                     Config.DEFAULT.preferredSlots());
+        }
+        if (defaultPreviewPageEnabled) {
+            migrateLegacyPreviewPrefIfNeeded(prefs, true);
         }
         boolean enabled = prefs.getBoolean(KEY_ENABLED, false);
         boolean preview = prefs.contains(KEY_PREVIEW_PAGE)
@@ -206,7 +251,12 @@ final class XiaomiRearScreenModel {
     }
 
     static void savePreviewPageEnabled(SharedPreferences prefs, boolean previewEnabled) {
-        if (prefs != null) prefs.edit().putBoolean(KEY_PREVIEW_PAGE, previewEnabled).apply();
+        if (prefs != null) {
+            prefs.edit()
+                    .putBoolean(KEY_PREVIEW_PAGE, previewEnabled)
+                    .putBoolean(KEY_PREVIEW_PAGE_MIGRATED_V2, true)
+                    .apply();
+        }
     }
 
     static void saveDoubleTapConfirm(SharedPreferences prefs, boolean doubleTap) {
@@ -273,7 +323,11 @@ final class XiaomiRearScreenModel {
     }
 
     static boolean isLikelyXiaomi17Series(String model, String marketName) {
-        String combined = ((marketName == null ? "" : marketName) + " " + (model == null ? "" : model))
+        String normModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        if (KNOWN_XIAOMI_17_PRO_MODELS.contains(normModel)) {
+            return true;
+        }
+        String combined = ((marketName == null ? "" : marketName) + " " + normModel)
                 .toLowerCase(Locale.ROOT);
         return combined.contains("17 pro") || combined.contains("17pro");
     }
@@ -288,7 +342,12 @@ final class XiaomiRearScreenModel {
         if (isFoldOrFlipFormFactor(model, marketName)) {
             return false;
         }
-        String combined = ((marketName == null ? "" : marketName) + " " + (model == null ? "" : model))
+        String normModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        if (KNOWN_XIAOMI_17_PRO_MODELS.contains(normModel)
+                || KNOWN_XIAOMI_18_PRO_MODELS.contains(normModel)) {
+            return true;
+        }
+        String combined = ((marketName == null ? "" : marketName) + " " + normModel)
                 .toLowerCase(Locale.ROOT);
         return combined.contains("17 pro")
                 || combined.contains("17pro")
@@ -317,9 +376,9 @@ final class XiaomiRearScreenModel {
 
     /**
      * Strictly gates Xiaomi 17/18 Pro rear-screen UI &amp; notification card to real Xiaomi
-     * rear-screen models (hardware compact rear display or preinstalled {@code com.xiaomi.subscreencenter}),
-     * hiding all rear-screen tabs/switches/pages on non-Xiaomi phones, regular Xiaomi/Redmi slab phones,
-     * and foldables without {@code com.xiaomi.subscreencenter}.
+     * rear-screen models (hardware compact rear display, preinstalled {@code com.xiaomi.subscreencenter},
+     * or verified Xiaomi 17/18 Pro model codes), hiding all rear-screen tabs/switches/pages on
+     * non-Xiaomi phones, regular Xiaomi/Redmi slab phones, and foldables without {@code subscreencenter}.
      */
     static boolean isSupportedRearScreenDevice(
             boolean isXiaomiRomOrDevice,
@@ -447,55 +506,18 @@ final class XiaomiRearScreenModel {
         return isSupportedRearScreenDevice;
     }
 
+    /**
+     * Builds the minimal v1.0.0-proven {@code miui.rear.param} JSON contract accepted by
+     * {@code com.xiaomi.subscreencenter} on both Xiaomi 17 Pro and Xiaomi 18 Pro without
+     * triggering HyperOS focus-notification whitelist signature rejection.
+     */
     static String buildRearParamJson() {
         try {
-            JSONObject v1 = new JSONObject()
-                    .put("business", REAR_BUSINESS_LIVE_UPDATE)
-                    .put("index", 0)
-                    .put("priority", 500)
-                    .put("disable_popup", true)
-                    .put("show_time_tip", false)
-                    .put("swipe_out_screen_listener", false)
-                    .put("enableFloat", false);
             return new JSONObject()
-                    .put("rear_param_v1", v1)
+                    .put("rear_param_v1", new JSONObject().put("business", REAR_BUSINESS_LIVE_UPDATE))
                     .toString();
         } catch (JSONException impossible) {
-            return "{\"rear_param_v1\":{\"business\":\"live_update_progress\",\"index\":0,\"priority\":500,\"disable_popup\":true,\"enableFloat\":false}}";
-        }
-    }
-
-    /**
-     * Dual-writes {@code miui.focus.param} alongside {@code miui.rear.param} so transitional Xiaomi
-     * 17 Pro HyperOS 3/4 {@code com.xiaomi.subscreencenter} parsers that inspect {@code miui.focus.param}
-     * (with {@code enableFloat=false} to suppress intrusive main-screen popups) also accept and route
-     * the live car control card.
-     */
-    static String buildFocusParamJson(String title, String heroLine, String subtitleLine) {
-        String safeTitle = title == null || title.trim().isEmpty() ? "口袋车控" : title.trim();
-        String safeHero = heroLine == null || heroLine.trim().isEmpty() ? "--" : heroLine.trim();
-        String safeSub = subtitleLine == null ? "" : subtitleLine.trim();
-        String summary = safeTitle + " · " + safeHero;
-        try {
-            JSONObject paramV2 = new JSONObject()
-                    .put("protocol", 1)
-                    .put("business", REAR_BUSINESS_LIVE_UPDATE)
-                    .put("enableFloat", false)
-                    .put("updatable", true)
-                    .put("aodTitle", summary)
-                    .put("ticker", safeSub.isEmpty() ? summary : (summary + " · " + safeSub));
-            return new JSONObject()
-                    .put("business", REAR_BUSINESS_LIVE_UPDATE)
-                    .put("index", 0)
-                    .put("priority", 500)
-                    .put("disable_popup", true)
-                    .put("show_time_tip", false)
-                    .put("swipe_out_screen_listener", false)
-                    .put("enableFloat", false)
-                    .put("param_v2", paramV2)
-                    .toString();
-        } catch (JSONException impossible) {
-            return "{\"business\":\"live_update_progress\",\"index\":0,\"priority\":500,\"disable_popup\":true,\"enableFloat\":false}";
+            return "{\"rear_param_v1\":{\"business\":\"live_update_progress\"}}";
         }
     }
 
