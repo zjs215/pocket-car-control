@@ -65,32 +65,59 @@ jobs:
             [version]($_.tag_name -replace '^(?:installer-|phone-|wear-)?v', '') -ge [version]'0.4.0'
           } | Sort-Object { [version]($_.tag_name -replace '^(?:installer-|phone-|wear-)?v', '') } -Descending)
 
-          if ($fullArchive) {
-            $archiveTags = @($stableCandidates | ForEach-Object { $_.tag_name })
-          } else {
-            $selected = [System.Collections.Generic.List[string]]::new()
-            $phoneMatches = @($stableCandidates | Where-Object {
-              $_.tag_name -match '^(?:phone-)?v\d' -and
-              ('pocket-car-control.apk' -in @($_.assets.name)) -and
+          $cfMaxAssetBytes = 25690112 # 24.5 MiB (safety margin under Cloudflare Pages 25 MiB limit)
+          $activeTags = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+          [void]$activeTags.Add($companionTag)
+          [void]$activeTags.Add($installerTag)
+
+          $selected = [System.Collections.Generic.List[string]]::new()
+          $phoneMatches = @($stableCandidates | Where-Object {
+            $_.tag_name -match '^(?:phone-)?v\d' -and
+            ('pocket-car-control.apk' -in @($_.assets.name)) -and
+            ('SHA256SUMS.txt' -in @($_.assets.name))
+          })
+          if ($phoneMatches.Count -gt 0) {
+            $selected.Add($phoneMatches[0].tag_name)
+            [void]$activeTags.Add($phoneMatches[0].tag_name)
+          }
+
+          foreach ($wearPkg in @('wrist-car-control-watch.apk', 'wrist-car-control.rpk', 'wrist-car-control-lite.rpk')) {
+            $wearMatches = @($stableCandidates | Where-Object {
+              $_.tag_name -match '^(?:wear-)?v\d' -and
+              ($wearPkg -in @($_.assets.name)) -and
               ('SHA256SUMS.txt' -in @($_.assets.name))
             })
-            if ($phoneMatches.Count -gt 0) { $selected.Add($phoneMatches[0].tag_name) }
-
-            foreach ($wearPkg in @('wrist-car-control-watch.apk', 'wrist-car-control.rpk', 'wrist-car-control-lite.rpk')) {
-              $wearMatches = @($stableCandidates | Where-Object {
-                $_.tag_name -match '^(?:wear-)?v\d' -and
-                ($wearPkg -in @($_.assets.name)) -and
-                ('SHA256SUMS.txt' -in @($_.assets.name))
-              })
-              if ($wearMatches.Count -gt 0) { $selected.Add($wearMatches[0].tag_name) }
+            if ($wearMatches.Count -gt 0) {
+              $selected.Add($wearMatches[0].tag_name)
+              [void]$activeTags.Add($wearMatches[0].tag_name)
             }
+          }
 
-            $recentWindow = @($stableCandidates | Where-Object {
+          $windowCandidates = if ($fullArchive) {
+            $stableCandidates
+          } else {
+            @($stableCandidates | Where-Object {
               $_.tag_name -match '^(?:phone-|wear-)?v\d'
             } | Select-Object -First 8)
-            foreach ($rec in $recentWindow) { $selected.Add($rec.tag_name) }
-            $archiveTags = @($selected | Select-Object -Unique)
           }
+          foreach ($rec in $windowCandidates) {
+            if ($activeTags.Contains($rec.tag_name)) {
+              $selected.Add($rec.tag_name)
+              continue
+            }
+            $oversizedAssets = @($rec.assets | Where-Object {
+              $_.name -match '\.(apk|rpk|zip)$' -and [int64]$_.size -gt $cfMaxAssetBytes
+            })
+            if ($oversizedAssets.Count -gt 0) {
+              $oversizedDesc = ($oversizedAssets | ForEach-Object {
+                "$($_.name) ($([math]::Round([int64]$_.size / 1MB, 2)) MiB)"
+              }) -join ', '
+              Write-Warning "Skipping historical archive release $($rec.tag_name) due to oversized asset(s) > 24.5 MiB: $oversizedDesc"
+              continue
+            }
+            $selected.Add($rec.tag_name)
+          }
+          $archiveTags = @($selected | Select-Object -Unique)
 
           $tagsToDownload = @(@($companionTag, $installerTag) + $archiveTags | Select-Object -Unique)
           Write-Host "Downloading $($tagsToDownload.Count) active/retained releases (full_archive=$fullArchive): $($tagsToDownload -join ', ')"

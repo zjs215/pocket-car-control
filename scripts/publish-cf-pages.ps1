@@ -6,7 +6,8 @@
     [string]$InstallerTag,
     [string[]]$ArchiveTags = @(),
     [string]$VivoTag,
-    [string]$ZeppTag
+    [string]$ZeppTag,
+    [int64]$MaxAssetBytes = 25690112 # 24.5 MiB (safety margin under Cloudflare Pages 25 MiB limit)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,12 +34,12 @@ if (!$OutputDir) {
     $OutputDir = Join-Path $project 'artifacts\cf-pages'
 }
 $base = $BaseUrl.TrimEnd('/')
-function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
+function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required, [switch]$AllowOversizedSkip) {
     $artifacts = Join-Path $ArtifactsDir $ReleaseTag
     $versionDir = Join-Path $OutputDir $ReleaseTag
     $checksumFile = Join-Path $artifacts 'SHA256SUMS.txt'
     New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
-    $assets = foreach ($line in Get-Content -LiteralPath $checksumFile) {
+    $assets = @(foreach ($line in Get-Content -LiteralPath $checksumFile) {
         if ($line -notmatch '^([a-fA-F0-9]{64})\s+([a-zA-Z0-9][a-zA-Z0-9_.-]+\.(apk|rpk|zip|brandpack|zab))$') {
             throw "Invalid checksum line in $checksumFile"
         }
@@ -51,6 +52,15 @@ function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
         if ($name -like '*.brandpack') {
             continue
         }
+        if ([int64]$file.Length -gt $MaxAssetBytes) {
+            $sizeMiB = [math]::Round([int64]$file.Length / 1MB, 2)
+            $limitMiB = [math]::Round($MaxAssetBytes / 1MB, 2)
+            if ($AllowOversizedSkip) {
+                Write-Warning "Skipping oversized historical archive asset $ReleaseTag/$name ($sizeMiB MiB > $limitMiB MiB Cloudflare Pages limit)."
+                continue
+            }
+            throw "Active release asset $ReleaseTag/$name exceeds Cloudflare Pages single-file limit ($sizeMiB MiB > $limitMiB MiB)."
+        }
         Copy-Item -LiteralPath $file.FullName -Destination $versionDir -Force
         [ordered]@{
             name = $name
@@ -59,9 +69,19 @@ function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
             digest = 'sha256:' + $digest
             browser_download_url = "$base/$ReleaseTag/$name"
         }
+    })
+    if (!$AllowOversizedSkip) {
+        foreach ($name in $Required) {
+            if ($name -notin @($assets | ForEach-Object { $_.name })) { throw "Missing $ReleaseTag/$name" }
+        }
     }
-    foreach ($name in $Required) {
-        if ($name -notin @($assets | ForEach-Object { $_.name })) { throw "Missing $ReleaseTag/$name" }
+    if ($assets.Count -eq 0) {
+        if ($AllowOversizedSkip) {
+            Write-Warning "Historical archive release $ReleaseTag has no eligible assets within the Cloudflare Pages limit; skipping copy."
+            Remove-Item -LiteralPath $versionDir -Recurse -Force -ErrorAction SilentlyContinue
+            return @()
+        }
+        throw "No eligible assets found for $ReleaseTag"
     }
     Copy-Item -LiteralPath $checksumFile -Destination $versionDir -Force
     return $assets
@@ -82,8 +102,27 @@ if ($InstallerTag -eq $tag) {
     $assets = @($assets | Where-Object { $_.name -in $companionNames })
     $installerAssets = @(Copy-VerifiedRelease $InstallerTag @($installerName) | Where-Object { $_.name -eq $installerName })
 }
+$uniqueArchiveTags = @($ArchiveTags | Select-Object -Unique)
+$activeArchiveTags = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+$sortedCandidateTags = @(@($tag) + @($uniqueArchiveTags | Where-Object { $_ -match '^(phone-|wear-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$' }) | Select-Object -Unique | Sort-Object `
+    @{Expression = { [version]($_ -replace '^(phone-|wear-)?v', '') }; Descending = $true},
+    @{Expression = { $_ -notmatch '^v' }; Descending = $false})
+foreach ($pkgName in $companionNames) {
+    foreach ($candidateTag in $sortedCandidateTags) {
+        $isPhonePkg = ($pkgName -eq $companionNames[0])
+        if ($isPhonePkg -and $candidateTag -match '^wear-') { continue }
+        if (!$isPhonePkg -and $candidateTag -match '^phone-') { continue }
+        $candidateChecksum = Join-Path (Join-Path $ArtifactsDir $candidateTag) 'SHA256SUMS.txt'
+        if ((Test-Path -LiteralPath $candidateChecksum -PathType Leaf) -and
+            ((Get-Content -LiteralPath $candidateChecksum) -match ("\s" + [regex]::Escape($pkgName) + "$"))) {
+            [void]$activeArchiveTags.Add($candidateTag)
+            break
+        }
+    }
+}
+
 $channelReleases = @()
-foreach ($archiveTag in ($ArchiveTags | Select-Object -Unique)) {
+foreach ($archiveTag in $uniqueArchiveTags) {
     if ($archiveTag -eq $tag -or $archiveTag -eq $InstallerTag) { continue }
     if ($archiveTag -notmatch '^(installer-|phone-|wear-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid archive release tag.' }
     $required = switch -Regex ($archiveTag) {
@@ -91,14 +130,21 @@ foreach ($archiveTag in ($ArchiveTags | Select-Object -Unique)) {
         '^phone-' { $companionNames[0] }
         '^v' { $companionNames }
     }
-    $archivedAssets = @(Copy-VerifiedRelease $archiveTag $required)
+    $isActiveArchive = $activeArchiveTags.Contains($archiveTag)
+    $archivedAssets = @(Copy-VerifiedRelease $archiveTag $required -AllowOversizedSkip:(-not $isActiveArchive))
     if ($archiveTag -match '^(phone|wear)-') {
         if ($archiveTag.StartsWith('wear-') -and $iconAsset -in $archivedAssets.name) {
             $iconTags[$archiveTag] = $true
         }
         $targetNames = if ($archiveTag.StartsWith('phone-')) { $companionNames[0] } else { $companionNames[1..3] }
         $channelAssets = @($archivedAssets | Where-Object { $_.name -in $targetNames })
-        if ($channelAssets.Count -eq 0) { throw "No compatible packages in $archiveTag" }
+        if ($channelAssets.Count -eq 0) {
+            if (!$isActiveArchive) {
+                Write-Warning "Skipping historical archive release $archiveTag because no compatible assets remain under the Cloudflare Pages limit."
+                continue
+            }
+            throw "No compatible packages in $archiveTag"
+        }
         $notesFile = Join-Path (Join-Path $ArtifactsDir $archiveTag) 'RELEASE-NOTES.md'
         $channelNotes = if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
             Get-Content -LiteralPath $notesFile -Raw
