@@ -327,7 +327,7 @@ final class GenericKeyBindDialog {
                 LinearLayout itemRow = candidateRow(item, () -> {
                     capturedServiceUuid = item.serviceUuid();
                     capturedManufacturerId = item.manufacturerId();
-                    confirmedAddresses = item.confirmedAddresses();
+                    confirmedAddresses = item.address();
                     addressInput.setText(item.address());
                     if (item.name() != null && !item.name().isBlank()) {
                         nameInput.setText(item.name().trim());
@@ -341,7 +341,7 @@ final class GenericKeyBindDialog {
                     }
                     capturedServiceUuid = item.serviceUuid();
                     capturedManufacturerId = item.manufacturerId();
-                    confirmedAddresses = item.confirmedAddresses();
+                    confirmedAddresses = item.address();
                     updateRulePreview.run();
                 });
                 add(candidateList, itemRow, pos == 0 ? 0 : 6);
@@ -373,6 +373,9 @@ final class GenericKeyBindDialog {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 String typedAddr = GenericKeyProfile.normalizeMac(addressInput.getText().toString());
+                if (typedAddr.isEmpty() || (!confirmedAddresses.isEmpty() && !confirmedAddresses.equalsIgnoreCase(typedAddr))) {
+                    confirmedAddresses = typedAddr;
+                }
                 KeySetupAdvisor.MergedBleCandidate mergedKnown = findMergedCandidateByAddress(typedAddr);
                 if (mergedKnown != null) {
                     capturedServiceUuid = mergedKnown.serviceUuid();
@@ -488,10 +491,16 @@ final class GenericKeyBindDialog {
         KeySetupAdvisor.MergedBleCandidate unique = null;
         for (KeySetupAdvisor.MergedBleCandidate candidate : candidates) {
             if (candidate == null) continue;
-            boolean matched = draft.matchesAdvertisement(candidate.address(), candidate.name());
+            String primaryAddr = GenericKeyProfile.normalizeMac(candidate.address());
+            boolean matched = !primaryAddr.isEmpty()
+                    && !draft.isCarAudioAddress(primaryAddr)
+                    && draft.matchesAdvertisement(primaryAddr, candidate.name());
             if (!matched) {
                 for (String comp : candidate.companionAddresses()) {
-                    if (draft.matchesAdvertisement(comp, candidate.name())) {
+                    String normComp = GenericKeyProfile.normalizeMac(comp);
+                    if (!normComp.isEmpty()
+                            && !draft.isCarAudioAddress(normComp)
+                            && draft.matchesAdvertisement(normComp, candidate.name())) {
                         matched = true;
                         break;
                     }
@@ -505,12 +514,14 @@ final class GenericKeyBindDialog {
             }
         }
         if (unique == null) return draft;
-        GenericKeyProfile enriched = draft.withLearnedObservation(
-                unique.address(), unique.serviceUuid(), unique.manufacturerId());
-        for (String comp : unique.companionAddresses()) {
-            enriched = enriched.withLearnedObservation(comp, "", GenericKeyProfile.NO_MANUFACTURER_ID);
+        String confirmedPrimary = GenericKeyProfile.normalizeMac(unique.address());
+        if (confirmedPrimary.isEmpty()
+                || draft.isCarAudioAddress(confirmedPrimary)
+                || (!unique.connectedGatt() && !unique.bonded())) {
+            return draft;
         }
-        return enriched;
+        return draft.withLearnedObservation(
+                confirmedPrimary, unique.serviceUuid(), unique.manufacturerId());
     }
 
     private KeySetupAdvisor.MergedBleCandidate findMatchingCandidate(GenericKeyProfile draft) {
@@ -540,6 +551,9 @@ final class GenericKeyBindDialog {
     private List<KeySetupAdvisor.MergedBleCandidate> sortedCandidates(String preferredAddress) {
         List<KeySetupAdvisor.RawBleCandidate> raw = new ArrayList<>(candidatesByMac.size());
         for (DiscoveredKeyCandidate c : candidatesByMac.values()) {
+            if (!selectedCarAudioAddress.isEmpty() && selectedCarAudioAddress.equalsIgnoreCase(c.address())) {
+                continue;
+            }
             raw.add(new KeySetupAdvisor.RawBleCandidate(
                     c.address(), c.name(), c.rssi(), c.connectedGatt(), c.bonded(),
                     c.serviceUuid(), c.manufacturerId()));

@@ -231,6 +231,7 @@ final class ActionRouter {
         final Runnable timeout = () -> finishControlObservation(this, false, true);
         final LynkKeyAutomation.Run lynkRun;
         final GenericKeyAutomation.Run genericRun;
+        final long galaxySession;
         final long manualSequence;
         final long preOfficialUpdatedAtMs;
         final long diagTraceId;
@@ -245,6 +246,8 @@ final class ActionRouter {
             this.dispatch = dispatch;
             lynkRun = dispatch.entry() == LegacyEntry.LYNK_PROXIMITY ? app.lynkKey.run() : null;
             genericRun = dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY ? app.genericKey.run() : null;
+            galaxySession = (dispatch.entry() == LegacyEntry.PROXIMITY && app.loadedCarKey() != null)
+                    ? app.loadedCarKey().sessionId() : 0L;
             manualSequence = ledger.nonProximityDispatchSeq();
             this.function = function;
             this.exclusive = exclusive;
@@ -3317,8 +3320,26 @@ if (app.brand.externalControl())
         if (traceEntry == LegacyEntry.GENERIC_PROXIMITY
                 || traceEntry == LegacyEntry.PROXIMITY
                 || traceEntry == LegacyEntry.LYNK_PROXIMITY) {
+            String diagEngine;
+            long diagSession;
+            if (traceEntry == LegacyEntry.GENERIC_PROXIMITY) {
+                diagEngine = "GENERIC_KEY";
+                diagSession = pending.genericRun != null
+                        ? pending.genericRun.id()
+                        : (app.genericKey != null && app.genericKey.run() != null ? app.genericKey.run().id() : 0L);
+            } else if (traceEntry == LegacyEntry.LYNK_PROXIMITY) {
+                diagEngine = "LYNK_KEY";
+                diagSession = pending.lynkRun != null
+                        ? pending.lynkRun.id()
+                        : (app.lynkKey != null && app.lynkKey.run() != null ? app.lynkKey.run().id() : 0L);
+            } else {
+                diagEngine = "GALAXY_KEY";
+                diagSession = pending.galaxySession > 0L
+                        ? pending.galaxySession
+                        : (app.loadedCarKey() != null ? app.loadedCarKey().sessionId() : 0L);
+            }
             String wakeTag = app.diagnosticProbes.bleLifecycleRing()
-                    .describeRecentWakeCorrelation(pending.dispatch.dispatchedWall());
+                    .describeRecentWakeCorrelation(diagEngine, diagSession, pending.dispatch.dispatchedWall());
             if (!wakeTag.isEmpty()) {
                 traceNote = traceNote.isEmpty() ? wakeTag : (traceNote + " · " + wakeTag);
             }

@@ -156,12 +156,13 @@ final class LynkKeyBroadcast {
                             ? GalaxyProximity.ScanState.LOW_POWER : GalaxyProximity.ScanState.BALANCED);
             Context appCtx = context == null ? null : context.getApplicationContext();
             if (appCtx instanceof GarageApp garageApp) {
+                long sessionId = run == null ? 0L : run.id();
                 if (desiredMode == ScanSettings.SCAN_MODE_LOW_POWER) {
-                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE,
+                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE, sessionId,
                             FeedbackDiagnosticProbes.MARKER_LOW_POWER_BACKOFF,
                             homeSuppressed ? "reason=home_wifi" : "reason=standby_or_lock_only");
                 } else if (awayIdle && keepBalancedForScreenOffUnlock) {
-                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE,
+                    FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE, sessionId,
                             FeedbackDiagnosticProbes.MARKER_BALANCED_AWAY_KEEP,
                             "tick=15s, scan=BALANCED");
                 }

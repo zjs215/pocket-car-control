@@ -3,6 +3,7 @@ package com.otrong.carcontrol.phone;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
+import android.app.KeyguardManager;
 import android.app.usage.UsageStatsManager;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
@@ -40,8 +41,8 @@ import java.util.regex.Pattern;
  *   <li>Active brand rule fingerprint ({@code .brandpack} version/SHA-256), foreground-launch /
  *       confirmation switches, fleet count, and anti-crossover anchor verdict.</li>
  *   <li>Pre-click to post-click control observation micro-window diff ring buffer.</li>
- *   <li>Throttled 3-minute Bluetooth Key RSSI trajectory, 15-minute screen/Doze/scan causal
- *       lifecycle ring, &amp; 30-frame wearable wire mini-log.</li>
+ *   <li>Throttled 3-minute Bluetooth Key RSSI trajectory, 15-minute in-memory per-service/session
+ *       screen/unlock/Doze/rescan causal lifecycle ring, &amp; 30-frame wearable wire mini-log.</li>
  * </ol>
  */
 final class FeedbackDiagnosticProbes {
@@ -61,7 +62,9 @@ final class FeedbackDiagnosticProbes {
     static final int MAX_BLE_LIFECYCLE_EVENTS = 32;
     static final long BLE_LIFECYCLE_WINDOW_MS = 15L * 60L * 1_000L;
     static final long BLE_LIFECYCLE_DEDUP_MS = 3_000L;
+    static final long BLE_STEADY_STATE_MIN_INTERVAL_MS = 60_000L;
     static final long SCREEN_WAKE_CAUSAL_WINDOW_MS = 8_000L;
+    static final long POST_WAKE_STAGE_WINDOW_MS = 30_000L;
     static final int MAX_WEAR_WIRE_EVENTS = 30;
 
     static final String MARKER_SCREEN_OFF = "screen_off";
@@ -71,6 +74,8 @@ final class FeedbackDiagnosticProbes {
     static final String MARKER_DOZE_EXIT = "doze_exit";
     static final String MARKER_SCREEN_ON_RECOVERY = "screen_on_recovery";
     static final String MARKER_DOZE_EXIT_RECOVERY = "doze_exit_recovery";
+    static final String MARKER_WAKE_FIRST_SAMPLE = "wake_first_sample";
+    static final String MARKER_WAKE_KEY_CONNECTED = "wake_key_connected";
     static final String MARKER_SCREEN_OFF_NO_HW_FILTER = "screen_off_no_hw_filter";
     static final String MARKER_BONDED_HW_FILTER_FALLBACK = "bonded_hw_filter_fallback";
     static final String MARKER_POCKET_SUPPRESSED = "pocket_suppressed";
@@ -82,6 +87,8 @@ final class FeedbackDiagnosticProbes {
 
     private static final Pattern CN_PLATE_PATTERN = Pattern.compile(
             "[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][·\\-\\s]?[A-HJ-NP-Z0-9]{5,6}");
+    private static final Pattern VOLATILE_RSSI_TOKEN_PATTERN = Pattern.compile(
+            "(?i)\\brssi=[-+]?\\d+\\s*dBm\\b");
 
     private static SimpleDateFormat beijingFormat(String pattern) {
         SimpleDateFormat fmt = new SimpleDateFormat(pattern, Locale.US);
@@ -212,9 +219,14 @@ final class FeedbackDiagnosticProbes {
     record BleLifecycleEvent(
             long wallTimeMs,
             String engineTag,
+            long sessionId,
             String marker,
             String detail
-    ) {}
+    ) {
+        BleLifecycleEvent(long wallTimeMs, String engineTag, String marker, String detail) {
+            this(wallTimeMs, engineTag, 0L, marker, detail);
+        }
+    }
 
     record BleKeyEnvironmentHeader(
             String activeEngine,
@@ -259,9 +271,36 @@ final class FeedbackDiagnosticProbes {
         return wearWireRing;
     }
 
+    static boolean isKeyguardLockedSafe(Context context) {
+        if (context == null) return false;
+        try {
+            KeyguardManager km = context.getSystemService(KeyguardManager.class);
+            return km != null && km.isKeyguardLocked();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     static void recordBleLifecycle(GarageApp app, String engineTag, String marker, String detail) {
+        recordBleLifecycle(app, engineTag, 0L, marker, detail);
+    }
+
+    static void recordBleLifecycle(GarageApp app, String engineTag, long sessionId, String marker, String detail) {
         if (app == null || app.diagnosticProbes == null) return;
-        app.diagnosticProbes.bleLifecycleRing().recordEvent(System.currentTimeMillis(), engineTag, marker, detail);
+        app.diagnosticProbes.bleLifecycleRing().recordEvent(
+                System.currentTimeMillis(), engineTag, sessionId, marker, detail);
+    }
+
+    static void recordBlePostWakeSample(GarageApp app, String engineTag, long sessionId, String source, int rssiDbm) {
+        if (app == null || app.diagnosticProbes == null) return;
+        app.diagnosticProbes.bleLifecycleRing().recordPostWakeFirstSample(
+                System.currentTimeMillis(), engineTag, sessionId, source, rssiDbm);
+    }
+
+    static void recordBlePostWakeKeyConnected(GarageApp app, String engineTag, long sessionId, boolean keyguardLocked) {
+        if (app == null || app.diagnosticProbes == null) return;
+        app.diagnosticProbes.bleLifecycleRing().recordPostWakeKeyConnected(
+                System.currentTimeMillis(), engineTag, sessionId, keyguardLocked);
     }
 
     static String sanitizeDiagnosticText(String raw) {
@@ -708,59 +747,254 @@ final class FeedbackDiagnosticProbes {
     }
 
     /**
-     * Thread-safe 15-minute BLE lifecycle &amp; wake causal ring buffer capturing screen-off/screen-on,
-     * Doze transitions, stale-scan recovery, missing hardware filters, pocket suppression, and power
-     * backoff shifts (formatted in Beijing Time {@code UTC+8}).
+     * Thread-safe 15-minute in-memory BLE lifecycle &amp; wake causal ring buffer isolated per
+     * {@code (engineTag, sessionId)}, separating locked screen-on ({@code screen_on}), phone
+     * keyguard unlock ({@code user_present}), stale-scan recovery requests, first valid post-wake
+     * samples ({@code wake_first_sample}), and post-wake key connections ({@code wake_key_connected}),
+     * with state-normalized deduplication and rate-limiting (formatted in Beijing Time {@code UTC+8}).
      */
     static final class BleLifecycleEventRing {
+        private static final int MAX_TRACKED_SESSIONS = 16;
+
+        private static final class SessionWakeState {
+            long lastScreenOnAtMs = -1L;
+            boolean screenOnLockKnown;
+            boolean lastScreenOnLocked;
+            long lastUserPresentAtMs = -1L;
+            long lastDozeExitAtMs = -1L;
+            long lastScreenOnRecoveryReqAtMs = -1L;
+            long lastDozeExitRecoveryReqAtMs = -1L;
+            long lastWakeFirstSampleAtMs = -1L;
+            long lastWakeKeyConnectedAtMs = -1L;
+            long latestWakeAnchorMs = -1L;
+            String latestWakeOrigin = "";
+            boolean awaitingWakeFirstSample;
+            boolean awaitingWakeKeyConnected;
+            boolean recoveryReqInCurrentWake;
+            boolean firstSampleFollowedRecoveryReq;
+            final Map<String, String> activeSteadyByCategory = new LinkedHashMap<>();
+            final Map<String, Long> lastSteadyAtByKey = new LinkedHashMap<>();
+        }
+
         private final List<BleLifecycleEvent> events = new ArrayList<>();
-        private long lastScreenOnAtMs = -1L;
-        private long lastScreenOnRecoveryAtMs = -1L;
-        private long lastDozeExitAtMs = -1L;
-        private long lastDozeExitRecoveryAtMs = -1L;
+        private final Map<String, SessionWakeState> sessionStates = new LinkedHashMap<>(8, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, SessionWakeState> eldest) {
+                return size() > MAX_TRACKED_SESSIONS;
+            }
+        };
 
         synchronized void recordEvent(long wallTimeMs, String engineTag, String marker, String detail) {
+            recordEvent(wallTimeMs, engineTag, 0L, marker, detail);
+        }
+
+        synchronized void recordEvent(long wallTimeMs,
+                                      String engineTag,
+                                      long sessionId,
+                                      String marker,
+                                      String detail) {
             if (wallTimeMs <= 0L) return;
             String cleanEngine = safeToken(engineTag);
             String cleanMarker = safeToken(marker);
             if (cleanMarker.isEmpty()) return;
             String cleanDetail = sanitizeDiagnosticText(detail);
+            long cleanSession = Math.max(0L, sessionId);
 
             pruneExpiredLocked(wallTimeMs);
-            if (MARKER_SCREEN_ON.equals(cleanMarker) || MARKER_USER_PRESENT.equals(cleanMarker)) {
-                lastScreenOnAtMs = wallTimeMs;
-            } else if (MARKER_SCREEN_ON_RECOVERY.equals(cleanMarker)) {
-                lastScreenOnRecoveryAtMs = wallTimeMs;
-            } else if (MARKER_DOZE_EXIT.equals(cleanMarker)) {
-                lastDozeExitAtMs = wallTimeMs;
-            } else if (MARKER_DOZE_EXIT_RECOVERY.equals(cleanMarker)) {
-                lastDozeExitRecoveryAtMs = wallTimeMs;
-            }
+            SessionWakeState state = getOrCreateSessionLocked(cleanEngine, cleanSession);
 
             if (isSteadyStateMarker(cleanMarker)) {
-                for (int i = events.size() - 1; i >= 0; i--) {
-                    BleLifecycleEvent prev = events.get(i);
-                    if (!prev.engineTag().equals(cleanEngine)) continue;
-                    if (prev.marker().equals(cleanMarker) && cleanEquals(prev.detail(), cleanDetail)) {
+                String category = steadyStateCategory(cleanMarker);
+                String normalizedDetail = normalizeSteadyStateDetail(cleanDetail);
+                String stateSignature = cleanMarker + "|" + normalizedDetail;
+                String prevSignature = state.activeSteadyByCategory.get(category);
+                Long lastAt = state.lastSteadyAtByKey.get(stateSignature);
+                if (stateSignature.equals(prevSignature)) {
+                    return;
+                }
+                if (lastAt != null && wallTimeMs >= lastAt
+                        && (wallTimeMs - lastAt) < BLE_STEADY_STATE_MIN_INTERVAL_MS) {
+                    state.activeSteadyByCategory.put(category, stateSignature);
+                    return;
+                }
+                state.activeSteadyByCategory.put(category, stateSignature);
+                state.lastSteadyAtByKey.put(stateSignature, wallTimeMs);
+            } else {
+                updateWakeStateLocked(state, cleanMarker, cleanDetail, wallTimeMs);
+                if (!events.isEmpty()) {
+                    BleLifecycleEvent last = events.get(events.size() - 1);
+                    if (last.engineTag().equals(cleanEngine)
+                            && last.sessionId() == cleanSession
+                            && last.marker().equals(cleanMarker)
+                            && cleanEquals(last.detail(), cleanDetail)
+                            && wallTimeMs >= last.wallTimeMs()
+                            && (wallTimeMs - last.wallTimeMs()) < BLE_LIFECYCLE_DEDUP_MS) {
                         return;
                     }
-                    break;
-                }
-            } else if (!events.isEmpty()) {
-                BleLifecycleEvent last = events.get(events.size() - 1);
-                if (last.engineTag().equals(cleanEngine)
-                        && last.marker().equals(cleanMarker)
-                        && cleanEquals(last.detail(), cleanDetail)
-                        && wallTimeMs >= last.wallTimeMs()
-                        && (wallTimeMs - last.wallTimeMs()) < BLE_LIFECYCLE_DEDUP_MS) {
-                    return;
                 }
             }
 
-            events.add(new BleLifecycleEvent(wallTimeMs, cleanEngine, cleanMarker, cleanDetail));
+            appendBoundedLocked(new BleLifecycleEvent(wallTimeMs, cleanEngine, cleanSession, cleanMarker, cleanDetail));
+        }
+
+        synchronized void recordPostWakeFirstSample(long wallTimeMs,
+                                                    String engineTag,
+                                                    long sessionId,
+                                                    String source,
+                                                    int rssiDbm) {
+            if (wallTimeMs <= 0L) return;
+            String cleanEngine = safeToken(engineTag);
+            long cleanSession = Math.max(0L, sessionId);
+            SessionWakeState state = sessionStates.get(sessionKey(cleanEngine, cleanSession));
+            if (state == null || !state.awaitingWakeFirstSample || state.latestWakeAnchorMs <= 0L) {
+                return;
+            }
+            if (wallTimeMs < state.latestWakeAnchorMs
+                    || (wallTimeMs - state.latestWakeAnchorMs) > POST_WAKE_STAGE_WINDOW_MS) {
+                state.awaitingWakeFirstSample = false;
+                return;
+            }
+            pruneExpiredLocked(wallTimeMs);
+            state.awaitingWakeFirstSample = false;
+            state.lastWakeFirstSampleAtMs = wallTimeMs;
+            state.firstSampleFollowedRecoveryReq = state.recoveryReqInCurrentWake;
+            String detail = "source=" + emptyDash(safeToken(source))
+                    + ", rssi=" + rssiDbm + "dBm"
+                    + ", after=" + emptyDash(state.latestWakeOrigin)
+                    + "+" + (wallTimeMs - state.latestWakeAnchorMs) + "ms";
+            appendBoundedLocked(new BleLifecycleEvent(
+                    wallTimeMs, cleanEngine, cleanSession, MARKER_WAKE_FIRST_SAMPLE, detail));
+        }
+
+        synchronized void recordPostWakeKeyConnected(long wallTimeMs,
+                                                     String engineTag,
+                                                     long sessionId,
+                                                     boolean keyguardLocked) {
+            if (wallTimeMs <= 0L) return;
+            String cleanEngine = safeToken(engineTag);
+            long cleanSession = Math.max(0L, sessionId);
+            SessionWakeState state = sessionStates.get(sessionKey(cleanEngine, cleanSession));
+            if (state == null || !state.awaitingWakeKeyConnected || state.latestWakeAnchorMs <= 0L) {
+                return;
+            }
+            if (wallTimeMs < state.latestWakeAnchorMs
+                    || (wallTimeMs - state.latestWakeAnchorMs) > POST_WAKE_STAGE_WINDOW_MS) {
+                state.awaitingWakeKeyConnected = false;
+                return;
+            }
+            pruneExpiredLocked(wallTimeMs);
+            state.awaitingWakeKeyConnected = false;
+            state.lastWakeKeyConnectedAtMs = wallTimeMs;
+            String detail = "locked=" + keyguardLocked
+                    + ", after=" + emptyDash(state.latestWakeOrigin)
+                    + "+" + (wallTimeMs - state.latestWakeAnchorMs) + "ms";
+            appendBoundedLocked(new BleLifecycleEvent(
+                    wallTimeMs, cleanEngine, cleanSession, MARKER_WAKE_KEY_CONNECTED, detail));
+        }
+
+        private void updateWakeStateLocked(SessionWakeState state,
+                                           String cleanMarker,
+                                           String cleanDetail,
+                                           long wallTimeMs) {
+            switch (cleanMarker) {
+                case MARKER_SCREEN_OFF -> {
+                    state.awaitingWakeFirstSample = false;
+                    state.awaitingWakeKeyConnected = false;
+                    state.recoveryReqInCurrentWake = false;
+                    state.activeSteadyByCategory.clear();
+                }
+                case MARKER_SCREEN_ON -> {
+                    state.lastScreenOnAtMs = wallTimeMs;
+                    if (cleanDetail.contains("locked=true")) {
+                        state.screenOnLockKnown = true;
+                        state.lastScreenOnLocked = true;
+                    } else if (cleanDetail.contains("locked=false")) {
+                        state.screenOnLockKnown = true;
+                        state.lastScreenOnLocked = false;
+                    } else {
+                        state.screenOnLockKnown = false;
+                        state.lastScreenOnLocked = false;
+                    }
+                    state.latestWakeAnchorMs = wallTimeMs;
+                    state.latestWakeOrigin = MARKER_SCREEN_ON;
+                    state.awaitingWakeFirstSample = true;
+                    state.awaitingWakeKeyConnected = true;
+                    state.recoveryReqInCurrentWake = false;
+                    state.firstSampleFollowedRecoveryReq = false;
+                    state.activeSteadyByCategory.remove("pocket");
+                }
+                case MARKER_USER_PRESENT -> {
+                    // Strictly separate phone unlock from screen_on so delayed unlock after earlier
+                    // screen_on is never misreported as "亮屏后+Xms".
+                    state.lastUserPresentAtMs = wallTimeMs;
+                    if (state.lastWakeFirstSampleAtMs < state.latestWakeAnchorMs || state.latestWakeAnchorMs <= 0L) {
+                        state.latestWakeAnchorMs = wallTimeMs;
+                        state.latestWakeOrigin = MARKER_USER_PRESENT;
+                        state.awaitingWakeFirstSample = true;
+                    }
+                    if (state.lastWakeKeyConnectedAtMs < state.latestWakeAnchorMs) {
+                        state.awaitingWakeKeyConnected = true;
+                    }
+                    state.activeSteadyByCategory.remove("pocket");
+                }
+                case MARKER_SCREEN_ON_RECOVERY -> {
+                    state.lastScreenOnRecoveryReqAtMs = wallTimeMs;
+                    state.latestWakeAnchorMs = wallTimeMs;
+                    state.latestWakeOrigin = MARKER_SCREEN_ON_RECOVERY;
+                    state.awaitingWakeFirstSample = true;
+                    state.awaitingWakeKeyConnected = true;
+                    state.recoveryReqInCurrentWake = true;
+                    state.firstSampleFollowedRecoveryReq = false;
+                }
+                case MARKER_DOZE_EXIT -> {
+                    state.lastDozeExitAtMs = wallTimeMs;
+                    state.latestWakeAnchorMs = wallTimeMs;
+                    state.latestWakeOrigin = MARKER_DOZE_EXIT;
+                    state.awaitingWakeFirstSample = true;
+                    state.awaitingWakeKeyConnected = true;
+                    state.recoveryReqInCurrentWake = false;
+                    state.firstSampleFollowedRecoveryReq = false;
+                }
+                case MARKER_DOZE_EXIT_RECOVERY -> {
+                    state.lastDozeExitRecoveryReqAtMs = wallTimeMs;
+                    state.latestWakeAnchorMs = wallTimeMs;
+                    state.latestWakeOrigin = MARKER_DOZE_EXIT_RECOVERY;
+                    state.awaitingWakeFirstSample = true;
+                    state.awaitingWakeKeyConnected = true;
+                    state.recoveryReqInCurrentWake = true;
+                    state.firstSampleFollowedRecoveryReq = false;
+                }
+                case MARKER_WAKE_FIRST_SAMPLE -> {
+                    state.lastWakeFirstSampleAtMs = wallTimeMs;
+                    state.awaitingWakeFirstSample = false;
+                    state.firstSampleFollowedRecoveryReq = state.recoveryReqInCurrentWake;
+                }
+                case MARKER_WAKE_KEY_CONNECTED -> {
+                    state.lastWakeKeyConnectedAtMs = wallTimeMs;
+                    state.awaitingWakeKeyConnected = false;
+                }
+                default -> { }
+            }
+        }
+
+        private void appendBoundedLocked(BleLifecycleEvent event) {
+            events.add(event);
             while (events.size() > MAX_BLE_LIFECYCLE_EVENTS) {
                 events.remove(0);
             }
+        }
+
+        private SessionWakeState getOrCreateSessionLocked(String cleanEngine, long cleanSession) {
+            String key = sessionKey(cleanEngine, cleanSession);
+            SessionWakeState existing = sessionStates.get(key);
+            if (existing == null) {
+                existing = new SessionWakeState();
+                sessionStates.put(key, existing);
+            }
+            return existing;
+        }
+
+        private static String sessionKey(String cleanEngine, long cleanSession) {
+            return cleanEngine + "#" + Math.max(0L, cleanSession);
         }
 
         private static boolean isSteadyStateMarker(String marker) {
@@ -770,6 +1004,29 @@ final class FeedbackDiagnosticProbes {
                     || MARKER_LOW_POWER_BACKOFF.equals(marker)
                     || MARKER_BALANCED_AWAY_KEEP.equals(marker)
                     || MARKER_PROBE_PASSIVE_FALLBACK.equals(marker);
+        }
+
+        private static String steadyStateCategory(String marker) {
+            if (MARKER_POCKET_SUPPRESSED.equals(marker)) return "pocket";
+            if (MARKER_LOW_POWER_BACKOFF.equals(marker) || MARKER_BALANCED_AWAY_KEEP.equals(marker)) {
+                return "scan_power";
+            }
+            if (MARKER_SCREEN_OFF_NO_HW_FILTER.equals(marker) || MARKER_BONDED_HW_FILTER_FALLBACK.equals(marker)) {
+                return "hw_filter";
+            }
+            if (MARKER_PROBE_PASSIVE_FALLBACK.equals(marker)) return "probe_mode";
+            return marker;
+        }
+
+        static String normalizeSteadyStateDetail(String cleanDetail) {
+            if (cleanDetail == null || cleanDetail.isEmpty()) return "";
+            return VOLATILE_RSSI_TOKEN_PATTERN.matcher(cleanDetail).replaceAll("rssi=*").trim();
+        }
+
+        private static boolean inCausalWindow(long eventAtMs, long dispatchWallMs) {
+            return eventAtMs > 0L
+                    && dispatchWallMs >= eventAtMs
+                    && (dispatchWallMs - eventAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS;
         }
 
         private void pruneExpiredLocked(long nowMs) {
@@ -783,35 +1040,157 @@ final class FeedbackDiagnosticProbes {
 
         synchronized String describeRecentWakeCorrelation(long dispatchWallMs) {
             if (dispatchWallMs <= 0L) return "";
-            if (lastScreenOnRecoveryAtMs > 0L
-                    && dispatchWallMs >= lastScreenOnRecoveryAtMs
-                    && (dispatchWallMs - lastScreenOnRecoveryAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
-                return "亮屏重扫后+" + (dispatchWallMs - lastScreenOnRecoveryAtMs) + "ms触发(screen_on_recovery)";
+            SessionWakeState best = null;
+            long bestAnchor = -1L;
+            for (SessionWakeState candidate : sessionStates.values()) {
+                long anchor = latestCausalEventBefore(candidate, dispatchWallMs);
+                if (anchor > bestAnchor) {
+                    bestAnchor = anchor;
+                    best = candidate;
+                }
             }
-            if (lastScreenOnAtMs > 0L
-                    && dispatchWallMs >= lastScreenOnAtMs
-                    && (dispatchWallMs - lastScreenOnAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
-                return "亮屏后+" + (dispatchWallMs - lastScreenOnAtMs) + "ms触发(screen_on)";
+            return best == null ? "" : formatSessionWakeCorrelation(best, dispatchWallMs);
+        }
+
+        synchronized String describeRecentWakeCorrelation(String engineTag, long sessionId, long dispatchWallMs) {
+            if (dispatchWallMs <= 0L) return "";
+            String cleanEngine = safeToken(engineTag);
+            long cleanSession = Math.max(0L, sessionId);
+            SessionWakeState state = sessionStates.get(sessionKey(cleanEngine, cleanSession));
+            if (state == null && cleanSession > 0L) {
+                state = sessionStates.get(sessionKey(cleanEngine, 0L));
             }
-            if (lastDozeExitRecoveryAtMs > 0L
-                    && dispatchWallMs >= lastDozeExitRecoveryAtMs
-                    && (dispatchWallMs - lastDozeExitRecoveryAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
-                return "退出Doze重扫后+" + (dispatchWallMs - lastDozeExitRecoveryAtMs) + "ms触发(doze_exit_recovery)";
+            return state == null ? "" : formatSessionWakeCorrelation(state, dispatchWallMs);
+        }
+
+        private static long latestCausalEventBefore(SessionWakeState s, long dispatchWallMs) {
+            long best = -1L;
+            long[] candidates = new long[]{
+                    s.lastScreenOnAtMs,
+                    s.lastUserPresentAtMs,
+                    s.lastScreenOnRecoveryReqAtMs,
+                    s.lastDozeExitAtMs,
+                    s.lastDozeExitRecoveryReqAtMs
+            };
+            for (long ts : candidates) {
+                if (inCausalWindow(ts, dispatchWallMs) && ts > best) {
+                    best = ts;
+                }
             }
-            if (lastDozeExitAtMs > 0L
-                    && dispatchWallMs >= lastDozeExitAtMs
-                    && (dispatchWallMs - lastDozeExitAtMs) <= SCREEN_WAKE_CAUSAL_WINDOW_MS) {
-                return "退出Doze后+" + (dispatchWallMs - lastDozeExitAtMs) + "ms触发(doze_exit)";
+            return best;
+        }
+
+        private static String formatSessionWakeCorrelation(SessionWakeState s, long dispatchWallMs) {
+            boolean recentUserPresent = inCausalWindow(s.lastUserPresentAtMs, dispatchWallMs);
+            boolean recentScreenOn = inCausalWindow(s.lastScreenOnAtMs, dispatchWallMs);
+            boolean recentScreenOnRecReq = inCausalWindow(s.lastScreenOnRecoveryReqAtMs, dispatchWallMs);
+            boolean recentDozeExit = inCausalWindow(s.lastDozeExitAtMs, dispatchWallMs);
+            boolean recentDozeExitRecReq = inCausalWindow(s.lastDozeExitRecoveryReqAtMs, dispatchWallMs);
+
+            if (recentUserPresent && (!recentScreenOn || s.lastUserPresentAtMs >= s.lastScreenOnAtMs)) {
+                StringBuilder out = new StringBuilder();
+                out.append("解锁手机后+").append(dispatchWallMs - s.lastUserPresentAtMs).append("ms");
+                StringBuilder tags = new StringBuilder(MARKER_USER_PRESENT);
+                if (s.lastWakeFirstSampleAtMs >= s.lastUserPresentAtMs && s.lastWakeFirstSampleAtMs <= dispatchWallMs) {
+                    out.append("/首样本后+").append(dispatchWallMs - s.lastWakeFirstSampleAtMs).append("ms");
+                    tags.append("->").append(MARKER_WAKE_FIRST_SAMPLE);
+                }
+                if (s.lastWakeKeyConnectedAtMs >= s.lastUserPresentAtMs && s.lastWakeKeyConnectedAtMs <= dispatchWallMs) {
+                    tags.append(',').append(MARKER_WAKE_KEY_CONNECTED)
+                            .append('+').append(dispatchWallMs - s.lastWakeKeyConnectedAtMs).append("ms");
+                }
+                if (recentScreenOn && s.lastUserPresentAtMs > s.lastScreenOnAtMs) {
+                    tags.append(",亮屏于").append(dispatchWallMs - s.lastScreenOnAtMs).append("ms前");
+                }
+                out.append("触发(").append(tags).append(')');
+                return out.toString();
             }
+
+            if (recentScreenOn || recentScreenOnRecReq) {
+                String screenLabel = !s.screenOnLockKnown ? "亮屏"
+                        : (s.lastScreenOnLocked ? "仅亮屏仍锁定" : "亮屏已解锁");
+                long screenAnchor = s.lastScreenOnAtMs > 0L ? s.lastScreenOnAtMs : s.lastScreenOnRecoveryReqAtMs;
+                if (recentScreenOnRecReq) {
+                    boolean hasPostRecoverySample = s.lastWakeFirstSampleAtMs >= s.lastScreenOnRecoveryReqAtMs
+                            && s.lastWakeFirstSampleAtMs <= dispatchWallMs;
+                    StringBuilder tags = new StringBuilder();
+                    StringBuilder out = new StringBuilder();
+                    if (hasPostRecoverySample) {
+                        out.append(screenLabel).append("·重扫首样本后+")
+                                .append(dispatchWallMs - s.lastWakeFirstSampleAtMs).append("ms");
+                        tags.append(MARKER_SCREEN_ON_RECOVERY).append("->").append(MARKER_WAKE_FIRST_SAMPLE);
+                    } else {
+                        out.append(screenLabel).append("后+")
+                                .append(dispatchWallMs - screenAnchor).append("ms");
+                        tags.append("screen_on_recovery_req_no_sample");
+                    }
+                    if (s.lastWakeKeyConnectedAtMs >= screenAnchor && s.lastWakeKeyConnectedAtMs <= dispatchWallMs) {
+                        tags.append(',').append(MARKER_WAKE_KEY_CONNECTED)
+                                .append('+').append(dispatchWallMs - s.lastWakeKeyConnectedAtMs).append("ms");
+                    }
+                    out.append("触发(").append(tags).append(')');
+                    return out.toString();
+                }
+                StringBuilder out = new StringBuilder();
+                StringBuilder tags = new StringBuilder(
+                        !s.screenOnLockKnown ? MARKER_SCREEN_ON
+                                : (s.lastScreenOnLocked ? "screen_on_locked" : "screen_on_unlocked"));
+                out.append(screenLabel).append("后+").append(dispatchWallMs - s.lastScreenOnAtMs).append("ms");
+                if (s.lastWakeFirstSampleAtMs >= s.lastScreenOnAtMs && s.lastWakeFirstSampleAtMs <= dispatchWallMs) {
+                    out.append("/首样本后+").append(dispatchWallMs - s.lastWakeFirstSampleAtMs).append("ms");
+                    tags.append("->").append(MARKER_WAKE_FIRST_SAMPLE);
+                }
+                if (s.lastWakeKeyConnectedAtMs >= s.lastScreenOnAtMs && s.lastWakeKeyConnectedAtMs <= dispatchWallMs) {
+                    tags.append(',').append(MARKER_WAKE_KEY_CONNECTED)
+                            .append('+').append(dispatchWallMs - s.lastWakeKeyConnectedAtMs).append("ms");
+                }
+                out.append("触发(").append(tags).append(')');
+                return out.toString();
+            }
+
+            if (recentDozeExit || recentDozeExitRecReq) {
+                long dozeAnchor = s.lastDozeExitAtMs > 0L ? s.lastDozeExitAtMs : s.lastDozeExitRecoveryReqAtMs;
+                if (recentDozeExitRecReq) {
+                    boolean hasPostRecoverySample = s.lastWakeFirstSampleAtMs >= s.lastDozeExitRecoveryReqAtMs
+                            && s.lastWakeFirstSampleAtMs <= dispatchWallMs;
+                    StringBuilder tags = new StringBuilder();
+                    StringBuilder out = new StringBuilder();
+                    if (hasPostRecoverySample) {
+                        out.append("退出Doze重扫首样本后+")
+                                .append(dispatchWallMs - s.lastWakeFirstSampleAtMs).append("ms");
+                        tags.append(MARKER_DOZE_EXIT_RECOVERY).append("->").append(MARKER_WAKE_FIRST_SAMPLE);
+                    } else {
+                        out.append("退出Doze后+").append(dispatchWallMs - dozeAnchor).append("ms");
+                        tags.append("doze_exit_recovery_req_no_sample");
+                    }
+                    if (s.lastWakeKeyConnectedAtMs >= dozeAnchor && s.lastWakeKeyConnectedAtMs <= dispatchWallMs) {
+                        tags.append(',').append(MARKER_WAKE_KEY_CONNECTED)
+                                .append('+').append(dispatchWallMs - s.lastWakeKeyConnectedAtMs).append("ms");
+                    }
+                    out.append("触发(").append(tags).append(')');
+                    return out.toString();
+                }
+                StringBuilder out = new StringBuilder("退出Doze后+")
+                        .append(dispatchWallMs - s.lastDozeExitAtMs).append("ms");
+                StringBuilder tags = new StringBuilder(MARKER_DOZE_EXIT);
+                if (s.lastWakeFirstSampleAtMs >= s.lastDozeExitAtMs && s.lastWakeFirstSampleAtMs <= dispatchWallMs) {
+                    out.append("/首样本后+").append(dispatchWallMs - s.lastWakeFirstSampleAtMs).append("ms");
+                    tags.append("->").append(MARKER_WAKE_FIRST_SAMPLE);
+                }
+                if (s.lastWakeKeyConnectedAtMs >= s.lastDozeExitAtMs && s.lastWakeKeyConnectedAtMs <= dispatchWallMs) {
+                    tags.append(',').append(MARKER_WAKE_KEY_CONNECTED)
+                            .append('+').append(dispatchWallMs - s.lastWakeKeyConnectedAtMs).append("ms");
+                }
+                out.append("触发(").append(tags).append(')');
+                return out.toString();
+            }
+
             return "";
         }
 
         synchronized void clear() {
             events.clear();
-            lastScreenOnAtMs = -1L;
-            lastScreenOnRecoveryAtMs = -1L;
-            lastDozeExitAtMs = -1L;
-            lastDozeExitRecoveryAtMs = -1L;
+            sessionStates.clear();
         }
 
         String formatSection(long nowMs) {
@@ -827,7 +1206,11 @@ final class FeedbackDiagnosticProbes {
                 BleLifecycleEvent e = recent.get(i);
                 out.append("  [").append(fmt.format(new Date(e.wallTimeMs()))).append("] ");
                 if (!e.engineTag().isEmpty()) {
-                    out.append(e.engineTag()).append(" | ");
+                    out.append(e.engineTag());
+                    if (e.sessionId() > 0L) {
+                        out.append('#').append(e.sessionId());
+                    }
+                    out.append(" | ");
                 }
                 out.append(e.marker());
                 if (!e.detail().isEmpty()) {

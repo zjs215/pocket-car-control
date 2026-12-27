@@ -15,8 +15,8 @@ import java.util.List;
  * <ul>
  *   <li>{@link Mode#DIRECT_FAST} ({@code autoConnect = false}) opens a bounded {@code 10s}
  *       fast-connect window ({@code 900ms} retry / {@code 2.5s} timeout) on wake triggers (cold
- *       start, screen on, Doze exit, leaving home Wi-Fi, car-audio disconnect, or post-yield
- *       reconnect) for 1–3s door-side acquisition.</li>
+ *       start, screen on, Doze exit in {@code AUTO}/{@code HIGH}, leaving home Wi-Fi, car-audio
+ *       disconnect, or post-yield reconnect) for 1–3s door-side acquisition.</li>
  *   <li>{@link Mode#PASSIVE_STANDBY} ({@code autoConnect = true}) offloads the bonded key's
  *       identity/IRK to the Bluetooth controller Resolving List + Filter Accept List during
  *       screen-off {@code awayIdle} or smart {@code NetworkProximityArbiter.HOME} suppression
@@ -24,7 +24,8 @@ import java.util.List;
  *       (15s) straight through to preserve HyperOS background battery discipline (PR #360).</li>
  *   <li>{@link Sensitivity} tiers ({@code AUTO}, {@code HIGH}, {@code POWER_SAVE}) combine
  *       standalone broadcast auto-classification with optional aggressive active probing for
- *       vendor BT firmwares that throttle background {@code autoConnect = true} scan duty cycle.</li>
+ *       vendor BT firmwares that throttle background {@code autoConnect = true} scan duty cycle,
+ *       while strictly respecting {@code POWER_SAVE} on Doze exit and tier transitions.</li>
  * </ul>
  */
 final class GenericKeyProbePolicy {
@@ -59,6 +60,12 @@ final class GenericKeyProbePolicy {
     static final long SELF_PROBE_DISCONNECT_GUARD_MS = 1_800L;
 
     enum Mode { NONE, DIRECT_FAST, PASSIVE_STANDBY }
+
+    enum RuntimeAdIdentity {
+        REJECTED,
+        DISCOVERY_ONLY,
+        CONFIRMED_KEY
+    }
 
     enum Sensitivity {
         AUTO("auto", "智能双模（推荐）"),
@@ -126,7 +133,16 @@ final class GenericKeyProbePolicy {
         Sensitivity next = mode == null ? Sensitivity.AUTO : mode;
         if (this.sensitivity != next) {
             this.sensitivity = next;
-            resetBackoff();
+            dozeWakeDirectPending = false;
+            if (next == Sensitivity.POWER_SAVE) {
+                passiveStandbyActive = false;
+                wakeResetPending = false;
+                if (broadcastObserved) {
+                    probeWindowUntilMs = -1L;
+                }
+            } else {
+                resetBackoff();
+            }
         }
     }
 
@@ -199,9 +215,22 @@ final class GenericKeyProbePolicy {
 
     /**
      * Opens a throttled one-shot fast probe window when Android exits Doze (e.g. walking toward
-     * the vehicle with the screen still off), bounded to at most once every 60 seconds.
+     * the vehicle with the screen still off) in {@link Sensitivity#AUTO} or {@link Sensitivity#HIGH},
+     * bounded to at most once every 60 seconds. Strictly disabled in {@link Sensitivity#POWER_SAVE}.
      */
     boolean onDozeExit(long nowElapsedMs) {
+        return onDozeExit(nowElapsedMs, sensitivity);
+    }
+
+    boolean onDozeExit(long nowElapsedMs, Sensitivity activeSensitivity) {
+        Sensitivity tier = activeSensitivity == null ? Sensitivity.AUTO : activeSensitivity;
+        if (this.sensitivity != tier) {
+            setSensitivity(tier);
+        }
+        if (tier == Sensitivity.POWER_SAVE) {
+            dozeWakeDirectPending = false;
+            return false;
+        }
         if (lastDozeExitWakeAtMs >= 0L
                 && nowElapsedMs >= lastDozeExitWakeAtMs
                 && (nowElapsedMs - lastDozeExitWakeAtMs) < DOZE_EXIT_WAKE_THROTTLE_MS) {
@@ -313,7 +342,13 @@ final class GenericKeyProbePolicy {
                       boolean settledNearAfterUnlock,
                       Sensitivity activeSensitivity) {
         Sensitivity tier = activeSensitivity == null ? Sensitivity.AUTO : activeSensitivity;
-        this.sensitivity = tier;
+        if (this.sensitivity != tier) {
+            setSensitivity(tier);
+        }
+        if (tier == Sensitivity.POWER_SAVE) {
+            dozeWakeDirectPending = false;
+            passiveStandbyActive = false;
+        }
         if (wakeResetPending) {
             wakeResetPending = false;
             if (probeWindowUntilMs > 0L && probeWindowUntilMs <= now) {
@@ -369,6 +404,11 @@ final class GenericKeyProbePolicy {
         }
 
         probeConnectedSinceMs = -1L;
+
+        if (tier == Sensitivity.POWER_SAVE && broadcastObserved && !screenOn && !nearYieldPending) {
+            probeWindowUntilMs = -1L;
+            return Decision.STOP;
+        }
 
         // Smart NetworkProximityArbiter.HOME: strict pause already returned earlier in GenericKeyService.
         // - POWER_SAVE: strictly suppresses probing under HOME.
@@ -518,6 +558,85 @@ final class GenericKeyProbePolicy {
             return Math.min(delay, Math.max(250L, nextProbeAtMs - nowElapsedMs));
         }
         return delay;
+    }
+
+    /**
+     * Returns the single non-car-audio bonded fallback MAC when and only when system bonded matches
+     * resolve uniquely ({@code size == 1}). Multiple same-prefix bonded vehicles return {@code ""}
+     * so unconfirmed dual-car peers are never installed into hardware filters or auto-confirmed.
+     */
+    static String selectUniqueBondedFallbackAddress(GenericKeyProfile profile, List<String> bondedMatchingAddresses) {
+        if (profile == null || !profile.isValid() || bondedMatchingAddresses == null || bondedMatchingAddresses.isEmpty()) {
+            return "";
+        }
+        List<String> unique = new ArrayList<>(2);
+        for (String raw : bondedMatchingAddresses) {
+            String norm = GenericKeyProfile.normalizeMac(raw);
+            if (norm.isEmpty() || profile.isCarAudioAddress(norm) || unique.contains(norm)) {
+                continue;
+            }
+            unique.add(norm);
+            if (unique.size() > 1) {
+                return "";
+            }
+        }
+        return unique.size() == 1 ? unique.get(0) : "";
+    }
+
+    /**
+     * Classifies a runtime BLE advertisement into confirmed own-vehicle key ({@link RuntimeAdIdentity#CONFIRMED_KEY}),
+     * unconfirmed discovery-only candidate ({@link RuntimeAdIdentity#DISCOVERY_ONLY}), or rejected
+     * ({@link RuntimeAdIdentity#REJECTED}, including car-audio overlap).
+     */
+    static RuntimeAdIdentity evaluateRuntimeAdvertisementIdentity(
+            GenericKeyProfile profile,
+            String seenAddress,
+            String resolvedName,
+            String uniqueConnectedMatchingPeer,
+            List<String> bondedMatchingAddresses) {
+        if (profile == null || !profile.isValid()) return RuntimeAdIdentity.REJECTED;
+        String normAddr = GenericKeyProfile.normalizeMac(seenAddress);
+        if (normAddr.isEmpty() || profile.isCarAudioAddress(normAddr)) {
+            return RuntimeAdIdentity.REJECTED;
+        }
+        if (!profile.matchesAdvertisement(normAddr, resolvedName)) {
+            return RuntimeAdIdentity.REJECTED;
+        }
+        if (profile.isKnownKeyAddress(normAddr)) {
+            return RuntimeAdIdentity.CONFIRMED_KEY;
+        }
+        String normConnected = GenericKeyProfile.normalizeMac(uniqueConnectedMatchingPeer);
+        if (!normConnected.isEmpty()
+                && !profile.isCarAudioAddress(normConnected)
+                && normAddr.equalsIgnoreCase(normConnected)) {
+            return RuntimeAdIdentity.CONFIRMED_KEY;
+        }
+        if (profile.isGenericGeelyAutoRule()) {
+            return RuntimeAdIdentity.DISCOVERY_ONLY;
+        }
+        List<String> cleanBonded = new ArrayList<>();
+        if (bondedMatchingAddresses != null) {
+            for (String rawBonded : bondedMatchingAddresses) {
+                String normBonded = GenericKeyProfile.normalizeMac(rawBonded);
+                if (!normBonded.isEmpty()
+                        && !profile.isCarAudioAddress(normBonded)
+                        && !cleanBonded.contains(normBonded)) {
+                    cleanBonded.add(normBonded);
+                }
+            }
+        }
+        if (profile.matchMode() == GenericKeyProfile.MatchMode.NAME_PREFIX) {
+            if (profile.knownKeyAddresses().isEmpty()
+                    && cleanBonded.size() == 1
+                    && normAddr.equalsIgnoreCase(cleanBonded.get(0))) {
+                return RuntimeAdIdentity.CONFIRMED_KEY;
+            }
+            return RuntimeAdIdentity.DISCOVERY_ONLY;
+        }
+        if (cleanBonded.size() >= 2) {
+            return RuntimeAdIdentity.DISCOVERY_ONLY;
+        }
+        return RuntimeAdIdentity.CONFIRMED_KEY;
     }
 
     /**

@@ -18,8 +18,8 @@ import java.util.function.Consumer;
 
 /**
  * Hardware-filtered BLE scanner for {@link GenericKeyService}, combining screen-off
- * {@link ScanFilter}s, UTF-8/GB18030 AD name decoding, sticky name caching, and adaptive
- * scan-mode power management.
+ * {@link ScanFilter}s, UTF-8/GB18030 AD name decoding, sticky name caching, runtime
+ * identity verification, and adaptive scan-mode power management.
  */
 final class GenericKeyBroadcast {
     private static final long FAST_AFTER_SAMPLE_MS = 20_000L;
@@ -151,9 +151,14 @@ final class GenericKeyBroadcast {
         }
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        List<String> bondedFallbackAddresses = currentProfile.hasScreenOffHardwareFilter()
+        List<String> allBondedMatches = currentProfile.hasScreenOffHardwareFilter()
                 ? Collections.emptyList()
                 : GenericKeyProbePolicy.resolveBondedMatchingAddresses(adapter, currentProfile);
+        String uniqueBondedFallback = GenericKeyProbePolicy.selectUniqueBondedFallbackAddress(
+                currentProfile, allBondedMatches);
+        List<String> bondedFallbackAddresses = uniqueBondedFallback.isEmpty()
+                ? Collections.emptyList()
+                : Collections.singletonList(uniqueBondedFallback);
         boolean allowWideForeground = screenInteractive
                 && !currentProfile.hasScreenOffHardwareFilter()
                 && bondedFallbackAddresses.isEmpty();
@@ -162,14 +167,17 @@ final class GenericKeyBroadcast {
         if (filters.isEmpty()) {
             stopScanning();
             state = GalaxyProximity.ScanState.PAUSED;
-            error = "前缀模式尚未捕获广播特征，请亮屏靠近车辆一次以自动学习息屏过滤特征";
+            error = allBondedMatches.size() >= 2
+                    ? "检测到多个同前缀已配对设备，请在钥匙配置中点选确认本车以启用息屏扫描"
+                    : "前缀模式尚未捕获广播特征，请亮屏靠近车辆一次以自动学习息屏过滤特征";
             recordLifecycle(FeedbackDiagnosticProbes.MARKER_SCREEN_OFF_NO_HW_FILTER,
-                    "mode=" + currentProfile.matchMode().id + ", name=" + currentProfile.keyName());
+                    "mode=" + currentProfile.matchMode().id + ", name=" + currentProfile.keyName()
+                            + (allBondedMatches.size() >= 2 ? ", ambiguousBonded=" + allBondedMatches.size() : ""));
             return;
         }
         if (!bondedFallbackAddresses.isEmpty()) {
             recordLifecycle(FeedbackDiagnosticProbes.MARKER_BONDED_HW_FILTER_FALLBACK,
-                    "count=" + bondedFallbackAddresses.size());
+                    "count=1");
         }
         boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
         int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
@@ -227,10 +235,26 @@ final class GenericKeyBroadcast {
                 if (at <= 0L || at > callbackElapsed) at = callbackElapsed;
                 if (timestamp > 0L && !scanTimestamps.newTimestamp(seenAddress, timestamp)) return;
 
-                if (liveProfile.isGenericGeelyAutoRule() && !liveProfile.isKnownKeyAddress(seenAddress)) {
-                    if (result.getRssi() >= GalaxyKeyWakePolicy.GENERIC_AUTO_WAKE_DBM && result.getRssi() < 0) {
+                boolean needsRuntimeIdentityCheck = !liveProfile.isKnownKeyAddress(seenAddress);
+                String uniqueConnectedPeer = needsRuntimeIdentityCheck ? key.peekUniqueConnectedMatchingPeer() : "";
+                List<String> runtimeBondedMatches = (needsRuntimeIdentityCheck && uniqueConnectedPeer.isEmpty())
+                        ? GenericKeyProbePolicy.resolveBondedMatchingAddresses(adapter, liveProfile)
+                        : Collections.emptyList();
+                GenericKeyProbePolicy.RuntimeAdIdentity adIdentity =
+                        GenericKeyProbePolicy.evaluateRuntimeAdvertisementIdentity(
+                                liveProfile, seenAddress, parsed.name(), uniqueConnectedPeer, runtimeBondedMatches);
+                if (adIdentity == GenericKeyProbePolicy.RuntimeAdIdentity.REJECTED) {
+                    return;
+                }
+                if (adIdentity == GenericKeyProbePolicy.RuntimeAdIdentity.DISCOVERY_ONLY) {
+                    if (liveProfile.isGenericGeelyAutoRule()) {
+                        if (result.getRssi() >= GalaxyKeyWakePolicy.GENERIC_AUTO_WAKE_DBM && result.getRssi() < 0) {
+                            accepted(at);
+                            key.onUnverifiedGenericAutoDiscovery(run, result, callbackElapsed);
+                        }
+                    } else if (result.getRssi() > -127 && result.getRssi() < 0) {
                         accepted(at);
-                        key.onUnverifiedGenericAutoDiscovery(run, result, callbackElapsed);
+                        key.onUnverifiedCandidateDiscovery(run, result, false, callbackElapsed);
                     }
                     return;
                 }
@@ -283,7 +307,8 @@ final class GenericKeyBroadcast {
     private void recordLifecycle(String marker, String detail) {
         Context appCtx = context == null ? null : context.getApplicationContext();
         if (appCtx instanceof GarageApp garageApp) {
-            FeedbackDiagnosticProbes.recordBleLifecycle(garageApp, DIAG_ENGINE, marker, detail);
+            FeedbackDiagnosticProbes.recordBleLifecycle(
+                    garageApp, DIAG_ENGINE, run == null ? 0L : run.id(), marker, detail);
         }
     }
 

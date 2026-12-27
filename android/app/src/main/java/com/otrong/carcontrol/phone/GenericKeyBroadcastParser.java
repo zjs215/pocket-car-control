@@ -253,7 +253,7 @@ final class GenericKeyBroadcastParser {
         Set<String> seenKeys = new LinkedHashSet<>();
 
         for (String addr : profile.knownKeyAddresses()) {
-            if (seenKeys.add("addr:" + addr)) {
+            if (!profile.isCarAudioAddress(addr) && seenKeys.add("addr:" + addr)) {
                 specs.add(new FilterSpec(FilterKind.DEVICE_ADDRESS, addr, GenericKeyProfile.NO_MANUFACTURER_ID));
             }
         }
@@ -280,12 +280,10 @@ final class GenericKeyBroadcastParser {
             }
         }
         if (specs.isEmpty() && fallbackBondedAddresses != null && !fallbackBondedAddresses.isEmpty()) {
-            for (String rawFallback : fallbackBondedAddresses) {
-                String normFallback = GenericKeyProfile.normalizeMac(rawFallback);
-                if (!normFallback.isEmpty() && seenKeys.add("addr:" + normFallback)) {
-                    specs.add(new FilterSpec(FilterKind.DEVICE_ADDRESS, normFallback, GenericKeyProfile.NO_MANUFACTURER_ID));
-                    if (specs.size() >= GenericKeyProfile.MAX_CONFIRMED_ADDRESSES) break;
-                }
+            String uniqueFallback = GenericKeyProbePolicy.selectUniqueBondedFallbackAddress(
+                    profile, fallbackBondedAddresses);
+            if (!uniqueFallback.isEmpty() && seenKeys.add("addr:" + uniqueFallback)) {
+                specs.add(new FilterSpec(FilterKind.DEVICE_ADDRESS, uniqueFallback, GenericKeyProfile.NO_MANUFACTURER_ID));
             }
         }
         if (specs.isEmpty() && allowForegroundWideScan) {

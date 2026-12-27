@@ -11,6 +11,7 @@ final class GalaxyKeyPowerSavePolicy {
     static final long IDLE_TICK_INTERVAL_MS = 2_500L;
     static final long ACTIVE_TICK_INTERVAL_MS = 500L;
     static final long DRIVING_NEAR_DWELL_MS = 60_000L;
+    static final long FRESH_KEY_CONNECTION_RANGING_MS = 15_000L;
     static final long NORMAL_CONNECTED_RSSI_INTERVAL_MS = 500L;
     static final long DRIVING_CONNECTED_RSSI_INTERVAL_MS = 2_000L;
 
@@ -55,20 +56,53 @@ final class GalaxyKeyPowerSavePolicy {
         return !screenOn && !pendingProposal && (!hasActiveAutoAction || allAutoPlansPausedByPlug);
     }
 
-    /**
-     * Returns {@code true} when the phone remains BLE-connected to the vehicle while screen-off
-     * for at least {@link #DRIVING_NEAR_DWELL_MS} (60s) with no pending unlock/lock proposal
-     * (e.g. parked just outside a bedroom/office window at -80 to -90 dBm without Wi-Fi suppression),
-     * relaxing 500ms connected-RSSI and evaluation ticks to {@link #DRIVING_CONNECTED_RSSI_INTERVAL_MS}.
-     */
     static boolean isScreenOffConnectedDwell(boolean screenOn,
                                              boolean connectedRssiActive,
                                              boolean pendingProposal,
                                              long screenOffSinceMs,
                                              long nowMs) {
-        if (screenOn || !connectedRssiActive || pendingProposal) return false;
-        return screenOffSinceMs > 0L && nowMs >= screenOffSinceMs
-                && nowMs - screenOffSinceMs >= DRIVING_NEAR_DWELL_MS;
+        return isScreenOffConnectedDwell(
+                screenOn,
+                connectedRssiActive,
+                pendingProposal,
+                false,
+                false,
+                screenOffSinceMs,
+                screenOffSinceMs,
+                nowMs);
+    }
+
+    /**
+     * Returns {@code true} when the phone remains BLE-connected to the vehicle while screen-off
+     * for at least {@link #DRIVING_NEAR_DWELL_MS} (60s) with no pending unlock/lock proposal and
+     * no active approaching trend, relaxing 500ms connected-RSSI and evaluation ticks to
+     * {@link #DRIVING_CONNECTED_RSSI_INTERVAL_MS} (2s).
+     *
+     * <p>When infotainment car-audio is disconnected (approaching a parked car after the phone
+     * screen has already been off for minutes), preserves {@link #FRESH_KEY_CONNECTION_RANGING_MS}
+     * (15s) of normal 500ms ranging from each fresh trusted key connection and immediately
+     * re-accelerates back to 500ms whenever a subsequent unlock approaching trend appears.
+     */
+    static boolean isScreenOffConnectedDwell(boolean screenOn,
+                                             boolean connectedRssiActive,
+                                             boolean pendingProposal,
+                                             boolean carAudioConnected,
+                                             boolean approachingUnlock,
+                                             long screenOffSinceMs,
+                                             long keyConnectedSinceMs,
+                                             long nowMs) {
+        if (screenOn || !connectedRssiActive || pendingProposal || approachingUnlock) return false;
+        if (screenOffSinceMs <= 0L || nowMs < screenOffSinceMs
+                || nowMs - screenOffSinceMs < DRIVING_NEAR_DWELL_MS) {
+            return false;
+        }
+        if (!carAudioConnected) {
+            if (keyConnectedSinceMs <= 0L || nowMs < keyConnectedSinceMs
+                    || nowMs - keyConnectedSinceMs < FRESH_KEY_CONNECTION_RANGING_MS) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

@@ -56,16 +56,19 @@ record GenericKeyProfile(
             "", "", MatchMode.EXACT_NAME, "", NO_MANUFACTURER_ID, "", "", "");
 
     GenericKeyProfile {
+        carAudioAddress = normalizeMac(carAudioAddress);
+        carAudioName = sanitizeLabel(carAudioName);
         address = normalizeMac(address);
+        if (!carAudioAddress.isEmpty() && carAudioAddress.equalsIgnoreCase(address)) {
+            address = "";
+        }
         keyName = sanitizeLabel(keyName);
         if (matchMode == null) {
             matchMode = keyName.isEmpty() && !address.isEmpty() ? MatchMode.ADDRESS_ONLY : MatchMode.EXACT_NAME;
         }
         serviceUuid = normalizeUuid(serviceUuid);
         manufacturerId = (manufacturerId >= 0 && manufacturerId <= 0xFFFF) ? manufacturerId : NO_MANUFACTURER_ID;
-        confirmedAddresses = normalizeAddressList(address, confirmedAddresses);
-        carAudioAddress = normalizeMac(carAudioAddress);
-        carAudioName = sanitizeLabel(carAudioName);
+        confirmedAddresses = normalizeAddressList(address, confirmedAddresses, carAudioAddress);
     }
 
     static boolean isValidMac(String raw) {
@@ -100,13 +103,15 @@ record GenericKeyProfile(
         return cleaned.toString().trim();
     }
 
-    private static String normalizeAddressList(String primary, String rawList) {
+    private static String normalizeAddressList(String primary, String rawList, String excludedCarAudio) {
         Set<String> ordered = new LinkedHashSet<>();
-        if (!primary.isEmpty()) ordered.add(primary);
+        if (!primary.isEmpty() && !primary.equalsIgnoreCase(excludedCarAudio)) {
+            ordered.add(primary);
+        }
         if (rawList != null && !rawList.isBlank()) {
             for (String token : rawList.split(",")) {
                 String norm = normalizeMac(token);
-                if (!norm.isEmpty()) {
+                if (!norm.isEmpty() && !norm.equalsIgnoreCase(excludedCarAudio)) {
                     ordered.add(norm);
                     if (ordered.size() >= MAX_CONFIRMED_ADDRESSES) break;
                 }
@@ -138,17 +143,22 @@ record GenericKeyProfile(
         return !carAudioAddress.isEmpty();
     }
 
+    boolean isCarAudioAddress(String candidateAddress) {
+        String norm = normalizeMac(candidateAddress);
+        return !norm.isEmpty() && !carAudioAddress.isEmpty() && carAudioAddress.equalsIgnoreCase(norm);
+    }
+
     List<String> knownKeyAddresses() {
         List<String> result = new ArrayList<>(MAX_CONFIRMED_ADDRESSES);
         if (!confirmedAddresses.isEmpty()) {
             for (String part : confirmedAddresses.split(",")) {
                 String norm = normalizeMac(part);
-                if (!norm.isEmpty() && !result.contains(norm)) {
+                if (!norm.isEmpty() && !isCarAudioAddress(norm) && !result.contains(norm)) {
                     result.add(norm);
                     if (result.size() >= MAX_CONFIRMED_ADDRESSES) break;
                 }
             }
-        } else if (!address.isEmpty()) {
+        } else if (!address.isEmpty() && !isCarAudioAddress(address)) {
             result.add(address);
         }
         return List.copyOf(result);
@@ -156,7 +166,7 @@ record GenericKeyProfile(
 
     boolean isKnownKeyAddress(String candidateAddress) {
         String norm = normalizeMac(candidateAddress);
-        return !norm.isEmpty() && knownKeyAddresses().contains(norm);
+        return !norm.isEmpty() && !isCarAudioAddress(norm) && knownKeyAddresses().contains(norm);
     }
 
     boolean matchesName(String candidateName) {
@@ -176,6 +186,7 @@ record GenericKeyProfile(
     boolean matchesAdvertisement(String seenAddress, String resolvedName) {
         if (!isValid()) return false;
         String normAddr = normalizeMac(seenAddress);
+        if (isCarAudioAddress(normAddr)) return false;
         String cleanName = sanitizeLabel(resolvedName);
         if (!normAddr.isEmpty() && isKnownKeyAddress(normAddr)) {
             if (!hasNameRule() || cleanName.isEmpty()) {
@@ -195,11 +206,15 @@ record GenericKeyProfile(
 
     GenericKeyProfile withLearnedObservation(String seenAddress, String seenServiceUuid, int seenManufacturerId) {
         String normAddr = normalizeMac(seenAddress);
-        String nextPrimary = (!normAddr.isEmpty() && (address.isEmpty() || (hasNameRule() && !isGenericGeelyAutoRule())))
+        if (isCarAudioAddress(normAddr)) return this;
+        boolean promoteLatestExactRpa = matchMode == MatchMode.EXACT_NAME
+                && hasNameRule()
+                && !isGenericGeelyAutoRule();
+        String nextPrimary = (!normAddr.isEmpty() && (address.isEmpty() || promoteLatestExactRpa))
                 ? normAddr : address;
         Set<String> merged = new LinkedHashSet<>();
         if (!nextPrimary.isEmpty()) merged.add(nextPrimary);
-        if (!normAddr.isEmpty()) merged.add(normAddr);
+        if (!normAddr.isEmpty() && !isGenericGeelyAutoRule()) merged.add(normAddr);
         merged.addAll(knownKeyAddresses());
         List<String> capped = new ArrayList<>(merged);
         if (capped.size() > MAX_CONFIRMED_ADDRESSES) {
@@ -222,7 +237,7 @@ record GenericKeyProfile(
     /** Promotes a verified live GATT connection address to the primary active address across MAC rotations. */
     GenericKeyProfile withVerifiedConnectedAddress(String connectedAddress) {
         String normAddr = normalizeMac(connectedAddress);
-        if (normAddr.isEmpty()) return this;
+        if (normAddr.isEmpty() || isCarAudioAddress(normAddr)) return this;
         Set<String> merged = new LinkedHashSet<>();
         merged.add(normAddr);
         merged.addAll(knownKeyAddresses());
