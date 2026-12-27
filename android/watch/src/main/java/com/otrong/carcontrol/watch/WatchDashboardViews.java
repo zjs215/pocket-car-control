@@ -213,6 +213,8 @@ final class WatchDashboardViews {
     private TextView startupSubtitle;
     private TextView parkingDetails;
     private ParkingDisplay parking;
+    private String parkingSummary = "";
+    private boolean startupShowsParking;
     private ImageView startupLogo;
     private TextView startupOpenPhone;
     private LinearLayout startupActionRow;
@@ -663,8 +665,9 @@ final class WatchDashboardViews {
                     : !unavailable ? "腕上车控"
                     : state.linked() ? "手机已连接 · 待绑车"
                     : !state.connectionError().isEmpty() ? state.connectionError() : "未连上手机端");
-            if (parking != null && !hasCompatNotice) {
-                startupSubtitle.setText("停车 " + parking.spot());
+            startupShowsParking = parking != null && !hasCompatNotice;
+            if (startupShowsParking) {
+                startupSubtitle.setText("停车 " + parkingSummary);
                 startupSubtitle.setVisibility(View.VISIBLE);
             } else if (unavailable && !hasCompatNotice) {
                 startupSubtitle.setText(state.linked()
@@ -714,9 +717,11 @@ final class WatchDashboardViews {
         host.onNavigationStateChanged();
     }
 
-    void setParking(ParkingDisplay value) {
+    void setParking(ParkingDisplay value, long now) {
         parking = value;
-        parkingDetails.setText(value == null ? "" : value.detail());
+        parkingSummary = value == null ? "" : value.summary(now);
+        if (startupShowsParking) startupSubtitle.setText(value == null ? "" : "停车 " + parkingSummary);
+        parkingDetails.setText(value == null ? "" : value.detail(now));
         parkingDetails.setVisibility(value == null ? View.GONE : View.VISIBLE);
     }
 
@@ -742,7 +747,7 @@ final class WatchDashboardViews {
             }
         }
         boolean offlineSpot = parking != null && !state.linked();
-        String readingTime = offlineSpot ? "P " + parking.spot() : state.updatedLabel();
+        String readingTime = offlineSpot ? "P " + parkingSummary : state.updatedLabel();
         if (!offlineSpot && !state.linked() && !readingTime.equals("等待车况") && !readingTime.startsWith("上次 ")) {
             readingTime = "上次 " + readingTime;
         }

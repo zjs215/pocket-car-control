@@ -43,7 +43,9 @@ export function parkingFor(vehicle, owner) {
   const when = new Date(card.at)
   const pad = n => (n < 10 ? '0' : '') + n
   const time = pad(when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes())
-  return { spot: card.spot.trim(), note: typeof card.note === 'string' ? card.note.slice(0, 18) : '', time }
+  const remindAt = typeof card.remindAt === 'number' && card.remindAt > card.at
+    && card.remindAt < 10000000000000 && Math.floor(card.remindAt) === card.remindAt ? card.remindAt : 0
+  return { spot: card.spot.trim(), note: typeof card.note === 'string' ? card.note.slice(0, 18) : '', time, remindAt }
 }
 
 export function writeSnapshot(value, onFailure) {

@@ -72,6 +72,12 @@ final class WearVehicleCache {
 
     static JSONObject apply(JSONObject reply, JSONObject saved) throws JSONException {
         JSONObject vehicle = new JSONObject(saved.getJSONObject("vehicle").toString());
+        // Telemetry may be cached, but the parking card must come from the current vehicle.
+        JSONObject current = reply.optJSONObject("vehicle");
+        vehicle.remove("parking");
+        if (current != null && !reply.optString("vehicleId").trim().isEmpty()) {
+            vehicle.put("parking", current.optJSONObject("parking"));
+        }
         vehicle.put("updatedLabel", "缓存 " + vehicle.optString("updatedLabel"));
         reply.put("vehicle", vehicle).put("vehicleCached", true)
                 .put("available", new JSONArray()).put("controlDirections", new JSONObject())

@@ -140,6 +140,30 @@ function startLiteRound(options = {}) {
   return startLite({ ...options, route: 'round' })
 }
 
+test('Lite and Lite round keep the parking deadline offline and cancel on hide, switch or destroy', () => {
+  const now = 1800000000000
+  const parking = { spot: 'C-058', at: now - 1000, remindAt: now + 61100 }
+  for (const start of [startLite, startLiteRound]) {
+    const snapshot = JSON.stringify({ parking, vehicleId: 'car_a' })
+    const link = start({ now, stored: { 'vehicle-snapshot': snapshot } })
+    assert.equal(link.page.refreshText, 'P C-058 · 2分')
+    const messages = link.sent.length
+    link.advance(1000)
+    assert.match(link.page.parkingDetail, /距提醒 1 分钟/)
+    assert.equal(link.sent.length, messages)
+    link.page.onHide()
+    assert.equal(link.page.parkingTimer, null)
+    link.page.onShow()
+    assert.notEqual(link.page.parkingTimer, null)
+    link.page.acceptHelloVehicle('car_b')
+    assert.equal(link.page.parkingTimer, null)
+    assert.equal(link.page.parkingMinutes, 0)
+    link.page.displayParking({ parking }, 'car_b')
+    link.page.onDestroy()
+    assert.equal(link.page.parkingTimer, null)
+  }
+})
+
 function walk(nodes) {
   return nodes.flat(Infinity).filter(Boolean).flatMap(node => [node, ...walk(node.children || [])])
 }

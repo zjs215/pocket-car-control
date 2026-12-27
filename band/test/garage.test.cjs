@@ -1610,6 +1610,55 @@ test('departure warning is display-only and disappears on the next normal or cac
   assert.equal(link.page.motion, '已上锁')
 })
 
+test('offline parking countdown follows minute boundaries without a status request or haptic', () => {
+  const now = 1800000000000
+  const parking = { spot: 'B2', at: now - 1000, note: '东门', remindAt: now + 61100 }
+  const stored = new Map([['vehicle-snapshot', JSON.stringify({ parking, vehicleId: 'car_a' })]])
+  const fixture = hapticsFixture(stored)
+  const link = start({ ...fixture, now })
+  const control = start({ ...hapticsFixture(), now })
+  assert.equal(link.page.parkingMinutes, 2)
+  assert.match(link.page.parkingDetail, /距提醒 2 分钟.*东门/)
+  link.advance(999)
+  assert.equal(link.page.parkingMinutes, 2)
+  link.advance(1)
+  assert.equal(link.page.parkingMinutes, 1)
+  link.advance(60000)
+  control.advance(61000)
+  assert.equal(link.page.parkingMinutes, 0)
+  assert.equal(link.page.parkingTimer, null)
+  assert.doesNotMatch(link.page.parkingDetail, /距提醒/)
+  assert.equal(link.page.parkingSpot, 'B2')
+  assert.equal(link.sent.length, control.sent.length)
+  assert.equal(fixture.pulses.length, 0)
+})
+
+test('parking edits, invalid reminders and same-brand switch replace or cancel a visible timer', () => {
+  const now = 1800000000000
+  const link = start({ now })
+  const card = { spot: 'A1', at: now, remindAt: now + 120000 }
+  link.hello({ vehicleId: 'car_a' })
+  link.reply({ vehicleId: 'car_a', vehicle: { parking: card } })
+  assert.equal(link.page.parkingMinutes, 2)
+  link.page.displayParking({ parking: { ...card, remindAt: now + 1100 } }, 'car_a')
+  assert.equal(link.page.parkingMinutes, 1)
+  link.page.onHide()
+  assert.equal(link.page.parkingTimer, null)
+  link.advance(1100)
+  link.page.onShow()
+  assert.equal(link.page.parkingMinutes, 0)
+  for (const remindAt of [undefined, now, '1800000001000', now + 2222.5, 1e13]) {
+    link.page.displayParking({ parking: { ...card, remindAt } }, 'car_a')
+    assert.equal(link.page.parkingTimer, null)
+    assert.equal(link.page.parkingSpot, 'A1')
+  }
+  link.page.displayParking({ parking: card }, 'car_a')
+  assert.notEqual(link.page.parkingTimer, null)
+  link.page.acceptHelloVehicle('car_b')
+  assert.equal(link.page.parkingSpot, '')
+  assert.equal(link.page.parkingTimer, null)
+})
+
 test('parking note survives a cold start without manufacturing vehicle telemetry and clears on the next reply', () => {
   const vehicle = { updatedAt: 0, parking: { spot: 'B2 C-058', at: 1800000000000, note: '3 号梯' } }
   const stored = new Map([['vehicle-snapshot', JSON.stringify({ ...vehicle, vehicleId: 'car_a' })]])

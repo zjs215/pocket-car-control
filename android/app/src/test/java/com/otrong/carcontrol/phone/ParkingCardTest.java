@@ -22,8 +22,40 @@ public class ParkingCardTest {
         assertEquals("B2 C-058", wire.getString("spot"));
         assertEquals("3 号梯", wire.getString("note"));
         assertEquals(1000, wire.getLong("at"));
-        assertEquals(3, wire.length());
+        assertEquals(2000L, wire.getLong("remindAt"));
+        assertEquals(4, wire.length());
+        for (long invalid : new long[]{0, 999, 1000, Long.MAX_VALUE}) {
+            assertFalse(new ParkingCard("B2", "", "", "", 1000, invalid).wire().has("remindAt"));
+        }
         assertEquals("西门", new ParkingCard("", "", "", "西门", 1, 0).wire().getString("spot"));
+    }
+
+    @Test public void cachedTelemetryCannotHideOrResurrectAnotherParkingCard() throws Exception {
+        var saved = new JSONObject().put("vehicle", new JSONObject().put("totalKm", 31)
+                .put("parking", new JSONObject().put("spot", "old")));
+        var reply = new JSONObject().put("vehicleId", "car_a")
+                .put("vehicle", new JSONObject().put("parking", first.wire()));
+        var reading = WearVehicleCache.apply(reply, saved).getJSONObject("vehicle");
+        var dial = WearDialConfig.compileVehicleJson(reading, null);
+        assertEquals(31, dial.getInt("totalKm"));
+        assertEquals(first.spot(), dial.getJSONObject("parking").getString("spot"));
+        assertEquals(first.remindAt(), dial.getJSONObject("parking").getLong("remindAt"));
+        reply.put("vehicle", new JSONObject());
+        assertFalse(WearVehicleCache.apply(reply, saved).getJSONObject("vehicle").has("parking"));
+        assertEquals("old", saved.getJSONObject("vehicle").getJSONObject("parking").getString("spot"));
+    }
+
+    @Test public void budgetDropsCountdownBeforeDroppingTheSpot() throws Exception {
+        JSONObject vehicle = new JSONObject().put("parking", new JSONObject()
+                .put("spot", first.spot()).put("at", first.parkedAt()));
+        JSONObject reply = new JSONObject().put("vehicle", vehicle).put("fill", "");
+        int free = BandMessage.MAX_BYTES - reply.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        reply.put("fill", new String(new char[free]).replace((char) 0, 'x'));
+        vehicle.put("parking", first.wire());
+        JSONObject sent = new JSONObject(BandMessage.encodeReply("x", () -> reply, e -> fail(e.toString())));
+        var card = sent.getJSONObject("vehicle").getJSONObject("parking");
+        assertEquals(first.spot(), card.getString("spot"));
+        assertFalse(card.has("remindAt"));
     }
 
     @Test public void oversizedReplyDropsParkingBeforeControlFields() throws Exception {

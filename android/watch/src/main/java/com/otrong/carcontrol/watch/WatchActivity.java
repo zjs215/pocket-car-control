@@ -69,6 +69,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private ThemeClock themeClock;
 
     private volatile boolean visible;
+    private ParkingDisplay parkingCard;
+    private boolean parkingVisible;
+    private final Runnable parkingTick = () -> {
+        if (!parkingVisible) return;
+        updateParkingClock();
+        renderMeta();
+    };
     private boolean vehicleReady;
     private boolean vehicleReceived;
     private boolean vehicleWaitExpired;
@@ -298,6 +305,35 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         ensureBluetoothAndConnect();
     }
 
+    private void setParking(ParkingDisplay card) {
+        if (java.util.Objects.equals(parkingCard, card)) return;
+        parkingCard = card;
+        updateParkingClock();
+    }
+
+    private void updateParkingClock() {
+        main.removeCallbacks(parkingTick);
+        long now = System.currentTimeMillis();
+        views.setParking(parkingCard, now);
+        long delay = parkingCard == null ? 0 : parkingCard.nextChangeMs(now);
+        if (parkingVisible && delay > 0) main.postDelayed(parkingTick, delay);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        parkingVisible = true;
+        if (parkingCard != null) {
+            updateParkingClock();
+            renderMeta();
+        }
+    }
+
+    @Override protected void onPause() {
+        parkingVisible = false;
+        main.removeCallbacks(parkingTick);
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         visible = false;
         themeClock.stop();
@@ -310,6 +346,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     @Override protected void onDestroy() {
+        parkingVisible = false;
+        main.removeCallbacks(parkingTick);
         main.removeCallbacks(releaseSessionTask);
         stopSession();
         unregisterBackInvokedCallback();
@@ -1127,7 +1165,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         }
         JSONObject vehicle = reply.optJSONObject("vehicle");
         ParkingDisplay parking = "live".equals(mode) ? ParkingDisplay.from(vehicle, replyVid) : null;
-        views.setParking(parking);
+        setParking(parking);
         lockUnlocked = !cachedVehicle && WatchProtocol.isVehicleUnlocked(
                 reply.optString("lockState"), vehicle == null ? "" : vehicle.optString("motion"));
         applyVehicle(vehicle, cachedVehicle);
@@ -1612,7 +1650,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
         storedSnapshot = "";
         prefs.edit().putString(SNAPSHOT_KEY, "").apply();
-        views.setParking(null);
+        setParking(null);
         vehicleName = DEFAULT_VEHICLE_NAME;
         applyVehicle(null, true);
     }
@@ -1631,7 +1669,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             JSONObject snapshot = new JSONObject(raw);
             ParkingDisplay parked = ParkingDisplay.from(snapshot, snapshot.optString("vehicleId", ""));
             if (snapshot.optLong("updatedAt") <= 0 && parked == null) return;
-            views.setParking(parked);
+            setParking(parked);
             brand = normalizeBrand(snapshot.optString("brand"));
             vehicleId = snapshot.optString("vehicleId", "").trim();
             vehicleType = "two_wheel".equals(snapshot.optString("vehicleType")) ? "two_wheel" : "car";
