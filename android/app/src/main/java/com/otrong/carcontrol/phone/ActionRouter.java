@@ -662,7 +662,9 @@ final class ActionRouter {
                             continue;
                         }
                     } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-                        if (genericLockReadBack(sent)) {
+                        if (genericLockReadBack(sent)
+                                || (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
+                                && separateProximityLockReadBack(sent, activeVehId, liveReading))) {
                             flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
                             finishControlObservation(flight, true);
                             continue;
@@ -3566,8 +3568,34 @@ if (app.brand.externalControl())
             } else app.setResult("领克自动车锁 · 结果待核对");
         } else if (finished.entry() == LegacyEntry.GENERIC_PROXIMITY) {
             if (!genericObservationCurrent(pending)) return;
-            if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
-                String actionText = finished.phoneLockDirection() == ControlDirection.LOCK ? "上锁" : "解锁";
+            GenericKeyEligibility.LockMode lockMode = app.genericKey.lockMode();
+            if (lockMode == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
+                if (pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
+                    reportGenericReadBack(finished);
+                    return;
+                }
+                ControlDirection attemptedDir = resolveLockOrUnlockDirection(
+                        finished.action(), finished.phoneLockDirection(), finished.targetDirection(), lockMode);
+                VehicleStatus postReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+                boolean validPostReading = app.widgets != null && app.widgets.hasValidReading(finished.cardId());
+                boolean cardLoading = app.widgets != null && app.widgets.isLoadingPrimaryCard();
+                String postMotion = postReading.motion();
+                if (shouldRollBackSeparateLockStillExplicitlyUnlocked(
+                        lockMode, attemptedDir, timedOut, pending.clicked,
+                        pending.readBackVerdict, validPostReading, cardLoading, postMotion)) {
+                    ledger.onOfficialLockControlFailure(finished.cardId(), finished.widgetRevision(), ControlDirection.LOCK);
+                    lastGenericSeparateDirection = null;
+                    nextGenericKeyActionAt = Math.max(nextGenericKeyActionAt, SystemClock.elapsedRealtime() + 5_000L);
+                    app.genericKey.notifyOfficialControlFailure(pending.genericRun, ControlDirection.LOCK, postMotion);
+                    String appName = externalCarApp();
+                    boolean restricted = VendorKeepAlive.isInstalledPackageBatteryRestricted(app, app.brand.packageName);
+                    boolean screenLockedOrOff = app.widgets != null
+                            && (!app.widgets.isScreenInteractive() || app.widgets.isKeyguardLocked());
+                    String hint = officialControlFailureHint(appName, restricted, screenLockedOrOff, true);
+                    app.setFailureResult(app.brand.name + "小组件仍显示「" + postMotion.trim() + "」", hint);
+                    return;
+                }
+                String actionText = attemptedDir == ControlDirection.LOCK ? "上锁" : "解锁";
                 app.setResult(app.brand.name + "自动车锁 · 已点按官方小组件" + actionText);
                 return;
             }
@@ -3659,6 +3687,80 @@ if (app.brand.externalControl())
         if (!app.genericKey.matchesWidget() || app.widgets == null) return false;
         return app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(), null, null, false)
                 .confirms(sent.cardId(), sent.slot(), sent.widgetRevision(), sent.dispatchedWall(), sent.phoneLockDirection());
+    }
+
+    private boolean separateProximityLockReadBack(Dispatch sent, String activeVehId, VehicleStatus liveReading) {
+        if (!app.genericKey.matchesWidget() || app.widgets == null || liveReading == null) return false;
+        return evaluateSeparateProximityReadBack(
+                sent,
+                activeVehId,
+                app.widgets.primaryRevision(),
+                liveReading.updatedAt(),
+                liveReading.motion(),
+                app.widgets.hasValidReading(sent.cardId()),
+                app.widgets.isLoadingPrimaryCard());
+    }
+
+    static boolean evaluateSeparateProximityReadBack(Dispatch dispatched,
+                                                     String currentVehicleId,
+                                                     long currentRevision,
+                                                     long currentReadingUpdatedAt,
+                                                     String currentMotionText,
+                                                     boolean hasValidReading,
+                                                     boolean cardLoading) {
+        if (dispatched == null || !hasValidReading || cardLoading) return false;
+        if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) return false;
+        boolean revisionAdvanced = currentRevision > dispatched.widgetRevision();
+        boolean readingAdvanced = currentReadingUpdatedAt > 0L
+                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
+        if (!revisionAdvanced && !readingAdvanced) return false;
+        if (dispatched.initialReadingUpdatedAt() > 0L
+                && currentReadingUpdatedAt > 0L
+                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt()) {
+            return false;
+        }
+        if (!extractOfficialControlFailure(currentMotionText).isEmpty()) return false;
+        ControlDirection desired = resolveLockOrUnlockDirection(
+                dispatched.action(),
+                dispatched.phoneLockDirection(),
+                dispatched.targetDirection(),
+                GenericKeyEligibility.LockMode.SEPARATE_BUTTONS);
+        if (desired != ControlDirection.LOCK && desired != ControlDirection.UNLOCK) return false;
+        Boolean preLocked = parseExplicitMotionLockState(dispatched.initialDetail());
+        Boolean postLocked = parseExplicitMotionLockState(currentMotionText);
+        if (desired == ControlDirection.UNLOCK) {
+            return Boolean.FALSE.equals(postLocked)
+                    && (!Boolean.FALSE.equals(preLocked) || readingAdvanced);
+        }
+        if (Boolean.TRUE.equals(postLocked)) {
+            return !Boolean.TRUE.equals(preLocked) || readingAdvanced;
+        }
+        // Brands such as GWM display an explicit unlocked banner ("车辆已解锁") while unlocked
+        // and clear motion text to "" on a newer valid non-loading frame once locking succeeds.
+        return revisionAdvanced
+                && Boolean.FALSE.equals(preLocked)
+                && (currentMotionText == null || currentMotionText.trim().isEmpty());
+    }
+
+    static boolean shouldRollBackSeparateLockStillExplicitlyUnlocked(
+            GenericKeyEligibility.LockMode lockMode,
+            ControlDirection attemptedDirection,
+            boolean timedOut,
+            boolean clicked,
+            ReadBackVerdict readBackVerdict,
+            boolean hasValidReading,
+            boolean cardLoading,
+            String postMotionText) {
+        if (lockMode != GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
+                || attemptedDirection != ControlDirection.LOCK
+                || !timedOut
+                || !clicked
+                || readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
+                || !hasValidReading
+                || cardLoading) {
+            return false;
+        }
+        return Boolean.FALSE.equals(parseExplicitMotionLockState(postMotionText));
     }
 
     private void reportGenericReadBack(Dispatch sent) {

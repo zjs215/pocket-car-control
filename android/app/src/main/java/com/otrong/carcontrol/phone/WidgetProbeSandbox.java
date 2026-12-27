@@ -363,8 +363,12 @@ final class WidgetProbeSandbox {
         GalaxyWidgets.Card card = app.widgets.primary();
         if (card == null) return "";
 
+        boolean observedRedirect = app.widgets.observedActivityRedirectInSession();
         if (activeBrandSession != null
                 && app.brand.packageName.equals(activeBrandSession.target().packageName())) {
+            if (observedRedirect && !activeBrandSession.redirectedToOfficialApp()) {
+                activeBrandSession.setRedirectedToOfficialApp(true);
+            }
             if (activeBrandSession.frameA() == null || activeBrandSession.isSkeletonFallback()) {
                 WidgetSnapshotDumper.FrameSnapshot fresh =
                         app.widgets.captureSnapshotFrame(card, "frame_a", activeBrandSession.sessionSalt());
@@ -383,6 +387,7 @@ final class WidgetProbeSandbox {
         WidgetSnapshotDumper.TargetMeta target = WidgetSnapshotDumper.inspectTargetMeta(
                 activity, "ACTIVE_BRAND", app.brand.id, app.brand.packageName, app.brand.provider, info);
         WidgetSnapshotDumper.Session ephemeral = new WidgetSnapshotDumper.Session(env, target);
+        ephemeral.setRedirectedToOfficialApp(observedRedirect);
         WidgetSnapshotDumper.FrameSnapshot frame =
                 app.widgets.captureSnapshotFrame(card, "frame_a", ephemeral.sessionSalt());
         if (frame == null) return "";
