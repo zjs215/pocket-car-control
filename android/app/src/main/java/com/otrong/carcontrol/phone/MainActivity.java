@@ -54,6 +54,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -209,7 +210,6 @@ public final class MainActivity extends Activity {
     private Drawable homeBrandChevron;
     private LinearLayout headerKeepAliveCapsule;
     private ImageView headerKeepAliveBellIcon;
-    private TextView headerKeepAliveTitleText;
     private TextView headerKeepAliveBadgeText;
     private TopHeaderAndCarAudioPolicy.HealthSummary lastHeaderHealthSummary;
     private ImageButton headerSettingsButton;
@@ -423,6 +423,8 @@ public final class MainActivity extends Activity {
             @Override public void showBatteryGuide() { runtimeLogs.showBatteryGuide(); }
             @Override public void showLockGuide() { runtimeLogs.showLockGuide(); }
             @Override public void showNotificationKeepAliveGuide() { runtimeLogs.showNotificationKeepAliveGuide(); }
+            @Override public String keepAliveReminderSubtitle() { return currentKeepAliveReminderSubtitle(); }
+            @Override public void openKeepAliveReminderManager() { showKeepAliveHealthSheet(true); }
             @Override public void reopenOnboardingChecklist() {
                 setSettingsOpen(false);
                 selectHomeTab(HomeLayoutMode.Tab.COCKPIT, true);
@@ -1046,7 +1048,7 @@ public final class MainActivity extends Activity {
         headerKeepAliveCapsule = new LinearLayout(this);
         headerKeepAliveCapsule.setOrientation(LinearLayout.HORIZONTAL);
         headerKeepAliveCapsule.setGravity(Gravity.CENTER_VERTICAL);
-        headerKeepAliveCapsule.setPaddingRelative(dp(11), 0, dp(9), 0);
+        headerKeepAliveCapsule.setPaddingRelative(dp(11), 0, dp(10), 0);
         headerKeepAliveCapsule.setFocusable(true);
         headerKeepAliveCapsule.setClickable(true);
         headerKeepAliveCapsule.setVisibility(View.GONE);
@@ -1057,16 +1059,7 @@ public final class MainActivity extends Activity {
         headerKeepAliveBellIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         headerKeepAliveCapsule.addView(
                 headerKeepAliveBellIcon,
-                new LinearLayout.LayoutParams(dp(16), dp(16)));
-
-        headerKeepAliveTitleText = text("保活", 13, INK, true);
-        headerKeepAliveTitleText.setTextSize(12.5f);
-        headerKeepAliveTitleText.setSingleLine(true);
-        headerKeepAliveTitleText.setIncludeFontPadding(false);
-        headerKeepAliveTitleText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams keepAliveTitleLp = new LinearLayout.LayoutParams(-2, -2);
-        keepAliveTitleLp.setMarginStart(dp(4));
-        headerKeepAliveCapsule.addView(headerKeepAliveTitleText, keepAliveTitleLp);
+                new LinearLayout.LayoutParams(dp(18), dp(18)));
 
         headerKeepAliveBadgeText = new TextView(this);
         headerKeepAliveBadgeText.setText("1");
@@ -1798,9 +1791,6 @@ public final class MainActivity extends Activity {
             if (headerKeepAliveBellIcon != null) {
                 headerKeepAliveBellIcon.setImageTintList(android.content.res.ColorStateList.valueOf(headerInk));
             }
-            if (headerKeepAliveTitleText != null) {
-                headerKeepAliveTitleText.setTextColor(headerInk);
-            }
             if (headerKeepAliveBadgeText != null) {
                 int badgeFill = TopHeaderAndCarAudioPolicy.notificationBadgeFillColor(dayHeader);
                 headerKeepAliveBadgeText.setTextColor(TopHeaderAndCarAudioPolicy.notificationBadgeTextColor());
@@ -1893,14 +1883,30 @@ public final class MainActivity extends Activity {
         boolean voiceMissing = (app.voiceEnabled() || app.oppoEnabled())
                 && !MiHomeNotificationListener.hasAccess(this);
         boolean recentReclaim = !app.activeReclaimBanner().isEmpty();
+        Set<String> ignoredKeys = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
         return TopHeaderAndCarAudioPolicy.evaluateKeepAliveHealth(
                 backgroundActive,
                 batteryExempt,
                 officialRestricted,
                 officialName,
+                app.brand.id,
                 wearNotifBlocked,
                 voiceMissing,
-                recentReclaim);
+                recentReclaim,
+                ignoredKeys);
+    }
+
+    private String currentKeepAliveReminderSubtitle() {
+        TopHeaderAndCarAudioPolicy.HealthSummary summary = computeKeepAliveHealthSummary();
+        int totalSaved = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay).size();
+        return summary.formatSettingsReminderSubtitle(totalSaved);
+    }
+
+    private void syncReminderUiAfterIgnoreChange() {
+        refreshTopHeaderKeepAliveCapsule();
+        if (settingsController != null && settingsOpen) {
+            settingsController.updateSettingsSummary();
+        }
     }
 
     private void refreshTopHeaderKeepAliveCapsule() {
@@ -1910,9 +1916,6 @@ public final class MainActivity extends Activity {
         if (!summary.visible()) {
             headerKeepAliveCapsule.setVisibility(View.GONE);
             return;
-        }
-        if (headerKeepAliveTitleText != null) {
-            headerKeepAliveTitleText.setText(summary.notificationTitle());
         }
         if (headerKeepAliveBadgeText != null) {
             String badge = summary.notificationBadgeText();
@@ -1926,77 +1929,218 @@ public final class MainActivity extends Activity {
     }
 
     private void showKeepAliveHealthSheet() {
-        TopHeaderAndCarAudioPolicy.HealthSummary summary = computeKeepAliveHealthSummary();
-        this.lastHeaderHealthSummary = summary;
-        if (!summary.visible()) {
+        showKeepAliveHealthSheet(false);
+    }
+
+    private void showKeepAliveHealthSheet(boolean fromSettings) {
+        TopHeaderAndCarAudioPolicy.HealthSummary initialSummary = computeKeepAliveHealthSummary();
+        Set<String> initialSavedIgnored = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
+        this.lastHeaderHealthSummary = initialSummary;
+        if (!fromSettings && !initialSummary.visible()) {
             refreshTopHeaderKeepAliveCapsule();
-            toast("当前后台保活与权限状态全部正常");
+            toast("当前后台运行与权限状态全部正常");
             return;
         }
+        if (fromSettings && !initialSummary.hasAnyDetectedIssues() && initialSavedIgnored.isEmpty()) {
+            toast("当前后台运行与权限状态全部正常，无已忽略提醒");
+            return;
+        }
+
         ScrollView sheetScroll = new ScrollView(dialogs.context());
         sheetScroll.setVerticalScrollBarEnabled(false);
         LinearLayout box = ui.column();
         box.setPadding(dp(20), dp(8), dp(20), dp(14));
         sheetScroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
-        ui.add(box, ui.text(
-                "检出以下后台权限或省电限制可能影响锁屏静默控车、无感钥匙或穿戴连接，全部完成后顶栏提示将自动隐藏：",
-                13, MUTED, false), 0);
-
         final AlertDialog[] holder = new AlertDialog[1];
+        final Runnable[] renderSheet = new Runnable[1];
         VendorKeepAlive.RomFamily rom = VendorKeepAlive.currentRomFamily();
         String officialName = app.brand.appName.isEmpty() ? app.brand.name : app.brand.appName;
         String officialPkg = app.brand.packageName;
 
-        for (int i = 0; i < summary.issues().size(); i++) {
-            TopHeaderAndCarAudioPolicy.HealthIssue issue = summary.issues().get(i);
-            LinearLayout card = ui.row();
-            card.setPadding(dp(13), dp(12), dp(13), dp(12));
-            ui.bindSurface(card, PhoneUiKit.CONTROL, 16);
+        renderSheet[0] = () -> {
+            box.removeAllViews();
+            TopHeaderAndCarAudioPolicy.HealthSummary current = computeKeepAliveHealthSummary();
+            Set<String> savedIgnored = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
+            this.lastHeaderHealthSummary = current;
 
-            LinearLayout copy = ui.column();
-            ui.add(copy, ui.text(issue.title(), 15, INK, true), 0);
-            ui.add(copy, ui.text(issue.subtitle(), 12, MUTED, false), 2);
-            card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (!current.issues().isEmpty()) {
+                ui.add(box, ui.text(
+                        "检出以下后台权限或省电限制可能影响锁屏静默控车、无感钥匙或穿戴连接；如无需处理可点击「忽略」收起顶栏提醒：",
+                        13, MUTED, false), 0);
 
-            Button fixBtn = button(issue.actionLabel(), () -> {
-                if (holder[0] != null) holder[0].dismiss();
-                switch (issue.kind()) {
-                    case HOST_BATTERY_RESTRICTED ->
-                            VendorKeepAlive.requestIgnoreBatteryOptimizations(this, this::toast);
-                    case OFFICIAL_APP_BATTERY_RESTRICTED -> {
-                        if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS
-                                && officialPkg != null && !officialPkg.trim().isEmpty()) {
-                            VendorKeepAlive.openXiaomiPermissionsEditorForPackage(
-                                    this, officialPkg, officialName, this::toast);
+                for (int i = 0; i < current.issues().size(); i++) {
+                    TopHeaderAndCarAudioPolicy.HealthIssue issue = current.issues().get(i);
+                    LinearLayout card = ui.column();
+                    card.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    ui.bindSurface(card, PhoneUiKit.CONTROL, 16);
+
+                    ui.add(card, ui.text(issue.title(), 15, INK, true), 0);
+                    ui.add(card, ui.text(issue.subtitle(), 12, MUTED, false), 3);
+
+                    LinearLayout actions = ui.row();
+                    actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+
+                    Button ignoreBtn = ui.button("忽略", () -> {
+                        TopHeaderAndCarAudioPolicy.setReminderIgnored(homeDisplay, issue.ignoreKey(), true);
+                        syncReminderUiAfterIgnoreChange();
+                        TopHeaderAndCarAudioPolicy.HealthSummary next = computeKeepAliveHealthSummary();
+                        if (!fromSettings && !next.visible()) {
+                            if (holder[0] != null) holder[0].dismiss();
+                            toast("已忽略提醒，可在「设置 → 后台运行」查看或恢复");
                         } else {
-                            VendorKeepAlive.openPackageApplicationDetails(
-                                    this, officialPkg, officialName, this::toast);
+                            renderSheet[0].run();
                         }
-                    }
-                    case WEAR_NOTIFICATION_BLOCKED ->
-                            VendorKeepAlive.openAppNotificationSettings(this, this::toast);
-                    case VOICE_NOTIFICATION_ACCESS_MISSING ->
-                            runtimeLogs.openNotificationAccess();
-                    case RECENT_SYSTEM_RECLAIM ->
-                            runtimeLogs.showBatteryGuide();
-                }
-            });
-            fixBtn.setActivated(true);
-            fixBtn.setSingleLine(true);
-            fixBtn.setTextSize(12.5f);
-            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(-2, -2);
-            btnLp.setMarginStart(dp(10));
-            card.addView(fixBtn, btnLp);
-            ui.add(box, card, i == 0 ? 12 : 8);
-        }
+                    }, true);
+                    ignoreBtn.setSingleLine(true);
+                    ignoreBtn.setTextSize(12.5f);
+                    ignoreBtn.setMinHeight(dp(36));
+                    ignoreBtn.setMinimumHeight(dp(36));
+                    ignoreBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+                    actions.addView(ignoreBtn, new LinearLayout.LayoutParams(-2, -2));
 
-        holder[0] = dialogs.builder()
-                .setTitle("后台与控车保活体检")
-                .setView(sheetScroll)
-                .setNeutralButton("后台运行设置", (d, w) -> setSettingsOpen(true))
-                .setNegativeButton("稍后", null)
-                .show();
+                    Button fixBtn = button(issue.actionLabel(), () -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        switch (issue.kind()) {
+                            case HOST_BATTERY_RESTRICTED ->
+                                    VendorKeepAlive.requestIgnoreBatteryOptimizations(this, this::toast);
+                            case OFFICIAL_APP_BATTERY_RESTRICTED -> {
+                                if (rom == VendorKeepAlive.RomFamily.XIAOMI_HYPEROS
+                                        && officialPkg != null && !officialPkg.trim().isEmpty()) {
+                                    VendorKeepAlive.openXiaomiPermissionsEditorForPackage(
+                                            this, officialPkg, officialName, this::toast);
+                                } else {
+                                    VendorKeepAlive.openPackageApplicationDetails(
+                                            this, officialPkg, officialName, this::toast);
+                                }
+                            }
+                            case WEAR_NOTIFICATION_BLOCKED ->
+                                    VendorKeepAlive.openAppNotificationSettings(this, this::toast);
+                            case VOICE_NOTIFICATION_ACCESS_MISSING ->
+                                    runtimeLogs.openNotificationAccess();
+                            case RECENT_SYSTEM_RECLAIM ->
+                                    runtimeLogs.showBatteryGuide();
+                        }
+                    });
+                    fixBtn.setActivated(true);
+                    fixBtn.setSingleLine(true);
+                    fixBtn.setTextSize(12.5f);
+                    fixBtn.setMinHeight(dp(36));
+                    fixBtn.setMinimumHeight(dp(36));
+                    fixBtn.setPadding(dp(13), dp(4), dp(13), dp(4));
+                    LinearLayout.LayoutParams fixLp = new LinearLayout.LayoutParams(-2, -2);
+                    fixLp.setMarginStart(dp(8));
+                    actions.addView(fixBtn, fixLp);
+
+                    ui.add(card, actions, 9);
+                    ui.add(box, card, i == 0 ? 12 : 8);
+                }
+            } else {
+                ui.add(box, ui.text(
+                        "当前没有待处理的顶栏提醒。下方为已忽略项目，可随时恢复提醒：",
+                        13, MUTED, false), 0);
+            }
+
+            if (!current.ignoredIssues().isEmpty()) {
+                LinearLayout ignoredHeader = ui.row();
+                ignoredHeader.setGravity(Gravity.CENTER_VERTICAL);
+                TextView ignoredTitle = ui.text(
+                        "已忽略的提醒（" + current.ignoredCount() + "）", 13, MUTED, true);
+                ignoredHeader.addView(ignoredTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+                if (current.ignoredCount() >= 2 || !savedIgnored.isEmpty()) {
+                    TextView restoreAllPill = ui.actionCapsule("全部恢复", () -> {
+                        TopHeaderAndCarAudioPolicy.clearAllIgnoredReminders(homeDisplay);
+                        syncReminderUiAfterIgnoreChange();
+                        renderSheet[0].run();
+                    });
+                    ignoredHeader.addView(restoreAllPill, new LinearLayout.LayoutParams(-2, -2));
+                }
+                ui.add(box, ignoredHeader, 14);
+
+                for (int i = 0; i < current.ignoredIssues().size(); i++) {
+                    TopHeaderAndCarAudioPolicy.HealthIssue ignoredIssue = current.ignoredIssues().get(i);
+                    LinearLayout rowCard = ui.row();
+                    rowCard.setGravity(Gravity.CENTER_VERTICAL);
+                    rowCard.setPadding(dp(13), dp(10), dp(13), dp(10));
+                    ui.bindSurface(rowCard, PhoneUiKit.PANEL, 14);
+
+                    LinearLayout copy = ui.column();
+                    ui.add(copy, ui.text(ignoredIssue.title(), 14, MUTED, true), 0);
+                    ui.add(copy, ui.text("已忽略 · 不在顶栏显示角标", 11, MUTED, false), 2);
+                    rowCard.addView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                    Button restoreBtn = ui.button("恢复", () -> {
+                        TopHeaderAndCarAudioPolicy.setReminderIgnored(
+                                homeDisplay, ignoredIssue.ignoreKey(), false);
+                        syncReminderUiAfterIgnoreChange();
+                        renderSheet[0].run();
+                    }, true);
+                    restoreBtn.setSingleLine(true);
+                    restoreBtn.setTextSize(12f);
+                    restoreBtn.setMinHeight(dp(34));
+                    restoreBtn.setMinimumHeight(dp(34));
+                    restoreBtn.setPadding(dp(11), dp(4), dp(11), dp(4));
+                    LinearLayout.LayoutParams restoreLp = new LinearLayout.LayoutParams(-2, -2);
+                    restoreLp.setMarginStart(dp(8));
+                    rowCard.addView(restoreBtn, restoreLp);
+
+                    ui.add(box, rowCard, 7);
+                }
+            } else if (!savedIgnored.isEmpty()) {
+                LinearLayout ruleCard = ui.row();
+                ruleCard.setGravity(Gravity.CENTER_VERTICAL);
+                ruleCard.setPadding(dp(13), dp(10), dp(13), dp(10));
+                ui.bindSurface(ruleCard, PhoneUiKit.PANEL, 14);
+                TextView ruleLabel = ui.text(
+                        "已保存 " + savedIgnored.size() + " 项历史忽略规则（当前对应权限均正常）",
+                        12, MUTED, false);
+                ruleCard.addView(ruleLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+                Button clearRulesBtn = ui.button("清空规则", () -> {
+                    TopHeaderAndCarAudioPolicy.clearAllIgnoredReminders(homeDisplay);
+                    syncReminderUiAfterIgnoreChange();
+                    if (fromSettings && computeKeepAliveHealthSummary().issues().isEmpty()) {
+                        if (holder[0] != null) holder[0].dismiss();
+                        toast("已清空历史忽略规则");
+                    } else {
+                        renderSheet[0].run();
+                    }
+                }, true);
+                clearRulesBtn.setSingleLine(true);
+                clearRulesBtn.setTextSize(12f);
+                clearRulesBtn.setMinHeight(dp(34));
+                clearRulesBtn.setMinimumHeight(dp(34));
+                clearRulesBtn.setPadding(dp(11), dp(4), dp(11), dp(4));
+                LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(-2, -2);
+                clearLp.setMarginStart(dp(8));
+                ruleCard.addView(clearRulesBtn, clearLp);
+                ui.add(box, ruleCard, 12);
+            }
+        };
+
+        renderSheet[0].run();
+
+        AlertDialog.Builder builder = dialogs.builder()
+                .setTitle("后台运行与权限提醒")
+                .setView(sheetScroll);
+        if (!initialSummary.issues().isEmpty()) {
+            builder.setNeutralButton("全部忽略", (d, w) -> {
+                TopHeaderAndCarAudioPolicy.ignoreAllReminders(
+                        homeDisplay, computeKeepAliveHealthSummary().issues());
+                syncReminderUiAfterIgnoreChange();
+                toast("已忽略全部当前提醒，可在「设置 → 后台运行」恢复");
+            });
+        } else if (!initialSavedIgnored.isEmpty()) {
+            builder.setNeutralButton("恢复全部提醒", (d, w) -> {
+                TopHeaderAndCarAudioPolicy.clearAllIgnoredReminders(homeDisplay);
+                syncReminderUiAfterIgnoreChange();
+                toast("已恢复全部后台运行提醒");
+            });
+        }
+        if (!fromSettings) {
+            builder.setPositiveButton("后台运行设置", (d, w) -> setSettingsOpen(true));
+        }
+        builder.setNegativeButton(fromSettings ? "完成" : "关闭", null);
+        holder[0] = builder.show();
     }
 
     private void addHomeFeature(HomeFeature feature, View card) {
@@ -2085,6 +2229,8 @@ public final class MainActivity extends Activity {
         if (open) {
             settingsController.updateSettingsSummary();
             settingsPage.requestApplyInsets();
+        } else {
+            refreshTopHeaderKeepAliveCapsule();
         }
         themeClock.refresh();
     }

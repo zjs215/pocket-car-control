@@ -47,7 +47,7 @@ public final class LayoutStreamlineBatch3Test {
     }
 
     @Test
-    public void keepAliveHealthCapsuleHidesAtZeroDpWhenHealthyAndAggregatesAlertsWhenRestricted() {
+    public void keepAliveHealthCapsuleHidesAtZeroDpWhenHealthyAndOmitsKeepAliveLiteralWhenRestricted() {
         TopHeaderAndCarAudioPolicy.HealthSummary healthy =
                 TopHeaderAndCarAudioPolicy.evaluateKeepAliveHealth(
                         true, true, false, "吉利银河", false, false, false);
@@ -59,7 +59,8 @@ public final class LayoutStreamlineBatch3Test {
                 TopHeaderAndCarAudioPolicy.evaluateKeepAliveHealth(
                         true, true, true, "吉利银河", false, false, false);
         assertTrue(singleOfficialIssue.visible());
-        assertEquals("保活待优化", singleOfficialIssue.capsuleLabel());
+        assertEquals("1", singleOfficialIssue.capsuleLabel());
+        assertFalse(singleOfficialIssue.capsuleLabel().contains("保活"));
         assertEquals(1, singleOfficialIssue.issues().size());
         assertEquals(TopHeaderAndCarAudioPolicy.HealthIssueKind.OFFICIAL_APP_BATTERY_RESTRICTED,
                 singleOfficialIssue.issues().get(0).kind());
@@ -69,7 +70,8 @@ public final class LayoutStreamlineBatch3Test {
                 TopHeaderAndCarAudioPolicy.evaluateKeepAliveHealth(
                         true, false, true, "领克", true, true, true);
         assertTrue(multiIssues.visible());
-        assertEquals("保活 · 4", multiIssues.capsuleLabel());
+        assertEquals("4", multiIssues.capsuleLabel());
+        assertFalse(multiIssues.capsuleLabel().contains("保活"));
         assertEquals(4, multiIssues.issues().size());
     }
 
