@@ -131,9 +131,10 @@ class GalaxyWidgets implements BrandAdapter {
         private long carImageRevision = -1;
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
+        private CarImage.Packaged liteCarImage;
         private String canonicalCarKeyHash = "";
         private Set<String> compatibleCarKeyHashes = Set.of();
-        private final CarImage.Cache carImageCache = new CarImage.Cache(4);
+        private final CarImage.Cache carImageCache = new CarImage.Cache(8);
         private long controlIconsRevision = -1;
         private Boolean controlIconsDay;
         private Map<String, CarImage.Packaged> controlIcons = Map.of();
@@ -908,6 +909,7 @@ class GalaxyWidgets implements BrandAdapter {
             CarImage.ExtractionResult result = CarImage.extractResult(view);
             if (result.packaged() != null) {
                 card.carImage = result.packaged();
+                card.liteCarImage = result.litePackaged();
                 card.canonicalCarKeyHash = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
                         ? result.packaged().hash() : result.canonicalKeyHash();
                 card.compatibleCarKeyHashes = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
@@ -915,8 +917,12 @@ class GalaxyWidgets implements BrandAdapter {
                 card.carImageRejected = false;
                 card.carImageRevision = card.view.revision;
                 card.carImageCache.remember(result.packaged());
+                if (result.litePackaged() != null) {
+                    card.carImageCache.remember(result.litePackaged());
+                }
             } else if (result.rejectedBackdrop()) {
                 card.carImage = null;
+                card.liteCarImage = null;
                 card.canonicalCarKeyHash = "";
                 card.compatibleCarKeyHashes = Set.of();
                 card.carImageRejected = true;
@@ -924,6 +930,13 @@ class GalaxyWidgets implements BrandAdapter {
             }
         }
         return card.carImage;
+    }
+
+    CarImage.Packaged carImageForWear(boolean velaLiteSession) {
+        CarImage.Packaged standard = carImage();
+        if (!velaLiteSession) return standard;
+        Card card = primary();
+        return CarImage.resolveWearCarImage(standard, card == null ? null : card.liteCarImage, true);
     }
 
     CarImage.Packaged retainedDisplayCarImage() {

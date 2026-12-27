@@ -138,7 +138,9 @@ public final class GarageApp extends Application {
         brandPacks = new BrandPackStore(this);
         loadExternalBrands();
         vehicleProfiles = new VehicleProfileStore(prefs, lynkPlanPreferences(), genericPlanPreferences());
-        vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, System.currentTimeMillis());
+        long startupNowMs = System.currentTimeMillis();
+        vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, startupNowMs);
+        vehicleProfiles.reconcileActiveBrand(modules, brandOptions(), startupNowMs);
         miHomeVoiceStatus = new MiHomeVoiceStatus(prefs);
         miHomeCustomCommands = new MiHomeCustomCommands(prefs);
         smartAlerts = new SmartVehicleAlerts(this, prefs, main);
@@ -737,9 +739,10 @@ public final class GarageApp extends Application {
         VehicleProfile target = vehicleProfiles.getVehicle(targetVehicleId);
         if (target == null) return false;
 
-        boolean wasActive = target.vehicleId().equals(activeVehicleId());
+        String removedId = target.vehicleId();
+        boolean wasActive = removedId.equals(activeVehicleId());
         detachBoundWidgetForRemovedVehicle(target, wasActive);
-        boolean removed = vehicleProfiles.removeVehicle(target.vehicleId(), customCarImages);
+        boolean removed = vehicleProfiles.removeVehicle(removedId, customCarImages);
         if (!removed) return false;
         ParkingReminder.schedule(this, targetVehicleId, 0);
         ParkingCard.save(this, targetVehicleId, null);
@@ -747,7 +750,7 @@ public final class GarageApp extends Application {
         String nextActiveId = vehicleProfiles.activeVehicleId();
         appendEvent("已从车库移除座驾", target.displayName(), false);
         if (wasActive && !nextActiveId.isEmpty()) {
-            switchToVehicle(nextActiveId);
+            switchToVehicleInternal(removedId, nextActiveId, true);
         } else {
             if (widgets != null) {
                 syncActiveVehicleWidgetSlotPolicy(widgets);
@@ -781,6 +784,16 @@ public final class GarageApp extends Application {
             if (option.id.equals(brandId)) return option;
         }
         return BrandConfig.fromId(brandId);
+    }
+
+    BrandConfig effectiveWireBrand() {
+        VehicleProfile active = activeVehicleProfile();
+        if (active != null && (brand == null || !brand.id.equals(active.brandId()))) {
+            for (BrandConfig option : brandOptions()) {
+                if (option.id.equals(active.brandId())) return option;
+            }
+        }
+        return brand;
     }
 
     VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover() {
@@ -891,10 +904,17 @@ public final class GarageApp extends Application {
     }
 
     VehicleProfileStore.SwitchVehicleResult switchToVehicle(String targetVehicleId) {
-        return switchToVehicleInternal(targetVehicleId, true);
+        return switchToVehicleInternal(activeVehicleId(), targetVehicleId, true);
     }
 
     private VehicleProfileStore.SwitchVehicleResult switchToVehicleInternal(
+            String targetVehicleId,
+            boolean manualTrigger) {
+        return switchToVehicleInternal(activeVehicleId(), targetVehicleId, manualTrigger);
+    }
+
+    private VehicleProfileStore.SwitchVehicleResult switchToVehicleInternal(
+            String explicitOutgoingVehicleId,
             String targetVehicleId,
             boolean manualTrigger) {
         if (vehicleProfiles == null || targetVehicleId == null || targetVehicleId.isBlank()) return null;
@@ -920,7 +940,7 @@ public final class GarageApp extends Application {
         boolean officialMatched = !selected.external()
                 || (selected.pack != null && selected.pack.matchesInstalled(getPackageManager()));
         VehicleProfileStore.SwitchVehicleResult switched = vehicleProfiles.switchVehicle(
-                target.vehicleId(), modules, previous, selected, officialMatched, "", nowMs);
+                explicitOutgoingVehicleId, target.vehicleId(), modules, previous, selected, officialMatched, "", nowMs);
 
         if (widgets != null) {
             widgets.cancelRefresh("座驾已切换，正在同步车况");
@@ -1307,10 +1327,11 @@ public final class GarageApp extends Application {
         }
     }
 
-    private CarImage.Packaged resolveDialOverrideCarImage(WearDialConfig.Snapshot dialSnapshot) {
+    private CarImage.Packaged resolveDialOverrideCarImage(WearDialConfig.Snapshot dialSnapshot, boolean velaLiteSession) {
         if (customCarImages == null || dialSnapshot == null) return null;
+        BrandConfig wireBrand = effectiveWireBrand();
         return customCarImages.packagedForVehicleMode(
-                activeVehicleId(), brand.id, dialSnapshot.brandProfile().carMode());
+                activeVehicleId(), wireBrand.id, dialSnapshot.brandProfile().carMode(), velaLiteSession);
     }
 
     boolean saveWearDialConfig(WearDialConfig.TextScale scale, WearDialConfig.BrandProfile profile) {
@@ -1388,25 +1409,34 @@ public final class GarageApp extends Application {
     private void pushWearableConfig() {
         if (!serviceRunning || link == null || needsBrandSelection()) return;
         try {
+            BrandConfig wireBrand = effectiveWireBrand();
             WearDialConfig.Snapshot dial = wearDialSnapshot();
             JSONObject rawVehicle = widgets == null ? null : widgets.read().json();
-            int slotBudget = WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile());
+            int slotBudget = WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile());
             JSONObject dialJson = dial.toDialJson(rawVehicle, slotBudget);
             JSONObject fullTheme = wearableThemeReply();
             JSONObject blueOsTheme = sanitizeBlueOsTheme(fullTheme);
             JSONObject bandDisplayJson = bandDisplay.json();
             String activeVehId = activeVehicleId();
+            int fleetCount = vehicleProfiles == null ? 1 : Math.max(1, vehicleProfiles.listVehicles().size());
             String sppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, null, activeVehId, vehicleName);
+                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, fullTheme, null, activeVehId, vehicleName);
             String velaPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, fullTheme, bandDisplayJson, activeVehId, vehicleName);
+                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, fullTheme, bandDisplayJson, activeVehId, vehicleName);
             String blueOsPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, bandDisplayJson, activeVehId, vehicleName);
+                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, bandDisplayJson, activeVehId, vehicleName);
             String blueOsLitePayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, null, bandDisplayJson, activeVehId, vehicleName);
+                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, null, bandDisplayJson, activeVehId, vehicleName);
             String zeppPayload = BandMessage.configPush(
-                    wearableTriggerMode, wearableHaptics, dialJson, brand.id, brand.name, blueOsTheme, null, activeVehId, vehicleName);
+                    wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, null, activeVehId, vehicleName);
             link.broadcastConfigBySession(session -> {
+                if (diagnosticProbes != null) {
+                    diagnosticProbes.wearWireRing().recordOutbound(
+                            System.currentTimeMillis(),
+                            session,
+                            "config",
+                            "brand=" + wireBrand.id + " fleet=" + fleetCount);
+                }
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
                     boolean lite = link.sessions().isLiteSession(session);
@@ -1640,7 +1670,9 @@ public final class GarageApp extends Application {
         // 5. Reload all in-memory fields cleanly.
         loadExternalBrands();
         if (vehicleProfiles != null) {
-            vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, System.currentTimeMillis());
+            long restoreNowMs = System.currentTimeMillis();
+            vehicleProfiles.migrateFromV1IfNeeded(brandOptions(), customCarImages, restoreNowMs);
+            vehicleProfiles.reconcileActiveBrand(modules, brandOptions(), restoreNowMs);
         }
         brand = modules.brand();
         reloadBrandScopedPreferences();
@@ -2419,18 +2451,20 @@ public final class GarageApp extends Application {
                             || session.transport() == ModuleRegistry.Wear.SPP) {
                         changed();
                     }
+                    BrandConfig helloBrand = effectiveWireBrand();
                     diagnosticProbes.wearWireRing().recordOutbound(
                             System.currentTimeMillis(), session, "hello-reply",
-                            "ver=" + BuildConfig.VERSION_NAME + " brand=" + brand.id);
+                            "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
                     sendReply(session, request.id(), () -> {
+                        BrandConfig wireBrand = effectiveWireBrand();
                         WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
-                            .put("brand", brand.id).put("brandName", brand.name)
-                            .put("vehicleType", brand.vehicleType().id)
+                            .put("brand", wireBrand.id).put("brandName", wireBrand.name)
+                            .put("vehicleType", wireBrand.vehicleType().id)
                             .put("haptics", wearableHaptics)
                             .put("trigger", wearableTriggerMode)
                             .put("theme", wearableThemeReply())
-                            .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(brand.id, dial.brandProfile())));
+                            .put("dial", dial.toDialJson(null, WearDialConfig.maxAllowedSlots(wireBrand.id, dial.brandProfile())));
                         String currentVehId = activeVehicleId();
                         if (!currentVehId.isEmpty()) {
                             hello.put("vehicleId", currentVehId);
@@ -2680,7 +2714,9 @@ public final class GarageApp extends Application {
             }
             boolean includeRasterAssets = session.transport() != ModuleRegistry.Wear.BLUEOS_BLE
                     && session.transport() != ModuleRegistry.Wear.ZEPP_LOOPBACK;
-            JSONObject response = wireState(base, themeDay, includeRasterAssets);
+            boolean velaLiteSession = session.transport() == ModuleRegistry.Wear.VELA
+                    && link != null && link.sessions().isLiteSession(session);
+            JSONObject response = wireState(base, themeDay, includeRasterAssets, velaLiteSession);
             if (session.transport() == ModuleRegistry.Wear.VELA) {
                 response.put("bandDisplay", bandDisplay.json()).put("autoExitSeconds", wearableAutoExitSeconds);
             } else if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
@@ -2714,17 +2750,22 @@ public final class GarageApp extends Application {
     }
 
     JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets) throws JSONException {
+        return wireState(response, themeDay, includeRasterAssets, false);
+    }
+
+    JSONObject wireState(JSONObject response, Boolean themeDay, boolean includeRasterAssets, boolean velaLiteSession) throws JSONException {
+        BrandConfig wireBrand = effectiveWireBrand();
         JSONArray available = new JSONArray();
         VehicleIdentityAnchor.Evaluation antiCrossover = evaluateActiveAntiCrossover();
         VehicleStatus effectiveReading = cockpitEffectiveReading(antiCrossover);
         String activeVehId = activeVehicleId();
         response.put("mode", "live")
                 .put("vehicleName", vehicleName)
-                .put("vehicleType", brand.vehicleType().id)
+                .put("vehicleType", wireBrand.vehicleType().id)
                 .put("haptics", wearableHaptics)
                 .put("trigger", wearableTriggerMode)
                 .put("theme", wearableThemeReply())
-                .put("brand", brand.id).put("brandName", brand.name).put("available", available).put("vehicle", effectiveReading.json());
+                .put("brand", wireBrand.id).put("brandName", wireBrand.name).put("available", available).put("vehicle", effectiveReading.json());
         DepartureGuard.Report departure = smartAlerts == null ? null : smartAlerts.currentReport();
         if (departure != null && !departure.wrist().isEmpty() && antiCrossover.allowCacheWrite()) {
             response.put("departureGuard", departure.wrist());
@@ -2761,7 +2802,7 @@ public final class GarageApp extends Application {
         if (brand.external()) response.put("brandControls", !brand.readOnly())
                 .put("refreshBeforePrepare", brand.controls != null && actions.confirmations.strictRefreshEnabled());
         WearDialConfig.Snapshot dialSnapshot = wearDialSnapshot();
-        CarImage.Packaged overrideCarImage = resolveDialOverrideCarImage(dialSnapshot);
+        CarImage.Packaged overrideCarImage = resolveDialOverrideCarImage(dialSnapshot, velaLiteSession);
         boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
         if (brand.readOnly()) {
             response.put("mapped", new JSONArray())
@@ -2838,10 +2879,12 @@ public final class GarageApp extends Application {
             } else if (!antiCrossover.allowCacheWrite()) {
                 response.put("noCarImage", true);
             } else {
-                CarImage.Packaged carImage = widgets.carImage();
+                CarImage.Packaged carImage = widgets.carImageForWear(velaLiteSession);
                 if (carImage != null) {
                     loggedMissingCarImage = false;
                     response.put("carImageHash", carImage.hash()).put("carImageChunks", carImage.chunks().size());
+                } else if (velaLiteSession && widgets.carImage() != null) {
+                    response.put("noCarImage", true);
                 } else {
                     if (cardDisablesCar) {
                         response.put("noCarImage", true);

@@ -222,8 +222,9 @@ final class VehicleProfileStore {
         if (prefs.getBoolean(MIGRATED_V1_KEY, false)) {
             List<VehicleProfile> existing = listVehicles();
             String activeId = activeVehicleId();
-            if (activeId.isEmpty() && !existing.isEmpty()) {
-                activeId = existing.get(0).vehicleId();
+            if (!existing.isEmpty() && (activeId.isEmpty() || getVehicle(activeId) == null)) {
+                VehicleProfile fallback = selectFallbackPrimary(existing);
+                activeId = fallback.vehicleId();
                 prefs.edit().putString(ACTIVE_VEHICLE_KEY, activeId).apply();
             }
             return new MigrationResult(false, 0, activeId);
@@ -682,6 +683,60 @@ final class VehicleProfileStore {
      * WITHOUT disarming the outgoing vehicle, and automatically restores {@code Armed} on the target
      * vehicle when its saved {@code appWidgetId} and signed {@code .brandpack} digest remain valid.
      */
+    private static VehicleProfile selectFallbackPrimary(List<VehicleProfile> candidates) {
+        for (VehicleProfile candidate : candidates) {
+            if (candidate.primaryLocked() || candidate.primaryDefault()) {
+                return candidate;
+            }
+        }
+        return candidates.get(0);
+    }
+
+    private static BrandConfig resolveBrandFromCatalog(String brandId, List<BrandConfig> availableBrands) {
+        if (availableBrands != null) {
+            for (BrandConfig option : availableBrands) {
+                if (option != null && option.id.equals(brandId)) {
+                    return option;
+                }
+            }
+        }
+        for (BrandConfig builtin : BrandConfig.options()) {
+            if (builtin.id.equals(brandId)) {
+                return builtin;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reconciles {@link ModuleSettings#brand()} and live brand-scoped preferences against the
+     * authoritative active {@link VehicleProfile} in the garage so a single-vehicle or multi-vehicle
+     * garage never boots or replies with a stale/deleted {@code brand} after an interrupted brand
+     * removal, crash, or config backup restore.
+     */
+    VehicleProfile reconcileActiveBrand(
+            ModuleSettings modules,
+            List<BrandConfig> availableBrands,
+            long nowMs) {
+        List<VehicleProfile> all = listVehicles();
+        if (all.isEmpty()) return null;
+        VehicleProfile active = activeVehicle();
+        if (active == null) {
+            active = selectFallbackPrimary(all);
+            prefs.edit().putString(ACTIVE_VEHICLE_KEY, active.vehicleId()).apply();
+        }
+        BrandConfig expectedBrand = resolveBrandFromCatalog(active.brandId(), availableBrands);
+        if (expectedBrand == null) return active;
+        if (modules != null && (!modules.hasBrand() || !expectedBrand.id.equals(modules.brand().id))) {
+            modules.selectBrand(expectedBrand, true);
+            boolean officialMatched = !expectedBrand.external() || expectedBrand.pack != null;
+            boolean canRestoreArmed = active.canRestoreArmedState(
+                    expectedBrand, active.appWidgetId(), "", officialMatched);
+            restoreLivePrefsFromVehicle(active, expectedBrand, canRestoreArmed);
+        }
+        return active;
+    }
+
     SwitchVehicleResult switchVehicle(
             String targetVehicleId,
             ModuleSettings modules,
@@ -690,8 +745,29 @@ final class VehicleProfileStore {
             boolean targetOfficialAppMatched,
             String targetLiveCardSignature,
             long nowMs) {
+        return switchVehicle(
+                activeVehicleId(),
+                targetVehicleId,
+                modules,
+                fromBrand,
+                toBrand,
+                targetOfficialAppMatched,
+                targetLiveCardSignature,
+                nowMs);
+    }
+
+    SwitchVehicleResult switchVehicle(
+            String explicitOutgoingVehicleId,
+            String targetVehicleId,
+            ModuleSettings modules,
+            BrandConfig fromBrand,
+            BrandConfig toBrand,
+            boolean targetOfficialAppMatched,
+            String targetLiveCardSignature,
+            long nowMs) {
         Objects.requireNonNull(toBrand, "toBrand");
-        VehicleProfile outgoing = activeVehicle();
+        String outgoingId = explicitOutgoingVehicleId == null ? "" : explicitOutgoingVehicleId.trim();
+        VehicleProfile outgoing = outgoingId.isEmpty() ? null : getVehicle(outgoingId);
         if (outgoing != null && fromBrand != null
                 && outgoing.brandId().equals(fromBrand.id)
                 && !outgoing.vehicleId().equals(targetVehicleId)) {
@@ -710,8 +786,9 @@ final class VehicleProfileStore {
             modules.selectBrand(toBrand, true);
         }
 
+        boolean switchedFromDifferentVehicle = outgoingId.isEmpty() || !outgoingId.equals(target.vehicleId());
         boolean sameBrandTwin = hasIdenticalFollowerSibling(target);
-        if (sameBrandTwin && (outgoing == null || !outgoing.vehicleId().equals(target.vehicleId()))) {
+        if (sameBrandTwin && switchedFromDifferentVehicle) {
             sessionConfirmedTwinVehicles.remove(target.vehicleId());
         } else {
             sessionConfirmedTwinVehicles.add(target.vehicleId());
