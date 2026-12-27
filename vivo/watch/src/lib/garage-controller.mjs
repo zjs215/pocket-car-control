@@ -448,6 +448,7 @@ export function createGarageController(options) {
 
   return {
     onShow: onShow,
+    recordDiagnostic: recordDiagnostic,
     onHide: onHide,
     onDestroy: onDestroy,
     onPhoneMessage: session.onPhoneMessage,

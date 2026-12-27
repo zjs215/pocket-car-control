@@ -420,6 +420,177 @@ test('prepareExit pauses background re-advertising when disconnected and preserv
   server.close()
 })
 
+test('a failed read or write subscription cannot advertise a ready mailbox and recovers on the watchdog', () => {
+  for (const operation of ['Read', 'Write']) {
+    const env = createFakeBleEnvironment()
+    const gatt = env.ble.BLE.createGattServer()
+    const method = 'subscribeCharacteristic' + operation
+    const subscribe = gatt[method]
+    gatt[method] = opts => opts.fail(null, 71)
+    const server = createBleMailboxServer(env)
+
+    assert.equal(server.start(), false)
+    assert.equal(server.isServiceReady(), false)
+    assert.equal(server.stage(), 'subscribe_failed')
+    assert.match(server.lastError(), /71/)
+    assert.equal(env.getAdvertiseCount(), 0)
+    gatt[method] = subscribe
+    env.advance(REOPEN_AFTER_MS - 1)
+    assert.equal(env.getAdvertiseCount(), 0)
+    env.advance(1)
+    assert.equal(server.isServiceReady(), true)
+    assert.equal(env.getAdvertiseCount(), 1)
+    assert.ok(env.phoneWrite(buildPhoneResetFrame()))
+    assert.ok(env.phoneRead())
+    server.close()
+  }
+})
+
+test('late failure tears down a broken subscription once, callbacks from the old registration stay inert', () => {
+  const env = createFakeBleEnvironment()
+  const gatt = env.ble.BLE.createGattServer()
+  const old = {}
+  for (const method of ['subscribeCharacteristicRead', 'subscribeCharacteristicWrite', 'subscribeConnectStateChange']) {
+    const subscribe = gatt[method]
+    gatt[method] = opts => {
+      if (!old[method]) old[method] = opts
+      subscribe(opts)
+    }
+  }
+  const changes = []
+  const server = createBleMailboxServer({
+    ...env, hooks: { onConnectionChange: state => changes.push(state) }
+  })
+  server.start()
+  env.phoneWrite(buildPhoneResetFrame())
+  server.sendJson({ type: 'refresh', id: 'discard-me' })
+  const oldRead = old.subscribeCharacteristicRead
+  const oldWrite = old.subscribeCharacteristicWrite
+  oldRead.fail(null, 42)
+  oldWrite.fail(null, 43)
+  assert.equal(server.isServiceReady(), false)
+  assert.equal(server.isConnected(), false)
+  assert.deepEqual(changes, [true, false])
+  assert.match(server.lastError(), /42/)
+  env.advance(REOPEN_AFTER_MS)
+  assert.equal(env.events.filter(([type]) => type === 'close').length, 1)
+  assert.equal(server.isServiceReady(), true)
+  assert.equal(env.phoneRead()[0], TYPE_WATCH_IDLE, 'do not replay an old request')
+  const count = env.events.length
+  const req = { characteristicUuid: MAILBOX_UUID, serviceUuid: SERVICE_UUID, value: buildPhoneResetFrame().buffer }
+  oldRead.callback(req)
+  oldWrite.callback(req)
+  old.subscribeConnectStateChange.callback({ state: 0 })
+  oldRead.fail(null, 99)
+  assert.equal(env.events.length, count, 'no stale response even when native server object is reused')
+  assert.equal(server.isServiceReady(), true)
+  assert.equal(server.isConnected(), true)
+  assert.equal(server.lastError(), '')
+  server.close()
+  oldWrite.fail(null, 45)
+  env.advance(REOPEN_AFTER_MS * 2)
+  assert.equal(server.stage(), 'stopped')
+  assert.equal(env.getAdvertiseCount(), 2)
+})
+
+test('failed 20-byte reads and write acknowledgements drop the old session before a bounded reopen', () => {
+  for (const operation of ['read', 'write']) {
+    const env = createFakeBleEnvironment()
+    const gatt = env.ble.BLE.createGattServer()
+    const respond = gatt.sendResponse
+    let failures = 0
+    gatt.sendResponse = resp => {
+      if ((resp.transId === 1 ? 'read' : 'write') === operation && failures < 2) {
+        if (++failures === 1) return false
+        throw new Error('response rejected')
+      }
+      return respond(resp)
+    }
+    const server = createBleMailboxServer(env)
+    server.start()
+    for (let i = 0; i < 2; i++) {
+      const ack = env.phoneWrite(buildPhoneResetFrame())
+      if (operation === 'read') {
+        assert.ok(ack)
+        server.sendJson({ type: 'hello', id: 'test' })
+        assert.equal(env.phoneRead(), null)
+      } else {
+        assert.equal(ack, null)
+      }
+      assert.equal(server.isConnected(), false)
+      assert.equal(server.stage(), operation + '_response_failed')
+      assert.equal(server.isServiceReady(), i === 0, 'give a transient failure one fresh attempt')
+    }
+    env.advance(REOPEN_AFTER_MS)
+    assert.equal(server.isServiceReady(), true)
+    assert.ok(env.phoneWrite(buildPhoneResetFrame()))
+    assert.equal(env.phoneRead()[0], TYPE_WATCH_IDLE)
+    assert.equal(server.isConnected(), true)
+    server.close()
+  }
+})
+
+test('trace distinguishes a received reset from the first accepted read once per handshake', () => {
+  const env = createFakeBleEnvironment()
+  const lines = []
+  const server = createBleMailboxServer({ ...env, hooks: { onDiagnostic: line => lines.push(line) } })
+  server.start()
+  env.phoneRead(9, VIVO_HEALTH_CHAR, VIVO_HEALTH_SERVICE)
+  env.phoneWrite(buildPhoneResetFrame())
+  assert.deepEqual(lines, ['蓝牙服务已就绪', '收到手机重置'])
+  env.phoneRead()
+  env.phoneRead()
+  env.phoneWrite(buildPhoneResetFrame())
+  env.phoneRead()
+  assert.deepEqual(lines.slice(2), ['已提交首读应答', '收到手机重置', '已提交首读应答'])
+  server.close()
+})
+
+test('a failed background subscription waits for foreground and a quick reopen supersedes deferred close', () => {
+  const env = createFakeBleEnvironment()
+  const gatt = env.ble.BLE.createGattServer()
+  const subscribe = gatt.subscribeCharacteristicWrite
+  let fail
+  gatt.subscribeCharacteristicWrite = opts => {
+    fail = opts.fail
+    subscribe(opts)
+  }
+  const server = createBleMailboxServer(env)
+  server.start()
+  server.prepareExit()
+  fail(null, 12)
+  env.advance(REOPEN_AFTER_MS * 2)
+  assert.equal(server.isServiceReady(), false)
+  assert.equal(env.getAdvertiseCount(), 1)
+  assert.equal(server.resumeForeground(), true)
+  fail(null, 13)
+  assert.equal(server.pulseReconnect(), true)
+  env.advance(1)
+  assert.ok(env.phoneWrite(buildPhoneResetFrame()))
+  assert.equal(server.isConnected(), true)
+  assert.equal(env.getAdvertiseCount(), 3)
+  server.close()
+})
+
+test('one successful response clears the streak and writes without a requested acknowledgement stay valid', () => {
+  const env = createFakeBleEnvironment()
+  const gatt = env.ble.BLE.createGattServer()
+  const respond = gatt.sendResponse
+  const server = createBleMailboxServer(env)
+  server.start()
+  for (let i = 0; i < 3; i++) {
+    gatt.sendResponse = () => false
+    assert.equal(env.phoneWrite(buildPhoneResetFrame()), null)
+    assert.equal(server.isServiceReady(), true)
+    assert.equal(server.isConnected(), false)
+    assert.equal(env.phoneWrite(buildPhoneResetFrame(), 4, false), null)
+    assert.equal(server.isConnected(), true)
+    gatt.sendResponse = respond
+    assert.ok(env.phoneWrite(buildPhoneResetFrame()))
+  }
+  server.close()
+})
+
 test('watchdog recovers failed addService and re-advertises after idle and disconnect', () => {
   const env = createFakeBleEnvironment({ failAddCount: 1 })
   const server = createBleMailboxServer({

@@ -75,6 +75,9 @@ export function createWatchAppSession(onRender, hostHooks) {
     ble: bluetooth,
     allowDynamicMtu: false,
     hooks: {
+      onDiagnostic: function (line) {
+        if (controller) controller.recordDiagnostic(line)
+      },
       onMessage: function (text) {
         if (controller) controller.onPhoneMessage(text)
       },
