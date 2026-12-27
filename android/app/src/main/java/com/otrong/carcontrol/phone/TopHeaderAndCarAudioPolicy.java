@@ -217,6 +217,28 @@ final class TopHeaderAndCarAudioPolicy {
         return 0xFFFFFFFF;
     }
 
+    static boolean isCombinedHeaderBellVisible(HealthSummary summary, int unreadNoticeBadgeCount) {
+        return (summary != null && summary.visible()) || unreadNoticeBadgeCount > 0;
+    }
+
+    static String combinedHeaderBadgeText(HealthSummary summary, int unreadNoticeBadgeCount) {
+        int healthCount = (summary != null && summary.visible()) ? summary.issueCount() : 0;
+        int total = healthCount + Math.max(0, unreadNoticeBadgeCount);
+        return total > 0 ? String.valueOf(total) : "";
+    }
+
+    static String combinedHeaderAccessibilityLabel(HealthSummary summary, int unreadNoticeBadgeCount) {
+        int healthCount = (summary != null && summary.visible()) ? summary.issueCount() : 0;
+        int notices = Math.max(0, unreadNoticeBadgeCount);
+        if (notices > 0 && healthCount > 0) {
+            return "消息与运行提醒：" + notices + " 条未读公告、" + healthCount + " 项运行提醒待处理，点击查看";
+        }
+        if (notices > 0) {
+            return "官方公告：" + notices + " 条未读，点击查看";
+        }
+        return summary == null ? "" : summary.notificationAccessibilityLabel();
+    }
+
     static String ignoreKeyForIssue(HealthIssueKind kind, String officialBrandScope) {
         if (kind == null) return "";
         if (kind == HealthIssueKind.OFFICIAL_APP_BATTERY_RESTRICTED) {
