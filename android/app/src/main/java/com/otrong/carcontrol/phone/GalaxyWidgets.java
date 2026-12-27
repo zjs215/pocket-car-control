@@ -23,7 +23,12 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.RemoteViews;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -323,6 +328,39 @@ class GalaxyWidgets implements BrandAdapter {
         };
     }
 
+    static final long[] COLLECTION_UPDATE_SYNC_DELAYS_MS = {160L, 480L, 1_200L, 2_600L};
+    static final long[] COLLECTION_CLICK_SYNC_DELAYS_MS = {220L, 650L, 1_400L, 2_800L, 4_800L, 7_500L};
+
+    static boolean shouldSyncCollectionOnDescendantInvalidated(
+            boolean inLayoutForScan,
+            boolean hasCollectionSlots,
+            boolean isProgressBar,
+            boolean isContentOrCollectionView) {
+        return !inLayoutForScan && hasCollectionSlots && !isProgressBar && isContentOrCollectionView;
+    }
+
+    static long remainingCollectionFollowUpHorizonMs(long[] delays, int nextIndex) {
+        if (delays == null || nextIndex >= delays.length) return 0L;
+        long total = 0L;
+        for (int i = Math.max(0, nextIndex); i < delays.length; i++) {
+            total += Math.max(0L, delays[i]);
+        }
+        return total;
+    }
+
+    static long[] selectCollectionFollowUpSchedule(
+            long[] activeDelays,
+            int activeNextIndex,
+            long[] candidateDelays,
+            boolean restartFromEvent) {
+        if (candidateDelays == null || candidateDelays.length == 0) return null;
+        long activeRemaining = remainingCollectionFollowUpHorizonMs(activeDelays, activeNextIndex);
+        if (activeRemaining <= 0L) return candidateDelays;
+        if (!restartFromEvent) return null;
+        long candidateHorizon = remainingCollectionFollowUpHorizonMs(candidateDelays, 0);
+        return candidateHorizon >= activeRemaining ? candidateDelays : activeDelays;
+    }
+
     private boolean inLayoutForScan;
 
     final class HostedView extends AppWidgetHostView {
@@ -330,6 +368,10 @@ class GalaxyWidgets implements BrandAdapter {
         private long revision;
         private String lastCollectionSignature = "";
         private boolean collectionSyncPending;
+        private long[] activeFollowUpDelays;
+        private int followUpNextIndex;
+        private final Runnable collectionSyncRunnable = this::runCollectionSync;
+        private final Runnable collectionFollowUpRunnable = this::runCollectionFollowUpStep;
 
         HostedView(Context context) {
             super(context);
@@ -343,6 +385,7 @@ class GalaxyWidgets implements BrandAdapter {
             revision++;
             if (config.hasCollectionSlots()) {
                 scheduleCollectionSync();
+                scheduleCollectionFollowUp(COLLECTION_UPDATE_SYNC_DELAYS_MS, true);
             }
             Card card = cards.get(getAppWidgetId());
             if (card != null && card.view == this) {
@@ -362,31 +405,91 @@ class GalaxyWidgets implements BrandAdapter {
             super.requestLayout();
             if (!inLayoutForScan && config.hasCollectionSlots()) {
                 scheduleCollectionSync();
+                scheduleCollectionFollowUp(COLLECTION_UPDATE_SYNC_DELAYS_MS, false);
             }
+        }
+
+        @Override public void onDescendantInvalidated(View child, View target) {
+            super.onDescendantInvalidated(child, target);
+            boolean isProgressBar = target instanceof ProgressBar;
+            boolean isContentOrCollection = target instanceof ImageView
+                    || target instanceof TextView
+                    || target instanceof AdapterView<?>;
+            if (shouldSyncCollectionOnDescendantInvalidated(
+                    inLayoutForScan, config.hasCollectionSlots(), isProgressBar, isContentOrCollection)) {
+                scheduleCollectionSync();
+            }
+        }
+
+        void scheduleCollectionFollowUp(long[] candidateDelays, boolean restartFromEvent) {
+            if (!config.hasCollectionSlots()) return;
+            long[] chosen = selectCollectionFollowUpSchedule(
+                    activeFollowUpDelays, followUpNextIndex, candidateDelays, restartFromEvent);
+            if (chosen == null) return;
+            main.removeCallbacks(collectionFollowUpRunnable);
+            activeFollowUpDelays = chosen;
+            followUpNextIndex = 0;
+            armNextCollectionFollowUp();
+        }
+
+        private void armNextCollectionFollowUp() {
+            if (activeFollowUpDelays == null || followUpNextIndex >= activeFollowUpDelays.length) {
+                activeFollowUpDelays = null;
+                followUpNextIndex = 0;
+                return;
+            }
+            long delayMs = activeFollowUpDelays[followUpNextIndex++];
+            main.postDelayed(collectionFollowUpRunnable, delayMs);
+        }
+
+        private void runCollectionFollowUpStep() {
+            Card card = cards.get(getAppWidgetId());
+            if (card == null || card.view != this) {
+                activeFollowUpDelays = null;
+                followUpNextIndex = 0;
+                return;
+            }
+            syncCollectionState(card);
+            armNextCollectionFollowUp();
+        }
+
+        void cancelCollectionSync() {
+            collectionSyncPending = false;
+            activeFollowUpDelays = null;
+            followUpNextIndex = 0;
+            main.removeCallbacks(collectionSyncRunnable);
+            main.removeCallbacks(collectionFollowUpRunnable);
         }
 
         private void scheduleCollectionSync() {
             if (collectionSyncPending) return;
             collectionSyncPending = true;
-            main.post(() -> {
-                collectionSyncPending = false;
-                Card card = cards.get(getAppWidgetId());
-                if (card == null || card.view != this || !hasNormalLayout(card)) return;
-                layoutForScan(card);
-                String signature = tree.collectionStateSignature(this);
-                if (signature.equals(lastCollectionSignature)) return;
-                lastCollectionSignature = signature;
-                revision++;
-                long now = System.currentTimeMillis();
-                if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
-                    card.readingDirty = true;
-                    card.dirtyReceivedAt = now;
-                    return;
-                }
-                var push = recordReading(card, now);
-                if (push != null && statusPushListener != null) statusPushListener.accept(push);
-                onChange.accept(card.id);
-            });
+            main.post(collectionSyncRunnable);
+        }
+
+        private void runCollectionSync() {
+            collectionSyncPending = false;
+            Card card = cards.get(getAppWidgetId());
+            if (card == null || card.view != this) return;
+            syncCollectionState(card);
+        }
+
+        private void syncCollectionState(Card card) {
+            if (!hasNormalLayout(card)) return;
+            layoutForScan(card);
+            String signature = tree.collectionStateSignature(this);
+            if (signature.equals(lastCollectionSignature)) return;
+            lastCollectionSignature = signature;
+            revision++;
+            long now = System.currentTimeMillis();
+            if (refresh == null && !isConfiguring() && !immediateParsePolicy.getAsBoolean()) {
+                card.readingDirty = true;
+                card.dirtyReceivedAt = now;
+                return;
+            }
+            var push = recordReading(card, now);
+            if (push != null && statusPushListener != null) statusPushListener.accept(push);
+            onChange.accept(card.id);
         }
     }
 
@@ -537,6 +640,9 @@ class GalaxyWidgets implements BrandAdapter {
                 }
             }
         } else {
+            for (Card card : cards.values()) {
+                card.view.cancelCollectionSync();
+            }
             host.stopListening();
         }
         listening = active;
@@ -619,6 +725,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (configureSession.widgetId() == id) configureSession.clear();
         Card removed = cards.remove(id);
         if (removed == null) return false;
+        removed.view.cancelCollectionSync();
         observedActivityRedirectInSession = false;
         wearCache.clear(id);
         if (refresh != null && refresh.card == removed) finishRefresh("blocked", "车况卡片已移除");
@@ -2631,7 +2738,14 @@ class GalaxyWidgets implements BrandAdapter {
         sawActivityIntentSender = false;
         lastClickTargetKind = ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT;
         try {
-            return WidgetTree.performViewOrAdapterItemClick(targetView);
+            boolean clicked = WidgetTree.performViewOrAdapterItemClick(targetView);
+            if (clicked && config.hasCollectionSlots()) {
+                Card primaryCard = primary();
+                if (primaryCard != null) {
+                    primaryCard.view.scheduleCollectionFollowUp(COLLECTION_CLICK_SYNC_DELAYS_MS, true);
+                }
+            }
+            return clicked;
         } finally {
             allowForegroundLaunchClick = previous;
         }
@@ -2897,12 +3011,22 @@ class GalaxyWidgets implements BrandAdapter {
             } catch (RuntimeException ignored) {
             }
         }
+        if (dispatched && config.hasCollectionSlots()) {
+            card.view.scheduleCollectionFollowUp(COLLECTION_CLICK_SYNC_DELAYS_MS, true);
+        }
         return dispatched;
     }
 
     private void clickRefresh(View button) {
         try {
-            if (!button.performClick()) finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
+            if (!button.performClick()) {
+                finishRefresh("cached", config.name + "卡片刷新按钮暂不可用");
+            } else if (config.hasCollectionSlots()) {
+                Card primaryCard = primary();
+                if (primaryCard != null) {
+                    primaryCard.view.scheduleCollectionFollowUp(COLLECTION_CLICK_SYNC_DELAYS_MS, true);
+                }
+            }
         } catch (RuntimeException unavailable) {
             finishRefresh("cached", config.name + "卡片刷新暂不可用");
         }
@@ -3114,6 +3238,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private void reloadCardView(Card previous, AppWidgetProviderInfo info) {
+        previous.view.cancelCollectionSync();
         int id = previous.id;
         HostedView view = (HostedView) host.createView(context, id, info);
         view.setPadding(0, 0, 0, 0);
@@ -3131,6 +3256,28 @@ class GalaxyWidgets implements BrandAdapter {
         return slotLoading || overlaySettling || slotVisibleWithoutClickTarget;
     }
 
+    private static void forceLayoutAncestorsForScan(View view, View root) {
+        View cur = view;
+        while (cur != null) {
+            cur.forceLayout();
+            if (cur == root) break;
+            cur = cur.getParent() instanceof View parent ? parent : null;
+        }
+    }
+
+    private static void prepareSubtreeForceLayoutForScan(View node, View root) {
+        if (node == null || node.getVisibility() == View.GONE) return;
+        if (node.getWidth() <= 0 || node.getHeight() <= 0 || node.isLayoutRequested()
+                || node instanceof AdapterView<?>) {
+            forceLayoutAncestorsForScan(node, root);
+        }
+        if (node instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                prepareSubtreeForceLayoutForScan(group.getChildAt(i), root);
+            }
+        }
+    }
+
     private void layoutForScan(Card card) {
         if (card.view.getWidth() > 0 && card.view.getHeight() > 0
                 && !card.view.isLayoutRequested() && !tree.anyVisibleSlotNeedsLayout(card.view)) {
@@ -3143,6 +3290,8 @@ class GalaxyWidgets implements BrandAdapter {
         int top = card.view.getTop();
         inLayoutForScan = true;
         try {
+            prepareSubtreeForceLayoutForScan(card.view, card.view);
+            card.view.forceLayout();
             card.view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             card.view.layout(left, top, left + width, top + height);
