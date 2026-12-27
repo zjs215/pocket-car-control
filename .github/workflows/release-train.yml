@@ -458,14 +458,23 @@ jobs:
           test -f "${SUM}"
           TITLE="腕上车控 vivo BlueOS 内测版 ${TARGET_VERSION}（构建号 ${VIVO_CODE}）"
           NOTES_FILE="/tmp/vivo-release-notes.md"
-          cat > "${NOTES_FILE}" <<EOF
-          ${TITLE}
-
+          VIVO_CHANGELOG_NOTES="/tmp/vivo-changelog-notes.md"
+          node scripts/lib/release-notes.mjs extract \
+            --file CHANGELOG.md \
+            --channel vivo \
+            --version "${TARGET_VERSION}" \
+            --fallback-title "${TITLE}" \
+            --output "${VIVO_CHANGELOG_NOTES}" >/dev/null
+          {
+            cat "${VIVO_CHANGELOG_NOTES}"
+            echo ""
+            cat <<EOF
           - 标准完整版：\`wrist-car-control-vivo-${TARGET_VERSION}.rpk\`（含 6 款昼夜场景壁纸与表端设置）
           - Lite 轻量流畅版：\`wrist-car-control-vivo-lite-${TARGET_VERSION}.rpk\`（纯色无渐变/无半透明合成、精简 BLE 包体与 VDOM，专为提升低功耗手表滑动与触控帧率打造）
 
           > 隔离预发布通道（prerelease），不写入主 \`latest.json\` / \`updates/latest.json\` / \`installer/latest.json\`。
           EOF
+          } > "${NOTES_FILE}"
           gh release create "${TAG}" "${RPK}" "${RPK_LITE}" "${SUM}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target main \
