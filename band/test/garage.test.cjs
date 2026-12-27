@@ -4287,3 +4287,24 @@ test('home left-swipe and fixed single-page vertical swipe route multi-car drawe
   assert.equal(roundSingle.page.onHomeTouchEnd({ changedTouches: [{ identifier: 6, clientX: 140, clientY: 242 }] }), false)
   assert.equal(roundSingle.page.vehiclePickerOpen, false)
 })
+
+test('promoted find companion li_left renders find icon and flash label instead of sliding door', () => {
+  const link = start()
+  link.hello({ brand: 'FAWVW', brandName: '一汽大众', features: ['confirm', 'cancel', 'refresh'] })
+  link.reply({
+    brand: 'FAWVW',
+    brandName: '一汽大众',
+    brandControls: true,
+    mapped: ['find', 'lock', 'li_left', 'climate'],
+    available: ['find', 'lock', 'li_left', 'climate'],
+    tapActions: ['find', 'li_left'],
+    controlDirections: { lock: 'unlock', climate: 'open' },
+    controlLabels: { find: '鸣笛', li_left: '闪灯' },
+    vehicle: { totalKm: 456, electricPercent: 78, motion: '', updatedAt: 1766750000000, updatedLabel: '12/26 22:05' }
+  })
+  const tiles = Array.from(link.page.displayRows).flatMap(r => [r.first, r.second, r.third]).filter(t => t && t.id)
+  const flashTile = tiles.find(t => t.id === 'li_left')
+  assert.ok(flashTile)
+  assert.equal(flashTile.label, '闪灯')
+  assert.equal(flashTile.icon, '/common/images/find.png')
+})

@@ -825,9 +825,17 @@ final class WatchProtocol {
             case "li_wheel" -> "heat.png";
             case "li_remote" -> "lynk-engine.png";
             case "li_frunk" -> "trunk.png";
+            case "li_left" -> isFindCompanionLabel(lynkLabel) ? "find.png" : "window_open.png";
             default -> "window_open.png";
         };
         return action + ".png";
+    }
+
+    static boolean isFindCompanionLabel(String label) {
+        if (label == null || label.isEmpty()) return false;
+        return label.contains("闪灯") || label.contains("双闪")
+                || label.contains("鸣笛") || label.contains("喇叭")
+                || label.contains("寻车") || label.contains("位置");
     }
 
     static String rangeText(JSONObject vehicle, String key) {

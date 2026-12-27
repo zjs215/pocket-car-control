@@ -1116,13 +1116,17 @@ final class PhoneCockpitCard extends LinearLayout {
         if (slotAction.isWindow() && dir == ControlDirection.CLOSE) {
             return "关窗";
         }
-        if (brand.controls != null && brand.controls.isIconButtons()) {
+        CarAction canonical = brand == null ? slotAction : brand.canonicalControlAction(slotAction);
+        if (brand != null && brand.controls != null && brand.controls.isIconButtons()) {
             String mapped = brand.controls.actionLabels().get(slotAction);
+            if (mapped == null || mapped.trim().isEmpty()) {
+                mapped = brand.controls.actionLabels().get(canonical);
+            }
             if (mapped != null && !mapped.trim().isEmpty()) {
-                return compactActionName(slotAction, mapped.trim());
+                return compactActionName(canonical, mapped.trim());
             }
         }
-        return compactActionName(slotAction, slotAction.label);
+        return compactActionName(canonical, canonical.label);
     }
 
     private static String compactActionName(CarAction action, String fallback) {

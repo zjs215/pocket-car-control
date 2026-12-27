@@ -2119,9 +2119,7 @@ public final class MainActivity extends Activity {
                             String slotLabel = entry.getValue().slotLabel();
                             String actionLabel = !slotLabel.isEmpty()
                                     ? slotLabel
-                                    : (app.brand.controls != null && app.brand.controls.isIconButtons()
-                                            ? app.brand.controls.actionLabels().getOrDefault(entry.getKey(), entry.getKey().label)
-                                            : entry.getKey().label);
+                                    : app.brand.defaultActionLabel(entry.getKey());
                             label = actionLabel + (entry.getValue().ready() ? "" : "（待确认）");
                             break;
                         }
@@ -2445,7 +2443,7 @@ public final class MainActivity extends Activity {
     private String confirmationLabel(CarAction action, BrandAdapter.Control control) {
         BrandAdapter.Target target = control.target();
         if (app.brand != BrandConfig.LYNKCO) {
-            return !control.slotLabel().isEmpty() ? control.slotLabel() : action.label;
+            return !control.slotLabel().isEmpty() ? control.slotLabel() : app.brand.defaultActionLabel(action);
         }
         if (target.isLynkLock()) return "车锁";
         if (target.isLynkWindow()) return "车窗";
@@ -2579,11 +2577,14 @@ public final class MainActivity extends Activity {
         BrandAdapter.Control ctrl = live.get(action);
         boolean ready = ActionRouter.isControlUsableWithStatePolicy(
                 ctrl, app.actions.confirmations.switchStateCheckEnabled());
-        String blockedReason = ctrl == null ? "当前小组件未识别到「" + action.label + "」按钮" : ctrl.blockedReason();
+        String fallbackLabel = ctrl != null && !ctrl.slotLabel().isEmpty()
+                ? ctrl.slotLabel()
+                : app.brand.defaultActionLabel(action);
+        String blockedReason = ctrl == null ? "当前小组件未识别到「" + fallbackLabel + "」按钮" : ctrl.blockedReason();
         onCockpitTileClicked(new PhoneCockpitCard.TileModel(
                 action,
-                action,
-                action.label,
+                app.brand.canonicalControlAction(action),
+                fallbackLabel,
                 ready ? "待确认" : "不可用",
                 ready,
                 false,

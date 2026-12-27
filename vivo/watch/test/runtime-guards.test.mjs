@@ -157,3 +157,10 @@ test('BlueOS Standard and Lite home shells avoid onswipe/@swipe so native right-
     }
   }
 })
+
+test('BlueOS resolves promoted find companion li_left to find glyph while keeping sliding door fallback', () => {
+  assert.equal(resolveActionIcon('li_left', '', '闪灯', false, false), '/common/images/find.png')
+  assert.equal(resolveActionIcon('li_left', '', '鸣笛', false, true), '/common/day-icons/find.png')
+  assert.equal(resolveConfirmIcon('li_left', '', '闪灯', false, false), '/common/images/find.png')
+  assert.equal(resolveActionIcon('li_left', 'open', '左侧滑门', false, false), '/common/images/window_open.png')
+})

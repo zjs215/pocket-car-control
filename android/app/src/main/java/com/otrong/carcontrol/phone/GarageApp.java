@@ -2553,7 +2553,7 @@ public final class GarageApp extends Application {
                     System.currentTimeMillis(), session, state, outDetail);
         }
         if ("prepare".equals(request.type()) && !"confirm".equals(state)) {
-            note("操作暂不可用", request.action().label + " · " + note, true);
+            note("操作暂不可用", brand.defaultActionLabel(request.action()) + " · " + note, true);
         }
         if ("refresh".equals(request.type())) {
             note(note, "手环刷新", !"refreshed".equals(state));
@@ -2760,7 +2760,7 @@ public final class GarageApp extends Application {
                 if (actions.wearFunctionPending(entry.getKey(), entry.getValue())) busy.add(entry.getKey());
             }
         }
-        putControlDisplay(response, controls, brand == BrandConfig.LYNKCO, busy, switchStateCheck);
+        putControlDisplay(response, brand, controls, brand == BrandConfig.LYNKCO, busy, switchStateCheck);
         JSONArray tapActions = new JSONArray();
         for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
             String id = entry.getKey().id;
@@ -2896,14 +2896,26 @@ public final class GarageApp extends Application {
 
     private static void putControlDisplay(JSONObject response, Map<CarAction, BrandAdapter.Control> controls,
                                           boolean lynk, Set<CarAction> busy, boolean switchStateCheck) throws JSONException {
+        putControlDisplay(response, null, controls, lynk, busy, switchStateCheck);
+    }
+
+    static void putControlDisplay(JSONObject response, BrandConfig brand,
+                                          Map<CarAction, BrandAdapter.Control> controls,
+                                          boolean lynk, Set<CarAction> busy, boolean switchStateCheck) throws JSONException {
         JSONArray mapped = new JSONArray();
         JSONObject labels = new JSONObject();
         JSONObject states = new JSONObject();
         for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
-            String id = entry.getKey().id;
+            CarAction action = entry.getKey();
+            String id = action.id;
             BrandAdapter.Control control = entry.getValue();
             mapped.put(id);
-            if (!control.slotLabel().isEmpty()) labels.put(id, control.slotLabel());
+            if (!control.slotLabel().isEmpty()) {
+                labels.put(id, control.slotLabel());
+            } else if (brand != null && brand.canonicalControlAction(action) != action) {
+                String fallbackLabel = brand.defaultActionLabel(action);
+                if (!fallbackLabel.isEmpty()) labels.put(id, fallbackLabel);
+            }
             boolean directionBlocked = !switchStateCheck && isDirectionUnknownBlock(control);
             String state = busy.contains(entry.getKey()) ? "loading" : (directionBlocked ? "" : control.slotState());
             if (!state.isEmpty()) states.put(id, state);

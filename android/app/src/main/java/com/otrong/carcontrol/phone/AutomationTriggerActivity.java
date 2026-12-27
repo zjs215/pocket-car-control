@@ -171,10 +171,11 @@ public final class AutomationTriggerActivity extends Activity {
         boolean usable = selected != null && selected.target() != null
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
+            String fallbackActionLabel = app.brand.defaultActionLabel(check.carAction());
             String reason = (selected != null && !selected.blockedReason().isEmpty())
                     ? selected.blockedReason()
-                    : ("官方小组件未映射「" + check.carAction().label + "」或车况待刷新");
-            app.note(sourceTag + "未执行 · " + check.carAction().label, reason, true);
+                    : ("官方小组件未映射「" + fallbackActionLabel + "」或车况待刷新");
+            app.note(sourceTag + "未执行 · " + fallbackActionLabel, reason, true);
             Toast.makeText(app, sourceTag + "：" + reason, Toast.LENGTH_LONG).show();
             finish();
             return;

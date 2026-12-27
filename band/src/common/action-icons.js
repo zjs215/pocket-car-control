@@ -20,6 +20,9 @@ export function actionIcon(action, direction, lynkLabel, dedicatedUnlock = false
     return '/common/images/' + glyph + '.png'
   }
   if (action.indexOf('li_') === 0) {
+    if (action === 'li_left' && typeof lynkLabel === 'string' && /闪灯|双闪|鸣笛|喇叭|寻车|位置/.test(lynkLabel)) {
+      return '/common/images/find.png'
+    }
     const glyph = { li_remote: 'lynk-engine', li_frunk: 'trunk', li_wheel: 'heat' }[action] || 'window_open'
     return '/common/images/' + glyph + '.png'
   }

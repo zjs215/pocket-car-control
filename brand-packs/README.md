@@ -41,7 +41,7 @@
 - [奇瑞QQ v1](cheryqq-v1.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [赛力斯蓝电 v1](landian-v1.brandpack)
 - [丰云行 v2](fengyunxing-v2.brandpack)
-- [一汽大众 v1](fawvw-v1.brandpack)
+- [一汽大众 v2](fawvw-v2.brandpack)
 - [北京越野 v1](baic-v1.brandpack)
 - [东风风行 v1](forthing-v1.brandpack)
 - [奔腾 v2](bestune-v2.brandpack)
@@ -321,11 +321,11 @@
 - 目标组件：`com.yongyou.widget.LaunchWidget4x2`（`layout_widget4x2_internet_car_on`，兼容 `launch_widget_4x2` / `launch_widget_4x4` / `layout_widget4x4_internet_car_on`）。
 - 真机快照实证：确认激活图标层为 `clickImage1..4T`（`clickImage1..4G` 隐藏），后台直控不拉起官方 App（`foregroundLaunch=false`）；v2 补齐云端动态位图（上锁、解锁、开空调、关空调）`digest16` 指纹识别，并移除 `lockLabels` 中泛化「车锁」以保留单键开闭锁图标方向判断。
 
-## 一汽大众 v1（`fawvw-v1.brandpack`）
+## 一汽大众 v2（`fawvw-v2.brandpack`）
 
 - 对应官方 APK：`一汽大众` `4.29.1`（`versionCode=20261210`，`com.timanetworks.android.faw.vw.aftermarket.release`），证书 SHA-256：`34a1384ef1a4aa6837069d6147ba5dfd97affc65d0775b7735009a6148ccdbcf`。
 - 目标组件：`com.faw.feature.mosc.business.lovecar.widget.CarWidget2x4Provider`，覆盖 `mdk_meb/mqb/phev/pko_widget_2x4` 与 `mos_cea_meb/mqb/phev_widget_2x4` 多套布局。
-- 试装适配：APK 使用爱加密加固；由于 MDK 与 MOS CEA 复用 `ll_widget_*` 槽位 ID 但对应功能不同，规则同时配置图标名与中文标签（`开锁`/`上锁`/`空调`/`尾箱`/`后备箱`/`通风`），待真机实测确认。
+- 真机快照实证（v2）：确认 MOS CEA 单键「车锁」状态图标 `cea_ic_widget_locked`（闭锁图标）表示车辆当前已闭锁、点击执行解锁（`unlock`），`cea_ic_widget_unlock`（开锁图标）表示车辆当前未闭锁、点击执行上锁（`lock`），同时保留 MDK 分体双锁键 `ic_mdk_widget_unlock`（开锁）+ `ic_mdk_widget_locked`（上锁）；清理 `openLabels` 中性名词对空调/尾箱/通风在途开关图标的遮蔽，并补齐寻车鸣笛/喇叭与闪灯双槽共存标签识别（后台广播直控 `foregroundLaunch=false`）。
 
 ## 北京越野 v1（`baic-v1.brandpack`）
 

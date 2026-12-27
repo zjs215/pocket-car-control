@@ -69,9 +69,11 @@ final class ControlDispatches<T> {
             return CarAction.ENGINE.id;
         }
         if (action == CarAction.LI_LEFT
-                && ("闪灯".equals(slotLabel) || "鸣笛".equals(slotLabel) || "寻车".equals(slotLabel)
-                        || "闪灯鸣笛".equals(slotLabel) || "车辆位置".equals(slotLabel)
-                        || (target != null && (target.title().contains("闪灯") || target.title().contains("鸣笛")
+                && ("闪灯".equals(slotLabel) || "双闪".equals(slotLabel)
+                        || "鸣笛".equals(slotLabel) || "喇叭".equals(slotLabel)
+                        || "寻车".equals(slotLabel) || "闪灯鸣笛".equals(slotLabel) || "车辆位置".equals(slotLabel)
+                        || (target != null && (target.title().contains("闪灯") || target.title().contains("双闪")
+                                || target.title().contains("鸣笛") || target.title().contains("喇叭")
                                 || target.title().contains("寻车") || target.title().contains("位置"))))) {
             return CarAction.FIND.id;
         }

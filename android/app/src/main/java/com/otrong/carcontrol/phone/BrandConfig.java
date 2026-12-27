@@ -285,8 +285,14 @@ final class BrandConfig {
 
     boolean hasCollectionSlots() { return slotModels.stream().anyMatch(Slot::isCollectionItem); }
 
+    boolean explicitlyDeclaresControlAction(CarAction action) {
+        if (action == null || controls == null) return false;
+        if (controls.actionLabels().containsKey(action)) return true;
+        return controls.isLiAuto() && controls.labels().containsValue(action);
+    }
+
     CarAction canonicalControlAction(CarAction action) {
-        if (action == null || controls == null || controls.actionLabels().containsKey(action)) {
+        if (action == null || controls == null || explicitlyDeclaresControlAction(action)) {
             return action;
         }
         return switch (action) {
@@ -298,6 +304,22 @@ final class BrandConfig {
             case LI_LEFT -> CarAction.FIND;
             default -> action;
         };
+    }
+
+    String defaultActionLabel(CarAction action) {
+        if (action == null) return "";
+        CarAction canonical = canonicalControlAction(action);
+        if (controls != null && controls.isIconButtons()) {
+            String mapped = controls.actionLabels().get(action);
+            if (mapped != null && !mapped.trim().isEmpty()) {
+                return vehicleType().sanitizeActionLabel(canonical, mapped.trim());
+            }
+            String canonicalMapped = controls.actionLabels().get(canonical);
+            if (canonicalMapped != null && !canonicalMapped.trim().isEmpty()) {
+                return vehicleType().sanitizeActionLabel(canonical, canonicalMapped.trim());
+            }
+        }
+        return vehicleType().sanitizeActionLabel(canonical, canonical.label);
     }
 
     Slot slot(String container) {

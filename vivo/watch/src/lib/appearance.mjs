@@ -127,6 +127,9 @@ function baseGlyphForAction(action, direction, lynkLabel, dedicatedUnlock) {
     return Object.prototype.hasOwnProperty.call(LYNK_ICONS, lynkLabel) ? LYNK_ICONS[lynkLabel] : 'settings'
   }
   if (typeof action === 'string' && action.indexOf('li_') === 0) {
+    if (action === 'li_left' && typeof lynkLabel === 'string' && /闪灯|双闪|鸣笛|喇叭|寻车|位置/.test(lynkLabel)) {
+      return 'find'
+    }
     const map = { li_remote: 'lynk-engine', li_frunk: 'trunk', li_wheel: 'heat' }
     return map[action] || 'window_open'
   }
