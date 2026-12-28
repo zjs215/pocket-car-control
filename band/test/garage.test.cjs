@@ -4357,3 +4357,110 @@ test('promoted find companion li_left renders find icon and flash label instead 
   assert.equal(flashTile.label, '闪灯')
   assert.equal(flashTile.icon, '/common/images/find.png')
 })
+
+test('blocked execute_ack never enters controlPending sync state, preserves short controlNotice, and extends toast duration (FB-261228-GBSS)', () => {
+  const fixture = hapticsFixture()
+  const link = start(fixture)
+  link.hello({
+    brand: 'BAOJUN',
+    brandName: '宝骏汽车+',
+    features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+  })
+  const baseReply = {
+    brand: 'BAOJUN',
+    brandName: '宝骏汽车+',
+    brandControls: true,
+    mapped: ['lock', 'climate', 'find'],
+    available: ['lock', 'climate', 'find'],
+    tapActions: ['find'],
+    controlDirections: { lock: 'lock', climate: 'open' },
+    vehicle: { totalKm: 410, electricPercent: 82, motion: '已解锁', updatedAt: 1766850000000, updatedLabel: '12:00' }
+  }
+  link.reply(baseReply)
+  link.page.select('lock')
+  link.reply({
+    ...baseReply,
+    status: 'confirm',
+    action: 'lock',
+    token: 'a'.repeat(36),
+    message: '关闭车锁'
+  })
+  fixture.pulses.length = 0
+  link.page.execute()
+  assert.equal(link.page.toastText, '正在发送「关闭车锁」…')
+  const execId = link.sent.at(-1).data.id
+
+  // Phone returns execute_ack(status='blocked') when foregroundLaunch switch is off
+  link.receive({
+    v: 1,
+    type: 'execute_ack',
+    id: execId,
+    status: 'blocked',
+    message: '该操作会跳转宝骏汽车+前台执行，请在授权确认中开启「允许跳转官方 App 执行」'
+  })
+
+  // Must NOT enter pending/syncing state or wipe available buttons
+  assert.equal(link.page.controlPending, false)
+  assert.notEqual(link.page.refreshText, '同步中…')
+  assert.deepEqual(Array.from(link.page.available), ['lock', 'climate', 'find'])
+  assert.equal(link.page.controlNotice, '未发送：请在手机开启允许跳转官方 App')
+  assert.match(link.page.toastText, /^未发送：/)
+  assert.match(link.page.toastText, /允许跳转官方 App 执行/)
+
+  // Failure double-pulse haptics (2nd pulse after 200ms)
+  link.advance(200)
+  assert.equal(fixture.pulses.length >= 2, true)
+
+  // Immediate post-ack status reply without controlNotice must NOT wipe sticky blocked notice or toast
+  assert.equal(link.sent.at(-1).data.type, 'status')
+  link.reply(baseReply)
+  assert.equal(link.page.controlPending, false)
+  assert.equal(link.page.controlNotice, '未发送：请在手机开启允许跳转官方 App')
+  assert.match(link.page.toastText, /^未发送：/)
+
+  // Blocked toast stays readable past normal 2800ms duration and clears after 5200ms
+  link.advance(2800)
+  assert.match(link.page.toastText, /^未发送：/)
+  assert.equal(link.page.controlNotice, '未发送：请在手机开启允许跳转官方 App')
+  link.advance(2300)
+  assert.equal(link.page.toastText, '')
+  assert.equal(link.page.blockedNoticeSticky, '')
+})
+
+test('blocked prepare reply for foreground-required brand never opens confirm dialog and keeps extended toast', () => {
+  const link = start()
+  link.hello({
+    brand: 'BAOJUN',
+    brandName: '宝骏汽车+',
+    features: ['confirm', 'cancel', 'refresh', 'compact_execute_ack']
+  })
+  const baseReply = {
+    brand: 'BAOJUN',
+    brandName: '宝骏汽车+',
+    brandControls: true,
+    mapped: ['lock', 'find'],
+    available: ['lock', 'find'],
+    tapActions: ['find'],
+    controlDirections: { lock: 'lock' },
+    vehicle: { totalKm: 410, electricPercent: 82, motion: '已解锁', updatedAt: 1766850000000, updatedLabel: '12:00' }
+  }
+  link.reply(baseReply)
+  link.page.select('lock')
+  assert.equal(link.sent.at(-1).data.type, 'prepare')
+
+  link.reply({
+    ...baseReply,
+    status: 'blocked',
+    message: '未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」'
+  })
+  assert.equal(link.page.confirmTitle, '')
+  assert.equal(link.page.confirmToken, '')
+  assert.equal(link.page.controlPending, false)
+  assert.equal(link.page.toastText, '未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」')
+
+  // Remains visible past normal 2800ms toast TTL
+  link.advance(3000)
+  assert.equal(link.page.toastText, '未发送：需跳宝骏汽车+执行，请在手机开启「允许跳转官方 App 执行」')
+  link.advance(2300)
+  assert.equal(link.page.toastText, '')
+})

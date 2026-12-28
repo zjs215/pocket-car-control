@@ -49,6 +49,23 @@ const CONNECT_WAIT_INTERVAL_MS = 400
 const CONTROL_STATUS_INTERVAL_MS = 1500
 const PHONE_CONFIRM_INTERVAL_MS = 2500
 const TOAST_DURATION_MS = 2800
+const BLOCKED_TOAST_DURATION_MS = 5200
+
+function summarizeBlockedControlNotice(message) {
+  const raw = typeof message === 'string' ? message.trim() : ''
+  if (!raw) return '未发送：操作被拦截，请在手机核对'
+  if (/允许跳转官方\s*App|前台执行/.test(raw)) {
+    return '未发送：请在手机开启允许跳转官方 App'
+  }
+  const body = raw.replace(/^未发送[：:\s]*/, '')
+  return '未发送：' + (body.length > 20 ? body.slice(0, 20) + '…' : body)
+}
+
+function formatBlockedReceiptToast(message) {
+  const raw = typeof message === 'string' ? message.trim() : ''
+  if (!raw) return '未发送：操作被拦截，请在手机核对'
+  return /^未发送[：:\s]/.test(raw) ? raw : ('未发送：' + raw)
+}
 const PROTOCOL = 1
 const MIN_PHONE_APP = '0.1.14'
 const COMPACT_EXECUTE_ACK = 'compact_execute_ack'
@@ -768,6 +785,7 @@ export function createGaragePage(options = {}) {
     this.available = []
     this.mapped = []
     this.controlNotice = ''
+    this.blockedNoticeSticky = ''
     this.blockedControls = {}
     this.cachedVehicle = false
     this.lockUnlocked = false
@@ -2465,11 +2483,12 @@ export function createGaragePage(options = {}) {
     return this.features === null ? typeof feature === 'string' : this.features.indexOf(feature || type) >= 0
   },
 
-  showToast(message) {
+  showToast(message, durationMs = TOAST_DURATION_MS) {
     if (!this.visible || !message) return
     this.clearToast()
     this.toastText = message
-    this.toastTimer = setTimeout(() => this.clearToast(), TOAST_DURATION_MS)
+    const ttl = typeof durationMs === 'number' && durationMs > 0 ? durationMs : TOAST_DURATION_MS
+    this.toastTimer = setTimeout(() => this.clearToast(), ttl)
   },
 
   clearToast() {
@@ -2477,6 +2496,7 @@ export function createGaragePage(options = {}) {
     this.toastTimer = null
     this.toastText = ''
     this.receiptShowing = false
+    this.blockedNoticeSticky = ''
   },
 
   showExecutionReceipt(status, message, command = '') {
@@ -2485,11 +2505,14 @@ export function createGaragePage(options = {}) {
       text = command ? '已发送「' + command + '」' : '指令已发送'
     } else if (status === 'unknown') {
       text = (text ? text + '，' : '') + '结果待核对，请在' + this.brandName() + ' App 查看'
+    } else if (status === 'blocked') {
+      text = formatBlockedReceiptToast(text)
     }
     if (status === WAITING_UNLOCK_FEATURE && text) {
       text = text + '（右滑/返回可取消）'
     }
-    this.showToast(text)
+    const duration = status === 'blocked' ? BLOCKED_TOAST_DURATION_MS : TOAST_DURATION_MS
+    this.showToast(text, duration)
     this.receiptShowing = !!text
     if (status === 'dispatched' || status === WAITING_UNLOCK_FEATURE) this.vibrateShort()
     else this.vibrateFailure()
@@ -3082,8 +3105,9 @@ export function createGaragePage(options = {}) {
         && (action.indexOf('lynk_') === 0
           || (this.switchStateCheck && (needsDirection(action, this.controlDirectionsSupported, this.tapActions) || action === 'lock' && this.cachedVehicle)))) {
       const reason = this.blockedControls[action]
+      const serverNotice = this.blockedNoticeSticky && this.controlNotice === this.blockedNoticeSticky ? '' : this.controlNotice
       const notice = this.controlDirectionsSupported || action === 'lock'
-        ? this.controlNotice || (typeof reason === 'string' && reason) || '请刷新车况，核对按钮状态'
+        ? serverNotice || (typeof reason === 'string' && reason) || this.controlNotice || '请刷新车况，核对按钮状态'
         : '请更新手机端后使用此项车控'
       this.showToast(notice)
       this.vibrateFailure()
@@ -3474,6 +3498,17 @@ export function createGaragePage(options = {}) {
       this.recordEvent('recv', request, 'execute_ack:' + reply.status)
       this.clearRequest()
       this.clearConfirmation()
+      if (reply.status === 'blocked') {
+        const shortNotice = summarizeBlockedControlNotice(reply.message)
+        this.controlPending = false
+        this.statusOnly = true
+        this.showExecutionReceipt('blocked', reply.message, command)
+        this.blockedNoticeSticky = shortNotice
+        this.controlNotice = shortNotice
+        this.updateRows()
+        this.syncStatus()
+        return
+      }
       this.controlPending = true
       this.controlNotice = ''
       this.available = []
@@ -3590,9 +3625,19 @@ export function createGaragePage(options = {}) {
     this.phoneConfirmation = reply.phoneConfirmation === true
     const previousNotice = this.controlNotice
     const wasControlPending = this.controlPending
-    this.controlNotice = typeof reply.controlNotice === 'string' ? reply.controlNotice : ''
+    const incomingNotice = typeof reply.controlNotice === 'string' ? reply.controlNotice : ''
+    const nextPending = reply.controlPending === true || this.phoneConfirmation
+    if (incomingNotice || nextPending || (request.type === 'execute' && reply.status !== 'blocked')) {
+      this.blockedNoticeSticky = ''
+      this.controlNotice = incomingNotice
+    } else if (request.type === 'status' && this.receiptShowing && this.blockedNoticeSticky) {
+      this.controlNotice = this.blockedNoticeSticky
+    } else {
+      this.blockedNoticeSticky = ''
+      this.controlNotice = ''
+    }
     this.blockedControls = reply.blocked && typeof reply.blocked === 'object' ? reply.blocked : {}
-    this.controlPending = reply.controlPending === true || this.phoneConfirmation
+    this.controlPending = nextPending
     if (this.phoneConfirmation) this.controlNotice = '请在手机确认' + this.brandName() + '操作'
     const externalBrand = !['GALAXY', 'LYNKCO', 'GEELY', 'ZEEKR'].includes(this.brand)
     const forBrand = ids => knownActions(ids).filter(id => {
@@ -3707,6 +3752,11 @@ export function createGaragePage(options = {}) {
       if (reply.status === WAITING_UNLOCK_FEATURE) this.armWaitingUnlockCancel(request.token, reply.remainingMs, reply.queueId)
       else this.clearWaitingUnlockCancel()
       this.showExecutionReceipt(reply.status, reply.status === 'unknown' ? '' : reply.message, command)
+      if (reply.status === 'blocked') {
+        const shortNotice = summarizeBlockedControlNotice(reply.message)
+        this.blockedNoticeSticky = shortNotice
+        this.controlNotice = shortNotice
+      }
     } else if (request.type !== 'status') {
       const dispatched = (request.type === 'execute' && reply.status === 'dispatched')
         || (request.type === 'open_phone' && (reply.status === 'opened' || reply.status === 'notified'))
@@ -3717,7 +3767,9 @@ export function createGaragePage(options = {}) {
       } else if (reply.status === 'confirm' && (directionChanged || lynkTargetUnavailable)) {
         message = '按钮状态已变化，请重新选择'
       }
-      this.showToast(typeof message === 'string' ? message : '')
+      const duration = (request.type === 'prepare' || request.type === 'execute') && reply.status === 'blocked'
+        ? BLOCKED_TOAST_DURATION_MS : TOAST_DURATION_MS
+      this.showToast(typeof message === 'string' ? message : '', duration)
       if (dispatched) this.vibrateShort()
       else if (request.type === 'prepare' || request.type === 'execute') this.vibrateFailure()
     } else if ((!this.receiptShowing || this.phoneConfirmation)
