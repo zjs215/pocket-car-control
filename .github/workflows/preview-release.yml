@@ -1,0 +1,443 @@
+name: Preview Channel Release & Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '操作模式 (publish-preview = 签发预览版 RC, promote-preview = 原包零重编一键转正, withdraw-preview = 10秒熔断撤回)'
+        required: true
+        default: 'publish-preview'
+        type: choice
+        options:
+          - publish-preview
+          - promote-preview
+          - withdraw-preview
+      target_version:
+        description: 'publish-preview 必填：目标三段版本号（如 1.1.2，包内保持纯 X.Y.Z）'
+        required: false
+        default: ''
+        type: string
+      rc_number:
+        description: 'publish-preview 可选：指定 RC 序号（如 1；留空自动取已有最大 rc + 1）'
+        required: false
+        default: ''
+        type: string
+      channels:
+        description: 'publish-preview 目标通道（phone,wear,installer）或 withdraw-preview 撤回范围（all / phone / wear / installer）'
+        required: false
+        default: 'phone,wear'
+        type: string
+      rc_tags:
+        description: 'promote-preview 必填：待原包转正的已验证 RC 标签（如 phone-v1.1.2-rc.2,wear-v1.1.2-rc.1）'
+        required: false
+        default: ''
+        type: string
+      min_installer_code:
+        description: 'publish-preview 可选：最低兼容安装助手 versionCode（默认 102）'
+        required: false
+        default: '102'
+        type: string
+      known_risks:
+        description: 'publish-preview 可选：本期预览重点验证项与注意事项（在安装助手琥珀色横幅展示）'
+        required: false
+        default: ''
+        type: string
+      notes:
+        description: '发布说明或撤回原因（留空在 publish/promote 时自动提取或复用 RC 说明）'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: '安全演练开关（默认 true：仅输出校验计划，不构建、不发版、不修改线上清单）'
+        required: false
+        default: true
+        type: boolean
+      confirm_release:
+        description: '正式执行确认口令（dry_run=false 时必填 CONFIRM 或目标标签名）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: pocket-car-preview-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      plan_json: ${{ steps.eval.outputs.plan_json }}
+      mode: ${{ steps.eval.outputs.mode }}
+      dry_run: ${{ steps.eval.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch GitHub Releases and main CI status
+        id: preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -s 'add // []' > artifacts/releases.json
+          CONCLUSION="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "unknown"' || echo "unknown")"
+          if [[ "${CONCLUSION}" == "success" ]]; then
+            echo "main_ci_ok=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "main_ci_ok=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Evaluate Preview Channel plan and guards
+        id: eval
+        shell: bash
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_TARGET_VERSION: ${{ inputs.target_version }}
+          INPUT_RC_NUMBER: ${{ inputs.rc_number }}
+          INPUT_CHANNELS: ${{ inputs.channels }}
+          INPUT_RC_TAGS: ${{ inputs.rc_tags }}
+          INPUT_MIN_INSTALLER_CODE: ${{ inputs.min_installer_code }}
+          INPUT_KNOWN_RISKS: ${{ inputs.known_risks }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          INPUT_CONFIRM: ${{ inputs.confirm_release }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAIN_CI_OK: ${{ steps.preflight.outputs.main_ci_ok }}
+          RELEASES_JSON_PATH: artifacts/releases.json
+        run: node scripts/lib/preview-release.mjs plan
+
+  publish-or-promote:
+    needs: plan
+    if: needs.plan.outputs.dry_run == 'false' && needs.plan.outputs.mode != 'withdraw-preview'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: band/package-lock.json
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android platform
+        shell: pwsh
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Restore official release signing credentials (publish-preview)
+        if: needs.plan.outputs.mode == 'publish-preview'
+        shell: pwsh
+        env:
+          PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
+          P12_B64: ${{ secrets.COMPANION_P12_BASE64 }}
+          CERT_PEM: ${{ secrets.COMPANION_CERT_PEM }}
+          KEY_PEM: ${{ secrets.COMPANION_KEY_PEM }}
+          KEYSTORE_PASS: ${{ secrets.COMPANION_KEYSTORE_PASSWORD }}
+          V3_P12_B64: ${{ secrets.COMPANION_V3_P12_BASE64 }}
+          V3_KEYSTORE_PASS: ${{ secrets.COMPANION_V3_KEYSTORE_PASSWORD }}
+          V3_KEY_ALIAS: ${{ secrets.COMPANION_V3_KEY_ALIAS }}
+          V3_LINEAGE_B64: ${{ secrets.COMPANION_SIGNING_LINEAGE_BASE64 }}
+          INST_P12_B64: ${{ secrets.INSTALLER_P12_BASE64 }}
+          INST_KEYSTORE_PASS: ${{ secrets.INSTALLER_KEYSTORE_PASSWORD }}
+          INST_KEY_ALIAS: ${{ secrets.INSTALLER_KEY_ALIAS }}
+          INST_STORE_TYPE: ${{ secrets.INSTALLER_STORE_TYPE }}
+        run: |
+          $plan = $env:PLAN_JSON | ConvertFrom-Json
+          $needsCompanion = (@($plan.channels) -contains 'phone') -or (@($plan.channels) -contains 'wear')
+          $needsInstaller = (@($plan.channels) -contains 'installer')
+
+          if ($needsCompanion) {
+            if ([string]::IsNullOrWhiteSpace($env:P12_B64) -or
+                [string]::IsNullOrWhiteSpace($env:CERT_PEM) -or
+                [string]::IsNullOrWhiteSpace($env:KEY_PEM) -or
+                [string]::IsNullOrWhiteSpace($env:KEYSTORE_PASS) -or
+                [string]::IsNullOrWhiteSpace($env:V3_P12_B64) -or
+                [string]::IsNullOrWhiteSpace($env:V3_KEYSTORE_PASS) -or
+                [string]::IsNullOrWhiteSpace($env:V3_KEY_ALIAS) -or
+                [string]::IsNullOrWhiteSpace($env:V3_LINEAGE_B64)) {
+              throw '缺少正式签名或 APK v3 轮换 Secrets，拒绝签发预览版。'
+            }
+            New-Item -ItemType Directory -Force -Path '.local', 'band/sign/debug' | Out-Null
+            [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion.p12'), [Convert]::FromBase64String($env:P12_B64.Trim()))
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/certificate.pem'), $env:CERT_PEM, (New-Object Text.UTF8Encoding($false)))
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/private.pem'), $env:KEY_PEM, (New-Object Text.UTF8Encoding($false)))
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/signing.properties'), ('password=' + $env:KEYSTORE_PASS.Trim()), [Text.Encoding]::ASCII)
+            Copy-Item -LiteralPath '.local/certificate.pem', '.local/private.pem' -Destination 'band/sign/debug' -Force
+            [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion-v3.p12'), [Convert]::FromBase64String($env:V3_P12_B64.Trim()))
+            [IO.File]::WriteAllBytes((Join-Path $PWD '.local/companion.lineage'), [Convert]::FromBase64String($env:V3_LINEAGE_B64.Trim()))
+            $v3Props = @(
+              'storeType=PKCS12',
+              "alias=$($env:V3_KEY_ALIAS.Trim())",
+              "password=$($env:V3_KEYSTORE_PASS.Trim())",
+              "keyPassword=$($env:V3_KEYSTORE_PASS.Trim())"
+            ) -join "`n"
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/companion-v3-signing.properties'), $v3Props, [Text.Encoding]::ASCII)
+
+            $releaseCfg = Get-Content -LiteralPath 'brand-packs/release-app-links.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+            $allowed = @($releaseCfg.sha256CertFingerprints | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() })
+            $pem = Get-Content -LiteralPath '.local/certificate.pem' -Raw -Encoding UTF8
+            $der = [Convert]::FromBase64String(($pem -replace '-----BEGIN CERTIFICATE-----', '' -replace '-----END CERTIFICATE-----', '' -replace '\s', ''))
+            $sha = [Security.Cryptography.SHA256]::Create()
+            $actualFp = [BitConverter]::ToString($sha.ComputeHash($der)).Replace('-', ':').ToUpperInvariant()
+            if ($allowed -notcontains $actualFp) {
+              throw "签名证书 SHA-256 指纹 ($actualFp) 与正式发布白名单不匹配！"
+            }
+          }
+
+          if ($needsInstaller -or (![string]::IsNullOrWhiteSpace($env:INST_P12_B64) -and ![string]::IsNullOrWhiteSpace($env:INST_KEYSTORE_PASS))) {
+            if ([string]::IsNullOrWhiteSpace($env:INST_P12_B64) -or [string]::IsNullOrWhiteSpace($env:INST_KEYSTORE_PASS)) {
+              throw '发布 installer 预览版需要配置 INSTALLER_P12_BASE64 与 INSTALLER_KEYSTORE_PASSWORD。'
+            }
+            New-Item -ItemType Directory -Force -Path '.local' | Out-Null
+            $alias = if ([string]::IsNullOrWhiteSpace($env:INST_KEY_ALIAS)) { 'androiddebugkey' } else { $env:INST_KEY_ALIAS.Trim() }
+            $storeType = if ([string]::IsNullOrWhiteSpace($env:INST_STORE_TYPE)) { 'PKCS12' } else { $env:INST_STORE_TYPE.Trim() }
+            [IO.File]::WriteAllBytes((Join-Path $PWD '.local/installer.p12'), [Convert]::FromBase64String($env:INST_P12_B64.Trim()))
+            $instProps = @(
+              "storeType=$storeType",
+              "alias=$alias",
+              "password=$($env:INST_KEYSTORE_PASS.Trim())",
+              "keyPassword=$($env:INST_KEYSTORE_PASS.Trim())"
+            ) -join "`n"
+            [IO.File]::WriteAllText((Join-Path $PWD '.local/installer-signing.properties'), $instProps, [Text.Encoding]::ASCII)
+          }
+
+      - name: Build, verify, and publish Preview RC (publish-preview)
+        if: needs.plan.outputs.mode == 'publish-preview'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          $plan = $env:PLAN_JSON | ConvertFrom-Json
+          foreach ($item in $plan.items) {
+            & node scripts/lib/preview-release.mjs apply-bump $item.channel $item.version $item.versionCode
+            if ($LASTEXITCODE -ne 0) { throw "Failed to bump version files for $($item.channel)" }
+          }
+
+          $includeInstaller = (@($plan.channels) -contains 'installer')
+          $needsCompanion = (@($plan.channels) -contains 'phone') -or (@($plan.channels) -contains 'wear')
+          if ($includeInstaller) {
+            if ($needsCompanion) {
+              powershell -ExecutionPolicy Bypass -File ./scripts/build.ps1 -FailOnSizeBudget -IncludeInstaller -RequireV3Rotation
+            } else {
+              powershell -ExecutionPolicy Bypass -File ./scripts/build.ps1 -FailOnSizeBudget -IncludeInstaller
+            }
+          } else {
+            powershell -ExecutionPolicy Bypass -File ./scripts/build.ps1 -FailOnSizeBudget -RequireV3Rotation
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Preview build failed.' }
+
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/apksigner.bat'
+          if (!(Test-Path -LiteralPath $apksigner)) { $apksigner = 'apksigner' }
+          $brandPackPaths = @(& ./scripts/Get-ActiveBrandPacks.ps1 | ForEach-Object { $_.PackPath })
+
+          foreach ($item in $plan.items) {
+            $stage = Join-Path $PWD "artifacts/preview-upload-$($item.channel)"
+            if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+            switch ($item.channel) {
+              'phone' {
+                & $apksigner verify --verbose --min-sdk-version 21 'android/app/build/outputs/apk/release/app-release.apk' | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed for phone preview APK.' }
+                Copy-Item 'android/app/build/outputs/apk/release/app-release.apk' (Join-Path $stage 'pocket-car-control.apk')
+                Copy-Item -LiteralPath $brandPackPaths -Destination $stage
+                $title = "口袋车控 $($item.version) 预览版 $($item.badge)（构建号 #$($item.versionCode)）"
+              }
+              'wear' {
+                & $apksigner verify --verbose --min-sdk-version 21 'android/watch/build/outputs/apk/release/watch-release.apk' | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed for watch preview APK.' }
+                $velaDir = "artifacts/v$($item.version)"
+                Copy-Item (Join-Path $velaDir 'wrist-car-control-watch.apk'), (Join-Path $velaDir 'wrist-car-control.rpk'), (Join-Path $velaDir 'wrist-car-control-lite.rpk') $stage
+                $title = "腕上车控 $($item.version) 预览版 $($item.badge)（构建号 #$($item.versionCode)）"
+              }
+              'installer' {
+                $instApk = "artifacts/installer-v$($item.version)/wrist-car-control-installer.apk"
+                & $apksigner verify --verbose $instApk | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed for installer preview APK.' }
+                Copy-Item -LiteralPath $instApk -Destination $stage
+                $title = "车控安装助手 $($item.version) 预览版 $($item.badge)（构建号 #$($item.versionCode)）"
+              }
+            }
+
+            $files = Get-ChildItem -LiteralPath $stage -File | Sort-Object Name
+            $sums = foreach ($f in $files) {
+              '{0}  {1}' -f (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+            }
+            [IO.File]::WriteAllLines((Join-Path $stage 'SHA256SUMS.txt'), $sums, [Text.Encoding]::ASCII)
+
+            $notesRaw = $env:CUSTOM_NOTES.Trim()
+            if (!$notesRaw) {
+              $notesRaw = "$title`n- 预览尝鲜通道构建（与正式版同签名，支持后续免卸载平滑升级正式版）"
+            }
+            $metaObj = [ordered]@{
+              schema = 1
+              channel = $item.channel
+              target_version = $item.version
+              version_code = [int]$item.versionCode
+              preview_seq = [int]$item.rcNumber
+              preview_badge = $item.badge
+              min_installer_code = [int]$item.minInstallerCode
+              known_risks = [string]$item.knownRisks
+              withdrawn = $false
+            }
+            $metaComment = "<!-- pcc-preview-meta: $($metaObj | ConvertTo-Json -Compress) -->"
+            $notesFile = Join-Path $PWD "artifacts/PREVIEW-NOTES-$($item.channel).md"
+            [IO.File]::WriteAllText($notesFile, "$notesRaw`n`n$metaComment`n", (New-Object Text.UTF8Encoding($false)))
+
+            $uploadFiles = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object { $_.FullName })
+            $createArgs = @('release', 'create', $item.tag) + $uploadFiles + @(
+              '--repo', $env:GITHUB_REPOSITORY,
+              '--target', 'main',
+              '--title', $title,
+              '--notes-file', $notesFile,
+              '--prerelease',
+              '--latest=false'
+            )
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create Preview GitHub Release $($item.tag)" }
+          }
+
+          gh workflow run release-cf.yml --repo $env:GITHUB_REPOSITORY --ref main
+
+      - name: Promote verified RC binaries byte-for-byte to Stable (promote-preview)
+        if: needs.plan.outputs.mode == 'promote-preview'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          $plan = $env:PLAN_JSON | ConvertFrom-Json
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/apksigner.bat'
+          $aapt = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/aapt.exe'
+          if (!(Test-Path -LiteralPath $apksigner)) { $apksigner = 'apksigner' }
+          if (!(Test-Path -LiteralPath $aapt)) { $aapt = 'aapt' }
+
+          $releaseCfg = Get-Content -LiteralPath 'brand-packs/release-app-links.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $allowedHex = @($releaseCfg.sha256CertFingerprints | ForEach-Object { ([string]$_).Replace(':', '').Trim().ToLowerInvariant() })
+
+          foreach ($item in $plan.items) {
+            $dir = Join-Path $PWD "artifacts/promote-$($item.channel)"
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+            gh release download $item.tag --repo $env:GITHUB_REPOSITORY --dir $dir
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download RC release $($item.tag)" }
+
+            & node scripts/lib/preview-release.mjs verify-promote-dir $dir $item.channel
+            if ($LASTEXITCODE -ne 0) { throw "SHA256SUMS verification failed for $($item.tag)" }
+
+            foreach ($apkFile in (Get-ChildItem -LiteralPath $dir -Filter '*.apk' -File)) {
+              $certOut = (& $apksigner verify --verbose --print-certs $apkFile.FullName 2>&1 | Out-String)
+              if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed for $($apkFile.Name)" }
+              if ($item.channel -ne 'installer') {
+                $matchedFp = $false
+                foreach ($fp in $allowedHex) {
+                  if ($certOut.ToLowerInvariant().Contains($fp)) { $matchedFp = $true; break }
+                }
+                if (!$matchedFp) { throw "APK $($apkFile.Name) certificate does not match official release whitelist!" }
+              }
+              $badging = (& $aapt dump badging $apkFile.FullName 2>&1 | Out-String)
+              if ($badging -notmatch "versionName='$([regex]::Escape($item.version))'") {
+                throw "APK $($apkFile.Name) internal versionName does not match $($item.version)"
+              }
+            }
+
+            $codeSuffix = if ($item.versionCode -gt 0) { "（构建号 $($item.versionCode)）" } else { '' }
+            $stableTitle = switch ($item.channel) {
+              'phone' { "口袋车控 $($item.version)$codeSuffix" }
+              'wear' { "腕上车控 $($item.version)$codeSuffix" }
+              'installer' { "车控安装助手 $($item.version)$codeSuffix" }
+            }
+            $bodyText = $env:CUSTOM_NOTES.Trim()
+            if (!$bodyText) { $bodyText = [string]$item.cleanBody }
+            if (!$bodyText) { $bodyText = $stableTitle }
+            $notesFile = Join-Path $PWD "artifacts/PROMOTE-NOTES-$($item.channel).md"
+            [IO.File]::WriteAllText($notesFile, $bodyText, (New-Object Text.UTF8Encoding($false)))
+
+            $uploadFiles = @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object { $_.FullName })
+            $createArgs = @('release', 'create', $item.stableTag) + $uploadFiles + @(
+              '--repo', $env:GITHUB_REPOSITORY,
+              '--target', 'main',
+              '--title', $stableTitle,
+              '--notes-file', $notesFile,
+              '--latest=false'
+            )
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to publish promoted stable release $($item.stableTag)" }
+          }
+
+          gh workflow run release-cf.yml --repo $env:GITHUB_REPOSITORY --ref main
+
+  withdraw:
+    needs: plan
+    if: needs.plan.outputs.dry_run == 'false' && needs.plan.outputs.mode == 'withdraw-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Mark targeted Preview RCs withdrawn and trigger 10s mirror circuit-breaker
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
+        run: |
+          set -euo pipefail
+          node - << 'EOF'
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
+          import { extractPreviewMetadata, composePreviewReleaseBody } from './scripts/lib/preview-release.mjs';
+
+          const plan = JSON.parse(process.env.PLAN_JSON);
+          const repo = process.env.GITHUB_REPOSITORY;
+          for (const tag of plan.targetedTags) {
+            const raw = execFileSync('gh', ['api', `repos/${repo}/releases/tags/${tag}`], { encoding: 'utf8' });
+            const rel = JSON.parse(raw);
+            const meta = extractPreviewMetadata(rel);
+            const nextBody = composePreviewReleaseBody(meta.cleanBody, {
+              channel: meta.channel,
+              targetVersion: meta.version,
+              versionCode: meta.versionCode,
+              previewSeq: meta.previewSeq,
+              previewBadge: meta.previewBadge,
+              minInstallerCode: meta.minInstallerCode,
+              knownRisks: meta.knownRisks,
+              withdrawn: true,
+              withdrawReason: plan.reason || 'withdrawn via preview-release workflow',
+            });
+            fs.writeFileSync('/tmp/withdrawn-notes.md', nextBody, 'utf8');
+            execFileSync('gh', ['release', 'edit', tag, '--repo', repo, '--notes-file', '/tmp/withdrawn-notes.md'], { stdio: 'inherit' });
+          }
+          EOF
+
+          WITHDRAW_ALL="$(jq -r '.withdrawAll' <<< "${PLAN_JSON}")"
+          CHANNELS_CSV="$(jq -r '.channels | join(",")' <<< "${PLAN_JSON}")"
+          if [[ "${WITHDRAW_ALL}" == "true" ]]; then
+            gh workflow run release-cf.yml --repo "${GITHUB_REPOSITORY}" --ref main -f preview_active=false
+          else
+            gh workflow run release-cf.yml --repo "${GITHUB_REPOSITORY}" --ref main -f withdraw_channels="${CHANNELS_CSV}"
+          fi
