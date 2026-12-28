@@ -214,7 +214,7 @@ jobs:
             if ([string]::IsNullOrWhiteSpace($pTag)) { continue }
             $pDir = "artifacts/$pTag"
             New-Item -ItemType Directory -Force -Path $pDir | Out-Null
-            gh release download $pTag --repo $repo --dir $pDir --pattern '*.apk' --pattern '*.rpk' --pattern 'SHA256SUMS.txt'
+            gh release download $pTag --repo $repo --dir $pDir --pattern '*.apk' --pattern '*.rpk' --pattern '*.brandpack' --pattern 'SHA256SUMS.txt'
             if ($LASTEXITCODE -ne 0) { throw "Preview asset download failed for $pTag." }
             $pMetaObj = $activePreview.metaByTag.$pTag
             if ($pMetaObj) {
