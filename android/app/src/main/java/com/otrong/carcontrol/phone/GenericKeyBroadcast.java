@@ -178,7 +178,7 @@ final class GenericKeyBroadcast {
             state = GalaxyProximity.ScanState.PAUSED;
             error = allBondedMatches.size() >= 2
                     ? "检测到多个同前缀已配对设备，请在钥匙配置中点选确认本车以启用息屏扫描"
-                    : "前缀模式尚未捕获广播特征，请亮屏靠近车辆一次以自动学习息屏过滤特征";
+                    : "前缀模式尚未锁定本车特征，请在车旁打开官方 App 连接一次或在钥匙配置中点选绑定本车";
             recordLifecycle(FeedbackDiagnosticProbes.MARKER_SCREEN_OFF_NO_HW_FILTER,
                     "mode=" + currentProfile.matchMode().id + ", name=" + currentProfile.keyName()
                             + (allBondedMatches.size() >= 2 ? ", ambiguousBonded=" + allBondedMatches.size() : ""));
@@ -268,11 +268,12 @@ final class GenericKeyBroadcast {
                     if (liveProfile.isGenericGeelyAutoRule()) {
                         if (result.getRssi() >= GalaxyKeyWakePolicy.GENERIC_AUTO_WAKE_DBM && result.getRssi() < 0) {
                             accepted(at);
-                            key.onUnverifiedGenericAutoDiscovery(run, result, callbackElapsed);
+                            key.onUnverifiedGenericAutoDiscovery(run, result, seenAddress, parsed.name(), callbackElapsed);
                         }
                     } else if (result.getRssi() > -127 && result.getRssi() < 0) {
-                        accepted(at);
-                        key.onUnverifiedCandidateDiscovery(run, result, false, callbackElapsed);
+                        // Unconfirmed prefix/ambiguous beacons cannot feed ranging samples and must
+                        // not pin the scanner in 20s SCAN_MODE_LOW_LATENCY ("快速扫描").
+                        key.onUnverifiedCandidateDiscovery(run, result, seenAddress, parsed.name(), false, callbackElapsed);
                     }
                     return;
                 }

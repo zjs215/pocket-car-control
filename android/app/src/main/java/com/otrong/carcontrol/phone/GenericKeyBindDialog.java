@@ -291,8 +291,11 @@ final class GenericKeyBindDialog {
                                     : ((hit.bonded() || hit.companionBonded()) ? "（本机已配对）" : ""));
                     GenericKeyProfile enrichedPreview = enrichDraftFromUniqueCandidate(
                             draft, sortedCandidates(draft.address()));
-                    livePreview.setText("实时校验：已命中「" + hit.displayTitle("未命名蓝牙设备") + "」" + sig
-                            + (adapter.hasScreenOffHardwareNote() && enrichedPreview.hasScreenOffHardwareFilter() ? " · 息屏硬件过滤已就绪" : ""));
+                    String filterNote = needsExplicitCandidateSelectionWarning(draft, enrichedPreview)
+                            ? " · 尚未锁定本车 MAC，请点击上方设备确认本车，否则不会参与测距"
+                            : (adapter.hasScreenOffHardwareNote() && enrichedPreview.hasScreenOffHardwareFilter()
+                                    ? " · 息屏硬件过滤已就绪" : "");
+                    livePreview.setText("实时校验：已命中「" + hit.displayTitle("未命名蓝牙设备") + "」" + sig + filterNote);
                 } else if (adapter.requiresMacAddress()) {
                     livePreview.setText("实时校验：MAC 地址有效，可直接保存并绑定");
                 } else if (draft.hasScreenOffHardwareFilter()) {
@@ -490,6 +493,13 @@ final class GenericKeyBindDialog {
                 addr.isEmpty() ? "" : (confirmedAddresses.isEmpty() ? addr : confirmedAddresses),
                 selectedCarAudioAddress,
                 selectedCarAudioName);
+    }
+
+    static boolean needsExplicitCandidateSelectionWarning(GenericKeyProfile draft, GenericKeyProfile enrichedPreview) {
+        return draft != null
+                && draft.matchMode() == GenericKeyProfile.MatchMode.NAME_PREFIX
+                && !draft.hasScreenOffHardwareFilter()
+                && (enrichedPreview == null || !enrichedPreview.hasScreenOffHardwareFilter());
     }
 
     static GenericKeyProfile enrichDraftFromUniqueCandidate(

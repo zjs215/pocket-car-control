@@ -143,6 +143,7 @@ public final class GalaxyProximityService extends Service {
     private long lastScanCallbackAtMs;
     private long lastAcceptedBroadcastAtMs;
     private long lastConnectedSampleAtMs;
+    private long lastHomeStatusPublishAtMs = -1L;
     private long lastScanRestartAtMs;
     private int consecutiveStaleRestarts;
     private long scanRetryAtMs;
@@ -1143,11 +1144,19 @@ public final class GalaxyProximityService extends Service {
             approachReaccelerated = true;
         }
         runtime.observeVerifiedKeySample(engine, rssi, at);
-        if (runtime.arbiter.home()) return;
+        if (runtime.arbiter.home()) {
+            if (firstSample || lastHomeStatusPublishAtMs < 0L
+                    || now - lastHomeStatusPublishAtMs >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                lastHomeStatusPublishAtMs = now;
+                showStatus(runtime.arbiter.status());
+            }
+            return;
+        }
         quickNoticeRssi.receive(rssi, at, now);
         if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT && at >= washSampleFloor && quickNoticeRssi.sustainedFarAt(now)) {
             app.washMode.departed();
             washPhase = 0;
+        lastHomeStatusPublishAtMs = -1L;
             requestEvaluation();
         }
         if (source == SampleSource.BROADCAST) {
@@ -1747,7 +1756,15 @@ public final class GalaxyProximityService extends Service {
             updateWakeLock(false, false, lastEvaluatedAt);
             updateScanNotice(runtime.arbiter.status());
             showStatus(runtime.arbiter.status());
-            scheduleEvaluation(now, GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS);
+            boolean liveLink = hasLiveKeyLink();
+            boolean connActive = connectedRssi != null && connectedRssi.connected();
+            long connPollMs = connectedRssi != null ? connectedRssi.currentPollIntervalMs() : -1L;
+            long handshakeDelayMs = (connectedRssi != null && connectedRssi.measuring())
+                    ? connectedRssi.remainingNonPassiveHandshakeDelayMs(lastEvaluatedAt) : -1L;
+            long homeDelay = GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                    GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS, true,
+                    liveLink, connActive, connPollMs, handshakeDelayMs);
+            scheduleEvaluation(now, homeDelay);
             return;
         }
         if (passiveStandby) {

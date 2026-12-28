@@ -181,6 +181,30 @@ final class GalaxyConnectedRssi {
         return Math.max(250L, remainTimeout);
     }
 
+    /**
+     * Exposes remaining settle, retry, or connect-timeout delay for any non-passive
+     * ({@code autoConnect == false}) GATT ranging handshake (both external-link ranging and
+     * {@code DIRECT_FAST} probing). Always returns {@code -1L} in {@code PASSIVE_STANDBY}
+     * ({@code autoConnect == true}) or once already connected.
+     */
+    long remainingNonPassiveHandshakeDelayMs(long nowElapsedMs) {
+        if (autoConnect || connected) return -1L;
+        if (gatt == null) {
+            if (probeMode && authRejectBackoffUntil > nowElapsedMs) return -1L;
+            if (!probeMode && readySince >= 0L && nowElapsedMs >= readySince
+                    && (nowElapsedMs - readySince) < READY_SETTLE_MS) {
+                return Math.max(250L, READY_SETTLE_MS - (nowElapsedMs - readySince));
+            }
+            return nextAttemptAt > nowElapsedMs ? Math.max(250L, nextAttemptAt - nowElapsedMs) : -1L;
+        }
+        long timeoutMs = probeMode ? PROBE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+        return Math.max(250L, (connectAt + timeoutMs) - nowElapsedMs);
+    }
+
+    boolean hasAuthRejectBackoff(long nowElapsedMs) {
+        return probeMode && authRejectBackoffUntil > nowElapsedMs;
+    }
+
     boolean connected() { return connected; }
     long connectedSinceMs() { return connected ? connectedSinceMs : -1L; }
     boolean measuring() { return gatt != null; }

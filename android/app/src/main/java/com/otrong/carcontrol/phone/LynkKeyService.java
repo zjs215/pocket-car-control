@@ -474,6 +474,12 @@ public final class LynkKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+        boolean connRssiActive = sameVehicle && connectedRssi != null && connectedRssi.connected();
+        long connPollMs = connectedRssi != null ? connectedRssi.currentPollIntervalMs() : -1L;
+        long handshakeDelayMs = (sameVehicle && connectedRssi != null)
+                ? connectedRssi.remainingNonPassiveHandshakeDelayMs(nowElapsed) : -1L;
+        delay = GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                delay, runtime.arbiter.home(), sameVehicle, connRssiActive, connPollMs, handshakeDelayMs);
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.home() && !passiveStandby) {
             delay = runtime.cabin.tickDelay(nowElapsed, delay, connectedRssi != null && connectedRssi.measuring());
         }
@@ -555,7 +561,13 @@ public final class LynkKeyService extends Service {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, rssi, at);
-            if (runtime.arbiter.home()) return;
+            if (runtime.arbiter.home()) {
+                if (lastBroadcastUi < 0 || now - lastBroadcastUi >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                    lastBroadcastUi = now;
+                    publishStatus(now);
+                }
+                return;
+            }
             receiveQuickNoticeSample(CONNECTION, rssi, at, now);
                 if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
                     && manualDispatchSeq == app.actions.nonProximityDispatchSeq()
@@ -607,7 +619,13 @@ public final class LynkKeyService extends Service {
             runtime.arbiter.sample("BEACON", sample.rssi(), choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(),
                     sample.atElapsedMs(), now);
         }
-        if (runtime.arbiter.home()) return;
+        if (runtime.arbiter.home()) {
+            if (lastBroadcastUi < 0 || now - lastBroadcastUi >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                lastBroadcastUi = now;
+                publishStatus(now);
+            }
+            return;
+        }
         receiveQuickNoticeSample(BEACON, sample.rssi(), sample.atElapsedMs(), now);
         if (!runtime.cabin.saving()) broadcast.requestFastScan(sample.atElapsedMs());
         engine.syncUnlockSelection(profiles.selectionRevision());
@@ -1018,8 +1036,9 @@ public final class LynkKeyService extends Service {
         } else if (sameVehicle) {
             status = "已核对本车，等待连接态距离信号";
         } else {
+            String idleWait = screenOn ? "正在监测中，等待本车钥匙连接" : "息屏监测中，等待本车钥匙连接";
             status = app.lynkKey.cardState() == LynkKeyAutomation.CardState.LOADING
-                    ? "等待顶部小组件加载车辆信息" : (waitingReason.isEmpty() ? "息屏监测中，等待本车钥匙连接" : waitingReason);
+                    ? "等待顶部小组件加载车辆信息" : (waitingReason.isEmpty() ? idleWait : waitingReason);
         }
         if (app.washMode.blocked()) status = "洗车已结束 · 确认远离后恢复靠近解锁";
         else if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.status().isEmpty()) status = runtime.arbiter.status();
@@ -1035,6 +1054,10 @@ public final class LynkKeyService extends Service {
                 .append(sameVehicle ? "已检测到本车蓝牙连接" : "等待已核对的本车连接");
         String carAudioDetail = runtime.carAudioBindingDetailLine(app.lynkKey.carAudioAddress());
         if (!carAudioDetail.isEmpty()) details.append('\n').append(carAudioDetail);
+        if (!fresh && sameVehicle && connectedRssi != null
+                && connectedRssi.measuring() && !connectedRssi.connected()) {
+            details.append("\n连接态测距 · ").append(connectedRssi.status());
+        }
         if (!broadcast.error().isEmpty()) details.append('\n').append(broadcast.error());
         var effective = display.effectiveUnlockProfile();
         if (run.unlock() && effective != null && !effective.equals(choice)) {
