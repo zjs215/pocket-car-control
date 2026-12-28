@@ -183,7 +183,11 @@ final class PhoneCockpitCard extends LinearLayout {
         }
     }
 
-    record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {}
+    record EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel, boolean hasPercent) {
+        EnergyBarModel(String kindLabel, String valueLabel, int percent, boolean fuel) {
+            this(kindLabel, valueLabel, percent, fuel, true);
+        }
+    }
 
     record TileModel(
             CarAction slotAction,
@@ -868,8 +872,6 @@ final class PhoneCockpitCard extends LinearLayout {
             WearDialConfig.HeroMetric heroMetric,
             VehicleType vehicleType) {
         boolean twoWheel = vehicleType == VehicleType.TWO_WHEEL;
-        Integer effectiveTotalKm = WearDialConfig.effectiveTotalKm(
-                status.totalKm(), status.electricKm(), twoWheel ? null : status.fuelKm());
         List<EnergyBarModel> bars = new ArrayList<>(2);
         boolean shouldShowElectricBar = twoWheel
                 ? status.electricPercent() != null
@@ -888,11 +890,9 @@ final class PhoneCockpitCard extends LinearLayout {
             } else {
                 value = twoWheel ? (status.electricPercent() + "% · 续航 —") : (status.electricPercent() + "%");
             }
-            // Two-wheel safety redline: when battery SOC is absent, track fill stays 0 (NEVER estimate/fake 50%).
-            int pct = status.electricPercent() != null
-                    ? clampPercent(status.electricPercent())
-                    : (twoWheel ? 0 : estimateRangePercent(status.electricKm(), effectiveTotalKm));
-            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false));
+            boolean hasElectricPercent = status.electricPercent() != null;
+            int pct = hasElectricPercent ? clampPercent(status.electricPercent()) : 0;
+            bars.add(new EnergyBarModel(twoWheel ? "电量与续航" : "纯电", value, pct, false, hasElectricPercent));
         }
         if (!twoWheel && (status.fuelKm() != null || status.fuelPercent() != null)) {
             String value;
@@ -903,10 +903,9 @@ final class PhoneCockpitCard extends LinearLayout {
             } else {
                 value = status.fuelPercent() + "%";
             }
-            int pct = status.fuelPercent() != null
-                    ? clampPercent(status.fuelPercent())
-                    : estimateRangePercent(status.fuelKm(), effectiveTotalKm);
-            bars.add(new EnergyBarModel("燃油", value, pct, true));
+            boolean hasFuelPercent = status.fuelPercent() != null;
+            int pct = hasFuelPercent ? clampPercent(status.fuelPercent()) : 0;
+            bars.add(new EnergyBarModel("燃油", value, pct, true, hasFuelPercent));
         }
         return List.copyOf(bars);
     }
@@ -1266,13 +1265,6 @@ final class PhoneCockpitCard extends LinearLayout {
         return Math.max(0, Math.min(100, pct));
     }
 
-    private static int estimateRangePercent(Integer partKm, Integer totalKm) {
-        if (partKm == null || partKm <= 0) return 0;
-        if (totalKm != null && totalKm > 0) {
-            return clampPercent(Math.round((partKm * 100f) / Math.max(partKm, totalKm)));
-        }
-        return clampPercent(Math.round((partKm * 100f) / 500f));
-    }
 
     /**
      * Computes symmetric 2/3-column row sizes for arbitrary control tile counts without dropping
@@ -2834,10 +2826,12 @@ final class PhoneCockpitCard extends LinearLayout {
             header.addView(valView, new LayoutParams(-2, -2));
             col.addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            EnergyTrackView track = new EnergyTrackView(getContext(), bar.percent(), bar.fuel(), day);
-            LayoutParams trackLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(6));
-            trackLp.topMargin = ui.dp(6);
-            col.addView(track, trackLp);
+            if (bar.hasPercent()) {
+                EnergyTrackView track = new EnergyTrackView(getContext(), bar.percent(), bar.fuel(), day);
+                LayoutParams trackLp = new LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(6));
+                trackLp.topMargin = ui.dp(6);
+                col.addView(track, trackLp);
+            }
 
             LayoutParams colLp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) colLp.setMarginStart(ui.dp(8));
