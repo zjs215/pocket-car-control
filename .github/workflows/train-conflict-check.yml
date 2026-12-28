@@ -1,0 +1,211 @@
+name: Train conflict check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Stacked dry-run merge check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main baseline
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run stacked trial merge for ready-for-train PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - << 'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          SUMMARY_PATH = os.environ.get("GITHUB_STEP_SUMMARY", "")
+          LABEL = "ready-for-train"
+          EXCLUDED_PRS = {72, 446}
+
+
+          def run(cmd, check=True):
+              return subprocess.run(
+                  cmd,
+                  text=True,
+                  capture_output=True,
+                  check=check,
+              )
+
+
+          def write_summary(lines):
+              text = "\n".join(lines) + "\n"
+              print(text)
+              if SUMMARY_PATH:
+                  with open(SUMMARY_PATH, "a", encoding="utf-8") as fh:
+                      fh.write(text)
+
+
+          def main():
+              run(["git", "config", "user.name", "train-conflict-check[bot]"])
+              run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"])
+
+              base_sha = run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+              base_full = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+
+              # Create a disposable local branch for stacked dry-run merges (never pushed).
+              run(["git", "checkout", "-B", "train-dry-run", base_full])
+
+              pr_proc = run([
+                  "gh", "pr", "list",
+                  "--repo", REPO,
+                  "--state", "open",
+                  "--label", LABEL,
+                  "--limit", "100",
+                  "--json", "number,title,headRefName,headRefOid,baseRefName,isDraft,url",
+              ])
+              raw_prs = json.loads(pr_proc.stdout or "[]")
+
+              eligible = []
+              skipped = []
+              for pr in raw_prs:
+                  num = int(pr["number"])
+                  if num in EXCLUDED_PRS:
+                      skipped.append((pr, "红线排除 PR"))
+                  elif pr.get("isDraft"):
+                      skipped.append((pr, "Draft 挂起"))
+                  elif pr.get("baseRefName") != "main":
+                      skipped.append((pr, f"目标分支非 main ({pr.get('baseRefName')})"))
+                  else:
+                      eligible.append(pr)
+
+              eligible.sort(key=lambda item: int(item["number"]))
+
+              lines = [
+                  f"## 发版列车叠加试合并冲突预警（`{LABEL}`）",
+                  "",
+                  f"- 基线：`main` @ `{base_sha}`",
+                  f"- 纳入试合并：{len(eligible)} 个 PR（按 PR 编号升序叠加，纯只读试合并、不自动 push/merge）",
+              ]
+              if skipped:
+                  skipped_desc = "、".join(f"#{p['number']}（{reason}）" for p, reason in skipped)
+                  lines.append(f"- 已跳过：{skipped_desc}")
+              lines.append("")
+
+              if not eligible:
+                  lines.append(f"> 当前无带 `{LABEL}` 标签的非 Draft OPEN PR（已排除 `#72`、`#446`），无需试合并，检查通过。")
+                  write_summary(lines)
+                  return 0
+
+              results = []
+              conflicts = []
+              merged_nums = []
+
+              for pr in eligible:
+                  num = int(pr["number"])
+                  branch = pr.get("headRefName", "")
+                  sha = (pr.get("headRefOid") or "")[:8]
+                  url = pr.get("url", "")
+                  title = (pr.get("title") or "").replace("|", "\\|")
+
+                  fetch_res = run(
+                      ["git", "fetch", "--no-tags", "origin", f"refs/pull/{num}/head:refs/remotes/origin/pr-{num}"],
+                      check=False,
+                  )
+                  if fetch_res.returncode != 0:
+                      err = (fetch_res.stderr or fetch_res.stdout).strip().splitlines()[-1] if (fetch_res.stderr or fetch_res.stdout).strip() else "fetch 失败"
+                      results.append((num, url, branch, sha, "❌ 拉取失败", err))
+                      conflicts.append({"number": num, "branch": branch, "sha": sha, "title": title, "files": [], "error": err})
+                      continue
+
+                  merge_res = run(
+                      ["git", "merge", "--no-commit", "--no-ff", f"refs/remotes/origin/pr-{num}"],
+                      check=False,
+                  )
+                  if merge_res.returncode == 0:
+                      # Commit locally on the disposable dry-run branch so the next PR stacks on top.
+                      commit_res = run(
+                          ["git", "commit", "--allow-empty", "--no-verify", "-m", f"dry-run: stack PR #{num}"],
+                          check=False,
+                      )
+                      if commit_res.returncode != 0:
+                          run(["git", "merge", "--abort"], check=False)
+                          err = (commit_res.stderr or commit_res.stdout).strip() or "本地试合并提交失败"
+                          results.append((num, url, branch, sha, "❌ 失败", err))
+                          conflicts.append({"number": num, "branch": branch, "sha": sha, "title": title, "files": [], "error": err})
+                      else:
+                          merged_nums.append(num)
+                          results.append((num, url, branch, sha, "✅ 零冲突", f"已叠加至试合并栈（{len(merged_nums)} 个）"))
+                  else:
+                      conflict_files_raw = run(
+                          ["git", "diff", "--name-only", "--diff-filter=U"],
+                          check=False,
+                      ).stdout.strip()
+                      conflict_files = [f for f in conflict_files_raw.splitlines() if f.strip()]
+                      run(["git", "merge", "--abort"], check=False)
+                      if conflict_files:
+                          detail = f"冲突文件（{len(conflict_files)}）：" + ", ".join(f"`{f}`" for f in conflict_files)
+                      else:
+                          msg = (merge_res.stderr or merge_res.stdout).strip().replace("\n", " ")
+                          detail = msg[:240] or "git merge 失败"
+                      results.append((num, url, branch, sha, "❌ 冲突", detail))
+                      conflicts.append({
+                          "number": num,
+                          "branch": branch,
+                          "sha": sha,
+                          "title": title,
+                          "files": conflict_files,
+                          "error": "" if conflict_files else detail,
+                      })
+
+              lines.extend([
+                  "| PR | 分支 | HEAD | 结果 | 详情 |",
+                  "| :--- | :--- | :--- | :--- | :--- |",
+              ])
+              for num, url, branch, sha, status, detail in results:
+                  link = f"[#{num}]({url})" if url else f"#{num}"
+                  lines.append(f"| {link} | `{branch}` | `{sha}` | {status} | {detail} |")
+              lines.append("")
+
+              if conflicts:
+                  lines.append("### 冲突预警明细")
+                  lines.append("")
+                  for item in conflicts:
+                      lines.append(f"- **PR #{item['number']}** (`{item['branch']}` @ `{item['sha']}`)")
+                      if item["files"]:
+                          for cf in item["files"]:
+                              lines.append(f"  - `{cf}`")
+                      elif item["error"]:
+                          lines.append(f"  - {item['error']}")
+                  lines.append("")
+                  summary_brief = "; ".join(
+                      f"#{c['number']} ({c['branch']}): {', '.join(c['files']) or c['error']}"
+                      for c in conflicts
+                  )
+                  print(f"::error title=Train conflict check failed::{summary_brief}")
+                  write_summary(lines)
+                  return 1
+
+              lines.append(f"> 全部 {len(eligible)} 个 PR 叠加试合并零冲突（顺序：{' -> '.join(f'#{n}' for n in merged_nums)}）。")
+              write_summary(lines)
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
