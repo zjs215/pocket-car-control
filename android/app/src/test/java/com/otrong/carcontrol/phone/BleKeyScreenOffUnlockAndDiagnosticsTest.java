@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.le.ScanSettings;
 
 import org.junit.Test;
@@ -554,6 +556,211 @@ public final class BleKeyScreenOffUnlockAndDiagnosticsTest {
         int suspendEnd = engineSrc.indexOf('}', suspendIdx);
         String suspendBody = engineSrc.substring(suspendIdx, suspendEnd);
         assertFalse(suspendBody.contains("clearPocketSuppression"));
+    }
+
+    @Test
+    public void homeSmartWifiExternalConnectedKeyClamps2sPollToKeepSignalFreshAndExitHomeWhileAwayKeeps15s() {
+        // 1. Indoors away from car (no external link, no active connectedRssi, passive whitelist returns -1 handshake):
+        //    15s HOME_TICK_INTERVAL_MS MUST remain completely untouched (PR #360 power discipline).
+        assertEquals(GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                        GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                        true, false, false, 2_000L, -1L));
+
+        // Non-HOME mode passes baseDelayMs straight through untouched
+        assertEquals(GalaxyKeyPowerSavePolicy.IDLE_TICK_INTERVAL_MS,
+                GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                        GalaxyKeyPowerSavePolicy.IDLE_TICK_INTERVAL_MS,
+                        false, true, true, 2_000L, -1L));
+
+        // 2. External key link active during 800ms settle / connect handshake clamps down to handshake delay
+        assertEquals(800L,
+                GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                        GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                        true, true, false, 2_000L, 800L));
+        assertEquals(GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS,
+                GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                        GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                        true, true, false, 2_000L, -1L));
+
+        // 3. Connected RSSI under HOME clamps 15s down to 2_000ms (< 3_000ms Galaxy sampleAgeMs & < 5_000ms APPROACH_MS)
+        long homePollStep = GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                GalaxyKeyPowerSavePolicy.HOME_TICK_INTERVAL_MS,
+                true, true, true, GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS, -1L);
+        assertEquals(2_000L, homePollStep);
+
+        CarProximityEngine galaxyEngine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        GalaxyUnlockProfiles.Choice plan = new GalaxyUnlockProfiles.Choice(
+                "默认解锁", -75, Collections.<GalaxyUnlockProfiles.Period>emptyList());
+        galaxyEngine.syncSettings(1L, 0L);
+        galaxyEngine.syncUnlockSelection(1L);
+
+        NetworkProximityArbiter arbiter = new NetworkProximityArbiter();
+        NetworkSuppressionGate.WifiSnapshot homeWifi =
+                new NetworkSuppressionGate.WifiSnapshot("HomeWiFi", -58, true);
+        arbiter.update(true, homeWifi, true, true, false, 100L);
+        assertTrue(arbiter.home());
+
+        // Stationary samples every 2s keep UI signal fresh (not null / not "等待测距") while still blocking auto-unlock!
+        galaxyEngine.recordSample(new CarTransport.Sample(KEY_MAC, -66, 1_000L, 1_000L, "CONNECTION"),
+                false, true, true, () -> plan);
+        arbiter.sample("CONNECTION", -66, -75, 1_000L, 1_000L);
+        assertTrue(galaxyEngine.sampleFresh(1_000L + homePollStep));
+        assertNotNull(BluetoothKeyDisplay.signal(galaxyEngine, 1_000L + homePollStep, true, true, false));
+        galaxyEngine.recordSample(new CarTransport.Sample(KEY_MAC, -65, 3_000L, 3_000L, "CONNECTION"),
+                false, true, true, () -> plan);
+        arbiter.sample("CONNECTION", -65, -75, 3_000L, 3_000L);
+        assertTrue("Stationary bedroom/garage signal must stay suppressed in HOME", arbiter.home());
+        assertTrue(arbiter.blockUnlock());
+
+        // Walking toward parked car in garage/courtyard (-88 -> -74 -> -68 dBm at 2s intervals) breaks out of HOME!
+        long t0 = 10_000L;
+        int[] walkRssi = new int[]{-88, -74, -68};
+        for (int i = 0; i < walkRssi.length; i++) {
+            long ts = t0 + (i * homePollStep);
+            int dbm = walkRssi[i];
+            galaxyEngine.recordSample(new CarTransport.Sample(KEY_MAC, dbm, ts, ts, "CONNECTION"),
+                    false, true, true, () -> plan);
+            arbiter.sample("CONNECTION", dbm, -75, ts, ts);
+            arbiter.update(true, homeWifi, true, true, false, ts);
+            assertTrue(galaxyEngine.sampleFresh(ts));
+        }
+        assertEquals(NetworkProximityArbiter.State.VEHICLE, arbiter.state());
+        assertFalse(arbiter.home());
+        assertFalse(arbiter.blockUnlock());
+    }
+
+    @Test
+    public void bondedOsHeldBleAndHidKeysAreMergedIntoCarKeyConnectionsWhileInfotainmentAndConsumerDevicesAreExcluded() {
+        // 1. Bonded pure-BLE and BLE HID (Major.PERIPHERAL) keys are admitted
+        assertTrue(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_LE,
+                BluetoothClass.Device.Major.UNCATEGORIZED));
+        assertTrue(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_DUAL,
+                BluetoothClass.Device.Major.PERIPHERAL));
+
+        // 2. Unbonded, Classic-only, Dual-mode infotainment head units (AUDIO_VIDEO or UNCATEGORIZED),
+        //    watches, phones, and computers are strictly excluded
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_NONE,
+                BluetoothDevice.DEVICE_TYPE_LE,
+                BluetoothClass.Device.Major.UNCATEGORIZED));
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_CLASSIC,
+                BluetoothClass.Device.Major.PERIPHERAL));
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_DUAL,
+                BluetoothClass.Device.Major.UNCATEGORIZED));
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_LE,
+                BluetoothClass.Device.Major.AUDIO_VIDEO));
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_LE,
+                BluetoothClass.Device.Major.WEARABLE));
+        assertFalse(CarKeyConnections.isEligibleBondedOsHeldLePeer(
+                BluetoothDevice.BOND_BONDED,
+                BluetoothDevice.DEVICE_TYPE_LE,
+                BluetoothClass.Device.Major.PHONE));
+
+        // 3. Merging deduplicates MACs and lets NAME_PREFIX without saved MAC detect a unique OS-held BLE HID key
+        GalaxyKeyPeer hidKey = new GalaxyKeyPeer(KEY_MAC, "BYD_HAN_9981", true);
+        GalaxyKeyPeer dupKey = new GalaxyKeyPeer("aa:bb:cc:11:22:33", "BYD_HAN_9981", true);
+        List<GalaxyKeyPeer> mergedSingle = CarKeyConnections.mergeConnectedPeers(
+                Collections.<GalaxyKeyPeer>emptyList(),
+                Arrays.asList(hidKey, dupKey));
+        assertEquals(1, mergedSingle.size());
+
+        GenericKeyProfile prefixWithoutMac = new GenericKeyProfile(
+                "", "BYD_", GenericKeyProfile.MatchMode.NAME_PREFIX,
+                "", GenericKeyProfile.NO_MANUFACTURER_ID, "", AUDIO_MAC, "BYD_AUDIO");
+        CarKeyConnections singleSnap = new CarKeyConnections(CarKeyConnections.State.READY, mergedSingle);
+        assertEquals(KEY_MAC,
+                GenericKeyAutomation.selectUniqueConnectedMatchingPeer(prefixWithoutMac, singleSnap, null));
+
+        // Ambiguous dual-connected same-prefix keys still return "" (never cross-car unlock)
+        GalaxyKeyPeer secondHidKey = new GalaxyKeyPeer(KEY_MAC_2, "BYD_SEAL_2204", true);
+        List<GalaxyKeyPeer> mergedDual = CarKeyConnections.mergeConnectedPeers(
+                Collections.singletonList(hidKey),
+                Collections.singletonList(secondHidKey));
+        assertEquals(2, mergedDual.size());
+        CarKeyConnections dualSnap = new CarKeyConnections(CarKeyConnections.State.READY, mergedDual);
+        assertEquals("",
+                GenericKeyAutomation.selectUniqueConnectedMatchingPeer(prefixWithoutMac, dualSnap, null));
+    }
+
+    @Test
+    public void unverifiedCandidateHintAndDialogWarningExplainPrefixWaitingWithoutPinningFastScan() throws IOException {
+        // 1. Actionable status copy for unconfirmed prefix/ambiguous beacons vs Geely_Auto discovery hints
+        GenericKeyAutomation.UnverifiedCandidateHint prefixHint =
+                new GenericKeyAutomation.UnverifiedCandidateHint(KEY_MAC, "BYD_HAN_9981", -64, false, 5_000L);
+        String prefixMsg = GenericKeyAutomation.formatUnverifiedCandidateStatus(prefixHint);
+        assertTrue(prefixMsg.contains("BYD_HAN_9981 · 尾号 22:33 · -64 dBm"));
+        assertTrue(prefixMsg.contains("请打开官方 App 连接或在钥匙配置中点选绑定"));
+
+        GenericKeyAutomation.UnverifiedCandidateHint geelyHint =
+                new GenericKeyAutomation.UnverifiedCandidateHint(KEY_MAC_2, "Geely_Auto", -68, true, 6_000L);
+        String geelyMsg = GenericKeyAutomation.formatUnverifiedCandidateStatus(geelyHint);
+        assertTrue(geelyMsg.contains("Geely_Auto · 尾号 55:66 · -68 dBm"));
+        assertTrue(geelyMsg.contains("请打开吉利 App 连接一次以确认本车"));
+
+        // 2. Bind dialog explicitly warns when a NAME_PREFIX draft matches an unconfirmed candidate without locking MAC
+        GenericKeyProfile prefixOnly = new GenericKeyProfile(
+                "", "BYD_", GenericKeyProfile.MatchMode.NAME_PREFIX,
+                "", GenericKeyProfile.NO_MANUFACTURER_ID, "", "", "");
+        KeySetupAdvisor.MergedBleCandidate unbondedHit = new KeySetupAdvisor.MergedBleCandidate(
+                KEY_MAC, "BYD_HAN_9981", -65, -127, false, false, false,
+                SAMPLE_UUID, 0x0960, KEY_MAC, Collections.<String>emptyList());
+        GenericKeyProfile unenriched = GenericKeyBindDialog.enrichDraftFromUniqueCandidate(
+                prefixOnly, Collections.singletonList(unbondedHit));
+        assertTrue(GenericKeyBindDialog.needsExplicitCandidateSelectionWarning(prefixOnly, unenriched));
+
+        KeySetupAdvisor.MergedBleCandidate bondedHit = new KeySetupAdvisor.MergedBleCandidate(
+                KEY_MAC, "BYD_HAN_9981", -65, -127, false, true, false,
+                SAMPLE_UUID, 0x0960, KEY_MAC, Collections.<String>emptyList());
+        GenericKeyProfile enriched = GenericKeyBindDialog.enrichDraftFromUniqueCandidate(
+                prefixOnly, Collections.singletonList(bondedHit));
+        assertFalse(GenericKeyBindDialog.needsExplicitCandidateSelectionWarning(prefixOnly, enriched));
+
+        // 3. GenericKeyBroadcast must NOT call accepted(at) on non-Geely_Auto DISCOVERY_ONLY beacons
+        File mainDir = resolvePhoneMainDir();
+        String broadcastSrc = readUtf8Java8(new File(mainDir, "GenericKeyBroadcast.java"));
+        int discIdx = broadcastSrc.indexOf("RuntimeAdIdentity.DISCOVERY_ONLY");
+        assertTrue(discIdx > 0);
+        int returnIdx = broadcastSrc.indexOf("return;", discIdx);
+        assertTrue(returnIdx > discIdx);
+        String discBlock = broadcastSrc.substring(discIdx, returnIdx);
+        int elseIdx = discBlock.indexOf("} else if");
+        assertTrue(elseIdx > 0);
+        assertTrue(discBlock.substring(0, elseIdx).contains("accepted(at);"));
+        assertFalse("Non-Geely DISCOVERY_ONLY branch must not request 20s LOW_LATENCY fast scan",
+                discBlock.substring(elseIdx).contains("accepted("));
+    }
+
+    @Test
+    public void threeKeyServicesWireHomeConnectedRangingClampHomeUiPublishAndConnectedRssiDiagnostics() throws IOException {
+        File mainDir = resolvePhoneMainDir();
+        String galaxySrc = readUtf8Java8(new File(mainDir, "GalaxyProximityService.java")).replace("\r\n", "\n");
+        String genericSrc = readUtf8Java8(new File(mainDir, "GenericKeyService.java")).replace("\r\n", "\n");
+        String lynkSrc = readUtf8Java8(new File(mainDir, "LynkKeyService.java")).replace("\r\n", "\n");
+
+        assertTrue(galaxySrc.contains("clampHomeConnectedRangingDelayMs("));
+        assertTrue(genericSrc.contains("clampHomeConnectedRangingDelayMs("));
+        assertTrue(lynkSrc.contains("clampHomeConnectedRangingDelayMs("));
+
+        assertTrue(galaxySrc.contains("if (runtime.arbiter.home()) {\n            if (firstSample || lastHomeStatusPublishAtMs < 0L"));
+        assertTrue(genericSrc.contains("if (runtime.arbiter.home()) {\n                if (lastUiPublishAt < 0L"));
+        assertTrue(lynkSrc.contains("if (runtime.arbiter.home()) {\n            if (lastBroadcastUi < 0"));
+
+        assertTrue(galaxySrc.contains("连接态测距 · "));
+        assertTrue(genericSrc.contains("连接态测距 · "));
+        assertTrue(lynkSrc.contains("连接态测距 · "));
     }
 
     private static File resolvePhoneMainDir() {

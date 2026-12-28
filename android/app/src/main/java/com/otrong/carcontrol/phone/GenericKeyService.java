@@ -509,6 +509,12 @@ public final class GenericKeyService extends Service {
         long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
                 ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
         delay = probePolicy.clampTickDelayMs(delay, probeConnected, nowElapsed, rssiRetryDelayMs);
+        boolean connRssiActive = connectedRssi != null && connectedRssi.connected();
+        long connPollMs = connectedRssi != null ? connectedRssi.currentPollIntervalMs() : -1L;
+        long handshakeDelayMs = (connectedRssi != null && !connectedRssi.autoConnect())
+                ? connectedRssi.remainingNonPassiveHandshakeDelayMs(nowElapsed) : -1L;
+        delay = GalaxyKeyPowerSavePolicy.clampHomeConnectedRangingDelayMs(
+                delay, runtime.arbiter.home(), gattConnected, connRssiActive, connPollMs, handshakeDelayMs);
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.home() && !passiveStandby) {
             delay = runtime.cabin.tickDelay(nowElapsed, delay, connectedRssi != null && connectedRssi.measuring());
         }
@@ -947,7 +953,13 @@ public final class GenericKeyService extends Service {
                     separateLockGuard.observeNearVehiclePresence(runtime.carAudioSustainedForDepartureAt(now));
                 }
             }
-            if (runtime.arbiter.home()) return;
+            if (runtime.arbiter.home()) {
+                if (lastUiPublishAt < 0L || now - lastUiPublishAt >= GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS) {
+                    lastUiPublishAt = now;
+                    publishStatus(now);
+                }
+                return;
+            }
             quickNoticeRssi.receive(sample.rssi(), sample.atElapsedMs(), now);
             if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT
                     && sample.atElapsedMs() >= washSampleFloor
@@ -1517,10 +1529,14 @@ public final class GenericKeyService extends Service {
             status = BluetoothKeyDisplay.distanceStatus(engine, now, run.lock(), unlockInWindow);
         } else if (gattConnected) {
             status = "无感钥匙已连接，等待距离信号";
+        } else if (app.genericKey.cardState() == GenericKeyAutomation.CardState.LOADING) {
+            status = "等待顶部小组件加载车辆信息";
         } else {
-            status = app.genericKey.cardState() == GenericKeyAutomation.CardState.LOADING
-                    ? "等待顶部小组件加载车辆信息"
-                    : "息屏监测中，等待无感钥匙信号";
+            GenericKeyAutomation.UnverifiedCandidateHint candidateHint =
+                    app.genericKey.recentUnverifiedCandidate(now);
+            status = candidateHint != null
+                    ? GenericKeyAutomation.formatUnverifiedCandidateStatus(candidateHint)
+                    : (screenOn ? "正在监测中，等待无感钥匙信号" : "息屏监测中，等待无感钥匙信号");
         }
         if (app.washMode.blocked()) {
             status = "洗车已结束 · 确认远离后恢复靠近解锁";
@@ -1536,6 +1552,11 @@ public final class GenericKeyService extends Service {
         }
         String carAudioDetail = runtime.carAudioBindingDetailLine(app.genericKey.profile().carAudioAddress());
         if (!carAudioDetail.isEmpty()) details.append('\n').append(carAudioDetail);
+        if (!fresh && connectedRssi != null
+                && ((connectedRssi.measuring() && !connectedRssi.connected())
+                        || connectedRssi.hasAuthRejectBackoff(now))) {
+            details.append("\n连接态测距 · ").append(connectedRssi.status());
+        }
         if (!broadcast.error().isEmpty()) {
             details.append('\n').append(broadcast.error());
         }
