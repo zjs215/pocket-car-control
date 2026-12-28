@@ -29,7 +29,7 @@
 | 哪些工作树还有改动、穿戴修复是否已进主干、哪些分支具备清理条件 | [工作树核对](.agents/skills/pocket-car-worktrees/SKILL.md) |
 | 出试装包、仅发手机或穿戴端、更新安装助手、同步官网及镜像 | [构建与发布](.agents/skills/pocket-car-release/SKILL.md) |
 | 接入品牌官方小组件、按钮显示未知、升级后车控授权丢失 | [品牌小组件与授权](.agents/skills/pocket-car-widget/SKILL.md) |
-| 修改或评审手机蓝牙钥匙、熄屏靠近不解锁、离开误锁、行车快扫或下车未恢复 | [蓝牙钥匙回归](.agents/skills/pocket-car-ble-key-test/SKILL.md) |
+| 修改或评审手机无感钥匙（蓝牙钥匙）、熄屏靠近不解锁、离开误锁、行车快扫或下车未恢复 | [无感钥匙回归](.agents/skills/pocket-car-ble-key-test/SKILL.md) |
 | 蓝牙钥匙在时段外扫描、关闭功能后手机仍有后台耗电 | [手机后台耗电](.agents/skills/pocket-car-phone-power/SKILL.md) |
 | 穿戴包已装好却连不上、Watch 与 Vela 自动识别、在线主题同步停住 | [穿戴连接与同步](.agents/skills/pocket-car-wear-sync/SKILL.md) |
 | 圆表或方屏首开闪动、Lite 裁切、亮屏恢复或息屏退出 | [穿戴界面回归](.agents/skills/pocket-car-wear-ui/SKILL.md) |
@@ -38,7 +38,7 @@
 
 ## 交付与验证
 
-- 改动蓝牙钥匙扫描、测距、省电或自动开闭锁逻辑时，按蓝牙钥匙回归技能先记录改前基线，再逐个时点比较。交付时单列新增及遗留的漏触发、误动作与未覆盖场景。
+- 改动无感钥匙的扫描、测距、省电或自动开闭锁逻辑时，按无感钥匙回归技能先记录改前基线，再逐个时点比较。交付时单列新增及遗留的漏触发、误动作与未覆盖场景。
 - 交付时写清端、版本、包类型和验证设备。模拟器覆盖安装、设备安装回执、手机与穿戴通信、官方组件回读和实车动作各有独立证据。只有模拟器或日志时，把真机待确认的现象写具体。
 - 车控方向和确认逻辑用测试卡片或模拟消息覆盖，特别检查取消、超时、重复请求和方向不明确的情况。实际车辆结果以车主在安全环境下的观察为准。参见[参与开发](CONTRIBUTING.md)和[兼容性说明](docs/compatibility.md)。
 - 日志与截图先移除 VIN、车牌、位置、设备地址和密钥。签名材料、本地诊断原件、厂商 SDK 及安装包按仓库规则保存在源码之外。参见[安全说明](SECURITY.md)和[第三方说明](THIRD_PARTY_NOTICES.md)。
