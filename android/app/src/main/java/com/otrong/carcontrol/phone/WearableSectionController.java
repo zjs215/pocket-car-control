@@ -1141,7 +1141,7 @@ final class WearableSectionController {
                     activity,
                     mode,
                     running,
-                    devices,
+                    app.link.velaNodeResult(),
                     app.link.status(),
                     app.link.canAuthorize(),
                     app.link.isAuthorizing(),
@@ -1625,13 +1625,30 @@ final class WearableSectionController {
                 .setTitle("选择已配对的蓝河手表")
                 .setItems(labels, (dialog, index) -> {
                     BlueOsWatchLink.Candidate chosen = candidates.get(index);
-                    app.link.bindBlueOsWatch(chosen.address(), chosen.name());
-                    toast.accept("已绑定 " + chosen.displayLabel() + "，请先在手表打开「腕上车控」");
-                    if (!app.hasService()) requestWearCommunication();
+                    if (WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs(chosen.name())) {
+                        dialogs.builder()
+                                .setTitle("这块表可能使用小米运动健康")
+                                .setMessage("小米和 REDMI 的 Vela 设备通过小米运动健康通信。切换后，请在手表上打开「腕上车控」。")
+                                .setPositiveButton("切换到小米通道", (d, w) -> {
+                                    app.setWearDeviceMode(WearDeviceMode.XIAOMI_VELA);
+                                    if (!app.hasService()) requestWearCommunication();
+                                })
+                                .setNeutralButton("仍按蓝河绑定", (d, w) -> bindBlueOsCandidate(chosen))
+                                .setNegativeButton("取消", null)
+                                .show();
+                    } else {
+                        bindBlueOsCandidate(chosen);
+                    }
                 })
                 .setNeutralButton("安装说明 / 下载 RPK", (d, w) -> showBlueOsInstallGuide())
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void bindBlueOsCandidate(BlueOsWatchLink.Candidate chosen) {
+        app.link.bindBlueOsWatch(chosen.address(), chosen.name());
+        toast.accept("已绑定 " + chosen.displayLabel() + "，请先在手表打开「腕上车控」");
+        if (!app.hasService()) requestWearCommunication();
     }
 
     void toggleService() {

@@ -1510,7 +1510,7 @@ public final class GarageApp extends Application {
         WearConnectionDiagnostics.Diagnosis wearConnDiag = WearConnectionDiagnostics.evaluate(
                 wearDeviceMode(),
                 serviceRunning,
-                link.connectedDevices(),
+                link.velaNodeResult(),
                 link.status(),
                 link.canAuthorize(),
                 link.isAuthorizing(),

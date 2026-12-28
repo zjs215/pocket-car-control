@@ -30,11 +30,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Zero-PII root-cause classifier and runtime Bluetooth/companion-app probe for wearable connection
- * failures, specifically disambiguating why {@code 小米运动健康} ({@code XMS_WEARABLE_SERVICE})
- * returns {@code getConnectedNodes() == []} (e.g. {@code Redmi Watch 4} SPP V1 channel contention,
- * post-installer {@code resetBond} half-connected state, Mi Fitness background battery restriction,
- * competing watchface/quickapp managers, Wear OS vs. Vela mode mismatch, or closed-RTOS models).
+ * Correlates XMS query results with local Bluetooth and companion-app observations.
+ * A Bluetooth peer or an installed tool alone cannot establish the state of an XMS node.
  */
 final class WearConnectionDiagnostics {
     static final String MI_HEALTH_PACKAGE = "com.mi.health";
@@ -136,7 +133,10 @@ final class WearConnectionDiagnostics {
         VELA_NODE_VISIBLE_NEEDS_AUTH,
         VELA_NODE_VISIBLE_MISSING_OR_MISMATCHED_RPK,
         VELA_NODE_VISIBLE_WAITING_WATCH_OPEN,
-        VELA_XMS_EMPTY_SPP_V1_CONTENTION_OR_BOND_RESET,
+        VELA_NODE_VISIBLE_CHECKING,
+        VELA_QUERY_PENDING,
+        VELA_QUERY_FAILED,
+        VELA_XMS_EMPTY_SPP_V1,
         VELA_XMS_EMPTY_POST_INSTALL_RECONNECT,
         VELA_XMS_EMPTY_MI_HEALTH_RESTRICTED_OR_STOPPED,
         VELA_XMS_EMPTY_BT_DISCONNECTED,
@@ -227,6 +227,11 @@ final class WearConnectionDiagnostics {
     }
 
     private WearConnectionDiagnostics() {}
+
+    static boolean suggestVelaInsteadOfBlueOs(String name) {
+        PeerFamily family = classifyPeerFamily(name, 0, 0);
+        return family != null && family.isSupportedVela();
+    }
 
     static PeerFamily classifyPeerFamily(String rawName, int majorDeviceClass, int fullDeviceClass) {
         if (fullDeviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) {
@@ -340,14 +345,13 @@ final class WearConnectionDiagnostics {
 
     static Diagnosis evaluate(WearDeviceMode mode,
                               boolean serviceRunning,
-                              List<String> activeConnectedNodes,
+                              XiaomiNodeDiscovery.Result nodeResult,
                               String linkStatus,
                               boolean canAuthorize,
                               boolean authorizing,
                               RuntimeSnapshot snapshot) {
         WearDeviceMode effectiveMode = mode == null ? WearDeviceMode.AUTO : mode;
         String safeStatus = linkStatus == null ? "" : linkStatus.trim();
-        boolean hasNodes = activeConnectedNodes != null && !activeConnectedNodes.isEmpty();
 
         if (!serviceRunning) {
             return new Diagnosis(
@@ -394,7 +398,7 @@ final class WearConnectionDiagnostics {
         }
 
         // When XiaomiLink already sees an XMS node, disambiguate auth vs missing RPK vs awaiting watch open.
-        if (effectiveMode.runsVela() && hasNodes) {
+        if (effectiveMode.runsVela() && nodeResult == XiaomiNodeDiscovery.Result.VISIBLE) {
             if (canAuthorize || authorizing || safeStatus.contains("授权")) {
                 return new Diagnosis(
                         Verdict.VELA_NODE_VISIBLE_NEEDS_AUTH,
@@ -429,6 +433,10 @@ final class WearConnectionDiagnostics {
                         "",
                         "");
             }
+            return new Diagnosis(Verdict.VELA_NODE_VISIBLE_CHECKING,
+                    "小米运动健康已返回设备", "已发现穿戴设备，正在检查通信状态",
+                    "请保持表端「腕上车控」在前台，等待授权检查和消息监听完成。",
+                    false, "", "", "");
         }
 
         if (!effectiveMode.runsVela()) {
@@ -464,46 +472,67 @@ final class WearConnectionDiagnostics {
         boolean miRestricted = mi.batteryRestricted();
         boolean miStopped = mi.forceStopped();
 
+        if (nodeResult != XiaomiNodeDiscovery.Result.EMPTY) {
+            if (nodeResult == XiaomiNodeDiscovery.Result.NO_SERVICE) {
+                if (effectiveMode == WearDeviceMode.AUTO) return evaluateNonVelaPeerFallbackInAuto(snap);
+                return new Diagnosis(Verdict.VELA_SERVICE_MISSING, "未检测到小米穿戴服务",
+                        "已安装小米运动健康，未找到穿戴通信服务",
+                        "请检查应用是否启用，打开小米运动健康并确认已登录，再回到口袋车控。",
+                        true, miPkg, miLabel, "检查小米运动健康设置");
+            }
+            if (nodeResult == null || nodeResult == XiaomiNodeDiscovery.Result.INACTIVE) {
+                return new Diagnosis(Verdict.VELA_QUERY_PENDING, "", "", "", false, "", "", "");
+            }
+            String problem = switch (nodeResult) {
+                case BIND_TIMEOUT -> "小米穿戴服务绑定超时，尚未查询设备";
+                case QUERY_TIMEOUT -> "小米穿戴服务已绑定，设备查询超时";
+                case QUERY_FAILED -> "小米穿戴设备查询失败";
+                case INVALID_REPLY -> "小米运动健康返回的设备列表无效";
+                default -> "";
+            };
+            if (!problem.isEmpty()) {
+                return new Diagnosis(Verdict.VELA_QUERY_FAILED, problem, problem,
+                        "请打开小米运动健康，确认手表能完成同步，再回到口袋车控重试。若仍失败，请提交手机诊断。",
+                        true, miPkg, miLabel, "检查小米运动健康设置");
+            }
+            String pending = nodeResult == XiaomiNodeDiscovery.Result.WAITING_BIND
+                    ? "正在连接小米运动健康服务" : "正在查询小米穿戴设备";
+            return new Diagnosis(Verdict.VELA_QUERY_PENDING, pending, pending, "", false, "", "", "");
+        }
+
         ObservedWearablePeer connectedSppV1 = findFirstPeer(snap.peers(), PeerFamily.VELA_SPP_V1, true);
         ObservedWearablePeer disconnectedSppV1 = findFirstPeer(snap.peers(), PeerFamily.VELA_SPP_V1, false);
         ObservedWearablePeer connectedVelaV2 = findFirstPeer(snap.peers(), PeerFamily.VELA_V2, true);
         ObservedWearablePeer disconnectedVelaV2 = findFirstPeer(snap.peers(), PeerFamily.VELA_V2, false);
 
-        // 1. SPP V1 devices (Redmi Watch 4 / Band 8 Pro / Watch H1) connected at OS Bluetooth layer while XMS returns []
-        if (connectedSppV1 != null) {
-            String peerName = connectedSppV1.displayName();
+        // 1. SPP V1 identifies the installer family. Neither the install receipt nor
+        // Android's Bluetooth state proves a particular app currently owns the channel.
+        boolean pendingSppV1 = snap.hasPendingVelaInstall()
+                && classifyPeerFamily(snap.pendingVelaDeviceLabel(), 0, 0) == PeerFamily.VELA_SPP_V1;
+        if (connectedSppV1 != null || (connectedVelaV2 == null && (disconnectedSppV1 != null || pendingSppV1))) {
+            String observed;
+            if (connectedSppV1 != null) observed = "系统蓝牙已连接 " + connectedSppV1.displayName();
+            else if (disconnectedSppV1 != null) observed = "已配对 " + disconnectedSppV1.displayName() + "，暂未确认蓝牙连接";
+            else observed = "已有穿戴安装回执，尚未收到应用握手";
             String toolsNote = formatCompetingToolsClause(snap.competingVelaTools(), true);
-            StringBuilder guide = new StringBuilder();
-            if (!connectedSppV1.aclConnected() && connectedSppV1.gattConnected()) {
-                guide.append("① 当前仅建立了低功耗 BLE 同步（可看电量/步数），负责快应用通信的经典蓝牙 SPP V1 通道尚未挂载；");
-            } else if (snap.hasPendingVelaInstall()) {
-                guide.append("① 刚通过安装助手刷入 v").append(snap.pendingVelaVersion())
-                        .append("，重配对后「").append(miLabel).append("」常仅恢复基础同步、未重新挂载 SPP V1 快应用通道；");
-            } else {
-                guide.append("① ").append(peerName).append(" 采用经典蓝牙 SPP V1 单通道，第三方刷包/表盘工具占连或重配对后易导致快应用节点为空；");
+            StringBuilder guide = new StringBuilder("① 退出正在使用的").append(toolsNote)
+                    .append("，打开「").append(miLabel).append("」并手动同步一次。")
+                    .append("\n② 在表端打开「腕上车控」，手机切回口袋车控，保持亮屏 30 秒。")
+                    .append("\n③ 若仍为空，请提交手机诊断，并注明手表固件版本和刚才是否同步成功。");
+            if (miStopped) {
+                guide.append("\n检测到「").append(miLabel).append("」已停止，请先手动打开。");
+            } else if (miRestricted) {
+                guide.append("\n若仅切到后台后断开，请检查「").append(miLabel).append("」的后台运行设置。");
             }
-            guide.append("请先从最近任务划掉").append(toolsNote).append("；");
-            if (miRestricted || miStopped) {
-                guide.append("\n② 检测到「").append(miLabel).append("」")
-                        .append(miStopped ? "处于强行停止态" : "省电未设为「无限制」")
-                        .append("（切入后台后跨进程查询会返回无连接设备），请点下方按钮将其省电设为「无限制」并允许后台运行；\n③ ");
-            } else {
-                guide.append("\n② ");
-            }
-            guide.append("在系统应用设置将「").append(miLabel)
-                    .append("」强行停止并重新打开（或开关一次手机蓝牙），待其显示已连接且同步成功后，在手表打开「腕上车控」（再到「我的 → 设备授权管理」开启授权）。");
-            String btnLabel = (miRestricted || miStopped)
-                    ? "设置「" + miLabel + "」省电无限制 / 强行停止重连"
-                    : "打开「" + miLabel + "」应用设置（强行停止重连）";
             return new Diagnosis(
-                    Verdict.VELA_XMS_EMPTY_SPP_V1_CONTENTION_OR_BOND_RESET,
-                    "小米运动健康暂未返回设备（" + peerName + " 通道未挂载）",
-                    "系统蓝牙已连上 " + peerName + "，但「" + miLabel + "」未开放快应用通信节点",
+                    Verdict.VELA_XMS_EMPTY_SPP_V1,
+                    "小米运动健康返回空设备列表",
+                    observed + "，但「" + miLabel + "」返回的设备列表为空",
                     guide.toString(),
                     true,
                     miPkg,
                     miLabel,
-                    btnLabel);
+                    "检查「" + miLabel + "」应用设置");
         }
 
         // 2. Vela V2 devices (Band 9-11 / REDMI Watch 5-6 / Watch S3-S5) connected at OS Bluetooth layer while XMS returns []
@@ -560,7 +589,7 @@ final class WearConnectionDiagnostics {
         }
 
         // 3. Supported Vela wearable is paired in OS Bluetooth, but neither ACL nor GATT is connected
-        ObservedWearablePeer disconnectedVela = disconnectedSppV1 != null ? disconnectedSppV1 : disconnectedVelaV2;
+        ObservedWearablePeer disconnectedVela = disconnectedVelaV2;
         if (disconnectedVela != null) {
             String peerName = disconnectedVela.displayName();
             String prefix = snap.hasPendingVelaInstall()
@@ -914,13 +943,13 @@ final class WearConnectionDiagnostics {
     static Diagnosis collectAndEvaluate(Context context,
                                         WearDeviceMode mode,
                                         boolean serviceRunning,
-                                        List<String> activeConnectedNodes,
+                                        XiaomiNodeDiscovery.Result nodeResult,
                                         String linkStatus,
                                         boolean canAuthorize,
                                         boolean authorizing,
                                         WearVersionTracker.Snapshot wearSnap) {
         RuntimeSnapshot snap = collectRuntimeSnapshot(context, wearSnap);
-        return evaluate(mode, serviceRunning, activeConnectedNodes, linkStatus, canAuthorize, authorizing, snap);
+        return evaluate(mode, serviceRunning, nodeResult, linkStatus, canAuthorize, authorizing, snap);
     }
 
     @SuppressLint("MissingPermission")

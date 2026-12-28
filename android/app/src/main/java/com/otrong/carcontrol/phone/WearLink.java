@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,7 +44,7 @@ final class WearLink {
     private WearDiscovery discovery;
     private boolean discoveringVela;
     private String lastStatus = "通信服务未启动";
-    private String lastVelaEnvironment = "未检查";
+    private XiaomiNodeDiscovery.Result lastNodeResult = XiaomiNodeDiscovery.Result.INACTIVE;
     private String lastBlueOsStatus = "";
     private String lastZeppStatus = "";
     private boolean lastZeppPendingPair;
@@ -104,13 +103,19 @@ final class WearLink {
         return connectedDevices;
     }
 
+    XiaomiNodeDiscovery.Result velaNodeResult() {
+        XiaomiLink xiaomi = vela();
+        return xiaomi == null ? XiaomiNodeDiscovery.Result.INACTIVE : xiaomi.nodeResult();
+    }
+
     String diagnosticSummary() {
         WearDeviceMode mode = deviceMode();
-        XiaomiLink xiaomi = vela();
         BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
+        // AUTO can park Vela while another channel is active. The retained transport keeps
+        // the service metadata but drops its live nodes and listeners on close.
         return formatDiagnosticSummary(
                 mode,
-                xiaomi == null ? lastVelaEnvironment : xiaomi.environmentSummary(),
+                xiaomiTransport == null ? "未检查" : xiaomiTransport.environmentSummary(),
                 watch == null ? "" : watch.status(),
                 hasBlueOsTarget(),
                 blueOsTargetSummary(),
@@ -482,7 +487,7 @@ final class WearLink {
                     context,
                     deviceMode(),
                     true,
-                    Collections.<String>emptyList(),
+                    XiaomiNodeDiscovery.Result.EMPTY,
                     "等待手环连接",
                     false,
                     false,
@@ -499,9 +504,6 @@ final class WearLink {
 
     private void close(ModuleRegistry.Wear entry) {
         if (!active.containsKey(entry)) return;
-        if (entry == ModuleRegistry.Wear.VELA && active.get(entry) instanceof XiaomiLink xiaomi) {
-            lastVelaEnvironment = xiaomi.environmentSummary();
-        }
         generations.remove(entry);
         WearTransport transport = active.remove(entry);
         for (Device device : List.copyOf(sessions.keySet())) {
@@ -724,7 +726,9 @@ final class WearLink {
         for (WearTransport transport : active.values()) devices.addAll(transport.connectedDevices());
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
+        XiaomiNodeDiscovery.Result nodeResult = velaNodeResult();
         if (combined.equals(lastStatus)
+                && nodeResult == lastNodeResult
                 && blueStatus.equals(lastBlueOsStatus)
                 && zStatus.equals(lastZeppStatus)
                 && zPending == lastZeppPendingPair
@@ -736,6 +740,7 @@ final class WearLink {
             return;
         }
         lastStatus = combined;
+        lastNodeResult = nodeResult;
         lastBlueOsStatus = blueStatus;
         lastZeppStatus = zStatus;
         lastZeppPendingPair = zPending;

@@ -117,7 +117,17 @@ public final class WearConnectionDiagnosticsTest {
     }
 
     @Test
-    public void pinpointsRedmiWatch4SppV1PostInstallAndMiHealthBatteryRestrictionWhenXmsNodesEmpty() {
+    public void suggestTheXiaomiChannelForKnownVelaModelsOnly() {
+        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("Redmi Watch 4"));
+        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("lchz.watch.n65"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("WATCH 4"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("Redmi Watch 4 Active"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("vivo WATCH GT 2"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs(""));
+    }
+
+    @Test
+    public void redmiWatch4OnlyReportsEmptyNodesAfterAnActualEmptyList() {
         WearConnectionDiagnostics.ObservedWearablePeer rw4BleOnly =
                 new WearConnectionDiagnostics.ObservedWearablePeer(
                         "Redmi Watch 4",
@@ -153,29 +163,59 @@ public final class WearConnectionDiagnosticsTest {
         WearConnectionDiagnostics.Diagnosis diag = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
                 true,
-                Collections.<String>emptyList(),
+                XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接",
                 false,
                 false,
                 snap);
 
-        assertEquals(WearConnectionDiagnostics.Verdict.VELA_XMS_EMPTY_SPP_V1_CONTENTION_OR_BOND_RESET,
+        assertEquals(WearConnectionDiagnostics.Verdict.VELA_XMS_EMPTY_SPP_V1,
                 diag.verdict());
         assertTrue(diag.warning());
         assertTrue(diag.hasModalGuidance());
         assertTrue(diag.headline().contains("Redmi Watch 4"));
-        assertTrue(diag.detail().contains("仅建立了低功耗 BLE 同步"));
+        assertTrue(diag.headline().contains("设备列表为空"));
+        assertFalse(diag.detail().contains("通道尚未挂载"));
         assertTrue(diag.detail().contains("车控安装助手 / 表盘自定义工具"));
-        assertTrue(diag.detail().contains("省电未设为「无限制」"));
+        assertTrue(diag.detail().contains("手动同步"));
+        assertTrue(diag.detail().contains("手表固件版本"));
         assertEquals("com.mi.health", diag.quickActionPackage());
-        assertTrue(diag.quickActionButtonLabel().contains("省电无限制"));
+        assertFalse(diag.quickActionButtonLabel().contains("强行停止"));
 
         String section = WearConnectionDiagnostics.formatDiagnosticSection(snap, diag);
         assertTrue(section.contains("Redmi Watch 4(**:**:**:**:F9:45, VELA_SPP_V1, DUAL, bonded=true, acl=false, gatt=true)"));
         assertTrue(section.contains("小米运动健康(com.mi.health v3.62.0, 无限制=false, 启用=true, 强停=false)"));
         assertTrue(section.contains("同机第三方工具=表盘自定义工具"));
         assertTrue(section.contains("待首握刷入=v1.0.1(Redmi Watch 4)"));
-        assertTrue(section.contains("[VELA_XMS_EMPTY_SPP_V1_CONTENTION_OR_BOND_RESET]"));
+        assertTrue(section.contains("[VELA_XMS_EMPTY_SPP_V1]"));
+        WearConnectionDiagnostics.RuntimeSnapshot receiptOnly = new WearConnectionDiagnostics.RuntimeSnapshot(
+                true, false, Collections.emptyList(), miHealthRestricted, null, null, Collections.emptyList(),
+                true, "1.0.1", "lchz.watch.n65");
+        var afterInstall = WearConnectionDiagnostics.evaluate(WearDeviceMode.XIAOMI_VELA, true,
+                XiaomiNodeDiscovery.Result.EMPTY, "等待手环连接", false, false, receiptOnly);
+        assertEquals(WearConnectionDiagnostics.Verdict.VELA_XMS_EMPTY_SPP_V1, afterInstall.verdict());
+        assertTrue(afterInstall.headline().contains("安装回执"));
+        assertFalse(afterInstall.headline().contains("蓝牙已连接"));
+
+        for (XiaomiNodeDiscovery.Result result : XiaomiNodeDiscovery.Result.values()) {
+            if (result == XiaomiNodeDiscovery.Result.EMPTY) continue;
+            WearConnectionDiagnostics.Diagnosis actual = WearConnectionDiagnostics.evaluate(
+                    WearDeviceMode.XIAOMI_VELA, true, result, "等待手环连接", false, false, snap);
+            assertFalse(result.name(), actual.verdict().name().contains("XMS_EMPTY"));
+            assertFalse(result.name(), actual.detail().contains("表盘自定义工具"));
+        }
+        assertTrue(WearConnectionDiagnostics.evaluate(WearDeviceMode.XIAOMI_VELA, true,
+                XiaomiNodeDiscovery.Result.BIND_TIMEOUT, "等待小米运动健康连接", false, false, snap)
+                .headline().contains("绑定超时"));
+        assertTrue(WearConnectionDiagnostics.evaluate(WearDeviceMode.XIAOMI_VELA, true,
+                XiaomiNodeDiscovery.Result.QUERY_TIMEOUT, "等待小米运动健康连接", false, false, snap)
+                .headline().contains("查询超时"));
+        assertEquals(WearConnectionDiagnostics.Verdict.VELA_NODE_VISIBLE_CHECKING,
+                WearConnectionDiagnostics.evaluate(WearDeviceMode.AUTO, true,
+                        XiaomiNodeDiscovery.Result.VISIBLE, "手环已连接，正在恢复消息监听", false, false, snap).verdict());
+        assertEquals(WearConnectionDiagnostics.Verdict.VELA_NODE_VISIBLE_NEEDS_AUTH,
+                WearConnectionDiagnostics.evaluate(WearDeviceMode.AUTO, true,
+                        XiaomiNodeDiscovery.Result.VISIBLE, "等待手环连接", true, false, snap).verdict());
     }
 
     @Test
@@ -192,7 +232,7 @@ public final class WearConnectionDiagnosticsTest {
         WearConnectionDiagnostics.Diagnosis btDisc = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
                 true,
-                Collections.<String>emptyList(),
+                XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接",
                 false,
                 false,
@@ -211,7 +251,7 @@ public final class WearConnectionDiagnosticsTest {
         WearConnectionDiagnostics.Diagnosis wearOsMismatch = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
                 true,
-                Collections.<String>emptyList(),
+                XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接",
                 false,
                 false,
@@ -230,7 +270,7 @@ public final class WearConnectionDiagnosticsTest {
         WearConnectionDiagnostics.Diagnosis unsupported = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
                 true,
-                Collections.<String>emptyList(),
+                XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接",
                 false,
                 false,
@@ -248,7 +288,7 @@ public final class WearConnectionDiagnosticsTest {
         WearConnectionDiagnostics.Diagnosis blueMismatch = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
                 true,
-                Collections.<String>emptyList(),
+                XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接",
                 false,
                 false,
@@ -291,7 +331,7 @@ public final class WearConnectionDiagnosticsTest {
                         true, true, Arrays.asList(piiNamedPeer), mi, null, null,
                         Arrays.asList("表盘自定义工具", "AstroBox"), false, "", "");
         WearConnectionDiagnostics.Diagnosis diag = WearConnectionDiagnostics.evaluate(
-                WearDeviceMode.XIAOMI_VELA, true, Collections.<String>emptyList(),
+                WearDeviceMode.XIAOMI_VELA, true, XiaomiNodeDiscovery.Result.EMPTY,
                 "等待手环连接", false, false, snap);
 
         String peerSection = WearDiagnostics.formatWearablePeerSection(
