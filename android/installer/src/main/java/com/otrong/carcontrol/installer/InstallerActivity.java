@@ -1529,6 +1529,10 @@ public final class InstallerActivity extends Activity {
                 () -> watchController.rescan());
         uiKit.addEqualButton(watchActions, topRescanButton);
         uiKit.add(connectStagePanel, watchActions, 8);
+        Button grantSelfUpdateButton = uiKit.secondaryButton(
+                R.string.watch_grant_self_update_action,
+                () -> watchController.grantSelfUpdatePermission());
+        uiKit.add(connectStagePanel, grantSelfUpdateButton, 8);
         uiKit.add(wirelessWorkspace, connectStagePanel, 0);
 
         watchManualSection = uiKit.column();

@@ -183,4 +183,47 @@ public class WatchAdbTest {
                 WatchAdb.extractWlanIpv4("9: wlan0    inet 192.168.43.128/24 brd 192.168.43.255 scope global wlan0"));
         assertEquals("", WatchAdb.extractWlanIpv4("1: lo    inet 127.0.0.1/8 scope host lo"));
     }
+
+    @Test
+    public void parsesSelfUpdateAppOpsAndDumpsysPermissionAcrossAndroid9ToAndroid16() {
+        assertEquals("appops set com.otrong.carcontrol.watch REQUEST_INSTALL_PACKAGES allow",
+                WatchAdb.GRANT_SELF_UPDATE_APPOPS_COMMAND);
+        assertEquals("appops get com.otrong.carcontrol.watch REQUEST_INSTALL_PACKAGES",
+                WatchAdb.QUERY_SELF_UPDATE_APPOPS_COMMAND);
+
+        assertTrue(WatchAdb.isSelfUpdateAppOpsAllowed("REQUEST_INSTALL_PACKAGES: allow; time=+1s240ms ago\n"));
+        assertTrue(WatchAdb.isSelfUpdateAppOpsAllowed("Uid mode: allow\r\n"));
+        assertTrue(WatchAdb.isSelfUpdateAppOpsAllowed(
+                "Uid mode: allow\nREQUEST_INSTALL_PACKAGES: allow; time=+5m ago; rejectTime=+1d ago\n"));
+
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed("REQUEST_INSTALL_PACKAGES: default\n"));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed("REQUEST_INSTALL_PACKAGES: ignore; rejectTime=+2s ago\n"));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed("Uid mode: deny\nREQUEST_INSTALL_PACKAGES: allow\n"));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed("No operations.\n"));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed("Error: Unknown operation string: REQUEST_INSTALL_PACKAGES\n"));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed(""));
+        assertFalse(WatchAdb.isSelfUpdateAppOpsAllowed(null));
+
+        String newWatchDumpsys = "Packages:\n"
+                + "  Package [com.otrong.carcontrol.watch] (7f2a190):\n"
+                + "    versionCode=176 minSdk=28 targetSdk=35\n"
+                + "    versionName=1.1.3\n"
+                + "    requested permissions:\n"
+                + "      android.permission.BLUETOOTH_CONNECT\n"
+                + "      android.permission.REQUEST_INSTALL_PACKAGES\n";
+        assertTrue(WatchAdb.dumpsysDeclaresSelfUpdatePermission(newWatchDumpsys));
+
+        String oldWatchDumpsys = "Packages:\n"
+                + "  Package [com.otrong.carcontrol.watch] (7f2a190):\n"
+                + "    versionCode=173 minSdk=28 targetSdk=35\n"
+                + "    versionName=1.1.0\n"
+                + "    requested permissions:\n"
+                + "      android.permission.BLUETOOTH_CONNECT\n"
+                + "Hidden system packages:\n"
+                + "  Package [com.otrong.carcontrol.watch] (hidden):\n"
+                + "      android.permission.REQUEST_INSTALL_PACKAGES\n";
+        assertFalse(WatchAdb.dumpsysDeclaresSelfUpdatePermission(oldWatchDumpsys));
+        assertFalse(WatchAdb.dumpsysDeclaresSelfUpdatePermission(""));
+        assertFalse(WatchAdb.dumpsysDeclaresSelfUpdatePermission(null));
+    }
 }

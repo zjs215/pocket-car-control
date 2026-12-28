@@ -233,6 +233,7 @@
     <string name="watch_manual_connect_hint">仅在未自动扫到手表时手填：请填手表「无线调试首页」上的 IP 与连接端口（Wear OS 2 或底座已激活无线调试则端口填 5555）。</string>
     <string name="watch_huawei_manual_hint">手表「通过 WLAN 调试」显示的 IP 地址（自动扫描命中时会自动填入，端口固定 5555）：</string>
     <string name="watch_read_version">读取手表版本</string>
+    <string name="watch_grant_self_update_action">一键激活手表自更新权限（已装新版免重刷）</string>
     <string name="watch_version_reading">正在读取手表版本…</string>
     <string name="watch_version_known">手表已安装 %1$s</string>
     <string name="watch_version_missing">手表尚未安装腕上车控</string>
