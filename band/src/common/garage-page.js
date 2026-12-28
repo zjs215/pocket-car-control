@@ -11,6 +11,7 @@ import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, varia
 import manifest from '../manifest.json'
 import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
 import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
+import { buildVelaSquareHudSlots, createDisabledSquareBandSpec, resolveVelaSquareBandSpec } from './square-band-dial.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -447,6 +448,7 @@ export function createGaragePage(options = {}) {
     dialScale: 'M',
     dialRingCfg: null,
     cachedOuterRing: null,
+    cachedSquareBand: null,
     showSettings: true,
     gestureSettingsOverride: false,
     brand: 'GALAXY',
@@ -712,6 +714,34 @@ export function createGaragePage(options = {}) {
     dialRoundTileScale() {
       const s = this.dialScaleTag
       return s ? (' dial-round-tile-' + s) : ''
+    },
+    squareBandDial() {
+      if (this.layoutProfile === 'circle') return createDisabledSquareBandSpec()
+      return resolveVelaSquareBandSpec({
+        profile: this.layoutProfile,
+        lite: LITE,
+        dial: this.dialRingCfg || this.dial,
+        electricPercent: this.electricPercent,
+        fuelPercent: this.fuelPercent,
+        total: this.total,
+        totalUnit: this.totalUnit,
+        motion: this.motion,
+        vehicleType: this.vehicleType,
+        themeDay: this.themeDay,
+        cachedSpec: this.cachedSquareBand
+      })
+    },
+    isSquareBentoLayout() {
+      return this.layoutProfile === 'square' && !this.compatibilityNotice
+        && this.squareBandDial.sqLayout === 'bento_2x2'
+    },
+    isSquareHudLayout() {
+      return this.layoutProfile === 'square' && !this.compatibilityNotice
+        && this.squareBandDial.sqLayout === 'hud_dock'
+    },
+    squareHudSlots() {
+      if (!this.isSquareHudLayout) return []
+      return buildVelaSquareHudSlots(this.singleControlRows)
     },
     outerRing() {
       if (this.layoutProfile !== 'circle') return createDisabledOuterRingSpec()
@@ -1002,8 +1032,15 @@ export function createGaragePage(options = {}) {
     })
   },
 
+  prefersCropCarImage(dialOverride) {
+    const d = dialOverride !== undefined ? dialOverride : (this.dialRingCfg || this.dial)
+    return (this.layoutProfile === 'capsule' || this.layoutProfile === 'rect')
+      && !!(d && d.bdCar === 'headlight_crop')
+  },
+
   carImageCacheKey() {
-    return this.vehicleId ? (this.brand + '#' + this.vehicleId) : this.brand
+    const base = this.vehicleId ? (this.brand + '#' + this.vehicleId) : this.brand
+    return this.prefersCropCarImage() ? (base + ':crop') : base
   },
 
   lookupCarImageEntry() {
@@ -1123,6 +1160,7 @@ export function createGaragePage(options = {}) {
     }
     if (this.layoutProfile === next) {
       this.ui = layoutClasses(next)
+      this.refreshWatchHomeUi()
       if (this.isCircularProfile() && !this.circleTwoPageLoaded) this.loadCircleTwoPageSetting()
       else if (this.canSyncBandDisplay() && !this.rectTwoPageLoaded) this.loadRectTwoPageSetting()
       if (LITE) this.updateRows()
@@ -1132,10 +1170,21 @@ export function createGaragePage(options = {}) {
     this.ui = layoutClasses(next)
     this.updateRows()
     this.refreshTheme()
+    this.refreshWatchHomeUi()
     if (this.isCircularProfile()) this.loadCircleTwoPageSetting()
     else if (this.canSyncBandDisplay()) this.loadRectTwoPageSetting()
     if (this.isTwoPageShell()) this.focusWatchSwiper()
     else this.scheduleFocusActive()
+  },
+
+  refreshWatchHomeUi() {
+    const base = watchHomeClasses(this.watchHomeSize || 'standard', this.layoutProfile, this.shortRect)
+    if (this.layoutProfile !== 'circle') {
+      const spec = this.squareBandDial
+      if (spec && spec.watchMileageClass) base.mileagePage += spec.watchMileageClass
+      if (spec && spec.watchCarClass) base.car += spec.watchCarClass
+    }
+    this.watchHomeUi = base
   },
 
   isCircularProfile() {
@@ -1315,6 +1364,7 @@ export function createGaragePage(options = {}) {
       this.storedSnapshot = ''
       writeSnapshot('', () => {})
       this.cachedOuterRing = null
+      this.cachedSquareBand = null
     }
     this.vehicleId = id
   },
@@ -1359,6 +1409,8 @@ export function createGaragePage(options = {}) {
       this.lynkControlLabels = readLynkControlLabels(this.brand, snapshot.controlLabels, this.mapped, this.controlStates)
       this.updateRows()
       this.snapshotChecked = true
+      if (!this.dialRingCfg && this.dial) this.dialRingCfg = this.dial
+      this.syncSquareBandDialState()
       this.resolveCarImageCache()
       this.updateHomeLayoutReady()
     }, () => {
@@ -3307,7 +3359,10 @@ export function createGaragePage(options = {}) {
     this.lynkControlLabels = {}
     this.controlStates = {}
     this.dial = null
+    this.dialRingCfg = null
+    this.cachedSquareBand = null
     this.dialScale = 'M'
+    this.refreshWatchHomeUi()
     this.showSettings = true
     this.imageSync = null
     this.carImageHash = ''
@@ -3736,8 +3791,15 @@ export function createGaragePage(options = {}) {
         }
       }
       this.themeChunksSinceStatus = 0
-      const imageHash = typeof reply.carImageHash === 'string' ? reply.carImageHash : ''
-      const imageChunks = typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0
+      const useCropCar = this.prefersCropCarImage()
+        && typeof reply.carCropHash === 'string' && reply.carCropHash
+        && typeof reply.carCropChunks === 'number' && reply.carCropChunks > 0
+      const imageHash = useCropCar
+        ? reply.carCropHash
+        : (typeof reply.carImageHash === 'string' ? reply.carImageHash : '')
+      const imageChunks = useCropCar
+        ? reply.carCropChunks
+        : (typeof reply.carImageChunks === 'number' ? reply.carImageChunks : 0)
       if (reply.noCarImage === true && !imageHash) {
         this.imageSync = null
         const found = this.lookupCarImageEntry()
@@ -3945,6 +4007,7 @@ export function createGaragePage(options = {}) {
 
   receiveDial(dial) {
     if (!dial || typeof dial !== 'object') return
+    const prevCrop = this.prefersCropCarImage(this.dialRingCfg || this.dial)
     this.dial = dial
     this.dialRingCfg = dial
     this.dialScale = dial.scale === 'S' || dial.scale === 'L' ? dial.scale : 'M'
@@ -3968,10 +4031,35 @@ export function createGaragePage(options = {}) {
         clearCachedCarImage(this.carImageCache, this.brand, staleUri)
       }
     }
+    if (dial.car !== 'off' && prevCrop !== this.prefersCropCarImage(dial)) {
+      this.imageSync = null
+      const found = this.lookupCarImageEntry()
+      if (found.entry && this.failedCarImageHash !== found.entry.hash) {
+        this.carImageHash = found.entry.hash
+        this.carImageUri = found.entry.uri
+        this.carImageSrc = found.entry.uri
+        this.carImageFromCache = true
+      } else {
+        this.carImageHash = ''
+        this.carImageUri = ''
+        this.carImageFromCache = false
+      }
+    }
     if (dial.title === false && this.vehicleName) {
       this.vehicleName = ''
     }
     this.syncOuterRingCache()
+    this.syncSquareBandDialState()
+  },
+
+  syncSquareBandDialState() {
+    if (this.layoutProfile !== 'circle' && (this.dialRingCfg || this.dial)) {
+      const next = this.squareBandDial
+      if (next && next.perimeterEnabled && next.hasTelemetry) {
+        this.cachedSquareBand = next
+      }
+    }
+    this.refreshWatchHomeUi()
   },
 
   syncOuterRingCache() {
@@ -4022,6 +4110,7 @@ export function createGaragePage(options = {}) {
       || fuel.value !== '—' || (!!motion && !['状态未知', '未知', '--', '—', '等待车况'].includes(motion))
     this.updateRangeBreakdown()
     this.syncOuterRingCache()
+    this.syncSquareBandDialState()
   },
 
   updateRangeBreakdown() {
