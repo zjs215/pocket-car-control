@@ -4,13 +4,112 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      huawei_test:
+        description: Private GT test branch only
+        type: choice
+        options: ['off', validate, unsigned, signed]
+        default: 'off'
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  gt:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/ci/huawei-gt-private-test' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      contains(fromJSON('["validate","unsigned","signed"]'), inputs.huawei_test)
+    uses: ./.github/workflows/build-huawei-watch.yml
+
+  gt-package:
+    needs: gt
+    if: >-
+      github.ref == 'refs/heads/ci/huawei-gt-private-test' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.huawei_test == 'unsigned' || inputs.huawei_test == 'signed')
+    environment: huawei-gt-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      UNSIGNED_ONLY: ${{ inputs.huawei_test == 'unsigned' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Get a short-lived token for a Drive reader
+        id: drive
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.HUAWEI_WIF_PROVIDER }}
+          service_account: ${{ vars.HUAWEI_DRIVE_READER }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Download from private Drive and check the vendor digest
+        env:
+          FILE_ID: ${{ secrets.HUAWEI_DRIVE_FILE_ID }}
+          TOOL_SHA256: ${{ secrets.HUAWEI_CMDLINE_TOOLS_SHA256 }}
+          DRIVE_TOKEN: ${{ steps.drive.outputs.access_token }}
+        run: python3 scripts/huawei_private.py prepare
+      - name: Compile without signing material
+        env:
+          HUAWEI_WATCH_SKIP_UNIT_TESTS: '1'
+        run: |
+          set -euo pipefail
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          node scripts/compile-huawei-gt.mjs
+      - name: Sign, verify and seal the result for the recipient
+        if: env.UNSIGNED_ONLY != 'true'
+        env:
+          P12_B64: ${{ secrets.HUAWEI_WATCH_P12_BASE64 }}
+          CERT_B64: ${{ secrets.HUAWEI_WATCH_CERT_BASE64 }}
+          PROFILE_B64: ${{ secrets.HUAWEI_WATCH_PROFILE_P7B_BASE64 }}
+          STORE_PASS: ${{ secrets.HUAWEI_WATCH_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.HUAWEI_WATCH_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HUAWEI_WATCH_KEY_ALIAS }}
+          RECIPIENT_B64: ${{ secrets.HUAWEI_OUTPUT_RECIPIENT_CERT_BASE64 }}
+        run: python3 scripts/huawei_private.py sign
+      - name: Seal the unsigned result for the recipient
+        if: env.UNSIGNED_ONLY == 'true'
+        env:
+          RECIPIENT_B64: ${{ secrets.HUAWEI_OUTPUT_RECIPIENT_CERT_BASE64 }}
+        run: python3 scripts/huawei_private.py unsigned
+      - name: Upload only the encrypted envelope
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gt-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gt-output.cms
+          if-no-files-found: error
+          retention-days: 1
+      - name: Encrypted verifier report for the recipient
+        if: failure() && env.UNSIGNED_ONLY != 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gt-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gt-verify.cms
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Clear the temporary build directory
+        if: always()
+        run: python3 scripts/huawei_private.py clean
+
   build:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/ci/huawei-gt-private-test' || inputs.huawei_test == 'off' || !inputs.huawei_test
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -1,7 +1,11 @@
 {
   "string": [
     {
-      "name": "app_name",
+      "name": "MainAbility_desc",
+      "value": "腕上车控"
+    },
+    {
+      "name": "MainAbility_label",
       "value": "腕上车控"
     }
   ]

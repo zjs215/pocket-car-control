@@ -46,8 +46,8 @@ export default {
     if (!state) return
     this.isRound = !!state.isRound
     var list = Array.isArray(state.vehicles) ? state.vehicles : []
-    this.vehicles = list
     this.hasVehicles = list.length >= 2
+    this.vehicles = this.hasVehicles ? list : []
     this.longPressEnabled = !!state.longPressEnabled
     this.useTwoPage = !!state.useTwoPage
     this.hapticsEnabled = !!state.hapticsEnabled

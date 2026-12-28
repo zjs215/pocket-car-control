@@ -4,12 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import {
-  ACTIONS,
-  MIN_PHONE_APP,
-  PROTOCOL_VERSION,
-  createGarageController
-} from '../entry/src/main/js/default/lib/garage-controller.mjs'
+import * as protocol from '../entry/src/main/js/MainAbility/lib/wear-session-core.mjs'
+import { createGarageController as createController } from '../entry/src/main/js/MainAbility/lib/garage-controller.mjs'
+
+const { ACTIONS, MIN_PHONE_APP, PROTOCOL_VERSION } = protocol
+const createGarageController = options => createController(options, protocol)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '../../..')
@@ -20,7 +19,7 @@ const fixtures = JSON.parse(
 test('Huawei Lite Wearable synced wear-session-core matches canonical protocol/wear-garage-session-core.mjs', () => {
   const canonical = fs.readFileSync(path.join(repoRoot, 'protocol/wear-garage-session-core.mjs'), 'utf8').replace(/\r\n/g, '\n')
   const synced = fs.readFileSync(
-    path.join(__dirname, '../entry/src/main/js/default/lib/wear-session-core.mjs'),
+    path.join(__dirname, '../entry/src/main/js/MainAbility/lib/wear-session-core.mjs'),
     'utf8'
   ).replace(/\r\n/g, '\n')
   assert.equal(synced.endsWith(canonical), true, 'run node scripts/sync-wear-session-core.mjs to sync Huawei session core')

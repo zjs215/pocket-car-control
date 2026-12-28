@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import {
-  TIER3_CONFIRM_TOKEN,
-  createGarageController
-} from '../entry/src/main/js/default/lib/garage-controller.mjs'
+import * as protocol from '../entry/src/main/js/MainAbility/lib/wear-session-core.mjs'
+import { createGarageController as createController } from '../entry/src/main/js/MainAbility/lib/garage-controller.mjs'
+
+const { TIER3_CONFIRM_TOKEN } = protocol
+const createGarageController = options => createController(options, protocol)
 
 function createHarness() {
   const outbound = []

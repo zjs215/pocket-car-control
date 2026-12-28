@@ -30,7 +30,7 @@ export default {
     showCockpitSection: false,
     showCarImage: false,
     carImage: '',
-    heroClass: 'hero-val',
+    heroSize: '46px',
     heroValue: '—',
     hasHeroUnit: false,
     heroUnit: '',
@@ -44,7 +44,6 @@ export default {
     useTwoPage: false,
     watchPage: 0,
     waitingUnlockCancelable: false,
-    showControlsSection: false,
     slotRows: [],
     holdingAction: '',
     holdProgress: 0,
@@ -113,11 +112,11 @@ export default {
     this.carImage = state.carImage || ''
 
     if (state.heroCompact) {
-      this.heroClass = 'hero-val-compact'
+      this.heroSize = '38px'
     } else if (state.textScale === 'L') {
-      this.heroClass = 'hero-val-lg'
+      this.heroSize = '52px'
     } else {
-      this.heroClass = 'hero-val'
+      this.heroSize = '46px'
     }
     this.heroValue = state.heroValue || '—'
     this.heroUnit = state.heroUnit || ''
@@ -145,8 +144,7 @@ export default {
     this.waitingUnlockCancelable = !!state.waitingUnlockCancelable
 
     var rows = Array.isArray(state.slotRows) ? state.slotRows : []
-    this.slotRows = rows
-    this.showControlsSection = !needsSetup && rows.length > 0 && (!twoPage || pageIdx === 1)
+    this.slotRows = !needsSetup && (!twoPage || pageIdx === 1) ? rows : []
     this.holdingAction = state.holdingAction || ''
     this.holdProgress = state.holdProgress || 0
 

@@ -9,12 +9,58 @@ import {
   resolveActionIcon,
   resolveConfirmIcon,
   resolveThemeArt
-} from '../entry/src/main/js/default/lib/appearance.mjs'
-import { ACTIONS } from '../entry/src/main/js/default/lib/garage-controller.mjs'
+} from '../entry/src/main/js/MainAbility/lib/appearance.mjs'
+import { ACTIONS } from '../entry/src/main/js/MainAbility/lib/wear-session-core.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const watchRoot = path.resolve(__dirname, '..')
-const jsRoot = path.join(watchRoot, 'entry/src/main/js/default')
+const jsRoot = path.join(watchRoot, 'entry/src/main/js/MainAbility')
+
+async function pageState(name) {
+  const base = path.join(jsRoot, 'pages', name, name)
+  const hml = fs.readFileSync(base + '.hml', 'utf8')
+  assert.doesNotMatch(hml, /class="[^"]*\{\{/)
+  for (const [tag] of hml.matchAll(/<list-item\b[^>]*>/g)) {
+    assert.ok(!tag.includes(' if=') || !tag.includes(' for='), tag)
+  }
+  // Exercise display state without importing the hardware bridge.
+  const js = fs.readFileSync(base + '.js', 'utf8')
+    .replace(/import\s*\{[^}]*\}\s*from '\.\.\/\.\.\/lib\/runtime\.js'/, '')
+  const page = (await import('data:text/javascript,' + encodeURIComponent(js))).default
+  return { ...page.data, ...page }
+}
+
+test('visible GT rows follow setup, page, screen shape and garage size', async () => {
+  const home = await pageState('index')
+  const rows = [{ id: 'pair', tiles: [{ id: 'one' }, { id: 'two' }] }]
+  const state = { slotRows: rows, useTwoPage: true, watchPage: 1, isRound: true }
+  home.applyControllerState({ ...state, needsSetupCard: true })
+  assert.deepEqual(home.slotRows, [])
+  assert.equal(home.showCockpitSection, false)
+  home.applyControllerState({ ...state, watchPage: 0, themeDay: true, textScale: 'L' })
+  assert.deepEqual(home.slotRows, [])
+  assert.equal(home.showCockpitSection, true)
+  assert.equal(home.heroSize, '52px')
+  assert.equal(home.themeDay, true)
+  home.applyControllerState(state)
+  assert.deepEqual(home.slotRows, rows)
+  assert.equal(home.showCockpitSection, false)
+  assert.equal(home.themeDay, false)
+  home.applyControllerState({ slotRows: rows, isRound: false, heroCompact: true })
+  assert.equal(home.isRound, false)
+  assert.equal(home.heroSize, '38px')
+  assert.equal(home.showCockpitSection, true)
+  assert.deepEqual(home.slotRows, rows)
+  const settings = await pageState('settings')
+  const vehicles = [{ id: 'a' }, { id: 'b' }]
+  settings.applyState({ vehicles })
+  assert.deepEqual(settings.vehicles, vehicles)
+  for (const list of [[vehicles[0]], []]) {
+    settings.applyState({ vehicles: list })
+    assert.equal(settings.hasVehicles, false)
+    assert.deepEqual(settings.vehicles, [])
+  }
+})
 
 function collectFiles(dir, extRegex) {
   const results = []
@@ -91,23 +137,49 @@ test('only lib/runtime.js and lib/wearengine.js import @system.* native modules'
   }
 })
 
-test('WATCH GT6 HarmonyOS 6.0.0.173 redlines: API 18 faMode, <=22-char labels, 80+114 icons, <=48 KB pages, all assets present', () => {
+test('WATCH GT6 Lite Wearable Error-40 redlines: pure FA (no AppScope), .MainAbility, API 12, <=22-char labels, 41+114 icons, <=48 KB pages', () => {
+  assert.equal(fs.existsSync(path.join(watchRoot, 'AppScope')), false, 'pure FA project must not contain Stage AppScope/')
+  assert.equal(fs.existsSync(path.join(watchRoot, 'entry/src/main/js/package.json')), true)
   const config = JSON.parse(fs.readFileSync(path.join(watchRoot, 'entry/src/main/config.json'), 'utf8'))
   const rootProfile = JSON.parse(fs.readFileSync(path.join(watchRoot, 'build-profile.json5'), 'utf8'))
   const entryProfile = JSON.parse(fs.readFileSync(path.join(watchRoot, 'entry/build-profile.json5'), 'utf8'))
   const strings = JSON.parse(fs.readFileSync(path.join(watchRoot, 'entry/src/main/resources/base/element/string.json'), 'utf8'))
 
-  assert.equal(config.app.bundleName, 'com.otrong.carcontrol.phone')
+  assert.equal(config.app.bundleName, 'com.otrong.carcontrol.huawei')
+  // Both vendor configSchema_lite.json files restrict the module's property names.
+  assert.equal('package' in config.module, false)
+  assert.equal('name' in config.module, false)
+  const versionName = config.app.version.name
+  const versionCode = config.app.version.code
+  const runtime = fs.readFileSync(path.join(watchRoot, 'entry/src/main/js/MainAbility/lib/runtime.js'), 'utf8')
+  assert.ok(runtime.includes(`WATCH_APP_VERSION = '${versionName}'`))
+  assert.ok(runtime.includes(`WATCH_APP_VERSION_CODE = ${versionCode}`))
+  for (const name of ['package.json', 'oh-package.json5', 'entry/oh-package.json5']) {
+    assert.equal(JSON.parse(fs.readFileSync(path.join(watchRoot, name), 'utf8')).version, versionName)
+  }
   assert.ok(config.app.bundleName.length <= 30, 'Lite Wearable bundleName must be <= 30 chars')
   assert.equal(config.app.apiVersion.compatible, 10)
-  assert.equal(config.app.apiVersion.target, 18, 'target apiVersion must stay 18 (<20) to avoid GT6 Error 40')
+  assert.equal(config.app.apiVersion.target, 12, 'target apiVersion must stay 12 (5.0.0(12)) to avoid GT5/GT6 Error 40')
   assert.deepEqual(config.module.deviceType, ['liteWearable'])
+  const ability = config.module.abilities[0]
+  assert.equal(ability.name, '.MainAbility')
+  assert.equal(ability.srcPath, 'MainAbility')
+  assert.equal(ability.srcLanguage, 'js')
+  assert.equal(ability.icon, '$media:icon')
+  assert.equal(ability.label, '$string:MainAbility_label')
+  assert.equal(ability.description, '$string:MainAbility_desc')
+  assert.equal('visible' in ability, false)
+  assert.equal(config.module.js[0].name, '.MainAbility')
+  assert.equal('window' in config.module.js[0], false)
   assert.equal(entryProfile.apiType, 'faMode')
+  assert.match(fs.readFileSync(path.join(watchRoot, 'hvigorfile.ts'), 'utf8'), /system:\s*legacyAppTasks\b/)
+  assert.match(fs.readFileSync(path.join(watchRoot, 'entry/hvigorfile.ts'), 'utf8'), /system:\s*legacyHapTasks\b/)
   assert.equal(rootProfile.app.products[0].compatibleSdkVersion, '4.0.0(10)')
-  assert.equal(rootProfile.app.products[0].targetSdkVersion, '5.1.0(18)')
+  assert.equal(rootProfile.app.products[0].targetSdkVersion, '5.0.0(12)')
 
   for (const item of strings.string) {
     assert.ok(item.name.length <= 22, `string key ${item.name} exceeds 22-char Lite Wearable limit`)
+    assert.ok(Buffer.byteLength(item.value, 'utf8') <= 30, `string value ${item.value} exceeds 30-byte Lite Wearable limit`)
   }
 
   const checkPngSize = (relPath, expectedW, expectedH) => {
@@ -117,8 +189,7 @@ test('WATCH GT6 HarmonyOS 6.0.0.173 redlines: API 18 faMode, <=22-char labels, 8
     assert.equal(png.readUInt32BE(20), expectedH)
   }
   checkPngSize('entry/src/main/resources/base/media/icon.png', 114, 114)
-  checkPngSize('entry/src/main/resources/base/media/icon_small.png', 80, 80)
-  checkPngSize('AppScope/resources/base/media/app_icon.png', 114, 114)
+  checkPngSize('entry/src/main/resources/base/media/icon_small.png', 41, 41)
 
   for (const page of config.module.js[0].pages) {
     let pageTotal = 0

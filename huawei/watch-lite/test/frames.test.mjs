@@ -8,7 +8,7 @@ import {
   createFrameAssembler,
   encodeOutboundFrames,
   utf8ByteLength
-} from '../entry/src/main/js/default/lib/frames.mjs'
+} from '../entry/src/main/js/MainAbility/lib/frames.mjs'
 
 test('small UTF-8 payloads pass through in a single direct packet', () => {
   const compact = JSON.stringify({ v: 1, id: 'hello_1', type: 'hello', bandApp: '0.1.0', minPhoneApp: '0.1.14' })

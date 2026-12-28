@@ -2,11 +2,12 @@ param(
     [switch]$ValidateOnly,
     [ValidateSet('debug', 'release')]
     [string]$Mode = 'release',
-    [string]$SigningDir = 'D:\zzz\huawei-watch-signing'
+    [string]$SigningDir = 'D:\zzz\huawei-watch-signing',
+    [string]$OutputDir = '',
+    [switch]$SkipSign
 )
 
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
 
 & node (Join-Path $PSScriptRoot 'sync-wear-session-core.mjs') --check
 if ($LASTEXITCODE -ne 0) { throw 'Wearable shared session core drift check failed.' }
@@ -16,6 +17,12 @@ $nodeArgs = @(
     '--mode', $Mode,
     '--signing-dir', $SigningDir
 )
+if (![string]::IsNullOrWhiteSpace($OutputDir)) {
+    $nodeArgs += @('--output-dir', $OutputDir)
+}
+if ($SkipSign) {
+    $nodeArgs += '--skip-sign'
+}
 if ($ValidateOnly) {
     $nodeArgs += '--validate-only'
 }

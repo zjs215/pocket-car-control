@@ -13,8 +13,12 @@ import {
   SEND_CODE_FAIL,
   SEND_CODE_SUCCESS,
   createHuaweiP2pTransport
-} from '../entry/src/main/js/default/lib/p2p-transport.mjs'
-import { createFrameAssembler, encodeOutboundFrames } from '../entry/src/main/js/default/lib/frames.mjs'
+} from '../entry/src/main/js/MainAbility/lib/p2p-transport.mjs'
+import { createFrameAssembler, encodeOutboundFrames } from '../entry/src/main/js/MainAbility/lib/frames.mjs'
+
+test('watch addresses the Android phone package independently of its own bundle', () => {
+  assert.equal(PEER_PHONE_PACKAGE, 'com.otrong.carcontrol.phone')
+})
 
 function createFakeP2pEnv() {
   const state = {

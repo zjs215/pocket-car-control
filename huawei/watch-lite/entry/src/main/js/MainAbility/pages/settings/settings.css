@@ -11,20 +11,6 @@
   align-items: center;
 }
 
-.list-round {
-  padding-top: 30px;
-  padding-bottom: 58px;
-  padding-left: 36px;
-  padding-right: 36px;
-}
-
-.list-square {
-  padding-top: 18px;
-  padding-bottom: 28px;
-  padding-left: 20px;
-  padding-right: 20px;
-}
-
 .item-top {
   width: 372px;
   height: 58px;
@@ -75,6 +61,7 @@
 }
 
 .veh-card {
+  border-color: #4ad6b8;
   width: 364px;
   height: 76px;
   border-radius: 22px;
@@ -82,16 +69,6 @@
   justify-content: center;
   padding-left: 18px;
   padding-right: 18px;
-}
-
-.card-normal {
-  background-color: #15222e;
-}
-
-.card-selected {
-  background-color: #164439;
-  border-width: 2px;
-  border-color: #4ad6b8;
 }
 
 .veh-card-name {

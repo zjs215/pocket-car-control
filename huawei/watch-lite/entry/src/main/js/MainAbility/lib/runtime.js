@@ -9,16 +9,18 @@ import device from '@system.device'
 import router from '@system.router'
 import app from '@system.app'
 import { Builder, P2pClient } from './wearengine.js'
-import { createHuaweiP2pTransport } from './p2p-transport.mjs'
 import { createGarageController } from './garage-controller.mjs'
 
-export const WATCH_APP_VERSION = '0.1.0'
-export const WATCH_APP_VERSION_CODE = 1
+export const WATCH_APP_VERSION = '0.1.3'
+export const WATCH_APP_VERSION_CODE = 4
 
-let sharedSession = null
-const renderListeners = []
+function sharedState() {
+  const instance = getApp()
+  return (instance.data || instance).shared
+}
 
 function notifyListeners(state) {
+  const renderListeners = sharedState().listeners
   for (let i = 0; i < renderListeners.length; i++) {
     try {
       renderListeners[i](state)
@@ -96,10 +98,12 @@ function detectDeviceShape(controller) {
 }
 
 export function getSharedWatchController() {
-  if (sharedSession) return sharedSession
+  registerSharedRuntime()
+  const shared = sharedState()
+  if (shared.session) return shared.session
 
   let controller = null
-  const transport = createHuaweiP2pTransport({
+  const transport = shared.createTransport({
     createP2pClient: function () {
       return new P2pClient()
     },
@@ -136,16 +140,18 @@ export function getSharedWatchController() {
     onRender: function (state) {
       notifyListeners(state)
     }
-  })
+  }, shared)
 
-  sharedSession = controller
+  shared.session = controller
   transport.start()
   detectDeviceShape(controller)
   return controller
 }
 
 export function subscribeWatchState(listener) {
+  registerSharedRuntime()
   if (typeof listener !== 'function') return function () {}
+  const renderListeners = sharedState().listeners
   if (renderListeners.indexOf(listener) === -1) {
     renderListeners.push(listener)
   }
@@ -165,5 +171,16 @@ export function navigateToPage(uri) {
 export function terminateWatchApp() {
   if (app && typeof app.terminate === 'function') {
     app.terminate()
+  }
+}
+
+export function registerSharedRuntime() {
+  const shared = sharedState()
+  if (shared && !shared.runtime) {
+    shared.runtime = {
+      getSharedWatchController: getSharedWatchController,
+      navigateToPage: navigateToPage,
+      subscribeWatchState: subscribeWatchState
+    }
   }
 }

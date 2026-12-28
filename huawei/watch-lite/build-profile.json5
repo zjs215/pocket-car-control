@@ -6,8 +6,14 @@
         "name": "default",
         "signingConfig": "default",
         "compatibleSdkVersion": "4.0.0(10)",
-        "targetSdkVersion": "5.1.0(18)",
-        "runtimeOS": "HarmonyOS"
+        "targetSdkVersion": "5.0.0(12)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": false
+          }
+        }
       }
     ],
     "buildModeSet": [

@@ -20,38 +20,6 @@ import {
   resolveThemeVariant,
   validThemeToken
 } from './appearance.mjs'
-import {
-  ACTIONS,
-  HOLD_STEPS,
-  HOLD_STEP_MS,
-  MIN_PHONE_APP,
-  PHONE_CONFIRM_POLL_MS,
-  PROTOCOL_VERSION,
-  REQUEST_TIMEOUT_MS,
-  TIER3_CONFIRM_ACTION,
-  TIER3_CONFIRM_TOKEN,
-  createWearGarageSession,
-  formatControlLabel,
-  formatVehicleDisplay,
-  parseWearVehicleList,
-  resolveControlDirections
-} from './wear-session-core.mjs'
-
-export {
-  ACTIONS,
-  HOLD_STEPS,
-  HOLD_STEP_MS,
-  MIN_PHONE_APP,
-  PHONE_CONFIRM_POLL_MS,
-  PROTOCOL_VERSION,
-  REQUEST_TIMEOUT_MS,
-  TIER3_CONFIRM_ACTION,
-  TIER3_CONFIRM_TOKEN,
-  formatControlLabel,
-  formatVehicleDisplay,
-  parseWearVehicleList,
-  resolveControlDirections
-}
 
 export const SNAPSHOT_STORAGE_KEY = 'pcc.hw.snapshot.v1'
 export const PREFS_STORAGE_KEY = 'pcc.hw.prefs.v1'
@@ -61,7 +29,10 @@ export const TOAST_DURATION_MS = 2800
 export const MAX_CACHED_CAR_IMAGES = 4
 export const MAX_CACHED_ONLINE_THEMES = 2
 
-export function createGarageController(options) {
+// The app owns the shared protocol so each Lite page can stay within its JS budget.
+export function createGarageController(options, protocol) {
+  const createWearGarageSession = protocol.createWearGarageSession
+  const PROTOCOL_VERSION = protocol.PROTOCOL_VERSION
   const cfg = options || {}
   const transport = cfg.transport || null
   const storage = cfg.storage || null

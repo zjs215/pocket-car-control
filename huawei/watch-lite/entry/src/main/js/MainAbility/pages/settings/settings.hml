@@ -1,5 +1,5 @@
 <div class="root">
-  <list class="settings-list {{ isRound ? 'list-round' : 'list-square' }}">
+  <list class="settings-list" style="padding-top: {{ isRound ? '30px' : '18px' }}; padding-bottom: {{ isRound ? '58px' : '28px' }}; padding-left: {{ isRound ? '36px' : '20px' }}; padding-right: {{ isRound ? '36px' : '20px' }};">
     <list-item class="item-top">
       <div class="back-btn" onclick="onBackHome">
         <image class="back-icon" src="common/images/back.png"></image>
@@ -11,8 +11,8 @@
       <text class="sec-title">我的车库（点击切车）</text>
     </list-item>
 
-    <list-item if="{{ hasVehicles }}" class="item-vehicle" for="{{ vehicles }}" tid="id">
-      <div class="veh-card {{ $item.active ? 'card-selected' : 'card-normal' }}" onclick="onPickVehicle($item.id)">
+    <list-item class="item-vehicle" for="{{ vehicles }}" tid="id">
+      <div class="veh-card" style="background-color: {{ $item.active ? '#164439' : '#15222e' }}; border-width: {{ $item.active ? '2px' : '0px' }};" onclick="onPickVehicle($item.id)">
         <text class="veh-card-name">{{ $item.name }}{{ $item.active ? ' · 当前' : '' }}</text>
         <text class="veh-card-sub">{{ $item.switching ? '正在切换…' : $item.subtitle }}</text>
       </div>
