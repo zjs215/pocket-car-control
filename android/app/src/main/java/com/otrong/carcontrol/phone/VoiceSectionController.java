@@ -187,10 +187,20 @@ final class VoiceSectionController {
                 && app.actions.confirmations.pendingOppoPage() != null ? View.VISIBLE : View.GONE);
     }
 
+    static String formatBackgroundOnlineBadge(List<VehicleProfile> backgroundVehicles) {
+        if (backgroundVehicles == null || backgroundVehicles.isEmpty()) return "";
+        if (backgroundVehicles.size() == 1) {
+            return "另「" + backgroundVehicles.get(0).displayName() + "」后台同时在线";
+        }
+        return "另 " + backgroundVehicles.size() + " 辆座驾后台同时在线";
+    }
+
     void updateMiHomeVoiceStatus() {
         if (voiceStatus == null) return;
         voiceStatus.removeCallbacks(refreshVoiceTest);
         boolean enabled = app.voiceEnabled();
+        List<VehicleProfile> bgOnline = app.backgroundMiHomeOnlineVehicles();
+        boolean anyMiHomeOnline = enabled || !bgOnline.isEmpty();
         boolean hasAccess = MiHomeNotificationListener.hasAccess(activity);
         boolean connected = app.voiceListenerConnected();
         if (connected && repairingVoiceListener) {
@@ -198,7 +208,7 @@ final class VoiceSectionController {
             repairGeneration++;
             if (host.isResumed()) host.toast("通知读取已恢复");
         }
-        if (!host.isResumed() || !enabled || !hasAccess || connected) {
+        if (!host.isResumed() || !anyMiHomeOnline || !hasAccess || connected) {
             resetVoiceListenerCheck();
         } else if (voiceListenerConnectDeadline == 0L) {
             voiceListenerConnectDeadline = SystemClock.uptimeMillis() + VOICE_LISTENER_CONNECT_TIMEOUT_MS;
@@ -219,13 +229,17 @@ final class VoiceSectionController {
                 voiceSetup.setLayoutParams(setupLp);
             }
         }
-        String warning = !enabled ? "" : !hasAccess ? "米家语音已暂停\n请授予口袋车控通知使用权。"
+        String warning = !anyMiHomeOnline ? "" : !hasAccess ? "米家语音已暂停\n请授予口袋车控通知使用权。"
                 : needsRecovery ? "通知读取已失效 · 米家语音已暂停\n点「修复通知读取」尝试自动重连；若仍未恢复，请在系统设置关闭后重新开启口袋车控的通知使用权。" : "";
         if (!warning.contentEquals(voiceNotificationWarning.getText())) voiceNotificationWarning.setText(warning);
         voiceNotificationWarning.setVisibility(warning.isEmpty() ? View.GONE : View.VISIBLE);
-        StringBuilder status = new StringBuilder(enabled ? "米家语音开关已开启" : "米家语音已关闭");
-        if (enabled && warning.isEmpty()) {
+        StringBuilder status = new StringBuilder(enabled ? "米家语音开关已开启" : (bgOnline.isEmpty() ? "米家语音已关闭" : "当前座驾米家语音已关闭"));
+        if (anyMiHomeOnline && warning.isEmpty()) {
             status.append(connected ? " · 监听已连接" : " · 正在连接通知监听");
+        }
+        String bgBadge = formatBackgroundOnlineBadge(bgOnline);
+        if (!bgBadge.isEmpty()) {
+            status.append(" · ").append(bgBadge);
         }
         if (app.needsBrandSelection()) {
             voiceStatus.setText(status);
@@ -369,7 +383,7 @@ final class VoiceSectionController {
         AlertDialog[] holder = new AlertDialog[1];
         String customBadge = app.miHomeCustomRules().summaryBadge();
         String prefixSubtitle = customBadge.isEmpty()
-                ? "防同一米家账号下两辆同品牌车同时触发"
+                ? "多车同时在线 · 同品牌双车设不同前缀免切车直控"
                 : ("当前已启用 · " + customBadge);
 
         ui.add(container, buildVoiceSetupActionRow("复制与自定义米家指令码", null, () -> {
@@ -660,10 +674,10 @@ final class VoiceSectionController {
         if (!summary.contentEquals(page.summary().getText())) page.summary().setText(summary);
 
         String customDesc = customRules.isDefault()
-                ? ("多车隔离与自定义：当前使用默认前缀 " + app.brand.namespace
-                        + "。若同一米家账号下有两辆同品牌车，可设「车辆专属前缀」避免同时触发；点击下方任意条目也可单独自定义通知文案。")
+                ? ("多车同时在线与隔离：当前使用默认前缀 " + app.brand.namespace
+                        + "。不同品牌座驾可同时开启后台待命、免切车自动执行；若车库或同一米家账号下有两辆同品牌车，设置「车辆专属前缀」即可双车同时在线互不干扰。")
                 : ("已启用自定义 · " + customRules.summaryBadge()
-                        + "\n本车仅响应下方自定义通知内容，不再响应默认 " + app.brand.namespace + " 指令，多车互不干扰。");
+                        + "\n本车仅响应下方自定义通知内容（不再响应默认 " + app.brand.namespace + " 指令），支持多车同时后台在线直控。");
         if (!customDesc.contentEquals(page.customHint().getText())) {
             page.customHint().setText(customDesc);
         }
@@ -683,8 +697,8 @@ final class VoiceSectionController {
         box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
         scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
 
-        TextView intro = ui.text("同一米家账号绑定两辆同品牌车时，为每台手机/每辆车设置不同前缀（如「星舰7」「银河E5」），"
-                + "即可让本车全部指令自动变为「前缀:指令」并屏蔽默认指令，彻底避免一个通知两辆车同时解锁。",
+        TextView intro = ui.text("车库或同一米家账号绑定两辆同品牌车时，为每辆车设置不同前缀（如「星舰7」「银河E5」），"
+                + "即可让本车全部指令自动变为「前缀:指令」并屏蔽默认指令，无需提前切换座驾即可双车同时在线语音直控。",
                 14, PhoneUiKit.MUTED, false);
         intro.setLineSpacing(ui.dp(3), 1f);
         ui.add(box, intro, 0);

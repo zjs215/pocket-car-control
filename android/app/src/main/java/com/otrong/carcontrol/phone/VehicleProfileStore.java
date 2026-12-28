@@ -48,6 +48,9 @@ final class VehicleProfileStore {
     private static final String ARMED_PACK_VERSION = "armedPackVersion";
     private static final String ARMED_PACK_SHA256 = "armedPackSha256";
     private static final String ARMED_CARD_SIGNATURE = "armedCardSignature";
+    private static final String MI_HOME_VOICE_LIVE_KEY = "miHomeVoiceEnabled";
+    static final String MI_HOME_VOICE_FIELD = "miHomeVoice";
+    static final String OPPO_VOICE_FIELD = "oppoVoice";
     private static final String VEHICLE_NAME_KEY = "vehicleName";
     private static final String QUICK_TILES_ENABLED = "quickTilesEnabled";
     private static final String PAUSE_WHILE_CHARGING = "bluetoothKey.pauseWhileCharging";
@@ -681,6 +684,7 @@ final class VehicleProfileStore {
                 .remove(profileKey(target.vehicleId()))
                 .remove(dialVehicleKey(target.vehicleId()))
                 .remove(cacheVehicleKey(target.vehicleId()))
+                .remove(MiHomeCustomCommands.vehiclePrefKey(target.vehicleId()))
                 .putString(ORDER_KEY, new JSONArray(order).toString());
         sessionConfirmedTwinVehicles.remove(target.vehicleId());
         String nextActive = activeVehicleId();
@@ -1030,9 +1034,13 @@ final class VehicleProfileStore {
             String singleCardArray = filterCardsJsonForWidget(
                     prefs.getString(brand.cardsKey, "[]"), syncedMeta.appWidgetId());
             root.put("cards", singleCardArray);
+            boolean liveMiHome = !brand.readOnly()
+                    && MiHomeVoice.supported(brand.namespace)
+                    && prefs.getBoolean(MI_HOME_VOICE_LIVE_KEY, false);
+            root.put(MI_HOME_VOICE_FIELD, liveMiHome);
             String oppoKey = "voice.oppo." + brand.id;
             if (prefs.contains(oppoKey)) {
-                root.put("oppoVoice", prefs.getBoolean(oppoKey, false));
+                root.put(OPPO_VOICE_FIELD, prefs.getBoolean(oppoKey, false));
             }
             if (brand == BrandConfig.GALAXY) {
                 root.put("brandKeys", captureKeys(prefs, GALAXY_KEY_PREFS));
@@ -1144,11 +1152,56 @@ final class VehicleProfileStore {
         }
     }
 
+    boolean isVehicleVoiceEnabled(
+            String vehicleId,
+            BrandConfig brand,
+            ModuleRegistry.Voice source) {
+        if (vehicleId == null || vehicleId.isBlank() || brand == null || brand.readOnly() || source == null) {
+            return false;
+        }
+        if (source == ModuleRegistry.Voice.MI_HOME && !MiHomeVoice.supported(brand.namespace)) {
+            return false;
+        }
+        String sanitizedId = VehicleProfile.sanitizeVehicleId(vehicleId);
+        if (sanitizedId.equals(activeVehicleId())) {
+            String liveKey = source == ModuleRegistry.Voice.MI_HOME
+                    ? MI_HOME_VOICE_LIVE_KEY
+                    : ("voice.oppo." + brand.id);
+            return prefs.getBoolean(liveKey, false);
+        }
+        JSONObject envelope = readEnvelope(sanitizedId);
+        if (envelope == null) return false;
+        if (source == ModuleRegistry.Voice.MI_HOME) {
+            return envelope.optBoolean(MI_HOME_VOICE_FIELD, false);
+        }
+        return envelope.has(OPPO_VOICE_FIELD) && envelope.optBoolean(OPPO_VOICE_FIELD, false);
+    }
+
+    void persistVehicleVoiceEnabled(
+            String vehicleId,
+            BrandConfig brand,
+            ModuleRegistry.Voice source,
+            boolean enabled) {
+        if (vehicleId == null || vehicleId.isBlank() || brand == null || source == null) return;
+        VehicleProfile target = getVehicle(vehicleId);
+        if (target == null) return;
+        JSONObject envelope = readEnvelope(target.vehicleId());
+        if (envelope == null) return;
+        try {
+            String field = source == ModuleRegistry.Voice.MI_HOME ? MI_HOME_VOICE_FIELD : OPPO_VOICE_FIELD;
+            envelope.put(field, !brand.readOnly() && enabled);
+            prefs.edit().putString(profileKey(target.vehicleId()), envelope.toString()).apply();
+        } catch (JSONException unexpected) {
+            throw new IllegalStateException("Unable to persist per-vehicle voice state", unexpected);
+        }
+    }
+
     static String sanitizeVehicleSnapshotForBackup(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) return "";
         try {
             JSONObject envelope = new JSONObject(rawJson);
             envelope.remove("cards");
+            envelope.remove(MI_HOME_VOICE_FIELD);
             JSONObject meta = envelope.optJSONObject("meta");
             if (meta != null) {
                 meta.put("appWidgetId", AppWidgetManager.INVALID_APPWIDGET_ID);
@@ -1187,6 +1240,7 @@ final class VehicleProfileStore {
         if (envelope == null) {
             for (PrefKey key : SHARED_VEHICLE_KEYS) editor.remove(key.name());
             editor.putString(VEHICLE_NAME_KEY, target.displayName());
+            editor.remove("voice.oppo." + toBrand.id);
             if (toBrand != BrandConfig.GALAXY && toBrand != BrandConfig.LYNKCO) {
                 for (PrefKey key : GENERIC_KEY_PREFS) editor.remove(key.name());
                 if (genericPlanPrefs != null) {
@@ -1204,8 +1258,10 @@ final class VehicleProfileStore {
                     savedVehicleCards,
                     target.appWidgetId());
             editor.putString(toBrand.cardsKey, mergedCards);
-            if (envelope.has("oppoVoice")) {
-                editor.putBoolean("voice.oppo." + toBrand.id, envelope.optBoolean("oppoVoice", false));
+            if (envelope.has(OPPO_VOICE_FIELD)) {
+                editor.putBoolean("voice.oppo." + toBrand.id, envelope.optBoolean(OPPO_VOICE_FIELD, false));
+            } else {
+                editor.remove("voice.oppo." + toBrand.id);
             }
             restoreConfirmations(editor, envelope.optJSONObject("confirmations"), toBrand.id);
             if (toBrand == BrandConfig.GALAXY) {
@@ -1282,6 +1338,12 @@ final class VehicleProfileStore {
             }
         }
 
+        boolean downgradedFromArmed = target.armed() && !restoreArmedState;
+        boolean restoreMiHomeVoice = !downgradedFromArmed
+                && envelope != null
+                && !toBrand.readOnly()
+                && MiHomeVoice.supported(toBrand.namespace)
+                && envelope.optBoolean(MI_HOME_VOICE_FIELD, false);
         if (restoreArmedState) {
             editor.putInt(ARMED_CARD_ID, target.appWidgetId())
                     .putString(ARMED_BRAND, toBrand.id)
@@ -1292,13 +1354,14 @@ final class VehicleProfileStore {
             } else {
                 editor.remove(ARMED_PACK_VERSION).remove(ARMED_PACK_SHA256);
             }
+            editor.putBoolean(MI_HOME_VOICE_LIVE_KEY, restoreMiHomeVoice);
         } else {
             editor.remove(ARMED_CARD_ID)
                     .remove(ARMED_BRAND)
                     .remove(ARMED_CARD_SIGNATURE)
                     .remove(ARMED_PACK_VERSION)
                     .remove(ARMED_PACK_SHA256)
-                    .putBoolean("miHomeVoiceEnabled", false);
+                    .putBoolean(MI_HOME_VOICE_LIVE_KEY, restoreMiHomeVoice);
         }
         editor.apply();
     }
@@ -1428,7 +1491,12 @@ final class VehicleProfileStore {
                     .put("confirmations", confirmations)
                     .put("cards", cardsJson)
                     .put("brandKeys", brandKeys);
-            if (hasOppoVoice) envelope.put("oppoVoice", oppoVoice);
+            if (isLiveActive && brandCfg != null && !brandCfg.readOnly()
+                    && MiHomeVoice.supported(brandCfg.namespace)
+                    && prefs.getBoolean(MI_HOME_VOICE_LIVE_KEY, false)) {
+                envelope.put(MI_HOME_VOICE_FIELD, true);
+            }
+            if (hasOppoVoice) envelope.put(OPPO_VOICE_FIELD, oppoVoice);
             if (lynkPlanKeys != null) envelope.put("lynkPlanKeys", lynkPlanKeys);
             if (genericPlanKeys != null) envelope.put("genericPlanKeys", genericPlanKeys);
             return envelope;

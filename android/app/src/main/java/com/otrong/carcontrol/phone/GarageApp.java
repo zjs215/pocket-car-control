@@ -70,7 +70,13 @@ public final class GarageApp extends Application {
     java.util.concurrent.ExecutorService ioExecutor() {
         return ioExecutor;
     }
+    static final long CROSS_VEHICLE_VOICE_READY_WAIT_MS = 2_500L;
+    private record PendingCrossVehicleVoice(
+            String targetVehicleId,
+            VoiceIngress.Accepted accepted,
+            Runnable timeoutCallback) {}
     private final VoiceIngress voiceIngress = new VoiceIngress(this::miHomeCustomRules);
+    private PendingCrossVehicleVoice pendingCrossVehicleVoice;
     private int widgetGeneration;
     BrandConfig brand = BrandConfig.GALAXY;
     GalaxyWidgets widgets;
@@ -219,7 +225,7 @@ public final class GarageApp extends Application {
                 hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold(),
                 link != null && link.hasActiveWearSessions(),
                 QuickTiles.hasListeningTiles() || (xiaomiRearCard != null && xiaomiRearCard.isActive()),
-                actions != null && actions.hasPendingWidgetObservation()));
+                (actions != null && actions.hasPendingWidgetObservation()) || pendingCrossVehicleVoice != null));
         syncActiveVehicleWidgetSlotPolicy(host);
         host.setAntiCrossoverCacheWriteGate((card, reading) -> {
             VehicleProfile currentVeh = activeVehicleProfile();
@@ -330,6 +336,7 @@ public final class GarageApp extends Application {
         updatingCurrentBrandPack = true;
         actions.revoke();
         actions.onBrandChanged();
+        clearPendingCrossVehicleVoice();
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(brand);
         oppoTestResult = "";
@@ -366,6 +373,7 @@ public final class GarageApp extends Application {
         lynkKey.stop();
         genericKey.stop();
         carKey = null;
+        clearPendingCrossVehicleVoice();
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(brand);
         oppoTestResult = "";
@@ -954,6 +962,7 @@ public final class GarageApp extends Application {
         genericKey.reloadPreservingIntent();
         suspendCarKeyPreservingIntent();
         carKey = null;
+        clearPendingCrossVehicleVoice();
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(previous);
         oppoTestResult = "";
@@ -1636,6 +1645,7 @@ public final class GarageApp extends Application {
         disarm("从备份恢复配置");
         suspendCarKey();
         carKey = null;
+        clearPendingCrossVehicleVoice();
         voiceIngress.stop();
         miHomeVoiceStatus.cancelTest(brand);
         oppoTestResult = "";
@@ -1744,16 +1754,46 @@ public final class GarageApp extends Application {
         }
     }
 
+    private void clearPendingCrossVehicleVoice() {
+        PendingCrossVehicleVoice pending = pendingCrossVehicleVoice;
+        if (pending == null) return;
+        pendingCrossVehicleVoice = null;
+        main.removeCallbacks(pending.timeoutCallback());
+    }
+
+    private void tryDrainPendingCrossVehicleVoice(boolean forceOnTimeout) {
+        PendingCrossVehicleVoice pending = pendingCrossVehicleVoice;
+        if (pending == null) return;
+        String currentActiveId = activeVehicleId();
+        ModuleRegistry.Voice source = pending.accepted().proposal().source();
+        if (!pending.targetVehicleId().equals(currentActiveId) || !voiceEnabled(source)) {
+            clearPendingCrossVehicleVoice();
+            return;
+        }
+        if (forceOnTimeout || actions.isVoiceControlImmediatelyReady(pending.accepted().proposal())) {
+            clearPendingCrossVehicleVoice();
+            actions.onVoiceProposal(pending.accepted());
+        }
+    }
+
     void setVoiceEnabled(boolean enabled) {
         if (voiceEnabled() == enabled) return;
         modules.setVoiceEnabled(ModuleRegistry.Voice.MI_HOME, brand, enabled);
+        if (vehicleProfiles != null) {
+            VehicleProfile active = activeVehicleProfile();
+            if (active != null && brand.id.equals(active.brandId())) {
+                vehicleProfiles.persistVehicleVoiceEnabled(
+                        active.vehicleId(), brand, ModuleRegistry.Voice.MI_HOME, enabled);
+            }
+        }
         if (!enabled) {
+            clearPendingCrossVehicleVoice();
             voiceIngress.stop(ModuleRegistry.Voice.MI_HOME);
             miHomeVoiceStatus.cancelTest(brand);
             actions.onMiHomeDisabled();
         }
         syncNotificationListener();
-        appendEvent(enabled ? "语音直控已开启" : "语音直控已关闭", "米家语音", false);
+        appendEvent(enabled ? "语音直控已开启" : "语音直控已关闭", "米家语音 · " + vehicleName, false);
         updateWidgetListening();
         changed();
     }
@@ -1775,13 +1815,54 @@ public final class GarageApp extends Application {
     void setOppoEnabled(boolean enabled) {
         if (oppoEnabled() == enabled || needsBrandSelection()) return;
         modules.setVoiceEnabled(ModuleRegistry.Voice.OPPO, brand, enabled);
+        if (vehicleProfiles != null) {
+            VehicleProfile active = activeVehicleProfile();
+            if (active != null && brand.id.equals(active.brandId())) {
+                vehicleProfiles.persistVehicleVoiceEnabled(
+                        active.vehicleId(), brand, ModuleRegistry.Voice.OPPO, enabled);
+            }
+        }
         if (!enabled) {
+            clearPendingCrossVehicleVoice();
             voiceIngress.stop(ModuleRegistry.Voice.OPPO);
             actions.confirmations.clearOppoPage();
             oppoTestResult = "";
         }
         syncNotificationListener();
         changed();
+    }
+
+    boolean anyVehicleVoiceEnabled(ModuleRegistry.Voice source) {
+        if (source == null) return false;
+        if (voiceEnabled(source)) return true;
+        if (vehicleProfiles == null) return false;
+        var fleet = currentFleet();
+        String activeId = fleet.activeId();
+        for (VehicleProfile v : fleet.vehicles) {
+            if (v.vehicleId().equals(activeId)) continue;
+            BrandConfig vBrand = findBrandConfigById(v.brandId());
+            if (vehicleProfiles.isVehicleVoiceEnabled(v.vehicleId(), vBrand, source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    List<VehicleProfile> backgroundMiHomeOnlineVehicles() {
+        if (vehicleProfiles == null) return List.of();
+        var fleet = currentFleet();
+        if (fleet.vehicles.size() < 2) return List.of();
+        String activeId = fleet.activeId();
+        List<VehicleProfile> out = new ArrayList<>();
+        for (VehicleProfile v : fleet.vehicles) {
+            if (v.vehicleId().equals(activeId)) continue;
+            if (!v.hasBoundWidget() || !v.armed()) continue;
+            BrandConfig vBrand = findBrandConfigById(v.brandId());
+            if (vehicleProfiles.isVehicleVoiceEnabled(v.vehicleId(), vBrand, ModuleRegistry.Voice.MI_HOME)) {
+                out.add(v);
+            }
+        }
+        return List.copyOf(out);
     }
 
     static boolean shouldNeedNotificationListener(boolean voiceEnabled, boolean oppoEnabled,
@@ -1793,8 +1874,12 @@ public final class GarageApp extends Application {
     }
 
     boolean needsNotificationListener() {
-        return shouldNeedNotificationListener(voiceEnabled(), oppoEnabled(),
-                wearServiceEnabled(), usesGalaxyKeyNotifications(), lynkKey.run() != null);
+        return shouldNeedNotificationListener(
+                anyVehicleVoiceEnabled(ModuleRegistry.Voice.MI_HOME),
+                anyVehicleVoiceEnabled(ModuleRegistry.Voice.OPPO),
+                wearServiceEnabled(),
+                usesGalaxyKeyNotifications(),
+                lynkKey.run() != null);
     }
 
     boolean usesGalaxyKeyNotifications() {
@@ -1811,11 +1896,14 @@ public final class GarageApp extends Application {
         if (voiceListenerConnected == connected) return;
         voiceListenerConnected = connected;
         if (!connected) {
+            clearPendingCrossVehicleVoice();
             voiceIngress.stop();
             actions.confirmations.clearMiHome();
             actions.confirmations.clearOppoPage();
         }
-        String source = oppoEnabled() && !voiceEnabled() ? "小布语音试点" : "米家语音";
+        boolean anyOppo = anyVehicleVoiceEnabled(ModuleRegistry.Voice.OPPO);
+        boolean anyMiHome = anyVehicleVoiceEnabled(ModuleRegistry.Voice.MI_HOME);
+        String source = anyOppo && !anyMiHome ? "小布语音试点" : "米家语音";
         appendEvent(connected ? "通知监听已连接" : "通知监听已断开", source, !connected);
         updateWidgetListening();
         changed();
@@ -1823,13 +1911,144 @@ public final class GarageApp extends Application {
 
     boolean listensForVoice(String packageName) {
         ModuleRegistry.Voice source = ModuleRegistry.Voice.fromPackage(packageName);
-        return source != null && voiceListenerConnected && voiceEnabled(source);
+        return source != null && voiceListenerConnected && anyVehicleVoiceEnabled(source);
+    }
+
+    private List<MultiVehicleVoiceRouter.VehicleCandidate> buildVoiceRoutingCandidates(
+            ModuleRegistry.Voice source) {
+        var fleet = currentFleet();
+        if (fleet.vehicles.isEmpty()) {
+            if (needsBrandSelection()) return List.of();
+            boolean hasCard = widgets != null && widgets.primary() != null;
+            boolean liveArmed = isArmed() || hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold();
+            return List.of(new MultiVehicleVoiceRouter.VehicleCandidate(
+                    "",
+                    vehicleName,
+                    brand,
+                    true,
+                    liveArmed,
+                    hasCard,
+                    voiceEnabled(source),
+                    miHomeCustomRules()));
+        }
+        String activeId = fleet.activeId();
+        List<MultiVehicleVoiceRouter.VehicleCandidate> candidates = new ArrayList<>(fleet.vehicles.size());
+        for (VehicleProfile v : fleet.vehicles) {
+            boolean isActive = v.vehicleId().equals(activeId);
+            BrandConfig vBrand = isActive ? brand : findBrandConfigById(v.brandId());
+            boolean voiceOn = isActive
+                    ? voiceEnabled(source)
+                    : vehicleProfiles.isVehicleVoiceEnabled(v.vehicleId(), vBrand, source);
+            boolean bound;
+            boolean armed;
+            if (isActive) {
+                bound = (widgets != null && widgets.primary() != null) || v.hasBoundWidget();
+                armed = isArmed() || hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold();
+            } else {
+                bound = v.hasBoundWidget();
+                boolean officialOk = !vBrand.external()
+                        || (vBrand.pack != null && vBrand.pack.matchesInstalled(getPackageManager()));
+                armed = v.canRestoreArmedState(vBrand, v.appWidgetId(), "", officialOk);
+            }
+            MiHomeCustomCommands.Rules rules = miHomeCustomRulesForVehicle(
+                    v, vBrand, fleet.brandCount(v));
+            candidates.add(new MultiVehicleVoiceRouter.VehicleCandidate(
+                    v.vehicleId(),
+                    isActive ? vehicleName : v.displayName(),
+                    vBrand,
+                    isActive,
+                    armed,
+                    bound,
+                    voiceOn,
+                    rules));
+        }
+        return candidates;
     }
 
     boolean onVoiceNotification(VoiceAdapter.Notice notice) {
-        VoiceIngress.Accepted accepted = voiceIngress.receive(brand, notice, this::canReceiveVoice,
-                System.currentTimeMillis(), SystemClock.elapsedRealtime());
-        return accepted != null && actions.onVoiceProposal(accepted);
+        if (notice == null) return false;
+        ModuleRegistry.Voice source = ModuleRegistry.Voice.fromPackage(notice.sourcePackage());
+        if (source == null || !voiceListenerConnected || !MiHomeNotificationListener.hasAccess(this)) {
+            return false;
+        }
+        if (source != ModuleRegistry.Voice.MI_HOME && !source.isInstalled(this)) {
+            return false;
+        }
+        long nowMs = System.currentTimeMillis();
+        long elapsedMs = SystemClock.elapsedRealtime();
+        List<MultiVehicleVoiceRouter.VehicleCandidate> candidates = buildVoiceRoutingCandidates(source);
+        MultiVehicleVoiceRouter.RouteDecision decision =
+                MultiVehicleVoiceRouter.route(candidates, notice, nowMs);
+
+        return switch (decision.verdict()) {
+            case IGNORED -> false;
+            case DISPATCH_ACTIVE -> {
+                VoiceIngress.Accepted accepted = voiceIngress.admitMatchedProposal(
+                        decision.target().vehicleId(), notice, decision.proposal(), nowMs, elapsedMs);
+                yield accepted != null && actions.onVoiceProposal(accepted);
+            }
+            case RECORD_BACKGROUND_TEST -> {
+                VoiceIngress.Accepted accepted = voiceIngress.admitMatchedProposal(
+                        decision.target().vehicleId(), notice, decision.proposal(), nowMs, elapsedMs);
+                if (accepted == null) yield false;
+                BrandConfig targetBrand = decision.target().brand();
+                MiHomeVoiceStatus.TestEntry entry = miHomeVoiceStatus.recordTest(
+                        targetBrand, decision.proposal().postedAt(), nowMs);
+                String testEntry = entry == null ? "" : " · 测试入口「" + entry.label + "」";
+                appendEvent("米家测试通过",
+                        "「" + decision.target().displayName() + "」(" + targetBrand.name
+                                + ") · 已收到后台 TEST" + testEntry + " · " + decision.proposal().matchedField(),
+                        false);
+                changed();
+                yield true;
+            }
+            case BLOCKED_BACKGROUND_UNARMED -> {
+                VoiceIngress.Accepted accepted = voiceIngress.admitMatchedProposal(
+                        decision.target().vehicleId(), notice, decision.proposal(), nowMs, elapsedMs);
+                if (accepted == null) yield false;
+                BrandConfig targetBrand = decision.target().brand();
+                miHomeVoiceStatus.recordControl(
+                        targetBrand,
+                        nowMs,
+                        decision.proposal().label() + " · 已拦截 · " + decision.blockReason());
+                lastResult = "米家语音" + decision.proposal().label() + " · " + decision.blockReason();
+                appendEvent("后台座驾语音未授权", decision.blockReason(), true);
+                changed();
+                yield true;
+            }
+            case BLOCKED_AMBIGUOUS_MULTI_VEHICLE -> {
+                VoiceIngress.Accepted accepted = voiceIngress.admitMatchedProposal(
+                        "__ambiguous__", notice, decision.proposal(), nowMs, elapsedMs);
+                if (accepted == null) yield false;
+                lastResult = "米家语音已拦截 · " + decision.blockReason();
+                appendEvent("多车米家指令冲突拦截", decision.blockReason(), true);
+                changed();
+                yield true;
+            }
+            case SWITCH_AND_DISPATCH -> {
+                String targetId = decision.target().vehicleId();
+                VoiceIngress.Accepted accepted = voiceIngress.admitMatchedProposal(
+                        targetId, notice, decision.proposal(), nowMs, elapsedMs);
+                if (accepted == null) yield false;
+                appendEvent("多车语音自动切车",
+                        "匹配后台座驾「" + decision.target().displayName() + "」指令「"
+                                + decision.proposal().label() + "」，已自动切换座驾",
+                        false);
+                switchToVehicle(targetId);
+                if (actions.isVoiceControlImmediatelyReady(accepted.proposal())) {
+                    yield actions.onVoiceProposal(accepted);
+                }
+                boolean mayAwaitInitialWidgetFrame = widgets != null
+                        && (isArmed() || hasDeferredControlAuthorization() || hasTransientSetupAuthorizationHold());
+                if (!mayAwaitInitialWidgetFrame) {
+                    yield actions.onVoiceProposal(accepted);
+                }
+                Runnable timeout = () -> tryDrainPendingCrossVehicleVoice(true);
+                pendingCrossVehicleVoice = new PendingCrossVehicleVoice(targetId, accepted, timeout);
+                main.postDelayed(timeout, CROSS_VEHICLE_VOICE_READY_WAIT_MS);
+                yield true;
+            }
+        };
     }
 
     private boolean canReceiveVoice(ModuleRegistry.Voice source, BrandConfig current) {
@@ -1840,7 +2059,32 @@ public final class GarageApp extends Application {
 
     boolean miHomeReady() { return canReceiveVoice(ModuleRegistry.Voice.MI_HOME, brand); }
 
+    private static boolean allowLegacyBrandMiHomeFallback(VehicleProfile profile, int sameBrandCount) {
+        if (profile == null || sameBrandCount <= 1) return true;
+        return profile.vehicleId().equals(VehicleProfile.deterministicMigratedId(profile.brandId()));
+    }
+
+    private MiHomeCustomCommands.Rules miHomeCustomRulesForVehicle(
+            VehicleProfile profile,
+            BrandConfig targetBrand,
+            int sameBrandCount) {
+        if (miHomeCustomCommands == null || targetBrand == null) {
+            return MiHomeCustomCommands.Rules.DEFAULT;
+        }
+        if (profile == null) {
+            return miHomeCustomCommands.load(targetBrand.id);
+        }
+        return miHomeCustomCommands.loadForVehicle(
+                profile.vehicleId(),
+                targetBrand.id,
+                allowLegacyBrandMiHomeFallback(profile, sameBrandCount));
+    }
+
     MiHomeCustomCommands.Rules miHomeCustomRules() {
+        var fleet = currentFleet();
+        if (fleet.active != null && brand.id.equals(fleet.active.brandId())) {
+            return miHomeCustomRulesForVehicle(fleet.active, brand, fleet.brandCount(fleet.active));
+        }
         return miHomeCustomRules(brand);
     }
 
@@ -1848,7 +2092,27 @@ public final class GarageApp extends Application {
         if (miHomeCustomCommands == null || targetBrand == null) {
             return MiHomeCustomCommands.Rules.DEFAULT;
         }
+        var fleet = currentFleet();
+        if (fleet.active != null && targetBrand.id.equals(fleet.active.brandId())) {
+            return miHomeCustomRulesForVehicle(fleet.active, targetBrand, fleet.brandCount(fleet.active));
+        }
         return miHomeCustomCommands.load(targetBrand.id);
+    }
+
+    private List<MiHomeCustomCommands.SiblingRuleEntry> buildSiblingMiHomeRuleEntries(
+            VehicleProfileStore.Fleet fleet,
+            String excludeVehicleId) {
+        if (fleet == null || fleet.vehicles.size() < 2) return List.of();
+        List<MiHomeCustomCommands.SiblingRuleEntry> out = new ArrayList<>();
+        for (VehicleProfile v : fleet.vehicles) {
+            if (v.vehicleId().equals(excludeVehicleId)) continue;
+            BrandConfig vBrand = findBrandConfigById(v.brandId());
+            MiHomeCustomCommands.Rules rules = miHomeCustomRulesForVehicle(
+                    v, vBrand, fleet.brandCount(v));
+            out.add(new MiHomeCustomCommands.SiblingRuleEntry(
+                    v.vehicleId(), v.displayName(), vBrand, rules));
+        }
+        return out;
     }
 
     String miHomeCommandCode(MiHomeVoice.Command command) {
@@ -1859,17 +2123,28 @@ public final class GarageApp extends Application {
         if (miHomeCustomCommands == null) {
             return MiHomeCustomCommands.ValidationResult.fail("存储未就绪");
         }
-        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        var fleet = currentFleet();
+        VehicleProfile active = (fleet.active != null && brand.id.equals(fleet.active.brandId()))
+                ? fleet.active : null;
+        int sameBrandCount = active == null ? 1 : fleet.brandCount(active);
+        String activeId = active == null ? "" : active.vehicleId();
+
+        MiHomeCustomCommands.Rules current = miHomeCustomRules();
         MiHomeCustomCommands.ValidationResult check =
                 MiHomeCustomCommands.validatePrefix(brand, current, rawPrefix);
         if (!check.valid()) return check;
         MiHomeCustomCommands.Rules next = current.withPrefix(check.normalized());
+        MiHomeCustomCommands.ValidationResult siblingCheck =
+                MiHomeCustomCommands.validateNoSiblingConflict(
+                        activeId, brand, next, buildSiblingMiHomeRuleEntries(fleet, activeId));
+        if (!siblingCheck.valid()) return siblingCheck;
+
         if (!next.equals(current)) {
-            miHomeCustomCommands.save(brand.id, next);
+            miHomeCustomCommands.saveForVehicle(activeId, brand.id, next, sameBrandCount <= 1);
             String detail = check.normalized().isEmpty()
                     ? ("恢复默认前缀 " + brand.namespace)
                     : ("专属前缀「" + check.normalized() + "」");
-            appendEvent("米家指令前缀已更新", brand.name + " · " + detail, false);
+            appendEvent("米家指令前缀已更新", vehicleName + " · " + detail, false);
             changed();
         }
         return check;
@@ -1881,18 +2156,29 @@ public final class GarageApp extends Application {
         if (miHomeCustomCommands == null) {
             return MiHomeCustomCommands.ValidationResult.fail("存储未就绪");
         }
-        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        var fleet = currentFleet();
+        VehicleProfile active = (fleet.active != null && brand.id.equals(fleet.active.brandId()))
+                ? fleet.active : null;
+        int sameBrandCount = active == null ? 1 : fleet.brandCount(active);
+        String activeId = active == null ? "" : active.vehicleId();
+
+        MiHomeCustomCommands.Rules current = miHomeCustomRules();
         MiHomeCustomCommands.ValidationResult check =
                 MiHomeCustomCommands.validateCommandOverride(brand, current, command, rawOverride);
         if (!check.valid()) return check;
         MiHomeCustomCommands.Rules next = current.withCommandOverride(command, check.normalized());
+        MiHomeCustomCommands.ValidationResult siblingCheck =
+                MiHomeCustomCommands.validateNoSiblingConflict(
+                        activeId, brand, next, buildSiblingMiHomeRuleEntries(fleet, activeId));
+        if (!siblingCheck.valid()) return siblingCheck;
+
         if (!next.equals(current)) {
-            miHomeCustomCommands.save(brand.id, next);
+            miHomeCustomCommands.saveForVehicle(activeId, brand.id, next, sameBrandCount <= 1);
             String label = MiHomeVoice.commandLabel(brand.namespace, command);
             String detail = check.normalized().isEmpty()
                     ? (label + " 已恢复跟随前缀")
                     : (label + " 已设为自定义通知内容");
-            appendEvent("米家自定义指令已更新", brand.name + " · " + detail, false);
+            appendEvent("米家自定义指令已更新", vehicleName + " · " + detail, false);
             changed();
         }
         return check;
@@ -1900,10 +2186,16 @@ public final class GarageApp extends Application {
 
     void resetAllMiHomeCustomCommands() {
         if (miHomeCustomCommands == null) return;
-        MiHomeCustomCommands.Rules current = miHomeCustomCommands.load(brand.id);
+        var fleet = currentFleet();
+        VehicleProfile active = (fleet.active != null && brand.id.equals(fleet.active.brandId()))
+                ? fleet.active : null;
+        int sameBrandCount = active == null ? 1 : fleet.brandCount(active);
+        String activeId = active == null ? "" : active.vehicleId();
+
+        MiHomeCustomCommands.Rules current = miHomeCustomRules();
         if (current.isDefault()) return;
-        miHomeCustomCommands.reset(brand.id);
-        appendEvent("米家自定义指令已恢复默认", brand.name + " · " + brand.namespace, false);
+        miHomeCustomCommands.resetForVehicle(activeId, brand.id, sameBrandCount <= 1);
+        appendEvent("米家自定义指令已恢复默认", vehicleName + " · " + brand.namespace, false);
         changed();
     }
 
@@ -2253,6 +2545,7 @@ public final class GarageApp extends Application {
     }
 
     void disarm(String reason) {
+        clearPendingCrossVehicleVoice();
         boolean preserveKeyResume = shouldPreserveKeyResumeOnDisarm(reason);
         actions.revoke();
         if (brand == BrandConfig.LYNKCO) lynkKey.pauseForDisarm(preserveKeyResume);
@@ -2354,6 +2647,7 @@ public final class GarageApp extends Application {
         if (genericKey.run() != null && genericKey.cardState() == GenericKeyAutomation.CardState.NEEDS_REVIEW) genericKey.revokeWidget();
         evaluateOfficialAppUpgradeHealth();
         actions.onWidgetChange(id);
+        tryDrainPendingCrossVehicleVoice(false);
         boolean nowPlugged = vehiclePluggedIn();
         if (lastObservedVehiclePlugged == null || lastObservedVehiclePlugged != nowPlugged) {
             lastObservedVehiclePlugged = nowPlugged;

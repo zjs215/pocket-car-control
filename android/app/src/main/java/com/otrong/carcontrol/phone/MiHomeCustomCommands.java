@@ -8,23 +8,27 @@ import org.json.JSONObject;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * Per-brand customizable Mi Home notification trigger rules supporting two complementary levels:
+ * Per-vehicle (and legacy per-brand compatible) customizable Mi Home notification trigger rules
+ * supporting two complementary levels:
  * <ol>
  *   <li><b>Vehicle Prefix ({@code customPrefix})</b>: replaces the default {@code BRAND_V1} prefix
- *       across all commands of the active vehicle (e.g. {@code 星舰7:UNLOCK}, {@code 星舰7:CLIMATE})
- *       so two same-brand vehicles logged into the same Mi Home account are 100% mutually isolated.</li>
+ *       across all commands of the vehicle (e.g. {@code 星舰7:UNLOCK}, {@code 星舰7:CLIMATE})
+ *       so two same-brand vehicles logged into the same Mi Home account or bound in the same phone
+ *       garage are 100% mutually isolated and can stay online simultaneously.</li>
  *   <li><b>Per-Command Notification Text ({@code commandOverrides})</b>: overrides an individual
  *       command's exact notification string (e.g. {@code 星舰7开门} or {@code 二号车开空调}).</li>
  * </ol>
  */
 final class MiHomeCustomCommands {
     static final String PREF_BRAND_PREFIX = "miHomeCustom.v1.";
+    static final String PREF_VEHICLE_PREFIX = "miHomeCustom.vehicle.v2.";
     static final int MAX_PREFIX_CODE_POINTS = 24;
     static final int MIN_OVERRIDE_CODE_POINTS = 2;
     static final int MAX_OVERRIDE_CODE_POINTS = 48;
@@ -49,6 +53,8 @@ final class MiHomeCustomCommands {
             return new ValidationResult(false, "", error);
         }
     }
+
+    record SiblingRuleEntry(String vehicleId, String displayName, BrandConfig brand, Rules rules) {}
 
     record Rules(String customPrefix, Map<MiHomeVoice.Command, String> commandOverrides) {
         static final Rules DEFAULT = new Rules("", Map.of());
@@ -174,6 +180,11 @@ final class MiHomeCustomCommands {
         return PREF_BRAND_PREFIX + safe;
     }
 
+    static String vehiclePrefKey(String vehicleId) {
+        if (vehicleId == null || vehicleId.trim().isEmpty()) return "";
+        return PREF_VEHICLE_PREFIX + VehicleProfile.sanitizeVehicleId(vehicleId);
+    }
+
     static boolean hasSavedBrandConfig(SharedPreferences prefs, String brandId) {
         if (prefs == null || brandId == null || brandId.isEmpty()) return false;
         String raw = prefs.getString(brandPrefKey(brandId), "");
@@ -182,6 +193,14 @@ final class MiHomeCustomCommands {
 
     Rules load(String brandId) {
         return Rules.fromJson(prefs.getString(brandPrefKey(brandId), ""));
+    }
+
+    Rules loadForVehicle(String vehicleId, String brandId, boolean allowLegacyBrandFallback) {
+        String vKey = vehiclePrefKey(vehicleId);
+        if (!vKey.isEmpty() && prefs.contains(vKey)) {
+            return Rules.fromJson(prefs.getString(vKey, ""));
+        }
+        return allowLegacyBrandFallback ? load(brandId) : Rules.DEFAULT;
     }
 
     void save(String brandId, Rules rules) {
@@ -200,8 +219,87 @@ final class MiHomeCustomCommands {
         editor.apply();
     }
 
+    void saveForVehicle(String vehicleId, String brandId, Rules rules, boolean syncLegacyBrandKey) {
+        Rules next = rules == null ? Rules.DEFAULT : rules;
+        String vKey = vehiclePrefKey(vehicleId);
+        if (vKey.isEmpty()) {
+            save(brandId, next);
+            return;
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        try {
+            if (next.isDefault()) {
+                if (!syncLegacyBrandKey && hasSavedBrandConfig(prefs, brandId)) {
+                    // Explicit empty JSON sentinel prevents falling back to another sibling vehicle's legacy brand key.
+                    editor.putString(vKey, "{}");
+                } else {
+                    editor.remove(vKey);
+                }
+                if (syncLegacyBrandKey) {
+                    editor.remove(brandPrefKey(brandId));
+                }
+            } else {
+                String encoded = next.toJson().toString();
+                editor.putString(vKey, encoded);
+                if (syncLegacyBrandKey) {
+                    editor.putString(brandPrefKey(brandId), encoded);
+                }
+            }
+        } catch (JSONException unexpected) {
+            throw new IllegalStateException("Unable to serialize per-vehicle MiHomeCustomCommands", unexpected);
+        }
+        editor.apply();
+    }
+
     void reset(String brandId) {
         prefs.edit().remove(brandPrefKey(brandId)).apply();
+    }
+
+    void resetForVehicle(String vehicleId, String brandId, boolean syncLegacyBrandKey) {
+        saveForVehicle(vehicleId, brandId, Rules.DEFAULT, syncLegacyBrandKey);
+    }
+
+    void removeVehicleConfig(String vehicleId) {
+        String vKey = vehiclePrefKey(vehicleId);
+        if (!vKey.isEmpty()) {
+            prefs.edit().remove(vKey).apply();
+        }
+    }
+
+    static ValidationResult validateNoSiblingConflict(
+            String currentVehicleId,
+            BrandConfig currentBrand,
+            Rules candidateRules,
+            List<SiblingRuleEntry> siblings) {
+        if (currentBrand == null || candidateRules == null || candidateRules.isDefault()
+                || siblings == null || siblings.isEmpty()) {
+            return ValidationResult.ok("");
+        }
+        MiHomeVoice.Command[] ownCommands = MiHomeVoice.commands(currentBrand.namespace);
+        for (SiblingRuleEntry sibling : siblings) {
+            if (sibling == null || sibling.brand() == null) continue;
+            if (currentVehicleId != null && !currentVehicleId.isEmpty()
+                    && currentVehicleId.equals(sibling.vehicleId())) {
+                continue;
+            }
+            Rules sibRules = sibling.rules() == null ? Rules.DEFAULT : sibling.rules();
+            MiHomeVoice.Command[] sibCommands = MiHomeVoice.commands(sibling.brand().namespace);
+            for (MiHomeVoice.Command ownCmd : ownCommands) {
+                if (!candidateRules.isCustomized(ownCmd)) continue;
+                String ownCode = candidateRules.effectiveCode(currentBrand.namespace, ownCmd);
+                for (MiHomeVoice.Command sibCmd : sibCommands) {
+                    String sibCode = sibRules.effectiveCode(sibling.brand().namespace, sibCmd);
+                    if (ownCode.equals(sibCode)) {
+                        String sibName = (sibling.displayName() == null || sibling.displayName().isBlank())
+                                ? sibling.brand().name
+                                : sibling.displayName().trim();
+                        return ValidationResult.fail("与车库内「" + sibName + "」的米家指令「"
+                                + ownCode + "」重复，请设置不同的专属前缀或通知文案");
+                    }
+                }
+            }
+        }
+        return ValidationResult.ok("");
     }
 
     static ValidationResult validatePrefix(BrandConfig brand, Rules currentRules, String rawInput) {

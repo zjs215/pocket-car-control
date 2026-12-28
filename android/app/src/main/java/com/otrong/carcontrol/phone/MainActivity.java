@@ -1926,7 +1926,8 @@ public final class MainActivity extends Activity {
                 app.brand.readOnly(),
                 VendorKeepAlive.isInstalledPackageBatteryRestricted(this, app.brand.packageName));
         boolean wearNotifBlocked = VendorKeepAlive.isWearNotificationBlocked(this, wearActive);
-        boolean voiceMissing = (app.voiceEnabled() || app.oppoEnabled())
+        boolean voiceMissing = (app.anyVehicleVoiceEnabled(ModuleRegistry.Voice.MI_HOME)
+                || app.anyVehicleVoiceEnabled(ModuleRegistry.Voice.OPPO))
                 && !MiHomeNotificationListener.hasAccess(this);
         boolean recentReclaim = !app.activeReclaimBanner().isEmpty();
         Set<String> ignoredKeys = TopHeaderAndCarAudioPolicy.loadIgnoredReminderKeys(homeDisplay);
