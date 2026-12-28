@@ -10,6 +10,7 @@ import { CLASSIC_THEME, THEME_IDS, THEME_NAMES, parseThemeStorage, readTheme, th
 import { DEFAULT_LAYOUT, detectDeviceProfile, layoutClasses, layoutConfig, variantClass, watchControlsClasses, watchHomeClasses } from './layout.js'
 import manifest from '../manifest.json'
 import { vehicleMotionDot, vehicleMotionTone } from './motion-dot.js'
+import { buildVelaOrbitalSlots, createDisabledOuterRingSpec, resolveVelaOuterRingSpec } from './circular-ring.js'
 
 const ACTIONS = [
   ['lock', '车锁'],
@@ -444,6 +445,8 @@ export function createGaragePage(options = {}) {
     pickerFocusId: '',
     switchingVehicleId: '',
     dialScale: 'M',
+    dialRingCfg: null,
+    cachedOuterRing: null,
     showSettings: true,
     gestureSettingsOverride: false,
     brand: 'GALAXY',
@@ -709,6 +712,30 @@ export function createGaragePage(options = {}) {
     dialRoundTileScale() {
       const s = this.dialScaleTag
       return s ? (' dial-round-tile-' + s) : ''
+    },
+    outerRing() {
+      if (this.layoutProfile !== 'circle') return createDisabledOuterRingSpec()
+      return resolveVelaOuterRingSpec({
+        isRound: true,
+        lite: LITE_ROUND_PAGE,
+        dial: this.dialRingCfg,
+        electricPercent: this.electricPercent,
+        fuelPercent: this.fuelPercent,
+        total: this.total,
+        totalUnit: this.totalUnit,
+        motion: this.motion,
+        vehicleType: this.vehicleType,
+        themeDay: this.themeDay,
+        cachedRing: this.cachedOuterRing
+      })
+    },
+    isOrbitalRoundDock() {
+      return this.layoutProfile === 'circle' && !this.compatibilityNotice
+        && this.outerRing.roundLayout === 'orbital_dock'
+    },
+    orbitalSlots() {
+      if (!this.isOrbitalRoundDock) return []
+      return buildVelaOrbitalSlots(this.singleControlRows)
     },
     dialSquareModelScale() {
       const s = this.dialScaleTag
@@ -1287,6 +1314,7 @@ export function createGaragePage(options = {}) {
       this.displayParking(null, '')
       this.storedSnapshot = ''
       writeSnapshot('', () => {})
+      this.cachedOuterRing = null
     }
     this.vehicleId = id
   },
@@ -3918,6 +3946,7 @@ export function createGaragePage(options = {}) {
   receiveDial(dial) {
     if (!dial || typeof dial !== 'object') return
     this.dial = dial
+    this.dialRingCfg = dial
     this.dialScale = dial.scale === 'S' || dial.scale === 'L' ? dial.scale : 'M'
     this.showSettings = dial.settings !== false
     if (this.showSettings) this.gestureSettingsOverride = false
@@ -3941,6 +3970,27 @@ export function createGaragePage(options = {}) {
     }
     if (dial.title === false && this.vehicleName) {
       this.vehicleName = ''
+    }
+    this.syncOuterRingCache()
+  },
+
+  syncOuterRingCache() {
+    if (this.layoutProfile !== 'circle' || !this.dialRingCfg) return
+    const next = resolveVelaOuterRingSpec({
+      isRound: true,
+      lite: LITE_ROUND_PAGE,
+      dial: this.dialRingCfg,
+      electricPercent: this.electricPercent,
+      fuelPercent: this.fuelPercent,
+      total: this.total,
+      totalUnit: this.totalUnit,
+      motion: this.motion,
+      vehicleType: this.vehicleType,
+      themeDay: this.themeDay,
+      cachedRing: this.cachedOuterRing
+    })
+    if (next.enabled && next.hasTelemetry) {
+      this.cachedOuterRing = next
     }
   },
 
@@ -3971,6 +4021,7 @@ export function createGaragePage(options = {}) {
     this.vehicleReady = data.updatedAt > 0 || total.value !== '—' || electric.value !== '—'
       || fuel.value !== '—' || (!!motion && !['状态未知', '未知', '--', '—', '等待车况'].includes(motion))
     this.updateRangeBreakdown()
+    this.syncOuterRingCache()
   },
 
   updateRangeBreakdown() {

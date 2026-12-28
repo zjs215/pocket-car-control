@@ -1,7 +1,17 @@
 <template>
   <stack class="page">
     <div id="circleSingleShell" class="watch-page watch-mileage-page-classic" show="{{ !useTwoPageShell }}" @touchstart="onFixedHomeTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
-      <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') }}">
+      <stack class="round-stage-stack">
+        <stack class="round-ring-underlay" if="{{ outerRing.enabled }}">
+          <progress class="round-ring-arc ring-arc-270" if="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <progress class="round-ring-arc ring-arc-dual-left" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <progress class="round-ring-arc ring-arc-dual-right" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <progress class="round-ring-arc ring-arc-360" if="{{ outerRing.renderStyle === 'arc_360_lite' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <div class="round-ring-notch" if="{{ outerRing.badgeText }}">
+            <text class="round-ring-badge" style="color: {{ outerRing.badgeColor }}">{{ outerRing.badgeText }}</text>
+          </div>
+        </stack>
+        <div class="{{ 'round-dial' + (hasRealCarImage ? '' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}">
         <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
@@ -29,7 +39,7 @@
           </div>
           <text class="round-meta-text round-mode" @click="refresh">{{ modeLabel }}</text>
         </div>
-        <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}">
+        <div class="{{ 'round-grid' + (hasRealCarImage ? '' : ' round-grid-no-car') }}" if="{{ !isOrbitalRoundDock }}">
           <div class="{{ 'round-row' + (rowIndex === 1 ? ' round-row-lower' : (singleControlRows.length === 1 ? ' round-row-single' : '')) + (hasRealCarImage ? '' : ' round-row-no-car') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
             <div class="{{ 'round-tile' + (hasRealCarImage ? '' : ' round-tile-no-car') + (rowIndex === 1 ? ' round-tile-lower' : (row.tiles.length === 3 ? ' round-tile-trio' : '')) + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
               <image class="{{ $item.watchOrbIconStyle + ' round-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
@@ -42,11 +52,30 @@
           </div>
           <text class="round-empty" if="{{ compatibilityNotice || singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
         </div>
-      </div>
+        <div class="round-orbital-dock" if="{{ isOrbitalRoundDock }}">
+          <div class="round-orbital-row" if="{{ orbitalSlots.length > 0 }}">
+            <div class="{{ 'round-orbital-orb' + $item.orbPosClass + $item.watchCellStateStyle + (holdingAction === $item.id ? ' tile-holding' : '') }}" for="{{ orbitalSlots }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+              <image class="{{ $item.watchOrbIconStyle + ' round-orbital-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+              <text class="{{ 'watch-cell-label round-orbital-label' + dialRoundTileScale + $item.labelToneStyle }}" if="{{ holdingAction !== $item.id }}">{{ $item.displayLabel }}</text>
+              <div class="tile-hold-track-compact round-orbital-hold" if="{{ holdingAction === $item.id }}">
+                <div class="tile-hold-fill" style="width: {{ holdProgress }}%"></div>
+              </div>
+            </div>
+          </div>
+          <text class="round-empty" if="{{ orbitalSlots.length === 0 }}" @click="onEmptyControlsClick">{{ emptyLabel }}</text>
+        </div>
+        </div>
+      </stack>
     </div>
     <stack class="watch-shell watch-shell-classic" show="{{ useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
+      <stack class="round-ring-underlay" if="{{ outerRing.enabled && watchPage === 0 }}">
+        <progress class="round-ring-arc ring-arc-270" if="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-left" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-right" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-360" if="{{ outerRing.renderStyle === 'arc_360_lite' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+      </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' }}">
+        <div class="{{ watchHomeUi.mileagePage + (outerRing.enabled ? ' watch-mileage-ring-clear watch-mileage-ring-inset' : ' watch-mileage-page-classic') }}">
           <div class="{{ 'watch-home-top' + (hasRealCarImage ? '' : ' watch-home-top-no-car') }}">
             <div class="watch-connection-row watch-connection-row-circle">
               <div class="watch-connection" @click="refresh">
@@ -842,4 +871,121 @@ export default createGaragePage({ lite: true, liteRoundPage: true })
   .dial-sq-range-nocar-compact-l { font-size: 49px; }
   .dial-sq-tile-s { font-size: 12px; }
   .dial-sq-tile-l { font-size: 16px; }
+
+  .round-stage-stack {
+    width: 100%;
+    height: 100%;
+  }
+  .round-ring-underlay {
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+  }
+  .round-ring-ticks-wrap {
+    width: 100%;
+    height: 100%;
+  }
+  .round-ring-arc {
+    width: 100%;
+    height: 100%;
+    stroke-width: 9px;
+  }
+  .round-ring-tick {
+    width: 100%;
+    height: 100%;
+    stroke-width: 8px;
+  }
+  .ring-arc-270 {
+    start-angle: 225deg;
+    total-angle: 270deg;
+  }
+  .ring-arc-dual-left {
+    start-angle: 204deg;
+    total-angle: 132deg;
+  }
+  .ring-arc-dual-right {
+    start-angle: 156deg;
+    total-angle: -132deg;
+  }
+  .ring-arc-360 {
+    start-angle: 0deg;
+    total-angle: 360deg;
+  }
+  .round-ring-notch {
+    width: 100%;
+    height: 100%;
+    padding-bottom: 5px;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+  }
+  .round-ring-badge {
+    font-size: 11px;
+    font-weight: bold;
+    lines: 1;
+    text-align: center;
+  }
+  .round-dial-ring-inset {
+    padding-top: 16px;
+    padding-bottom: 14px;
+  }
+  .round-settings-above-notch {
+    margin-bottom: 10px;
+  }
+  .watch-mileage-ring-clear {
+    background-color: rgba(0, 0, 0, 0);
+  }
+  .watch-mileage-ring-inset {
+    padding: 20px 20px 16px;
+  }
+  .round-orbital-dock {
+    width: 280px;
+    margin-top: 4px;
+    flex-direction: column;
+    align-items: center;
+  }
+  .round-orbital-row {
+    width: 268px;
+    height: 74px;
+    flex-direction: row;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .round-orbital-orb {
+    width: 56px;
+    height: 56px;
+    margin-left: 4px;
+    margin-right: 4px;
+    border-radius: 28px;
+    background-color: #162435;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+  .round-orb-outer {
+    margin-top: 0px;
+  }
+  .round-orb-center {
+    margin-top: 6px;
+  }
+  .round-orb-inner {
+    margin-top: 13px;
+  }
+  .round-orbital-icon {
+    width: 20px;
+    height: 20px;
+  }
+  .round-orbital-label {
+    width: 48px;
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 12px;
+    lines: 1;
+    text-align: center;
+    text-overflow: ellipsis;
+  }
+  .round-orbital-hold {
+    width: 34px;
+    margin-top: 4px;
+  }
 </style>
