@@ -288,3 +288,15 @@ test('Garage/index.ux and Garage/lite.ux bind all circular outer-ring and orbita
   assert.equal(liteUx.includes("outerRingRenderStyle === 'arc_360_lite'"), true)
   assert.equal(liteUx.includes('outerRingTicks'), false, 'Garage/lite.ux must not allocate or bind 18-node outerRingTicks')
 })
+
+test('BlueOS Garage templates keep bezel-ring-underlay statically mounted with show= and foreground backdrop click absorption', () => {
+  const stdUx = fs.readFileSync(path.join(srcRoot, 'Garage/index.ux'), 'utf8')
+  const liteUx = fs.readFileSync(path.join(srcRoot, 'Garage/lite.ux'), 'utf8')
+
+  for (const ux of [stdUx, liteUx]) {
+    assert.equal(/class="bezel-ring-underlay"[\s\S]{0,160}\bif=/.test(ux), false, 'bezel-ring-underlay must use show= instead of if=')
+    assert.equal(/class="bezel-ring-underlay"[\s\S]{0,160}\bshow=/.test(ux), true)
+    assert.equal(ux.includes('onclick="onBackdropAbsorb"'), true)
+    assert.equal(ux.includes('onBackdropAbsorb() {}'), true)
+  }
+})

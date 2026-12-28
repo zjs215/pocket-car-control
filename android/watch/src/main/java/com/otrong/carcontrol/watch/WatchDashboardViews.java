@@ -1776,7 +1776,8 @@ final class WatchDashboardViews {
         carImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (roundScreen) carImageView.setPadding(r(8), 0, r(8), 0);
         LinearLayout.LayoutParams carParams = new LinearLayout.LayoutParams(-1, 0, 1);
-        carParams.topMargin = r(roundScreen ? 15 : 4);
+        carParams.topMargin = r(roundScreen ? 8 : 4);
+        if (roundScreen) carParams.bottomMargin = r(4);
         page.addView(carImageView, carParams);
         LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, u(25, 24));
         motionParams.bottomMargin = r(6);
@@ -2171,6 +2172,16 @@ final class WatchDashboardViews {
         if (carImageView != null) {
             boolean hideCarForOrbital = outerRingSpec.isOrbitalDock();
             carImageView.setVisibility((lastHasCarBitmap && !hideCarForOrbital) ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams carLp = (LinearLayout.LayoutParams) carImageView.getLayoutParams();
+            if (carLp != null) {
+                int wantedTop = r(outerRingSpec.enabled() ? 3 : 8);
+                int wantedBottom = r(outerRingSpec.enabled() ? 10 : 4);
+                if (carLp.topMargin != wantedTop || carLp.bottomMargin != wantedBottom) {
+                    carLp.topMargin = wantedTop;
+                    carLp.bottomMargin = wantedBottom;
+                    carImageView.setLayoutParams(carLp);
+                }
+            }
         }
         if (nextPageChevronView != null) {
             boolean hideChevron = outerRingSpec.isOrbitalDock()

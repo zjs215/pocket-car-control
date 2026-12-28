@@ -107,18 +107,18 @@
     </scroll>
     <div id="circleSingleShell" class="{{ 'watch-page' + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : ' watch-mileage-page-classic') }}" focusable="true" if="{{ showRoundSingle && homePhase === 'ready' }}" @touchstart="onFixedHomeTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <stack class="round-stage-stack">
-        <stack class="round-ring-underlay" if="{{ outerRing.enabled }}">
-          <progress class="round-ring-arc ring-arc-270" if="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-          <progress class="round-ring-arc ring-arc-dual-left" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-          <progress class="round-ring-arc ring-arc-dual-right" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-          <stack class="round-ring-ticks-wrap" if="{{ outerRing.renderStyle === 'ticks_360' }}">
+        <stack class="round-ring-underlay" show="{{ outerRing.enabled }}">
+          <progress class="round-ring-arc ring-arc-270" show="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <progress class="round-ring-arc ring-arc-dual-left" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <progress class="round-ring-arc ring-arc-dual-right" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+          <stack class="round-ring-ticks-wrap" show="{{ outerRing.renderStyle === 'ticks_360' }}">
             <progress class="{{ $item.tickClass }}" for="{{ outerRing.ticks }}" tid="id" type="arc" percent="100" style="color: {{ $item.color }}; layer-color: {{ $item.color }}"></progress>
           </stack>
-          <div class="round-ring-notch" if="{{ outerRing.badgeText }}">
+          <div class="round-ring-notch" show="{{ !!outerRing.badgeText }}">
             <text class="round-ring-badge" style="color: {{ outerRing.badgeColor }}">{{ outerRing.badgeText }}</text>
           </div>
         </stack>
-        <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}">
+        <div class="{{ 'round-dial round-dial-reveal' + (hasRealCarImage ? '' : ' round-dial-no-car') + (outerRing.enabled ? ' round-dial-ring-inset' : '') }}" @click="onBackdropAbsorb">
         <text class="{{ 'round-name' + (hasRealCarImage ? '' : ' round-name-no-car') + dialRoundNameScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
         <image class="round-car" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
         <div class="{{ 'round-summary' + (hasRealCarImage ? '' : ' round-summary-no-car') }}">
@@ -265,16 +265,16 @@
       </div>
     </div>
     <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
-      <stack class="round-ring-underlay" if="{{ outerRing.enabled && watchPage === 0 }}">
-        <progress class="round-ring-arc ring-arc-270" if="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <progress class="round-ring-arc ring-arc-dual-left" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <progress class="round-ring-arc ring-arc-dual-right" if="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
-        <stack class="round-ring-ticks-wrap" if="{{ outerRing.renderStyle === 'ticks_360' }}">
+      <stack class="round-ring-underlay" show="{{ layoutProfile === 'circle' && outerRing.enabled && watchPage === 0 }}">
+        <progress class="round-ring-arc ring-arc-270" show="{{ outerRing.renderStyle === 'arc_270' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-left" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.primaryPct }}" style="color: {{ outerRing.primaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <progress class="round-ring-arc ring-arc-dual-right" show="{{ outerRing.renderStyle === 'dual_split' }}" type="arc" percent="{{ outerRing.secondaryRenderPct }}" style="color: {{ outerRing.secondaryColor }}; layer-color: {{ outerRing.trackColor }}"></progress>
+        <stack class="round-ring-ticks-wrap" show="{{ outerRing.renderStyle === 'ticks_360' }}">
           <progress class="{{ $item.tickClass }}" for="{{ outerRing.ticks }}" tid="id" type="arc" percent="100" style="color: {{ $item.color }}; layer-color: {{ $item.color }}"></progress>
         </stack>
       </stack>
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" focusable="true" enableswipe="{{ !confirmTitle }}" index="{{ watchPage }}" @change="onWatchPageChange">
-        <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : (outerRing.enabled ? ' watch-mileage-ring-clear' : ' watch-mileage-page-classic')) + (outerRing.enabled ? ' watch-mileage-ring-inset' : '') }}">
+        <div class="{{ watchHomeUi.mileagePage + (themeArt ? (themeDay ? (onlineThemeVisible ? ' watch-photo-scrim-online-day' : ' watch-photo-scrim-day') : '') : (outerRing.enabled ? ' watch-mileage-ring-clear' : ' watch-mileage-page-classic')) + (outerRing.enabled ? ' watch-mileage-ring-inset' : '') }}" @click="onBackdropAbsorb">
           <div class="{{ 'watch-connection-row' + (layoutProfile === 'circle' ? ' watch-connection-row-circle' : (layoutProfile === 'rect' || layoutProfile === 'square' ? ' watch-connection-row-rect' : '')) }}">
             <text class="{{ 'watch-model-top-left' + dialWatchTopLeftScale }}" if="{{ layoutProfile === 'rect' || layoutProfile === 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="watch-connection" @click="refresh">
@@ -301,8 +301,8 @@
               </div>
             </div>
           </div>
-          <image class="{{ watchHomeUi.car }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
-          <div class="watch-home-footer">
+          <image class="{{ watchHomeUi.car + (outerRing.enabled ? (rangeBreakdown.length ? ' watch-car-ring' : ' watch-car-ring-nobars') : '') }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <div class="{{ 'watch-home-footer' + (outerRing.enabled ? ' watch-home-footer-ring' : '') }}">
             <div class="watch-motion-group" if="{{ hasDisplayMotion }}">
               <div class="vehicle-motion-dot" style="background-color: {{ photoMotionDotColor }}"></div>
               <text class="watch-motion">{{ motion }}</text>
@@ -1414,14 +1414,29 @@ export default createGaragePage({ lite: false })
 }
 
   .watch-car-circle {
-  width: 288px;
-  height: 116px;
-  margin-top: 6px;
+  width: 282px;
+  height: 110px;
+  margin-top: 4px;
+}
+
+  .watch-car-ring {
+  width: 268px;
+  height: 100px;
+  margin-top: 2px;
+}
+
+  .watch-car-ring-nobars {
+  width: 274px;
+  height: 108px;
+  margin-top: 10px;
+}
+
+  .watch-home-footer-ring {
+  bottom: 16px;
 }
 
   .watch-hero-header-no-car {
-  flex: 1;
-  padding-bottom: 56px;
+  margin-top: 38px;
   justify-content: center;
 }
 
@@ -2545,7 +2560,7 @@ export default createGaragePage({ lite: false })
     background-color: rgba(0, 0, 0, 0);
   }
   .watch-mileage-ring-inset {
-    padding: 20px 20px 16px;
+    padding: 16px 20px 18px;
   }
   .round-orbital-dock {
     width: 280px;

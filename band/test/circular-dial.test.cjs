@@ -327,3 +327,86 @@ test('Vela Lite Round degrades ticks_360 to a single smooth 360-deg arc while pr
   assert.ok(arcs[0].classes.includes('ring-arc-270'))
   assert.equal(lite.page.outerRing.primaryPct, 68)
 })
+
+test('Vela circular outer-ring stays permanently at index 0 via show (never dynamic if above swiper/round-dial), restores cached dial on cold boot, and avoids flex:1 car push-down', () => {
+  const indexUx = readFileSync(path.join(__dirname, '../src/pages/garage/index.ux'), 'utf8')
+  const liteRoundUx = readFileSync(path.join(__dirname, '../src/pages/garage/lite-round.ux'), 'utf8')
+  const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
+
+  for (const ux of [indexUx, liteRoundUx]) {
+    assert.equal(/class="round-ring-underlay"[^>]*\bif=/.test(ux), false, 'round-ring-underlay must use show= instead of if= to prevent LvGL z-order inversion')
+    assert.equal(ux.includes('class="round-ring-underlay" show="{{'), true)
+    assert.equal(ux.includes('@click="onBackdropAbsorb"'), true)
+  }
+  assert.match(baseCss, /\.watch-hero-header\s*\{[^}]*flex-shrink:\s*0;/s)
+  const noCarMatch = indexUx.match(/\.watch-hero-header-no-car\s*\{([^}]*)\}/)
+  assert.ok(noCarMatch, 'watch-hero-header-no-car rule must exist')
+  assert.equal(/\bflex:\s*1\b/.test(noCarMatch[1]), false, 'watch-hero-header-no-car must not set flex:1 which sticks after car image loads')
+
+  // Cold-boot with cached vehicle-snapshot containing dial ring before Bluetooth hello-reply arrives
+  const cachedSnapshot = JSON.stringify({
+    brand: 'GALAXY',
+    vehicleId: 'veh_starship7',
+    vehicleName: '星舰7',
+    totalKm: 824,
+    electricKm: 135,
+    fuelKm: 689,
+    electricPercent: 85,
+    fuelPercent: 72,
+    motion: '已插枪',
+    updatedLabel: '18:20',
+    updatedAt: 1800000010000,
+    mapped: ['lock', 'climate', 'window_open', 'trunk'],
+    dial: {
+      rev: 12,
+      bars: false,
+      ring: 'dual_split',
+      ringMetric: 'dual_energy',
+      ringCh: 'dual',
+      ringPct: 85,
+      ringSubPct: 72,
+      ringState: 'charging'
+    }
+  })
+  const twoPageLink = bootBundle(compiledFull, {
+    stored: { 'circle-two-page': 'on', 'vehicle-snapshot': cachedSnapshot }
+  })
+  assert.equal(twoPageLink.page.outerRing.enabled, true, 'loadSnapshot must restore dialRingCfg immediately on cold boot')
+  const rootTree = twoPageLink.page.template(twoPageLink.page)
+  const flatTree = (nodes) => nodes.flat(Infinity).filter(Boolean).flatMap(n => [n, ...flatTree(n.children || [])])
+  const watchShell = flatTree([rootTree]).find(n => n.classes && n.classes.includes('watch-shell'))
+  assert.ok(watchShell, 'two-page watch-shell must be mounted')
+  const shellChildren = watchShell.children.flat(Infinity).filter(Boolean)
+  assert.ok(shellChildren[0].classes.includes('round-ring-underlay'), 'round-ring-underlay must remain permanently at child index 0')
+  assert.equal(shellChildren[1].id, 'watchSwiper', 'watchSwiper must remain above round-ring-underlay at child index 1')
+
+  // Swiping watchSwiper to page 1 hides round-ring-underlay via show=false while keeping it at index 0, and returning to page 0 keeps watchSwiper at index 1
+  twoPageLink.page.onWatchPageChange({ index: 1 })
+  const shellAfterP1 = flatTree([twoPageLink.page.template(twoPageLink.page)]).find(n => n.classes && n.classes.includes('watch-shell'))
+  const childrenP1 = shellAfterP1.children.flat(Infinity).filter(Boolean)
+  assert.equal(childrenP1[0].show, false)
+  assert.equal(childrenP1[1].id, 'watchSwiper')
+
+  twoPageLink.page.onWatchPageChange({ index: 0 })
+  const shellBackP0 = flatTree([twoPageLink.page.template(twoPageLink.page)]).find(n => n.classes && n.classes.includes('watch-shell'))
+  const childrenBackP0 = shellBackP0.children.flat(Infinity).filter(Boolean)
+  assert.equal(childrenBackP0[0].show, true)
+  assert.equal(childrenBackP0[1].id, 'watchSwiper')
+
+  // Single-screen mode: round-ring-underlay stays at index 0, round-dial at index 1, and tile click dispatches prepare cleanly
+  const singleLink = bootBundle(compiledFull, { stored: { 'circle-two-page': 'off' } })
+  singleLink.hello()
+  singleLink.reply({
+    dial: { rev: 13, bars: false, ring: 'dual_split', ringCh: 'dual', ringPct: 85, ringSubPct: 72 }
+  })
+  const stageStack = flatTree([singleLink.page.template(singleLink.page)]).find(n => n.classes && n.classes.includes('round-stage-stack'))
+  const stageChildren = stageStack.children.flat(Infinity).filter(Boolean)
+  assert.ok(stageChildren[0].classes.includes('round-ring-underlay'))
+  assert.ok(stageChildren[1].classes.includes('round-dial'))
+  assert.equal(typeof stageChildren[1].events.click, 'function', 'round-dial must absorb background clicks above lv_arc')
+  const tiles = singleLink.renderVisible().filter(n => n.classes.includes('round-tile'))
+  assert.equal(tiles.length, 4)
+  tiles[0].events.click({})
+  assert.equal(singleLink.sent.at(-1).data.type, 'prepare')
+  assert.equal(singleLink.sent.at(-1).data.action, 'lock')
+})

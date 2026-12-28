@@ -6,35 +6,35 @@
 
     <div
       class="{{themeDay ? 'bezel-bg-layer shell-photo-day' : (themeArt ? 'bezel-bg-layer shell-photo-night' : 'bezel-bg-layer shell-classic')}}"
-      if="{{outerRingEnabled && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
+      show="{{outerRingEnabled && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
     ></div>
 
     <stack
       class="bezel-ring-underlay"
-      if="{{outerRingEnabled && !needsSetupCard && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
+      show="{{outerRingEnabled && !needsSetupCard && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
     >
       <progress
         class="bezel-ring-arc ring-arc-270"
-        if="{{outerRingRenderStyle === 'arc_270'}}"
+        show="{{outerRingRenderStyle === 'arc_270'}}"
         type="arc"
         percent="{{outerRingPrimaryPct}}"
         style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
       ></progress>
       <progress
         class="bezel-ring-arc ring-arc-dual-left"
-        if="{{outerRingRenderStyle === 'dual_split'}}"
+        show="{{outerRingRenderStyle === 'dual_split'}}"
         type="arc"
         percent="{{outerRingPrimaryPct}}"
         style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
       ></progress>
       <progress
         class="bezel-ring-arc ring-arc-dual-right"
-        if="{{outerRingRenderStyle === 'dual_split'}}"
+        show="{{outerRingRenderStyle === 'dual_split'}}"
         type="arc"
         percent="{{outerRingSecondaryPct}}"
         style="color: {{outerRingSecondaryColor}}; layer-color: {{outerRingTrackColor}};"
       ></progress>
-      <stack class="bezel-ring-ticks-wrap" if="{{outerRingRenderStyle === 'ticks_360'}}">
+      <stack class="bezel-ring-ticks-wrap" show="{{outerRingRenderStyle === 'ticks_360'}}">
         <progress
           for="{{tick in outerRingTicks}}"
           class="{{tick.tickClass}}"
@@ -43,7 +43,7 @@
           style="color: {{tick.color}}; layer-color: {{tick.color}};"
         ></progress>
       </stack>
-      <div class="bezel-ring-notch" if="{{outerRingBadgeText && !useTwoPage}}">
+      <div class="bezel-ring-notch" show="{{!!outerRingBadgeText && !useTwoPage}}">
         <text class="bezel-ring-badge" style="color: {{outerRingBadgeColor}};">{{outerRingBadgeText}}</text>
       </div>
     </stack>
@@ -160,6 +160,7 @@
     <div
       class="{{outerRingEnabled ? 'round-shell bezel-ring-inset' : (themeDay ? 'round-shell shell-photo-day' : (themeArt ? 'round-shell shell-photo-night' : 'round-shell shell-classic'))}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && isRound}}"
+      onclick="onBackdropAbsorb"
       ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
@@ -277,7 +278,7 @@
         index="{{watchPage}}"
         onchange="onWatchPageChange"
       >
-        <div class="{{isRound ? 'tp-home tp-home-round' : 'tp-home'}}">
+        <div class="{{isRound ? (outerRingEnabled ? 'tp-home tp-home-round tp-home-round-ring' : 'tp-home tp-home-round') : 'tp-home'}}" onclick="onBackdropAbsorb">
           <div class="{{isRound ? 'tp-top-row tp-top-round' : 'tp-top-row'}}">
             <text class="{{'tp-model-left' + (textScale === 'S' ? ' scale-tp-left-s' : (textScale === 'L' ? ' scale-tp-left-l' : ''))}}" if="{{showTitle && !isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-conn-pill" onclick="onTapRefresh">
@@ -745,6 +746,8 @@ export default {
       this._session = null
     }
   },
+
+  onBackdropAbsorb() {},
 
   onTapRefresh() {
     if (this._session) this._session.tapRefresh()
@@ -1816,7 +1819,11 @@ export default {
 }
 
 .tp-home-round {
-  padding: 28px 42px 18px;
+  padding: 26px 42px 20px;
+}
+
+.tp-home-round-ring {
+  padding: 24px 44px 26px;
 }
 
 .tp-top-row {
@@ -1922,8 +1929,10 @@ export default {
 }
 
 .tp-car-round {
-  width: 316px;
-  height: 122px;
+  width: 304px;
+  height: 116px;
+  margin-top: -6px;
+  margin-bottom: 8px;
 }
 
 .tp-footer {

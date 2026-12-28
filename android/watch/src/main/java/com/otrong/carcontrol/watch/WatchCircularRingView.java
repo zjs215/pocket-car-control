@@ -10,6 +10,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.View;
 
 /**
@@ -55,6 +56,11 @@ final class WatchCircularRingView extends View {
         badgePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         badgePaint.setTextAlign(Paint.Align.CENTER);
         this.displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        return false;
     }
 
     void setOnAmbientChangedListener(Runnable listener) {

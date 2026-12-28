@@ -1357,6 +1357,7 @@ export function createGaragePage(options = {}) {
       }
       if (snapshot.dial && typeof snapshot.dial === 'object') {
         this.dial = snapshot.dial
+        this.dialRingCfg = snapshot.dial
         this.dialScale = snapshot.dial.scale === 'S' || snapshot.dial.scale === 'L' ? snapshot.dial.scale : 'M'
         this.showSettings = snapshot.dial.settings !== false
       }
@@ -1368,6 +1369,7 @@ export function createGaragePage(options = {}) {
       this.lockUnlocked = isVehicleUnlocked(snapshot.lockState, snapshot.motion)
       this.displayParking(snapshot, snapshot.vehicleId)
       this.showVehicle(snapshot)
+      this.syncOuterRingCache()
       this.storedSnapshot = value
       this.modeLabel = '离线缓存'
       this.mapped = knownActions(snapshot.mapped).slice(0, homeActions(this.brand, this.dial))
@@ -2584,6 +2586,8 @@ export function createGaragePage(options = {}) {
     this.receiptShowing = true
     this.scheduleStatus()
   },
+
+  onBackdropAbsorb() {},
 
   toggleRange() {
     if (this.confirmTitle || this.vehiclePickerOpen || !this.rangeBreakdown.length) return
