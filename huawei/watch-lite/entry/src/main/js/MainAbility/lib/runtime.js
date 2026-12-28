@@ -11,8 +11,8 @@ import app from '@system.app'
 import { Builder, P2pClient } from './wearengine.js'
 import { createGarageController } from './garage-controller.mjs'
 
-export const WATCH_APP_VERSION = '0.1.3'
-export const WATCH_APP_VERSION_CODE = 4
+export const WATCH_APP_VERSION = '0.1.4'
+export const WATCH_APP_VERSION_CODE = 5
 
 function sharedState() {
   const instance = getApp()

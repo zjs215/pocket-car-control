@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 
 import {
   executePipeline,
@@ -12,6 +13,13 @@ import {
   resolveSigningMaterials,
   scrubSecrets
 } from '../../../scripts/build-huawei-watch.mjs'
+import {
+  GT_COMPILED_JS_BUDGET_BYTES,
+  GT_EXPECTED_COMPILED_BUNDLES,
+  GT_FIRMWARE_INPUTJS_LIMIT_BYTES,
+  GT_FIRMWARE_SNAPSHOT_LIMIT_BYTES,
+  stageHuaweiGtBundles
+} from '../../../scripts/lib/split-huawei-gt.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..', '..', '..')
@@ -189,6 +197,215 @@ process.exit(0);
       fs.rmSync(hapOutDir, { recursive: true, force: true })
     }
     fs.rmSync(sandbox, { recursive: true, force: true })
+  }
+})
+
+test('stageHuaweiGtBundles splits runtime into 6 self-contained Error-34-safe bundles and preserves full BandMessage v1 E2E behavior', () => {
+  assert.equal(GT_FIRMWARE_INPUTJS_LIMIT_BYTES, 32 * 1024)
+  assert.equal(GT_FIRMWARE_SNAPSHOT_LIMIT_BYTES, 24 * 1024)
+  assert.ok(GT_COMPILED_JS_BUDGET_BYTES <= 26 * 1024)
+
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'pcc-gt6-split-unit-'))
+  try {
+    fs.cpSync(projectDir, stage, { recursive: true })
+    stageHuaweiGtBundles(stage)
+
+    const jsDir = path.join(stage, 'entry/src/main/js/MainAbility')
+    assert.equal(fs.existsSync(path.join(jsDir, 'lib')), false, 'lib/ must not ship in gt-stage')
+    const stagedConfig = JSON.parse(fs.readFileSync(path.join(stage, 'entry/src/main/config.json'), 'utf8'))
+    assert.deepEqual(stagedConfig.module.js[0].pages, [
+      'pages/index/index',
+      'pages/session/session',
+      'pages/loader/loader',
+      'pages/home/home',
+      'pages/settings/settings'
+    ])
+
+    const allScripts = fs.readdirSync(jsDir, { recursive: true })
+      .map((f) => f.replace(/\\/g, '/'))
+      .filter((f) => /\.m?js$/.test(f))
+      .sort()
+    assert.deepEqual(allScripts, GT_EXPECTED_COMPILED_BUNDLES.slice().sort())
+
+    const runnableBundles = {}
+    for (const rel of GT_EXPECTED_COMPILED_BUNDLES) {
+      const src = fs.readFileSync(path.join(jsDir, rel), 'utf8')
+      assert.doesNotMatch(src, /from\s+['"]\./, `${rel} must contain zero relative imports`)
+      runnableBundles[rel] = src
+        .replace(
+          /^\s*import\s+([A-Za-z0-9_$]+)\s+from\s+['"]@system\.([A-Za-z0-9_]+)['"]\s*;?\s*$/gm,
+          'var $1 = __requireNative("system.$2");'
+        )
+        .replace(/^\s*export\s+default\s+/gm, '__exportDefault = ')
+    }
+
+    const routes = []
+    let subscribedMsgCb = null
+    const sentWireFrames = []
+    const unlinkedUris = []
+    const kvStore = {}
+    const nativeMocks = {
+      'system.router': { replace(arg) { routes.push(arg.uri) } },
+      'system.wearengine': {
+        getWearEngineVersion(o) { o.complete({ data: '401' }) },
+        subscribeMsg(o) { subscribedMsgCb = o.success },
+        ping(o) { o.complete({ code: 202 }) },
+        sendMsg(o) { sentWireFrames.push(o.message); o.success() },
+        unsubscribeMsg(o) { o.success() }
+      },
+      'system.storage': {
+        get(o) { o.success(kvStore[o.key] || '') },
+        set(o) { kvStore[o.key] = o.value; o.success() }
+      },
+      'system.file': { delete(o) { unlinkedUris.push(o.uri); o.success() } },
+      'system.vibrator': { vibrate() {} },
+      'system.brightness': { setKeepScreenOn() {} },
+      'system.device': { getInfo(o) { o.success({ screenShape: 'circle', width: 466, height: 466 }) } },
+      'system.app': { terminate() {} }
+    }
+
+    let appInstance = null
+    const ctx = vm.createContext({
+      __requireNative: (name) => nativeMocks[name] || {},
+      __exportDefault: null,
+      getApp: () => appInstance,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      Date, Math, Number, String, Boolean, Array, Object, RegExp, JSON, Error, TypeError, isFinite
+    })
+
+    function loadPage(rel) {
+      ctx.__exportDefault = null
+      vm.runInContext(runnableBundles[rel], ctx)
+      const def = ctx.__exportDefault
+      assert.ok(def && typeof def === 'object', `Expected default export in ${rel}`)
+      return Object.assign({}, def.data || {}, def)
+    }
+
+    const parseLastSent = () => {
+      const raw = sentWireFrames.at(-1)
+      return JSON.parse(raw.slice(raw.indexOf('{')))
+    }
+
+    // Cold-start bootstrap chain: app -> index -> session -> loader -> home
+    appInstance = loadPage('app.js')
+    appInstance.onCreate()
+
+    const pIndex = loadPage('pages/index/index.js')
+    pIndex.onInit()
+    pIndex.onShow()
+    assert.equal(routes.at(-1), 'pages/session/session')
+
+    const pSession = loadPage('pages/session/session.js')
+    pSession.onInit()
+    pSession.onShow()
+    assert.equal(routes.at(-1), 'pages/loader/loader')
+
+    const pLoader = loadPage('pages/loader/loader.js')
+    pLoader.onInit()
+    pLoader.onShow()
+    assert.equal(routes.at(-1), 'pages/home/home')
+
+    // Warm re-entry into pages/index/index jumps straight to pages/home/home
+    pIndex.onShow()
+    assert.equal(routes.at(-1), 'pages/home/home')
+
+    const pHome = loadPage('pages/home/home.js')
+    pHome.onInit()
+    pHome.onShow()
+
+    const fixtures = JSON.parse(fs.readFileSync(path.join(repoRoot, 'protocol/band-message-v1-fixtures.json'), 'utf8'))
+    const helloFrame = parseLastSent()
+    assert.equal(helloFrame.type, 'hello')
+    assert.equal(helloFrame.bandApp, '0.1.4')
+
+    subscribedMsgCb({ data: JSON.stringify({ ...fixtures.phoneMessages.helloReply, id: helloFrame.id }) })
+    const statusFrame = parseLastSent()
+    assert.equal(statusFrame.type, 'status')
+
+    subscribedMsgCb({
+      data: JSON.stringify({
+        ...fixtures.phoneMessages.statusReadyHybrid.payload,
+        id: statusFrame.id,
+        vehicleId: 'car_1',
+        vehicles: [
+          { id: 'car_1', name: '星舰 7', type: 'car', brand: 'GEELY', metric: '520 km' },
+          { id: 'car_2', name: '极氪 007', type: 'car', brand: 'ZEEKR', metric: '610 km' }
+        ]
+      })
+    })
+    assert.equal(pHome.heroValue, fixtures.phoneMessages.statusReadyHybrid.expected.heroValue)
+    assert.equal(pHome.canSwitchVehicles, true)
+    assert.equal(pHome.slotRows.length, 2)
+
+    // Control prepare -> confirm -> execute -> waiting_unlock -> cancel
+    pHome.onSlotTap('lock')
+    const prepFrame = parseLastSent()
+    assert.equal(prepFrame.type, 'prepare')
+    subscribedMsgCb({ data: JSON.stringify({ ...fixtures.phoneMessages.prepareConfirmReply, id: prepFrame.id }) })
+    assert.equal(pHome.confirmVisible, true)
+    pHome.onConfirmExecute()
+    const execFrame = parseLastSent()
+    assert.equal(execFrame.type, 'execute')
+    subscribedMsgCb({
+      data: JSON.stringify({
+        v: 1,
+        id: execFrame.id,
+        type: 'execute_ack',
+        status: 'waiting_unlock',
+        remainingMs: 30000,
+        queueId: 3,
+        message: '请解锁手机继续执行'
+      })
+    })
+    assert.equal(pHome.waitingUnlockCancelable, true)
+    pHome.onCancelWaitingUnlock()
+    assert.equal(parseLastSent().type, 'cancel')
+
+    // 4-car LRU unlink eviction
+    for (const h of ['hashCar001', 'hashCar002', 'hashCar003', 'hashCar004', 'hashCar005']) {
+      subscribedMsgCb({
+        data: JSON.stringify({
+          v: 1,
+          id: 'push_' + h,
+          type: 'reply',
+          status: 'ready',
+          carImageHash: h,
+          vehicle: { totalKm: 320, updatedAt: 1700000000000 },
+          mapped: ['lock'],
+          available: ['lock']
+        })
+      })
+      subscribedMsgCb({ isFileType: true, name: `pcc_car_${h}.png` })
+    }
+    assert.deepEqual(unlinkedUris, ['internal://app/pcc_car_hashCar001.png'])
+
+    // Settings navigation & return mapping ('pages/index/index' -> 'pages/home/home')
+    pHome.onOpenSettings()
+    assert.equal(routes.at(-1), 'pages/settings/settings')
+    const pSettings = loadPage('pages/settings/settings.js')
+    pSettings.onInit()
+    pSettings.onShow()
+    const settingsStatus = parseLastSent()
+    assert.equal(settingsStatus.type, 'status')
+    subscribedMsgCb({
+      data: JSON.stringify({
+        ...fixtures.phoneMessages.statusReadyHybrid.payload,
+        id: settingsStatus.id,
+        vehicleId: 'car_1',
+        vehicles: [
+          { id: 'car_1', name: '星舰 7', type: 'car', brand: 'GEELY', metric: '520 km' },
+          { id: 'car_2', name: '极氪 007', type: 'car', brand: 'ZEEKR', metric: '610 km' }
+        ]
+      })
+    })
+    pSettings.onPickVehicle('car_2')
+    const switchFrame = parseLastSent()
+    assert.equal(switchFrame.type, 'switch_vehicle')
+    assert.equal(switchFrame.vehicleId, 'car_2')
+    assert.equal(routes.at(-1), 'pages/home/home')
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true })
   }
 })
 

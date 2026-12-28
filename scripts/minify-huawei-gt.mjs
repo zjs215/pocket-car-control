@@ -2,23 +2,37 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import {
+  GT_COMPILED_JS_BUDGET_BYTES,
+  GT_EXPECTED_COMPILED_BUNDLES,
+  GT_FIRMWARE_INPUTJS_LIMIT_BYTES
+} from './lib/split-huawei-gt.mjs'
 
 const loader = path.join(process.env.DEVECO_SDK_HOME, 'default/openharmony/js/build-tools/ace-loader')
 const loaderReq = createRequire(path.join(loader, 'package.json'))
 const { minify } = loaderReq('terser')
 const img2bin = loaderReq('./lib/lite/lite-image2bin')
 const build = path.join(process.env.RUNNER_TEMP, 'gt-stage/entry/build')
+const marker = 'loader_out_lite/default/js/MainAbility/'
 const files = fs.readdirSync(build, { recursive: true }).filter(f =>
-  f.replace(/\\/g, '/').includes('loader_out_lite/default/js/MainAbility/') && f.endsWith('.js'))
-if (files.length !== 3) throw new Error('Expected a Lite app and two compiled pages, found ' + files.length)
+  f.replace(/\\/g, '/').includes(marker) && f.endsWith('.js'))
+if (files.length !== GT_EXPECTED_COMPILED_BUNDLES.length) {
+  throw new Error(`Expected ${GT_EXPECTED_COMPILED_BUNDLES.length} Lite bundles, found ${files.length}`)
+}
 for (const rel of files) {
   const file = path.join(build, rel)
+  const norm = rel.replace(/\\/g, '/')
+  const label = norm.slice(norm.indexOf(marker) + marker.length)
   const code = fs.readFileSync(file, 'utf8')
   const result = await minify(code, { ecma: 5, compress: { passes: 3 }, format: { comments: false } })
-  if (!result.code || !result.code.includes('ViewModel')) throw new Error('Invalid Lite page')
+  if (!result.code || !result.code.includes('ViewModel')) throw new Error('Invalid Lite bundle: ' + label)
+  const outBytes = Buffer.byteLength(result.code)
+  if (outBytes > GT_COMPILED_JS_BUDGET_BYTES || outBytes >= GT_FIRMWARE_INPUTJS_LIMIT_BYTES) {
+    throw new Error(`Lite bundle ${label} (${outBytes} B) exceeds ${GT_COMPILED_JS_BUDGET_BYTES} B GT6 Error-34 gate`)
+  }
   fs.writeFileSync(file, result.code)
   if (fs.existsSync(file + '.map')) fs.unlinkSync(file + '.map')
-  console.log('GT script', path.basename(file), Buffer.byteLength(code), '->', Buffer.byteLength(result.code))
+  console.log('GT script', label, Buffer.byteLength(code), '->', outBytes)
 }
 
 // ace-loader's ImageCoverterPlugin hooks webpack `done` via synchronous `tap` without awaiting Jimp promises,
@@ -26,7 +40,7 @@ for (const rel of files) {
 // both `<icon>.bin` and `<icon>.png.bin` for `icon` (114x114) and `icon_small` (41x41) in intermediates/lite_res/default.
 process.env.PLATFORM_VERSION_VERSION = '10'
 const uiImages = fs.readdirSync(build, { recursive: true }).filter(f =>
-  f.replace(/\\/g, '/').includes('loader_out_lite/default/js/MainAbility/') &&
+  f.replace(/\\/g, '/').includes(marker) &&
   /\.(png|jpg|jpeg|bmp)$/i.test(f))
 for (const rel of uiImages) {
   const imgPath = path.join(build, rel)

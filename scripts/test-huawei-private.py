@@ -21,7 +21,7 @@ def valid_compiled_config():
                 'target': 50000012,
                 'compatible': 40000010,
             },
-            'version': {'name': '0.1.3', 'code': 4},
+            'version': {'name': '0.1.4', 'code': 5},
         },
         'module': {
             'deviceType': ['liteWearable'],
@@ -121,13 +121,20 @@ class PrivateBuild(unittest.TestCase):
             cfg['app']['apiVersion'] = {'compileSdkVersion': '5.0.0.71', 'target': 12, 'compatible': 10}
             build = root / 'build'
             folder = build / 'intermediates/lite_source/default'
-            folder.mkdir(parents=True)
+            js_dir = folder / 'assets/js/MainAbility'
+            js_dir.mkdir(parents=True)
+            (js_dir / 'app.js').write_text('new ViewModel({});')
             (folder / 'config.json').write_text(json.dumps(cfg))
             binary = build / 'entry-default-unsigned.bin'
             binary.write_bytes(json.dumps(cfg).encode())
             with zipfile.ZipFile(src, 'w') as z:
                 z.write(binary, binary.name)
             gt.check_archive(src, build)
+            # Rejects any compiled .js >= 32,768 B (WATCH GT6 INPUTJS_BUFFER_SIZE Error 34 guard)
+            (js_dir / 'oversized.js').write_bytes(b'x' * gt.INPUTJS_LIMIT)
+            with self.assertRaisesRegex(RuntimeError, 'INPUTJS_BUFFER_SIZE'):
+                gt.check_archive(src, build)
+            (js_dir / 'oversized.js').unlink()
             binary.write_bytes(b'mismatch')
             with self.assertRaises(RuntimeError):
                 gt.check_archive(src, build)

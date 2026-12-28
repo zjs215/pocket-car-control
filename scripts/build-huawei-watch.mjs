@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { GT_FIRMWARE_INPUTJS_LIMIT_BYTES } from './lib/split-huawei-gt.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
@@ -135,11 +136,11 @@ export function verifyProjectRedlines(targetProjectDir = projectDir) {
       if (!fs.existsSync(f)) throw new Error(`Missing page file: ${f}`)
       pageBytes += fs.statSync(f).size
     }
-    if (pageBytes > 48 * 1024) {
-      throw new Error(`Page ${page} exceeds 48 KB Lite Wearable ceiling (${pageBytes} B)`)
+    if (pageBytes >= GT_FIRMWARE_INPUTJS_LIMIT_BYTES) {
+      throw new Error(`Page ${page} exceeds 32 KB Lite Wearable INPUTJS_BUFFER_SIZE ceiling (${pageBytes} B)`)
     }
   }
-  console.log('[huawei-watch-lite] Verified pure FA Lite Wearable API 12 (5.0.0(12)) config & <=48 KB page budgets.')
+  console.log('[huawei-watch-lite] Verified pure FA Lite Wearable API 12 (5.0.0(12)) config & <32 KB INPUTJS_BUFFER_SIZE page budgets.')
   return {
     versionName: String(config.app.version.name),
     versionCode: Number(config.app.version.code)

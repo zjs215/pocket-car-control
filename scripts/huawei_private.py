@@ -14,6 +14,8 @@ import zipfile
 
 BUNDLE = 'com.otrong.carcontrol.huawei'
 DRIVE = 'https://www.googleapis.com/drive/v3/files/'
+# WATCH GT6 JerryScript on-device TransformJsToBc hard C buffer (`INPUTJS_BUFFER_SIZE = 32 * 1024`).
+INPUTJS_LIMIT = 32 * 1024
 
 
 def check(ok, message):
@@ -214,7 +216,11 @@ def check_archive(src, build):
     print('Lite build metadata:', config.get('app', {}).get('apiVersion'),
           config.get('app', {}).get('version'), config.get('module', {}).get('deviceType'))
     verify_config(config)
-    check(config['app'].get('version') == {'name': '0.1.3', 'code': 4}, 'Unexpected watch version')
+    check(config['app'].get('version') == {'name': '0.1.4', 'code': 5}, 'Unexpected watch version')
+    js_root = configs[0].parent / 'assets/js/MainAbility'
+    scripts = [p for p in js_root.rglob('*.js') if p.is_file()]
+    check(scripts and all(0 < p.stat().st_size < INPUTJS_LIMIT for p in scripts),
+          'Lite JS missing or exceeds 32 KB GT INPUTJS_BUFFER_SIZE (Error 34)')
     bins = [p for p in build.rglob('entry-default-unsigned.bin') if p.is_file()]
     check(bins and all(p.read_bytes() == binary for p in bins), 'Unexpected Lite compiler output')
     print('Matched the compiler binary, size', len(binary), 'SHA-256', hashlib.sha256(binary).hexdigest())
