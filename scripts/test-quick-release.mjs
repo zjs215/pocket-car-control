@@ -257,6 +257,15 @@ test('buildQuickReleasePlan sets prerelease=true for vivo and rejects existing t
 });
 
 test('CLI plan dry-run works on real repository without modifying files', () => {
+  const tagsRaw = execFileSync('git', ['tag', '-l', 'phone-v*', '--sort=v:refname'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  }).trim();
+  const phoneTags = tagsRaw ? tagsRaw.split(/\r?\n/).map((t) => t.trim()).filter(Boolean) : [];
+  assert.ok(phoneTags.length > 0, 'Expected at least one retained phone-v* tag in repository');
+  const sourceTag = phoneTags[0];
+  const expectedVersion = sourceTag.slice('phone-v'.length);
+
   const out = execFileSync(
     process.execPath,
     [
@@ -264,7 +273,7 @@ test('CLI plan dry-run works on real repository without modifying files', () => 
       'plan',
       '--mode', 'rollback',
       '--channel', 'phone',
-      '--source-ref', 'phone-v0.10.4',
+      '--source-ref', sourceTag,
       '--new-version', '99.0.0',
       '--dry-run', 'true',
       '--root', REPO_ROOT,
@@ -274,8 +283,8 @@ test('CLI plan dry-run works on real repository without modifying files', () => 
   const plan = JSON.parse(out);
   assert.equal(plan.mode, 'rollback');
   assert.equal(plan.channel, 'phone');
-  assert.equal(plan.sourceRef, 'phone-v0.10.4');
-  assert.equal(plan.sourceVersion, '0.10.4');
+  assert.equal(plan.sourceRef, sourceTag);
+  assert.equal(plan.sourceVersion, expectedVersion);
   assert.equal(plan.targetTag, 'phone-v99.0.0');
   assert.ok(plan.targetVersionCode > plan.latestVersionCode);
 });
