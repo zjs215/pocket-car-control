@@ -506,6 +506,7 @@ public final class GenericKeyService extends Service {
         boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
+        if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
         long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
                 ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
@@ -678,7 +679,7 @@ public final class GenericKeyService extends Service {
                         now);
                 boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
                 boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                        screenOn, home, false, connectedDwell, autoUnlockActive);
+                        screenOn, home, false, connectedDwell && !engine.guardWeakReturn(now), autoUnlockActive);
                 broadcast.update(now, home, home, awayIdle, keepBalancedForUnlock, screenOn, this::recordBroadcast);
                 broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
                         home, screenOn, false, interactiveAwayIdle);
@@ -804,22 +805,26 @@ public final class GenericKeyService extends Service {
         connectedRssi.setAutoConnect(passiveAutoConnect);
         boolean connectedRssiLive = connectedRssi != null && connectedRssi.connected()
                 && (gattConnected || connectedRssi.probeMode());
+        boolean pending = hasPendingProximityProposal();
+        boolean motion = engine.hasUnlockApproachTrend(now);
         boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                 screenOn,
                 connectedRssiLive,
-                hasPendingProximityProposal(),
+                pending,
                 runtime.carAudioConnected(),
-                engine.hasUnlockApproachTrend(now),
+                motion,
                 screenOffSinceMs,
                 effectiveKeyConnectedSinceMs(),
                 now);
-        boolean sustainedNearInCar = runtime.arbiter.home()
-                || connectedDwell
-                || runtime.carAudioConnected()
+        boolean sustainedNearInCar = runtime.carAudioConnected()
                 || (engine.unlockConsumedForVisit()
                         && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
                                 == GalaxyProximityPolicy.Band.NEAR);
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now, sustainedNearInCar));
+        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now,
+                runtime.arbiter.home() || connectedDwell || sustainedNearInCar,
+                connectedDwell && !runtime.arbiter.home() && !sustainedNearInCar && engine.guardWeakReturn(now)),
+                KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
+                        screenOffSinceMs, effectiveKeyConnectedSinceMs(), now));
         connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, activeTarget));
     }
 

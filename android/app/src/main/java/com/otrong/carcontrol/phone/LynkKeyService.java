@@ -474,6 +474,7 @@ public final class LynkKeyService extends Service {
         boolean interactiveAwayIdle = isInteractiveAwayIdle(nowElapsed);
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
+        if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !runtime.arbiter.home() && !passiveStandby) {
             delay = runtime.cabin.tickDelay(nowElapsed, delay, connectedRssi != null && connectedRssi.measuring());
         }
@@ -802,7 +803,7 @@ public final class LynkKeyService extends Service {
                     now);
             boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
             boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                    screenOn, home, passiveStandby, connectedDwell, autoUnlockActive);
+                    screenOn, home, passiveStandby, connectedDwell && !engine.guardWeakReturn(now), autoUnlockActive);
             broadcast.update(now, home || passiveStandby, home, awayIdle, keepBalancedForUnlock, discoverByName,
                     this::recordBroadcast, this::recordReconnectBroadcast);
             broadcast.checkHealth(now, sameVehicle && connectedRssi.connected(),
@@ -843,16 +844,21 @@ public final class LynkKeyService extends Service {
     @SuppressLint("MissingPermission")
     private void updateConnectedRssi(long now, boolean verified) {
         BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
+        boolean pending = hasPendingProximityProposal();
+        boolean motion = engine.hasUnlockApproachTrend(now);
         boolean connectedDwell = GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                 screenOn,
                 sameVehicle && connectedRssi != null && connectedRssi.connected(),
-                hasPendingProximityProposal(),
+                pending,
                 runtime.carAudioConnected(),
-                engine.hasUnlockApproachTrend(now),
+                motion,
                 screenOffSinceMs,
                 effectiveKeyConnectedSinceMs(),
                 now);
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell));
+        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell,
+                connectedDwell && !runtime.arbiter.home() && engine.guardWeakReturn(now)),
+                KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
+                        screenOffSinceMs, effectiveKeyConnectedSinceMs(), now));
         connectedRssi.update(bluetooth == null ? null : bluetooth.getAdapter(), now, verified,
                 this::boundPeerConnected);
     }

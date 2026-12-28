@@ -111,7 +111,12 @@ final class CabinPowerPolicy {
     }
 
     long rssiInterval(long now, boolean normalDwell) {
-        return GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(saving() || (normalDwell && !recovering(now)));
+        return rssiInterval(now, normalDwell, false);
+    }
+
+    long rssiInterval(long now, boolean normalDwell, boolean guardWeakReturn) {
+        return GalaxyKeyPowerSavePolicy.connectedRssiIntervalMs(
+                saving() || (normalDwell && !recovering(now)), !saving() && guardWeakReturn);
     }
 
     long tickDelay(long now, long normalMs, boolean ranging) {

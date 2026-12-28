@@ -1660,28 +1660,31 @@ public final class GalaxyProximityService extends Service {
                 unlock, lock, runtime.effectivePlugPauseLocation(app.vehiclePluggedIn()), now.toLocalDateTime());
         boolean passiveStandby = !homeSuppressed && GalaxyKeyPowerSavePolicy.isScreenOffPassiveStandby(
                 screenOn, pendingProximityWork, unlock || lock, allPlansPausedByPlug);
+        boolean motion = engine.hasUnlockApproachTrend(lastEvaluatedAt);
         boolean connectedDwell = runtime.cabin.saving() || !recoveringCabin && !homeSuppressed && !passiveStandby
                 && GalaxyKeyPowerSavePolicy.isScreenOffConnectedDwell(
                         screenOn,
                         connectedRssi.connected(),
                         pendingProximityWork,
                         runtime.carAudioConnected(),
-                        engine.hasUnlockApproachTrend(lastEvaluatedAt),
+                        motion,
                         screenOffSinceMs,
                         effectiveKeyConnectedSinceMs(),
                         lastEvaluatedAt);
+        boolean weakReturn = connectedDwell && !runtime.cabin.saving() && engine.guardWeakReturn(lastEvaluatedAt);
+        boolean lowPowerDwell = connectedDwell && !weakReturn;
         boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                screenOn, homeSuppressed, passiveStandby, connectedDwell, unlock && !app.washMode.blocked());
-        boolean lowPowerScan = (awayIdle && !keepBalancedForUnlock) || passiveStandby || connectedDwell;
+                screenOn, homeSuppressed, passiveStandby, lowPowerDwell, unlock && !app.washMode.blocked());
+        boolean lowPowerScan = (awayIdle && !keepBalancedForUnlock) || passiveStandby || lowPowerDwell;
         boolean desiredFast = !homeSuppressed && !passiveStandby && (scanModePinned ? fastScan
                 : recoveringCabin || discoveryBoostActive || !lowPowerScan && lastEvaluatedAt < fastScanUntil);
         String reconnectName = !passiveStandby && (nameRecoveryAllowed || rotatableNameDiscovery)
                 && !keyAcl.recentlyConnected(lastEvaluatedAt)
                 && !connectedRssi.connected() ? proximity.savedDeviceName() : "";
         long scanNow = SystemClock.elapsedRealtime();
-        if (scanNeedsStart(desiredFast, homeSuppressed, awayIdle || passiveStandby || connectedDwell,
+        if (scanNeedsStart(desiredFast, homeSuppressed, awayIdle || passiveStandby || lowPowerDwell,
                 keepBalancedForUnlock, reconnectName) && nextScanStartAt(scanNow) <= scanNow) {
-            startScanMode(desiredFast, homeSuppressed, awayIdle || passiveStandby || connectedDwell,
+            startScanMode(desiredFast, homeSuppressed, awayIdle || passiveStandby || lowPowerDwell,
                     keepBalancedForUnlock, reconnectName, scanNow);
         }
         if (!proximity.current(session)) return;
@@ -1720,7 +1723,9 @@ public final class GalaxyProximityService extends Service {
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
         connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(lastEvaluatedAt,
-                sustainedNearInCar || runtime.arbiter.home() || connectedDwell));
+                sustainedNearInCar || runtime.arbiter.home() || connectedDwell, weakReturn && !sustainedNearInCar),
+                KeyRuntimeHistory.fastReason(recoveringCabin, pendingProximityWork, motion, screenOn,
+                        screenOffSinceMs, effectiveKeyConnectedSinceMs(), lastEvaluatedAt));
         boolean mayCheckBond = !passiveStandby
                 && (connectedRssi.hasRotationCandidate() || connectedRssi.checkingOriginalBond())
                 && (bondFromAdvertisement || !notificationRequiredForRanging() || app.galaxyKeyNotifications.ready());
@@ -1846,6 +1851,7 @@ public final class GalaxyProximityService extends Service {
             long delay = (pendingDisconnectLock != null || runtime.hasPendingCarAudioDeparture())
                     ? Math.min(TICK_MS, 500L)
                     : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayBackedOff, false, connectedDwell);
+            if (weakReturn && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
             delay = runtime.cabin.tickDelay(lastEvaluatedAt, delay, connectedRssi.measuring());
             if (!runtime.cabin.saving() && !sampleFresh(lastEvaluatedAt)
                     && nextWaitingLinkCheckAt > lastEvaluatedAt

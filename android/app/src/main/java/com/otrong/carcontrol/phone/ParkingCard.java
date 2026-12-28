@@ -52,6 +52,7 @@ record ParkingCard(String floor, String zone, String number, String note, long p
     JSONObject wire() throws JSONException {
         JSONObject result = new JSONObject().put("spot", spot()).put("at", parkedAt);
         if (!note.isEmpty() && !note.equals(spot())) result.put("note", note);
+        if (remindAt > parkedAt && remindAt < 10_000_000_000_000L) result.put("remindAt", remindAt);
         return result;
     }
 

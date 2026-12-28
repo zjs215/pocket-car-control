@@ -303,6 +303,10 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                     text = reply.toString();
                     if (fits(text)) return text;
                 }
+                if (parking != null && parking.remove("remindAt") != null) {
+                    text = reply.toString();
+                    if (fits(text)) return text;
+                }
                 reading.remove("parking");
                 text = reply.toString();
                 if (fits(text)) return text;

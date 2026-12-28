@@ -308,6 +308,13 @@ final class ParkingOcrEngine {
         }
     }
 
+    static final class MissingEngineException extends IOException {}
+
+    static boolean needsReadinessCheck(ParkingOcrProvider provider) {
+        // The on-demand provider verifies the actual bytes just before execution.
+        return provider != DEFAULT_ON_DEMAND_PROVIDER;
+    }
+
     private static final ParkingOcrProvider DEFAULT_ON_DEMAND_PROVIDER = new ParkingOcrProvider() {
         @Override
         public String id() {
@@ -326,7 +333,7 @@ final class ParkingOcrEngine {
             }
             InstalledPack installed = readInstalled(context);
             if (installed == null) {
-                throw new OcrEngineException(FailureKind.OTHER, "离线识别引擎尚未安装或缓存已损坏");
+                throw new MissingEngineException();
             }
             Method method = resolveBridgeMethod(context.getApplicationContext(), installed);
             Object raw = method.invoke(null, context.getApplicationContext(), installed.modelsDir(), bitmap);
@@ -365,6 +372,28 @@ final class ParkingOcrEngine {
         return new File(new File(new File(rootDir, DIR_PACKAGES), engineId), version);
     }
 
+    /** Display only. Execution always verifies the selected slot again immediately before loading. */
+    record Inventory(List<InstalledPack> packs, InstalledPack active) {}
+
+    static Inventory inventory(File rootDir) {
+        List<InstalledPack> packs = listInstalled(rootDir);
+        if (packs.isEmpty()) return new Inventory(packs, null);
+        ActivePointer pointer = readActivePointer(rootDir);
+        if (pointer != null && slotDir(rootDir, pointer.engineId, pointer.version).exists()) {
+            for (InstalledPack pack : packs) {
+                if (pack.matchesSlot(pointer.engineId, pointer.version)) return new Inventory(packs, pack);
+            }
+            // An existing but invalid active slot must not silently switch to another version.
+            return new Inventory(packs, null);
+        }
+        return new Inventory(packs, selectFallback(rootDir, packs));
+    }
+
+    static boolean readyForDisplay(Context context, Inventory inventory) {
+        ParkingOcrProvider override = customOverrideProvider;
+        return override == null ? inventory.active() != null : override.isReady(context);
+    }
+
     static InstalledPack readInstalled(Context context) {
         if (context == null) return null;
         return readInstalled(engineRoot(context));
@@ -386,7 +415,10 @@ final class ParkingOcrEngine {
             }
         }
 
-        List<InstalledPack> installed = listInstalled(rootDir);
+        return selectFallback(rootDir, listInstalled(rootDir));
+    }
+
+    private static InstalledPack selectFallback(File rootDir, List<InstalledPack> installed) {
         if (installed.isEmpty()) {
             return null;
         }

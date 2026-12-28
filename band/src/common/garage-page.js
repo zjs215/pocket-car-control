@@ -436,6 +436,7 @@ export function createGaragePage(options = {}) {
     vehicleId: '',
     parkingSpot: '',
     parkingDetail: '',
+    parkingMinutes: 0,
     vehicleType: 'car',
     vehicleGuard: '',
     vehicles: [],
@@ -729,7 +730,9 @@ export function createGaragePage(options = {}) {
       if (this.controlPending) return '同步中…'
       if (this.refreshing) return '正在刷新…'
       if (this.busy && this.pending && this.pending.type !== 'hello') return '请稍候…'
-      if (this.parkingSpot && (!this.linked || !this.hasReply)) return 'P ' + this.parkingSpot
+      if (this.parkingSpot && (!this.linked || !this.hasReply || (LITE_ROUND_PAGE && this.parkingMinutes))) {
+        return 'P ' + this.parkingSpot + (this.parkingMinutes ? ' · ' + this.parkingMinutes + '分' : '')
+      }
       return this.updated
     }
   },
@@ -790,6 +793,8 @@ export function createGaragePage(options = {}) {
     this.hasReply = false
     this.reportedLinkIssue = false
     this.storedSnapshot = null
+    this.parkingCard = null
+    this.parkingTimer = null
     this.snapshotChecked = false
     this.events = []
     this.eventStorage = null
@@ -1180,6 +1185,7 @@ export function createGaragePage(options = {}) {
     }
     this.clearAutoExit()
     this.visible = true
+    this.updateParkingClock()
     if (LITE) {
       this.startupBandDisplayReady = false
       clearTimeout(this.startupDisplayTimer)
@@ -1257,9 +1263,23 @@ export function createGaragePage(options = {}) {
   },
 
   displayParking(vehicle, owner) {
-    const parking = parkingFor(vehicle, owner)
-    this.parkingSpot = parking ? parking.spot : ''
-    this.parkingDetail = parking ? parking.time + (parking.note ? ' · ' + parking.note : '') : ''
+    this.parkingCard = parkingFor(vehicle, owner)
+    this.parkingSpot = this.parkingCard ? this.parkingCard.spot : ''
+    this.updateParkingClock()
+  },
+
+  // Only the phone delivers reminders. This local timer never opens a link or polls status.
+  updateParkingClock() {
+    clearTimeout(this.parkingTimer)
+    this.parkingTimer = null
+    const card = this.parkingCard
+    const left = card && card.remindAt ? card.remindAt - Date.now() : 0
+    this.parkingMinutes = left > 0 ? Math.ceil(left / 60000) : 0
+    const countdown = this.parkingMinutes ? '距提醒 ' + this.parkingMinutes + ' 分钟 · ' : ''
+    this.parkingDetail = card ? countdown + card.time + (card.note ? ' · ' + card.note : '') : ''
+    if (left > 0 && this.visible && !this.destroyed) {
+      this.parkingTimer = setTimeout(() => this.updateParkingClock(), (left - 1) % 60000 + 1)
+    }
   },
 
   acceptHelloVehicle(id) {
@@ -2191,6 +2211,8 @@ export function createGaragePage(options = {}) {
   },
 
   stopSession() {
+    clearTimeout(this.parkingTimer)
+    this.parkingTimer = null
     this.homeTouchGesture = null
     this.cancelHold()
     this.clearControlsPull()

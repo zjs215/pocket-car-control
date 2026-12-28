@@ -103,6 +103,9 @@ public final class ParkingActivity extends Activity {
     private boolean editing;
     private boolean downloading;
     private boolean importing;
+    private int inventoryGeneration;
+    private ParkingOcrEngine.Inventory inventory;
+    private boolean ocrReady;
     private boolean captureAfterImport;
     private AtomicBoolean activeCancel;
 
@@ -738,7 +741,19 @@ public final class ParkingActivity extends Activity {
                 .show();
     }
 
+    @FunctionalInterface
+    private interface EngineChange {
+        String run(Context context) throws ParkingOcrEngine.OcrEngineException;
+    }
+
     private void refreshOcrState(boolean resetInfo) {
+        refreshOcrState(resetInfo, null);
+    }
+
+    private void refreshOcrState(boolean resetInfo, EngineChange change) {
+        int generation = ++inventoryGeneration;
+        inventory = null;
+        ocrReady = false;
         if (downloading) {
             camera.setEnabled(true);
             camera.setActivated(false);
@@ -757,13 +772,46 @@ public final class ParkingActivity extends Activity {
             engineManage.setVisibility(View.GONE);
             return;
         }
+        camera.setEnabled(false);
+        camera.setActivated(false);
+        camera.setText("正在检查离线识别引擎…");
+        setSoftBadgeState(ocrStatusBadge, "检查中", false);
+        engineSetupRow.setVisibility(View.GONE);
+        engineManage.setVisibility(View.GONE);
+        if (change != null) results.removeAllViews();
+        Context context = getApplicationContext();
+        // Serialize with import, download and recognition. Manual entry remains interactive.
+        ParkingPhoto.executor().execute(() -> {
+            String result = null;
+            try {
+                if (change != null) result = change.run(context);
+            } catch (ParkingOcrEngine.OcrEngineException | RuntimeException failure) {
+                result = ParkingOcrEngine.describeFailure(failure);
+            }
+            try {
+                var verified = ParkingOcrEngine.inventory(ParkingOcrEngine.engineRoot(context));
+                boolean ready = ParkingOcrEngine.readyForDisplay(context, verified);
+                String message = result;
+                runOnUiThread(() -> applyInventory(generation, verified, ready, resetInfo, message));
+            } catch (RuntimeException failure) {
+                runOnUiThread(() -> applyInventory(generation, new ParkingOcrEngine.Inventory(List.of(), null),
+                        false, false, "离线识别引擎检查失败，可直接手动填写车位。"));
+            }
+        });
+    }
+
+    private void applyInventory(int generation, ParkingOcrEngine.Inventory verified, boolean ready,
+                                boolean resetInfo, String message) {
+        if (generation != inventoryGeneration || isDestroyed() || isFinishing() || !validOwner()) return;
+        inventory = verified;
+        ocrReady = ready;
         camera.setEnabled(true);
         camera.setActivated(true);
-        List<ParkingOcrEngine.InstalledPack> allPacks = ParkingOcrEngine.listInstalled(this);
-        if (ParkingOcrEngine.isReady(this)) {
+        List<ParkingOcrEngine.InstalledPack> allPacks = verified.packs();
+        if (ready) {
             camera.setText("拍照识别车位");
             engineSetupRow.setVisibility(View.GONE);
-            ParkingOcrEngine.InstalledPack active = ParkingOcrEngine.readInstalled(this);
+            ParkingOcrEngine.InstalledPack active = verified.active();
             if (active != null) {
                 setSoftBadgeState(ocrStatusBadge, "已就绪 · v" + active.version, true);
                 long totalBytes = ParkingOcrEngine.totalInstalledBytes(allPacks);
@@ -798,6 +846,10 @@ public final class ParkingActivity extends Activity {
                 info.setText("支持在线一键下载或从夸克网盘导入 .ocrpack（免谷歌服务，纯本机识别）；地库无网也可直接在下方填写。");
             }
         }
+        if (message != null) {
+            info.setText(message);
+            toast(message);
+        }
     }
 
     private void onCameraClicked() {
@@ -809,7 +861,7 @@ public final class ParkingActivity extends Activity {
             info.setText("正在取消下载…");
             return;
         }
-        if (ParkingOcrEngine.isReady(this)) {
+        if (ocrReady) {
             launchCamera();
             return;
         }
@@ -976,12 +1028,13 @@ public final class ParkingActivity extends Activity {
     }
 
     private void showInstalledEngineMenu() {
-        final List<ParkingOcrEngine.InstalledPack> packs = ParkingOcrEngine.listInstalled(this);
+        if (inventory == null || !validOwner()) return;
+        final List<ParkingOcrEngine.InstalledPack> packs = inventory.packs();
         if (packs.isEmpty()) {
             refreshOcrState(true);
             return;
         }
-        final ParkingOcrEngine.InstalledPack active = ParkingOcrEngine.readInstalled(this);
+        final ParkingOcrEngine.InstalledPack active = inventory.active();
         long totalBytes = ParkingOcrEngine.totalInstalledBytes(packs);
 
         String[] items = new String[packs.size()];
@@ -1003,12 +1056,10 @@ public final class ParkingActivity extends Activity {
                         showVersionActionDialog(chosen, chosen.sameSlot(active), packs.size());
                     }
                 })
-                .setNegativeButton("清理全部", (d, w) -> {
-                    long freed = ParkingOcrEngine.clearCache(this);
-                    results.removeAllViews();
-                    refreshOcrState(true);
-                    toast("已清理全部离线识别引擎缓存（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）");
-                })
+                .setNegativeButton("清理全部", (d, w) -> refreshOcrState(true, context -> {
+                    long freed = ParkingOcrEngine.clearCache(context);
+                    return "已清理全部离线识别引擎缓存（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）";
+                }))
                 .setNeutralButton("夸克网盘", (d, w) -> openQuarkOcrShare())
                 .setPositiveButton("导入新版本", (d, w) -> openLocalOcrPackPicker(false))
                 .show();
@@ -1034,39 +1085,18 @@ public final class ParkingActivity extends Activity {
                         + "本机占用：约 " + ParkingOcrEngine.formatSizeMb(target.installedBytes) + "\n"
                         + "包摘要前 12 位：" + shortSha + "\n\n"
                         + statusHint)
-                .setNegativeButton("删除此版本", (d, w) -> {
-                    long freed = ParkingOcrEngine.deleteVersion(this, target.engineId, target.version);
-                    results.removeAllViews();
-                    ParkingOcrEngine.InstalledPack fallback = ParkingOcrEngine.readInstalled(this);
-                    refreshOcrState(fallback == null);
-                    String freedLabel = ParkingOcrEngine.formatSizeMb(freed);
-                    if (fallback != null && isActive) {
-                        String msg = "已删除 v" + target.version + "（释放 " + freedLabel
-                                + "），已自动切换至 v" + fallback.version;
-                        info.setText(msg + "。");
-                        toast(msg);
-                    } else {
-                        toast("已删除离线识别引擎 v" + target.version + "（释放 " + freedLabel + "）");
-                    }
-                })
+                .setNegativeButton("删除此版本", (d, w) -> refreshOcrState(true, context -> {
+                    long freed = ParkingOcrEngine.deleteVersion(context, target.engineId, target.version);
+                    return "已删除离线识别引擎 v" + target.version
+                            + "（释放 " + ParkingOcrEngine.formatSizeMb(freed) + "）";
+                }))
                 .setNeutralButton("返回列表", (d, w) -> showInstalledEngineMenu());
 
         if (!isActive) {
-            builder.setPositiveButton("切换为此版本", (d, w) -> {
-                try {
-                    ParkingOcrEngine.InstalledPack switched =
-                            ParkingOcrEngine.setActiveVersion(this, target.engineId, target.version);
-                    results.removeAllViews();
-                    refreshOcrState(false);
-                    info.setText("已切换至离线识别引擎 v" + switched.version + "，点击上方「拍照识别车位」即可使用。");
-                    toast("已切换至离线识别引擎 v" + switched.version);
-                } catch (ParkingOcrEngine.OcrEngineException err) {
-                    refreshOcrState(false);
-                    String message = ParkingOcrEngine.describeFailure(err);
-                    info.setText(message);
-                    toast(message);
-                }
-            });
+            builder.setPositiveButton("切换为此版本", (d, w) -> refreshOcrState(false, context -> {
+                var switched = ParkingOcrEngine.setActiveVersion(context, target.engineId, target.version);
+                return "已切换至离线识别引擎 v" + switched.version;
+            }));
         }
         builder.show();
     }
@@ -1210,12 +1240,19 @@ public final class ParkingActivity extends Activity {
             photo.delete();
             return;
         }
+        ++inventoryGeneration;
+        engineManage.setVisibility(View.GONE);
+        engineSetupRow.setVisibility(View.GONE);
         camera.setEnabled(false);
         info.setText("正在本机离线识别车位…");
         ParkingPhoto.read(this, photo, outcome -> {
             if (isDestroyed() || isFinishing() || !validOwner()) return;
-            camera.setEnabled(true);
-            refreshOcrState(false);
+            if (inventory != null && (outcome.status == ParkingPhoto.Status.RECOGNIZED
+                    || outcome.status == ParkingPhoto.Status.NO_MATCH)) {
+                applyInventory(inventoryGeneration, inventory, ocrReady, false, null);
+            } else {
+                refreshOcrState(false);
+            }
             info.setText(outcome.message);
             for (final ParkingSigns.Candidate sign : outcome.candidates) {
                 Button candidateBtn = ui.button("填入识别结果：" + sign.label(), () -> {

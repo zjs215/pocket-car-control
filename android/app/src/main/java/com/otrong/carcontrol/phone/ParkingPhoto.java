@@ -79,31 +79,33 @@ final class ParkingPhoto {
             Bitmap image = null;
             RecognitionResult outcome;
             try {
-                if (provider == null || !provider.isReady(appContext)) {
-                    outcome = new RecognitionResult(
-                            Status.ENGINE_MISSING,
-                            Collections.<ParkingSigns.Candidate>emptyList(),
-                            "离线识别引擎尚未就绪，请先下载引擎或手动填写车位号。");
-                } else {
-                    image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
-                        int max = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                        decoder.setTargetSampleSize(Math.max(1, (max + MAX_SIDE - 1) / MAX_SIDE));
-                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                    });
-                    String text = provider.recognizeText(appContext, image);
-                    List<ParkingSigns.Candidate> signs = ParkingSigns.parse(text);
-                    if (signs.isEmpty()) {
-                        outcome = new RecognitionResult(
-                                Status.NO_MATCH,
-                                signs,
-                                "未找到清晰车位号，请重拍或手动填写。");
-                    } else {
-                        outcome = new RecognitionResult(
-                                Status.RECOGNIZED,
-                                signs,
-                                "选择识别结果填入，核对后再保存。");
-                    }
+                if (provider == null || (ParkingOcrEngine.needsReadinessCheck(provider)
+                        && !provider.isReady(appContext))) {
+                    throw new ParkingOcrEngine.MissingEngineException();
                 }
+                image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
+                    int max = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    decoder.setTargetSampleSize(Math.max(1, (max + MAX_SIDE - 1) / MAX_SIDE));
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+                String text = provider.recognizeText(appContext, image);
+                List<ParkingSigns.Candidate> signs = ParkingSigns.parse(text);
+                if (signs.isEmpty()) {
+                    outcome = new RecognitionResult(
+                            Status.NO_MATCH,
+                            signs,
+                            "未找到清晰车位号，请重拍或手动填写。");
+                } else {
+                    outcome = new RecognitionResult(
+                            Status.RECOGNIZED,
+                            signs,
+                            "选择识别结果填入，核对后再保存。");
+                }
+            } catch (ParkingOcrEngine.MissingEngineException missing) {
+                outcome = new RecognitionResult(
+                        Status.ENGINE_MISSING,
+                        Collections.<ParkingSigns.Candidate>emptyList(),
+                        "离线识别引擎尚未就绪，请先下载引擎或手动填写车位号。");
             } catch (Exception | OutOfMemoryError unavailable) {
                 if (unavailable instanceof InterruptedException) {
                     Thread.currentThread().interrupt();

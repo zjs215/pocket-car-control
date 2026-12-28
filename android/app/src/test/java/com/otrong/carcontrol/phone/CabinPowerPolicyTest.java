@@ -95,6 +95,7 @@ public final class CabinPowerPolicyTest {
         assertFalse(policy.paused());
         assertTrue(policy.status().contains("低频"));
         assertEquals(2_000, policy.rssiInterval(STABLE, false));
+        assertEquals(2_000, policy.rssiInterval(STABLE, true, true));
         assertEquals(2_000, policy.tickDelay(STABLE, 500, true));
         assertEquals(5_000, policy.tickDelay(STABLE, 500, false));
         assertEquals(PAUSED, policy.evaluate(STABLE + 1, false, Evidence.UNLOCKED));
@@ -135,6 +136,7 @@ public final class CabinPowerPolicyTest {
         assertTrue(policy.takeRecoveryStart(exit));
         assertFalse(policy.takeRecoveryStart(exit + 1));
         assertEquals(500, policy.rssiInterval(exit, true));
+        assertEquals(500, policy.rssiInterval(exit, true, true));
         assertEquals(500, policy.tickDelay(exit, 15_000, false));
         assertEquals(150, policy.tickDelay(exit, 150, false));
         policy.observeAudio(false, -1, exit + 10_000);

@@ -326,7 +326,7 @@ final class VehicleProfileStore {
     }
 
     List<VehicleProfile> listVehicles() {
-        List<String> orderedIds = readOrderList();
+        Set<String> orderedIds = new LinkedHashSet<>(readOrderList());
         Map<String, VehicleProfile> discovered = new LinkedHashMap<>();
         for (String id : orderedIds) {
             VehicleProfile p = getVehicle(id);
@@ -341,12 +341,53 @@ final class VehicleProfileStore {
         }
         Collections.sort(extraKeys);
         for (String id : extraKeys) {
-            if (!discovered.containsKey(id)) {
+            if (!orderedIds.contains(id) && !discovered.containsKey(id)) {
                 VehicleProfile p = getVehicle(id);
                 if (p != null) discovered.put(p.vehicleId(), p);
             }
         }
         return List.copyOf(discovered.values());
+    }
+
+    /** One render or reply only. Never retain across vehicle changes or use to authorize actions. */
+    static final class Fleet {
+        static final Fleet EMPTY = new Fleet(List.of(), "");
+        private record Follower(String brand, VehicleIdentityAnchor anchor) {}
+
+        final List<VehicleProfile> vehicles;
+        final VehicleProfile active;
+        private final Map<String, VehicleProfile> byId = new LinkedHashMap<>();
+        private final Map<String, Integer> brandCounts = new LinkedHashMap<>();
+        private final Map<Follower, Integer> followerCounts = new LinkedHashMap<>();
+
+        Fleet(List<VehicleProfile> vehicles, String activeId) {
+            this.vehicles = List.copyOf(vehicles);
+            for (VehicleProfile v : vehicles) {
+                byId.put(v.vehicleId(), v);
+                brandCounts.merge(v.brandId(), 1, Integer::sum);
+                if (!v.identityAnchor().systemConfigurable()) {
+                    followerCounts.merge(new Follower(v.brandId(), v.identityAnchor()), 1, Integer::sum);
+                }
+            }
+            active = byId.getOrDefault(activeId, vehicles.isEmpty() ? null : vehicles.get(0));
+        }
+
+        String activeId() { return active == null ? "" : active.vehicleId(); }
+
+        int brandCount(VehicleProfile v) { return brandCounts.getOrDefault(v.brandId(), 0); }
+
+        boolean hasTwin(VehicleProfile v) {
+            if (brandCount(v) < 2 || v.identityAnchor().systemConfigurable()) return false;
+            VehicleProfile self = byId.get(v.vehicleId());
+            boolean includesSelf = self != null && self.brandId().equals(v.brandId())
+                    && self.identityAnchor().sharesIdenticalFollowerIdentityWith(v.identityAnchor());
+            return followerCounts.getOrDefault(new Follower(v.brandId(), v.identityAnchor()), 0)
+                    > (includesSelf ? 1 : 0);
+        }
+    }
+
+    Fleet fleet() {
+        return new Fleet(listVehicles(), activeVehicleId());
     }
 
     List<VehicleProfile> listVehiclesForBrand(String brandId) {
@@ -822,19 +863,22 @@ final class VehicleProfileStore {
     }
 
     boolean hasIdenticalFollowerSibling(VehicleProfile target) {
-        if (target == null) return false;
-        List<VehicleProfile> siblings = listVehiclesForBrand(target.brandId());
-        if (siblings.size() < 2) return false;
-        for (VehicleProfile sibling : siblings) {
-            if (sibling.vehicleId().equals(target.vehicleId())) continue;
-            if (target.identityAnchor().sharesIdenticalFollowerIdentityWith(sibling.identityAnchor())) {
-                return true;
-            }
-        }
-        return false;
+        return target != null && fleet().hasTwin(target);
     }
 
     VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover(
+            VehicleProfile vehicle,
+            BrandConfig brand,
+            String liveOfficialVehicleText,
+            String livePixelFingerprint,
+            Set<String> liveCompatibleFingerprints,
+            boolean hasSystemConfigure) {
+        return evaluateActiveAntiCrossover(fleet(), vehicle, brand, liveOfficialVehicleText,
+                livePixelFingerprint, liveCompatibleFingerprints, hasSystemConfigure);
+    }
+
+    VehicleIdentityAnchor.Evaluation evaluateActiveAntiCrossover(
+            Fleet fleet,
             VehicleProfile vehicle,
             BrandConfig brand,
             String liveOfficialVehicleText,
@@ -849,21 +893,13 @@ final class VehicleProfileStore {
                     true,
                     "");
         }
-        List<VehicleProfile> allVehicles = listVehicles();
-        boolean singleVehicleGarage = allVehicles.size() <= 1;
-        List<VehicleProfile> sameBrand = listVehiclesForBrand(vehicle.brandId());
-        boolean hasIdenticalSibling = false;
-        for (VehicleProfile sibling : sameBrand) {
-            if (!sibling.vehicleId().equals(vehicle.vehicleId())
-                    && vehicle.identityAnchor().sharesIdenticalFollowerIdentityWith(sibling.identityAnchor())) {
-                hasIdenticalSibling = true;
-                break;
-            }
-        }
+        boolean singleVehicleGarage = fleet.vehicles.size() <= 1;
+        int sameBrandCount = fleet.brandCount(vehicle);
+        boolean hasIdenticalSibling = fleet.hasTwin(vehicle);
         String appName = brand == null ? "官方 App" : brand.appName;
         VehicleIdentityAnchor currentAnchor = vehicle.identityAnchor();
         VehicleIdentityAnchor.Evaluation eval = currentAnchor.evaluate(
-                sameBrand.size(),
+                sameBrandCount,
                 hasIdenticalSibling,
                 liveOfficialVehicleText,
                 livePixelFingerprint,
@@ -874,7 +910,7 @@ final class VehicleProfileStore {
                 singleVehicleGarage);
         // Auto-heal drifted px_ car artwork anchor on a single-vehicle garage so a stale v1-migrated
         // signature or official App 2.0.0 artwork update refreshes cleanly in storage.
-        if (singleVehicleGarage && sameBrand.size() < 2 && eval.verdict() == VehicleIdentityAnchor.VerdictKind.ALLOW) {
+        if (singleVehicleGarage && sameBrandCount < 2 && eval.verdict() == VehicleIdentityAnchor.VerdictKind.ALLOW) {
             String normalizedLivePx = VehicleIdentityAnchor.normalizePixelFingerprint(livePixelFingerprint);
             if (!normalizedLivePx.isEmpty() && !normalizedLivePx.equals(currentAnchor.pixelFingerprint())) {
                 String nextModel = !currentAnchor.modelText().isEmpty()
@@ -894,15 +930,23 @@ final class VehicleProfileStore {
             BrandConfig brand,
             boolean hasSystemConfigure,
             VehicleIdentityAnchor.Evaluation activeEvaluation) {
+        return describeVehicleProtection(fleet(), vehicle, brand, hasSystemConfigure, activeEvaluation);
+    }
+
+    VehicleIdentityAnchor.ProtectionDescriptor describeVehicleProtection(
+            Fleet fleet,
+            VehicleProfile vehicle,
+            BrandConfig brand,
+            boolean hasSystemConfigure,
+            VehicleIdentityAnchor.Evaluation activeEvaluation) {
         if (vehicle == null) {
             return VehicleIdentityAnchor.describeProtection(
                     null, 0, 0, false, false, null, brand == null ? "官方 App" : brand.appName);
         }
-        List<VehicleProfile> all = listVehicles();
-        List<VehicleProfile> sameBrand = listVehiclesForBrand(vehicle.brandId());
-        boolean hasIdenticalSibling = hasIdenticalFollowerSibling(vehicle);
+        int sameBrandCount = fleet.brandCount(vehicle);
+        boolean hasIdenticalSibling = fleet.hasTwin(vehicle);
         VehicleIdentityAnchor.Evaluation resolvedEval = activeEvaluation;
-        if (resolvedEval == null && sameBrand.size() >= 2 && !hasSystemConfigure && !vehicle.identityAnchor().systemConfigurable()) {
+        if (resolvedEval == null && sameBrandCount >= 2 && !hasSystemConfigure && !vehicle.identityAnchor().systemConfigurable()) {
             if ((hasIdenticalSibling || vehicle.identityAnchor().isEmpty()) && !isTwinSwitchConfirmed(vehicle.vehicleId())) {
                 resolvedEval = new VehicleIdentityAnchor.Evaluation(
                         VehicleIdentityAnchor.Tier.GLOBAL_FOLLOWER_IDENTICAL,
@@ -914,8 +958,8 @@ final class VehicleProfileStore {
         }
         return VehicleIdentityAnchor.describeProtection(
                 vehicle,
-                all.size(),
-                sameBrand.size(),
+                fleet.vehicles.size(),
+                sameBrandCount,
                 hasIdenticalSibling,
                 hasSystemConfigure,
                 resolvedEval,
@@ -1068,10 +1112,14 @@ final class VehicleProfileStore {
     }
 
     VehicleStatus readCachedVehicleStatus(String vehicleId) {
+        return readCachedVehicleStatus(null, vehicleId);
+    }
+
+    VehicleStatus readCachedVehicleStatus(Fleet fleet, String vehicleId) {
         if (vehicleId == null || vehicleId.isBlank()) return VehicleStatus.EMPTY;
         String raw = prefs.getString(cacheVehicleKey(vehicleId), "");
         if (raw == null || raw.isEmpty()) {
-            VehicleProfile profile = getVehicle(vehicleId);
+            VehicleProfile profile = fleet == null ? getVehicle(vehicleId) : fleet.byId.get(vehicleId);
             if (profile != null && profile.hasBoundWidget()) {
                 raw = prefs.getString(
                         "wear.lastVehicle.v1." + profile.brandId() + "." + profile.appWidgetId(), "");

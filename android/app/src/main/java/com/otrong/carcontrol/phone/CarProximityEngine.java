@@ -567,12 +567,16 @@ final class CarProximityEngine {
     }
 
     boolean shouldPreRefreshForUnlock(long nowElapsedMs) {
+        return approachingForUnlock(nowElapsedMs, true);
+    }
+
+    private boolean approachingForUnlock(long nowElapsedMs, boolean includeWeak) {
         if (unlockPathChosenThisApproach() || unlockConsumedForVisit || upcoming == null) return false;
         if (reconnectVisit.isRechecking() || lateConnection.isConfirming()) return true;
         boolean notStayingFar = sampleFresh(nowElapsedMs) && lastRssi > unlockPolicy.farThreshold(upcoming);
         if (notStayingFar && (confirmedAbsentSinceMs > 0L
                 || reconnectVisit.offline() != null
-                || lateConnection.hasArmedReturn())) {
+                || lateConnection.hasArmedReturn(includeWeak))) {
             return true;
         }
         return pocketApproach.isApproaching(nowElapsedMs) || unlockPolicy.approachingNear(nowElapsedMs);
@@ -585,7 +589,17 @@ final class CarProximityEngine {
         if (approachRangingBoostUntilMs > nowElapsedMs && sampleFresh(nowElapsedMs)) {
             return true;
         }
-        return shouldPreRefreshForUnlock(nowElapsedMs);
+        // Keep the original pacing for a visit already tracking departure. A weak
+        // seed alone may renew indefinitely, but is still valid for widget prefetch.
+        return approachingForUnlock(nowElapsedMs, lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR);
+    }
+
+    boolean guardWeakReturn(long now) {
+        // Only consulted during screen-off dwell. Preserve the old far-field cadence
+        // and never grant a return, change eligibility, or extend an expired seed here.
+        return upcoming != null && !unlockPathChosenThisApproach() && !unlockConsumedForVisit
+                && !pocketSuppressed && sampleFresh(now) && lastRssi > unlockPolicy.farThreshold(upcoming)
+                && lateConnection.hasRecentWeakSignal(now, tuning);
     }
 
     void recordStaleUnlockFallback(GalaxyProximityPolicy.Proposal proposal) {
@@ -763,9 +777,12 @@ final class CarProximityEngine {
                 if (!unlockConsumedForVisit && !unlockPathChosenThisApproach() && !pocketSuppressed) {
                     int farThreshold = unlockPolicy.farThreshold(upcoming);
                     boolean crossedOutOfFar = lastSampleAtMs >= 0 && lastRssi <= farThreshold && rssi > farThreshold;
+                    boolean crossedIntoNear = lastSampleAtMs >= 0 && lastRssi < upcoming.dbm()
+                            && rssi >= upcoming.dbm();
                     if (recentApproachAnchorRssi == Integer.MIN_VALUE) {
                         recentApproachAnchorRssi = rssi;
-                    } else if (rssi - recentApproachAnchorRssi >= APPROACH_TREND_RISE_DB || crossedOutOfFar) {
+                    } else if (rssi - recentApproachAnchorRssi >= APPROACH_TREND_RISE_DB
+                            || crossedOutOfFar || crossedIntoNear) {
                         approachRangingBoostUntilMs = Math.max(
                                 approachRangingBoostUntilMs, now + APPROACH_RANGING_BOOST_MS);
                         recentApproachAnchorRssi = rssi;
