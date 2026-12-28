@@ -61,53 +61,28 @@ public final class ProximityServiceLifecycleTest {
         GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);
         engine.syncSettings(1L, 1_000L);
 
-        // No pending disconnect -> NONE.
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                runtime.evaluateCarAudioDeparture(true, false, engine, false, 2_000L));
-
-        // Establish recent near reading and Visit.NEAR.
-        long at = 2_000L;
-        for (int i = 0; i < 4; i++, at += 500L) {
-            engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -58, at, at, "connection"),
-                    true, true, true, () -> profile);
-            runtime.observeBleNearForCarAudio(-58, engine.farDbm(), at);
-        }
-        assertEquals(GalaxyProximityPolicy.Visit.NEAR, engine.activePolicy(ControlDirection.LOCK).visit());
-
-        // Audio transitions connected -> disconnected at t = 5_000.
+        TopHeaderAndCarAudioPolicy.CarAudioBinding binding =
+                new TopHeaderAndCarAudioPolicy.CarAudioBinding("00:11:22:33:44:55", "test");
+        assertFalse(runtime.acceptAudioDisconnect(engine, profile, binding, "A", 0L, 2_000L));
         setCarAudioConnected(runtime, true, 4_000L);
         setCarAudioConnected(runtime, false, 5_000L);
+        runtime.observeBleNearForCarAudio(-58, -85, 4_900L);
+        assertFalse(runtime.acceptAudioDisconnect(engine, profile, binding, "A", 0L, 5_100L));
+        assertFalse(runtime.hasPendingCarAudioDeparture());
+        setCarAudioConnected(runtime, true, 6_000L);
+        setCarAudioConnected(runtime, false, 11_000L);
+        assertTrue(runtime.acceptAudioDisconnect(engine, profile, binding, "A", 0L, 11_000L));
         assertTrue(runtime.hasPendingCarAudioDeparture());
-
-        // Inside 10s grace window, always WAIT_FOR_GRACE regardless of BLE takeover capability.
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_FOR_GRACE,
-                runtime.evaluateCarAudioDeparture(true, false, engine, true, 6_000L));
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_FOR_GRACE,
-                runtime.evaluateCarAudioDeparture(true, false, engine, false, 8_000L));
-
-        // After 10s grace elapses:
-        // - If BLE cannot propose departure lock (e.g. GATT dropped on Lynk/Galaxy) -> TRIGGER_DEPARTURE_LOCK.
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.TRIGGER_DEPARTURE_LOCK,
-                runtime.evaluateCarAudioDeparture(true, false, engine, false, 15_500L));
-
-        // - If BLE is actively near & capable right after grace elapses -> HANDOFF_TO_BLE_NEAR.
-        engine.recordSample(new CarTransport.Sample("AA:BB:CC:DD:EE:FF", -58, 14_000L, 14_000L, "connection"),
-                true, true, true, () -> profile);
-        runtime.observeBleNearForCarAudio(-58, engine.farDbm(), 14_000L);
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.HANDOFF_TO_BLE_NEAR,
-                runtime.evaluateCarAudioDeparture(true, false, engine, true, 15_500L));
-
-        // Disabled lock or manual override always suppresses departure lock.
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                runtime.evaluateCarAudioDeparture(false, false, engine, false, 15_500L));
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                runtime.evaluateCarAudioDeparture(true, true, engine, false, 15_500L));
-
-        // Clearing departure resets pending state.
+        assertFalse(runtime.bleReturned(runtime.departure(), 11_000L));
+        assertFalse(runtime.acceptAudioDisconnect(engine, profile, binding, "A", 0L, 12_000L));
+        runtime.observeBleNearForCarAudio(-95, -85, 12_000L);
+        assertFalse(runtime.bleReturned(runtime.departure(), 12_000L));
+        runtime.observeBleNearForCarAudio(-84, -85, 12_500L);
+        assertTrue(runtime.bleReturned(runtime.departure(), 12_500L));
         runtime.clearCarAudioDeparture();
         assertFalse(runtime.hasPendingCarAudioDeparture());
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                runtime.evaluateCarAudioDeparture(true, false, engine, false, 16_000L));
+        assertFalse(runtime.carAudioRefreshInFlight());
+        assertTrue(runtime.canStartCarAudioRefresh());
     }
 
     @Test public void lynkDepartureProposalLinkAndPostFirstTapConfirmationBoundaries() {

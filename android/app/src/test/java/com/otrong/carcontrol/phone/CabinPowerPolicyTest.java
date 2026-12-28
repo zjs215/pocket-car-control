@@ -231,14 +231,13 @@ public final class CabinPowerPolicyTest {
         policy.evaluate(STABLE, true, Evidence.UNLOCKED);
         policy.observeAudio(false, -1, exit);
         assertTrue(policy.recovering(exit));
+        PowerOffDepartureGuard guard = new PowerOffDepartureGuard(PowerOffDepartureGuard.Source.AUDIO,
+                exit, 0L, "test", null, GenericKeyCarAudioMonitor.DepartureMode.FIXED_DELAY, 15);
         assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_FOR_GRACE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, exit, exit + 9_999, false));
+                guard.evaluate(exit + 14_999, false, null, () -> PowerOffDepartureGuard.DoorReading.UNKNOWN));
         assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.HANDOFF_TO_BLE_NEAR,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, exit, exit + 10_000, true));
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(false, false, exit, exit + 10_000, false));
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, true, exit, exit + 10_000, false));
+                guard.evaluate(exit + 15_000, true, null, () -> PowerOffDepartureGuard.DoorReading.UNKNOWN));
+        assertFalse(guard.ready(exit + 15_000));
     }
 
     @Test public void autoCanReacquireASilentKeyOnceWithoutForgettingBroadcastHistory() {

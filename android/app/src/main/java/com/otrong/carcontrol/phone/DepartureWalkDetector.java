@@ -92,15 +92,17 @@ final class DepartureWalkDetector {
     private SensorEventListener listener;
     private Handler main;
     private Runnable firstFrameTimeout, endWindow;
-    private boolean noSensor;
+    private boolean noSensor, confirmed;
     private WalkCadenceTracker tracker;
     private long startedAt = -1L;
 
     WalkGateState evaluate(long now) {
         if (tracker == null || now - startedAt >= MAX_OBSERVE_WINDOW_MS) return WalkGateState.ABANDONED_DWELL_TIMEOUT;
+        if (confirmed) return WalkGateState.CONFIRMED_WALK_AWAY;
         return noSensor ? WalkGateState.DEGRADED_NO_SENSOR : tracker.evaluate(now);
     }
 
+    boolean started() { return tracker != null; }
     boolean listening() { return listener != null; }
     int steps() { return tracker == null ? 0 : tracker.totalValidSteps(); }
     long spanMs() { return tracker == null ? 0L : tracker.spanMs(); }
@@ -149,7 +151,6 @@ final class DepartureWalkDetector {
         private final long since;
         private final float[] gravity = new float[3];
         private long last = -1L;
-        private boolean signalled;
 
         MotionListener(long since, boolean raw, Runnable changed) {
             this.since = since;
@@ -158,7 +159,7 @@ final class DepartureWalkDetector {
         }
 
         @Override public void onSensorChanged(SensorEvent event) {
-            if (listener != this || signalled || event.values.length < 3) return;
+            if (listener != this || confirmed || event.values.length < 3) return;
             long at = event.timestamp / 1_000_000L;
             long now = SystemClock.elapsedRealtime();
             if (at < since || at <= last || at > now || now - startedAt >= MAX_OBSERVE_WINDOW_MS) return;
@@ -177,7 +178,8 @@ final class DepartureWalkDetector {
             }
             tracker.onLinearAcceleration(at, (float) Math.sqrt(squared));
             if (tracker.evaluate(now) == WalkGateState.CONFIRMED_WALK_AWAY) {
-                signalled = true;
+                confirmed = true;
+                unregister();
                 changed.run();
             }
         }
@@ -202,5 +204,6 @@ final class DepartureWalkDetector {
         tracker = null;
         startedAt = -1L;
         noSensor = false;
+        confirmed = false;
     }
 }

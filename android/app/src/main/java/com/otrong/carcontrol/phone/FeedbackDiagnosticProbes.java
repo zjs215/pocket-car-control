@@ -68,6 +68,11 @@ final class FeedbackDiagnosticProbes {
     static final int MAX_WEAR_WIRE_EVENTS = 30;
 
     static final String MARKER_SCREEN_OFF = "screen_off";
+    static final String MARKER_AUDIO_DISC_REARM = "audio_disc_rearm_near";
+    static final String MARKER_WALK_START = "walk_gate_start";
+    static final String MARKER_WALK_LOCK = "walk_gate_lock";
+    static final String MARKER_WALK_TIMEOUT = "walk_gate_timeout_abandon";
+    static final String MARKER_AJAR_DEFER = "ajar_defer_lock";
     static final String MARKER_SCREEN_ON = "screen_on";
     static final String MARKER_USER_PRESENT = "user_present";
     static final String MARKER_DOZE_ENTER = "doze_enter";

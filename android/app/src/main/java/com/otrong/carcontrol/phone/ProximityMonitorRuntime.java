@@ -70,6 +70,16 @@ final class ProximityMonitorRuntime {
     private boolean carAudioRefreshInFlight;
     private boolean carAudioRefreshFailed;
     private boolean carAudioDepartureLatched;
+    private final DepartureWalkDetector walk = new DepartureWalkDetector();
+    private PowerOffDepartureGuard departure;
+    private PowerOffDepartureGuard confirmingDeparture;
+    private long lastNonFarAt = -1L, lastAcceptedAt = -1L, burstStart = -1L;
+    private boolean skippedVisit;
+    private long skippedAt = -1L;
+    private String departureTag;
+    private long departureSession;
+    private Handler departureHandler;
+    private Runnable onDepartureChanged;
 
     private boolean chargingPaused;
     private long chargingSuppressions;
@@ -143,7 +153,21 @@ final class ProximityMonitorRuntime {
     }
 
     boolean hasPendingCarAudioDeparture() {
-        return carAudio.disconnectedAtElapsedMs() > 0L;
+        return departure != null || carAudio.disconnectedAtElapsedMs() > 0L;
+    }
+
+    boolean hasKeyDisconnect() { return departure != null && departure.gatt(); }
+    void clearKeyDisconnect() { if (hasKeyDisconnect()) finishDeparture(); }
+    PowerOffDepartureGuard departure() { return departure; }
+    long burstStart() { return burstStart; }
+    boolean inDisconnectBurst(long now) {
+        return burstStart >= 0L && now >= burstStart
+                && now - burstStart < GenericKeyCarAudioMonitor.POST_DISCONNECT_BURST_MS;
+    }
+
+    /** Preserve the 20 s RSSI recovery, without turning a 15 s filtered scan into a 20 s scan. */
+    boolean needsCabinScanRecovery(long now) {
+        return cabin.recovering(now) && (burstStart < 0L || burstStart > cabin.recoveryStartedAt());
     }
 
     boolean carAudioRefreshInFlight() { return carAudioRefreshInFlight; }
@@ -162,18 +186,41 @@ final class ProximityMonitorRuntime {
     void resetSessionCarAudioState() {
         cabin.reset();
         lastBleNearAtElapsedMs = -1L;
+        lastNonFarAt = lastAcceptedAt = burstStart = -1L;
+        skippedVisit = false;
+        skippedAt = -1L;
         carAudioDepartureLatched = false;
         clearCarAudioDeparture();
     }
 
     void clearCarAudioDeparture() {
         carAudio.clearPendingDisconnect();
+        confirmingDeparture = null;
+        finishDeparture();
+    }
+
+    void finishDepartureDispatch(PowerOffDepartureGuard expected, String state) {
+        if (departure != expected) return;
+        latchCarAudioDepartureAttempt();
+        clearCarAudioDeparture();
+        // The official app may still show a second confirmation. Keep only its original, bounded permit.
+        if ("dispatched".equals(state)) confirmingDeparture = expected;
+    }
+
+    private void finishDeparture() {
+        if (departure != null) {
+            walk.stop();
+            departure = null;
+            releaseWakeLock();
+        }
         carAudioRefreshInFlight = false;
         carAudioRefreshFailed = false;
     }
 
     void syncCarAudio(Context context, Handler main, String targetAddress,
                       Runnable onChanged, long nowElapsedMs) {
+        departureHandler = main;
+        onDepartureChanged = onChanged;
         String normalized = targetAddress == null ? "" : GenericKeyProfile.normalizeMac(targetAddress);
         if (!Objects.equals(monitoredCarAudioAddress, normalized)) {
             carAudio.stop(context);
@@ -184,6 +231,11 @@ final class ProximityMonitorRuntime {
             }
         }
         carAudio.pollNow(nowElapsedMs);
+        if (carAudio.connected()) {
+            clearCarAudioDeparture();
+            burstStart = -1L;
+            if (carAudio.stableInCabinAt(nowElapsedMs)) skippedVisit = false;
+        }
         cabin.observeAudio(carAudio.connected(), carAudio.verifiedProfileSinceMs(), nowElapsedMs);
     }
 
@@ -203,7 +255,9 @@ final class ProximityMonitorRuntime {
         }
         long wall = System.currentTimeMillis();
         long approach = engine.currentApproachStartedWallMs();
-        boolean nearVisit = unlockedVisit && GenericKeyCarAudioMonitor.isBleNearRecently(lastBleNearAtElapsedMs, now);
+        // The widened 15 s handoff window must not weaken the separate-button cabin admission rule.
+        boolean nearVisit = unlockedVisit && lastBleNearAtElapsedMs > 0 && now >= lastBleNearAtElapsedMs
+                && now - lastBleNearAtElapsedMs <= 8_000L;
         var evidence = CabinPowerPolicy.evidence(readEvidence.apply(wall), drivingReportAt(widgets, approach, wall),
                 approach, wall, engine.isInferredLocked(), nearVisit);
         cabin.evaluate(now, needsDistance, evidence);
@@ -219,19 +273,25 @@ final class ProximityMonitorRuntime {
     }
 
     void observeBleNearForCarAudio(int rssi, int farDbm, long sampleAtElapsedMs) {
+        lastAcceptedAt = Math.max(lastAcceptedAt, sampleAtElapsedMs);
+        if (rssi > farDbm) lastNonFarAt = Math.max(lastNonFarAt, sampleAtElapsedMs);
         if (rssi > farDbm + 3) {
             lastBleNearAtElapsedMs = Math.max(lastBleNearAtElapsedMs, sampleAtElapsedMs);
-            carAudioDepartureLatched = false;
+            if (!skippedVisit) carAudioDepartureLatched = false;
+        }
+        if (departure != null && bleReturned(departure, sampleAtElapsedMs) && onDepartureChanged != null) {
+            onDepartureChanged.run();
         }
     }
 
     /**
-     * Silently suppresses LOCK proposals while associated Car Audio Classic Bluetooth is connected,
-     * clearing any BLE disconnect-lock grace while preserving the proposal inside {@code lockPolicy}
-     * up to its {@code requestAgeMs} window so an imminent audio disconnect can lock without delay.
+     * Never let an old in-cabin proposal race a disconnect decision. Once a verified sample
+     * hands back control, the regular policy can use subsequent distance evidence.
      */
     GalaxyProximityPolicy.Proposal filterProposalForInCabinAudio(GalaxyProximityPolicy.Proposal proposal,
                                                                  Runnable clearBleDisconnectGrace) {
+        if (departure != null || carAudio.disconnectedAtElapsedMs() > 0L) return null;
+        if (skippedVisit && proposal != null && proposal.direction() == ControlDirection.LOCK) return null;
         if (proposal != null && proposal.direction() == ControlDirection.LOCK
                 && suppressesAutoLockForInCabinAudio()) {
             if (clearBleDisconnectGrace != null) clearBleDisconnectGrace.run();
@@ -240,33 +300,10 @@ final class ProximityMonitorRuntime {
         return proposal;
     }
 
-    /**
-     * Determines whether departure locking after a Car Audio Bluetooth disconnect can safely be
-     * handed off to BLE proximity ranging instead of firing {@code TRIGGER_DEPARTURE_LOCK}.
-     *
-     * <p>Handing off to BLE is safe only when:
-     * <ol>
-     *   <li>BLE is currently in a state capable of proposing future departure locks
-     *       ({@code bleCanProposeDepartureLock} — e.g. active bound GATT link on Galaxy/Lynk, or
-     *       active scan/GATT ranging on Generic),</li>
-     *   <li>a near-vehicle BLE reading was observed within {@code BLE_NEAR_FRESH_MS},</li>
-     *   <li>{@code lockPolicy} is actively armed in {@link GalaxyProximityPolicy.Visit#NEAR}
-     *       (preventing stranded handoffs when mid-drive pocket shielding shifted visit to AWAY), and</li>
-     *   <li>BLE is not already in {@link GalaxyProximityPolicy.Band#FAR}.</li>
-     * </ol>
-     */
-    static boolean canBleTakeOverCarAudioDeparture(boolean bleCanProposeDepartureLock,
-                                                   long lastBleNearAtElapsedMs,
-                                                   long nowElapsedMs,
-                                                   boolean sampleFresh,
-                                                   GalaxyProximityPolicy.Visit lockVisit,
-                                                   GalaxyProximityPolicy.Band lockBand) {
-        if (!bleCanProposeDepartureLock
-                || !GenericKeyCarAudioMonitor.isBleNearRecently(lastBleNearAtElapsedMs, nowElapsedMs)
-                || lockVisit != GalaxyProximityPolicy.Visit.NEAR) {
-            return false;
-        }
-        return !sampleFresh || lockBand != GalaxyProximityPolicy.Band.FAR;
+    /** Only a new verified sample can hand off. A stale in-car sample is not evidence after power-off. */
+    static boolean canBleTakeOverCarAudioDeparture(long disconnect, long lastNonFar, long now) {
+        return disconnect > 0L && lastNonFar >= disconnect
+                && GenericKeyCarAudioMonitor.isBleNearRecently(lastNonFar, now);
     }
 
     static boolean isCorroboratedCarAudioDeparture(long disconnectedAtElapsedMs,
@@ -289,36 +326,150 @@ final class ProximityMonitorRuntime {
                 && sessionDurationMs >= GenericKeyCarAudioMonitor.MIN_STANDALONE_DEPARTURE_CONNECTED_MS;
     }
 
-    GenericKeyCarAudioMonitor.DepartureDecision evaluateCarAudioDeparture(boolean lockEnabled,
-                                                                          boolean manualOverride,
-                                                                          CarProximityEngine engine,
-                                                                          boolean bleCanProposeDepartureLock,
-                                                                          long nowElapsedMs) {
-        long disconnectedAt = carAudio.disconnectedAtElapsedMs();
-        if (disconnectedAt <= 0L) return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
-        if (!isCorroboratedCarAudioDeparture(
-                disconnectedAt,
-                nowElapsedMs,
-                carAudio.lastDisconnectedSessionDurationMs(),
-                lastBleNearAtElapsedMs,
-                carAudioDepartureLatched,
-                engine != null && engine.isInferredLocked())) {
+    static boolean isNearKeyCliff(CarProximityEngine engine, long now) {
+        var policy = engine.activePolicy(ControlDirection.LOCK);
+        return policy.visit() == GalaxyProximityPolicy.Visit.NEAR && policy.hasFreshSample(now)
+                && policy.signalBand() != GalaxyProximityPolicy.Band.FAR
+                && policy.smoothedRssi() > engine.farDbm() + 6;
+    }
+
+    void armKeyDisconnect(GarageApp app, CarProximityEngine engine, GalaxyUnlockProfiles.Choice plan, long now) {
+        if (plan == null || hasPendingCarAudioDeparture() || carAudio.connected() || skippedVisit
+                || carAudioDepartureLatched
+                || arbiter.home() || environmentPaused() || app.washMode.blocked()) return;
+        boolean near = isNearKeyCliff(engine, now);
+        if (!near && !hasDisconnectLockSignal(engine, now)) return;
+        var binding = app.carAudioForVehicle(app.activeVehicleId());
+        if (binding.isBound() && binding.departureMode() == GenericKeyCarAudioMonitor.DepartureMode.SUPPRESS_ONLY) return;
+        confirmingDeparture = null;
+        lastAcceptedAt = lastNonFarAt = -1L;
+        departure = new PowerOffDepartureGuard(near ? PowerOffDepartureGuard.Source.NEAR_GATT
+                : PowerOffDepartureGuard.Source.FAR_GATT, now, app.actions.nonProximityDispatchSeq(),
+                app.activeVehicleId(), plan, GenericKeyCarAudioMonitor.DepartureMode.SMART_WALK_AWAY, 30);
+    }
+
+    void prepareDeparture(GarageApp app, CarProximityEngine engine, GalaxyUnlockProfiles.Choice plan,
+                          boolean allowed, long now, String engineTag, long sessionId) {
+        departureTag = engineTag;
+        departureSession = sessionId;
+        if (skippedVisit && engine.confirmedAbsentSinceMs() > skippedAt) skippedVisit = false;
+        if (!allowed || plan == null || skippedVisit || carAudio.connected() || environmentPaused()
+                || arbiter.home() || app.washMode.blocked()) {
+            clearCarAudioDeparture();
+            burstStart = -1L;
+            return;
+        }
+        if (carAudio.disconnectedAtElapsedMs() > 0L && acceptAudioDisconnect(engine, plan,
+                app.carAudioForVehicle(app.activeVehicleId()), app.activeVehicleId(),
+                app.actions.nonProximityDispatchSeq(), now)) {
+            recordDeparture(app, FeedbackDiagnosticProbes.MARKER_AUDIO_DISC_REARM, "");
+        }
+        if (departure != null && (!departure.vehicleId.equals(app.activeVehicleId())
+                || app.actions.nonProximityDispatchSeq() != departure.manualSeq
+                || !Objects.equals(plan, departure.plan))) {
+            clearCarAudioDeparture();
+        }
+    }
+
+    boolean acceptAudioDisconnect(CarProximityEngine engine, GalaxyUnlockProfiles.Choice plan,
+                                  TopHeaderAndCarAudioPolicy.CarAudioBinding binding,
+                                  String vehicleId, long manualSeq, long now) {
+        long at = carAudio.disconnectedAtElapsedMs();
+        long duration = carAudio.lastDisconnectedSessionDurationMs();
+        if (at <= 0L) return false;
+        clearCarAudioDeparture();
+        if (duration < GenericKeyCarAudioMonitor.STABLE_IN_CABIN_CONNECTED_MS || now < at
+                || now - at >= DepartureWalkDetector.MAX_OBSERVE_WINDOW_MS) return false;
+        engine.onInCabinAudioDisconnected(at);
+        burstStart = at;
+        if (binding.departureMode() != GenericKeyCarAudioMonitor.DepartureMode.SUPPRESS_ONLY
+                && isCorroboratedCarAudioDeparture(at, now, duration, lastBleNearAtElapsedMs,
+                carAudioDepartureLatched, engine.isInferredLocked())) {
+            departure = new PowerOffDepartureGuard(PowerOffDepartureGuard.Source.AUDIO, at,
+                    manualSeq, vehicleId, plan, binding.departureMode(), binding.fixedDelaySec());
+        }
+        return true;
+    }
+
+    boolean bleReturned(PowerOffDepartureGuard guard, long now) {
+        return canBleTakeOverCarAudioDeparture(guard.at, lastNonFarAt, now)
+                || (guard.source == PowerOffDepartureGuard.Source.NEAR_GATT && lastAcceptedAt >= guard.at
+                && lastAcceptedAt <= now
+                    && lastAcceptedAt - guard.at <= PowerOffDepartureGuard.RESCAN_MS);
+    }
+
+    void handOffDeparture(CarProximityEngine engine, long now) {
+        // A GATT loss/source change may have cleared the policy since the original rearm.
+        var policy = engine.activePolicy(ControlDirection.LOCK);
+        if (policy.visit() != GalaxyProximityPolicy.Visit.NEAR || policy.signalBand() == GalaxyProximityPolicy.Band.FAR) {
+            policy.rearmNearFromInCabinAudio(now);
+        }
+        clearCarAudioDeparture();
+    }
+
+    private void recordDeparture(GarageApp app, String marker, String details) {
+        FeedbackDiagnosticProbes.recordBleLifecycle(app, departureTag, departureSession, marker, details);
+    }
+
+    GenericKeyCarAudioMonitor.DepartureDecision evaluateDeparture(GarageApp app, long now) {
+        var guard = departure;
+        if (guard == null) return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
+        if (carAudio.connected() || skippedVisit || environmentPaused() || arbiter.home()
+                || app.washMode.blocked() || guard.manualSeq != app.actions.nonProximityDispatchSeq()
+                || !guard.vehicleId.equals(app.activeVehicleId())) {
+            clearCarAudioDeparture();
             return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
         }
-        var lockPolicy = engine.activePolicy(ControlDirection.LOCK);
-        boolean bleTakeover = canBleTakeOverCarAudioDeparture(
-                bleCanProposeDepartureLock,
-                lastBleNearAtElapsedMs,
-                nowElapsedMs,
-                engine.sampleFresh(nowElapsedMs),
-                lockPolicy.visit(),
-                lockPolicy.signalBand());
-        return GenericKeyCarAudioMonitor.evaluateDeparture(
-                lockEnabled && !manualOverride && !arbiter.home(),
-                carAudio.connected(),
-                disconnectedAt,
-                nowElapsedMs,
-                bleTakeover);
+        boolean handoff = bleReturned(guard, now);
+        if (!handoff && guard.needsWalk(now)) {
+            if (!walk.started()) recordDeparture(app, FeedbackDiagnosticProbes.MARKER_WALK_START, guard.source.name());
+            walk.ensureStarted(app, departureHandler, onDepartureChanged, guard.at, now);
+        }
+        var state = walk.evaluate(now);
+        var decision = guard.evaluate(now, handoff, state, () -> app.widgets == null
+                ? PowerOffDepartureGuard.DoorReading.UNKNOWN : app.widgets.departureDoors(System.currentTimeMillis()));
+        if (!guard.needsWalk(now) || handoff) {
+            if (state == DepartureWalkDetector.WalkGateState.CONFIRMED_WALK_AWAY && !handoff) {
+                recordDeparture(app, FeedbackDiagnosticProbes.MARKER_WALK_LOCK,
+                        "steps=" + walk.steps() + ",spanMs=" + walk.spanMs());
+            }
+            walk.stop();
+        }
+        if (decision == GenericKeyCarAudioMonitor.DepartureDecision.DEFERRED_DOOR_AJAR && guard.takeRefresh()) {
+            recordDeparture(app, FeedbackDiagnosticProbes.MARKER_AJAR_DEFER, "door_or_trunk");
+            app.actions.refresh((result, note) -> {
+                if (departure == guard && onDepartureChanged != null) onDepartureChanged.run();
+            });
+        }
+        if (decision == GenericKeyCarAudioMonitor.DepartureDecision.ABANDON) {
+            latchCarAudioDepartureAttempt();
+            recordDeparture(app, FeedbackDiagnosticProbes.MARKER_WALK_TIMEOUT, guard.deferred() ? "ajar" : "timeout");
+            app.appendEvent("已放弃本轮补锁", guard.deferred() ? "车门或行李厢未确认关妥，请检查车锁" : "未确认离车，请检查车锁", true);
+            clearCarAudioDeparture();
+        }
+        return decision;
+    }
+
+    boolean canDispatchDeparture(GarageApp app, PowerOffDepartureGuard expected) {
+        long now = SystemClock.elapsedRealtime();
+        return expected != null && (expected == departure || expected == confirmingDeparture)
+                && expected.ready(now) && !bleReturned(expected, now)
+                && expected.manualSeq == app.actions.nonProximityDispatchSeq()
+                && expected.vehicleId.equals(app.activeVehicleId())
+                && !carAudio.connected() && !skippedVisit && !environmentPaused() && !arbiter.home()
+                && !app.washMode.blocked() && app.widgets != null && app.widgets.primary() != null
+                && expected.doorsStillClear(app.widgets.departureDoors(System.currentTimeMillis()));
+    }
+
+    boolean skipDeparture(CarProximityEngine engine, long now) {
+        if (departure == null) return false;
+        skippedVisit = true;
+        skippedAt = now;
+        latchCarAudioDepartureAttempt();
+        clearCarAudioDeparture();
+        engine.consumeProposal(ControlDirection.LOCK);
+        engine.suppressPocketVisit(now);
+        return true;
     }
 
     String carAudioBindingDetailLine(String configuredCarAudioAddress) {
@@ -373,6 +524,8 @@ final class ProximityMonitorRuntime {
                                        int minDbm, boolean lockEnabled, boolean lockInProgress,
                                        long nowElapsedMs) {
         if (charging.blocksAutomation(pauseWhileCharging)) {
+            clearCarAudioDeparture();
+            burstStart = -1L;
             arbiter.reset();
             networkPaused = false;
             boolean entered = !chargingPaused;
@@ -389,7 +542,13 @@ final class ProximityMonitorRuntime {
         arbiter.update(smart, wifi, smart && NetworkSuppressionGate.matchesNetwork(wifi.ssid(), smartNetworks),
                 lockEnabled, lockInProgress, nowElapsedMs, minDbm);
         boolean homeChanged = wasHome != arbiter.home();
+        if (arbiter.home()) {
+            clearCarAudioDeparture();
+            burstStart = -1L;
+        }
         if (strictNetworkPause(smartSuppression, networkSuppressionEnabled, configuredSsids, minDbm)) {
+            clearCarAudioDeparture();
+            burstStart = -1L;
             String ssid = network.connectedSsid();
             boolean entered = !networkPaused;
             networkPaused = true;
@@ -416,10 +575,12 @@ final class ProximityMonitorRuntime {
 
     void updateWakeLock(boolean shouldHold, long nowElapsedMs) {
         if (rangingWake == null) return;
-        if (shouldHold && !cabin.saving()) {
+        long lease = departure == null ? RANGE_WAKE_MS
+                : Math.min(RANGE_WAKE_MS, departure.at + PowerOffDepartureGuard.WAKE_LIMIT_MS - nowElapsedMs);
+        if (shouldHold && !cabin.saving() && lease > 0) {
             if (shouldRenewWake(rangingWake.isHeld(), nowElapsedMs, nextWakeRenewAtMs)) {
-                rangingWake.acquire(RANGE_WAKE_MS);
-                KeyRuntimeHistory.INSTANCE.wake(wakeTiming, nowElapsedMs, RANGE_WAKE_MS);
+                rangingWake.acquire(lease);
+                KeyRuntimeHistory.INSTANCE.wake(wakeTiming, nowElapsedMs, lease);
                 nextWakeRenewAtMs = nowElapsedMs + WAKE_RENEW_MS;
             }
         } else {

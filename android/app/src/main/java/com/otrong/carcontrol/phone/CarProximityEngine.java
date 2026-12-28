@@ -241,6 +241,17 @@ final class CarProximityEngine {
         if (boundLink == GattState.ABSENT) linkLostAt = now;
     }
 
+    void onInCabinAudioDisconnected(long nowElapsedMs) {
+        lockPolicy.rearmNearFromInCabinAudio(nowElapsedMs);
+        departureFarRun = false;
+        cancelPocketDeparture();
+        if (observed != null && observed.direction() == ControlDirection.LOCK) {
+            observed = null;
+            clearWaitState();
+        }
+        approachRangingBoostUntilMs = nowElapsedMs + GenericKeyCarAudioMonitor.POST_DISCONNECT_BURST_MS;
+    }
+
     void onSignalTick(long nowMs, boolean linkConnected, long lastOwnBeaconAtMs) {
         onSignalTick(nowMs, linkConnected, lastOwnBeaconAtMs, System.currentTimeMillis(), true);
     }

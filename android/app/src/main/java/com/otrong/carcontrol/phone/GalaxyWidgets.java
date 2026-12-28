@@ -1007,6 +1007,19 @@ class GalaxyWidgets implements BrandAdapter {
         return card.plug.observe(readable ? tree.plugObservation(card.view) : null, SystemClock.elapsedRealtime());
     }
 
+    PowerOffDepartureGuard.DoorReading departureDoors(long wall) {
+        Card card = primary();
+        if (card == null) return PowerOffDepartureGuard.DoorReading.UNKNOWN;
+        String warning = tree.visibleDoorWarning(card.view);
+        boolean usable = card.validReading && hasNormalLayout(card) && !effectiveCardLoading(card)
+                && !tree.confirmationVisible(card.view) && !showsUnavailable(card)
+                && card.latest.updatedAt() > 0L && card.latest.updatedAt() <= wall;
+        // Loading panels, stale cached text and a carousel rotation cannot prove a previous warning cleared.
+        long observedAt = usable ? freshLockObservedAt(card, wall) : 0L;
+        String text = warning.isEmpty() ? card.latest.motion() : warning;
+        return new PowerOffDepartureGuard.DoorReading(text, observedAt > wall ? 0L : observedAt);
+    }
+
     @Override public VehicleStatus read() {
         Card card = primary();
         return card == null || config.external() && (!hasNormalLayout(card) || !card.validReading) ? VehicleStatus.EMPTY : card.latest;
