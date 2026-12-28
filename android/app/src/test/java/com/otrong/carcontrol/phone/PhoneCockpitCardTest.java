@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,19 +61,21 @@ public final class PhoneCockpitCardTest {
         assertEquals("727 km · 68%", defaultModel.energyBars().get(1).valueLabel());
         assertEquals("更新于 14:26", defaultModel.updatedText());
 
-        // Deepal EREV without raw totalKm synthesizes 705 km 综合续航 and non-zero proportional fuel bar fill
+        // Deepal EREV without raw totalKm synthesizes 705 km 综合续航 while hiding unknown fuel % track
         VehicleStatus deepalErev = new VehicleStatus(
                 null, 85, 620, 27, null, "已驻车", 1_735_000_000_000L, "12:10");
         PhoneCockpitCard.Model deepalModel = PhoneCockpitCard.compileModel(
                 BrandConfig.GALAXY, "深蓝 S07", deepalErev, WearDialConfig.Snapshot.DEFAULT,
-                Map.of(), true, false, true);
+                Collections.<CarAction, BrandAdapter.Control>emptyMap(), true, false, true);
         assertEquals("705", deepalModel.heroNumber());
         assertEquals("km", deepalModel.heroUnit());
         assertEquals("综合续航", deepalModel.heroCaption());
         assertEquals(2, deepalModel.energyBars().size());
+        assertTrue(deepalModel.energyBars().get(0).hasPercent());
         assertEquals(27, deepalModel.energyBars().get(0).percent());
-        assertTrue("EREV fuel bar should use synthesized totalKm instead of 0%",
-                deepalModel.energyBars().get(1).percent() > 80);
+        assertFalse("Missing fuelPercent must hide fuel progress bar instead of fabricating range-share %",
+                deepalModel.energyBars().get(1).hasPercent());
+        assertEquals(0, deepalModel.energyBars().get(1).percent());
 
         // Switch to ELEC_PCT hero + CarMode.OFF + TextScale.LARGE + minimalMeta
         WearDialConfig.Snapshot bigPctDial = new WearDialConfig.Snapshot(

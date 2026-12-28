@@ -638,30 +638,37 @@ record BrandPack(String id, String name, int version, String packageName, String
             electricPercent = new WidgetReadings.Distance(
                     text.apply("tvWidgetChargePercent"), text.apply("tvWidgetChargePercentUnit")).percent();
         }
+        boolean batteryPlaceholder = isDashPlaceholder(percent);
+        boolean electricPlaceholder = isDashPlaceholder(distance);
+        boolean totalPlaceholder = !total.isEmpty() && isDashPlaceholder(text.apply(total));
         if (owner != null && electricPercent == null) {
             Integer bar = progressPercent.apply(owner.batteryBars());
-            if (bar != null && (electricDistance.kilometers() != null || !charging.isEmpty()
-                    || (bar > 0 && !distance.contains("--") && !percent.contains("--")))) {
+            boolean hasDashText = batteryPlaceholder || electricPlaceholder || totalPlaceholder;
+            if (bar != null && (!hasDashText || !isPlaceholderProgressBarValue(bar))
+                    && (electricDistance.kilometers() != null || !charging.isEmpty()
+                    || (bar > 0 && !hasDashText))) {
                 electricPercent = bar;
             }
         }
-        boolean totalPlaceholder = !total.isEmpty() && isDashPlaceholder(text.apply(total));
         if (electricPercent == null && !electricBars.isEmpty()) {
             Integer bar = progressPercent.apply(electricBars);
-            // Two-wheel safety redline: never adopt a default ProgressBar layout value (e.g. fake 50%)
-            // when all text battery/range fields are empty or dashed placeholders.
-            boolean twoWheelHasRealTextEvidence = !isTwoWheel()
-                    || (!percent.trim().isEmpty() && !isPlaceholderTelemetryText(percent))
+            // Never adopt an uninitialized XML ProgressBar layout placeholder (progress=0 or progress=50)
+            // when associated battery/range text is "--" or when all electric/total/charging texts are empty/placeholders.
+            boolean hasRealTextEvidence = (!percent.trim().isEmpty() && !isPlaceholderTelemetryText(percent))
                     || (!distance.trim().isEmpty() && !isPlaceholderTelemetryText(distance))
+                    || (totalDistance.kilometers() != null && !totalPlaceholder)
                     || !charging.trim().isEmpty();
-            if (bar != null && twoWheelHasRealTextEvidence
-                    && (bar > 0 || (!isDashPlaceholder(percent) && !isDashPlaceholder(distance) && !totalPlaceholder))) {
+            boolean blockedPlaceholderBar = isPlaceholderProgressBarValue(bar)
+                    && (batteryPlaceholder || electricPlaceholder || totalPlaceholder || !hasRealTextEvidence);
+            boolean twoWheelHasRealTextEvidence = !isTwoWheel() || hasRealTextEvidence;
+            if (bar != null && twoWheelHasRealTextEvidence && !blockedPlaceholderBar) {
                 electricPercent = bar;
             }
         }
         Integer fuelPercent = fuelDistance.percent();
+        String rawFuelPercent = firstText(text, fuelPercentFields);
         if (fuelPercent == null && !fuelPercentFields.isEmpty()) {
-            fuelPercent = firstPercent(text, fuelPercentFields, "");
+            fuelPercent = firstPercent(text, fuelPercentFields, rawFuelPercent);
         }
         if ("WULING".equals(id) && electricPercent != null && fuelPercent == null
                 && (text.apply("tv_battery_label").contains("油")
@@ -669,9 +676,18 @@ record BrandPack(String id, String name, int version, String packageName, String
             fuelPercent = electricPercent;
             electricPercent = null;
         }
+        boolean fuelPercentPlaceholder = isDashPlaceholder(rawFuelPercent);
+        boolean fuelPlaceholder = isDashPlaceholder(rawFuel);
         if (fuelPercent == null && !fuelBars.isEmpty()) {
             Integer bar = progressPercent.apply(fuelBars);
-            if (bar != null && (bar > 0 || (!isDashPlaceholder(rawFuel) && !totalPlaceholder))) {
+            boolean hasRealFuelContext = (!rawFuelPercent.trim().isEmpty() && !isPlaceholderTelemetryText(rawFuelPercent))
+                    || (!rawFuel.trim().isEmpty() && !isPlaceholderTelemetryText(rawFuel))
+                    || fuelDistance.kilometers() != null
+                    || (totalDistance.kilometers() != null && !totalPlaceholder)
+                    || (!totalLabel.isEmpty() && text.apply(totalLabel).contains("总里程"));
+            boolean blockedPlaceholderBar = isPlaceholderProgressBarValue(bar)
+                    && (fuelPercentPlaceholder || fuelPlaceholder || totalPlaceholder || !hasRealFuelContext);
+            if (bar != null && !blockedPlaceholderBar) {
                 fuelPercent = bar;
             }
         }
@@ -681,7 +697,8 @@ record BrandPack(String id, String name, int version, String packageName, String
                 electricPercent = units(left, "%").percent();
                 if (electricPercent == null) {
                     Integer bar = progressPercent.apply(List.of("pb_power_left", "pb_power_left_min"));
-                    if (bar != null && (!left.contains("--") || bar > 0)) {
+                    if (bar != null && (!isDashPlaceholder(left) || !isPlaceholderProgressBarValue(bar))
+                            && (bar > 0 || !isDashPlaceholder(left))) {
                         electricPercent = bar;
                     }
                 }
@@ -691,33 +708,46 @@ record BrandPack(String id, String name, int version, String packageName, String
                 fuelPercent = units(right, "%").percent();
                 if (fuelPercent == null) {
                     Integer bar = progressPercent.apply(List.of("pb_power_right", "pb_power_right_min"));
-                    if (bar != null && (!right.contains("--") || bar > 0)) {
+                    if (bar != null && (!isDashPlaceholder(right) || !isPlaceholderProgressBarValue(bar))
+                            && (bar > 0 || !isDashPlaceholder(right))) {
                         fuelPercent = bar;
                     }
                 }
             }
             if (!visible.test("left_ll") && electricPercent == null) {
                 Integer bar = progressPercent.apply(List.of("pb_power_max", "pb_power_middle", "pb_power_min"));
-                if (bar != null && bar > 0 && !distance.contains("--") && !percent.contains("--")) {
+                if (bar != null && bar > 0 && !electricPlaceholder && !batteryPlaceholder) {
                     electricPercent = bar;
                 }
             }
         }
         if (tradCar) {
-            if (visible.test("layout_distance2")) {
+            boolean dualRangeVisible = visible.test("layout_distance2");
+            if (dualRangeVisible) {
                 var subElectric = units(text.apply("tv_remaining_power"), "km");
                 if (subElectric.kilometers() != null) {
                     totalDistance = electricDistance;
                     electricDistance = subElectric;
                 }
             }
-            if (electricPercent == null && visible.test("pb_power_percent")) {
+            boolean hasSingleRangeKm = electricDistance.kilometers() != null;
+            if (electricPercent == null
+                    && !dualRangeVisible
+                    && !batteryPlaceholder
+                    && !electricPlaceholder
+                    && (hasSingleRangeKm || !charging.trim().isEmpty())
+                    && visible.test("pb_power_percent")) {
                 electricPercent = progressPercent.apply(List.of("pb_power_percent"));
             }
-            if (fuelPercent == null && visible.test("pb_fuel_percent")) {
+            if (fuelPercent == null
+                    && !dualRangeVisible
+                    && !fuelPlaceholder
+                    && !electricPlaceholder
+                    && hasSingleRangeKm
+                    && visible.test("pb_fuel_percent")) {
                 fuelPercent = progressPercent.apply(List.of("pb_fuel_percent"));
             }
-            if (visible.test("pb_fuel_percent") && fuelDistance.kilometers() == null
+            if (visible.test("pb_fuel_percent") && !dualRangeVisible && fuelDistance.kilometers() == null
                     && electricPercent == null && !visible.test("pb_power_percent")) {
                 totalDistance = electricDistance;
                 electricDistance = units("", "");
@@ -971,11 +1001,15 @@ record BrandPack(String id, String name, int version, String packageName, String
         return firstText(text, unitKeys);
     }
 
-    private static boolean isDashPlaceholder(String raw) {
+    static boolean isDashPlaceholder(String raw) {
         if (raw == null) return false;
         String trimmed = raw.trim();
         return trimmed.contains("--") || trimmed.equals("—")
                 || trimmed.matches("[-—]+([\\s\\u00a0\\u2000-\\u200a]+[-—]+)+");
+    }
+
+    static boolean isPlaceholderProgressBarValue(Integer bar) {
+        return bar != null && (bar == 0 || bar == 50);
     }
 
     private static boolean hasNegativeNumberToken(String raw) {

@@ -592,7 +592,7 @@ final class XiaomiRearScreenModel {
         String base = unit.isEmpty() ? num : (num + " " + unit);
         if (model.energyBars() != null && !model.energyBars().isEmpty()) {
             PhoneCockpitCard.EnergyBarModel primaryBar = model.energyBars().get(0);
-            if (primaryBar != null && primaryBar.percent() > 0 && !unit.contains("%")) {
+            if (primaryBar != null && primaryBar.hasPercent() && primaryBar.percent() > 0 && !unit.contains("%")) {
                 return base + " · " + primaryBar.percent() + "%";
             }
         }
