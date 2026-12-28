@@ -5,10 +5,12 @@
 import {
   CLASSIC_THEME,
   THEME_SCENES,
+  computeOrbitalButtonCenters,
   describeThemeSummary,
   groupSlotRows,
   readThemeConfig,
   resolveActionIcon,
+  resolveCircularOuterRingSpec,
   resolveMotionDotColor,
   resolveThemePalette,
   resolveThemeVariant
@@ -40,9 +42,11 @@ export {
   REQUEST_TIMEOUT_MS,
   TIER3_CONFIRM_ACTION,
   TIER3_CONFIRM_TOKEN,
+  computeOrbitalButtonCenters,
   formatControlLabel,
   formatVehicleDisplay,
   parseWearVehicleList,
+  resolveCircularOuterRingSpec,
   resolveControlDirections
 }
 
@@ -82,6 +86,7 @@ export function createZeppGarageController(options) {
   // bridgeState: 'checking' | 'phone_unreachable' | 'unpaired' | 'pair_pending' | 'pair_denied' | 'paired'
   let bridgeState = 'checking'
   let pairPollTimer = null
+  let lastCachedOuterRing = null
 
   const view = {
     isRound: isRound,
@@ -104,6 +109,7 @@ export function createZeppGarageController(options) {
     showTitle: true,
     showSettings: true,
     textScale: 'M',
+    outerRing: resolveCircularOuterRingSpec(isRound, null, null, null, false),
     vehicleId: '',
     vehicleType: 'car',
     vehicleGuard: '',
@@ -283,6 +289,11 @@ export function createZeppGarageController(options) {
       view.palette = resolveThemePalette(ctx.activeTheme, variant)
       view.themeSummary = describeThemeSummary(ctx.followPhoneTheme, ctx.activeTheme, variant)
       view.motionDotColor = resolveMotionDotColor(view.motion, isDay)
+      const nextRing = resolveCircularOuterRingSpec(isRound, ctx.dialConfig, view, lastCachedOuterRing, isDay)
+      if (nextRing.enabled && nextRing.hasTelemetry) {
+        lastCachedOuterRing = nextRing
+      }
+      view.outerRing = nextRing
       syncPairingCopy()
     },
     onSavePrefs: function (basePrefs) {

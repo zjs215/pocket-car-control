@@ -5,7 +5,7 @@ import { Vibrator, VIBRATOR_SCENE_SHORT_LIGHT } from '@zos/sensor'
 import { setPageBrightTime, resetPageBrightTime } from '@zos/display'
 import { px } from '@zos/utils'
 import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
-import { createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
+import { computeOrbitalButtonCenters, createZeppGarageController } from '../shared/zepp-garage-controller.mjs'
 
 function safeDeviceInfo() {
   try {
@@ -221,9 +221,11 @@ Page({
     const ctrl = this.state.controller
     if (!ctrl) return
 
-    const sidePad = isRound ? px(44) : px(20)
+    const outerRing = (isRound && v.outerRing && v.outerRing.enabled) ? v.outerRing : null
+    const orbitalDock = !!(isRound && v.outerRing && v.outerRing.roundLayout === 'orbital_dock')
+    const sidePad = isRound ? (outerRing ? px(52) : px(44)) : px(20)
     const contentW = W - sidePad * 2
-    const topPad = isRound ? px(32) : px(14)
+    const topPad = isRound ? (outerRing ? px(38) : px(32)) : px(14)
 
     const isOverlay = !!(v.confirmVisible || v.vehiclePickerOpen || v.themeEditorOpen || v.settingsOpen)
     // Pure-text single-screen main view fills exact screen height with no scrolling.
@@ -234,6 +236,10 @@ Page({
       h: isOverlay ? Math.max(H, px(760)) : H,
       color: p.bg
     }))
+
+    if (!isOverlay && outerRing && !v.needsPairingCard && !v.needsSetupCard) {
+      this.renderCircularOuterRing(outerRing, W, H)
+    }
 
     if (v.confirmVisible) {
       this.renderConfirmOverlay(v, W, H, isRound, p, ctrl)
@@ -345,21 +351,27 @@ Page({
     }
 
     // 2. Pure-text Status Echo Box (vehicle range/motion + energy summary + command/refresh echo)
-    const statusBoxX = isRound ? px(58) : sidePad
-    const statusBoxW = isRound ? (W - px(116)) : contentW
-    const statusBoxH = isRound ? px(82) : px(84)
+    const statusBoxX = isRound ? (outerRing ? px(66) : px(58)) : sidePad
+    const statusBoxW = isRound ? (W - (outerRing ? px(132) : px(116))) : contentW
+    const statusBoxH = isRound ? (orbitalDock ? px(88) : px(82)) : px(84)
     cursorY = this.renderStatusEchoBox(v, statusBoxX, statusBoxW, cursorY, statusBoxH, isRound, p, ctrl, fontScale)
 
-    // 3. Control Action Text Buttons fitting cleanly above bottom bar on one screen
-    const bottomBarH = px(40)
-    const bottomBarY = isRound ? (H - px(58)) : (H - px(50))
-    const controlsMaxH = Math.max(px(120), bottomBarY - cursorY - px(12))
-    const controlsX = isRound ? px(44) : sidePad
-    const controlsW = isRound ? (W - px(88)) : contentW
-    this.renderControlTextButtons(v, controlsX, controlsW, cursorY, controlsMaxH, p, ctrl, fontScale)
+    // 3. Control Action Buttons (Orbital lower-arc circular dock when roundLayout === 'orbital_dock', otherwise standard grid)
+    const hasNotchBadge = !!(outerRing && outerRing.badgeText)
+    const bottomBarY = isRound
+      ? (hasNotchBadge ? (H - px(74)) : (outerRing ? (H - px(64)) : (H - px(58))))
+      : (H - px(50))
+    if (orbitalDock && Array.isArray(v.slots) && v.slots.length > 0) {
+      this.renderOrbitalControlButtons(v, W, H, cursorY, bottomBarY, p, ctrl, fontScale)
+    } else {
+      const controlsMaxH = Math.max(px(112), bottomBarY - cursorY - px(10))
+      const controlsX = isRound ? (outerRing ? px(52) : px(44)) : sidePad
+      const controlsW = isRound ? (W - (outerRing ? px(104) : px(88))) : contentW
+      this.renderControlTextButtons(v, controlsX, controlsW, cursorY, controlsMaxH, p, ctrl, fontScale)
+    }
 
     // 4. Bottom pure-text action bar (`刷新` / `设置`)
-    this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear)
+    this.renderBottomBar(v, W, H, isRound, p, ctrl, showGear, bottomBarY)
   },
 
   renderStatusEchoBox(v, x, w, startY, boxH, isRound, p, ctrl, fontScale) {
@@ -562,9 +574,198 @@ Page({
     return y
   },
 
-  renderBottomBar(v, W, H, isRound, p, ctrl, showGear) {
+  renderCircularOuterRing(ring, W, H) {
+    const inset = px(7)
+    const size = Math.min(W, H) - inset * 2
+    const arcX = Math.floor((W - size) / 2)
+    const arcY = Math.floor((H - size) / 2)
+    const lineW = px(12)
+    const pPct = ring.primaryPct
+    const sPct = (ring.channel === 'dual' && ring.secondaryPct >= 0) ? ring.secondaryPct : pPct
+
+    if (ring.style === 'arc_270') {
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 135,
+        end_angle: 405,
+        color: ring.trackColor,
+        line_width: lineW
+      }))
+      if (pPct > 0) {
+        const sweep = Math.max(6, Math.round(270 * (pPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 135,
+          end_angle: 135 + sweep,
+          color: ring.primaryColor,
+          line_width: lineW
+        }))
+      }
+    } else if (ring.style === 'dual_split') {
+      // Left EV flank (114°..246° clockwise upward) + Right Fuel flank (294°..426° upward from 426°)
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 114,
+        end_angle: 246,
+        color: ring.trackColor,
+        line_width: lineW
+      }))
+      this.track(createWidget(widget.ARC, {
+        x: arcX,
+        y: arcY,
+        w: size,
+        h: size,
+        start_angle: 294,
+        end_angle: 426,
+        color: ring.trackColor,
+        line_width: lineW
+      }))
+      if (pPct > 0) {
+        const leftSweep = Math.max(5, Math.round(132 * (pPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 114,
+          end_angle: 114 + leftSweep,
+          color: ring.primaryColor,
+          line_width: lineW
+        }))
+      }
+      if (sPct > 0) {
+        const rightSweep = Math.max(5, Math.round(132 * (sPct / 100)))
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: 426 - rightSweep,
+          end_angle: 426,
+          color: ring.secondaryColor,
+          line_width: lineW
+        }))
+      }
+    } else if (ring.style === 'ticks_360') {
+      const total = ring.totalSegments || 18
+      const active = ring.activeSegments || 0
+      const step = 360 / total
+      const tickSpan = Math.max(8, Math.floor(step - 6))
+      for (let i = 0; i < total; i++) {
+        const startA = Math.round(-90 + i * step)
+        this.track(createWidget(widget.ARC, {
+          x: arcX,
+          y: arcY,
+          w: size,
+          h: size,
+          start_angle: startA,
+          end_angle: startA + tickSpan,
+          color: i < active ? ring.primaryColor : ring.trackColor,
+          line_width: px(11)
+        }))
+      }
+    }
+
+    if (ring.badgeText) {
+      this.track(createWidget(widget.TEXT, {
+        x: Math.floor((W - px(184)) / 2),
+        y: H - px(28),
+        w: px(184),
+        h: px(20),
+        text: ring.badgeText,
+        text_size: px(14),
+        color: ring.style === 'dual_split' ? 0xb8cde0 : ring.primaryColor,
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+    }
+  },
+
+  renderOrbitalControlButtons(v, W, H, startY, bottomBarY, p, ctrl, fontScale) {
+    const slots = Array.isArray(v.slots) ? v.slots : []
+    const dockSlots = slots.slice(0, 4)
+    const centers = computeOrbitalButtonCenters(W, H, dockSlots.length)
+    for (let i = 0; i < dockSlots.length && i < centers.length; i++) {
+      const slot = dockSlots[i]
+      const c = centers[i]
+      const d = c.diameter
+      const bx = Math.round(c.cx - d / 2)
+      const by = Math.min(bottomBarY - d - px(6), Math.max(startY, Math.round(c.cy - d / 2)))
+      const isHolding = v.holdingAction === slot.id
+      const bgColor = isHolding
+        ? p.accent
+        : (slot.active ? p.cardActive : (slot.ready ? p.cardBg : p.cardDisabled))
+
+      const orb = this.track(createWidget(widget.FILL_RECT, {
+        x: bx,
+        y: by,
+        w: d,
+        h: d,
+        radius: Math.floor(d / 2),
+        color: bgColor
+      }))
+      const shortLabel = isHolding
+        ? (v.holdProgress + '%')
+        : (slot.label.length > 3 ? slot.label.slice(0, 3) : slot.label)
+      const lbl = this.track(createWidget(widget.TEXT, {
+        x: bx + px(6),
+        y: by + Math.floor(d * 0.24),
+        w: d - px(12),
+        h: Math.floor(d * 0.52),
+        text: shortLabel,
+        text_size: px(Math.round(18 * Math.min(1.06, fontScale))),
+        color: isHolding ? 0xffffff : ((slot.ready || slot.loading) ? p.ink : p.muted),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      this.bindSlotEvents([orb, lbl], slot.id, v.longPressEnabled, ctrl)
+    }
+
+    if (slots.length >= 5) {
+      const extra = slots[4]
+      const pillW = px(116)
+      const pillH = px(38)
+      const px0 = Math.floor((W - pillW) / 2)
+      const py0 = Math.max(startY, bottomBarY - px(136))
+      const isHolding = v.holdingAction === extra.id
+      const bg = this.track(createWidget(widget.FILL_RECT, {
+        x: px0,
+        y: py0,
+        w: pillW,
+        h: pillH,
+        radius: px(19),
+        color: isHolding ? p.accent : (extra.active ? p.cardActive : (extra.ready ? p.cardBg : p.cardDisabled))
+      }))
+      const txt = this.track(createWidget(widget.TEXT, {
+        x: px0 + px(8),
+        y: py0 + px(4),
+        w: pillW - px(16),
+        h: pillH - px(8),
+        text: isHolding ? ('蓄力 ' + v.holdProgress + '%') : extra.label,
+        text_size: px(16),
+        color: isHolding ? 0xffffff : (extra.ready ? p.ink : p.muted),
+        align_h: align.CENTER_H,
+        align_v: align.CENTER_V,
+        text_style: text_style.ELLIPSIS
+      }))
+      this.bindSlotEvents([bg, txt], extra.id, v.longPressEnabled, ctrl)
+    }
+  },
+
+  renderBottomBar(v, W, H, isRound, p, ctrl, showGear, overrideBarY) {
     const barH = px(40)
-    const barY = isRound ? (H - px(58)) : (H - px(50))
+    const barY = typeof overrideBarY === 'number' ? overrideBarY : (isRound ? (H - px(58)) : (H - px(50)))
     const gap = px(12)
 
     if (isRound && showGear) {
