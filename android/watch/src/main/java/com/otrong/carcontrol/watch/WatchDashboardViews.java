@@ -24,6 +24,7 @@ import android.view.animation.Animation;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -92,6 +93,8 @@ final class WatchDashboardViews {
         default void onVehiclePickerClosed() {}
         default void onStepVehiclePickerFocus(int stepDelta) {}
         default void onOpenSettingsFromPicker() { onSettingsOpenRequested(); }
+        default void onWatchUpdateActionClicked() {}
+        default WatchSelfUpdater.UiSnapshot watchUpdateSnapshot() { return null; }
     }
 
     record ScreenState(boolean visible, boolean vehiclePickerOpen, String pickerFocusId,
@@ -232,6 +235,11 @@ final class WatchDashboardViews {
     private long lastPickerCrownEventAtMs;
 
     private ScrollView settingsScroll;
+    private LinearLayout updateBox;
+    private TextView updateTitleView;
+    private TextView updateSubtitleView;
+    private ProgressBar updateProgressBar;
+    private TextView updateActionBtn;
     private TextView themeSetting;
     private Switch hapticsSwitch;
     private Switch twoPageSwitch;
@@ -737,6 +745,7 @@ final class WatchDashboardViews {
             renderVehiclePicker(host.activeVehicleId(), state.pickerFocusId());
             if (vehiclePickerScroll != null) vehiclePickerScroll.requestFocus();
         } else if (state.settingsOpen()) {
+            renderWatchUpdateCard();
             renderDiagnostics(recentEvents);
             updateScaleSettingLabel();
             updatePhoneTargetLabel();
@@ -1532,6 +1541,33 @@ final class WatchDashboardViews {
         settingsContent.addView(parkingDetails);
         settingsContent.addView(text(activity.getString(R.string.current_app_version, BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE), 12, 11, MUTED, false));
+
+        updateBox = new LinearLayout(activity);
+        updateBox.setOrientation(LinearLayout.VERTICAL);
+        bindSurface(updateBox, META, 12);
+        updateBox.setPadding(r(10), r(8), r(10), r(8));
+        updateTitleView = text("检查版本更新", 14, 13, INK, true);
+        updateBox.addView(updateTitleView);
+        updateSubtitleView = text("支持手机蓝牙直传或手表 WLAN 升级", 12, 11, MUTED, false);
+        updateSubtitleView.setSingleLine(false);
+        updateSubtitleView.setMaxLines(4);
+        updateBox.addView(updateSubtitleView);
+        updateProgressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgressBar.setMax(100);
+        updateProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams upBarParams = new LinearLayout.LayoutParams(-1, u(6, 5));
+        upBarParams.topMargin = r(5);
+        updateBox.addView(updateProgressBar, upBarParams);
+        updateActionBtn = actionButton("检查更新", Color.rgb(37, 111, 240), INK, true,
+                view -> host.onWatchUpdateActionClicked());
+        LinearLayout.LayoutParams upBtnParams = new LinearLayout.LayoutParams(-1, u(36, 34));
+        upBtnParams.topMargin = r(6);
+        updateBox.addView(updateActionBtn, upBtnParams);
+        updateBox.setOnClickListener(view -> host.onWatchUpdateActionClicked());
+        LinearLayout.LayoutParams upBoxParams = new LinearLayout.LayoutParams(-1, -2);
+        upBoxParams.topMargin = r(10);
+        settingsContent.addView(updateBox, upBoxParams);
+
         vehicleSwitchBox = new LinearLayout(activity);
         vehicleSwitchBox.setOrientation(LinearLayout.VERTICAL);
         bindSurface(vehicleSwitchBox, META, 12);
@@ -2052,6 +2088,34 @@ final class WatchDashboardViews {
         page.addView(singleSettings, new LinearLayout.LayoutParams(u(112, 102), u(36, 34)));
 
         return page;
+    }
+
+    void renderWatchUpdateCard() {
+        WatchSelfUpdater.UiSnapshot snap = host.watchUpdateSnapshot();
+        String settingsText = (snap != null && snap.hasBadgeDot) ? "设置 •" : "设置";
+        if (controlsSettingsLabel != null && !settingsText.contentEquals(controlsSettingsLabel.getText())) {
+            controlsSettingsLabel.setText(settingsText);
+        }
+        if (singleSettingsLabel != null && !settingsText.contentEquals(singleSettingsLabel.getText())) {
+            singleSettingsLabel.setText(settingsText);
+        }
+        if (updateBox == null || snap == null) return;
+        updateTitleView.setText(snap.title);
+        updateSubtitleView.setText(snap.subtitle);
+        updateSubtitleView.setVisibility(snap.subtitle == null || snap.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean showBar = snap.phase == WatchSelfUpdater.Phase.TRANSFERRING
+                || snap.phase == WatchSelfUpdater.Phase.VERIFYING
+                || snap.phase == WatchSelfUpdater.Phase.COMMITTING;
+        updateProgressBar.setVisibility(showBar ? View.VISIBLE : View.GONE);
+        if (showBar) {
+            updateProgressBar.setProgress(Math.max(0, Math.min(100, snap.progressPercent)));
+        }
+        if (snap.actionLabel == null || snap.actionLabel.isEmpty()) {
+            updateActionBtn.setVisibility(View.GONE);
+        } else {
+            updateActionBtn.setVisibility(View.VISIBLE);
+            updateActionBtn.setText(snap.actionLabel);
+        }
     }
 
     private TextView photoText(String label, int roundSize, int rectSize, int classicColor, boolean bold) {

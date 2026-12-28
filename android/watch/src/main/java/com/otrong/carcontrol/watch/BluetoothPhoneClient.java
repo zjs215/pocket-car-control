@@ -119,6 +119,14 @@ final class BluetoothPhoneClient {
         return active && writer != null && socket != null && socket.isConnected();
     }
 
+    String connectedPeerAddress() {
+        BluetoothSocket socket = activeSocket;
+        if (active && socket != null && socket.isConnected() && socket.getRemoteDevice() != null) {
+            return socket.getRemoteDevice().getAddress();
+        }
+        return lastSuccessfulAddress == null ? "" : lastSuccessfulAddress;
+    }
+
     void connect() {
         if (active) return;
         if (!hasPermission()) {

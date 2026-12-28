@@ -10,7 +10,8 @@ final class ConnectionEventLog {
     record Entry(long ts, String event, String id, String type, String detail) {
         boolean important() {
             return switch (event) {
-                case "disconnect", "timeout", "send_failed", "drop", "car_img_fail" -> true;
+                case "disconnect", "timeout", "send_failed", "drop", "car_img_fail",
+                        "update_ok", "update_fail", "update_commit" -> true;
                 case "recv" -> "execute".equals(type);
                 default -> false;
             };

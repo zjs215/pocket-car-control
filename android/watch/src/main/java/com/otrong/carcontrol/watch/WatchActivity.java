@@ -68,6 +68,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private WatchThemeController themeController;
     private WatchDashboardViews views;
     private ThemeClock themeClock;
+    private WatchSelfUpdater selfUpdater;
 
     private volatile boolean visible;
     private ParkingDisplay parkingCard;
@@ -144,8 +145,15 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private List<String> features;
     private PendingRequest pending;
     private long stoppedAt = -1;
-    private final Runnable releaseSessionTask = () -> {
-        if (!visible) stopSession();
+    private final Runnable releaseSessionTask = new Runnable() {
+        @Override public void run() {
+            if (visible) return;
+            if (selfUpdater != null && selfUpdater.isTransferInProgress()) {
+                main.postDelayed(this, 5_000L);
+                return;
+            }
+            stopSession();
+        }
     };
     private int sequence;
     private int reconnectAttempt;
@@ -256,6 +264,44 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             localTextScale = WatchProtocol.normalizeLocalTextScale(scaleToken);
             prefs.edit().putString(TEXT_SCALE_KEY, localTextScale).apply();
         }
+        @Override public void onWatchUpdateActionClicked() {
+            if (selfUpdater != null) selfUpdater.onPrimaryActionClicked();
+        }
+        @Override public WatchSelfUpdater.UiSnapshot watchUpdateSnapshot() {
+            return selfUpdater == null ? null : selfUpdater.snapshot();
+        }
+    };
+
+    private final WatchSelfUpdater.Host selfUpdaterHost = new WatchSelfUpdater.Host() {
+        @Override public boolean isForegroundVisible() { return visible; }
+        @Override public boolean isCarControlBusy() {
+            return isBusy() || controlPending || phoneConfirmation || !confirmTitle.isEmpty()
+                    || !switchingVehicleId.isEmpty() || !waitingUnlockToken.isEmpty()
+                    || (views != null && views.activeHoldProgressPercent() > 0);
+        }
+        @Override public boolean isPhoneSppConnected() {
+            return linked && handshakeComplete && client != null && client.isConnected();
+        }
+        @Override public boolean phoneSupportsBulkRelay() {
+            return features != null && features.contains(WatchProtocol.WATCH_APK_RELAY_FEATURE);
+        }
+        @Override public String connectedPhoneAddress() {
+            return client == null ? "" : client.connectedPeerAddress();
+        }
+        @Override public void sendJsonToPhone(JSONObject message) {
+            if (client != null && client.isConnected()) {
+                client.send(message.toString(), () -> {}, () -> true);
+            }
+        }
+        @Override public void recordUpdateEvent(String event, String detail) {
+            recordEvent(event, null, detail);
+        }
+        @Override public void onUpdateUiChanged() {
+            if (views != null) views.renderWatchUpdateCard();
+        }
+        @Override public void showToast(String message) {
+            WatchActivity.this.showToast(message);
+        }
     };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -279,10 +325,22 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
         themeController = new WatchThemeController(this, prefs);
         assetCache = new WatchAssetCache(this, prefs);
+        selfUpdater = new WatchSelfUpdater(this, main, selfUpdaterHost);
         views = new WatchDashboardViews(this, themeController.themeStyles(), roundScreen, narrowScreen,
                 controlColumns, uiScale, hapticsEnabled, twoPageMode, assetCache, dashboardHost);
 
         setContentView(views.buildUi());
+        views.renderWatchUpdateCard();
+        String justUpdated = WatchUpdateReceiver.consumeJustUpdatedVersion(prefs);
+        if (!justUpdated.isEmpty()) {
+            recordEvent("update_ok", null, "v" + justUpdated);
+            showToast("✓ 已升级至 v" + justUpdated);
+        }
+        Thread sweepThread = new Thread(
+                () -> WatchSelfInstaller.sweepOrphanSessionsAndCache(getApplicationContext(), BuildConfig.VERSION_CODE),
+                "WatchUpdateSweep");
+        sweepThread.setDaemon(true);
+        sweepThread.start();
         themeClock = new ThemeClock(this, themeController::activeTheme,
                 now -> themeController.renderTheme(this, now, views, WatchDashboardViews.BG, this::renderGrid));
         loadSnapshot();
@@ -334,6 +392,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
 
     @Override protected void onResume() {
         super.onResume();
+        if (selfUpdater != null) selfUpdater.onHostResumed();
         parkingVisible = true;
         if (parkingCard != null) {
             updateParkingClock();
@@ -359,6 +418,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     @Override protected void onDestroy() {
+        if (selfUpdater != null) selfUpdater.onHostDestroyed();
         parkingVisible = false;
         main.removeCallbacks(parkingTick);
         main.removeCallbacks(releaseSessionTask);
@@ -706,6 +766,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                 }
                 return;
             }
+            if (WatchProtocol.isWatchUpdateOffer(reply)) {
+                if (selfUpdater != null) selfUpdater.receivePhoneOffer(reply);
+                return;
+            }
             if (WatchProtocol.isCancelAck(reply)) {
                 handleCancelAckReply(reply);
                 return;
@@ -863,6 +927,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
                     : THEME_ASSET.equals(type) ? themeController.buildAssetRequest(id)
                     : (WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(type) || WatchProtocol.CONFIRM_VEHICLE_SWITCH_FEATURE.equals(type))
                     ? WatchProtocol.buildVehicleSwitchRequest(id, type, token)
+                    : "hello".equals(type)
+                    ? WatchProtocol.buildHelloRequest(id, BuildConfig.VERSION_NAME,
+                            BuildConfig.VERSION_CODE, WatchSelfInstaller.canInstallPackages(this))
                     : WatchProtocol.buildRequest(id, type, action, token, direction, BuildConfig.VERSION_NAME);
             if ("status".equals(type) && supportsRequest("control_icon")) {
                 request.put("themeDay", themeController.isDay());
