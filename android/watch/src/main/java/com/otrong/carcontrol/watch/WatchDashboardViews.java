@@ -269,6 +269,9 @@ final class WatchDashboardViews {
     private LinearLayout orbitalDockRow;
     private ImageView nextPageChevronView;
     private WatchCircularRingView circularRingView;
+    private WatchSquareDialSpec.Spec squareDialSpec = WatchSquareDialSpec.Spec.DISABLED;
+    private WatchSquareFrameView squareFrameView;
+    private LinearLayout squareHudDockRow;
     private LinearLayout controlsPageView;
     private TextView controlsRefreshView;
     private TextView controlsSettingsLabel;
@@ -486,6 +489,7 @@ final class WatchDashboardViews {
             }
         }
         refreshCircularOuterRingAndLayout();
+        refreshSquareDialAndLayout();
     }
 
     void showCarBitmap(Bitmap bitmap) {
@@ -574,6 +578,7 @@ final class WatchDashboardViews {
         if (pagerDots != null) pagerDots.setVisibility(twoPage ? View.VISIBLE : View.GONE);
         if (singlePage != null) singlePage.setVisibility(twoPage ? View.GONE : View.VISIBLE);
         updateCircularRingVisibility();
+        updateSquareFrameVisibility();
         host.onNavigationStateChanged();
     }
 
@@ -588,10 +593,16 @@ final class WatchDashboardViews {
     VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand, JSONObject dial, boolean twoWheel) {
         this.lastVehicleJson = vehicle;
         this.lastTwoWheel = twoWheel;
+        WatchCircularRingSpec.RingStyle deriveStyle = dial == null
+                ? WatchCircularRingSpec.RingStyle.NONE
+                : (roundScreen
+                        ? WatchCircularRingSpec.RingStyle.fromId(dial.optString("ring", "none"))
+                        : ("dual_rail".equalsIgnoreCase(dial.optString("sqStyle", "none"))
+                                ? WatchCircularRingSpec.RingStyle.DUAL_SPLIT
+                                : WatchCircularRingSpec.RingStyle.ARC_270));
         WatchCircularRingSpec.CachedPercentages freshPct = WatchCircularRingSpec.deriveFromVehicleJson(
                 dial,
-                dial == null ? WatchCircularRingSpec.RingStyle.NONE
-                        : WatchCircularRingSpec.RingStyle.fromId(dial.optString("ring", "none")),
+                deriveStyle,
                 vehicle,
                 twoWheel);
         if (freshPct != null) {
@@ -799,6 +810,7 @@ final class WatchDashboardViews {
         if (gridContainer != null) renderControlRows(gridContainer, emptyView, false, state);
         if (singleGridContainer != null) renderControlRows(singleGridContainer, singleEmptyView, true, state);
         renderOrbitalDockRow(state);
+        renderSquareHudDockRow(state);
     }
 
     private void renderControlRows(LinearLayout targetGrid, TextView targetEmpty,
@@ -920,11 +932,12 @@ final class WatchDashboardViews {
                     : (day ? 0xc2f3f8fc : 0xb81d2c43))
                 : (day ? 0x7ae0eaf2 : 0x8f121c2a);
 
+        int tileCornerDp = (!roundScreen && !narrowScreen && squareDialSpec.isBentoLayout()) ? 19 : 14;
         FrameLayout tileRoot = new FrameLayout(activity);
-        tileRoot.setBackground(rounded(panel, 14));
+        tileRoot.setBackground(rounded(panel, tileCornerDp));
 
         ClipDrawable cardFill = new ClipDrawable(
-                rounded(day ? 0x45127a68 : 0x4a9ee9ce, 14), Gravity.START, ClipDrawable.HORIZONTAL);
+                rounded(day ? 0x45127a68 : 0x4a9ee9ce, tileCornerDp), Gravity.START, ClipDrawable.HORIZONTAL);
         cardFill.setLevel(0);
         View chargeSweep = new View(activity);
         chargeSweep.setBackground(cardFill);
@@ -1412,6 +1425,7 @@ final class WatchDashboardViews {
         homePager.setOnPageChangeListener(page -> {
             updatePagerDots(page);
             updateCircularRingVisibility();
+            updateSquareFrameVisibility();
             host.onNavigationStateChanged();
         });
         homePager.setOnCrownHapticListener(host::onCrownHaptic);
@@ -1447,6 +1461,16 @@ final class WatchDashboardViews {
                 updateCircularRingVisibility();
             });
             homeShell.addView(circularRingView, new FrameLayout.LayoutParams(-1, -1));
+        } else if (!narrowScreen) {
+            squareFrameView = new WatchSquareFrameView(activity);
+            squareFrameView.setVisibility(View.GONE);
+            squareFrameView.setOnAmbientChangedListener(() -> {
+                if (themeBackdrop != null) {
+                    themeBackdrop.setAlpha(squareFrameView.isAmbientMode() ? 0.18f : 1.0f);
+                }
+                updateSquareFrameVisibility();
+            });
+            homeShell.addView(squareFrameView, new FrameLayout.LayoutParams(-1, -1));
         }
         showCarBitmap(null);
         applyShellMode();
@@ -1999,6 +2023,16 @@ final class WatchDashboardViews {
         areaParams.bottomMargin = r(6);
         page.addView(controlsArea, areaParams);
 
+        if (!roundScreen && !narrowScreen) {
+            squareHudDockRow = new LinearLayout(activity);
+            squareHudDockRow.setOrientation(LinearLayout.HORIZONTAL);
+            squareHudDockRow.setGravity(Gravity.CENTER);
+            squareHudDockRow.setVisibility(View.GONE);
+            LinearLayout.LayoutParams hudParams = new LinearLayout.LayoutParams(-1, -2);
+            hudParams.bottomMargin = r(6);
+            page.addView(squareHudDockRow, hudParams);
+        }
+
         LinearLayout singleSettings = new LinearLayout(activity);
         singleSettingsPill = singleSettings;
         singleSettings.setOrientation(LinearLayout.HORIZONTAL);
@@ -2296,5 +2330,165 @@ final class WatchDashboardViews {
 
     private int r(int value) {
         return uiScale.px(value, value);
+    }
+
+    private void refreshSquareDialAndLayout() {
+        if (roundScreen || narrowScreen) return;
+        WatchSquareDialSpec.Spec resolved = WatchSquareDialSpec.resolve(
+                false, false, lastDialConfig, lastVehicleJson, lastTwoWheel, lastRingPercentages);
+        if (resolved.perimeterEnabled()) {
+            lastRingPercentages = resolved.toCachedPercentages();
+        }
+        boolean prevHud = squareDialSpec.isHudDock();
+        boolean prevBento = squareDialSpec.isBentoLayout();
+        squareDialSpec = resolved;
+
+        if (squareFrameView != null) {
+            squareFrameView.updateSpec(squareDialSpec, themeStyles.isDay());
+        }
+        if (mileagePage != null) {
+            boolean frameOn = squareDialSpec.perimeterEnabled();
+            int sidePad = u(14, frameOn ? 18 : 14);
+            int topPad = u(26, frameOn ? 29 : 27);
+            int botPad = u(8, frameOn ? 15 : 11);
+            if (mileagePage.getPaddingLeft() != sidePad
+                    || mileagePage.getPaddingTop() != topPad
+                    || mileagePage.getPaddingBottom() != botPad) {
+                mileagePage.setPadding(sidePad, topPad, sidePad, botPad);
+            }
+        }
+        if (singlePage != null) {
+            boolean frameOn = squareDialSpec.perimeterEnabled();
+            int sidePad = u(28, frameOn ? 16 : 12);
+            int topPad = u(15, frameOn ? 15 : 12);
+            int botPad = u(12, frameOn ? 16 : 12);
+            if (singlePage.getPaddingLeft() != sidePad
+                    || singlePage.getPaddingTop() != topPad
+                    || singlePage.getPaddingBottom() != botPad) {
+                singlePage.setPadding(sidePad, topPad, sidePad, botPad);
+            }
+        }
+        if (singleControlsArea != null) {
+            singleControlsArea.setVisibility(squareDialSpec.isHudDock() ? View.GONE : View.VISIBLE);
+        }
+        if (prevHud != squareDialSpec.isHudDock() || squareDialSpec.isHudDock()) {
+            renderSquareHudDockRow(lastGridState);
+        }
+        if (prevBento != squareDialSpec.isBentoLayout() && lastGridState != null) {
+            if (gridContainer != null) renderControlRows(gridContainer, emptyView, false, lastGridState);
+            if (singleGridContainer != null) renderControlRows(singleGridContainer, singleEmptyView, true, lastGridState);
+        }
+        updateSquareFrameVisibility();
+    }
+
+    private void updateSquareFrameVisibility() {
+        if (squareFrameView == null) return;
+        if (!squareDialSpec.perimeterEnabled()) {
+            squareFrameView.setVisibility(View.GONE);
+            return;
+        }
+        boolean showOnActivePage = !useTwoPageShell()
+                || currentPage() == 0
+                || squareFrameView.isAmbientMode();
+        squareFrameView.setVisibility(showOnActivePage ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderSquareHudDockRow(GridState state) {
+        if (roundScreen || narrowScreen || squareHudDockRow == null) return;
+        squareHudDockRow.removeAllViews();
+        if (!squareDialSpec.isHudDock()
+                || state == null
+                || !state.compatibilityNotice().isEmpty()
+                || state.mapped().isEmpty()) {
+            squareHudDockRow.setVisibility(View.GONE);
+            if (singleControlsArea != null && (state == null || state.mapped().isEmpty() || !state.compatibilityNotice().isEmpty())) {
+                singleControlsArea.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (singleControlsArea != null) {
+            singleControlsArea.setVisibility(View.GONE);
+        }
+        List<String> mapped = state.mapped();
+        int count = Math.min(WatchSquareDialSpec.MAX_HUD_DOCK_BUTTONS, mapped.size());
+        int pillHeight = u(54, 48);
+        int iconSize = u(24, 21);
+        int gap = r(6);
+        boolean day = themeStyles.isDay();
+
+        squareHudDockRow.setBackground(rounded(day ? 0xE6EDF5F8 : 0xE6131F2C, 18));
+        squareHudDockRow.setPadding(r(6), r(5), r(6), r(5));
+
+        for (int i = 0; i < count; i++) {
+            String action = mapped.get(i);
+            boolean isAvailable = state.available().contains(action);
+            String direction = state.controlDirections().get(action);
+            boolean dedicatedUnlock = mapped.contains("unlock");
+            boolean isActive = WatchProtocol.isActionActive(
+                    action, direction, isAvailable, dedicatedUnlock, state.lockUnlocked());
+            boolean lynk = action.startsWith("lynk_");
+            String label = WatchProtocol.displayControlLabel(
+                    state.lynkControlLabels(), state.controlStates(), action, direction);
+            boolean unverified = lynk && WatchProtocol.LYNK_UNVERIFIED.equals(label);
+
+            int fill = isAvailable
+                    ? (isActive
+                        ? (day ? 0xE0256FF0 : 0xCC1E64E8)
+                        : (day ? 0xD8F3F8FC : 0xCC1A2A3D))
+                    : (day ? 0x80DCE6F0 : 0x88111B29);
+
+            LinearLayout pill = new LinearLayout(activity);
+            pill.setOrientation(LinearLayout.VERTICAL);
+            pill.setGravity(Gravity.CENTER);
+            pill.setBackground(rounded(fill, 14));
+
+            ImageView icon = new ImageView(activity);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            Bitmap syncedIcon = unverified ? null : assetCache.controlIconBitmap(state.brand(), action);
+            if (syncedIcon != null) {
+                icon.setTag(Boolean.TRUE);
+                icon.clearColorFilter();
+                icon.setImageBitmap(syncedIcon);
+            } else {
+                icon.setTag(Boolean.FALSE);
+                icon.setImageBitmap(assetCache.assetBitmap(
+                        WatchProtocol.iconAsset(action, direction, label, dedicatedUnlock)));
+                tintIcon(icon);
+            }
+            icon.setAlpha(isAvailable ? 1f : 0.58f);
+            pill.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
+
+            TextView lbl = textWithScale(label, 11, 10, isAvailable ? INK : MUTED, true, Math.min(textScale, 1.12f));
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
+            lbl.setGravity(Gravity.CENTER);
+            pill.addView(lbl, new LinearLayout.LayoutParams(-1, -2));
+
+            ClipDrawable holdSweep = new ClipDrawable(
+                    rounded(day ? 0x45127a68 : 0x4a9ee9ce, 14), Gravity.START, ClipDrawable.HORIZONTAL);
+            holdSweep.setLevel(0);
+            FrameLayout pillWrap = new FrameLayout(activity);
+            pillWrap.addView(pill, new FrameLayout.LayoutParams(-1, -1));
+            View sweepView = new View(activity);
+            sweepView.setBackground(holdSweep);
+            pillWrap.addView(sweepView, new FrameLayout.LayoutParams(-1, -1));
+            pillWrap.setContentDescription(label);
+            View dummyBarTrack = new View(activity);
+            dummyBarTrack.setVisibility(View.GONE);
+            ClipDrawable dummyBarFill = new ClipDrawable(
+                    rounded(MINT, 2), Gravity.START, ClipDrawable.HORIZONTAL);
+            if (WatchProtocol.blocksControl(state.lynkControlLabels(), state.controlStates(), action)) {
+                pillWrap.setEnabled(false);
+            } else if (!state.longPressMode()) {
+                pillWrap.setOnClickListener(v -> host.onSelectAction(action, false));
+            } else {
+                bindLongPressGesture(pillWrap, action, holdSweep, dummyBarFill, dummyBarTrack, null);
+            }
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, pillHeight, 1f);
+            if (i > 0) lp.setMarginStart(gap);
+            squareHudDockRow.addView(pillWrap, lp);
+        }
+        squareHudDockRow.setVisibility(View.VISIBLE);
     }
 }

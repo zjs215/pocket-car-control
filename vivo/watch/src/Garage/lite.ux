@@ -38,7 +38,7 @@
     </stack>
 
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
-    <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{'square-shell' + squareHaloClass}}" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <div class="square-header">
         <div class="square-identity">
           <text class="{{'square-model' + (textScale === 'S' ? ' scale-sq-model-s' : (textScale === 'L' ? ' scale-sq-model-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
@@ -57,6 +57,16 @@
             <text class="square-motion-text">{{motion}}</text>
           </div>
         </div>
+      </div>
+
+      <div class="sq-rail-strip" show="{{squareDialEnabled && !needsSetupCard}}">
+        <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
+          <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
+        </div>
+        <div class="sq-rail-half" if="{{squareDualRail}}">
+          <div class="{{'sq-rail-fill ' + squareSecondaryFillClass}}" style="width: {{squareSecondaryPct}}%;"></div>
+        </div>
+        <text class="{{'sq-rail-badge ' + squareBadgeToneClass}}" if="{{squareBadgeText && !squareDualRail}}">{{squareBadgeText}}</text>
       </div>
 
       <div class="square-summary" if="{{!needsSetupCard}}">
@@ -244,6 +254,16 @@
             </div>
           </div>
 
+          <div class="sq-rail-strip" show="{{!isRound && squareDialEnabled && !needsSetupCard}}">
+            <div class="{{squareDualRail ? 'sq-rail-half' : 'sq-rail-full'}}">
+              <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
+            </div>
+            <div class="sq-rail-half" if="{{squareDualRail}}">
+              <div class="{{'sq-rail-fill ' + squareSecondaryFillClass}}" style="width: {{squareSecondaryPct}}%;"></div>
+            </div>
+            <text class="{{'sq-rail-badge ' + squareBadgeToneClass}}" if="{{squareBadgeText && !squareDualRail}}">{{squareBadgeText}}</text>
+          </div>
+
           <div class="tp-hero-header">
             <text class="{{'tp-model-center' + (textScale === 'S' ? ' scale-tp-center-s' : (textScale === 'L' ? ' scale-tp-center-l' : ''))}}" if="{{(showTitle || canSwitchVehicles) && isRound}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
             <div class="tp-num-row">
@@ -381,6 +401,19 @@ export default {
     outerRingBadgeColor: '#34d399',
     isOrbitalRoundDock: false,
     orbitalSlots: [],
+    squareDialEnabled: false,
+    squareHaloEnabled: false,
+    squareDualRail: false,
+    squareHaloClass: '',
+    squarePrimaryPct: 0,
+    squareSecondaryPct: 0,
+    squarePrimaryFillClass: 'sq-fill-ev',
+    squareSecondaryFillClass: 'sq-fill-ev',
+    squareBadgeText: '',
+    squareBadgeToneClass: 'sq-badge-ev',
+    isSquareBentoLayout: false,
+    isSquareHudLayout: false,
+    squareHudSlots: [],
     vehicles: [],
     canSwitchVehicles: false,
     vehicleName: '我的座驾',
@@ -455,6 +488,19 @@ export default {
         if (page.outerRingBadgeColor !== state.outerRingBadgeColor) page.outerRingBadgeColor = state.outerRingBadgeColor
         if (page.isOrbitalRoundDock !== state.isOrbitalRoundDock) page.isOrbitalRoundDock = state.isOrbitalRoundDock
         syncArray('orbitalSlots', state.orbitalSlots)
+        if (page.squareDialEnabled !== state.squareDialEnabled) page.squareDialEnabled = state.squareDialEnabled
+        if (page.squareHaloEnabled !== state.squareHaloEnabled) page.squareHaloEnabled = state.squareHaloEnabled
+        if (page.squareDualRail !== state.squareDualRail) page.squareDualRail = state.squareDualRail
+        if (page.squareHaloClass !== state.squareHaloClass) page.squareHaloClass = state.squareHaloClass
+        if (page.squarePrimaryPct !== state.squarePrimaryPct) page.squarePrimaryPct = state.squarePrimaryPct
+        if (page.squareSecondaryPct !== state.squareSecondaryPct) page.squareSecondaryPct = state.squareSecondaryPct
+        if (page.squarePrimaryFillClass !== state.squarePrimaryFillClass) page.squarePrimaryFillClass = state.squarePrimaryFillClass
+        if (page.squareSecondaryFillClass !== state.squareSecondaryFillClass) page.squareSecondaryFillClass = state.squareSecondaryFillClass
+        if (page.squareBadgeText !== state.squareBadgeText) page.squareBadgeText = state.squareBadgeText
+        if (page.squareBadgeToneClass !== state.squareBadgeToneClass) page.squareBadgeToneClass = state.squareBadgeToneClass
+        if (page.isSquareBentoLayout !== state.isSquareBentoLayout) page.isSquareBentoLayout = state.isSquareBentoLayout
+        if (page.isSquareHudLayout !== state.isSquareHudLayout) page.isSquareHudLayout = state.isSquareHudLayout
+        syncArray('squareHudSlots', state.squareHudSlots)
         syncArray('vehicles', state.vehicles)
         if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
@@ -1975,5 +2021,127 @@ export default {
   margin-top: 5px;
   border-radius: 3px;
   background-color: #263a49;
+}
+
+.sq-halo-frame {
+  border-width: 4px;
+  border-radius: 44px;
+}
+
+.sq-halo-ev { border-color: #34d399; }
+.sq-halo-fuel { border-color: #60a5fa; }
+.sq-halo-charging { border-color: #10b981; }
+.sq-halo-low { border-color: #f59e0b; }
+.sq-halo-critical { border-color: #f97066; }
+.sq-halo-ev-day { border-color: #0d9488; }
+.sq-halo-fuel-day { border-color: #2563eb; }
+.sq-halo-charging-day { border-color: #059669; }
+.sq-halo-low-day { border-color: #d97706; }
+.sq-halo-critical-day { border-color: #dc2626; }
+
+.sq-fill-ev { background-color: #34d399; }
+.sq-fill-fuel { background-color: #60a5fa; }
+.sq-fill-charging { background-color: #10b981; }
+.sq-fill-low { background-color: #f59e0b; }
+.sq-fill-critical { background-color: #f97066; }
+.sq-fill-ev-day { background-color: #0d9488; }
+.sq-fill-fuel-day { background-color: #2563eb; }
+.sq-fill-charging-day { background-color: #059669; }
+.sq-fill-low-day { background-color: #d97706; }
+.sq-fill-critical-day { background-color: #dc2626; }
+
+.sq-badge-ev { color: #34d399; }
+.sq-badge-fuel { color: #60a5fa; }
+.sq-badge-charging { color: #10b981; }
+.sq-badge-low { color: #f59e0b; }
+.sq-badge-critical { color: #f97066; }
+.sq-badge-dual { color: #b8cde0; }
+.sq-badge-ev-day { color: #0d9488; }
+.sq-badge-fuel-day { color: #2563eb; }
+.sq-badge-charging-day { color: #059669; }
+.sq-badge-low-day { color: #b45309; }
+.sq-badge-critical-day { color: #dc2626; }
+.sq-badge-dual-day { color: #365068; }
+
+.sq-rail-strip {
+  width: 410px;
+  height: 22px;
+  margin-bottom: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sq-rail-full {
+  width: 320px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-half {
+  width: 198px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #223349;
+  flex-direction: row;
+}
+
+.sq-rail-fill {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.sq-rail-badge {
+  width: 82px;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-align: right;
+}
+
+.square-tile-bento {
+  border-radius: 24px;
+}
+
+.square-hero-hud {
+  height: 138px;
+}
+
+.square-hud-dock {
+  width: 418px;
+  height: 92px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 28px;
+  background-color: #131f2c;
+  flex-direction: row;
+  justify-content: space-around;
+  align-items: center;
+}
+
+.square-hud-pill {
+  width: 94px;
+  height: 76px;
+  border-radius: 22px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.square-hud-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.square-hud-label {
+  width: 82px;
+  margin-top: 4px;
+  color: #eaf3fa;
+  font-size: 16px;
+  lines: 1;
+  text-align: center;
+  text-overflow: ellipsis;
 }
 </style>
