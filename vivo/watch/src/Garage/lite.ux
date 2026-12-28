@@ -1,5 +1,42 @@
 <template>
   <stack class="page">
+    <stack
+      class="bezel-ring-underlay"
+      if="{{outerRingEnabled && !needsSetupCard && !vehiclePickerOpen && (!useTwoPage || watchPage === 0)}}"
+    >
+      <progress
+        class="bezel-ring-arc ring-arc-270"
+        if="{{outerRingRenderStyle === 'arc_270'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-dual-left"
+        if="{{outerRingRenderStyle === 'dual_split'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-dual-right"
+        if="{{outerRingRenderStyle === 'dual_split'}}"
+        type="arc"
+        percent="{{outerRingSecondaryPct}}"
+        style="color: {{outerRingSecondaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <progress
+        class="bezel-ring-arc ring-arc-360"
+        if="{{outerRingRenderStyle === 'arc_360_lite'}}"
+        type="arc"
+        percent="{{outerRingPrimaryPct}}"
+        style="color: {{outerRingPrimaryColor}}; layer-color: {{outerRingTrackColor}};"
+      ></progress>
+      <div class="bezel-ring-notch" if="{{outerRingBadgeText && !useTwoPage}}">
+        <text class="bezel-ring-badge" style="color: {{outerRingBadgeColor}};">{{outerRingBadgeText}}</text>
+      </div>
+    </stack>
+
     <!-- 1. Square / Rectangular Single-Screen Lite Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div class="square-shell" if="{{!vehiclePickerOpen && !useTwoPage && !isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <div class="square-header">
@@ -93,7 +130,7 @@
     </div>
 
     <!-- 2. Round Watch Single-Screen Lite Shell (vivo WATCH 3 / 5 / 6 / iQOO WATCH) -->
-    <div class="round-shell" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{outerRingEnabled ? 'round-shell bezel-ring-inset-lite' : 'round-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && !useTwoPage && isRound}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <text class="{{'round-name' + (textScale === 'S' ? ' scale-rd-name-s' : (textScale === 'L' ? ' scale-rd-name-l' : ''))}}" if="{{showTitle || canSwitchVehicles}}" onclick="onTapVehicleTitle" onlongpress="onLongPressVehicleTitle">{{vehicleTitleDisplay}}</text>
 
       <div class="round-summary" if="{{!needsSetupCard}}">
@@ -130,7 +167,7 @@
         </div>
       </div>
 
-      <div class="round-grid" if="{{slotRows.length > 0}}">
+      <div class="round-grid" if="{{!isOrbitalRoundDock && slotRows.length > 0}}">
         <div
           class="{{row.isLower ? 'round-row round-row-lower' : 'round-row'}}"
           for="{{row in slotRows}}"
@@ -155,6 +192,26 @@
         </div>
       </div>
 
+      <div class="round-orbital-dock" if="{{isOrbitalRoundDock && orbitalSlots.length > 0}}">
+        <div
+          for="{{orb in orbitalSlots}}"
+          class="{{'round-orbital-orb' + orb.posClass + (orb.active ? ' tile-key' : ' tile-surface') + (holdingAction === orb.id ? ' tile-holding' : '')}}"
+          onclick="onTapSlot(orb.id)"
+          ontouchstart="onHoldStart(orb.id)"
+          ontouchend="onHoldEnd"
+          ontouchcancel="onHoldEnd"
+        >
+          <image class="{{orb.ready ? 'round-orbital-icon' : 'round-orbital-icon icon-muted'}}" src="{{orb.icon}}"></image>
+          <text
+            class="{{'round-orbital-label' + (textScale === 'S' ? ' scale-rd-tile-s' : (textScale === 'L' ? ' scale-rd-tile-l' : '')) + (orb.ready ? '' : ' label-muted')}}"
+            if="{{holdingAction !== orb.id}}"
+          >{{orb.label}}</text>
+          <div class="hold-track-orb" if="{{holdingAction === orb.id}}">
+            <div class="hold-fill" style="width: {{holdProgress}}%;"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="round-setup-card" if="{{needsSetupCard}}" onclick="onTapEmptySetup">
         <text class="round-setup-title">{{setupTitle}}</text>
         <text class="round-setup-hint">{{setupHint}}</text>
@@ -169,7 +226,7 @@
     </div>
 
     <!-- 3. Two-Page Vertical Swiper Lite Shell (synced from phone "双屏显示") -->
-    <div class="twopage-shell" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
+    <div class="{{(outerRingEnabled && watchPage === 0) ? 'twopage-shell' : 'twopage-shell bezel-solid-bg'}}" if="{{!vehiclePickerOpen && useTwoPage}}" ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel">
       <swiper
         class="watch-swiper"
         vertical="true"
@@ -313,6 +370,17 @@ export default {
     watchPage: 0,
     showTitle: true,
     textScale: 'M',
+    outerRingEnabled: false,
+    outerRingRenderStyle: 'none',
+    outerRingPrimaryPct: 0,
+    outerRingSecondaryPct: 0,
+    outerRingPrimaryColor: '#34d399',
+    outerRingSecondaryColor: '#60a5fa',
+    outerRingTrackColor: '#223349',
+    outerRingBadgeText: '',
+    outerRingBadgeColor: '#34d399',
+    isOrbitalRoundDock: false,
+    orbitalSlots: [],
     vehicles: [],
     canSwitchVehicles: false,
     vehicleName: '我的座驾',
@@ -376,6 +444,17 @@ export default {
         if (page.watchPage !== state.watchPage) page.watchPage = state.watchPage
         if (page.showTitle !== state.showTitle) page.showTitle = state.showTitle
         if (page.textScale !== state.textScale) page.textScale = state.textScale
+        if (page.outerRingEnabled !== state.outerRingEnabled) page.outerRingEnabled = state.outerRingEnabled
+        if (page.outerRingRenderStyle !== state.outerRingRenderStyle) page.outerRingRenderStyle = state.outerRingRenderStyle
+        if (page.outerRingPrimaryPct !== state.outerRingPrimaryPct) page.outerRingPrimaryPct = state.outerRingPrimaryPct
+        if (page.outerRingSecondaryPct !== state.outerRingSecondaryPct) page.outerRingSecondaryPct = state.outerRingSecondaryPct
+        if (page.outerRingPrimaryColor !== state.outerRingPrimaryColor) page.outerRingPrimaryColor = state.outerRingPrimaryColor
+        if (page.outerRingSecondaryColor !== state.outerRingSecondaryColor) page.outerRingSecondaryColor = state.outerRingSecondaryColor
+        if (page.outerRingTrackColor !== state.outerRingTrackColor) page.outerRingTrackColor = state.outerRingTrackColor
+        if (page.outerRingBadgeText !== state.outerRingBadgeText) page.outerRingBadgeText = state.outerRingBadgeText
+        if (page.outerRingBadgeColor !== state.outerRingBadgeColor) page.outerRingBadgeColor = state.outerRingBadgeColor
+        if (page.isOrbitalRoundDock !== state.isOrbitalRoundDock) page.isOrbitalRoundDock = state.isOrbitalRoundDock
+        syncArray('orbitalSlots', state.orbitalSlots)
         syncArray('vehicles', state.vehicles)
         if (page.canSwitchVehicles !== state.canSwitchVehicles) page.canSwitchVehicles = state.canSwitchVehicles
         if (page.vehicleName !== state.vehicleName) page.vehicleName = state.vehicleName
@@ -1025,7 +1104,6 @@ export default {
   width: 100%;
   height: 100%;
   padding: 32px 0 38px;
-  background-color: #0b141e;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
@@ -1251,7 +1329,6 @@ export default {
 .twopage-shell {
   width: 100%;
   height: 100%;
-  background-color: #0b141e;
 }
 
 .watch-swiper {
@@ -1762,5 +1839,141 @@ export default {
   padding-bottom: 6px;
   padding-left: 8px;
   padding-right: 8px;
+}
+
+.bezel-solid-bg {
+  background-color: #0b141e;
+}
+
+.bezel-ring-inset-lite {
+  padding-top: 38px;
+  padding-bottom: 42px;
+}
+
+.bezel-bg-layer {
+  width: 100%;
+  height: 100%;
+}
+
+.bezel-ring-underlay {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+}
+
+.bezel-ring-ticks-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.bezel-ring-arc {
+  width: 100%;
+  height: 100%;
+  stroke-width: 12px;
+}
+
+.bezel-ring-tick {
+  width: 100%;
+  height: 100%;
+  stroke-width: 11px;
+}
+
+.ring-arc-270 {
+  start-angle: 225deg;
+  total-angle: 270deg;
+}
+
+.ring-arc-dual-left {
+  start-angle: 204deg;
+  total-angle: 132deg;
+}
+
+.ring-arc-dual-right {
+  start-angle: 156deg;
+  total-angle: -132deg;
+}
+
+.ring-arc-360 {
+  start-angle: 0deg;
+  total-angle: 360deg;
+}
+
+.bezel-ring-notch {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 8px;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.bezel-ring-badge {
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+  text-align: center;
+}
+
+.bezel-ring-inset {
+  padding-top: 34px;
+  padding-bottom: 24px;
+}
+
+.round-settings-above-notch {
+  margin-bottom: 12px;
+}
+
+.round-orbital-dock {
+  width: 376px;
+  height: 104px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.round-orbital-orb {
+  width: 78px;
+  height: 78px;
+  margin-left: 6px;
+  margin-right: 6px;
+  border-radius: 39px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.round-orb-outer {
+  margin-top: 0px;
+}
+
+.round-orb-center {
+  margin-top: 10px;
+}
+
+.round-orb-inner {
+  margin-top: 18px;
+}
+
+.round-orbital-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.round-orbital-label {
+  width: 66px;
+  margin-top: 3px;
+  color: #eaf3fa;
+  font-size: 15px;
+  lines: 1;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.hold-track-orb {
+  width: 48px;
+  height: 5px;
+  margin-top: 5px;
+  border-radius: 3px;
+  background-color: #263a49;
 }
 </style>
