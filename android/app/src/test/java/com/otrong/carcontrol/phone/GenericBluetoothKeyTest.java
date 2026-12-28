@@ -449,7 +449,7 @@ public final class GenericBluetoothKeyTest {
         throw new IllegalStateException("Could not locate brand-packs directory from " + cwd);
     }
 
-    private static final class InMemoryPreferences {
+    static final class InMemoryPreferences {
         private final Map<String, Object> data = new HashMap<>();
 
         SharedPreferences asSharedPreferences() {

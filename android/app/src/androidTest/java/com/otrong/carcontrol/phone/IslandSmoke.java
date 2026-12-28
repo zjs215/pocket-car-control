@@ -116,7 +116,8 @@ final class IslandSmoke {
             wash.start();
             if (wash.state() != GalaxyWashMode.MANUAL) throw new AssertionError("manual");
             prefs.edit().clear().apply();
-            return "PASS live notification, authenticated controls, wash timer, signal loss, persistence, restore and replay";
+            DepartureSmoke.exercise(runner, island);
+            return "PASS live notification, authenticated controls, wash timer, signal loss, persistence, restore, replay, departure actions and day/night picker";
         } finally {
             island.clear(context);
         }
