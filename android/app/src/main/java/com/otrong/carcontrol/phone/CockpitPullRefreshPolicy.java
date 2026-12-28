@@ -19,7 +19,12 @@ final class CockpitPullRefreshPolicy {
     static final float PULL_DAMPING_GAIN = 0.54f;
     static final float PULL_ASYMPTOTE_CURVATURE = 0.82f;
     static final float VERTICAL_DOMINANCE_RATIO = 1.18f;
-    static final long RESULT_HOLD_MS = 680L;
+    static final long RESULT_HOLD_MS = 520L;
+
+    enum TriggerSource {
+        INLINE_CAPSULE,
+        PULL_GESTURE
+    }
 
     enum Availability {
         READY_LIVE_WIDGET,
@@ -241,6 +246,43 @@ final class CockpitPullRefreshPolicy {
             }
         }
         return ReleaseAction.COLLAPSE_TO_ZERO;
+    }
+
+    /**
+     * Enforces single-focus refresh feedback: whenever a refresh cycle was initiated (or taken over)
+     * by the top pull-to-refresh capsule, the card's top-right capsule stays in quiet {@code IDLE}
+     * timestamp mode instead of duplicating "刷新中…" / "已更新" / "暂未更新" right below the pull pill.
+     */
+    static PhoneCockpitCard.RefreshState resolveInlineCapsuleDisplayState(
+            PhoneCockpitCard.RefreshState actualState, boolean suppressedByPull) {
+        if (actualState == null || suppressedByPull) {
+            return PhoneCockpitCard.RefreshState.IDLE;
+        }
+        return actualState;
+    }
+
+    static boolean shouldHideInlineGlyphDuringPull(
+            PhoneCockpitCard.RefreshState actualState, boolean suppressedByPull) {
+        return suppressedByPull && actualState == PhoneCockpitCard.RefreshState.REFRESHING;
+    }
+
+    static boolean shouldHidePlaceholderInlineCapsuleDuringPull(
+            PhoneCockpitCard.RefreshState actualState,
+            boolean suppressedByPull,
+            String compactIdleLabel) {
+        return suppressedByPull
+                && actualState != null
+                && actualState != PhoneCockpitCard.RefreshState.IDLE
+                && "刷新车况".equals(compactIdleLabel);
+    }
+
+    static boolean shouldSuppressUnchangedToast(
+            PhoneCockpitCard.RefreshState outcome,
+            boolean suppressedByPull,
+            boolean officialBlockedOrConfirm) {
+        return !officialBlockedOrConfirm
+                && suppressedByPull
+                && outcome == PhoneCockpitCard.RefreshState.UNCHANGED;
     }
 
     static Phase mapTerminalRefreshState(PhoneCockpitCard.RefreshState state) {
