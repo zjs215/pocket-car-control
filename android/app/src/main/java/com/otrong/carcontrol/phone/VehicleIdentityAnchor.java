@@ -79,6 +79,17 @@ record VehicleIdentityAnchor(
         boolean isBlocked() {
             return verdict != VerdictKind.ALLOW;
         }
+
+        String wearPrompt(String officialAppName) {
+            if (!isBlocked()) return "";
+            String appLabel = (officialAppName == null || officialAppName.isBlank())
+                    ? "官方 App"
+                    : officialAppName.trim();
+            if (verdict == VerdictKind.REQUIRE_SWITCH_CONFIRMATION) {
+                return "请在手机确认" + appLabel + "已切至当前车";
+            }
+            return appLabel + "已切车或改车名，请在手机口袋车控确认";
+        }
     }
 
     record ProtectionDescriptor(
@@ -235,14 +246,23 @@ record VehicleIdentityAnchor(
         String liveModel = normalizeModelText(liveOfficialVehicleText);
         String livePx = normalizePixelFingerprint(livePixelFingerprint);
 
-        boolean modelMismatch = !this.modelText.isEmpty()
+        boolean singleCarGarage = singleVehicleGarage && sameBrandVehicleCount < 2;
+        boolean sameCarArtworkVerified = singleCarGarage
+                && !this.pixelFingerprint.isEmpty()
+                && !livePx.isEmpty()
+                && matchesFingerprint(this.pixelFingerprint, livePx, liveCompatibleFingerprints);
+        // When a 1-vehicle garage owner renames their car in the official App (e.g. Arcfox tv_vehicle_model)
+        // while the extracted px_ car image fingerprint still matches the exact same vehicle, treat it as an
+        // in-place rename so VehicleProfileStore auto-heals modelText instead of false-freezing controls.
+        boolean modelMismatch = !sameCarArtworkVerified
+                && !this.modelText.isEmpty()
                 && !liveModel.isEmpty()
                 && !this.modelText.equals(liveModel);
         // In a 1-vehicle garage (totalVehicles <= 1, sameBrandVehicleCount <= 1), official App upgrades
         // (e.g. Geely Galaxy 2.0.0 new 3D car artwork), door/trunk/charging state renders, or v1->v2
         // migrated Bluetooth-key signatures can shift px_ without any multi-vehicle crossover risk.
         // Only trigger Tier 2 circuit-breaking on pxMismatch when >= 2 vehicles exist in the garage.
-        boolean enforcePxMismatch = !(singleVehicleGarage && sameBrandVehicleCount < 2);
+        boolean enforcePxMismatch = !singleCarGarage;
         boolean pxMismatch = enforcePxMismatch
                 && !this.pixelFingerprint.isEmpty()
                 && !livePx.isEmpty()

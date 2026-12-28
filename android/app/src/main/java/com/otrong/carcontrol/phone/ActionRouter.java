@@ -2204,7 +2204,10 @@ if (app.brand.externalControl())
         }
         VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
         if (!antiCrossover.allowRemoteControl()) {
-            return new DispatchResult("blocked", antiCrossover.userPrompt());
+            String prompt = authorized.entry() == LegacyEntry.WEAR
+                    ? antiCrossover.wearPrompt(app.brand.appName)
+                    : antiCrossover.userPrompt();
+            return new DispatchResult("blocked", prompt);
         }
         boolean exclusive = authorized.entry() == LegacyEntry.QUICK_ISLAND
                 || authorized.entry() == LegacyEntry.PHONE_KEY || authorized.entry() == LegacyEntry.PROXIMITY
@@ -3979,7 +3982,10 @@ if (app.brand.externalControl())
                 app.isArmed());
         if (!base.isEmpty()) return base;
         VehicleIdentityAnchor.Evaluation antiCrossover = app.evaluateActiveAntiCrossover();
-        return antiCrossover.allowRemoteControl() ? "" : antiCrossover.userPrompt();
+        if (antiCrossover.allowRemoteControl()) return "";
+        return requireWearService
+                ? antiCrossover.wearPrompt(app.brand.appName)
+                : antiCrossover.userPrompt();
     }
 
     private BrandAdapter.Control control(CarAction action) {
