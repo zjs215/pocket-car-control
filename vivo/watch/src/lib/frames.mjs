@@ -280,12 +280,23 @@ export function createWatchMailbox(maxQueue) {
     }
   }
 
+  function isHelloPayloadText(text) {
+    return typeof text === 'string' && text.indexOf('"type":"hello"') !== -1
+  }
+
   function enqueue(text) {
     if (closing) return 0
+    if (isHelloPayloadText(text)) {
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (!queue[i].readStarted && queue[i].cursor === 0 && isHelloPayloadText(queue[i].text)) {
+          queue.splice(i, 1)
+        }
+      }
+    }
     const id = allocateMsgId()
     const chunks = packetizeMessage(TYPE_WATCH_CHUNK, id, text, sessionMaxAttBytes)
     if (queue.length >= limit) queue.shift()
-    queue.push({ msgId: id, text, chunks, cursor: 0 })
+    queue.push({ msgId: id, text, chunks, cursor: 0, readStarted: false })
     return id
   }
 
@@ -300,6 +311,7 @@ export function createWatchMailbox(maxQueue) {
       return buildIdleFrame(effectiveRxState, lastRxMsgId)
     }
     const head = queue[0]
+    head.readStarted = true
     const index = head.cursor >= 0 && head.cursor < head.chunks.length ? head.cursor : 0
     return head.chunks[index]
   }

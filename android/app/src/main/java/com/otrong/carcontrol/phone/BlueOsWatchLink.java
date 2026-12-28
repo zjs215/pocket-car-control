@@ -109,6 +109,9 @@ final class BlueOsWatchLink implements WearTransport {
     static final long STANDBY_IDLE_THRESHOLD_MS = 30_000L;
     static final long FOREGROUND_ATT_TIMEOUT_MS = 10_000L;
     static final long STANDBY_ATT_TIMEOUT_MS = 14_000L;
+    static final int GATT_INVALID_HANDLE = 0x01;
+    static final int GATT_ATTRIBUTE_NOT_FOUND = 0x0A;
+    static final long INITIAL_READ_SETTLE_MS = 80L;
     static final int MAX_TRANSIENT_ATT_RETRIES = 3;
     static final long ATT_BUSY_RETRY_BASE_MS = 450L;
     static final long CHUNK_WRITE_PACING_MS = 24L;
@@ -145,7 +148,18 @@ final class BlueOsWatchLink implements WearTransport {
 
     enum OpKind { READ, WRITE }
 
-    private record AttOp(OpKind kind, byte[] payload, Runnable onComplete, Consumer<String> onError) {}
+    enum OutboundLane {
+        INTERNAL,
+        NORMAL,
+        HELLO_REPLY,
+        CONFIG_PUSH
+    }
+
+    private record AttOp(OpKind kind, OutboundLane lane, byte[] payload, Runnable onComplete, Consumer<String> onError) {
+        AttOp(OpKind kind, byte[] payload, Runnable onComplete, Consumer<String> onError) {
+            this(kind, OutboundLane.INTERNAL, payload, onComplete, onError);
+        }
+    }
 
     private record UnnamedProbeSelection(String address, int totalCandidates) {}
 
@@ -399,7 +413,9 @@ final class BlueOsWatchLink implements WearTransport {
 
     static boolean isRetryableAttStatus(int gattStatus) {
         return switch (gattStatus) {
-            case BluetoothGatt.GATT_READ_NOT_PERMITTED,
+            case GATT_INVALID_HANDLE,
+                 GATT_ATTRIBUTE_NOT_FOUND,
+                 BluetoothGatt.GATT_READ_NOT_PERMITTED,
                  BluetoothGatt.GATT_WRITE_NOT_PERMITTED,
                  BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION,
                  BluetoothGatt.GATT_INSUFFICIENT_AUTHORIZATION,
@@ -409,6 +425,66 @@ final class BlueOsWatchLink implements WearTransport {
                  BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED -> false;
             default -> true;
         };
+    }
+
+    static boolean isInvalidHandleFailureReason(String failureReasonCode) {
+        if (failureReasonCode == null || failureReasonCode.isEmpty()) return false;
+        return "write_status_1".equals(failureReasonCode)
+                || "read_status_1".equals(failureReasonCode)
+                || "write_status_10".equals(failureReasonCode)
+                || "read_status_10".equals(failureReasonCode);
+    }
+
+    static OutboundLane classifyOutboundLane(String text) {
+        if (text == null || text.isEmpty()) return OutboundLane.NORMAL;
+        if (text.contains("\"type\":\"hello-reply\"")) return OutboundLane.HELLO_REPLY;
+        if (text.contains("\"type\":\"config\"")) return OutboundLane.CONFIG_PUSH;
+        return OutboundLane.NORMAL;
+    }
+
+    static boolean shouldEvictQueuedOutboundLane(OutboundLane queuedLane, OutboundLane incomingLane) {
+        if (queuedLane == null || incomingLane == null) return false;
+        if (incomingLane == OutboundLane.HELLO_REPLY) {
+            return queuedLane == OutboundLane.HELLO_REPLY || queuedLane == OutboundLane.CONFIG_PUSH;
+        }
+        if (incomingLane == OutboundLane.CONFIG_PUSH) {
+            return queuedLane == OutboundLane.CONFIG_PUSH;
+        }
+        return false;
+    }
+
+    static boolean shouldResetServiceMissingOnScanConnect(ScanMatchKind match) {
+        return match == ScanMatchKind.FOREGROUND_SERVICE;
+    }
+
+    static long computePassiveBoundWakeCooldownMs(int consecutiveServiceMissing, boolean screenInteractive) {
+        if (consecutiveServiceMissing <= 0) {
+            return PASSIVE_BOUND_WAKE_COOLDOWN_MS;
+        }
+        if (consecutiveServiceMissing == 1) {
+            return BlueOsCoexistencePolicy.COEXIST_SECOND_SERVICE_MISSING_DELAY_MS;
+        }
+        if (consecutiveServiceMissing == 2) {
+            return BlueOsCoexistencePolicy.COEXIST_THIRD_SERVICE_MISSING_DELAY_MS;
+        }
+        return screenInteractive
+                ? BlueOsCoexistencePolicy.COEXIST_INTERACTIVE_MAX_SERVICE_MISSING_DELAY_MS
+                : BlueOsCoexistencePolicy.COEXIST_BACKGROUND_MAX_SERVICE_MISSING_DELAY_MS;
+    }
+
+    static boolean shouldPreemptInFlightConnectOnWakeScan(boolean connectingViaScanDevice,
+                                                          boolean currentAttemptTargetBleConnected,
+                                                          ScanMatchKind match,
+                                                          String currentAttemptAddress,
+                                                          String scannedAddress) {
+        if (connectingViaScanDevice || match == null) return false;
+        if (match == ScanMatchKind.FOREGROUND_SERVICE) return true;
+        if (match == ScanMatchKind.BOUND_ADDRESS_ONLY && !currentAttemptTargetBleConnected) {
+            String scanned = scannedAddress == null ? "" : scannedAddress.trim();
+            String current = currentAttemptAddress == null ? "" : currentAttemptAddress.trim();
+            return !scanned.isEmpty() && !scanned.equalsIgnoreCase(current);
+        }
+        return false;
     }
 
     static AttFailureAction decideAttFailureAction(int consecutiveFailuresAfterIncrement,
@@ -502,7 +578,9 @@ final class BlueOsWatchLink implements WearTransport {
 
     static boolean shouldSuppressPassiveBoundWakeAfterFailure(boolean sessionReceivedValidWatchFrame,
                                                               String failureReasonCode) {
-        if (sessionReceivedValidWatchFrame || failureReasonCode == null) return false;
+        if (failureReasonCode == null) return false;
+        if (isInvalidHandleFailureReason(failureReasonCode)) return true;
+        if (sessionReceivedValidWatchFrame) return false;
         return "att_timeout".equals(failureReasonCode)
                 || "service_discovery_timeout".equals(failureReasonCode);
     }
@@ -614,6 +692,33 @@ final class BlueOsWatchLink implements WearTransport {
         return bound;
     }
 
+    private static final java.util.regex.Pattern BLE_TRANSPORT_SUFFIX_PATTERN =
+            java.util.regex.Pattern.compile("(?i)^(.+?)[\\s_-]+(?:ble|le)$");
+    private static final java.util.regex.Pattern WATCH_TRAILING_HEX_TAG_PATTERN =
+            java.util.regex.Pattern.compile("(?i)^(.{9,}?)[\\s_-]+([0-9a-f]{3,6})$");
+    private static final java.util.regex.Pattern GT_MODEL_COMPACT_PATTERN =
+            java.util.regex.Pattern.compile("(?i)\\b(gt)(\\d+)\\b");
+    private static final java.util.regex.Pattern GT_MODEL_SPACED_PATTERN =
+            java.util.regex.Pattern.compile("(?i)\\b(gt)\\s+(\\d+)\\b");
+
+    private record WatchNameParts(String compactStem, String suffixTag) {}
+
+    private static WatchNameParts splitWatchNameParts(String rawName) {
+        String cleaned = rawName == null ? "" : rawName.trim();
+        java.util.regex.Matcher bleSuffix = BLE_TRANSPORT_SUFFIX_PATTERN.matcher(cleaned);
+        if (bleSuffix.matches()) {
+            cleaned = bleSuffix.group(1).trim();
+        }
+        String suffix = "";
+        java.util.regex.Matcher tagMatcher = WATCH_TRAILING_HEX_TAG_PATTERN.matcher(cleaned);
+        if (tagMatcher.matches() && BlueOsBleFrames.isLikelyBlueOsWatchName(tagMatcher.group(1))) {
+            cleaned = tagMatcher.group(1).trim();
+            suffix = tagMatcher.group(2).trim().toLowerCase(Locale.ROOT);
+        }
+        String compact = cleaned.toLowerCase(Locale.ROOT).replaceAll("[\\s_-]+", "");
+        return new WatchNameParts(compact, suffix);
+    }
+
     static boolean matchesBoundWatchName(String boundName, String scannedName) {
         if (boundName == null || scannedName == null) return false;
         String bound = boundName.trim();
@@ -627,6 +732,32 @@ final class BlueOsWatchLink implements WearTransport {
         if (minLen >= 12 && BlueOsBleFrames.isLikelyBlueOsWatchName(scanned)
                 && (boundLower.startsWith(scannedLower) || scannedLower.startsWith(boundLower))) {
             return true;
+        }
+        // Normalize spacing/hyphen variations across Classic BT and BLE RPA advertisements
+        // (e.g. "vivo WATCH GT2 737" <-> "vivo WATCH GT 2" / "vivo WATCH GT2-BLE" / 10-char "vivo WATCH"),
+        // while strictly rejecting distinct explicit trailing watch suffixes (e.g. C5F vs 999).
+        if (!BlueOsBleFrames.isLikelyBlueOsWatchName(bound)
+                || !BlueOsBleFrames.isLikelyBlueOsWatchName(scanned)) {
+            return false;
+        }
+        WatchNameParts boundParts = splitWatchNameParts(bound);
+        WatchNameParts scannedParts = splitWatchNameParts(scanned);
+        if (!boundParts.suffixTag().isEmpty()
+                && !scannedParts.suffixTag().isEmpty()
+                && !boundParts.suffixTag().equals(scannedParts.suffixTag())) {
+            return false;
+        }
+        String bStem = boundParts.compactStem();
+        String sStem = scannedParts.compactStem();
+        if (bStem.isEmpty() || sStem.isEmpty()) return false;
+        if (bStem.equals(sStem)) return true;
+        // Allow truncated advertisement prefix only when the shorter side has no conflicting model digit
+        // (e.g. 10-char "vivowatch" prefix of "vivowatchgt2", but NOT "vivowatch5" vs "vivowatch6").
+        int stemMin = Math.min(bStem.length(), sStem.length());
+        if (stemMin >= 9 && (bStem.startsWith(sStem) || sStem.startsWith(bStem))) {
+            String shorter = bStem.length() <= sStem.length() ? bStem : sStem;
+            char lastChar = shorter.charAt(shorter.length() - 1);
+            return !Character.isDigit(lastChar);
         }
         return false;
     }
@@ -758,6 +889,21 @@ final class BlueOsWatchLink implements WearTransport {
         return "";
     }
 
+    static String alternateSpacingWatchModelName(String modelName) {
+        if (modelName == null) return "";
+        String trimmed = modelName.trim();
+        if (trimmed.isEmpty() || !BlueOsBleFrames.isLikelyBlueOsWatchName(trimmed)) return "";
+        java.util.regex.Matcher compact = GT_MODEL_COMPACT_PATTERN.matcher(trimmed);
+        if (compact.find()) {
+            return compact.replaceFirst("$1 $2");
+        }
+        java.util.regex.Matcher spaced = GT_MODEL_SPACED_PATTERN.matcher(trimmed);
+        if (spaced.find()) {
+            return spaced.replaceFirst("$1$2");
+        }
+        return "";
+    }
+
     String targetAddress() {
         return prefs.getString(PREF_ADDRESS, "").trim();
     }
@@ -788,6 +934,12 @@ final class BlueOsWatchLink implements WearTransport {
 
     boolean isConnected() {
         return connected && handshake != null && handshake.applicationConfirmed();
+    }
+
+    boolean isDynamicMtuConfirmed() {
+        return peerConfirmedDynamicMtu
+                && handshake != null
+                && handshake.attBytes() > BlueOsBleFrames.MAX_ATT_BYTES;
     }
 
     void confirmApplication(String node) {
@@ -923,10 +1075,15 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @Override public void send(String node, String text, Consumer<String> onFailure) {
+        send(node, text, null, onFailure);
+    }
+
+    @Override public void send(String node, String text, Runnable onComplete, Consumer<String> onFailure) {
         if (!active || !isConnected() || gatt == null || mailbox == null || !handshake.node().equals(node)) {
             onFailure.accept("not_connected");
             return;
         }
+        OutboundLane lane = classifyOutboundLane(text);
         List<byte[]> packets;
         try {
             int replyId = nextReplyMsgId;
@@ -937,14 +1094,25 @@ final class BlueOsWatchLink implements WearTransport {
             onFailure.accept("invalid_payload");
             return;
         }
+        evictSupersededOutboundOps(lane);
         watchInStandby = false;
         markTraffic();
         boolean[] failed = {false};
         for (int i = 0; i < packets.size(); i++) {
             boolean last = i == packets.size() - 1;
             byte[] packet = packets.get(i);
-            enqueueAtt(new AttOp(OpKind.WRITE, packet, () -> {
-                if (last) schedulePoll(FAST_POLL_MS);
+            enqueueAtt(new AttOp(OpKind.WRITE, lane, packet, () -> {
+                if (last) {
+                    if (lane == OutboundLane.HELLO_REPLY) {
+                        logEvent("hello_reply_delivered", false);
+                    }
+                    if (onComplete != null) {
+                        onComplete.run();
+                    }
+                    if (!enqueuePriorityReadBeforeQueuedWrites()) {
+                        schedulePoll(FAST_POLL_MS);
+                    }
+                }
             }, reason -> {
                 if (!failed[0]) {
                     failed[0] = true;
@@ -952,6 +1120,41 @@ final class BlueOsWatchLink implements WearTransport {
                 }
             }));
         }
+    }
+
+    private void evictSupersededOutboundOps(OutboundLane incomingLane) {
+        if (attQueue.isEmpty()
+                || (incomingLane != OutboundLane.HELLO_REPLY && incomingLane != OutboundLane.CONFIG_PUSH)) {
+            return;
+        }
+        boolean evicted = false;
+        java.util.Iterator<AttOp> it = attQueue.iterator();
+        while (it.hasNext()) {
+            AttOp queued = it.next();
+            if (queued.kind() == OpKind.WRITE && shouldEvictQueuedOutboundLane(queued.lane(), incomingLane)) {
+                it.remove();
+                evicted = true;
+            }
+        }
+        if (evicted) {
+            logEvent(incomingLane == OutboundLane.HELLO_REPLY
+                    ? "hello_reply_superseded"
+                    : "config_push_superseded", false);
+        }
+    }
+
+    private boolean enqueuePriorityReadBeforeQueuedWrites() {
+        if (!active || !connected || gatt == null || mailbox == null || attQueue.isEmpty()) {
+            return false;
+        }
+        AttOp head = attQueue.peekFirst();
+        if (head == null || head.kind() == OpKind.READ) {
+            return false;
+        }
+        // Interleave one fast READ between completed outbound messages when additional config/reply
+        // chunks remain queued so an inbound watch hello/status/prepare is never starved.
+        attQueue.addFirst(new AttOp(OpKind.READ, OutboundLane.INTERNAL, null, () -> {}, reason -> {}));
+        return true;
     }
 
     private void registerSystemObservers() {
@@ -1380,7 +1583,7 @@ final class BlueOsWatchLink implements WearTransport {
     }
 
     @SuppressLint("MissingPermission")
-    private void connectScannedDevice(BluetoothDevice scannedDevice) {
+    private void connectScannedDevice(BluetoothDevice scannedDevice, ScanMatchKind match) {
         main.removeCallbacks(autoRetryTask);
         if (!active || !hasTarget() || scannedDevice == null) return;
         if (!hasConnectPermission()) {
@@ -1400,10 +1603,13 @@ final class BlueOsWatchLink implements WearTransport {
         } catch (RuntimeException ignored) {
         }
         currentAttemptAddress = addr;
-        // Watching a fresh wakeup advertisement proves the watch BLE stack just became active;
-        // allow one fresh GATT cache refresh if Android's bonded cache still misses SERVICE_UUID.
-        lastGattCacheRefreshMs = 0L;
-        consecutiveServiceMissing = 0;
+        // Only reset service_missing streak & GATT refresh cooldown when an explicit FOREGROUND_SERVICE
+        // advertisement proves 腕上车控 is active; passive BOUND_ADDRESS_ONLY beacons while the watch app
+        // is closed must preserve coexistence backoff so vivo Health's GATT cache is never wiped in a loop.
+        if (shouldResetServiceMissingOnScanConnect(match)) {
+            lastGattCacheRefreshMs = 0L;
+            consecutiveServiceMissing = 0;
+        }
         consecutiveUnnamedProbeMisses = 0;
         logEvent("scan_device_connect", false);
         connectBluetoothDevice(scannedDevice, true, isAddressBleGattConnected(addr),
@@ -1538,7 +1744,7 @@ final class BlueOsWatchLink implements WearTransport {
                 () -> {
                     sessionResetWriteCompleted = true;
                     logEvent("reset_write_ok", false);
-                    schedulePoll(40L);
+                    schedulePoll(INITIAL_READ_SETTLE_MS);
                 }, reason -> {}));
     }
 
@@ -1610,7 +1816,8 @@ final class BlueOsWatchLink implements WearTransport {
         long now = SystemClock.elapsedRealtime();
         boolean sharedBleLive = currentAttemptTargetBleConnected || !findConnectedWatchBleAddress().isEmpty();
         requireServiceSignalForPassiveWake = true;
-        passiveBoundWakeBlockedUntilMs = now + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
+        passiveBoundWakeBlockedUntilMs = now + computePassiveBoundWakeCooldownMs(
+                consecutiveServiceMissing, screenInteractive);
         wakeCooldownUntilMs = now + SERVICE_MISSING_COOLDOWN_MS;
         teardownGatt("service_missing", true);
         setStatus("未发现蓝河车控服务：请先在手表打开「腕上车控」（打开后自动连接）");
@@ -2312,10 +2519,19 @@ final class BlueOsWatchLink implements WearTransport {
                                                                  String boundName) {
         List<WakeFilterSpec> base = buildWakeScanFilterSpecs(boundAddress, cachedBleAddress, boundName);
         String shortened = shortenedBleAdvWatchName(boundName);
-        if (shortened.isEmpty()) return base;
-        List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 1);
+        String altShort = alternateSpacingWatchModelName(!shortened.isEmpty() ? shortened : boundName);
+        if (shortened.isEmpty() && altShort.isEmpty()) return base;
+        List<WakeFilterSpec> extended = new ArrayList<>(base.size() + 2);
         extended.addAll(base);
-        extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, shortened));
+        if (!shortened.isEmpty()) {
+            extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, shortened));
+        }
+        String normalizedBound = boundName == null ? "" : boundName.trim();
+        if (!altShort.isEmpty()
+                && !altShort.equalsIgnoreCase(normalizedBound)
+                && !altShort.equalsIgnoreCase(shortened)) {
+            extended.add(new WakeFilterSpec(WakeFilterKind.DEVICE_NAME, null, null, altShort));
+        }
         return List.copyOf(extended);
     }
 
@@ -2458,7 +2674,7 @@ final class BlueOsWatchLink implements WearTransport {
                         consecutiveConnectFailures = 0;
                         consecutiveHandshakeStalls = 0;
                     }
-                    connectScannedDevice(result.getDevice());
+                    connectScannedDevice(result.getDevice(), match);
                 });
             }
 
@@ -2549,17 +2765,25 @@ final class BlueOsWatchLink implements WearTransport {
                     }
                     ScanMatchKind match = evaluateScanResult(result);
                     if (!shouldConnectOnScanMatch(match, false, suppressBoundOnly)) return;
-                    if (gatt != null && (connectingViaScanDevice || match != ScanMatchKind.FOREGROUND_SERVICE)) {
+                    String scannedAddr = result != null && result.getDevice() != null
+                            ? result.getDevice().getAddress() : "";
+                    if (gatt != null && !shouldPreemptInFlightConnectOnWakeScan(
+                            connectingViaScanDevice,
+                            currentAttemptTargetBleConnected,
+                            match,
+                            currentAttemptAddress,
+                            scannedAddr)) {
                         return;
                     }
                     if (match == ScanMatchKind.BOUND_ADDRESS_ONLY) {
                         requireServiceSignalForPassiveWake = true;
-                        passiveBoundWakeBlockedUntilMs = cbNow + PASSIVE_BOUND_WAKE_COOLDOWN_MS;
+                        passiveBoundWakeBlockedUntilMs = cbNow + computePassiveBoundWakeCooldownMs(
+                                consecutiveServiceMissing, screenInteractive);
                     } else if (shouldResetConnectFailuresOnScanMatch(match, consecutiveHandshakeStalls)) {
                         consecutiveConnectFailures = 0;
                         consecutiveHandshakeStalls = 0;
                     }
-                    connectScannedDevice(result.getDevice());
+                    connectScannedDevice(result.getDevice(), match);
                 });
             }
 

@@ -399,6 +399,12 @@ export function createWearGarageSession(options) {
   const appVersion = typeof cfg.appVersion === 'string' ? cfg.appVersion.trim() : ''
   const alwaysSendBandApp = !!cfg.alwaysSendBandApp
   const helloTimeoutMs = typeof cfg.helloTimeoutMs === 'number' ? cfg.helloTimeoutMs : 5000
+  const helloRetryGraceMs = typeof cfg.helloRetryGraceMs === 'number' && cfg.helloRetryGraceMs > 0
+    ? Math.floor(cfg.helloRetryGraceMs)
+    : 0
+  const maxHelloTimeoutRetries = typeof cfg.maxHelloTimeoutRetries === 'number' && cfg.maxHelloTimeoutRetries >= 0
+    ? Math.floor(cfg.maxHelloTimeoutRetries)
+    : 2
   const emitConnectingBeforeHello = !!cfg.emitConnectingBeforeHello
   const statusPollMs = typeof cfg.statusPollMs === 'number' ? cfg.statusPollMs : 30000
   const postExecuteSyncMs = typeof cfg.postExecuteSyncMs === 'number' ? cfg.postExecuteSyncMs : 1500
@@ -446,9 +452,17 @@ export function createWearGarageSession(options) {
   let pendingReq = null
   let autoExecuteAction = ''
   let requestTimer = null
+  let helloRetryTimer = null
+  let helloRetryCount = 0
+  const recentHelloIds = []
   let pollTimer = null
   let statusMisses = 0
   const recentReads = []
+
+  function clearHelloRetryTimer() {
+    cancelSchedule(helloRetryTimer)
+    helloRetryTimer = null
+  }
   let toastTimer = null
   let keepScreenTimer = null
   let holdTimer = null
@@ -866,6 +880,18 @@ export function createWearGarageSession(options) {
         syncVehiclesActiveState()
       }
       const handledByAdapter = !!onRequestTimeout(effectiveTimeout)
+      if (!handledByAdapter && timedOut && timedOut.type === 'hello' &&
+          helloRetryGraceMs > 0 && visible && isTransportOnline() && !handshakeDone &&
+          helloRetryCount < maxHelloTimeoutRetries) {
+        helloRetryCount += 1
+        clearHelloRetryTimer()
+        helloRetryTimer = schedule(function () {
+          helloRetryTimer = null
+          if (visible && isTransportOnline() && !handshakeDone && !pendingReq) {
+            requestHello()
+          }
+        }, helloRetryGraceMs)
+      }
       if (!handledByAdapter && timedOut.type === 'status') {
         statusMisses = Math.min(3, statusMisses + 1)
         if (statusMisses >= 3) {
@@ -918,6 +944,7 @@ export function createWearGarageSession(options) {
 
   function requestHello() {
     if (!isTransportOnline()) return
+    clearHelloRetryTimer()
     if (emitConnectingBeforeHello) {
       view.connectionText = '握手中'
       emit()
@@ -930,6 +957,8 @@ export function createWearGarageSession(options) {
     }
     if (alwaysSendBandApp || appVersion) req.bandApp = appVersion
     if (isLite) req.lite = true
+    recentHelloIds.push(req.id)
+    if (recentHelloIds.length > 4) recentHelloIds.shift()
     sendRequest(req, helloTimeoutMs)
   }
 
@@ -1323,7 +1352,14 @@ export function createWearGarageSession(options) {
     }
 
     const active = pendingReq
-    const matched = !!active && msg.id === active.id
+    const matchedActive = !!active && msg.id === active.id
+    // Over 20B ATT coexistence links, a multi-chunk hello-reply from the current live BLE session can
+    // finish reassembling shortly after helloTimeoutMs or after a duplicate hello was queued. Accept any
+    // hello-reply matching a hello ID issued within the current unreset session.
+    const matchedSessionHello = !matchedActive && !handshakeDone && msg.type === 'hello-reply' &&
+      (!active || active.type === 'hello') &&
+      typeof msg.id === 'string' && recentHelloIds.indexOf(msg.id) !== -1
+    const matched = matchedActive || matchedSessionHello
     if (!matched) {
       // Passive telemetry may arrive during a read. Never consume the request,
       // replay a previous read or cross an active vehicle boundary.
@@ -1338,17 +1374,20 @@ export function createWearGarageSession(options) {
       return
     }
     if (!msg.error) {
-      if (active.type === 'hello' && msg.type !== 'hello-reply') return
-      if (msg.type === 'hello-reply' && active.type !== 'hello') return
-      if (msg.type === 'execute_ack' && active.type !== 'execute') return
+      if (active && active.type === 'hello' && msg.type !== 'hello-reply') return
+      if (msg.type === 'hello-reply' && active && active.type !== 'hello') return
+      if (msg.type === 'execute_ack' && (!active || active.type !== 'execute')) return
       if (msg.type !== 'reply' && msg.type !== 'hello-reply' && msg.type !== 'execute_ack') return
-      if (msg.status === 'confirm' && (active.type !== 'prepare' || msg.type !== 'reply' ||
+      if (msg.status === 'confirm' && (!active || active.type !== 'prepare' || msg.type !== 'reply' ||
           !handshakeDone || (msg.action && msg.action !== active.action) ||
           active.brand !== brand || (msg.brand && msg.brand !== brand) ||
           (msg.vehicleId && vehicleId && msg.vehicleId !== vehicleId) ||
           typeof msg.token !== 'string' || msg.token.length !== 36)) return
     }
     clearPendingRequest()
+    if (msg.type === 'hello-reply') {
+      clearHelloRetryTimer()
+    }
 
     if (msg.error) {
       autoExecuteAction = ''
@@ -1388,6 +1427,8 @@ export function createWearGarageSession(options) {
       if (Array.isArray(msg.features)) features = msg.features.slice()
       applyRemoteSettings(msg)
       handshakeDone = !compatibilityError
+      helloRetryCount = 0
+      recentHelloIds.length = 0
       view.connectionOnline = handshakeDone
       view.connectionText = handshakeDone ? '已连接' : '版本不匹配'
       onHandshakeResult(handshakeDone, brandName)
@@ -1520,6 +1561,9 @@ export function createWearGarageSession(options) {
 
   function resetHandshakeAndTransientState() {
     statusMisses = 0
+    helloRetryCount = 0
+    recentHelloIds.length = 0
+    clearHelloRetryTimer()
     const hadPendingCancel = !!pendingCancelReqId
     clearPendingWaitingCancel()
     clearHold()
@@ -1570,6 +1614,7 @@ export function createWearGarageSession(options) {
       syncVehiclesActiveState()
     }
     if (view.confirmVisible) cancelActiveConfirmation(true)
+    clearHelloRetryTimer()
     clearPendingRequest()
     releaseKeepScreenOn()
   }

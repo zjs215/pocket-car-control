@@ -193,3 +193,21 @@ test('dynamic MTU negotiation upgrades chunk size up to 244B while preserving 20
   assert.equal(mailbox.maxAttBytes(), MAX_ATT_BYTES)
   assert.equal(mailbox.isMtuNegotiated(), false)
 })
+
+test('watch mailbox coalesces unread queued hello requests while preserving partially read head stream', () => {
+  const mailbox = createWatchMailbox(8)
+  const id1 = mailbox.enqueue(JSON.stringify({ v: 1, id: 'hello_1', type: 'hello' }))
+  const id2 = mailbox.enqueue(JSON.stringify({ v: 1, id: 'hello_2', type: 'hello' }))
+  assert.notEqual(id1, id2)
+  assert.equal(mailbox.pendingCount(), 1, 'unread hello_1 must be superseded in-place by hello_2')
+
+  // Once phone starts reading chunk 0 of hello_2, a subsequent hello_3 queues behind without corrupting head msgId
+  const firstChunk = parseFrame(mailbox.readNextPacket())
+  assert.equal(firstChunk.msgId, id2)
+  const id3 = mailbox.enqueue(JSON.stringify({ v: 1, id: 'hello_3', type: 'hello' }))
+  const id4 = mailbox.enqueue(JSON.stringify({ v: 1, id: 'hello_4', type: 'hello' }))
+  assert.equal(mailbox.pendingCount(), 2, 'unread hello_3 is replaced by hello_4 while in-flight hello_2 stays intact')
+  assert.equal(parseFrame(mailbox.readNextPacket()).msgId, id2)
+  mailbox.handleWrite(buildPhoneCursorFrame(id2, CURSOR_DONE))
+  assert.equal(parseFrame(mailbox.readNextPacket()).msgId, id4)
+})
