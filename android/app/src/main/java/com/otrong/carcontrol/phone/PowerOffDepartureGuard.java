@@ -40,6 +40,7 @@ final class PowerOffDepartureGuard {
     private long lastAjarWall, closedSince = -1L;
     private long releasedAt = -1L;
     private boolean refreshRequested;
+    private boolean degraded;
     private DepartureDecision decision = WAIT_FOR_GRACE;
 
     PowerOffDepartureGuard(Source source, long at, long manualSeq, String vehicleId,
@@ -54,8 +55,22 @@ final class PowerOffDepartureGuard {
     }
 
     boolean gatt() { return source != Source.AUDIO; }
+    boolean matchesSettings(TopHeaderAndCarAudioPolicy.CarAudioBinding binding) {
+        if (gatt()) return !binding.isBound() || binding.departureMode() != DepartureMode.SUPPRESS_ONLY;
+        return mode == binding.departureMode()
+                && (mode != DepartureMode.FIXED_DELAY || delaySec == binding.fixedDelaySec());
+    }
+
     boolean deferred() { return deferred; }
-    boolean waitingForWalk() { return decision == WAIT_WALK_AWAY; }
+    String noticeText() {
+        if (decision == DEFERRED_DOOR_AJAR) return "检测到后备箱或车门未关 · 关妥离开后自动上锁";
+        if (decision == WAIT_WALK_AWAY) return (gatt() ? "钥匙信号中断" : "车机蓝牙已断开")
+                + " · 确认步行离开后自动上锁";
+        if (decision != WAIT_FOR_GRACE || source == Source.FAR_GATT) return "";
+        if (mode == DepartureMode.FIXED_DELAY) return "车机蓝牙已断开 · " + delaySec + " 秒后检查并补锁";
+        if (degraded) return "运动传感器不可用 · 断开 30 秒后检查并补锁";
+        return "钥匙信号中断 · 正在重新确认本车信号";
+    }
 
     boolean needsWalk(long now) {
         return !releaseReached && mode == DepartureMode.SMART_WALK_AWAY && source != Source.FAR_GATT
@@ -84,14 +99,14 @@ final class PowerOffDepartureGuard {
         if (mode == DepartureMode.SUPPRESS_ONLY || now < at) return decision = NONE;
         if (handoff) return decision = HANDOFF_TO_BLE_NEAR;
         if (!withinWindow(now)) return decision = ABANDON;
-        if (!releaseReached) {
+        // For a faded GATT link, the existing 12 s window is an expiry, not a delay.
+        if (!releaseReached && source != Source.FAR_GATT) {
             if (mode == DepartureMode.FIXED_DELAY) {
                 if (now - at < delaySec * 1_000L) return decision = WAIT_FOR_GRACE;
-            } else if (source == Source.FAR_GATT) {
-                // Existing fast path: the key faded before dropping. 12 s is the expiry, not a delay.
             } else if (source == Source.NEAR_GATT && now - at < RESCAN_MS) {
                 return decision = WAIT_FOR_GRACE;
             } else if (walk == WalkGateState.DEGRADED_NO_SENSOR) {
+                degraded = true;
                 if (now - at < DepartureWalkDetector.NO_SENSOR_DELAY_MS) return decision = WAIT_FOR_GRACE;
             } else if (walk == WalkGateState.ABANDONED_DWELL_TIMEOUT) {
                 return decision = ABANDON;

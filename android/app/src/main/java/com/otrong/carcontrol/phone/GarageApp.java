@@ -546,6 +546,13 @@ public final class GarageApp extends Application {
         return TopHeaderAndCarAudioPolicy.resolveForVehicle(prefs, resolvedId, targetBrand, isActive);
     }
 
+    void saveCarAudioDepartureSettings(String vehicleId, GenericKeyCarAudioMonitor.DepartureMode mode,
+                                       int delaySec) {
+        if (!activeVehicleId().equals(vehicleId) || vehicleId.isBlank()) return;
+        TopHeaderAndCarAudioPolicy.saveDepartureSettings(prefs, vehicleId, mode, delaySec);
+        changed();
+    }
+
     TopHeaderAndCarAudioPolicy.CarAudioBinding setUnifiedCarAudioForVehicle(
             String targetVehicleId,
             String rawAddress,

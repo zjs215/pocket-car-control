@@ -21,6 +21,7 @@ import android.os.SystemClock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 
@@ -68,7 +69,7 @@ final class ProximityMonitorRuntime {
     private String monitoredCarAudioAddress = "";
     private long lastBleNearAtElapsedMs = -1L;
     private boolean carAudioRefreshInFlight;
-    private boolean carAudioRefreshFailed;
+    private boolean carAudioRefreshAttempted;
     private boolean carAudioDepartureLatched;
     private final DepartureWalkDetector walk = new DepartureWalkDetector();
     private PowerOffDepartureGuard departure;
@@ -159,6 +160,11 @@ final class ProximityMonitorRuntime {
     boolean hasKeyDisconnect() { return departure != null && departure.gatt(); }
     void clearKeyDisconnect() { if (hasKeyDisconnect()) finishDeparture(); }
     PowerOffDepartureGuard departure() { return departure; }
+    String pendingDepartureStatus() {
+        if (departure == null) return CAR_AUDIO_DISCONNECTED_VERIFYING_STATUS;
+        String message = departure.noticeText();
+        return message.isEmpty() ? "离开自动上锁 · 正在复核车况" : message;
+    }
     long burstStart() { return burstStart; }
     boolean inDisconnectBurst(long now) {
         return burstStart >= 0L && now >= burstStart
@@ -173,14 +179,16 @@ final class ProximityMonitorRuntime {
     boolean carAudioRefreshInFlight() { return carAudioRefreshInFlight; }
 
     boolean canStartCarAudioRefresh() {
-        return !carAudioRefreshInFlight && !carAudioRefreshFailed;
+        return !carAudioRefreshInFlight && !carAudioRefreshAttempted;
     }
 
-    void beginCarAudioRefresh() { carAudioRefreshInFlight = true; }
+    void beginCarAudioRefresh() {
+        carAudioRefreshInFlight = true;
+        carAudioRefreshAttempted = true;
+    }
 
-    void finishCarAudioRefresh(boolean refreshed) {
+    void finishCarAudioRefresh() {
         carAudioRefreshInFlight = false;
-        carAudioRefreshFailed = !refreshed;
     }
 
     void resetSessionCarAudioState() {
@@ -214,7 +222,7 @@ final class ProximityMonitorRuntime {
             releaseWakeLock();
         }
         carAudioRefreshInFlight = false;
-        carAudioRefreshFailed = false;
+        carAudioRefreshAttempted = false;
     }
 
     void syncCarAudio(Context context, Handler main, String targetAddress,
@@ -281,6 +289,15 @@ final class ProximityMonitorRuntime {
         }
         if (departure != null && bleReturned(departure, sampleAtElapsedMs) && onDepartureChanged != null) {
             onDepartureChanged.run();
+        }
+    }
+
+    void observeVerifiedKeySample(CarProximityEngine engine, int rssi, long at) {
+        observeBleNearForCarAudio(rssi, engine.farDbm(), at);
+        if (inDisconnectBurst(at) && rssi > engine.farDbm() && !skippedVisit
+                && engine.activePolicy(ControlDirection.LOCK).visit() == GalaxyProximityPolicy.Visit.WAITING) {
+            // A source reset after audio loss must not drop the NEAR anchor in suppress-only mode.
+            engine.activePolicy(ControlDirection.LOCK).rearmNearFromInCabinAudio(at);
         }
     }
 
@@ -366,7 +383,8 @@ final class ProximityMonitorRuntime {
         }
         if (departure != null && (!departure.vehicleId.equals(app.activeVehicleId())
                 || app.actions.nonProximityDispatchSeq() != departure.manualSeq
-                || !Objects.equals(plan, departure.plan))) {
+                || !Objects.equals(plan, departure.plan)
+                || !departure.matchesSettings(app.carAudioForVehicle(departure.vehicleId)))) {
             clearCarAudioDeparture();
         }
     }
@@ -411,7 +429,16 @@ final class ProximityMonitorRuntime {
         FeedbackDiagnosticProbes.recordBleLifecycle(app, departureTag, departureSession, marker, details);
     }
 
-    GenericKeyCarAudioMonitor.DepartureDecision evaluateDeparture(GarageApp app, long now) {
+    GenericKeyCarAudioMonitor.DepartureDecision advanceDeparture(CarProximityEngine engine, long now,
+            DepartureWalkDetector.WalkGateState state, Supplier<PowerOffDepartureGuard.DoorReading> doors) {
+        if (departure == null) return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
+        var decision = departure.evaluate(now, bleReturned(departure, now), state, doors);
+        if (decision == GenericKeyCarAudioMonitor.DepartureDecision.ABANDON) skipDeparture(engine, now);
+        if (decision == GenericKeyCarAudioMonitor.DepartureDecision.HANDOFF_TO_BLE_NEAR) handOffDeparture(engine, now);
+        return decision;
+    }
+
+    GenericKeyCarAudioMonitor.DepartureDecision evaluateDeparture(GarageApp app, CarProximityEngine engine, long now) {
         var guard = departure;
         if (guard == null) return GenericKeyCarAudioMonitor.DepartureDecision.NONE;
         if (carAudio.connected() || skippedVisit || environmentPaused() || arbiter.home()
@@ -426,7 +453,7 @@ final class ProximityMonitorRuntime {
             walk.ensureStarted(app, departureHandler, onDepartureChanged, guard.at, now);
         }
         var state = walk.evaluate(now);
-        var decision = guard.evaluate(now, handoff, state, () -> app.widgets == null
+        var decision = advanceDeparture(engine, now, state, () -> app.widgets == null
                 ? PowerOffDepartureGuard.DoorReading.UNKNOWN : app.widgets.departureDoors(System.currentTimeMillis()));
         if (!guard.needsWalk(now) || handoff) {
             if (state == DepartureWalkDetector.WalkGateState.CONFIRMED_WALK_AWAY && !handoff) {
@@ -442,21 +469,25 @@ final class ProximityMonitorRuntime {
             });
         }
         if (decision == GenericKeyCarAudioMonitor.DepartureDecision.ABANDON) {
-            latchCarAudioDepartureAttempt();
             recordDeparture(app, FeedbackDiagnosticProbes.MARKER_WALK_TIMEOUT, guard.deferred() ? "ajar" : "timeout");
-            app.appendEvent("已放弃本轮补锁", guard.deferred() ? "车门或行李厢未确认关妥，请检查车锁" : "未确认离车，请检查车锁", true);
-            clearCarAudioDeparture();
+            String reason = guard.deferred() ? "车门或行李厢未确认关妥，请检查车锁" : "未能确认离车或锁态，请检查车锁";
+            app.appendEvent("已放弃本轮补锁", reason, true);
+            GalaxyLiveIsland.remindDepartureAbandoned(app, reason);
         }
         return decision;
     }
 
-    boolean canDispatchDeparture(GarageApp app, PowerOffDepartureGuard expected) {
-        long now = SystemClock.elapsedRealtime();
+    boolean holdsDeparturePermit(PowerOffDepartureGuard expected, long now) {
         return expected != null && (expected == departure || expected == confirmingDeparture)
-                && expected.ready(now) && !bleReturned(expected, now)
+                && expected.ready(now) && !bleReturned(expected, now) && !carAudio.connected()
+                && !skippedVisit && !environmentPaused() && !arbiter.home();
+    }
+
+    boolean canDispatchDeparture(GarageApp app, PowerOffDepartureGuard expected) {
+        return holdsDeparturePermit(expected, SystemClock.elapsedRealtime())
                 && expected.manualSeq == app.actions.nonProximityDispatchSeq()
                 && expected.vehicleId.equals(app.activeVehicleId())
-                && !carAudio.connected() && !skippedVisit && !environmentPaused() && !arbiter.home()
+                && expected.matchesSettings(app.carAudioForVehicle(expected.vehicleId))
                 && !app.washMode.blocked() && app.widgets != null && app.widgets.primary() != null
                 && expected.doorsStillClear(app.widgets.departureDoors(System.currentTimeMillis()));
     }
@@ -470,6 +501,39 @@ final class ProximityMonitorRuntime {
         engine.consumeProposal(ControlDirection.LOCK);
         engine.suppressPocketVisit(now);
         return true;
+    }
+
+    void handleDepartureAction(GarageApp app, CarProximityEngine engine, GalaxyLiveIsland island,
+                               Intent intent, long session, BooleanSupplier manualAllowed,
+                               Supplier<ActionRouter.DispatchResult> lock) {
+        long now = SystemClock.elapsedRealtime();
+        var pending = departure;
+        if (pending == null || !pending.vehicleId.equals(app.activeVehicleId())
+                || !island.consumeDeparture(intent, session, pending, now)) return;
+        island.clear(app);
+        if (GalaxyLiveIsland.SKIP_DEPARTURE.equals(intent.getAction())) {
+            skipDeparture(engine, now);
+            app.appendEvent("本轮不锁", "已取消本次离车自动上锁", false);
+        } else if (GalaxyLiveIsland.LOCK_DEPARTURE.equals(intent.getAction())) {
+            // Manual lock is authenticated and direction-checked, even if ordinary quick controls allow toggling.
+            if (!manualAllowed.getAsBoolean() || pending.manualSeq != app.actions.nonProximityDispatchSeq()
+                    || !pending.matchesSettings(app.carAudioForVehicle(pending.vehicleId))
+                    || carAudio.connected() || bleReturned(pending, now) || app.washMode.blocked()
+                    || arbiter.home() || automationBlockedByEnvironment(app) || app.widgets == null
+                    || app.widgets.primary() == null || isVehicleDriving(app.widgets, System.currentTimeMillis(), true)
+                    || !pending.doorsStillClear(app.widgets.departureDoors(System.currentTimeMillis()))) {
+                app.note("通知上锁", "离车条件或门盖状态已变化，请确认车况", true);
+            } else {
+                var result = lock.get();
+                boolean done = "dispatched".equals(result.state()) || "satisfied".equals(result.state());
+                if (done || "unknown".equals(result.state())) {
+                    skipDeparture(engine, now);
+                    if (done) engine.onLocalLockTriggered();
+                }
+                app.note("通知上锁", result.note(), !done);
+            }
+        }
+        if (onDepartureChanged != null) onDepartureChanged.run();
     }
 
     String carAudioBindingDetailLine(String configuredCarAudioAddress) {
@@ -842,7 +906,8 @@ final class ProximityMonitorRuntime {
     }
 
     static boolean isLiveIslandAction(String action) {
-        return GalaxyLiveIsland.CONTROL.equals(action)
+        return GalaxyLiveIsland.isDepartureAction(action)
+                || GalaxyLiveIsland.CONTROL.equals(action)
                 || GalaxyLiveIsland.WASH.equals(action)
                 || GalaxyLiveIsland.DISMISS.equals(action);
     }

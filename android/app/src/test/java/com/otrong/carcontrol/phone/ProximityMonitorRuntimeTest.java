@@ -220,7 +220,7 @@ public final class ProximityMonitorRuntimeTest {
         runtime.beginCarAudioRefresh();
         assertTrue(runtime.carAudioRefreshInFlight());
         assertFalse(runtime.canStartCarAudioRefresh());
-        runtime.finishCarAudioRefresh(false);
+        runtime.finishCarAudioRefresh();
         assertFalse(runtime.carAudioRefreshInFlight());
         assertFalse(runtime.canStartCarAudioRefresh());
         runtime.clearCarAudioDeparture();

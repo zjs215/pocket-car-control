@@ -26,7 +26,7 @@ final class DepartureWalkDetector {
     static final class WalkCadenceTracker {
         private final long start;
         private final ArrayDeque<Long> steps = new ArrayDeque<>();
-        private long lastSample = -1, lastPeak = -1, segmentStart = -1, peakTime = -1;
+        private long lastSample = -1, lastPeak = -1, lastRawPeak = -1, segmentStart = -1, peakTime = -1;
         private int continuous;
         private float peak, valley;
 
@@ -52,12 +52,16 @@ final class DepartureWalkDetector {
         }
 
         void onHardwareStep(long at) {
-            if (at < start || at <= lastPeak || at - start >= MAX_OBSERVE_WINDOW_MS) return;
+            if (at < start || at <= lastRawPeak || at - start >= MAX_OBSERVE_WINDOW_MS) return;
+            // Compare raw peaks too. Otherwise sustained 200 ms shaking aliases to 400 ms walking.
+            long rawGap = at - lastRawPeak;
+            boolean spike = lastRawPeak >= 0 && rawGap < 320L;
+            lastRawPeak = at;
+            if (spike) return;
             long previous = lastPeak;
             lastPeak = at;
             long dt = at - previous;
-            // Measure against the last raw peak too. Otherwise 200 ms shaking aliases to 400 ms walking.
-            if (previous < 0 || dt < 320L || dt > 1_100L) {
+            if (previous < 0 || dt > 1_100L) {
                 continuous = 1;
                 segmentStart = at;
                 return;
@@ -162,7 +166,12 @@ final class DepartureWalkDetector {
             if (listener != this || confirmed || event.values.length < 3) return;
             long at = event.timestamp / 1_000_000L;
             long now = SystemClock.elapsedRealtime();
-            if (at < since || at <= last || at > now || now - startedAt >= MAX_OBSERVE_WINDOW_MS) return;
+            if (now - startedAt >= MAX_OBSERVE_WINDOW_MS) {
+                unregister();
+                changed.run();
+                return;
+            }
+            if (at < since || at <= last || at > now) return;
             for (int i = 0; i < 3; i++) if (!Float.isFinite(event.values[i])) return;
             if (last < 0L) {
                 if (now - since >= FIRST_FRAME_TIMEOUT_MS) return;

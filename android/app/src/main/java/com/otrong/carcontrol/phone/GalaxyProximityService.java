@@ -186,7 +186,14 @@ public final class GalaxyProximityService extends Service {
                 stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
-            if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
+            if (GalaxyLiveIsland.isDepartureAction(intent.getAction())) {
+                if (proximity != null && proximity.current(session) && proximity.nearQuickNoticeEnabled()) {
+                    runtime.handleDepartureAction(app, engine, liveIsland, intent, session,
+                            () -> !isPhoneLocked() && proximity.enabled(ControlDirection.LOCK) && selected != null && selected == proximity.binding()
+                                && signatureState() == GalaxyProximity.SignatureState.MATCHED,
+                            () -> app.actions.executeGalaxyQuickNoticeControl(selected, ControlDirection.LOCK, true));
+                }
+            } else if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
                 if (proximity != null && proximity.current(session) && liveIsland.dismiss(this, intent, session)) {
                     proximity.setNoticeDismissed(true);
                     hideQuickControlNotice();
@@ -710,6 +717,7 @@ public final class GalaxyProximityService extends Service {
             hideQuickControlNotice();
             return;
         }
+        if (liveIsland.updateDeparture(this, "银河", session, runtime.departure())) return;
         GalaxyProximityPolicy signal = noticeSignal(unlock, lock);
         boolean fresh = sampleFresh(lastEvaluatedAt) && signal.hasFreshSample(lastEvaluatedAt)
                 && signal.signalBand() != null
@@ -1134,7 +1142,7 @@ public final class GalaxyProximityService extends Service {
             connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
             approachReaccelerated = true;
         }
-        runtime.observeBleNearForCarAudio(rssi, engine.farDbm(), at);
+        runtime.observeVerifiedKeySample(engine, rssi, at);
         if (runtime.arbiter.home()) return;
         quickNoticeRssi.receive(rssi, at, now);
         if (washPhase == GalaxyWashMode.WAIT_FOR_EXIT && at >= washSampleFloor && quickNoticeRssi.sustainedFarAt(now)) {
@@ -1810,13 +1818,13 @@ public final class GalaxyProximityService extends Service {
             evaluateDepartureAssist(lastEvaluatedAt, lock, cardState);
             if (!proximity.current(session)) return;
             if (runtime.hasKeyDisconnect()) {
-                showStatus("离开自动上锁 · 正在复核断开前车锁");
+                showStatus(runtime.pendingDepartureStatus());
             } else if (runtime.cabin.saving()) {
                 showStatus(runtime.cabin.status());
             } else if (lock && runtime.suppressesAutoLockForInCabinAudio()) {
                 showStatus(ProximityMonitorRuntime.CAR_AUDIO_IN_CABIN_STATUS);
             } else if (lock && runtime.hasPendingCarAudioDeparture()) {
-                showStatus(ProximityMonitorRuntime.CAR_AUDIO_DISCONNECTED_VERIFYING_STATUS);
+                showStatus(runtime.pendingDepartureStatus());
             } else {
                 showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock));
             }
@@ -2179,10 +2187,9 @@ public final class GalaxyProximityService extends Service {
                                                  GalaxyProximity.SignatureState cardState) {
         PowerOffDepartureGuard guard = runtime.departure();
         if (guard == null) return;
-        switch (runtime.evaluateDeparture(app, now)) {
+        switch (runtime.evaluateDeparture(app, engine, now)) {
             case NONE, WAIT_FOR_GRACE, WAIT_WALK_AWAY, DEFERRED_DOOR_AJAR, ABANDON -> { return; }
             case HANDOFF_TO_BLE_NEAR -> {
-                runtime.handOffDeparture(engine, now);
                 app.note("离车保护", "检测到银河钥匙仍在近场，交由近距远离测距接管上锁", false);
             }
             case TRIGGER_DEPARTURE_LOCK -> {
@@ -2209,7 +2216,7 @@ public final class GalaxyProximityService extends Service {
                         runtime.beginCarAudioRefresh();
                         app.actions.refresh((state, note) -> {
                             if (runtime.departure() != guard) return;
-                            runtime.finishCarAudioRefresh("refreshed".equals(state));
+                            runtime.finishCarAudioRefresh();
                             lastWidgetLockReadAtMs = 0L;
                             if (proximity != null && proximity.current(session)) requestEvaluation();
                         });

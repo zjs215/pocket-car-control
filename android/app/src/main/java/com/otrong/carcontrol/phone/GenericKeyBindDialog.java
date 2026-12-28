@@ -167,6 +167,13 @@ final class GenericKeyBindDialog {
         confirmedAddresses = existing.confirmedAddresses();
         selectedCarAudioAddress = existing.carAudioAddress();
         selectedCarAudioName = existing.carAudioName();
+        String vehicleId = app.activeVehicleId();
+        TopHeaderAndCarAudioPolicy.CarAudioBinding audio = app.carAudioForVehicle(vehicleId);
+        if (selectedCarAudioAddress.isEmpty() && audio.isBound()) {
+            selectedCarAudioAddress = audio.address();
+            selectedCarAudioName = audio.name();
+        }
+        CarAudioDeparturePicker departurePicker = new CarAudioDeparturePicker(dialogs, vehicleId, audio);
 
         LinearLayout content = column();
 
@@ -245,6 +252,8 @@ final class GenericKeyBindDialog {
         clearParams.setMarginStart(dp(8));
         audioActions.addView(clearAudioButton, clearParams);
         add(audioCard, audioActions, 8);
+        View departureOptions = departurePicker.build();
+        add(audioCard, departureOptions, 12);
         add(content, audioCard, 8);
 
         Runnable updateRulePreview = () -> {
@@ -293,6 +302,7 @@ final class GenericKeyBindDialog {
                 }
             }
 
+            departureOptions.setVisibility(selectedCarAudioAddress.isEmpty() ? View.GONE : View.VISIBLE);
             if (selectedCarAudioAddress.isEmpty()) {
                 audioSummary.setText("当前关联：未关联（仅按无感钥匙距离判断）");
                 clearAudioButton.setVisibility(View.GONE);
@@ -427,9 +437,9 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, "请填写至少 2 个字符的蓝牙名称/前缀，或填写有效 MAC 地址", Toast.LENGTH_LONG).show();
                     return;
                 }
-                if (app.brand != expectedBrand) {
+                if (app.brand != expectedBrand || !departurePicker.current(app)) {
                     stopLiveScan();
-                    Toast.makeText(activity, "当前品牌已切换，已停止扫描，请重新打开配置", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, "当前车辆已切换，请重新打开配置", Toast.LENGTH_LONG).show();
                     dialog.dismiss();
                     return;
                 }
@@ -451,6 +461,7 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
                     return;
                 }
+                if (draft.hasCarAudio()) departurePicker.save(app);
                 String notice = (app.brand == BrandConfig.GALAXY && app.loadedCarKey() != null)
                         ? app.loadedCarKey().status()
                         : (app.brand == BrandConfig.LYNKCO ? app.lynkKey.status() : app.genericKey.status());

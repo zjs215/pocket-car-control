@@ -178,7 +178,7 @@ public final class CabinPowerPolicyTest {
         runtime.beginCarAudioRefresh();
         runtime.updateCabinPower(STABLE, engine, null, wall -> unlocked, false, false, true);
         assertFalse(runtime.cabin.saving());
-        runtime.finishCarAudioRefresh(true);
+        runtime.finishCarAudioRefresh();
         runtime.updateCabinPower(STABLE, engine, null, wall -> unlocked, false, false, true);
         assertTrue(runtime.cabin.paused());
         runtime.updateCabinPower(STABLE, engine, null, wall -> GalaxyKeyLockDeliveryPolicy.LockEvidence.CONFLICT,

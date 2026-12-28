@@ -196,7 +196,14 @@ public final class LynkKeyService extends Service {
                 if (run == null) stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
-            if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
+            if (GalaxyLiveIsland.isDepartureAction(intent.getAction())) {
+                if (app.lynkKey.current(run) && app.lynkKey.nearQuickNoticeEnabled()) {
+                    runtime.handleDepartureAction(app, engine, liveIsland, intent, run.id(),
+                            () -> !isPhoneLocked() && run.lock() && app.lynkKey.cardState() == LynkKeyAutomation.CardState.READY
+                                && app.lynkKey.verifiedAddress(run.address()),
+                            () -> app.actions.executeLynkQuickNoticeControl(run, ControlDirection.LOCK, true));
+                }
+            } else if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
                 if (liveIsland.dismiss(this, intent, run.id())) {
                     app.lynkKey.setNoticeDismissed(true);
                     hideQuickControlNotice();
@@ -547,7 +554,7 @@ public final class LynkKeyService extends Service {
                 connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
                 scheduleNow();
             }
-            runtime.observeBleNearForCarAudio(rssi, engine.farDbm(), at);
+            runtime.observeVerifiedKeySample(engine, rssi, at);
             if (runtime.arbiter.home()) return;
             receiveQuickNoticeSample(CONNECTION, rssi, at, now);
                 if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
@@ -596,7 +603,7 @@ public final class LynkKeyService extends Service {
         broadcastDistanceSampleAt = sample.atElapsedMs();
         if (window.phase() == KeyRangingWindow.Phase.ACTIVE && run.address().equals(sample.address())
                 && app.lynkKey.verifiedAddress(run.address())) {
-            runtime.observeBleNearForCarAudio(sample.rssi(), engine.farDbm(), sample.atElapsedMs());
+            runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());
             runtime.arbiter.sample("BEACON", sample.rssi(), choice == null ? GalaxyUnlockProfiles.DEFAULT_DBM : choice.dbm(),
                     sample.atElapsedMs(), now);
         }
@@ -1005,7 +1012,7 @@ public final class LynkKeyService extends Service {
                 status += "\n" + BluetoothKeyDisplay.distanceStatus(display, now, false, unlockInWindow);
             }
         } else if (run.lock() && runtime.hasPendingCarAudioDeparture()) {
-            status = ProximityMonitorRuntime.CAR_AUDIO_DISCONNECTED_VERIFYING_STATUS;
+            status = runtime.pendingDepartureStatus();
         } else if (fresh) {
             status = BluetoothKeyDisplay.distanceStatus(display, now, run.lock(), unlockInWindow);
         } else if (sameVehicle) {
@@ -1101,11 +1108,13 @@ public final class LynkKeyService extends Service {
         var cardState = app.lynkKey.cardState();
         if (!app.lynkKey.nearQuickNoticeEnabled() || app.lynkKey.noticeDismissed()
                 || runtime.chargingPaused() || runtime.environmentPaused()
-                || cardState != LynkKeyAutomation.CardState.READY
+                || (cardState != LynkKeyAutomation.CardState.READY
+                    && !(runtime.departure() != null && awaitingSameCardRefresh(cardState)))
                 || !app.lynkKey.verifiedAddress(run.address())) {
             hideQuickControlNotice();
             return;
         }
+        if (liveIsland.updateDeparture(this, "领克", run.id(), runtime.departure())) return;
         GalaxyProximityPolicy signal = noticeSignal(display, unlockInWindow, run.lock());
         boolean fresh = hasSample && signal.hasFreshSample(now)
                 && signal.signalBand() != null
@@ -1447,10 +1456,9 @@ public final class LynkKeyService extends Service {
     private void evaluateDepartureAssist(long now) {
         PowerOffDepartureGuard guard = runtime.departure();
         if (guard == null) return;
-        switch (runtime.evaluateDeparture(app, now)) {
+        switch (runtime.evaluateDeparture(app, engine, now)) {
             case NONE, WAIT_FOR_GRACE, WAIT_WALK_AWAY, DEFERRED_DOOR_AJAR, ABANDON -> { return; }
             case HANDOFF_TO_BLE_NEAR -> {
-                runtime.handOffDeparture(engine, now);
                 app.appendEvent("离车保护", "检测到领克钥匙仍在近场，交由近距远离测距接管上锁", false);
             }
             case TRIGGER_DEPARTURE_LOCK -> {
@@ -1502,7 +1510,7 @@ public final class LynkKeyService extends Service {
                         runtime.beginCarAudioRefresh();
                         app.actions.refresh((state, note) -> {
                             if (runtime.departure() != guard) return;
-                            runtime.finishCarAudioRefresh("refreshed".equals(state));
+                            runtime.finishCarAudioRefresh();
                             if (app.lynkKey.current(requestedRun) && run == requestedRun) scheduleNow();
                         });
                     }

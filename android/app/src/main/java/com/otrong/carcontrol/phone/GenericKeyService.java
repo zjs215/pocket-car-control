@@ -216,7 +216,13 @@ public final class GenericKeyService extends Service {
                 if (run == null) stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
-            if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
+            if (GalaxyLiveIsland.isDepartureAction(intent.getAction())) {
+                if (app.genericKey.current(run) && app.genericKey.nearQuickNoticeEnabled()) {
+                    runtime.handleDepartureAction(app, engine, liveIsland, intent, run.id(),
+                            () -> !isPhoneLocked() && run.lock() && app.genericKey.cardState() == GenericKeyAutomation.CardState.READY,
+                            () -> app.actions.executeGenericQuickNoticeControl(run, ControlDirection.LOCK, true));
+                }
+            } else if (GalaxyLiveIsland.DISMISS.equals(intent.getAction())) {
                 if (liveIsland.dismiss(this, intent, run.id())) {
                     app.genericKey.setNoticeDismissed(true);
                     hideQuickControlNotice();
@@ -933,7 +939,7 @@ public final class GenericKeyService extends Service {
                 connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
                 scheduleNow();
             }
-            runtime.observeBleNearForCarAudio(sample.rssi(), engine.farDbm(), sample.atElapsedMs());
+            runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());
             if (sample.rssi() > engine.farDbm() + 3) {
                 probePolicy.onApproachSignalObserved();
                 if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
@@ -1399,10 +1405,9 @@ public final class GenericKeyService extends Service {
     private void evaluateDepartureAssist(long now) {
         PowerOffDepartureGuard guard = runtime.departure();
         if (guard == null) return;
-        switch (runtime.evaluateDeparture(app, now)) {
+        switch (runtime.evaluateDeparture(app, engine, now)) {
             case NONE, WAIT_FOR_GRACE, WAIT_WALK_AWAY, DEFERRED_DOOR_AJAR, ABANDON -> { return; }
             case HANDOFF_TO_BLE_NEAR -> {
-                runtime.handOffDeparture(engine, now);
                 app.appendEvent("离车保护", "检测到无感钥匙仍在近场，交由近距远离测距接管上锁", false);
             }
             case TRIGGER_DEPARTURE_LOCK -> {
@@ -1459,7 +1464,7 @@ public final class GenericKeyService extends Service {
                         runtime.beginCarAudioRefresh();
                         app.actions.refresh((state, note) -> {
                             if (runtime.departure() != guard) return;
-                            runtime.finishCarAudioRefresh("refreshed".equals(state));
+                            runtime.finishCarAudioRefresh();
                             if (app.genericKey.current(requestedRun) && run == requestedRun) scheduleNow();
                         });
                     }
@@ -1507,7 +1512,7 @@ public final class GenericKeyService extends Service {
                 status += "\n" + BluetoothKeyDisplay.distanceStatus(engine, now, false, unlockInWindow);
             }
         } else if (runtime.hasPendingCarAudioDeparture()) {
-            status = ProximityMonitorRuntime.CAR_AUDIO_DISCONNECTED_VERIFYING_STATUS;
+            status = runtime.pendingDepartureStatus();
         } else if (fresh) {
             status = BluetoothKeyDisplay.distanceStatus(engine, now, run.lock(), unlockInWindow);
         } else if (gattConnected) {
@@ -1580,10 +1585,12 @@ public final class GenericKeyService extends Service {
         var cardState = app.genericKey.cardState();
         if (!app.genericKey.nearQuickNoticeEnabled() || app.genericKey.noticeDismissed()
                 || runtime.chargingPaused() || runtime.environmentPaused()
-                || cardState != GenericKeyAutomation.CardState.READY) {
+                || (cardState != GenericKeyAutomation.CardState.READY
+                    && !(runtime.departure() != null && awaitingSameCardRefresh(cardState)))) {
             hideQuickControlNotice();
             return;
         }
+        if (liveIsland.updateDeparture(this, currentBrandLabel(), run.id(), runtime.departure())) return;
         GalaxyProximityPolicy signal = noticeSignal(unlockInWindow, run.lock());
         boolean fresh = engine.sampleFresh(now) && signal.hasFreshSample(now)
                 && signal.signalBand() != null
