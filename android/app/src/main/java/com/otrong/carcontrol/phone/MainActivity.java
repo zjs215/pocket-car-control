@@ -115,7 +115,7 @@ public final class MainActivity extends Activity {
     private TextView standaloneAntiCrossoverBanner;
     private boolean pendingAddNewVehicleFromGarage;
     private static volatile boolean pendingPostRecreateSwitchPrompt;
-    private KeepAliveScrollView homeScroll;
+    private CockpitPullRefreshScrollView homeScroll;
     private MiuixThreeTabDeck tabDeck;
     private ScrollView seamlessTabScroll;
     private LinearLayout seamlessTabScreen;
@@ -942,7 +942,18 @@ public final class MainActivity extends Activity {
         homeFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         sceneLayer.addView(homeFade, new FrameLayout.LayoutParams(-1, dp(248), Gravity.TOP));
 
-        KeepAliveScrollView scroll = new KeepAliveScrollView(this);
+        CockpitPullRefreshScrollView scroll = new CockpitPullRefreshScrollView(
+                this,
+                ui,
+                this::resolveCockpitPullAvailability,
+                () -> cockpitCard != null && cockpitCard.isRefreshSpinning(),
+                this::refreshCockpitReading,
+                () -> {
+                    if (demoCockpit != null && demoCockpit.isInlineActive()) {
+                        demoCockpit.triggerManualRefresh();
+                    }
+                },
+                this::invalidateGlassChrome);
         homeScroll = scroll;
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -978,6 +989,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout screen = column();
         scroll.addView(screen, new ScrollView.LayoutParams(-1, -2));
+        scroll.bindContentView(screen);
 
         tabDeck = new MiuixThreeTabDeck(
                 this,
@@ -1235,6 +1247,11 @@ public final class MainActivity extends Activity {
                 this::showFleetVehicleManageDialog,
                 this::handleAntiCrossoverInteraction,
                 () -> vehicleGarage.showGarageManagerDialog());
+        cockpitCard.setOnRefreshStateChangedListener(state -> {
+            if (homeScroll != null) {
+                homeScroll.onCockpitRefreshStateChanged(state);
+            }
+        });
         xiaomiRearStagePage = new XiaomiRearStagePageView(
                 this,
                 ui,
@@ -1588,6 +1605,9 @@ public final class MainActivity extends Activity {
         if (this.activeHomeTab != target) {
             this.activeHomeTab = target;
             HomeLayoutMode.saveActiveTab(homeDisplay, target);
+            if (target != HomeLayoutMode.Tab.COCKPIT && homeScroll != null) {
+                homeScroll.resetPullStateImmediate();
+            }
             if (target != HomeLayoutMode.Tab.SEAMLESS) {
                 bluetoothKeySection.setVisitingFromNotification(false);
             }
@@ -2218,53 +2238,32 @@ public final class MainActivity extends Activity {
         syncDedicatedTabTopMargins();
     }
 
-    /**
-     * ScrollView hosting {@code cockpitStage} and {@code KeepAliveWidgetContainer}.
-     * Never transitions to {@code View.GONE} or {@code View.INVISIBLE} when another tab is active,
-     * preserving live {@code AppWidgetHostView} layout bounds and {@code RemoteViews} updates.
-     */
-    private static final class KeepAliveScrollView extends ScrollView {
-        private boolean ghostKeepAlive;
-
-        KeepAliveScrollView(android.content.Context context) {
-            super(context);
-        }
-
-        void setGhostKeepAlive(boolean ghost) {
-            if (this.ghostKeepAlive == ghost) return;
-            this.ghostKeepAlive = ghost;
-            setAlpha(ghost ? 0f : 1f);
-            setImportantForAccessibility(ghost
-                    ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            setDescendantFocusability(ghost
-                    ? ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                    : ViewGroup.FOCUS_AFTER_DESCENDANTS);
-            if (ghost) {
-                clearFocus();
-            }
-        }
-
-        @Override
-        public void draw(android.graphics.Canvas canvas) {
-            if (ghostKeepAlive && MiuixUiPrimitives.BackdropBlurView.isCapturingBackdrop()) {
-                return;
-            }
-            super.draw(canvas);
-        }
-
-        @Override
-        public boolean dispatchTouchEvent(MotionEvent ev) {
-            return !ghostKeepAlive && super.dispatchTouchEvent(ev);
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return ghostKeepAlive || super.onInterceptTouchEvent(ev);
-        }
+    private CockpitPullRefreshPolicy.Availability resolveCockpitPullAvailability() {
+        boolean needsBrand = app.needsBrandSelection();
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        boolean hasBoundCard = card != null;
+        boolean demoActive = !hasBoundCard && demoCockpit != null && demoCockpit.isInlineActive();
+        boolean readOnly = app.brand != null && app.brand.readOnly();
+        boolean manualRefreshSupported = hasBoundCard
+                && !readOnly
+                && (cockpitCard == null || cockpitCard.isManualRefreshSupported());
+        boolean refreshSpinning = hasBoundCard && cockpitCard != null && cockpitCard.isRefreshSpinning();
+        boolean controlBusy = externalControlBusy
+                || (app.actions != null && app.actions.controlPause() != ActionRouter.ControlPause.NONE);
+        return CockpitPullRefreshPolicy.resolveAvailability(
+                needsBrand,
+                readOnly,
+                hasBoundCard,
+                demoActive,
+                manualRefreshSupported,
+                refreshSpinning,
+                controlBusy);
     }
 
     private void setSettingsOpen(boolean open) {
+        if (open && homeScroll != null) {
+            homeScroll.resetPullStateImmediate();
+        }
         settingsOpen = open;
         updatePageVisibility();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
@@ -2279,6 +2278,9 @@ public final class MainActivity extends Activity {
     }
 
     private void setLedgerOpen(boolean open) {
+        if (open && homeScroll != null) {
+            homeScroll.resetPullStateImmediate();
+        }
         ledger.showPage(open);
         updatePageVisibility();
         updatePageBackCallback();
@@ -2286,6 +2288,9 @@ public final class MainActivity extends Activity {
     }
 
     private void onBrandCenterOpened() {
+        if (homeScroll != null) {
+            homeScroll.resetPullStateImmediate();
+        }
         updatePageVisibility();
         updatePageBackCallback();
         themeClock.refresh();
