@@ -7,10 +7,15 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 /**
  * Bidirectional deep-link contract, silent {@code ContentProvider} wear-install status sync,
- * button label policy, and post-install handshake verification state machine connecting the phone
- * companion app ({@code 口袋车控}) with {@code 车控安装助手}.
+ * preview/stable channel telemetry sync, button label policy, and post-install handshake
+ * verification state machine connecting the phone companion app ({@code 口袋车控}) with
+ * {@code 车控安装助手}.
  */
 final class WearInstallerLink {
     static final String EXTRA_TARGET_TAB = "com.otrong.carcontrol.installer.EXTRA_TARGET_TAB";
@@ -37,6 +42,14 @@ final class WearInstallerLink {
     static final String KEY_STATUS_LITE = "lite";
     static final String KEY_STATUS_DEVICE_LABEL = "deviceLabel";
     static final String KEY_STATUS_INSTALLED_AT_MS = "installedAtMs";
+    static final String KEY_STATUS_CHANNEL = "channel";
+    static final String KEY_STATUS_RELEASE_TAG = "releaseTag";
+    static final String KEY_STATUS_PHONE_CHANNEL = "phoneChannel";
+    static final String KEY_STATUS_PHONE_RELEASE_TAG = "phoneReleaseTag";
+    static final String KEY_STATUS_PHONE_INSTALLED_AT_MS = "phoneInstalledAtMs";
+
+    static final String CHANNEL_STABLE = "stable";
+    static final String CHANNEL_PREVIEW = "preview";
 
     record HandshakeSession(String targetHint, String expectedVersion, String deviceLabel,
                             long installedAtMs, boolean lite) {}
@@ -51,7 +64,55 @@ final class WearInstallerLink {
             String deviceLabel,
             long installedAtMs) {}
 
+    record InstallerChannelSnapshot(
+            String phoneChannel,
+            String phoneReleaseTag,
+            long phoneInstalledAtMs,
+            String wearChannel,
+            String wearReleaseTag,
+            long wearInstalledAtMs) {
+
+        static final InstallerChannelSnapshot DEFAULT_STABLE = new InstallerChannelSnapshot(
+                CHANNEL_STABLE, "", 0L, CHANNEL_STABLE, "", 0L);
+
+        InstallerChannelSnapshot {
+            phoneChannel = normalizeChannelKey(phoneChannel);
+            phoneReleaseTag = phoneReleaseTag == null ? "" : phoneReleaseTag.trim();
+            phoneInstalledAtMs = Math.max(0L, phoneInstalledAtMs);
+            wearChannel = normalizeChannelKey(wearChannel);
+            wearReleaseTag = wearReleaseTag == null ? "" : wearReleaseTag.trim();
+            wearInstalledAtMs = Math.max(0L, wearInstalledAtMs);
+        }
+
+        boolean hasPreviewTrack() {
+            return CHANNEL_PREVIEW.equals(phoneChannel) || CHANNEL_PREVIEW.equals(wearChannel);
+        }
+
+        String formatDiagnosticSummary() {
+            if (!hasPreviewTrack()) {
+                if (!phoneReleaseTag.isEmpty()) {
+                    return CHANNEL_STABLE + "(" + phoneReleaseTag + ")";
+                }
+                return CHANNEL_STABLE;
+            }
+            List<String> tags = new ArrayList<>(2);
+            if (CHANNEL_PREVIEW.equals(phoneChannel)) {
+                tags.add(phoneReleaseTag.isEmpty() ? "phone:preview" : phoneReleaseTag);
+            }
+            if (CHANNEL_PREVIEW.equals(wearChannel)) {
+                tags.add(wearReleaseTag.isEmpty() ? "wear:preview" : wearReleaseTag);
+            }
+            return CHANNEL_PREVIEW + "(" + String.join(",", tags) + ")";
+        }
+    }
+
     private WearInstallerLink() {}
+
+    static String normalizeChannelKey(String raw) {
+        if (raw == null) return CHANNEL_STABLE;
+        String cleaned = raw.trim().toLowerCase(Locale.ROOT);
+        return CHANNEL_PREVIEW.equals(cleaned) ? CHANNEL_PREVIEW : CHANNEL_STABLE;
+    }
 
     static boolean supportsInstallerHelper(WearDeviceMode mode) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
@@ -128,6 +189,22 @@ final class WearInstallerLink {
                 Math.max(0L, installedAtMs));
     }
 
+    static InstallerChannelSnapshot parseInstallerChannelSnapshot(
+            String phoneChannel,
+            String phoneReleaseTag,
+            long phoneInstalledAtMs,
+            String wearChannel,
+            String wearReleaseTag,
+            long wearInstalledAtMs) {
+        return new InstallerChannelSnapshot(
+                phoneChannel,
+                phoneReleaseTag,
+                phoneInstalledAtMs,
+                wearChannel,
+                wearReleaseTag,
+                wearInstalledAtMs);
+    }
+
     static InstallerWearStatus queryInstallerWearStatus(Context context) {
         if (context == null) return null;
         try {
@@ -147,6 +224,31 @@ final class WearInstallerLink {
             // Older installer without WearInstallStatusProvider or installer not installed.
             return null;
         }
+    }
+
+    static InstallerChannelSnapshot queryInstallerChannelSnapshot(Context context) {
+        if (context == null) return InstallerChannelSnapshot.DEFAULT_STABLE;
+        try {
+            Bundle reply = context.getContentResolver().call(
+                    Uri.parse("content://" + INSTALLER_WEAR_STATUS_AUTHORITY),
+                    METHOD_GET_LAST_WEAR_INSTALL,
+                    null,
+                    null);
+            if (reply == null) return InstallerChannelSnapshot.DEFAULT_STABLE;
+            return parseInstallerChannelSnapshot(
+                    reply.getString(KEY_STATUS_PHONE_CHANNEL, CHANNEL_STABLE),
+                    reply.getString(KEY_STATUS_PHONE_RELEASE_TAG, ""),
+                    reply.getLong(KEY_STATUS_PHONE_INSTALLED_AT_MS, 0L),
+                    reply.getString(KEY_STATUS_CHANNEL, CHANNEL_STABLE),
+                    reply.getString(KEY_STATUS_RELEASE_TAG, ""),
+                    reply.getLong(KEY_STATUS_INSTALLED_AT_MS, 0L));
+        } catch (RuntimeException unavailable) {
+            return InstallerChannelSnapshot.DEFAULT_STABLE;
+        }
+    }
+
+    static String queryInstallerDiagnosticChannelSummary(Context context) {
+        return queryInstallerChannelSnapshot(context).formatDiagnosticSummary();
     }
 
     static WearDeviceMode reconcileModeAfterInstall(WearDeviceMode currentMode, String installedTargetHint) {
