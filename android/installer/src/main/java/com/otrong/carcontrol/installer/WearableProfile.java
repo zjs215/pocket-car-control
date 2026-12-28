@@ -22,7 +22,6 @@ enum WearableProfile {
     WATCH_S4(R.string.watch_s4, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     WATCH_S5(R.string.watch_s5, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, true, true),
     WATCH_H1(R.string.watch_h1, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
-    REDMI_WATCH_4(R.string.redmi_watch_4, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     REDMI_WATCH_5(R.string.redmi_watch_5, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     REDMI_WATCH_6(R.string.redmi_watch_6, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
     VELA_WATCH(R.string.vela_watch, InstallTarget.BAND, Category.VELA_FULL_DEFAULT, false, false),
@@ -77,6 +76,8 @@ enum WearableProfile {
             "(?:^|[^a-z0-9])sm-r(?:3[0-9]{2}|500|8[0-5][0-9])[0-9a-z]*(?![a-z0-9])");
     private static final Pattern TICWATCH_WEAR_OS_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])wh1[12]0[0-9]{2}(?![a-z0-9])");
+    private static final Pattern REDMI_WATCH_4_HW_CODE = Pattern.compile(
+            "(?:^|[^a-z0-9])m231[45]w1(?![0-9a-z])");
 
     private static final Pattern EMBEDDED_BAND_10_PRO =
             Pattern.compile(".*" + BAND_PREFIX + "10pro(?![0-9a-z]).*");
@@ -196,9 +197,9 @@ enum WearableProfile {
         return target.isRpk() && !noQuickAppLimit;
     }
 
-    /** First-generation Xiaomi SPP quick-app devices (Band 8 Pro, REDMI Watch 4, Watch H1) use SPP V1 + AES-CCM. */
+    /** First-generation Xiaomi SPP quick-app devices (Band 8 Pro, Watch H1) use SPP V1 + AES-CCM. */
     boolean prefersV1Spp() {
-        return this == BAND_8_PRO || this == REDMI_WATCH_4 || this == WATCH_H1;
+        return this == BAND_8_PRO || this == WATCH_H1;
     }
 
     /** Generic RPK selections probe Vela V2 first and fall back to Xiaomi SPP V1 if V2 session init times out. */
@@ -236,7 +237,6 @@ enum WearableProfile {
         while (matcher.find()) {
             String code = matcher.group();
             if (code.startsWith("lchz.watch.m67")) return BAND_8_PRO;
-            if (code.startsWith("lchz.watch.n65")) return REDMI_WATCH_4;
             if (code.startsWith("mijia.watch.n60")) return WATCH_H1;
             if (code.startsWith("miwear.watch.p67")) return BAND_10_PRO;
             if (code.startsWith("miwear.watch.n67")) return BAND_9_PRO;
@@ -275,31 +275,34 @@ enum WearableProfile {
                     "三星穿戴仅支持搭载 Wear OS 的 Galaxy Watch4 / 5 / 6 / 7 / 8 / Ultra / FE 系列。"
                             + STANDALONE_PHONE_HINT);
         }
+        if (lower.contains("lchz.watch.n65") || REDMI_WATCH_4_HW_CODE.matcher(lower).find()) {
+            return redmiWatch4UnsupportedInfo();
+        }
         if (lower.contains("miwear.watch.m66")
                 || lower.contains("hqbd3.watch.l67")
                 || lower.contains("hmpace.watch.l66")) {
             return new UnsupportedInfo(
                     "属于轻智能 RTOS 固件，硬件不含快应用引擎，无法安装任何第三方 RPK。",
-                    "可替代方向：C 类（手环 8 Pro、9 Pro、9/10/11 全系）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5、手环 10 Pro）。"
+                    "可替代方向：C 类（手环 8 Pro、9 Pro、9/10/11 全系）或 B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5、手环 10 Pro）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (lower.contains("mijia.watch.l61")) {
             return new UnsupportedInfo(
                     "仅支持官方应用商店，无法侧载或蓝牙直装口袋车控第三方包。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、三星 Galaxy Watch4+、小米 Watch 5/6、TicWatch、华为 WATCH 3/4）。"
+                    "可替代方向：B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、三星 Galaxy Watch4+、小米 Watch 5/6、TicWatch、华为 WATCH 3/4）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (lower.contains("miwear.watch.q65a")) {
             return new UnsupportedInfo(
                     "Active / Lite / 活力版入门款不含完整快应用直装支持，无法安装口袋车控表端。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、手环 10 Pro）或 C 类（手环 8 Pro、9 Pro、9/10/11 全系）。"
+                    "可替代方向：B 类（REDMI Watch 5/6、手环 10 Pro）或 C 类（手环 8 Pro、9 Pro、9/10/11 全系）。"
                             + STANDALONE_PHONE_HINT);
         }
         String rawNormalized = normalizeBluetoothName(text);
         if (EMBEDDED_WATCH_2019.matcher(rawNormalized).matches()) {
             return new UnsupportedInfo(
                     "2019 老款小米手表系统与连接协议过旧，不支持口袋车控表端。",
-                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表、三星 Galaxy Watch4+、TicWatch）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
+                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表、三星 Galaxy Watch4+、TicWatch）或 B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5）。"
                             + STANDALONE_PHONE_HINT);
         }
         String normalized = normalizeWithoutBtHexSuffix(text);
@@ -338,39 +341,49 @@ enum WearableProfile {
                     "华为穿戴仅支持 WATCH 3 / 4 数字系列（HarmonyOS 2–4 双框架，配安卓或未升 NEXT 的鸿蒙 2–4 手机）。"
                             + STANDALONE_PHONE_HINT);
         }
+        if (EMBEDDED_REDMI_WATCH_4.matcher(normalized).matches()) {
+            return redmiWatch4UnsupportedInfo();
+        }
         if (EMBEDDED_STORE_ONLY.matcher(normalized).matches()) {
             return new UnsupportedInfo(
                     "仅支持官方应用商店，无法侧载或蓝牙直装口袋车控第三方包。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、三星 Galaxy Watch4+、小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
+                    "可替代方向：B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5）或 A 类（OPPO/一加全智能表、三星 Galaxy Watch4+、小米 Watch 5/6、华为 WATCH 3/4 鸿蒙 2–4）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_WATCH_2019.matcher(normalized).matches()
                 || normalized.equals("小米手表") || normalized.equals("miwatch")) {
             return new UnsupportedInfo(
                     "2019 老款小米手表系统与连接协议过旧，不支持口袋车控表端。",
-                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表、三星 Galaxy Watch4+、华为 WATCH 3/4 鸿蒙 2–4）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5）。"
+                    "可替代方向：A 类（小米 Watch 5/6、OPPO/一加全智能表、三星 Galaxy Watch4+、华为 WATCH 3/4 鸿蒙 2–4）或 B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_ACTIVE_LITE.matcher(normalized).matches()
                 && !normalized.contains("galaxy") && !normalized.contains("三星") && !normalized.contains("samsung")) {
             return new UnsupportedInfo(
                     "Active / Lite / Move / 活力版 / 青春版入门款不含完整快应用引擎，无法安装口袋车控表端。",
-                    "可替代方向：B 类（REDMI Watch 4/5/6、手环 10 Pro）或 C 类（手环 8 Pro、9 Pro、9/10/11 全系）。"
+                    "可替代方向：B 类（REDMI Watch 5/6、手环 10 Pro）或 C 类（手环 8 Pro、9 Pro、9/10/11 全系）。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_REDMI_BAND_UNSUPPORTED.matcher(normalized).matches()) {
             return new UnsupportedInfo(
                     "REDMI 手环系列（含搭载轻量 Vela 系统但未内置快应用引擎的 REDMI 手环 3，以及 REDMI 手环 1 / 2）不支持安装第三方快应用 RPK。",
-                    "红米穿戴支持 REDMI Watch 4 / 5（含 eSIM）/ 6，手环支持小米手环 8 Pro–11 全系。"
+                    "红米穿戴支持 REDMI Watch 5（含 eSIM）/ 6，手环支持小米手环 8 Pro–11 全系。"
                             + STANDALONE_PHONE_HINT);
         }
         if (EMBEDDED_RTOS_UNSUPPORTED.matcher(normalized).matches()) {
             return new UnsupportedInfo(
                     "属于轻智能 RTOS 固件，硬件不含快应用引擎，无法安装任何第三方 RPK。",
-                    "可替代方向：C 类（手环 8 Pro、9 Pro、9/10/11 全系）或 B 类（REDMI Watch 4/5/6、小米 Watch S3/S4/S5、手环 10 Pro）。"
+                    "可替代方向：C 类（手环 8 Pro、9 Pro、9/10/11 全系）或 B 类（REDMI Watch 5/6、小米 Watch S3/S4/S5、手环 10 Pro）。"
                             + STANDALONE_PHONE_HINT);
         }
         return null;
+    }
+
+    private static UnsupportedInfo redmiWatch4UnsupportedInfo() {
+        return new UnsupportedInfo(
+                "REDMI Watch 4（lchz.watch.n65）虽内置快应用引擎且可刷入 RPK，但小米官方「小米运动健康」未向该机型开放 XMS 第三方应用跨端通信节点（始终返回空设备列表），无法与手机端同步车况或控车。",
+                "红米手表请选用 REDMI Watch 5（含 eSIM）/ 6；手环支持小米手环 8 Pro–11 全系，圆表支持小米 Watch S3 / S4 / S5。"
+                        + STANDALONE_PHONE_HINT);
     }
 
     static boolean isUnsupportedXiaomiRtos(String name, String model) {
@@ -449,13 +462,13 @@ enum WearableProfile {
                 || normalized.equals("红米手表") || normalized.equals("redmiwatch")
                 || normalized.equals("红米穿戴")) {
             return new DisambiguationHint(
-                    "红米（REDMI）穿戴支持：REDMI Watch 6、REDMI Watch 5 / 5 eSIM（Vela V2）与 REDMI Watch 4（内置 SPP V1 免解绑直装）均支持完整版 RPK；REDMI 手环 1–3（含无快应用引擎的 REDMI 手环 3）、REDMI Watch 1–3 及 Active / Lite / Move / 青春版不支持表端（可仅装手机端独立控车）。请选择你的型号：",
-                    Arrays.asList(REDMI_WATCH_6, REDMI_WATCH_5, REDMI_WATCH_4));
+                    "红米（REDMI）穿戴支持：REDMI Watch 6 与 REDMI Watch 5 / 5 eSIM（Vela V2）支持完整版 RPK；REDMI Watch 4（官方小米运动健康未开放第三方应用跨端通信节点）、REDMI 手环 1–3（含无快应用引擎的 REDMI 手环 3）、REDMI Watch 1–3 及 Active / Lite / Move / 青春版不支持表端（可仅装手机端独立控车）。请选择你的型号：",
+                    Arrays.asList(REDMI_WATCH_6, REDMI_WATCH_5));
         }
         if (normalized.contains("红米s4") || normalized.contains("redmis4")) {
             return new DisambiguationHint(
-                    "没有「红米 S4」这个型号，请确认你要安装哪一款：",
-                    Arrays.asList(REDMI_WATCH_4, WATCH_S4));
+                    "没有「红米 S4」这个型号：若为「小米 Watch S4」可点下方卡片安装完整版 RPK；若为「REDMI Watch 4」，因官方小米运动健康未开放第三方跨端通信节点暂不支持表端（可仅装手机端独立控车）。",
+                    Collections.singletonList(WATCH_S4));
         }
         if (normalized.equals("s5") || normalized.equals("小米s5")
                 || (normalized.contains("s5")
@@ -528,7 +541,6 @@ enum WearableProfile {
         if (normalized.matches("(xiaomi|小米)(watch|手表)s4" + SUFFIX)) return WATCH_S4;
         if (normalized.matches("(xiaomi|小米)(watch|手表)s5" + SUFFIX)) return WATCH_S5;
         if (normalized.matches("((xiaomi|小米)(watch|手表)h1e?|小米腕部心电血压记录仪)" + SUFFIX)) return WATCH_H1;
-        if (normalized.matches("(redmi|红米)(watch|手表)4" + SUFFIX)) return REDMI_WATCH_4;
         if (normalized.matches("(redmi|红米)(watch|手表)5" + SUFFIX)) return REDMI_WATCH_5;
         if (normalized.matches("(redmi|红米)(watch|手表)6" + SUFFIX)) return REDMI_WATCH_6;
         if (normalized.matches("((xiaomi|小米)(watch|手表)s[6-9]|(redmi|红米)(watch|手表)[7-9])" + SUFFIX)) {
@@ -584,7 +596,6 @@ enum WearableProfile {
         if (EMBEDDED_WATCH_S4.matcher(normalized).matches()) return WATCH_S4;
         if (EMBEDDED_WATCH_S5.matcher(normalized).matches()) return WATCH_S5;
         if (EMBEDDED_WATCH_H1.matcher(normalized).matches()) return WATCH_H1;
-        if (EMBEDDED_REDMI_WATCH_4.matcher(normalized).matches()) return REDMI_WATCH_4;
         if (EMBEDDED_REDMI_WATCH_5.matcher(normalized).matches()) return REDMI_WATCH_5;
         if (EMBEDDED_REDMI_WATCH_6.matcher(normalized).matches()) return REDMI_WATCH_6;
         if (EMBEDDED_VELA_WATCH.matcher(normalized).matches()) return VELA_WATCH;

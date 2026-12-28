@@ -666,7 +666,7 @@ public class BandProtocolTest {
             assertArrayEquals(hex("badcfe00c00300000100ef"), greeting);
             BandWire.Frame v2Start = BandWire.decode(input);
             assertEquals(BandWire.SESSION, v2Start.type());
-            // Do not reply to V2 START_SESSION: Band 8 Pro / REDMI Watch 4 stay silent on A5 A5 frames.
+            // Do not reply to V2 START_SESSION: Band 8 Pro / Watch H1 stay silent on A5 A5 frames.
         }
 
         BandWire.Frame nonceFrame = BandWire.decodeV1(input);

@@ -16,11 +16,7 @@ public final class WearConnectionDiagnosticsTest {
 
     @Test
     public void classifiesXiaomiVelaWearOsClosedRtosOtherEcosystemsAndFiltersAudioOrCarPeers() {
-        // SPP V1 Vela models
-        assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
-                WearConnectionDiagnostics.classifyPeerFamily("Redmi Watch 4 F945", 0, 0));
-        assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
-                WearConnectionDiagnostics.classifyPeerFamily("红米手表 4", 0, 0));
+        // Supported SPP V1 Vela models (Band 8 Pro / Watch H1)
         assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
                 WearConnectionDiagnostics.classifyPeerFamily("Xiaomi Smart Band 8 Pro 3A1C", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
@@ -28,7 +24,21 @@ public final class WearConnectionDiagnosticsTest {
         assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
                 WearConnectionDiagnostics.classifyPeerFamily("Xiaomi Watch H1", 0, 0));
         assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1,
+                WearConnectionDiagnostics.classifyPeerFamily("lchz.watch.m67", 0, 0));
+
+        // Redmi Watch 4 is explicitly flagged as unsupported due to missing official Mi Fitness XMS nodes
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
+                WearConnectionDiagnostics.classifyPeerFamily("Redmi Watch 4 32DA", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
+                WearConnectionDiagnostics.classifyPeerFamily("Redmi Watch 4 F945", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
+                WearConnectionDiagnostics.classifyPeerFamily("红米手表 4", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
                 WearConnectionDiagnostics.classifyPeerFamily("lchz.watch.n65", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
+                WearConnectionDiagnostics.classifyPeerFamily("M2314W1", 0, 0));
+        assertEquals(WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4,
+                WearConnectionDiagnostics.classifyPeerFamily("M2315W1", 0, 0));
 
         // Vela V2 models (must distinguish Watch S5 from Watch 5, and standard/Pro from Active/Lite)
         assertEquals(WearConnectionDiagnostics.PeerFamily.VELA_V2,
@@ -118,8 +128,11 @@ public final class WearConnectionDiagnosticsTest {
 
     @Test
     public void suggestTheXiaomiChannelForKnownVelaModelsOnly() {
-        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("Redmi Watch 4"));
-        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("lchz.watch.n65"));
+        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("REDMI Watch 5"));
+        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("小米手环 8 Pro"));
+        assertTrue(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("lchz.watch.m67"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("Redmi Watch 4"));
+        assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("lchz.watch.n65"));
         assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("WATCH 4"));
         assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("Redmi Watch 4 Active"));
         assertFalse(WearConnectionDiagnostics.suggestVelaInsteadOfBlueOs("vivo WATCH GT 2"));
@@ -127,10 +140,10 @@ public final class WearConnectionDiagnosticsTest {
     }
 
     @Test
-    public void redmiWatch4OnlyReportsEmptyNodesAfterAnActualEmptyList() {
-        WearConnectionDiagnostics.ObservedWearablePeer rw4BleOnly =
+    public void band8ProSppV1OnlyReportsEmptyNodesAfterAnActualEmptyListAndRedmiWatch4ReportsUnsupported() {
+        WearConnectionDiagnostics.ObservedWearablePeer band8ProBleOnly =
                 new WearConnectionDiagnostics.ObservedWearablePeer(
-                        "Redmi Watch 4",
+                        "小米手环 8 Pro",
                         "F9:45",
                         true,
                         false,
@@ -151,14 +164,14 @@ public final class WearConnectionDiagnosticsTest {
                 new WearConnectionDiagnostics.RuntimeSnapshot(
                         true,
                         true,
-                        Collections.singletonList(rw4BleOnly),
+                        Collections.singletonList(band8ProBleOnly),
                         miHealthRestricted,
                         WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.vivo.health", "vivo 运动健康"),
                         WearConnectionDiagnostics.CompanionAppSnapshot.missing("com.huami.watch.hmwatchmanager", "Zepp"),
                         Collections.singletonList("表盘自定义工具"),
                         true,
                         "1.0.1",
-                        "Redmi Watch 4");
+                        "小米手环 8 Pro");
 
         WearConnectionDiagnostics.Diagnosis diag = WearConnectionDiagnostics.evaluate(
                 WearDeviceMode.XIAOMI_VELA,
@@ -173,29 +186,59 @@ public final class WearConnectionDiagnosticsTest {
                 diag.verdict());
         assertTrue(diag.warning());
         assertTrue(diag.hasModalGuidance());
-        assertTrue(diag.headline().contains("Redmi Watch 4"));
+        assertTrue(diag.headline().contains("小米手环 8 Pro"));
         assertTrue(diag.headline().contains("设备列表为空"));
         assertFalse(diag.detail().contains("通道尚未挂载"));
         assertTrue(diag.detail().contains("车控安装助手 / 表盘自定义工具"));
         assertTrue(diag.detail().contains("手动同步"));
-        assertTrue(diag.detail().contains("手表固件版本"));
+        assertTrue(diag.detail().contains("穿戴固件版本"));
         assertEquals("com.mi.health", diag.quickActionPackage());
         assertFalse(diag.quickActionButtonLabel().contains("强行停止"));
 
         String section = WearConnectionDiagnostics.formatDiagnosticSection(snap, diag);
-        assertTrue(section.contains("Redmi Watch 4(**:**:**:**:F9:45, VELA_SPP_V1, DUAL, bonded=true, acl=false, gatt=true)"));
+        assertTrue(section.contains("小米手环 8 Pro(**:**:**:**:F9:45, VELA_SPP_V1, DUAL, bonded=true, acl=false, gatt=true)"));
         assertTrue(section.contains("小米运动健康(com.mi.health v3.62.0, 无限制=false, 启用=true, 强停=false)"));
         assertTrue(section.contains("同机第三方工具=表盘自定义工具"));
-        assertTrue(section.contains("待首握刷入=v1.0.1(Redmi Watch 4)"));
+        assertTrue(section.contains("待首握刷入=v1.0.1(小米手环 8 Pro)"));
         assertTrue(section.contains("[VELA_XMS_EMPTY_SPP_V1]"));
         WearConnectionDiagnostics.RuntimeSnapshot receiptOnly = new WearConnectionDiagnostics.RuntimeSnapshot(
-                true, false, Collections.emptyList(), miHealthRestricted, null, null, Collections.emptyList(),
-                true, "1.0.1", "lchz.watch.n65");
-        var afterInstall = WearConnectionDiagnostics.evaluate(WearDeviceMode.XIAOMI_VELA, true,
+                true, false, Collections.<WearConnectionDiagnostics.ObservedWearablePeer>emptyList(),
+                miHealthRestricted, null, null, Collections.<String>emptyList(),
+                true, "1.0.1", "lchz.watch.m67");
+        WearConnectionDiagnostics.Diagnosis afterInstall = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.XIAOMI_VELA, true,
                 XiaomiNodeDiscovery.Result.EMPTY, "等待手环连接", false, false, receiptOnly);
         assertEquals(WearConnectionDiagnostics.Verdict.VELA_XMS_EMPTY_SPP_V1, afterInstall.verdict());
         assertTrue(afterInstall.headline().contains("安装回执"));
         assertFalse(afterInstall.headline().contains("蓝牙已连接"));
+
+        // Redmi Watch 4 reports explicit official XMS node limitation both from Bluetooth peer and legacy receipt
+        WearConnectionDiagnostics.ObservedWearablePeer rw4Peer =
+                new WearConnectionDiagnostics.ObservedWearablePeer(
+                        "Redmi Watch 4 32DA", "32:DA", true, true, true, "DUAL",
+                        WearConnectionDiagnostics.PeerFamily.UNSUPPORTED_REDMI_WATCH_4);
+        WearConnectionDiagnostics.RuntimeSnapshot rw4Snap =
+                new WearConnectionDiagnostics.RuntimeSnapshot(
+                        true, true, Collections.singletonList(rw4Peer), miHealthRestricted,
+                        null, null, Collections.<String>emptyList(), false, "", "");
+        WearConnectionDiagnostics.Diagnosis rw4Diag = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.XIAOMI_VELA, true, XiaomiNodeDiscovery.Result.EMPTY,
+                "等待手环连接", false, false, rw4Snap);
+        assertEquals(WearConnectionDiagnostics.Verdict.DEVICE_UNSUPPORTED_REDMI_WATCH_4, rw4Diag.verdict());
+        assertTrue(rw4Diag.warning());
+        assertTrue(rw4Diag.headline().contains("Redmi Watch 4 32DA"));
+        assertTrue(rw4Diag.detail().contains("REDMI Watch 5 / 6"));
+        assertEquals("", rw4Diag.quickActionPackage());
+
+        WearConnectionDiagnostics.RuntimeSnapshot rw4ReceiptOnly =
+                new WearConnectionDiagnostics.RuntimeSnapshot(
+                        true, false, Collections.<WearConnectionDiagnostics.ObservedWearablePeer>emptyList(),
+                        miHealthRestricted, null, null, Collections.<String>emptyList(),
+                        false, "", "REDMI Watch 4");
+        WearConnectionDiagnostics.Diagnosis rw4FromReceipt = WearConnectionDiagnostics.evaluate(
+                WearDeviceMode.AUTO, true, XiaomiNodeDiscovery.Result.EMPTY,
+                "等待手环连接", false, false, rw4ReceiptOnly);
+        assertEquals(WearConnectionDiagnostics.Verdict.DEVICE_UNSUPPORTED_REDMI_WATCH_4, rw4FromReceipt.verdict());
 
         for (XiaomiNodeDiscovery.Result result : XiaomiNodeDiscovery.Result.values()) {
             if (result == XiaomiNodeDiscovery.Result.EMPTY) continue;
@@ -307,8 +350,8 @@ public final class WearConnectionDiagnosticsTest {
                 WearConnectionDiagnostics.matchCompetingVelaToolName("com.example.tool", "AstroBox"));
         assertEquals("OronBox",
                 WearConnectionDiagnostics.matchCompetingVelaToolName("cn.oron.oronbox", "OronBox"));
-        assertEquals("Watch 4 快应用管理",
-                WearConnectionDiagnostics.matchCompetingVelaToolName("com.xiangan.watch4manager", "管理器"));
+        assertEquals("",
+                WearConnectionDiagnostics.matchCompetingVelaToolName("com.xiangan.watch4manager", "Watch 4 快应用管理"));
         assertEquals("",
                 WearConnectionDiagnostics.matchCompetingVelaToolName(AppUpdater.INSTALLER_PACKAGE, "车控安装助手"));
 
@@ -316,13 +359,13 @@ public final class WearConnectionDiagnosticsTest {
 
         WearConnectionDiagnostics.ObservedWearablePeer piiNamedPeer =
                 new WearConnectionDiagnostics.ObservedWearablePeer(
-                        "Redmi Watch 4 粤B12345D",
+                        "REDMI Watch 5 粤B12345D",
                         "F9:45",
                         true,
                         true,
                         false,
                         "CLASSIC",
-                        WearConnectionDiagnostics.PeerFamily.VELA_SPP_V1);
+                        WearConnectionDiagnostics.PeerFamily.VELA_V2);
         WearConnectionDiagnostics.CompanionAppSnapshot mi =
                 new WearConnectionDiagnostics.CompanionAppSnapshot(
                         "com.mi.health", "小米运动健康", true, "3.62.0", 36200L, true, true, false);
@@ -336,7 +379,7 @@ public final class WearConnectionDiagnosticsTest {
 
         String peerSection = WearDiagnostics.formatWearablePeerSection(
                 WearDeviceMode.XIAOMI_VELA,
-                new WearVersionTracker.Snapshot("", WearVersionTracker.LABEL_VELA, false, "1.0.1", "Redmi Watch 4", false),
+                new WearVersionTracker.Snapshot("", WearVersionTracker.LABEL_VELA, false, "1.0.1", "REDMI Watch 5", false),
                 Collections.<String>emptyList(),
                 "经典 · 日景",
                 false,

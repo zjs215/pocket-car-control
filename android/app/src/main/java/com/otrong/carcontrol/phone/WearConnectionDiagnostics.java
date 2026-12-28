@@ -50,12 +50,16 @@ final class WearConnectionDiagnostics {
                     + "|wh1[12]0[0-9]{2}|ow(?:19|20)w[1-9]|oww(?:e)?2[0-9][0-9a-z]*|opww(?:e)?2[3-9][0-9a-z]*)(?![a-z0-9])");
     private static final Pattern TIZEN_RTOS_HW_CODE = Pattern.compile(
             "(?:^|[^a-z0-9])sm-r(?:3[0-9]{2}|500|8[0-5][0-9])[0-9a-z]*(?![a-z0-9])");
+    private static final Pattern REDMI_WATCH_4_HW_CODE = Pattern.compile(
+            "(?:^|[^a-z0-9])m231[45]w1(?![0-9a-z])");
 
     private static final Pattern VELA_SPP_V1_PATTERN = Pattern.compile(
             ".*(?:" + BAND_PREFIX + "8pro(?![0-9])"
-                    + "|(?:redmi|红米)(?:watch|手表)4(?!active|lite|活力|青春|[0-9])"
                     + "|(?:xiaomi|小米)(?:watch|手表)h1e?(?![0-9])"
                     + "|小米腕部心电血压记录仪).*");
+    private static final Pattern REDMI_WATCH_4_UNSUPPORTED_PATTERN = Pattern.compile(
+            ".*(?:(?:redmi|红米)(?:watch|手表)4(?!active|lite|活力|青春|[0-9])"
+                    + "|m231[45]w1(?![0-9a-z])).*");
     private static final Pattern VELA_V2_PATTERN = Pattern.compile(
             ".*(?:" + BAND_PREFIX + "(?:9pro|10pro|(?:9|10|11)(?!pro|active|lite|活力|青春))(?![0-9])"
                     + "|(?:redmi|红米)(?:watch|手表)[5-9](?!active|lite|move|活力|青春|[0-9])"
@@ -104,12 +108,13 @@ final class WearConnectionDiagnostics {
                     + "|mouse|keyboard|gamepad|controller|pencil|stylus|键盘|鼠标|手柄).*");
 
     enum PeerFamily {
-        VELA_SPP_V1("小米/红米 Vela SPP V1"),
+        VELA_SPP_V1("小米 Vela SPP V1"),
         VELA_V2("小米/红米 Vela V2"),
         XIAOMI_ANDROID_WATCH("小米安卓全智能表"),
         OTHER_ANDROID_WATCH("安卓/Wear OS 全智能表"),
         BLUEOS_WATCH("vivo/iQOO 蓝河手表"),
         ZEPP_WATCH("华米 Amazfit/Zepp 手表"),
+        UNSUPPORTED_REDMI_WATCH_4("REDMI Watch 4（官方未开放跨端通信节点）"),
         UNSUPPORTED_XIAOMI_RTOS("小米/红米封闭系统机型"),
         UNSUPPORTED_OTHER_RTOS("非开放第三方应用的轻智能穿戴"),
         UNKNOWN_WEARABLE("其他蓝牙穿戴");
@@ -146,6 +151,7 @@ final class WearConnectionDiagnostics {
         CHANNEL_MISMATCH_BLUEOS_WATCH,
         CHANNEL_MISMATCH_ZEPP_WATCH,
         CHANNEL_MISMATCH_OTHER_ANDROID_WATCH,
+        DEVICE_UNSUPPORTED_REDMI_WATCH_4,
         DEVICE_UNSUPPORTED_XIAOMI_RTOS,
         DEVICE_UNSUPPORTED_OTHER_RTOS,
         WAITING_NON_VELA_CHANNEL
@@ -233,6 +239,10 @@ final class WearConnectionDiagnostics {
         return family != null && family.isSupportedVela();
     }
 
+    static boolean isUnsupportedRedmiWatch4(String text) {
+        return classifyPeerFamily(text, 0, 0) == PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
+    }
+
     static PeerFamily classifyPeerFamily(String rawName, int majorDeviceClass, int fullDeviceClass) {
         if (fullDeviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) {
             return null;
@@ -272,6 +282,9 @@ final class WearConnectionDiagnostics {
         if (VELA_SPP_V1_PATTERN.matcher(normalized).matches()) {
             return PeerFamily.VELA_SPP_V1;
         }
+        if (REDMI_WATCH_4_UNSUPPORTED_PATTERN.matcher(normalized).matches()) {
+            return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
+        }
         if (UNSUPPORTED_XIAOMI_RTOS_PATTERN.matcher(normalized).matches()
                 && !normalized.contains("galaxy") && !normalized.contains("samsung") && !normalized.contains("三星")
                 && !normalized.contains("huawei") && !normalized.contains("华为")
@@ -307,14 +320,19 @@ final class WearConnectionDiagnostics {
         if (TIZEN_RTOS_HW_CODE.matcher(lower).find()) {
             return PeerFamily.UNSUPPORTED_OTHER_RTOS;
         }
+        if (REDMI_WATCH_4_HW_CODE.matcher(lower).find()) {
+            return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
+        }
         if (ANDROID_WATCH_HW_CODE.matcher(lower).find()) {
             return PeerFamily.OTHER_ANDROID_WATCH;
         }
         Matcher matcher = INTERNAL_MODEL_CODE.matcher(lower);
         while (matcher.find()) {
             String code = matcher.group();
+            if (code.startsWith("lchz.watch.n65")) {
+                return PeerFamily.UNSUPPORTED_REDMI_WATCH_4;
+            }
             if (code.startsWith("lchz.watch.m67")
-                    || code.startsWith("lchz.watch.n65")
                     || code.startsWith("mijia.watch.n60")) {
                 return PeerFamily.VELA_SPP_V1;
             }
@@ -518,7 +536,7 @@ final class WearConnectionDiagnostics {
             StringBuilder guide = new StringBuilder("① 退出正在使用的").append(toolsNote)
                     .append("，打开「").append(miLabel).append("」并手动同步一次。")
                     .append("\n② 在表端打开「腕上车控」，手机切回口袋车控，保持亮屏 30 秒。")
-                    .append("\n③ 若仍为空，请提交手机诊断，并注明手表固件版本和刚才是否同步成功。");
+                    .append("\n③ 若仍为空，请提交手机诊断，并注明穿戴固件版本和刚才是否同步成功。");
             if (miStopped) {
                 guide.append("\n检测到「").append(miLabel).append("」已停止，请先手动打开。");
             } else if (miRestricted) {
@@ -611,7 +629,27 @@ final class WearConnectionDiagnostics {
                     (miRestricted || miStopped) ? "设置「" + miLabel + "」省电无限制" : "");
         }
 
-        // 4. Platform / ecosystem mismatch checks (user paired Xiaomi Watch 5 Wear OS, vivo WATCH, Huawei GT, closed RTOS, etc.)
+        // 4. Platform / ecosystem mismatch & official XMS node exclusion checks
+        ObservedWearablePeer unsupportedRw4 = findFirstPeerAnyState(snap.peers(), PeerFamily.UNSUPPORTED_REDMI_WATCH_4);
+        boolean pendingUnsupportedRw4 = isUnsupportedRedmiWatch4(snap.pendingVelaDeviceLabel());
+        if (unsupportedRw4 != null || pendingUnsupportedRw4) {
+            String peerName = unsupportedRw4 != null
+                    ? unsupportedRw4.displayName()
+                    : snap.pendingVelaDeviceLabel().trim();
+            return new Diagnosis(
+                    Verdict.DEVICE_UNSUPPORTED_REDMI_WATCH_4,
+                    "机型暂不支持跨端通信（" + peerName + "）",
+                    "检测到 " + peerName + "：官方「" + miLabel + "」未向该机型开放第三方应用通信节点",
+                    "虽然 " + peerName + " 可通过蓝牙 SPP V1 刷入快应用包，但小米官方「" + miLabel
+                            + "」未向 Redmi Watch 4 开放 XMS 第三方跨端通信节点（始终返回空设备列表），无法与手机端建立车控同步；"
+                            + "REDMI 手表需 REDMI Watch 5 / 6 及以上型号（手环支持小米手环 8 Pro–11 全系，圆表支持小米 Watch S3–S5）。"
+                            + "你仍可关闭「穿戴设备」开关，直接在手机端独立使用多车原生座舱、下拉快捷磁贴、语音与蓝牙钥匙。",
+                    true,
+                    "",
+                    "",
+                    "");
+        }
+
         ObservedWearablePeer xiaomiAndroidWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.XIAOMI_ANDROID_WATCH);
         if (xiaomiAndroidWatch != null) {
             String peerName = xiaomiAndroidWatch.displayName();
@@ -734,7 +772,7 @@ final class WearConnectionDiagnostics {
                 Verdict.VELA_XMS_EMPTY_NO_PEER_VISIBLE,
                 "小米运动健康暂未返回已连接设备",
                 "「" + miLabel + "」当前返回已连接支持设备数为 0" + permNote,
-                "请确认：① 穿戴设备为支持快应用的型号（手环 8 Pro–11、REDMI Watch 4–6、Watch S3–S5）且在「"
+                "请确认：① 穿戴设备为支持快应用跨端通信的型号（手环 8 Pro–11、REDMI Watch 5–6、Watch S3–S5）且在「"
                         + miLabel + "」内显示已连接；② 已关闭" + toolsNote
                         + "；③ 若在「" + miLabel + "」显示已连接仍读取不到，请强行停止并重开一次「" + miLabel + "」。",
                 false,
@@ -744,6 +782,19 @@ final class WearConnectionDiagnostics {
     }
 
     private static Diagnosis evaluateNonVelaPeerFallbackInAuto(RuntimeSnapshot snap) {
+        ObservedWearablePeer unsupportedRw4 = findFirstPeerAnyState(snap.peers(), PeerFamily.UNSUPPORTED_REDMI_WATCH_4);
+        if (unsupportedRw4 != null) {
+            String peerName = unsupportedRw4.displayName();
+            return new Diagnosis(
+                    Verdict.DEVICE_UNSUPPORTED_REDMI_WATCH_4,
+                    "机型暂不支持跨端通信（" + peerName + "）",
+                    "检测到 " + peerName + "：官方小米运动健康未向该机型开放第三方应用通信节点",
+                    "虽然该表支持蓝牙刷入快应用包，但小米官方运动健康未向 Redmi Watch 4 开放 XMS 第三方跨端通信节点（REDMI 手表需 Watch 5 / 6 及以上）。你仍可直接在手机端独立使用多车座舱、快捷磁贴、语音与蓝牙钥匙。",
+                    true,
+                    "",
+                    "",
+                    "");
+        }
         ObservedWearablePeer blueOsWatch = findFirstPeerAnyState(snap.peers(), PeerFamily.BLUEOS_WATCH);
         if (blueOsWatch != null) {
             return new Diagnosis(
@@ -920,11 +971,10 @@ final class WearConnectionDiagnostics {
         CompanionAppSnapshot zeppApp = inspectPackage(pm, power, ZEPP_PACKAGE, "Zepp");
         List<String> competingTools = detectCompetingVelaTools(pm);
 
-        boolean pendingVela = wearSnap != null
-                && wearSnap.hasPendingInstall()
-                && WearVersionTracker.LABEL_VELA.equals(wearSnap.channelLabel());
+        boolean velaChannel = wearSnap != null && WearVersionTracker.LABEL_VELA.equals(wearSnap.channelLabel());
+        boolean pendingVela = velaChannel && wearSnap.hasPendingInstall();
         String pendingVer = pendingVela ? wearSnap.pendingInstalledVersion() : "";
-        String pendingDev = pendingVela && wearSnap.pendingDeviceLabel() != null
+        String pendingDev = velaChannel && wearSnap.pendingDeviceLabel() != null
                 ? wearSnap.pendingDeviceLabel() : "";
 
         return new RuntimeSnapshot(
@@ -1183,9 +1233,6 @@ final class WearConnectionDiagnostics {
         }
         if (lowerLabel.equals("oronbox") || pkg.contains("oronbox")) {
             return "OronBox";
-        }
-        if (pkg.equals("com.xiangan.watch4manager") || label.contains("Watch 4 快应用管理")) {
-            return "Watch 4 快应用管理";
         }
         if (lowerLabel.equals("bandburg") || pkg.contains("bandburg")) {
             return "BandBurg";

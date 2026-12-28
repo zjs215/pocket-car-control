@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Supports both Vela SPP V2 frames (0xA5 0xA5 + CRC16, adapted from minstall under MIT) and
- * Xiaomi SPP V1 frames (0xBA 0xDC 0xFE ... 0xEF, used by Xiaomi Smart Band 8 Pro and REDMI Watch 4).
+ * Xiaomi SPP V1 frames (0xBA 0xDC 0xFE ... 0xEF, used by Xiaomi Smart Band 8 Pro and Watch H1).
  */
 final class BandWire implements AutoCloseable {
     enum Mode { V2, V1 }

@@ -140,7 +140,7 @@ final class AppUpdateController {
         }
         showActiveDialog(dialogs.builder()
                 .setTitle("一键下载「车控安装助手」")
-                .setMessage("车控安装助手可从小米运动健康日志自动识别穿戴型号，一键将「腕上车控」刷入手环或手表（支持手环 8 Pro / 9 / 10 系列、REDMI Watch 4 / 5、小米 Watch S3 / S4 / 5 / 6）。\n\n是否立即在应用内下载并校验安装？")
+                .setMessage("车控安装助手可从小米运动健康日志自动识别穿戴型号，一键将「腕上车控」刷入手环或手表（支持手环 8 Pro–11 系列、REDMI Watch 5 / 6、小米 Watch S3–S5 / 5 / 6）。\n\n是否立即在应用内下载并校验安装？")
                 .setPositiveButton("立即下载安装", (d, w) -> fetchAndInstallInstallerApk())
                 .setNeutralButton("前往官网", (d, w) -> openUrl(AppUpdater.OFFICIAL_SITE_URL))
                 .setNegativeButton("取消", null));
