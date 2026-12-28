@@ -20,6 +20,7 @@ export const TAG_PATTERNS = Object.freeze({
   wear: /^wear-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
   vivo: /^vivo-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
   zepp: /^zepp-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/,
+  preview: /^(phone|wear|installer)-v(\d{1,6}\.\d{1,6}\.\d{1,6})-rc\.([1-9]\d{0,3})$/,
 });
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
@@ -29,6 +30,7 @@ const CHECKSUM_LINE_RE = /^([a-fA-F0-9]{64})\s+([a-zA-Z0-9][a-zA-Z0-9_.-]+\.(apk
 export const DEFAULT_LIVE_CHECKS = Object.freeze([
   Object.freeze({ name: 'main latest.json', url: 'https://car.otrong.com/latest.json', forbidLeak: true }),
   Object.freeze({ name: 'updates latest.json', url: 'https://car.otrong.com/updates/latest.json', forbidLeak: true }),
+  Object.freeze({ name: 'installer latest.json', url: 'https://car.otrong.com/installer/latest.json', forbidLeak: true }),
   Object.freeze({ name: 'vivo latest.json', url: 'https://car.otrong.com/vivo/latest.json', forbidLeak: false }),
   Object.freeze({ name: 'website api/releases', url: 'https://otrong.com/api/releases', forbidLeak: false }),
   Object.freeze({ name: 'brand catalog.json', url: 'https://otrong.com/brands/catalog.json', forbidLeak: false }),
@@ -363,13 +365,18 @@ export function selectRootAndShownAssets({
     throw new Error('companionRelease 缺失 tag_name。');
   }
 
-  const sanitizedReleases = [companionRelease, ...channelReleases].map((rel) => ({
-    ...rel,
-    assets: (rel.assets ?? []).filter((asset) => {
-      const name = String(asset?.name ?? '').toLowerCase();
-      return !name.endsWith('.brandpack') && !name.includes('vivo') && !name.endsWith('.zab');
-    }),
-  }));
+  const sanitizedReleases = [companionRelease, ...channelReleases]
+    .filter((rel) => rel && !rel.prerelease && !/-rc\.\d+$/i.test(String(rel.tag_name ?? '')))
+    .map((rel) => ({
+      ...rel,
+      assets: (rel.assets ?? []).filter((asset) => {
+        const name = String(asset?.name ?? '').toLowerCase();
+        return !name.endsWith('.brandpack') && !name.includes('vivo') && !name.endsWith('.zab');
+      }),
+    }));
+  if (sanitizedReleases.length === 0) {
+    throw new Error('不存在有效的稳定版发布条目（已过滤全部 prerelease / -rc.N 预览条目）。');
+  }
 
   const phoneChannel = sanitizedReleases
     .filter((rel) => TAG_PATTERNS.phone.test(rel.tag_name))
@@ -454,11 +461,15 @@ export function verifyManifestIsolationAndFreshness({
     if (lower.includes('vivo')) leaks.push('vivo');
     if (lower.includes('.brandpack')) leaks.push('.brandpack');
     if (lower.includes('.zab') || lower.includes('zepp-v')) leaks.push('zepp');
+    if (/-rc\.\d+/i.test(raw)) leaks.push('-rc.');
+    const hasPrereleaseFlag = parsed?.prerelease === true
+      || (Array.isArray(parsed?.releases) && parsed.releases.some((r) => r?.prerelease === true));
+    if (hasPrereleaseFlag) leaks.push('prerelease');
     if (leaks.length > 0) {
       errors.push(`${name} 检测到隔离泄漏：${JSON.stringify(leaks)}`);
       note = `泄漏警告: ${leaks.join(', ')}`;
     } else {
-      note = '零 vivo / zepp / .brandpack 泄漏';
+      note = '零 vivo / zepp / .brandpack / -rc. 泄漏';
     }
   } else if (name === 'vivo latest.json' && runVivo) {
     const rawTag = typeof parsed?.tag_name === 'string' ? parsed.tag_name.trim() : '';

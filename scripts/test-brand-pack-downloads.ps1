@@ -60,9 +60,22 @@ try {
         "$stdHash  wrist-car-control-vivo-9.9.9.rpk",
         "$liteHash  wrist-car-control-vivo-lite-9.9.9.rpk"
     ), [Text.Encoding]::ASCII)
-    & "$PSScriptRoot/publish-cf-pages.ps1" -CompanionTag $tag -InstallerTag $installerTag -VivoTag $mockVivoTag -OutputDir $output
+    $mockPreviewTag = 'phone-v9.9.9-rc.1'
+    $mockPreviewDir = Join-Path $root "artifacts/$mockPreviewTag"
+    New-Item -ItemType Directory -Force -Path $mockPreviewDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $mockPreviewDir 'pocket-car-control.apk'), 'mock-preview-phone-apk')
+    $previewHash = (Get-FileHash -LiteralPath (Join-Path $mockPreviewDir 'pocket-car-control.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllLines((Join-Path $mockPreviewDir 'SHA256SUMS.txt'), @("$previewHash  pocket-car-control.apk"), [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $mockPreviewDir 'PREVIEW-META.json'), '{"versionCode":999,"previewBadge":"RC1","minInstallerCode":103,"knownRisks":"preview-isolation-test"}', [Text.Encoding]::UTF8)
+
+    & "$PSScriptRoot/publish-cf-pages.ps1" -CompanionTag $tag -InstallerTag $installerTag -VivoTag $mockVivoTag -PreviewTags @($mockPreviewTag) -OutputDir $output
 } finally {
     Remove-Item -LiteralPath $mockVivoDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($mockPreviewDir) { Remove-Item -LiteralPath $mockPreviewDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+$previewManifest = Get-Content -LiteralPath "$output/updates/preview.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if (!$previewManifest.active -or @($previewManifest.releases).Count -ne 1 -or $previewManifest.releases[0].tag_name -ne 'phone-v9.9.9-rc.1' -or $previewManifest.releases[0].version_code -ne 999) {
+    throw 'updates/preview.json must expose active phone-v9.9.9-rc.1 with version_code 999.'
 }
 $vivoManifest = Get-Content -LiteralPath "$output/vivo/latest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 if (@($vivoManifest.assets).Count -ne 2 -or
@@ -102,6 +115,9 @@ foreach ($file in 'latest.json', 'updates/latest.json', 'installer/latest.json')
     }
     if ($manifestText.Contains('wrist-car-control-zepp-')) {
         throw "Experimental zepp package leaked into application updates: $file"
+    }
+    if ($manifestText -match '-rc\.\d+') {
+        throw "Preview RC package leaked into stable manifest: $file"
     }
 }
 

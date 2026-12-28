@@ -267,6 +267,28 @@ test('verifyManifestIsolationAndFreshness catches vivo/zepp/.brandpack leaks, st
     targetVersion: '0.8.1',
   }).ok, false);
 
+  const rcLeak = JSON.stringify({ tag_name: 'phone-v0.8.1-rc.1', assets: [{ name: 'pocket-car-control.apk' }] });
+  const rcLeakRes = verifyManifestIsolationAndFreshness({
+    name: 'main latest.json',
+    rawText: rcLeak,
+    forbidLeak: true,
+    targetVersion: '0.8.1',
+  });
+  assert.equal(rcLeakRes.ok, false);
+  assert.match(rcLeakRes.errors[0], /-rc\./);
+
+  const prereleaseLeak = JSON.stringify({
+    releases: [{ tag_name: 'phone-v0.8.1', prerelease: true, assets: [{ name: 'pocket-car-control.apk' }] }],
+  });
+  const prereleaseRes = verifyManifestIsolationAndFreshness({
+    name: 'updates latest.json',
+    rawText: prereleaseLeak,
+    forbidLeak: true,
+    targetVersion: '0.8.1',
+  });
+  assert.equal(prereleaseRes.ok, false);
+  assert.match(prereleaseRes.errors[0], /prerelease/);
+
   const stale = verifyManifestIsolationAndFreshness({
     name: 'main latest.json',
     rawText: JSON.stringify({ tag_name: 'phone-v0.8.0' }),
