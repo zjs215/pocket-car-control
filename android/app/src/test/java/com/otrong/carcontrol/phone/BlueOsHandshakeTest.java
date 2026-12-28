@@ -11,11 +11,45 @@ public final class BlueOsHandshakeTest {
     private final List<Runnable> timers = new ArrayList<>();
     private long delay;
     private int timeouts;
-    private final BlueOsHandshake session = new BlueOsHandshake((task, ms) -> {
+    private final BlueOsHandshake session = new BlueOsHandshake("watch-a", (task, ms) -> {
         timers.add(task);
         delay = ms;
     }, task -> assertTrue(timers.remove(task)));
     private final Runnable timeout = () -> timeouts++;
+
+    @Test public void discoveredMailboxAndResetDoNotProveTheAppIsOnline() {
+        assertFalse(session.confirmApplication("watch-a"));
+        assertTrue(session.beginDiscovery(false, timeout));
+        assertTrue(session.servicesDiscovered());
+        assertTrue(session.activate(false, 0));
+        session.recordWriteSuccess(BlueOsBleFrames.buildPhoneResetFrame(session.attBytes()));
+        assertFalse(session.applicationConfirmed());
+        assertFalse(WearableCardModel.isConnectedLinkStatus(session.applicationStatus(), true));
+        assertFalse(WearableCardModel.headerStatusText(session.applicationStatus(), true, "1.0.8")
+                .contains("1.0.8"));
+        assertFalse(session.confirmApplication("watch-b"));
+        assertFalse(session.applicationConfirmed());
+        assertTrue(session.confirmApplication("watch-a"));
+        assertTrue(session.applicationConfirmed());
+        assertTrue(WearableCardModel.isConnectedLinkStatus(session.applicationStatus(), true));
+        session.close();
+        assertEquals("watch-a", session.node());
+        assertFalse(session.applicationConfirmed());
+        assertFalse(session.confirmApplication("watch-a"));
+    }
+
+    @Test public void oldAndWrongDirectionCallbacksCannotConsumeTheCurrentAttOperation() {
+        var read = BlueOsWatchLink.OpKind.READ;
+        var write = BlueOsWatchLink.OpKind.WRITE;
+        var mailbox = BlueOsBleFrames.MAILBOX_UUID;
+        assertFalse(BlueOsWatchLink.matchesAttCallback(null, read, mailbox));
+        assertFalse(BlueOsWatchLink.matchesAttCallback(read, write, mailbox));
+        assertFalse(BlueOsWatchLink.matchesAttCallback(write, read, mailbox));
+        assertFalse(BlueOsWatchLink.matchesAttCallback(write, write, BlueOsBleFrames.SERVICE_UUID));
+        assertFalse(BlueOsWatchLink.matchesAttCallback(read, read, null));
+        assertTrue(BlueOsWatchLink.matchesAttCallback(read, read, mailbox));
+        assertTrue(BlueOsWatchLink.matchesAttCallback(write, write, mailbox));
+    }
 
     @Test public void noServicesCallbackTimesOutOnceAndRejectsLateSuccess() {
         assertTrue(session.beginDiscovery(false, timeout));
