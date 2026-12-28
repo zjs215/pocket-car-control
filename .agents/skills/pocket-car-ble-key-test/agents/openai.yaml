@@ -1,0 +1,4 @@
+interface:
+  display_name: "口袋车控 · 蓝牙钥匙回归"
+  short_description: "回放熄屏靠近、行车省电和下车恢复，检查误解锁、漏锁与重复动作。"
+  default_prompt: "使用 $pocket-car-ble-key-test 对比改动前后的蓝牙钥匙行为，报告漏触发、误动作以及尚需真机核验的场景。"
