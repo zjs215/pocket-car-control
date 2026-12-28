@@ -592,7 +592,8 @@ Page({
         start_angle: 135,
         end_angle: 405,
         color: ring.trackColor,
-        line_width: lineW
+        line_width: lineW,
+        enable: false
       }))
       if (pPct > 0) {
         const sweep = Math.max(6, Math.round(270 * (pPct / 100)))
@@ -604,7 +605,8 @@ Page({
           start_angle: 135,
           end_angle: 135 + sweep,
           color: ring.primaryColor,
-          line_width: lineW
+          line_width: lineW,
+          enable: false
         }))
       }
     } else if (ring.style === 'dual_split') {
@@ -617,7 +619,8 @@ Page({
         start_angle: 114,
         end_angle: 246,
         color: ring.trackColor,
-        line_width: lineW
+        line_width: lineW,
+        enable: false
       }))
       this.track(createWidget(widget.ARC, {
         x: arcX,
@@ -627,7 +630,8 @@ Page({
         start_angle: 294,
         end_angle: 426,
         color: ring.trackColor,
-        line_width: lineW
+        line_width: lineW,
+        enable: false
       }))
       if (pPct > 0) {
         const leftSweep = Math.max(5, Math.round(132 * (pPct / 100)))
@@ -639,7 +643,8 @@ Page({
           start_angle: 114,
           end_angle: 114 + leftSweep,
           color: ring.primaryColor,
-          line_width: lineW
+          line_width: lineW,
+          enable: false
         }))
       }
       if (sPct > 0) {
@@ -652,7 +657,8 @@ Page({
           start_angle: 426 - rightSweep,
           end_angle: 426,
           color: ring.secondaryColor,
-          line_width: lineW
+          line_width: lineW,
+          enable: false
         }))
       }
     } else if (ring.style === 'ticks_360') {
@@ -670,7 +676,8 @@ Page({
           start_angle: startA,
           end_angle: startA + tickSpan,
           color: i < active ? ring.primaryColor : ring.trackColor,
-          line_width: px(11)
+          line_width: px(11),
+          enable: false
         }))
       }
     }

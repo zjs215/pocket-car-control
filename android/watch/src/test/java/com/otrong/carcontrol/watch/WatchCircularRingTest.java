@@ -5,6 +5,12 @@ import android.view.Display;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -132,5 +138,41 @@ public final class WatchCircularRingTest {
         assertFalse("AOD mode must hide solid glowing beads and text badges", aodColors.showGlowAndBadge());
         assertEquals(0xB8C8D8E6, aodColors.primaryColor());
         assertEquals(0x20FFFFFF, aodColors.trackColor());
+    }
+
+    @Test
+    public void enforcesTouchPassthroughAndLiftedRoundCarMarginsWhenRingEnabled() throws Exception {
+        String ringViewSrc = readWatchMainJava("WatchCircularRingView.java");
+        assertTrue("WatchCircularRingView must disable clickable flag",
+                ringViewSrc.contains("setClickable(false);"));
+        assertTrue("WatchCircularRingView must override onTouchEvent returning false so pager swipes & single-page taps pass through",
+                ringViewSrc.contains("public boolean onTouchEvent(MotionEvent event)")
+                        && ringViewSrc.contains("return false;"));
+
+        String dashboardSrc = readWatchMainJava("WatchDashboardViews.java");
+        assertTrue("Round carImageView must lift bottom clearance above motion status label when outer ring is enabled",
+                dashboardSrc.contains("r(outerRingSpec.enabled() ? 10 : 4)"));
+    }
+
+    private static String readWatchMainJava(String fileName) throws IOException {
+        File[] candidates = new File[]{
+                new File("src/main/java/com/otrong/carcontrol/watch/" + fileName),
+                new File("watch/src/main/java/com/otrong/carcontrol/watch/" + fileName),
+                new File("android/watch/src/main/java/com/otrong/carcontrol/watch/" + fileName)
+        };
+        for (File f : candidates) {
+            if (f.isFile()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                try (FileInputStream in = new FileInputStream(f)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+        }
+        throw new IOException("Unable to locate " + fileName);
     }
 }
