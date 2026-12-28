@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -256,6 +258,84 @@ public final class CockpitPullRefreshTest {
     }
 
     @Test
+    public void pullRefreshSuppressesDuplicateCardCapsuleFeedbackAndLoadingSlotFalseUpdated() {
+        // 1. Single-focus dedup: pull-initiated refresh keeps inline card capsule in quiet IDLE timestamp mode
+        assertEquals(
+                PhoneCockpitCard.RefreshState.IDLE,
+                CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                        PhoneCockpitCard.RefreshState.REFRESHING, true));
+        assertEquals(
+                PhoneCockpitCard.RefreshState.IDLE,
+                CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                        PhoneCockpitCard.RefreshState.UPDATED, true));
+        assertEquals(
+                PhoneCockpitCard.RefreshState.IDLE,
+                CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                        PhoneCockpitCard.RefreshState.UNCHANGED, true));
+
+        // Direct tap on inline card capsule preserves in-place transient feedback when pull pill is closed
+        assertEquals(
+                PhoneCockpitCard.RefreshState.REFRESHING,
+                CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                        PhoneCockpitCard.RefreshState.REFRESHING, false));
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UPDATED,
+                CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                        PhoneCockpitCard.RefreshState.UPDATED, false));
+
+        // Hide small refresh glyph on card during active pull flight; hide placeholder "刷新车况" text when no timestamp yet
+        assertTrue(CockpitPullRefreshPolicy.shouldHideInlineGlyphDuringPull(
+                PhoneCockpitCard.RefreshState.REFRESHING, true));
+        assertFalse(CockpitPullRefreshPolicy.shouldHideInlineGlyphDuringPull(
+                PhoneCockpitCard.RefreshState.UPDATED, true));
+        assertFalse(CockpitPullRefreshPolicy.shouldHideInlineGlyphDuringPull(
+                PhoneCockpitCard.RefreshState.REFRESHING, false));
+
+        assertTrue(CockpitPullRefreshPolicy.shouldHidePlaceholderInlineCapsuleDuringPull(
+                PhoneCockpitCard.RefreshState.REFRESHING, true, "刷新车况"));
+        assertFalse(CockpitPullRefreshPolicy.shouldHidePlaceholderInlineCapsuleDuringPull(
+                PhoneCockpitCard.RefreshState.REFRESHING, true, "14:53"));
+        assertFalse(CockpitPullRefreshPolicy.shouldHidePlaceholderInlineCapsuleDuringPull(
+                PhoneCockpitCard.RefreshState.IDLE, true, "刷新车况"));
+
+        // Duplicate bottom Toast is suppressed when top pull capsule already shows "暂未收到新数据"
+        assertTrue(CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                PhoneCockpitCard.RefreshState.UNCHANGED, true, false));
+        assertFalse(CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                PhoneCockpitCard.RefreshState.UNCHANGED, false, false));
+        assertFalse(CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                PhoneCockpitCard.RefreshState.UNCHANGED, true, true));
+
+        // 2. Regression for screenshot: control tiles entering "loading" ("同步中") without new telemetry
+        // must NOT prematurely trigger UPDATED checkmark before settled data arrives
+        VehicleStatus baseReading = new VehicleStatus(
+                1304, 50, 1254, 59, 88, "已驻车", 1_766_904_780_000L, "12-28 14:53");
+        Map<CarAction, BrandAdapter.Control> settledControls = new HashMap<CarAction, BrandAdapter.Control>();
+        settledControls.put(CarAction.LOCK, new BrandAdapter.Control(null, "", "off", "车锁"));
+        PhoneCockpitCard.RefreshBaseline baseline = PhoneCockpitCard.captureRefreshBaseline(
+                "GALAXY#star8", baseReading, settledControls, 20L);
+
+        Map<CarAction, BrandAdapter.Control> loadingControls = new HashMap<CarAction, BrandAdapter.Control>();
+        loadingControls.put(CarAction.LOCK, new BrandAdapter.Control(null, "", "loading", "车锁"));
+        assertTrue(PhoneCockpitCard.hasAnyLoadingControl(loadingControls));
+        assertFalse(PhoneCockpitCard.hasAnyLoadingControl(settledControls));
+
+        assertEquals(
+                "Intermediate off->loading control transition must not prematurely report UPDATED",
+                PhoneCockpitCard.RefreshState.UNCHANGED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#star8", baseReading, loadingControls, 21L, "", false));
+
+        // Once real telemetry changes (or settled state changes), UPDATED fires honestly
+        VehicleStatus updatedReading = new VehicleStatus(
+                1302, 48, 1254, 57, 88, "已驻车", 1_766_904_780_000L, "12-28 14:53");
+        assertEquals(
+                PhoneCockpitCard.RefreshState.UPDATED,
+                PhoneCockpitCard.evaluateRefreshCompletion(
+                        baseline, "GALAXY#star8", updatedReading, loadingControls, 22L, "", false));
+    }
+
+    @Test
     public void cockpitPullRefreshArchitectureAndRedlineGuards() throws Exception {
         String scrollSrc = readMainJavaSource("CockpitPullRefreshScrollView.java");
         // Redline 1: Cockpit scroll view must never transition to GONE or INVISIBLE in ghost keep-alive
@@ -274,6 +354,9 @@ public final class CockpitPullRefreshTest {
         assertTrue(mainSrc.contains("this::resolveCockpitPullAvailability"));
         assertTrue(mainSrc.contains("cockpitCard.setOnRefreshStateChangedListener"));
         assertTrue(mainSrc.contains("homeScroll.resetPullStateImmediate()"));
+        assertTrue(mainSrc.contains("setOnPullTakeoverExistingRefresh"));
+        assertTrue(mainSrc.contains("CockpitPullRefreshPolicy.TriggerSource.PULL_GESTURE"));
+        assertTrue(cardSrc.contains("hasAnyLoadingControl(lastRenderedControls)"));
     }
 
     private static String readMainJavaSource(String fileName) throws Exception {

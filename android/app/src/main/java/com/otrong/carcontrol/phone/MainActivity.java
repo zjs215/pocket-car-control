@@ -1251,6 +1251,10 @@ public final class MainActivity extends Activity {
                 this::showFleetVehicleManageDialog,
                 this::handleAntiCrossoverInteraction,
                 () -> vehicleGarage.showGarageManagerDialog());
+        if (homeScroll != null) {
+            homeScroll.setOnPullTakeoverExistingRefresh(
+                    cockpitCard::handoffRefreshFeedbackToPullIndicator);
+        }
         cockpitCard.setOnRefreshStateChangedListener(state -> {
             if (homeScroll != null) {
                 homeScroll.onCockpitRefreshStateChanged(state);
@@ -4265,10 +4269,17 @@ public final class MainActivity extends Activity {
                 app.currentVehicleReading(),
                 app.resolveLiveControlsSnapshot(),
                 PhoneCockpitCard.resolvePrimaryWidgetRevision(app));
+        boolean pullInitiated = homeScroll != null && homeScroll.isPullRefreshCycleActive();
         if (cockpitCard != null) {
-            cockpitCard.beginRefreshCycle(baseline);
+            cockpitCard.beginRefreshCycle(
+                    baseline,
+                    pullInitiated
+                            ? CockpitPullRefreshPolicy.TriggerSource.PULL_GESTURE
+                            : CockpitPullRefreshPolicy.TriggerSource.INLINE_CAPSULE);
         }
         app.actions.refresh((state, note) -> {
+            boolean suppressedByPull = cockpitCard != null
+                    && cockpitCard.isInlineRefreshFeedbackSuppressed();
             boolean officialFailure = "blocked".equals(state) || "phone_confirm".equals(state);
             PhoneCockpitCard.RefreshState outcome = cockpitCard == null
                     ? PhoneCockpitCard.RefreshState.IDLE
@@ -4276,7 +4287,9 @@ public final class MainActivity extends Activity {
             updateScreen();
             if ("phone_confirm".equals(state) || ("blocked".equals(state) && note != null && !note.isEmpty())) {
                 toast(note);
-            } else if (outcome == PhoneCockpitCard.RefreshState.UNCHANGED) {
+            } else if (outcome == PhoneCockpitCard.RefreshState.UNCHANGED
+                    && !CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                            outcome, suppressedByPull, officialFailure)) {
                 toast(PhoneCockpitCard.REFRESH_UNCHANGED_TIMEOUT_HINT);
             }
         });

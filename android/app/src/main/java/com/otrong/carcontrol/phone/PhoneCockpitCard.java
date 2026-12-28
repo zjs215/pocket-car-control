@@ -71,7 +71,7 @@ import java.util.regex.Pattern;
 final class PhoneCockpitCard extends LinearLayout {
     static final String PREF_ENABLED_KEY = "home.nativeCockpitEnabled.v2";
     static final long REFRESH_WATCHDOG_TIMEOUT_MS = 9_000L;
-    static final long REFRESH_UPDATED_HOLD_MS = 1_800L;
+    static final long REFRESH_UPDATED_HOLD_MS = 1_400L;
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
@@ -544,17 +544,33 @@ final class PhoneCockpitCard extends LinearLayout {
         };
     }
 
-    static String buildTelemetrySignature(
-            VehicleStatus status,
-            Map<CarAction, BrandAdapter.Control> controls) {
+    static boolean hasAnyLoadingControl(Map<CarAction, BrandAdapter.Control> controls) {
+        if (controls == null || controls.isEmpty()) return false;
+        for (BrandAdapter.Control ctrl : controls.values()) {
+            if (ctrl != null && "loading".equals(ctrl.slotState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String buildVehicleCoreSignature(VehicleStatus status) {
         VehicleStatus st = status == null ? VehicleStatus.EMPTY : status;
-        StringBuilder sb = new StringBuilder(96);
+        StringBuilder sb = new StringBuilder(64);
         sb.append(st.totalKm()).append('|')
                 .append(st.electricKm()).append('|')
                 .append(st.fuelKm()).append('|')
                 .append(st.electricPercent()).append('|')
                 .append(st.fuelPercent()).append('|')
                 .append(st.motion() == null ? "" : st.motion().trim());
+        return sb.toString();
+    }
+
+    static String buildTelemetrySignature(
+            VehicleStatus status,
+            Map<CarAction, BrandAdapter.Control> controls) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append(buildVehicleCoreSignature(status));
         if (controls != null && !controls.isEmpty()) {
             for (Map.Entry<CarAction, BrandAdapter.Control> entry : controls.entrySet()) {
                 if (entry.getKey() == null || entry.getValue() == null) continue;
@@ -609,6 +625,17 @@ final class PhoneCockpitCard extends LinearLayout {
                 && !"已缓存".equals(currentLabel)
                 && !currentLabel.equals(baseline.normalizedLabel())) {
             return RefreshState.UPDATED;
+        }
+        if (hasAnyLoadingControl(currentControls)) {
+            // Intermediate widget loading frame (e.g. control tiles showing "同步中"): do not treat
+            // off->loading slot transitions as settled vehicle data unless core telemetry changed.
+            String baseFull = baseline.telemetrySignature() == null ? "" : baseline.telemetrySignature();
+            int sep = baseFull.indexOf(';');
+            String baseCore = sep >= 0 ? baseFull.substring(0, sep) : baseFull;
+            if (!baseCore.isEmpty() && !Objects.equals(buildVehicleCoreSignature(st), baseCore)) {
+                return RefreshState.UPDATED;
+            }
+            return RefreshState.UNCHANGED;
         }
         String currentSig = buildTelemetrySignature(st, currentControls);
         if (!Objects.equals(currentSig, baseline.telemetrySignature())) {
@@ -2014,7 +2041,11 @@ final class PhoneCockpitCard extends LinearLayout {
     private final TextView refreshCapsuleTextView;
     private final StudioHexButtonView studioButtonView;
 
+    private final Typeface normalCapsuleTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private final Typeface boldCapsuleTypeface = Typeface.create("sans-serif-medium", Typeface.BOLD);
     private RefreshState refreshState = RefreshState.IDLE;
+    private boolean suppressInlineRefreshFeedback;
+    private boolean lastModelRefreshEnabled = true;
     private RefreshBaseline activeRefreshBaseline;
     private boolean manualRefreshSupported = true;
     private final Runnable refreshWatchdogTask = this::onRefreshWatchdogExpired;
@@ -2158,8 +2189,8 @@ final class PhoneCockpitCard extends LinearLayout {
         refreshCapsuleView = new LinearLayout(context);
         refreshCapsuleView.setOrientation(HORIZONTAL);
         refreshCapsuleView.setGravity(Gravity.CENTER_VERTICAL);
-        refreshCapsuleView.setMinimumHeight(ui.dp(32));
-        refreshCapsuleView.setPadding(ui.dp(10), ui.dp(5), ui.dp(11), ui.dp(5));
+        refreshCapsuleView.setMinimumHeight(ui.dp(28));
+        refreshCapsuleView.setPadding(ui.dp(9), ui.dp(4), ui.dp(10), ui.dp(4));
         refreshCapsuleView.setFocusable(true);
         refreshCapsuleView.setClickable(true);
         MiuixUiPrimitives.attachSpringPress(refreshCapsuleView);
@@ -2169,15 +2200,15 @@ final class PhoneCockpitCard extends LinearLayout {
         });
 
         refreshGlyphView = new RefreshGlyphView(context);
-        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13));
-        glyphLp.setMarginEnd(ui.dp(5));
+        LinearLayout.LayoutParams glyphLp = new LinearLayout.LayoutParams(ui.dp(12), ui.dp(12));
+        glyphLp.setMarginEnd(ui.dp(4));
         refreshCapsuleView.addView(refreshGlyphView, glyphLp);
 
         refreshCapsuleTextView = new TextView(context);
         refreshCapsuleTextView.setText("刷新车况");
         refreshCapsuleTextView.setTextSize(11.5f);
         refreshCapsuleTextView.setSingleLine(true);
-        refreshCapsuleTextView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        refreshCapsuleTextView.setTypeface(normalCapsuleTypeface);
         refreshCapsuleView.addView(refreshCapsuleTextView, new LinearLayout.LayoutParams(-2, -2));
 
         ui.themeStyles().bind(refreshCapsuleView, (view, palette) -> syncRefreshCapsuleVisuals(palette));
@@ -2329,10 +2360,10 @@ final class PhoneCockpitCard extends LinearLayout {
         styleStatusTone(activePalette);
 
         this.manualRefreshSupported = resolveManualRefreshSupport(app, model);
+        this.lastModelRefreshEnabled = model.refreshEnabled();
         maybeObservePassiveRefreshUpdate(app);
         boolean allowTap = model.refreshEnabled() && refreshState != RefreshState.REFRESHING;
         refreshCapsuleView.setEnabled(allowTap || !manualRefreshSupported);
-        refreshCapsuleView.setAlpha(model.refreshEnabled() || refreshState == RefreshState.REFRESHING ? 1f : 0.56f);
         syncRefreshCapsuleVisuals(activePalette);
 
         heroCaptionView.setText(model.heroCaption());
@@ -2960,12 +2991,29 @@ final class PhoneCockpitCard extends LinearLayout {
         this.onRefreshStateChanged = listener == null ? state -> {} : listener;
     }
 
+    boolean isInlineRefreshFeedbackSuppressed() {
+        return suppressInlineRefreshFeedback;
+    }
+
+    void handoffRefreshFeedbackToPullIndicator() {
+        if (!suppressInlineRefreshFeedback && refreshState != RefreshState.IDLE) {
+            this.suppressInlineRefreshFeedback = true;
+            syncRefreshCapsuleVisuals(activePalette);
+        }
+    }
+
     void beginRefreshCycle(RefreshBaseline baseline) {
+        beginRefreshCycle(baseline, CockpitPullRefreshPolicy.TriggerSource.INLINE_CAPSULE);
+    }
+
+    void beginRefreshCycle(
+            RefreshBaseline baseline, CockpitPullRefreshPolicy.TriggerSource triggerSource) {
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
         this.activeRefreshBaseline = baseline;
+        this.suppressInlineRefreshFeedback =
+                triggerSource == CockpitPullRefreshPolicy.TriggerSource.PULL_GESTURE;
         this.refreshState = RefreshState.REFRESHING;
-        refreshGlyphView.setMode(RefreshGlyphMode.SPINNING);
         syncRefreshCapsuleVisuals(activePalette);
         onRefreshStateChanged.accept(this.refreshState);
         postDelayed(refreshWatchdogTask, REFRESH_WATCHDOG_TIMEOUT_MS);
@@ -3006,6 +3054,11 @@ final class PhoneCockpitCard extends LinearLayout {
             onRefreshStateChanged.accept(this.refreshState);
             return;
         }
+        GalaxyWidgets.Card primaryCard = app.widgets == null ? null : app.widgets.primary();
+        if ((primaryCard != null && app.widgets.isRawHeaderLoading(primaryCard))
+                || hasAnyLoadingControl(lastRenderedControls)) {
+            return;
+        }
         VehicleStatus currentReading = app.currentVehicleReading();
         long revision = resolvePrimaryWidgetRevision(app);
         RefreshState checked = evaluateRefreshCompletion(
@@ -3019,9 +3072,12 @@ final class PhoneCockpitCard extends LinearLayout {
 
     private void onRefreshWatchdogExpired() {
         if (refreshState != RefreshState.REFRESHING) return;
+        boolean suppressedByPull = suppressInlineRefreshFeedback;
         activeRefreshBaseline = null;
         applyTerminalRefreshState(RefreshState.UNCHANGED);
-        if (getContext() != null) {
+        if (!CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
+                RefreshState.UNCHANGED, suppressedByPull, false)
+                && getContext() != null) {
             android.widget.Toast.makeText(
                     getContext(), REFRESH_UNCHANGED_TIMEOUT_HINT, android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -3031,17 +3087,21 @@ final class PhoneCockpitCard extends LinearLayout {
         removeCallbacks(refreshResetToIdleTask);
         if (terminal == RefreshState.UPDATED) {
             this.refreshState = RefreshState.UPDATED;
-            refreshGlyphView.setMode(RefreshGlyphMode.CHECKMARK);
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             syncRefreshCapsuleVisuals(activePalette);
             onRefreshStateChanged.accept(this.refreshState);
-            postDelayed(refreshResetToIdleTask, REFRESH_UPDATED_HOLD_MS);
+            long holdMs = suppressInlineRefreshFeedback
+                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
+                    : REFRESH_UPDATED_HOLD_MS;
+            postDelayed(refreshResetToIdleTask, holdMs);
         } else if (terminal == RefreshState.UNCHANGED) {
             this.refreshState = RefreshState.UNCHANGED;
-            refreshGlyphView.setMode(RefreshGlyphMode.REFRESH_STATIC);
             syncRefreshCapsuleVisuals(activePalette);
             onRefreshStateChanged.accept(this.refreshState);
-            postDelayed(refreshResetToIdleTask, REFRESH_UNCHANGED_HOLD_MS);
+            long holdMs = suppressInlineRefreshFeedback
+                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
+                    : REFRESH_UNCHANGED_HOLD_MS;
+            postDelayed(refreshResetToIdleTask, holdMs);
         } else {
             resetRefreshToIdle();
         }
@@ -3051,6 +3111,7 @@ final class PhoneCockpitCard extends LinearLayout {
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
         activeRefreshBaseline = null;
+        suppressInlineRefreshFeedback = false;
         refreshState = RefreshState.IDLE;
         syncRefreshCapsuleVisuals(activePalette);
         onRefreshStateChanged.accept(this.refreshState);
@@ -3097,10 +3158,18 @@ final class PhoneCockpitCard extends LinearLayout {
     private void syncRefreshCapsuleVisuals(ThemeStyles.Palette palette) {
         boolean day = palette == ThemeStyles.DAY;
         String rawUpdated = lastRenderedModel == null ? "" : lastRenderedModel.updatedText();
-        RefreshCapsuleSpec spec = formatRefreshCapsuleSpec(refreshState, rawUpdated, manualRefreshSupported);
+        RefreshState displayedState = CockpitPullRefreshPolicy.resolveInlineCapsuleDisplayState(
+                refreshState, suppressInlineRefreshFeedback);
+        RefreshCapsuleSpec spec = formatRefreshCapsuleSpec(displayedState, rawUpdated, manualRefreshSupported);
         refreshCapsuleTextView.setText(spec.text());
 
-        if (spec.glyphMode() == RefreshGlyphMode.NONE) {
+        boolean hidePlaceholderDuringPull = CockpitPullRefreshPolicy.shouldHidePlaceholderInlineCapsuleDuringPull(
+                refreshState, suppressInlineRefreshFeedback, spec.text());
+        refreshCapsuleView.setVisibility(hidePlaceholderDuringPull ? View.INVISIBLE : View.VISIBLE);
+
+        boolean hideGlyphDuringPull = CockpitPullRefreshPolicy.shouldHideInlineGlyphDuringPull(
+                refreshState, suppressInlineRefreshFeedback);
+        if (spec.glyphMode() == RefreshGlyphMode.NONE || hideGlyphDuringPull) {
             refreshGlyphView.setMode(RefreshGlyphMode.NONE);
             refreshGlyphView.setVisibility(View.GONE);
         } else {
@@ -3108,10 +3177,19 @@ final class PhoneCockpitCard extends LinearLayout {
             refreshGlyphView.setMode(spec.glyphMode());
         }
 
+        boolean pullFlightQuiet = suppressInlineRefreshFeedback && refreshState == RefreshState.REFRESHING;
+        float targetAlpha = pullFlightQuiet
+                ? 0.56f
+                : ((lastModelRefreshEnabled || refreshState == RefreshState.REFRESHING) ? 1f : 0.56f);
+        refreshCapsuleView.setAlpha(targetAlpha);
+
+        boolean transientActive = displayedState != RefreshState.IDLE;
+        refreshCapsuleTextView.setTypeface(transientActive ? boldCapsuleTypeface : normalCapsuleTypeface);
+
         int bg;
         int stroke;
         int fg;
-        if (refreshState == RefreshState.UPDATED) {
+        if (displayedState == RefreshState.UPDATED) {
             fg = day ? 0xFF0F7B58 : 0xFF6FE7B8;
             bg = day ? 0x2215996E : 0x3322B07D;
             stroke = day ? 0x4D15996E : 0x595CE0B2;
@@ -3124,21 +3202,25 @@ final class PhoneCockpitCard extends LinearLayout {
             bg = day ? 0x20E67700 : 0x30F08C00;
             stroke = day ? 0x44E67700 : 0x4DF08C00;
         } else if (!manualRefreshSupported) {
+            // Borderless low-key timestamp tag aligned with MIUIX zero-nested-border elevation
             fg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
-            bg = day ? 0x120F2538 : 0x1EFFFFFF;
-            stroke = day ? 0x1E0F2538 : 0x22FFFFFF;
+            bg = day ? 0x080F2538 : 0x0EFFFFFF;
+            stroke = 0;
         } else {
-            fg = day ? MiuixUiPrimitives.LIGHT_INK : 0xFFE6EEF8;
-            bg = day ? 0x180F2538 : 0x28FFFFFF;
-            stroke = day ? 0x260F2538 : 0x2EFFFFFF;
+            // Borderless subtle timestamp tag (still tappable for one-hand / TalkBack refresh)
+            fg = PhoneUiKit.foreground(PhoneUiKit.MUTED, palette);
+            bg = day ? 0x0D0F2538 : 0x15FFFFFF;
+            stroke = 0;
         }
 
         refreshCapsuleTextView.setTextColor(fg);
         refreshGlyphView.setTint(fg);
-        GradientDrawable shape = ui.rounded(bg, 16);
-        shape.setStroke(Math.max(1, ui.dp(1)), stroke);
-        GradientDrawable mask = ui.rounded(Color.WHITE, 16);
-        int ripple = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00FFFFFF) | 0x28000000;
+        GradientDrawable shape = ui.rounded(bg, 14);
+        if (stroke != 0) {
+            shape.setStroke(Math.max(1, ui.dp(1)), stroke);
+        }
+        GradientDrawable mask = ui.rounded(Color.WHITE, 14);
+        int ripple = (PhoneUiKit.foreground(PhoneUiKit.MINT, palette) & 0x00FFFFFF) | 0x22000000;
         refreshCapsuleView.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), shape, mask));
         refreshCapsuleView.setContentDescription(manualRefreshSupported
                 ? ("刷新车况，当前状态：" + spec.text())
