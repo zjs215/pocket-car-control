@@ -81,6 +81,7 @@ export function createBleMailboxServer(options) {
 
   let running = false
   let server = null
+  let serverEpoch = 0
   let serviceReady = false
   let connected = false
   let inBackground = false
@@ -94,14 +95,24 @@ export function createBleMailboxServer(options) {
   let watchdogTimer = null
   let readvertiseTimer = null
   let deliveryTimer = null
+  let resetPending = false
   const pendingDeliveries = []
   let stage = 'stopped'
   let lastError = ''
+  let firstReadPending = true
+
+  // Fixed, local milestones only. Do not include device IDs, payloads or native exceptions.
+  function trace(line) {
+    if (typeof hooks.onDiagnostic === 'function') {
+      try { hooks.onDiagnostic(line) } catch (_e) {}
+    }
+  }
 
   function clearPendingDeliveries() {
     cancelSchedule(deliveryTimer)
     deliveryTimer = null
     pendingDeliveries.length = 0
+    resetPending = false
   }
 
   function flushDeliveries() {
@@ -154,6 +165,7 @@ export function createBleMailboxServer(options) {
       lastError = ''
     } catch (err) {
       lastError = '广播请求异常: ' + describeError(err)
+      trace('蓝牙广播请求失败')
     }
     emitState()
   }
@@ -178,13 +190,15 @@ export function createBleMailboxServer(options) {
 
   function markDisconnected(scheduleReadvertise) {
     const wasConnected = connected
+    firstReadPending = true
     connected = false
     connectedDeviceId = ''
     notifySubscribed = false
     cccdValue = new Uint8Array([0x00, 0x00])
     lastClientActivityMs = 0
     clearPendingDeliveries()
-    mailbox.resetSession()
+    mailbox.clearAll()
+    mailbox.setStandby(inBackground)
     stage = serviceReady ? (inBackground ? 'standby' : 'advertising') : 'disconnected'
     if (wasConnected && typeof hooks.onConnectionChange === 'function') {
       try { hooks.onConnectionChange(false) } catch (_e) {}
@@ -200,6 +214,7 @@ export function createBleMailboxServer(options) {
   }
 
   function teardownNativeServer() {
+    serverEpoch++
     cancelSchedule(readvertiseTimer)
     readvertiseTimer = null
     if (!server) {
@@ -232,6 +247,7 @@ export function createBleMailboxServer(options) {
 
   function openNativeServer() {
     teardownNativeServer()
+    firstReadPending = true
     lastOpenAttemptMs = clock()
     if (!ble || !ble.BLE || typeof ble.BLE.createGattServer !== 'function') {
       stage = 'unsupported'
@@ -256,6 +272,49 @@ export function createBleMailboxServer(options) {
       return false
     }
     server = created
+
+    // The native bridge may reuse a server object. Its previous callbacks must never
+    // respond on, disconnect, or invalidate a later registration.
+    const epoch = serverEpoch
+    function isCurrent() {
+      return running && serverEpoch === epoch && server === created
+    }
+
+    function failMailbox(reason, detail, reopen) {
+      if (!isCurrent()) return
+      if (reopen) {
+        const failedEpoch = ++serverEpoch
+        serviceReady = false
+        lastOpenAttemptMs = clock()
+        // Leave the native callback before removing the service. The existing watchdog
+        // owns the retry, and a foreground reopen or close supersedes this teardown.
+        schedule(function () {
+          if (serverEpoch === failedEpoch) teardownNativeServer()
+        }, 0)
+      }
+      markDisconnected(false)
+      stage = reason
+      lastError = detail
+      emitState()
+    }
+
+    function respond(req, value) {
+      try {
+        return created.sendResponse({
+          deviceId: req.deviceId || connectedDeviceId || '',
+          transId: typeof req.transId === 'number' ? req.transId : 0,
+          status: 0,
+          offset: typeof req.offset === 'number' ? req.offset : 0,
+          value
+        }) !== false
+      } catch (_e) {
+        return false
+      }
+    }
+
+    // A successful RESET write between two failed reads is not proof the read path works.
+    let failedRead = false
+    let failedWrite = false
 
     const initialValue = toExactArrayBuffer(mailbox.readNextPacket())
     // Register strictly empty descriptors ([]) on MAILBOX_UUID: registering a 0x2902 CCCD without
@@ -307,56 +366,45 @@ export function createBleMailboxServer(options) {
     try {
       server.subscribeCharacteristicRead({
         callback: function (req) {
-          if (!server || !isMailboxGattRequest(req)) return
+          if (!isCurrent() || !isMailboxGattRequest(req)) return
           if (!mailbox.isClosing()) {
             markConnected(req.deviceId || '')
           }
           let packet = mailbox.readNextPacket()
-          let sent = false
-          try {
-            sent = server.sendResponse({
-              deviceId: req.deviceId || connectedDeviceId || '',
-              transId: typeof req.transId === 'number' ? req.transId : 0,
-              status: 0,
-              offset: typeof req.offset === 'number' ? req.offset : 0,
-              value: toExactArrayBuffer(packet)
-            }) !== false
-          } catch (_e) {
-            sent = false
-          }
+          let sent = respond(req, toExactArrayBuffer(packet))
           if (!sent && packet && packet.byteLength > 20 && typeof mailbox.downgradeToLegacyAtt === 'function') {
             packet = mailbox.downgradeToLegacyAtt()
-            try {
-              server.sendResponse({
-                deviceId: req.deviceId || connectedDeviceId || '',
-                transId: typeof req.transId === 'number' ? req.transId : 0,
-                status: 0,
-                offset: typeof req.offset === 'number' ? req.offset : 0,
-                value: toExactArrayBuffer(packet)
-              })
-            } catch (_e2) {}
+            sent = respond(req, toExactArrayBuffer(packet))
           }
+          if (!sent) {
+            trace('蓝牙读取应答失败')
+            failMailbox('read_response_failed', '蓝牙读取应答失败', failedRead)
+          } else if (firstReadPending) {
+            firstReadPending = false
+            trace('已提交首读应答')
+          }
+          failedRead = !sent
         },
         fail: function (_data, code) {
-          lastError = '读回调订阅异常: ' + String(code)
-          emitState()
+          if (!isCurrent()) return
+          trace('蓝牙读回调订阅失败')
+          failMailbox('subscribe_failed', '读回调订阅异常: ' + String(code), true)
         }
       })
+      if (!isCurrent()) return false
 
       server.subscribeCharacteristicWrite({
         callback: function (req) {
-          if (!server || !isMailboxGattRequest(req)) return
+          if (!isCurrent() || !isMailboxGattRequest(req)) return
           // Hardware-verified rule: always reply to ATT write synchronously before parsing chunks.
           if (req.needRsp !== false) {
-            try {
-              server.sendResponse({
-                deviceId: req.deviceId || connectedDeviceId || '',
-                transId: typeof req.transId === 'number' ? req.transId : 0,
-                status: 0,
-                offset: typeof req.offset === 'number' ? req.offset : 0,
-                value: new ArrayBuffer(0)
-              })
-            } catch (_e) {}
+            if (!respond(req, new ArrayBuffer(0))) {
+              trace('蓝牙写入应答失败')
+              failMailbox('write_response_failed', '蓝牙写入应答失败', failedWrite)
+              failedWrite = true
+              return
+            }
+            failedWrite = false
           }
           if (!req.value) return
           const rawBytes = new Uint8Array(req.value)
@@ -368,11 +416,23 @@ export function createBleMailboxServer(options) {
             : rawBytes
           const outcome = mailbox.handleWrite(writeBytes)
           if (outcome.kind === 'invalid') return
+          if (outcome.kind === 'reset') {
+            // A shared ACL can outlive several failed phone sessions. Drop their unacknowledged
+            // requests and deferred replies before markConnected can enqueue a fresh HELLO.
+            clearPendingDeliveries()
+            mailbox.discardOutbound()
+            firstReadPending = true
+            trace('收到手机重置')
+          }
           const promoted = !mailbox.isClosing() && markConnected(req.deviceId || '')
           // Offload JSON parsing, Flash storage writes, and UI re-renders out of the native
           // BlueOS C++ GATT write callback stack so heavy JS work cannot trip the BLE watchdog.
           if (!promoted && connected && outcome.kind === 'reset' && typeof hooks.onSessionReset === 'function') {
-            enqueueDelivery(function () { hooks.onSessionReset() })
+            resetPending = true
+            enqueueDelivery(function () {
+              resetPending = false
+              hooks.onSessionReset()
+            })
           }
           if (outcome.kind === 'message' && typeof hooks.onMessage === 'function') {
             const text = outcome.text
@@ -383,16 +443,18 @@ export function createBleMailboxServer(options) {
           }
         },
         fail: function (_data, code) {
-          lastError = '写回调订阅异常: ' + String(code)
-          emitState()
+          if (!isCurrent()) return
+          trace('蓝牙写回调订阅失败')
+          failMailbox('subscribe_failed', '写回调订阅异常: ' + String(code), true)
         }
       })
+      if (!isCurrent()) return false
 
       if (enableNotify && typeof server.subscribeDescriptorRead === 'function' && typeof server.subscribeDescriptorWrite === 'function') {
         server.subscribeDescriptorRead({
           callback: function (req) {
             // Strict MAILBOX_UUID filter so vivo Health's system descriptors are never hijacked
-            if (!server || !isMailboxGattRequest(req)) return
+            if (!isCurrent() || !isMailboxGattRequest(req)) return
             try {
               server.sendResponse({
                 deviceId: req.deviceId || connectedDeviceId || '',
@@ -407,7 +469,7 @@ export function createBleMailboxServer(options) {
         })
         server.subscribeDescriptorWrite({
           callback: function (req) {
-            if (!server || !isMailboxGattRequest(req)) return
+            if (!isCurrent() || !isMailboxGattRequest(req)) return
             if (req.value) {
               const incoming = new Uint8Array(req.value)
               if (incoming.length >= 1) {
@@ -433,6 +495,7 @@ export function createBleMailboxServer(options) {
 
       server.subscribeConnectStateChange({
         callback: function (evt) {
+          if (!isCurrent()) return
           const nextState = parseConnectionState(evt)
           const peer = (evt && typeof evt.deviceId === 'string') ? evt.deviceId : ''
           // Note: Do NOT promote connected=true on subscribeConnectStateChange(2) alone because
@@ -446,21 +509,25 @@ export function createBleMailboxServer(options) {
           }
         },
         fail: function (_data, code) {
+          if (!isCurrent()) return
           lastError = '连接状态订阅异常: ' + String(code)
           emitState()
         }
       })
     } catch (err) {
       stage = 'subscribe_failed'
+      trace('蓝牙回调订阅失败')
       lastError = '订阅蓝牙回调失败: ' + describeError(err)
       teardownNativeServer()
       emitState()
       return false
     }
 
+    if (!isCurrent()) return false
     serviceReady = true
     stage = 'ready'
     lastError = ''
+    trace('蓝牙服务已就绪')
     requestAdvertising()
     return true
   }
@@ -476,7 +543,7 @@ export function createBleMailboxServer(options) {
       const elapsedOpen = now - lastOpenAttemptMs
       const elapsedAdv = now - lastAdvertiseMs
       const silenceWindow = inBackground ? BACKGROUND_PEER_SILENCE_DISCONNECT_MS : PEER_SILENCE_DISCONNECT_MS
-      if (!serviceReady && elapsedOpen >= REOPEN_AFTER_MS) {
+      if (!serviceReady && !inBackground && elapsedOpen >= REOPEN_AFTER_MS) {
         openNativeServer()
       } else if (connected && lastClientActivityMs > 0 && (now - lastClientActivityMs) >= silenceWindow) {
         markDisconnected(false)
@@ -522,7 +589,7 @@ export function createBleMailboxServer(options) {
   }
 
   function sendJson(obj) {
-    if (!running) return 0
+    if (!running || resetPending) return 0
     const text = typeof obj === 'string' ? obj : JSON.stringify(obj)
     const id = mailbox.enqueue(text)
     pushMailboxNotificationIfSubscribed()
