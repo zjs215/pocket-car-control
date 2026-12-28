@@ -2,6 +2,7 @@ package com.otrong.carcontrol.installer;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.annotation.TargetApi;
 import android.content.Context;
@@ -36,6 +37,7 @@ import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -69,6 +71,10 @@ final class InstallerBottomNavBar extends FrameLayout {
         void onBarScrubPositionChanged(float lensPosition);
     }
 
+    interface HideFractionListener {
+        void onHideFractionChanged(float hideFraction);
+    }
+
     static final int TAB_COUNT = InstallerTwoTabDeck.TAB_COUNT;
     static final int TIER_DUAL_CLIP_CAPSULE = 0;
     static final int TIER_CLEAR_MAGNIFIED_DROPLET = 1;
@@ -82,6 +88,12 @@ final class InstallerBottomNavBar extends FrameLayout {
     static final float LENS_CROSSFADE_LIFT_SPAN = 0.30f;
     static final long TAP_GLIDE_DURATION_MS = 235L;
     static final long PRESS_HOLD_SCRUB_DELAY_MS = 185L;
+    static final long SCROLL_HIDE_DURATION_MS = 235L;
+    static final long SCROLL_SHOW_DURATION_MS = 215L;
+    private static final TimeInterpolator SCROLL_HIDE_INTERPOLATOR =
+            new PathInterpolator(0.32f, 0f, 0.20f, 1f);
+    private static final TimeInterpolator SCROLL_SHOW_INTERPOLATOR =
+            new PathInterpolator(0.18f, 0.90f, 0.24f, 1f);
 
     static final String LIQUID_GLASS_AGSL_SHADER =
             "uniform shader content;\n"
@@ -232,6 +244,11 @@ final class InstallerBottomNavBar extends FrameLayout {
     private ValueAnimator holdGlideAnimator;
     private ValueAnimator scrubSettleAnimator;
     private ValueAnimator tapGlideAnimator;
+    private ValueAnimator scrollHideAnimator;
+    private HideFractionListener onHideFractionChanged = f -> {};
+    private boolean scrollHidden;
+    private float hideFraction;
+    private int activeHideTranslationPx;
     private boolean stretchDecayPosted;
 
     private final Runnable pressHoldScrubRunnable = () -> {
@@ -384,6 +401,10 @@ final class InstallerBottomNavBar extends FrameLayout {
         removeCallbacks(pressHoldScrubRunnable);
         removeCallbacks(stretchDecayRunnable);
         stretchDecayPosted = false;
+        if (scrollHideAnimator != null) {
+            scrollHideAnimator.cancel();
+            scrollHideAnimator = null;
+        }
         cancelAnimators();
         recycleVelocityTracker();
         super.onDetachedFromWindow();
@@ -412,12 +433,109 @@ final class InstallerBottomNavBar extends FrameLayout {
     }
 
     void invalidateBackdropBlur() {
-        if (getVisibility() != View.VISIBLE) return;
+        if (getVisibility() != View.VISIBLE || isFullyScrollHidden()) return;
         if (backdropBlurView.isLiveBlurActive()) {
             backdropBlurView.invalidate();
         }
         if (liquidGlassLensView.getVisibility() == View.VISIBLE) {
             liquidGlassLensView.invalidate();
+        }
+    }
+
+    void setOnHideFractionChangedListener(HideFractionListener listener) {
+        this.onHideFractionChanged = listener == null ? f -> {} : listener;
+    }
+
+    boolean isUserInteracting() {
+        return touchDownActive
+                || isScrubbing
+                || (holdGlideAnimator != null && holdGlideAnimator.isRunning())
+                || (scrubSettleAnimator != null && scrubSettleAnimator.isRunning());
+    }
+
+    boolean isScrollHidden() {
+        return scrollHidden;
+    }
+
+    float hideFraction() {
+        return hideFraction;
+    }
+
+    boolean isFullyScrollHidden() {
+        return scrollHidden && hideFraction >= 0.999f;
+    }
+
+    void refreshHideTranslationPx(int fullHideTranslationPx) {
+        this.activeHideTranslationPx = Math.max(0, fullHideTranslationPx);
+        if (hideFraction > 0f) {
+            setTranslationY(hideFraction * this.activeHideTranslationPx);
+            onHideFractionChanged.onHideFractionChanged(hideFraction);
+        }
+    }
+
+    void setScrollHidden(boolean hidden, boolean animate, int fullHideTranslationPx) {
+        if (hidden && isUserInteracting()) {
+            return;
+        }
+        this.activeHideTranslationPx = Math.max(0, fullHideTranslationPx);
+        float target = hidden ? 1f : 0f;
+        if (this.scrollHidden == hidden) {
+            if ((scrollHideAnimator == null || !scrollHideAnimator.isRunning())
+                    && Math.abs(hideFraction - target) > 0.002f) {
+                applyHideFraction(target);
+            } else if (hidden && (scrollHideAnimator == null || !scrollHideAnimator.isRunning())) {
+                setTranslationY(this.activeHideTranslationPx);
+            }
+            return;
+        }
+        this.scrollHidden = hidden;
+        setImportantForAccessibility(hidden
+                ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (scrollHideAnimator != null) {
+            scrollHideAnimator.cancel();
+            scrollHideAnimator = null;
+        }
+        float distance = Math.abs(target - hideFraction);
+        if (!animate || !isAttachedToWindow() || getVisibility() != View.VISIBLE || distance < 0.002f) {
+            applyHideFraction(target);
+            return;
+        }
+        long baseDuration = hidden ? SCROLL_HIDE_DURATION_MS : SCROLL_SHOW_DURATION_MS;
+        long duration = Math.max(90L, Math.round(baseDuration * distance));
+        ValueAnimator animator = ValueAnimator.ofFloat(hideFraction, target);
+        animator.setDuration(duration);
+        animator.setInterpolator(hidden ? SCROLL_HIDE_INTERPOLATOR : SCROLL_SHOW_INTERPOLATOR);
+        animator.addUpdateListener(a -> applyHideFraction((Float) a.getAnimatedValue()));
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (scrollHideAnimator == animation) {
+                    scrollHideAnimator = null;
+                }
+                if (!cancelled) {
+                    applyHideFraction(target);
+                }
+            }
+        });
+        scrollHideAnimator = animator;
+        animator.start();
+    }
+
+    private void applyHideFraction(float fraction) {
+        float clamped = Math.max(0f, Math.min(1f, fraction));
+        this.hideFraction = clamped;
+        setTranslationY(clamped * activeHideTranslationPx);
+        onHideFractionChanged.onHideFractionChanged(clamped);
+        if (clamped < 0.999f) {
+            invalidateBackdropBlur();
         }
     }
 
@@ -550,6 +668,14 @@ final class InstallerBottomNavBar extends FrameLayout {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         syncLensVisuals();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (scrollHidden && hideFraction > 0.35f) {
+            return false;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override

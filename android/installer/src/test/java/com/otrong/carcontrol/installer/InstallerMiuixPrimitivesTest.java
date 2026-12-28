@@ -342,6 +342,50 @@ public final class InstallerMiuixPrimitivesTest {
     }
 
     @Test
+    public void bottomNavScrollHideTrackerAndDockCoordinatedDropFollowHyperOsRules() throws IOException {
+        InstallerBottomNavScrollHideTracker tracker = InstallerBottomNavScrollHideTracker.forDensity(3.0f);
+        int maxRange = 1100;
+
+        // Top 24dp pin zone keeps bar visible; downward browse >= 28dp hides; upward scroll >= 16dp restores
+        assertFalse(tracker.onScroll(60, maxRange, false));
+        assertFalse(tracker.onScroll(140, maxRange, false));
+        assertTrue(tracker.onScroll(162, maxRange, false));
+        assertTrue("Bottom overscroll rebound must clamp cleanly without false reveal",
+                tracker.onScroll(1180, maxRange, false));
+        assertTrue(tracker.onScroll(1100, maxRange, false));
+        assertFalse(tracker.onScroll(1045, maxRange, false));
+
+        // Short unscrollable page (< 56dp) never deadlocks in hidden state
+        assertFalse(tracker.onScroll(0, maxRange, false));
+        assertTrue(tracker.onScroll(320, maxRange, false));
+        assertFalse(tracker.onScroll(60, 100, false));
+
+        // Cross-tab reveal + reanchor isolates scroll offsets
+        assertTrue(tracker.onScroll(340, maxRange, false));
+        assertTrue(tracker.reveal());
+        tracker.reanchor(460, maxRange);
+        assertFalse(tracker.onScroll(475, maxRange, false));
+        assertTrue(tracker.onScroll(550, maxRange, false));
+        assertFalse(tracker.onScroll(600, maxRange, true));
+
+        assertEquals(174 + 72 + 48,
+                InstallerBottomNavScrollHideTracker.computeFullHideTranslationPx(174, 174, 72, 48));
+
+        String activitySrc = readUtf8(resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerActivity.java"));
+        String navSrc = readUtf8(resolveInstallerFile(
+                "src/main/java/com/otrong/carcontrol/installer/InstallerBottomNavBar.java"));
+        assertTrue("InstallerActivity must isolate scroll hide tracking to activeTab",
+                activitySrc.contains("if (sourceTab != activeTab) return;"));
+        assertTrue("InstallerActivity must coordinate fixed bottom status dock drop with bottomNavBar hideFraction",
+                activitySrc.contains("bottomDockHost.setTranslationY(hideFraction * dp(66));"));
+        assertTrue("InstallerBottomNavBar must pass touches through when scroll-hidden",
+                navSrc.contains("if (scrollHidden && hideFraction > 0.35f)"));
+        assertTrue("InstallerBottomNavBar must skip backdrop blur invalidation when fully hidden off-screen",
+                navSrc.contains("if (getVisibility() != View.VISIBLE || isFullyScrollHidden()) return;"));
+    }
+
+    @Test
     public void uiKitDeduplicatesPerViewBindingsInPlace() {
         Map<Object, String> store = new HashMap<Object, String>();
         Object pillKey = new Object();

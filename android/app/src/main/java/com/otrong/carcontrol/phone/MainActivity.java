@@ -32,6 +32,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -124,6 +125,7 @@ public final class MainActivity extends Activity {
     private LinearLayout wearableTabScreen;
     private LinearLayout classicFeaturesHost;
     private MiuixNavigationBar miuixNavBar;
+    private BottomNavScrollHideTracker navScrollHideTracker;
     private HomeLayoutMode.Mode homeLayoutMode = HomeLayoutMode.Mode.THREE_TAB;
     private HomeLayoutMode.Tab activeHomeTab = HomeLayoutMode.Tab.COCKPIT;
     private SharedPreferences homeDisplay;
@@ -962,7 +964,10 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
+        navScrollHideTracker = BottomNavScrollHideTracker.forDensity(
+                getResources().getDisplayMetrics().density);
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            onHomeTabVerticalScroll(HomeLayoutMode.Tab.COCKPIT, scroll, sy);
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -973,6 +978,7 @@ public final class MainActivity extends Activity {
         seamlessTabScroll.setVerticalScrollBarEnabled(false);
         seamlessTabScroll.setVisibility(View.GONE);
         seamlessTabScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            onHomeTabVerticalScroll(HomeLayoutMode.Tab.SEAMLESS, seamlessTabScroll, sy);
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -985,6 +991,7 @@ public final class MainActivity extends Activity {
         wearableTabScroll.setVerticalScrollBarEnabled(false);
         wearableTabScroll.setVisibility(View.GONE);
         wearableTabScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            onHomeTabVerticalScroll(HomeLayoutMode.Tab.WEARABLE, wearableTabScroll, sy);
             syncMiuixHeaderScroll();
             invalidateGlassChrome();
         });
@@ -1141,6 +1148,7 @@ public final class MainActivity extends Activity {
                 this::onNavBarScrubPositionChanged,
                 this::onNavBarScrubSettled);
         miuixNavBar.setBackdropBlurSource(sceneLayer);
+        miuixNavBar.setOnHideFractionChangedListener(fraction -> syncLedgerFabForDeckPosition());
         FrameLayout.LayoutParams navBarBounds = new FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM);
         navBarBounds.setMarginStart(horizontal);
         navBarBounds.setMarginEnd(horizontal);
@@ -1202,6 +1210,7 @@ public final class MainActivity extends Activity {
                     navBarBounds.bottomMargin = navBottom;
                     miuixNavBar.setLayoutParams(navBarBounds);
                 }
+                miuixNavBar.refreshHideTranslationPx(resolveNavBarHideTranslationPx());
                 int endInset = homeRoot.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? bounds.left : bounds.right;
                 int end = horizontal + endInset;
                 if (ledgerButtonBounds.getMarginEnd() != end) {
@@ -1618,6 +1627,7 @@ public final class MainActivity extends Activity {
             }
             updatePageBackCallback();
         }
+        revealBottomNavBar(true);
         syncLedgerFabForDeckPosition();
         syncMiuixHeaderScroll();
         invalidateGlassChrome();
@@ -1626,6 +1636,10 @@ public final class MainActivity extends Activity {
     private void onTabDeckPositionChanged(float position) {
         if (miuixNavBar != null && HomeLayoutMode.showsBottomNavBar(homeLayoutMode)) {
             miuixNavBar.setScrollPosition(position);
+            if (miuixNavBar.isScrollHidden()
+                    && Math.abs(position - HomeLayoutMode.tabIndex(activeHomeTab)) > 0.04f) {
+                revealBottomNavBar(true);
+            }
         }
         syncLedgerFabForDeckPosition();
         syncMiuixHeaderScroll();
@@ -1638,6 +1652,7 @@ public final class MainActivity extends Activity {
         if (ledgerButton == null) return;
         boolean enabled = settingsController != null && settingsController.showsHomeLedger();
         if (!enabled) {
+            ledgerButton.setTranslationY(0f);
             ledgerButton.setVisibility(View.GONE);
             return;
         }
@@ -1645,9 +1660,13 @@ public final class MainActivity extends Activity {
             ledgerButton.setAlpha(1f);
             ledgerButton.setScaleX(1f);
             ledgerButton.setScaleY(1f);
+            ledgerButton.setTranslationY(0f);
             ledgerButton.setVisibility(View.VISIBLE);
             return;
         }
+        float hideFraction = miuixNavBar != null ? miuixNavBar.hideFraction() : 0f;
+        int fabDropPx = dp(HomeLayoutMode.extraLedgerFabBottomMarginDp(homeLayoutMode));
+        ledgerButton.setTranslationY(hideFraction * fabDropPx);
         float pos = tabDeck != null ? tabDeck.currentPosition() : HomeLayoutMode.tabIndex(activeHomeTab);
         float weight = Math.max(0f, Math.min(1f, 1f - pos * 1.35f));
         if (weight <= 0.01f) {
@@ -1725,11 +1744,77 @@ public final class MainActivity extends Activity {
             }
         }
 
+        revealBottomNavBar(animateTabTransition);
         if (ledgerSpacing != null) {
             ledgerSpacing.run();
         }
         syncMiuixHeaderScroll();
         invalidateGlassChrome();
+    }
+
+    private ScrollView activeHomeScroller() {
+        if (homeLayoutMode != HomeLayoutMode.Mode.THREE_TAB) {
+            return homeScroll;
+        }
+        return switch (activeHomeTab) {
+            case COCKPIT -> homeScroll;
+            case SEAMLESS -> seamlessTabScroll;
+            case WEARABLE -> wearableTabScroll;
+        };
+    }
+
+    private int resolveNavBarHideTranslationPx() {
+        if (miuixNavBar == null) return 0;
+        int bottomMargin = dp(10);
+        if (miuixNavBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+            bottomMargin = Math.max(0, mlp.bottomMargin);
+        }
+        return BottomNavScrollHideTracker.computeFullHideTranslationPx(
+                miuixNavBar.getHeight(), dp(58), bottomMargin, dp(16));
+    }
+
+    private boolean isTouchExplorationActive() {
+        AccessibilityManager am = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        return am != null && am.isEnabled() && am.isTouchExplorationEnabled();
+    }
+
+    private void onHomeTabVerticalScroll(
+            HomeLayoutMode.Tab sourceTab, ScrollView scroller, int scrollY) {
+        if (navScrollHideTracker == null || miuixNavBar == null) return;
+        if (!HomeLayoutMode.showsBottomNavBar(homeLayoutMode)) {
+            revealBottomNavBar(false);
+            return;
+        }
+        if (sourceTab != activeHomeTab) {
+            return;
+        }
+        boolean deckSwiping = tabDeck != null
+                && Math.abs(tabDeck.currentPosition() - HomeLayoutMode.tabIndex(activeHomeTab)) > 0.02f;
+        boolean suppress = isSolidSubpageOpen()
+                || deckSwiping
+                || miuixNavBar.isUserInteracting()
+                || isTouchExplorationActive();
+        int maxRange = BottomNavScrollHideTracker.computeMaxScrollRangePx(scroller);
+        boolean shouldHide = navScrollHideTracker.onScroll(scrollY, maxRange, suppress);
+        miuixNavBar.setScrollHidden(shouldHide, true, resolveNavBarHideTranslationPx());
+    }
+
+    private void revealBottomNavBar(boolean animate) {
+        if (navScrollHideTracker != null) {
+            navScrollHideTracker.reveal();
+            ScrollView activeScroller = activeHomeScroller();
+            if (activeScroller != null) {
+                navScrollHideTracker.reanchor(
+                        activeScroller.getScrollY(),
+                        BottomNavScrollHideTracker.computeMaxScrollRangePx(activeScroller));
+            }
+        }
+        if (miuixNavBar != null) {
+            miuixNavBar.setScrollHidden(
+                    false,
+                    animate && HomeLayoutMode.showsBottomNavBar(homeLayoutMode),
+                    resolveNavBarHideTranslationPx());
+        }
     }
 
     private void attachFeaturePanel(LinearLayout parent, View panel, int topMarginPx) {
@@ -2316,6 +2401,9 @@ public final class MainActivity extends Activity {
         int visiblePage = covered ? View.INVISIBLE : View.VISIBLE;
         settingsPage.setVisibility(settingsOpen ? visiblePage : View.GONE);
         homeRoot.setVisibility(settingsOpen ? View.GONE : visiblePage);
+        if (!settingsOpen && !covered) {
+            revealBottomNavBar(false);
+        }
     }
 
     private void updatePageBackCallback() {
