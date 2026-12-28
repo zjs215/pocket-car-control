@@ -4,7 +4,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.StatusBarManager;
 import android.content.ComponentName;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
 import android.os.Build;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -14,79 +19,265 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.otrong.carcontrol.appearance.ThemeDialogs;
+import com.otrong.carcontrol.appearance.ThemeStyles;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Renders the Quick Settings Tiles home card and drives system tile picker/addition flows.
+ * Renders the dedicated Quick Settings Tiles Seamless card: single-row compact when disabled,
+ * and expanding an inline 2-column grid of official-icon chips when enabled so tapping any action
+ * directly invokes the single system tile confirmation prompt without an extra intermediate dialog.
  */
 final class QuickTilesSectionController {
-    static final String CARD_TITLE = "快捷开关与 NFC";
+    static final String CARD_TITLE = "快捷开关";
 
     private final Activity activity;
     private final GarageApp app;
     private final ThemeDialogs dialogs;
     private final PhoneUiKit ui;
-    private final Runnable openConfirmationSettings;
-    private Runnable refreshAutomationSubtitle;
+
+    private Switch enableSwitch;
+    private TextView subtitleView;
+    private LinearLayout chipsContainer;
+    private boolean syncingSwitch;
+    private String lastRenderedSignature = "";
 
     QuickTilesSectionController(Activity activity, GarageApp app, ThemeDialogs dialogs, PhoneUiKit ui) {
-        this(activity, app, dialogs, ui, null);
-    }
-
-    QuickTilesSectionController(Activity activity,
-                                GarageApp app,
-                                ThemeDialogs dialogs,
-                                PhoneUiKit ui,
-                                Runnable openConfirmationSettings) {
         this.activity = activity;
         this.app = app;
         this.dialogs = dialogs;
         this.ui = ui;
-        this.openConfirmationSettings = openConfirmationSettings;
+    }
+
+    static String cardSubtitle(boolean enabled, int mappedActionCount) {
+        if (!enabled) {
+            return "下拉系统控制中心点按控车";
+        }
+        if (mappedActionCount <= 0) {
+            return "请先在座舱绑定并刷新支持的官方小组件";
+        }
+        return "点按功能直接添加到系统控制中心";
     }
 
     LinearLayout buildPanel() {
         LinearLayout card = ui.panel();
+
         LinearLayout header = ui.row();
-        header.addView(ui.text(CARD_TITLE, 18, PhoneUiKit.INK, true),
-                new LinearLayout.LayoutParams(0, -2, 1));
-        Switch option = ui.styledSwitch("启用控制中心快捷开关");
-        option.setChecked(app.quickTilesEnabled());
-        header.addView(option, new LinearLayout.LayoutParams(-2, ui.dp(48)));
+        LinearLayout titleCol = ui.column();
+        ui.add(titleCol, ui.text(CARD_TITLE, 18, PhoneUiKit.INK, true), 0);
+        subtitleView = ui.text("", 13, PhoneUiKit.MUTED, false);
+        ui.add(titleCol, subtitleView, 2);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
+
+        enableSwitch = ui.styledSwitch("启用控制中心快捷开关");
+        enableSwitch.setChecked(app.quickTilesEnabled());
+        header.addView(enableSwitch, new LinearLayout.LayoutParams(-2, ui.dp(48)));
         ui.add(card, header, 0);
-        ui.add(card, ui.text("下拉控制中心点按控车，或写入车载 NFC 碰一碰标签。", 13, PhoneUiKit.MUTED, false), 2);
-        LinearLayout picker = ui.column();
-        ui.addSettingsRow(picker, "添加快捷开关", "选择要放入系统控制中心的功能", this::openQuickTilesPicker);
-        ui.add(card, picker, 0);
-        picker.setVisibility(option.isChecked() ? View.VISIBLE : View.GONE);
-        option.setOnCheckedChangeListener((view, checked) -> {
+
+        chipsContainer = ui.column();
+        chipsContainer.setVisibility(View.GONE);
+        ui.add(card, chipsContainer, 10);
+
+        enableSwitch.setOnCheckedChangeListener((view, checked) -> {
+            if (syncingSwitch) return;
             app.setQuickTilesEnabled(checked);
-            picker.setVisibility(checked ? View.VISIBLE : View.GONE);
-        });
-        android.content.SharedPreferences garagePrefs =
-                app.getSharedPreferences("garage", android.content.Context.MODE_PRIVATE);
-        TextView[] automationRowRef = new TextView[1];
-        refreshAutomationSubtitle = () -> {
-            if (automationRowRef[0] != null) {
-                automationRowRef[0].setText(ExternalAutomationManager.settingsRowSubtitle(garagePrefs));
+            if (checked) {
+                QuickTileIcons.syncActiveVehicleTileIcons(app);
             }
-        };
-        automationRowRef[0] = ui.addSettingsRow(
-                card,
-                "NFC 碰一碰与外部自动化",
-                ExternalAutomationManager.settingsRowSubtitle(garagePrefs),
-                () -> ExternalAutomationManager.showSettingsDialog(
-                        activity, app, dialogs, ui, refreshAutomationSubtitle, openConfirmationSettings));
+            lastRenderedSignature = "";
+            refreshTilesPanel();
+        });
+
+        refreshTilesPanel();
         return card;
     }
 
-    void refreshSummary() {
-        if (refreshAutomationSubtitle != null) {
-            refreshAutomationSubtitle.run();
+    void refreshTilesPanel() {
+        boolean enabled = app.quickTilesEnabled();
+        if (enableSwitch != null && enableSwitch.isChecked() != enabled) {
+            syncingSwitch = true;
+            try {
+                enableSwitch.setChecked(enabled);
+            } finally {
+                syncingSwitch = false;
+            }
         }
+        if (subtitleView == null || chipsContainer == null) {
+            return;
+        }
+        if (!enabled) {
+            subtitleView.setText(cardSubtitle(false, 0));
+            chipsContainer.setVisibility(View.GONE);
+            chipsContainer.removeAllViews();
+            lastRenderedSignature = "disabled";
+            return;
+        }
+
+        QuickTileIcons.syncActiveVehicleTileIcons(app);
+        Map<CarAction, BrandAdapter.Control> raw = app.widgets == null
+                ? Collections.<CarAction, BrandAdapter.Control>emptyMap()
+                : app.widgets.resolve();
+        Map<CarAction, QuickTiles.ResolvedTile> resolvedMap = QuickTiles.resolveTiles(app.brand, raw);
+        List<CarAction> actions = collectAddableActions(resolvedMap);
+        subtitleView.setText(cardSubtitle(true, actions.size()));
+
+        if (actions.isEmpty()) {
+            chipsContainer.setVisibility(View.GONE);
+            chipsContainer.removeAllViews();
+            lastRenderedSignature = "enabled:empty";
+            return;
+        }
+
+        boolean isDay = ui.themeStyles().isDay();
+        Map<String, CarImage.Packaged> officialIcons = app.cockpitOfficialControlIcons(raw, isDay);
+        String signature = buildRenderSignature(actions, resolvedMap, officialIcons, isDay);
+        if (signature.equals(lastRenderedSignature)) {
+            chipsContainer.setVisibility(View.VISIBLE);
+            return;
+        }
+        lastRenderedSignature = signature;
+
+        chipsContainer.removeAllViews();
+        chipsContainer.setVisibility(View.VISIBLE);
+
+        for (int i = 0; i < actions.size(); i += 2) {
+            LinearLayout row = ui.row();
+            CarAction leftAction = actions.get(i);
+            View leftChip = buildActionChip(leftAction, resolvedMap.get(leftAction), raw);
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            row.addView(leftChip, leftLp);
+
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            rightLp.setMarginStart(ui.dp(8));
+            if (i + 1 < actions.size()) {
+                CarAction rightAction = actions.get(i + 1);
+                View rightChip = buildActionChip(rightAction, resolvedMap.get(rightAction), raw);
+                row.addView(rightChip, rightLp);
+            } else {
+                View spacer = new View(activity);
+                spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                row.addView(spacer, rightLp);
+            }
+            ui.add(chipsContainer, row, i == 0 ? 0 : 8);
+        }
+    }
+
+    private View buildActionChip(
+            CarAction action,
+            QuickTiles.ResolvedTile resolved,
+            Map<CarAction, BrandAdapter.Control> snapshotRaw) {
+        BrandAdapter.Control control = resolved == null ? null : resolved.control();
+        boolean ready = control != null && control.ready();
+        String labelText = QuickTiles.pickerLabel(app.brand, action, control);
+
+        LinearLayout chip = ui.row();
+        chip.setMinimumHeight(ui.dp(46));
+        chip.setPaddingRelative(ui.dp(12), ui.dp(8), ui.dp(11), ui.dp(8));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setContentDescription("添加" + labelText + "到控制中心");
+
+        ImageView iconView = new ImageView(activity);
+        iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22));
+        iconLp.setMarginEnd(ui.dp(9));
+        chip.addView(iconView, iconLp);
+
+        TextView titleView = ui.text(labelText, 14, ready ? PhoneUiKit.INK : PhoneUiKit.MUTED, false);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        chip.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView addBadge = ui.text("+", 16, ready ? PhoneUiKit.MINT : PhoneUiKit.MUTED, false);
+        addBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        addBadge.setGravity(Gravity.CENTER);
+        addBadge.setPaddingRelative(ui.dp(6), 0, 0, 0);
+        addBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        chip.addView(addBadge, new LinearLayout.LayoutParams(-2, -2));
+
+        ui.themeStyles().bind(chip, (view, palette) -> {
+            ui.applyButtonBackground(view, palette, false);
+            bindOfficialOrFallbackIcon(iconView, action, resolved, snapshotRaw, palette, ready);
+        });
+        MiuixUiPrimitives.attachSpringPress(chip);
+        chip.setOnClickListener(v -> requestAddQuickTile(action));
+        return chip;
+    }
+
+    private void bindOfficialOrFallbackIcon(
+            ImageView iconView,
+            CarAction action,
+            QuickTiles.ResolvedTile resolved,
+            Map<CarAction, BrandAdapter.Control> snapshotRaw,
+            ThemeStyles.Palette palette,
+            boolean ready) {
+        BrandAdapter.Control control = resolved == null ? null : resolved.control();
+        boolean day = palette == ThemeStyles.DAY;
+        Map<CarAction, BrandAdapter.Control> liveRaw = app.widgets != null ? app.widgets.resolve() : snapshotRaw;
+        Map<String, CarImage.Packaged> themedIcons = app.cockpitOfficialControlIcons(liveRaw, day);
+        CarImage.Packaged pkg = QuickTileIcons.selectPackagedForTile(action, resolved, themedIcons);
+        Bitmap officialBmp = QuickTileIcons.decodePackagedSoftwareBitmap(pkg);
+        if (officialBmp != null && officialBmp.getWidth() > 0 && officialBmp.getHeight() > 0) {
+            iconView.setImageTintList(null);
+            iconView.clearColorFilter();
+            iconView.setAlpha(ready ? 1f : 0.65f);
+            iconView.setImageBitmap(officialBmp);
+            return;
+        }
+
+        int tint = PhoneUiKit.foreground(ready ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette);
+        iconView.setAlpha(1f);
+        Bitmap cachedSilhouette = QuickTileIcons.readCachedSilhouetteBitmap(app, action, control);
+        if (cachedSilhouette != null && !cachedSilhouette.isRecycled()) {
+            iconView.clearColorFilter();
+            iconView.setImageBitmap(cachedSilhouette);
+            iconView.setImageTintList(ColorStateList.valueOf(tint));
+            return;
+        }
+
+        iconView.clearColorFilter();
+        iconView.setImageResource(QuickTiles.fallbackResourceFor(app.brand, action, control));
+        iconView.setImageTintList(ColorStateList.valueOf(tint));
+    }
+
+    private static List<CarAction> collectAddableActions(Map<CarAction, QuickTiles.ResolvedTile> resolvedMap) {
+        if (resolvedMap == null || resolvedMap.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<CarAction> actions = new ArrayList<>();
+        for (CarAction action : QuickTiles.supportedActions()) {
+            QuickTiles.ResolvedTile resolved = resolvedMap.get(action);
+            if (resolved != null && resolved.control() != null && resolved.control().target() != null) {
+                actions.add(action);
+            }
+        }
+        return actions;
+    }
+
+    private String buildRenderSignature(
+            List<CarAction> actions,
+            Map<CarAction, QuickTiles.ResolvedTile> resolvedMap,
+            Map<String, CarImage.Packaged> officialIcons,
+            boolean isDay) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append(app.activeVehicleId()).append('|')
+                .append(app.brand == null ? "" : app.brand.id).append('|')
+                .append(isDay ? 'D' : 'N');
+        for (CarAction action : actions) {
+            QuickTiles.ResolvedTile resolved = resolvedMap.get(action);
+            BrandAdapter.Control ctrl = resolved == null ? null : resolved.control();
+            CarImage.Packaged pkg = QuickTileIcons.selectPackagedForTile(action, resolved, officialIcons);
+            sb.append('|').append(action.id)
+                    .append(':').append(QuickTiles.pickerLabel(app.brand, action, ctrl))
+                    .append(':').append(ctrl != null && ctrl.ready() ? '1' : '0')
+                    .append(':').append(QuickTiles.isUnlockedLockPresentation(app.brand, action, ctrl) ? 'U' : 'L')
+                    .append(':').append(pkg == null ? "" : pkg.hash());
+        }
+        return sb.toString();
     }
 
     void openQuickTilesPicker() {
@@ -94,13 +285,12 @@ final class QuickTilesSectionController {
             Toast.makeText(activity, "请先启用控制中心快捷开关", Toast.LENGTH_SHORT).show();
             return;
         }
-        Map<CarAction, BrandAdapter.Control> resolved = app.widgets == null
-                ? Map.of() : QuickTiles.resolveControls(app.brand, app.widgets.resolve());
-        List<CarAction> actions = new ArrayList<>();
-        for (CarAction action : QuickTiles.supportedActions()) {
-            BrandAdapter.Control mapped = resolved.get(action);
-            if (mapped != null && mapped.target() != null) actions.add(action);
-        }
+        QuickTileIcons.syncActiveVehicleTileIcons(app);
+        Map<CarAction, BrandAdapter.Control> raw = app.widgets == null
+                ? Collections.<CarAction, BrandAdapter.Control>emptyMap()
+                : app.widgets.resolve();
+        Map<CarAction, QuickTiles.ResolvedTile> resolvedMap = QuickTiles.resolveTiles(app.brand, raw);
+        List<CarAction> actions = collectAddableActions(resolvedMap);
         if (actions.isEmpty()) {
             Toast.makeText(activity, "当前没有可添加的功能，请先绑定并刷新支持的官方小组件", Toast.LENGTH_LONG).show();
             return;
@@ -109,17 +299,19 @@ final class QuickTilesSectionController {
         ScrollView scroll = new ScrollView(dialogs.context());
         scroll.addView(entries);
         for (CarAction action : actions) {
-            BrandAdapter.Control control = resolved.get(action);
+            QuickTiles.ResolvedTile resolved = resolvedMap.get(action);
+            BrandAdapter.Control control = resolved.control();
+            boolean ready = control.ready();
             LinearLayout item = ui.row();
             item.setMinimumHeight(ui.dp(56));
             item.setPaddingRelative(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(6));
             ImageView icon = new ImageView(activity);
-            icon.setImageIcon(QuickTiles.displayIcon(app, action, control));
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             ui.themeStyles().bind(icon, (view, palette) ->
-                    ((ImageView) view).setColorFilter(PhoneUiKit.foreground(PhoneUiKit.MINT, palette)));
+                    bindOfficialOrFallbackIcon((ImageView) view, action, resolved, raw, palette, ready));
             item.addView(icon, new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
             String displayName = QuickTiles.pickerLabel(app.brand, action, control);
-            String label = displayName + (control.ready() ? "" : " · " + control.blockedReason());
+            String label = displayName + (ready ? "" : " · " + control.blockedReason());
             TextView title = ui.text(label, 15, PhoneUiKit.INK, false);
             title.setPaddingRelative(ui.dp(14), 0, 0, 0);
             item.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -140,7 +332,7 @@ final class QuickTilesSectionController {
     private void requestAddQuickTile(CarAction action) {
         ComponentName component = QuickTiles.componentFor(activity, action);
         if (component == null || !app.quickTilesEnabled()) return;
-        var current = app.widgets == null ? null
+        BrandAdapter.Control current = app.widgets == null ? null
                 : QuickTiles.resolveControl(app.brand, app.widgets.resolve(), action);
         if (current == null || current.target() == null) {
             Toast.makeText(activity, "卡片映射已变化，请重新选择功能", Toast.LENGTH_SHORT).show();
@@ -171,8 +363,8 @@ final class QuickTilesSectionController {
                 }
             }
         }
-        dialogs.builder().setTitle("添加「" + action.label + "」")
-                .setMessage("请下拉系统控制中心，点击「编辑」后将「" + action.label + "」拖入快捷开关栏。")
+        dialogs.builder().setTitle("添加「" + tileLabel + "」")
+                .setMessage("请下拉系统控制中心，点击「编辑」后将「" + tileLabel + "」拖入快捷开关栏。")
                 .setPositiveButton("知道了", null)
                 .show();
     }

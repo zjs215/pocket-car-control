@@ -16,25 +16,27 @@ import static org.junit.Assert.assertTrue;
 
 public final class PhoneControllersTest {
 
-    @Test public void homeFeatureParseOrderInsertsNewQuickTilesAfterBluetoothKeyAndRoundTrips() {
+    @Test public void homeFeatureParseOrderInsertsNfcAndQuickTilesAfterBluetoothKeyAndRoundTrips() {
         List<HomeFeature> legacyOrder = HomeFeature.parseOrder("voice,bluetooth_key,wearable,logs");
-        assertEquals(List.of(
+        assertEquals(java.util.Arrays.asList(
                 HomeFeature.VOICE,
                 HomeFeature.BLUETOOTH_KEY,
+                HomeFeature.NFC_AUTOMATION,
                 HomeFeature.QUICK_TILES,
                 HomeFeature.WEARABLE,
                 HomeFeature.LOGS
         ), legacyOrder);
-        assertEquals("voice,bluetooth_key,quick_tiles,wearable,logs",
+        assertEquals("voice,bluetooth_key,nfc_automation,quick_tiles,wearable,logs",
                 HomeFeature.serializeOrder(legacyOrder));
     }
 
     @Test public void homeFeatureParseOrderDeduplicatesAndIgnoresUnknownKeys() {
         List<HomeFeature> order = HomeFeature.parseOrder("logs,unknown,logs,voice");
-        assertEquals(List.of(
+        assertEquals(java.util.Arrays.asList(
                 HomeFeature.LOGS,
                 HomeFeature.VOICE,
                 HomeFeature.BLUETOOTH_KEY,
+                HomeFeature.NFC_AUTOMATION,
                 HomeFeature.QUICK_TILES,
                 HomeFeature.WEARABLE
         ), order);

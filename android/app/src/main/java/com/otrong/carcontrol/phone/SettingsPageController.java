@@ -147,6 +147,15 @@ final class SettingsPageController {
     }
 
     boolean showsHomeFeature(HomeFeature feature) {
+        return resolveClassicFeatureChecked(homeDisplay, feature);
+    }
+
+    static boolean resolveClassicFeatureChecked(SharedPreferences homeDisplay, HomeFeature feature) {
+        if (feature == null) return false;
+        if (homeDisplay == null) return true;
+        if (feature == HomeFeature.NFC_AUTOMATION && !homeDisplay.contains(HomeFeature.NFC_AUTOMATION.key)) {
+            return homeDisplay.getBoolean(HomeFeature.QUICK_TILES.key, true);
+        }
         return homeDisplay.getBoolean(feature.key, true);
     }
 
