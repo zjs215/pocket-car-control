@@ -2,7 +2,15 @@
   <stack class="page">
     <scroll class="{{ ui.scrollPage }}" scroll-y="true" show="{{ !useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : '')) + (squareBandDial.isHalo ? (' range-sb-halo sb-halo-' + squareBandDial.primaryTone) : '') }}" if="{{ !needsLiteSetupCard }}" @click="toggleRange">
+          <div class="{{ squareBandDial.isDualRail ? 'sb-scroll-crown sb-scroll-crown-dual' : 'sb-scroll-crown' }}" show="{{ squareBandDial.showWatchBar }}">
+            <div class="{{ squareBandDial.isDualRail ? 'sb-scroll-half-track' : 'sb-scroll-full-track' }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
+            </div>
+            <div class="sb-scroll-half-track" if="{{ squareBandDial.isDualRail }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
+            </div>
+          </div>
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : ' model-wide')) + dialScrollModelScale }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <text class="{{ ui.motion }}" if="{{ hasDisplayMotion }}">{{ motion }}</text>
@@ -16,7 +24,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ ui.vehicleImage + squareBandDial.scrollCarClass }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy }}">
               <div class="{{ ui.energyReading }}">
@@ -106,6 +114,15 @@
                 <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
                 <text class="watch-connection-text">{{ modeLabel }}</text>
               </div>
+            </div>
+            <div class="sb-watch-bar-row" show="{{ squareBandDial.showWatchBar }}">
+              <div class="{{ (squareBandDial.isDualRail ? 'sb-watch-half-track' : 'sb-watch-track') + ((squareBandDial.badgeText && !squareBandDial.isDualRail) ? '' : ' sb-watch-track-wide') }}">
+                <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
+              </div>
+              <div class="sb-watch-half-track" if="{{ squareBandDial.isDualRail }}">
+                <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
+              </div>
+              <text class="{{ 'sb-watch-badge ' + squareBandDial.badgeToneClass }}" if="{{ squareBandDial.badgeText && !squareBandDial.isDualRail }}">{{ squareBandDial.badgeText }}</text>
             </div>
             <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
               <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>

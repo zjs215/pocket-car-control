@@ -16,7 +16,15 @@
     </div>
     <scroll id="homeScroll" class="{{ ui.scrollPage }}" scroll-y="true" focusable="true" if="{{ homePhase === 'ready' && !settingsOpen && !useTwoPageShell && !isCircularShell && !showFlatSingle }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <div class="{{ ui.homeScreen }}">
-        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + themePanelClass }}" @click="toggleRange">
+        <div class="{{ ui.range + (hasRealCarImage ? '' : ' range-no-car' + (layoutProfile === 'capsule' ? ' range-capsule-no-car' : layoutProfile === 'circle' ? ' range-circle-no-car' : '')) + (squareBandDial.isHalo ? (' range-sb-halo sb-halo-' + squareBandDial.primaryTone + (themeDay ? '-day' : '')) : '') + themePanelClass }}" @click="toggleRange">
+          <div class="{{ (squareBandDial.isDualRail ? 'sb-scroll-crown sb-scroll-crown-dual' : 'sb-scroll-crown') + (themeDay && !squareBandDial.isDualRail ? ' sb-scroll-crown-day' : '') }}" show="{{ squareBandDial.showWatchBar }}">
+            <div class="{{ squareBandDial.isDualRail ? ('sb-scroll-half-track' + (themeDay ? ' sb-scroll-half-track-day' : '')) : 'sb-scroll-full-track' }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
+            </div>
+            <div class="{{ 'sb-scroll-half-track' + (themeDay ? ' sb-scroll-half-track-day' : '') }}" if="{{ squareBandDial.isDualRail }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
+            </div>
+          </div>
           <div class="{{ ui.rangeHeader }}">
             <text class="{{ ui.model + (hasDisplayMotion ? '' : (layoutProfile === 'capsule' ? ' model-wide-capsule' : layoutProfile === 'circle' ? ' model-wide-circle' : ' model-wide')) + dialScrollModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
             <div class="vehicle-motion-tag" if="{{ hasDisplayMotion }}">
@@ -33,7 +41,7 @@
               </div>
             </div>
           </div>
-          <image class="{{ ui.vehicleImage }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+          <image class="{{ ui.vehicleImage + squareBandDial.scrollCarClass }}" if="{{ hasRealCarImage }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
           <div class="{{ ui.split }}" if="{{ showTotalRange && rangeBreakdown.length }}">
             <div class="{{ ui.energy + themeControl }}">
               <div class="{{ ui.energyReading }}">
@@ -179,9 +187,32 @@
       </stack>
     </div>
     <div id="flatSingleShell"
-         class="{{ 'square-shell' + (hasRealCarImage ? '' : ' square-shell-no-car') + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') }}"
+         class="{{ 'square-shell' + (hasRealCarImage ? '' : ' square-shell-no-car') + (themeDay ? ' square-shell-day' : (themeArt ? ' square-shell-night' : ' square-shell-classic')) + (onlineThemeVisible ? (themeDay ? ' square-shell-online-day' : ' square-shell-online-night') : '') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') + ' flat-shell-zero-pad' }}"
          focusable="true" if="{{ showFlatSingle && homePhase === 'ready' }}" @touchstart="onFixedHomeTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
-      <div class="square-header">
+      <stack class="flat-stage-stack">
+        <stack class="sb-flat-underlay" show="{{ squareBandDial.perimeterEnabled }}">
+          <div class="{{ 'sb-flat-halo' + squareBandDial.haloFrameClass }}" show="{{ squareBandDial.isHalo }}"></div>
+          <div class="sb-flat-rails-row" show="{{ squareBandDial.isDualRail }}">
+            <div class="{{ 'sb-flat-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-flat-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.leftPct }}%"></div>
+            </div>
+            <div class="{{ 'sb-flat-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-flat-rail-fill ' + squareBandDial.secondaryFillClass }}" style="height: {{ squareBandDial.rightPct }}%"></div>
+            </div>
+          </div>
+          <div class="sb-flat-crown-wrap" show="{{ squareBandDial.isCrownArc }}">
+            <div class="{{ 'sb-flat-crown-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.primaryPct }}%"></div>
+            </div>
+          </div>
+          <div class="sb-flat-pillar-wrap" show="{{ squareBandDial.isSidePillar }}">
+            <div class="{{ 'sb-flat-rail-track' + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-flat-rail-fill ' + squareBandDial.primaryFillClass }}" style="height: {{ squareBandDial.primaryPct }}%"></div>
+            </div>
+          </div>
+        </stack>
+        <div class="{{ 'flat-stage-body' + (hasRealCarImage ? '' : ' square-shell-no-car') + (layoutProfile === 'rect' ? ' flat-shell-rect' : '') + (flatSingleTall ? ' flat-shell-tall' : '') + (squareBandDial.perimeterEnabled ? ' flat-stage-body-inset' : '') }}">
+      <div class="{{ 'square-header' + (isSquareBentoLayout ? ' square-header-bento' : (isSquareHudLayout ? ' square-header-hud' : '')) }}">
         <div class="square-identity">
           <text class="{{ 'square-model' + dialSquareModelScale + themeInk }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
           <div class="square-utility square-refresh" @click="refresh">
@@ -207,11 +238,11 @@
           </div>
         </div>
       </div>
-      <stack class="square-hero" if="{{ hasRealCarImage && layoutProfile !== 'rect' }}">
-        <image class="square-car square-car-bleed" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+      <stack class="{{ 'square-hero' + (isSquareHudLayout ? ' square-hero-hud' : (isSquareBentoLayout ? ' square-hero-bento' : '')) }}" if="{{ hasRealCarImage && layoutProfile !== 'rect' }}">
+        <image class="{{ 'square-car square-car-bleed' + (isSquareHudLayout ? ' square-car-hud' : '') }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
       </stack>
       <div class="flat-hero-rect" if="{{ hasRealCarImage && layoutProfile === 'rect' }}">
-        <image class="{{ 'square-car flat-car-rect' + (flatSingleTall ? ' flat-car-tall' : '') }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
+        <image class="{{ 'square-car flat-car-rect' + (flatSingleTall ? ' flat-car-tall' : '') + squareBandDial.flatCarClass }}" src="{{ carImageSrc }}" @error="onCarImageError"></image>
       </div>
       <div class="square-summary" if="{{ hasRealCarImage }}">
         <div class="square-total">
@@ -247,10 +278,20 @@
           </div>
         </div>
       </div>
-      <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}"></div>
-      <div class="{{ 'square-grid' + (layoutProfile === 'rect' ? ' flat-grid-rect' : '') + (flatSingleTall ? ' flat-grid-tall' : '') }}">
+      <div class="{{ 'square-divider' + (themeDay ? ' square-divider-day' : '') }}" if="{{ !isSquareHudLayout }}"></div>
+      <div class="{{ 'square-hud-dock' + (themeDay ? ' square-hud-dock-day' : '') }}" if="{{ isSquareHudLayout }}">
+        <div class="{{ 'square-hud-pill' + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ squareHudSlots }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+          <image class="{{ $item.watchOrbIconStyle + ' square-hud-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
+          <text class="{{ 'square-hud-label' + dialSquareTileScale }}" if="{{ holdingAction !== $item.id }}" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
+          <div class="{{ 'tile-hold-track-compact square-hud-hold' + (themeDay ? ' tile-hold-track-day' : '') }}" if="{{ holdingAction === $item.id }}">
+            <div class="{{ 'tile-hold-fill' + (themeDay ? ' tile-hold-fill-day' : '') }}" style="width: {{ holdProgress }}%"></div>
+          </div>
+        </div>
+        <text class="{{ 'square-empty' + themeInk }}" if="{{ squareHudSlots.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
+      </div>
+      <div class="{{ 'square-grid' + (isSquareBentoLayout ? ' square-grid-bento' : '') + (layoutProfile === 'rect' ? ' flat-grid-rect' : '') + (flatSingleTall ? ' flat-grid-tall' : '') }}" if="{{ !isSquareHudLayout }}">
         <div class="{{ 'square-row' + (rowIndex > 0 ? ' square-row-lower' : '') }}" for="{{ (rowIndex, row) in singleControlRows }}" tid="id">
-          <div class="{{ 'square-tile' + (flatSingleTall ? ' flat-tile-tall' : '') + (hasRealCarImage ? '' : (row.tiles.length === 3 && singleControlRows.length === 1 ? (flatSingleTall ? ' flat-trio-tall-no-car' : ' square-tile-trio-no-car') : (flatSingleTall ? ' flat-tile-tall-no-car' : ' square-tile-no-car'))) + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
+          <div class="{{ 'square-tile' + (isSquareBentoLayout ? ' square-tile-bento' : '') + (flatSingleTall ? ' flat-tile-tall' : '') + (hasRealCarImage ? '' : (row.tiles.length === 3 && singleControlRows.length === 1 ? (flatSingleTall ? ' flat-trio-tall-no-car' : ' square-tile-trio-no-car') : (flatSingleTall ? ' flat-tile-tall-no-car' : ' square-tile-no-car'))) + (row.tiles.length === 3 ? (singleControlRows.length > 1 ? ' square-tile-compact' : flatSingleTall ? ' square-tile-trio flat-trio-tall' : ' square-tile-trio') : (row.tiles.length === 1 ? ' square-tile-single' : '')) + (themeDay ? ' square-tile-day' : '') + ($item.isActive ? (themeDay ? ' square-key-day' : ' square-key') : '') + (holdingAction === $item.id ? (themeDay ? ' tile-holding-day' : ' tile-holding') : '') }}" for="{{ row.tiles }}" tid="id" @click="onTileClick($item.id)" @touchstart="onTileTouchStart($item.id)" @touchmove="onTileTouchMove" @touchend="onTileTouchEnd" @touchcancel="onTileTouchCancel">
             <image class="{{ $item.watchOrbIconStyle + ' square-tile-icon' }}" src="{{ $item.icon }}" @error="onControlIconError($item.id)"></image>
             <div class="{{ 'square-tile-copy' + (row.tiles.length === 3 && singleControlRows.length === 1 ? ' square-tile-copy-trio' : '') }}">
               <text class="{{ 'square-tile-label' + dialSquareTileScale }}" style="color: {{ themeDay ? ($item.isLoading ? '#415b6c' : '#152c3c') : ($item.isLoading ? '#8ca1bc' : '#f2f7fa') }}">{{ $item.displayLabel }}</text>
@@ -263,6 +304,8 @@
         </div>
         <text class="{{ 'square-empty' + themeInk }}" if="{{ singleControlRows.length === 0 }}" @click="onEmptyControlsClick">{{ compatibilityNotice || emptyLabel }}</text>
       </div>
+        </div>
+      </stack>
     </div>
     <stack class="{{ themeArt ? 'watch-shell' : 'watch-shell watch-shell-classic' }}" if="{{ homePhase === 'ready' && !settingsOpen && useTwoPageShell }}" @touchstart="onHomeScrollTouchStart" @touchend="onHomeTouchEnd" @touchcancel="onHomeTouchCancel">
       <stack class="round-ring-underlay" show="{{ layoutProfile === 'circle' && outerRing.enabled && watchPage === 0 }}">
@@ -281,6 +324,15 @@
               <div class="{{ (modeLabel === '已连接' || modeLabel === '演示') ? 'dot online' : 'dot' }}"></div>
               <text class="watch-connection-text">{{ modeLabel }}</text>
             </div>
+          </div>
+          <div class="sb-watch-bar-row" show="{{ squareBandDial.showWatchBar }}">
+            <div class="{{ (squareBandDial.isDualRail ? 'sb-watch-half-track' : 'sb-watch-track') + ((squareBandDial.badgeText && !squareBandDial.isDualRail) ? '' : ' sb-watch-track-wide') + (themeDay ? ' sb-watch-track-day' : '') }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.primaryFillClass }}" style="width: {{ squareBandDial.leftPct }}%"></div>
+            </div>
+            <div class="{{ 'sb-watch-half-track' + (themeDay ? ' sb-watch-track-day' : '') }}" if="{{ squareBandDial.isDualRail }}">
+              <div class="{{ 'sb-bar-fill ' + squareBandDial.secondaryFillClass }}" style="width: {{ squareBandDial.rightPct }}%"></div>
+            </div>
+            <text class="{{ 'sb-watch-badge ' + squareBandDial.badgeToneClass }}" if="{{ squareBandDial.badgeText && !squareBandDial.isDualRail }}">{{ squareBandDial.badgeText }}</text>
           </div>
           <div class="{{ watchHomeUi.heroHeader + (hasRealCarImage ? '' : ' watch-hero-header-no-car') }}">
             <text class="{{ watchHomeUi.model + dialWatchModelScale }}" if="{{ layoutProfile !== 'rect' && layoutProfile !== 'square' }}" @click="onVehicleTitleClick" @longpress="onVehicleTitleLongPress">{{ vehicleTitleDisplay }}</text>
@@ -2630,4 +2682,153 @@ export default createGaragePage({ lite: false })
   .ring-tick-15 { start-angle: 300deg; total-angle: 14deg; }
   .ring-tick-16 { start-angle: 320deg; total-angle: 14deg; }
   .ring-tick-17 { start-angle: 340deg; total-angle: 14deg; }
+  .flat-shell-zero-pad {
+    padding: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .flat-stage-stack {
+    width: 100%;
+    height: 100%;
+  }
+  .flat-stage-body {
+    width: 100%;
+    height: 100%;
+    padding: 11px 15px 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  .flat-stage-body-inset {
+    padding: 14px 19px 6px;
+  }
+  .sb-flat-underlay {
+    width: 100%;
+    height: 100%;
+  }
+  .sb-flat-halo {
+    width: 100%;
+    height: 100%;
+    border-width: 3px;
+    border-radius: 34px;
+  }
+  .sb-flat-rails-row {
+    width: 100%;
+    height: 100%;
+    padding: 40px 4px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .sb-flat-rail-track {
+    width: 5px;
+    height: 100%;
+    border-radius: 3px;
+    background-color: #223349;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .sb-flat-rail-fill {
+    width: 5px;
+    border-radius: 3px;
+  }
+  .sb-flat-crown-wrap {
+    width: 100%;
+    height: 100%;
+    padding: 4px 36px 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  .sb-flat-crown-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 3px;
+    background-color: #223349;
+    flex-direction: row;
+  }
+  .sb-flat-pillar-wrap {
+    width: 100%;
+    height: 100%;
+    padding: 42px 0 42px 4px;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+  }
+  .square-header-bento {
+    height: 78px;
+  }
+  .square-hero-bento {
+    height: 62px;
+  }
+  .square-grid-bento {
+    margin-top: 2px;
+  }
+  .square-tile-bento {
+    height: 56px;
+    border-radius: 17px;
+    border-width: 1px;
+  }
+  .square-header-hud {
+    height: 74px;
+  }
+  .square-hero-hud {
+    height: 106px;
+  }
+  .square-car-hud {
+    top: -10px;
+    height: 124px;
+  }
+  .square-hud-dock {
+    width: 306px;
+    height: 66px;
+    margin-top: 4px;
+    padding: 5px 6px;
+    border-radius: 22px;
+    background-color: rgba(19, 31, 44, 0.92);
+    border-width: 1px;
+    border-color: #2a3c4a;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+  }
+  .square-hud-dock-day {
+    background-color: rgba(238, 247, 249, 0.94);
+    border-color: #c8dde1;
+  }
+  .square-hud-pill {
+    width: 68px;
+    height: 54px;
+    border-radius: 16px;
+    background-color: #172531;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .square-hud-icon {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+  }
+  .square-hud-label {
+    max-width: 62px;
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: bold;
+    lines: 1;
+    text-align: center;
+    text-overflow: ellipsis;
+  }
+  .square-hud-hold {
+    width: 44px;
+    margin-top: 4px;
+  }
+  .flat-car-headlight {
+    width: 296px;
+    height: 138px;
+  }
+  .flat-car-aero {
+    width: 266px;
+    height: 118px;
+  }
 </style>
