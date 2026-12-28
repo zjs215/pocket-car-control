@@ -14,6 +14,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
@@ -105,6 +106,10 @@ final class WearDialStudioDialog {
     private WearDialConfig.RingStyle draftRingStyle;
     private WearDialConfig.RingMetric draftRingMetric;
     private WearDialConfig.RoundLayout draftRoundLayout;
+    private WearDialConfig.SquareStyle draftSquareStyle;
+    private WearDialConfig.SquareLayout draftSquareLayout;
+    private WearDialConfig.BandStyle draftBandStyle;
+    private WearDialConfig.BandCarView draftBandCarView;
     private WearDialStudioModel.PreviewSimState previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
     private boolean draftBandTwoPage;
     private final boolean initialBandTwoPage;
@@ -162,17 +167,31 @@ final class WearDialStudioDialog {
 
     private LinearLayout wearTypographyPresetCard;
     private TextView presetStatusView;
+    private TextView formFactorPresetHeaderTitleView;
+    private LinearLayout formFactorPresetRow;
+    private final List<WearDialConfig.Preset> activeFormFactorPresets = new ArrayList<>(3);
     private final List<Button> presetButtons = new ArrayList<>(3);
     private final List<Button> circularPresetButtons = new ArrayList<>(3);
     private final List<Button> scaleButtons = new ArrayList<>(3);
 
     private LinearLayout wearCircularRingCard;
+    private TextView formFactorGaugeTitleView;
     private TextView circularRingStatusView;
+    private LinearLayout roundGaugeBox;
+    private LinearLayout squareGaugeBox;
+    private LinearLayout bandGaugeBox;
     private final List<Button> ringStyleButtons = new ArrayList<>(4);
+    private LinearLayout roundLayoutSection;
+    private LinearLayout squareLayoutSection;
+    private LinearLayout bandCarViewSection;
     private LinearLayout circularRingDetailBox;
     private final List<WearDialConfig.RingMetric> ringMetricChoices;
     private final List<Button> ringMetricButtons = new ArrayList<>(4);
     private final List<Button> roundLayoutButtons = new ArrayList<>(4);
+    private final List<Button> squareStyleButtons = new ArrayList<>(3);
+    private final List<Button> squareLayoutButtons = new ArrayList<>(3);
+    private final List<Button> bandStyleButtons = new ArrayList<>(4);
+    private final List<Button> bandCarViewButtons = new ArrayList<>(3);
     private final List<Button> previewSimStateButtons = new ArrayList<>(3);
     private TextView circularRingHintView;
 
@@ -251,6 +270,10 @@ final class WearDialStudioDialog {
         this.draftRingMetric = WearDialStudioModel.sanitizeRingMetric(
                 profile.ringMetric(), app.brand.vehicleType());
         this.draftRoundLayout = profile.roundLayout();
+        this.draftSquareStyle = profile.squareStyle();
+        this.draftSquareLayout = profile.squareLayout();
+        this.draftBandStyle = profile.bandStyle();
+        this.draftBandCarView = profile.bandCarView();
         this.initialBandTwoPage = app.bandDisplay() != null && app.bandDisplay().twoPage();
         this.draftBandTwoPage = this.initialBandTwoPage;
         this.draftVehicleName = app.vehicleName();
@@ -464,6 +487,7 @@ final class WearDialStudioDialog {
             WearDialStudioModel.PreviewFrame bezel = bezels.get(i);
             Button chip = viewportGhostChip(bezel.label, () -> {
                 wearableBezel = bezel;
+                rebuildFormFactorPresetButtons();
                 rebuildSlotRows();
                 refreshUiState();
             });
@@ -599,23 +623,15 @@ final class WearDialStudioDialog {
 
         LinearLayout circularPresetHeader = ui.row();
         circularPresetHeader.setGravity(Gravity.CENTER_VERTICAL);
-        circularPresetHeader.addView(
-                ui.text("圆表外圈一键方案", 11, PhoneUiKit.MUTED, false),
-                new LinearLayout.LayoutParams(0, -2, 1f));
+        formFactorPresetHeaderTitleView = ui.text(
+                WearDialStudioModel.formFactorPresetSectionTitle(wearableBezel), 11, PhoneUiKit.MUTED, false);
+        circularPresetHeader.addView(formFactorPresetHeaderTitleView, new LinearLayout.LayoutParams(0, -2, 1f));
         circularPresetHeader.addView(ui.text("预览版通道抢先", 10, PhoneUiKit.MINT, false));
         ui.add(wearTypographyPresetCard, circularPresetHeader, 7);
 
-        LinearLayout circularPresetRow = ui.row();
-        List<WearDialConfig.Preset> circularPresets = WearDialConfig.Preset.circularOuterRingPresets();
-        for (int i = 0; i < circularPresets.size(); i++) {
-            WearDialConfig.Preset preset = circularPresets.get(i);
-            Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
-            if (i > 0) lp.setMarginStart(ui.dp(6));
-            circularPresetRow.addView(btn, lp);
-            circularPresetButtons.add(btn);
-        }
-        ui.add(wearTypographyPresetCard, circularPresetRow, 4);
+        formFactorPresetRow = ui.row();
+        rebuildFormFactorPresetButtons();
+        ui.add(wearTypographyPresetCard, formFactorPresetRow, 4);
 
         LinearLayout scaleRow = ui.row();
         WearDialConfig.TextScale[] scales = WearDialConfig.TextScale.values();
@@ -633,16 +649,18 @@ final class WearDialStudioDialog {
         ui.add(wearTypographyPresetCard, scaleRow, 6);
         ui.add(container, wearTypographyPresetCard, 0);
 
-        // 1B. Wearable-only Circular Outer-Ring Gauge Card (WEARABLE_DIAL + VISUAL)
+        // 1B. Form-Factor Adaptive Perimeter Gauge & Layout Card (圆表 / 方表 / 窄矩手环 / 胶囊手环)
         wearCircularRingCard = settingCard();
         LinearLayout ringHeader = ui.row();
         ringHeader.setGravity(Gravity.CENTER_VERTICAL);
-        ringHeader.addView(ui.text("圆表外圈电量环", 13, PhoneUiKit.INK, true),
-                new LinearLayout.LayoutParams(0, -2, 1f));
+        formFactorGaugeTitleView = ui.text("圆表外圈电量环", 13, PhoneUiKit.INK, true);
+        ringHeader.addView(formFactorGaugeTitleView, new LinearLayout.LayoutParams(0, -2, 1f));
         circularRingStatusView = ui.text("", 11, PhoneUiKit.MINT, false);
         ringHeader.addView(circularRingStatusView);
         ui.add(wearCircularRingCard, ringHeader, 0);
 
+        // (A) Round Watch Outer-Ring Style Pills
+        roundGaugeBox = ui.column();
         WearDialConfig.RingStyle[] ringStyles = WearDialConfig.RingStyle.values();
         LinearLayout ringRow1 = ui.row();
         LinearLayout ringRow2 = ui.row();
@@ -656,11 +674,47 @@ final class WearDialStudioDialog {
             targetRow.addView(pill, lp);
             ringStyleButtons.add(pill);
         }
-        ui.add(wearCircularRingCard, ringRow1, 6);
-        ui.add(wearCircularRingCard, ringRow2, 6);
+        ui.add(roundGaugeBox, ringRow1, 0);
+        ui.add(roundGaugeBox, ringRow2, 6);
+        ui.add(wearCircularRingCard, roundGaugeBox, 6);
 
+        // (B) Square Watch Squircle Halo / Dual Rail Pills
+        squareGaugeBox = ui.column();
+        WearDialConfig.SquareStyle[] squareStyles = WearDialConfig.SquareStyle.values();
+        LinearLayout sqRow = ui.row();
+        for (int i = 0; i < squareStyles.length; i++) {
+            WearDialConfig.SquareStyle sq = squareStyles[i];
+            Button pill = compactPillButton(sq.label, () -> onSquareStylePillTapped(sq));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            sqRow.addView(pill, lp);
+            squareStyleButtons.add(pill);
+        }
+        ui.add(squareGaugeBox, sqRow, 0);
+        ui.add(wearCircularRingCard, squareGaugeBox, 6);
+
+        // (C) Smart Band (Narrow-Rect Pro & Pill Capsule) Light Rail / Crown Arc / Liquid Pillar Pills
+        bandGaugeBox = ui.column();
+        WearDialConfig.BandStyle[] bandStyles = WearDialConfig.BandStyle.values();
+        LinearLayout bdRow1 = ui.row();
+        LinearLayout bdRow2 = ui.row();
+        for (int i = 0; i < bandStyles.length; i++) {
+            WearDialConfig.BandStyle bs = bandStyles[i];
+            Button pill = compactPillButton(bs.label, () -> onBandStylePillTapped(bs));
+            LinearLayout targetRow = i < 2 ? bdRow1 : bdRow2;
+            int col = i % 2;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
+            if (col > 0) lp.setMarginStart(ui.dp(6));
+            targetRow.addView(pill, lp);
+            bandStyleButtons.add(pill);
+        }
+        ui.add(bandGaugeBox, bdRow1, 0);
+        ui.add(bandGaugeBox, bdRow2, 6);
+        ui.add(wearCircularRingCard, bandGaugeBox, 6);
+
+        // Shared Energy Data Source + Form-Factor Specific Inner Layout / Car View + 3-State Rehearsal
         circularRingDetailBox = ui.column();
-        ui.add(circularRingDetailBox, ui.text("外圈数据源", 11, PhoneUiKit.MUTED, false), 6);
+        ui.add(circularRingDetailBox, ui.text("能量数据源", 11, PhoneUiKit.MUTED, false), 6);
         LinearLayout rmRow1 = ui.row();
         LinearLayout rmRow2 = ui.row();
         int rmFirstCount = ringMetricChoices.size() <= 2 ? ringMetricChoices.size() : 2;
@@ -682,7 +736,8 @@ final class WearDialStudioDialog {
             ui.add(circularRingDetailBox, rmRow2, 6);
         }
 
-        ui.add(circularRingDetailBox, ui.text("圆表内盘布局", 11, PhoneUiKit.MUTED, false), 8);
+        roundLayoutSection = ui.column();
+        ui.add(roundLayoutSection, ui.text("圆表内盘布局", 11, PhoneUiKit.MUTED, false), 8);
         WearDialConfig.RoundLayout[] roundLayouts = WearDialConfig.RoundLayout.values();
         LinearLayout rlRow1 = ui.row();
         LinearLayout rlRow2 = ui.row();
@@ -696,8 +751,39 @@ final class WearDialStudioDialog {
             targetRow.addView(pill, lp);
             roundLayoutButtons.add(pill);
         }
-        ui.add(circularRingDetailBox, rlRow1, 4);
-        ui.add(circularRingDetailBox, rlRow2, 6);
+        ui.add(roundLayoutSection, rlRow1, 4);
+        ui.add(roundLayoutSection, rlRow2, 6);
+        ui.add(circularRingDetailBox, roundLayoutSection, 0);
+
+        squareLayoutSection = ui.column();
+        ui.add(squareLayoutSection, ui.text("方表内盘布局", 11, PhoneUiKit.MUTED, false), 8);
+        WearDialConfig.SquareLayout[] squareLayouts = WearDialConfig.SquareLayout.values();
+        LinearLayout sqlRow = ui.row();
+        for (int i = 0; i < squareLayouts.length; i++) {
+            WearDialConfig.SquareLayout sql = squareLayouts[i];
+            Button pill = compactPillButton(sql.label, () -> onSquareLayoutPillTapped(sql));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            sqlRow.addView(pill, lp);
+            squareLayoutButtons.add(pill);
+        }
+        ui.add(squareLayoutSection, sqlRow, 4);
+        ui.add(circularRingDetailBox, squareLayoutSection, 0);
+
+        bandCarViewSection = ui.column();
+        ui.add(bandCarViewSection, ui.text("手环车图视角", 11, PhoneUiKit.MUTED, false), 8);
+        WearDialConfig.BandCarView[] bandCarViews = WearDialConfig.BandCarView.values();
+        LinearLayout bcvRow = ui.row();
+        for (int i = 0; i < bandCarViews.length; i++) {
+            WearDialConfig.BandCarView bcv = bandCarViews[i];
+            Button pill = compactPillButton(bcv.label, () -> onBandCarViewPillTapped(bcv));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(34), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            bcvRow.addView(pill, lp);
+            bandCarViewButtons.add(pill);
+        }
+        ui.add(bandCarViewSection, bcvRow, 4);
+        ui.add(circularRingDetailBox, bandCarViewSection, 0);
 
         ui.add(circularRingDetailBox, ui.text("三态动效演练（仅预览画布）", 11, PhoneUiKit.MUTED, false), 8);
         LinearLayout simRow = ui.row();
@@ -1127,6 +1213,26 @@ final class WearDialStudioDialog {
         refreshUiState();
     }
 
+    private void rebuildFormFactorPresetButtons() {
+        if (formFactorPresetRow == null) return;
+        List<WearDialConfig.Preset> wanted = WearDialStudioModel.formFactorPresetsForBezel(wearableBezel);
+        if (wanted.equals(activeFormFactorPresets) && circularPresetButtons.size() == wanted.size()) {
+            return;
+        }
+        activeFormFactorPresets.clear();
+        activeFormFactorPresets.addAll(wanted);
+        circularPresetButtons.clear();
+        formFactorPresetRow.removeAllViews();
+        for (int i = 0; i < wanted.size(); i++) {
+            WearDialConfig.Preset preset = wanted.get(i);
+            Button btn = compactPillButton(preset.title, () -> applyPreset(preset));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ui.dp(35), 1f);
+            if (i > 0) lp.setMarginStart(ui.dp(6));
+            formFactorPresetRow.addView(btn, lp);
+            circularPresetButtons.add(btn);
+        }
+    }
+
     private void onRoundLayoutPillTapped(WearDialConfig.RoundLayout chosen) {
         if (chosen == null) return;
         draftRoundLayout = chosen;
@@ -1134,6 +1240,95 @@ final class WearDialStudioDialog {
         if (chosen == WearDialConfig.RoundLayout.ORBITAL_DOCK) {
             draftCarMode = WearDialConfig.CarMode.OFF;
         }
+        rebuildFormFactorPresetButtons();
+        rebuildSlotRows();
+        refreshUiState();
+    }
+
+    private void onSquareStylePillTapped(WearDialConfig.SquareStyle chosen) {
+        if (chosen == null) return;
+        boolean wasDisabled = !draftSquareStyle.isEnabled();
+        draftSquareStyle = chosen;
+        wearableBezel = WearDialStudioModel.PreviewFrame.SQUARE;
+        if (!chosen.isEnabled()) {
+            if (!draftRingStyle.isEnabled() && !draftBandStyle.isEnabled()) {
+                previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
+            }
+        } else {
+            if (wasDisabled) {
+                draftShowBars = false;
+            }
+            if (chosen == WearDialConfig.SquareStyle.SQUIRCLE_HALO
+                    && draftSquareLayout == WearDialConfig.SquareLayout.CLASSIC) {
+                draftSquareLayout = WearDialConfig.SquareLayout.BENTO_2X2;
+            } else if (chosen == WearDialConfig.SquareStyle.DUAL_RAIL) {
+                if (draftSquareLayout == WearDialConfig.SquareLayout.CLASSIC) {
+                    draftSquareLayout = WearDialConfig.SquareLayout.HUD_DOCK;
+                }
+                if (!app.brand.isTwoWheel() && draftRingMetric == WearDialConfig.RingMetric.AUTO) {
+                    draftRingMetric = WearDialConfig.RingMetric.DUAL_ENERGY;
+                }
+            }
+        }
+        rebuildFormFactorPresetButtons();
+        rebuildSlotRows();
+        refreshUiState();
+    }
+
+    private void onSquareLayoutPillTapped(WearDialConfig.SquareLayout chosen) {
+        if (chosen == null) return;
+        draftSquareLayout = chosen;
+        wearableBezel = WearDialStudioModel.PreviewFrame.SQUARE;
+        rebuildFormFactorPresetButtons();
+        rebuildSlotRows();
+        refreshUiState();
+    }
+
+    private void onBandStylePillTapped(WearDialConfig.BandStyle chosen) {
+        if (chosen == null) return;
+        boolean wasDisabled = !draftBandStyle.isEnabled();
+        draftBandStyle = chosen;
+        if (wearableBezel != WearDialStudioModel.PreviewFrame.RECT
+                && wearableBezel != WearDialStudioModel.PreviewFrame.CAPSULE) {
+            wearableBezel = chosen == WearDialConfig.BandStyle.TWIN_RAIL
+                    ? WearDialStudioModel.PreviewFrame.RECT
+                    : WearDialStudioModel.PreviewFrame.CAPSULE;
+        }
+        if (!chosen.isEnabled()) {
+            if (!draftRingStyle.isEnabled() && !draftSquareStyle.isEnabled()) {
+                previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
+            }
+        } else {
+            if (wasDisabled) {
+                draftShowBars = false;
+            }
+            if (chosen == WearDialConfig.BandStyle.SIDE_PILLAR) {
+                wearableBezel = WearDialStudioModel.PreviewFrame.CAPSULE;
+            } else if (chosen == WearDialConfig.BandStyle.CROWN_ARC
+                    && wearableBezel == WearDialStudioModel.PreviewFrame.CAPSULE
+                    && draftBandCarView == WearDialConfig.BandCarView.STANDARD
+                    && !draftCarMode.disablesCarImage()) {
+                draftBandCarView = WearDialConfig.BandCarView.HEADLIGHT_CROP;
+            }
+        }
+        rebuildFormFactorPresetButtons();
+        rebuildSlotRows();
+        refreshUiState();
+    }
+
+    private void onBandCarViewPillTapped(WearDialConfig.BandCarView chosen) {
+        if (chosen == null) return;
+        draftBandCarView = chosen;
+        if (wearableBezel != WearDialStudioModel.PreviewFrame.RECT
+                && wearableBezel != WearDialStudioModel.PreviewFrame.CAPSULE) {
+            wearableBezel = chosen == WearDialConfig.BandCarView.HEADLIGHT_CROP
+                    ? WearDialStudioModel.PreviewFrame.CAPSULE
+                    : WearDialStudioModel.PreviewFrame.RECT;
+        }
+        if (chosen != WearDialConfig.BandCarView.STANDARD && draftCarMode.disablesCarImage()) {
+            draftCarMode = hasActiveCustomImage() ? WearDialConfig.CarMode.CUSTOM : WearDialConfig.CarMode.AUTO;
+        }
+        rebuildFormFactorPresetButtons();
         rebuildSlotRows();
         refreshUiState();
     }
@@ -1163,6 +1358,10 @@ final class WearDialStudioDialog {
         draftRingStyle = WearDialConfig.RingStyle.NONE;
         draftRingMetric = WearDialConfig.RingMetric.AUTO;
         draftRoundLayout = WearDialConfig.RoundLayout.CLASSIC_STACK;
+        draftSquareStyle = WearDialConfig.SquareStyle.NONE;
+        draftSquareLayout = WearDialConfig.SquareLayout.CLASSIC;
+        draftBandStyle = WearDialConfig.BandStyle.NONE;
+        draftBandCarView = WearDialConfig.BandCarView.STANDARD;
         previewSimState = WearDialStudioModel.PreviewSimState.LIVE;
         draftBandTwoPage = initialBandTwoPage;
         draftHidden.clear();
@@ -1260,7 +1459,11 @@ final class WearDialStudioDialog {
                 draftShowSettings,
                 draftRingStyle,
                 WearDialStudioModel.sanitizeRingMetric(draftRingMetric, app.brand.vehicleType()),
-                draftRoundLayout);
+                draftRoundLayout,
+                draftSquareStyle,
+                draftSquareLayout,
+                draftBandStyle,
+                draftBandCarView);
         if (app.saveWearDialConfig(draftScale, nextProfile, customImageMutated)) {
             pushedConfig = true;
         }
@@ -1403,7 +1606,8 @@ final class WearDialStudioDialog {
                 new WearDialConfig.BrandProfile(
                         draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta,
                         List.of(), draftHidden, draftLabels, draftShowSettings,
-                        draftRingStyle, draftRingMetric, draftRoundLayout));
+                        draftRingStyle, draftRingMetric, draftRoundLayout,
+                        draftSquareStyle, draftSquareLayout, draftBandStyle, draftBandCarView));
         WearDialConfig.Snapshot updated = WearDialStudioModel.applyPresetPreservingCustomCar(
                 current, preset, hasActiveCustomImage());
         draftScale = updated.textScale();
@@ -1416,9 +1620,12 @@ final class WearDialStudioDialog {
         draftRingMetric = WearDialStudioModel.sanitizeRingMetric(
                 updated.brandProfile().ringMetric(), app.brand.vehicleType());
         draftRoundLayout = updated.brandProfile().roundLayout();
-        if (preset.circularOuterRing) {
-            wearableBezel = WearDialStudioModel.PreviewFrame.ROUND;
-        }
+        draftSquareStyle = updated.brandProfile().squareStyle();
+        draftSquareLayout = updated.brandProfile().squareLayout();
+        draftBandStyle = updated.brandProfile().bandStyle();
+        draftBandCarView = updated.brandProfile().bandCarView();
+        wearableBezel = WearDialStudioModel.targetBezelForPreset(preset, wearableBezel);
+        rebuildFormFactorPresetButtons();
         rebuildSlotRows();
         refreshUiState();
     }
@@ -1479,7 +1686,7 @@ final class WearDialStudioDialog {
         boolean showCar = !draftCarMode.disablesCarImage()
                 && carBmp != null && !carBmp.isRecycled() && carBmp.getWidth() > 0;
         int quickCap = WearDialStudioModel.firstScreenQuickSlotCapacity(
-                wearableBezel, twoPage, showCar, draftShowBars, draftRingStyle, draftRoundLayout);
+                wearableBezel, twoPage, showCar, draftShowBars, draftRingStyle, draftRoundLayout, draftSquareLayout);
 
         if (slotsHintView != null) {
             slotsHintView.setText(WearDialStudioModel.formatSlotsHint(activeScope, twoPage, quickCap));
@@ -1661,6 +1868,10 @@ final class WearDialStudioDialog {
                 draftRingStyle,
                 draftRingMetric,
                 draftRoundLayout,
+                draftSquareStyle,
+                draftSquareLayout,
+                draftBandStyle,
+                draftBandCarView,
                 draftOrder,
                 defaultOrder,
                 draftHidden,
@@ -1819,22 +2030,29 @@ final class WearDialStudioDialog {
                             WearDialStudioModel.compileDualScreenPreviewSpec(
                                     app.brand, draftOrder, draftHidden, draftLabels, liveControls,
                                     app.wearDeviceMode(), wearableBezel, draftBandTwoPage, showCar, draftShowBars,
-                                    draftRingStyle, draftRoundLayout);
+                                    draftRingStyle, draftRoundLayout,
+                                    draftSquareStyle, draftSquareLayout, draftBandStyle, draftBandCarView);
                     viewportCaptionView.setText(dualSpec.relationCaption() + " · 轻点元素跳转设置");
                 }
             }
 
-            // Active preset calculation (universal + circular outer-ring rows)
+            rebuildFormFactorPresetButtons();
+            if (formFactorPresetHeaderTitleView != null) {
+                formFactorPresetHeaderTitleView.setText(
+                        WearDialStudioModel.formFactorPresetSectionTitle(wearableBezel));
+            }
+
+            // Active preset calculation (universal + form-factor rows)
             WearDialConfig.Preset matchedPreset = WearDialStudioModel.matchingPreset(
                     draftScale, draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta,
-                    draftRingStyle, draftRingMetric, draftRoundLayout);
+                    draftRingStyle, draftRingMetric, draftRoundLayout,
+                    draftSquareStyle, draftSquareLayout, draftBandStyle, draftBandCarView, wearableBezel);
             List<WearDialConfig.Preset> universalPresets = WearDialConfig.Preset.universalPresets();
             for (int i = 0; i < presetButtons.size() && i < universalPresets.size(); i++) {
                 presetButtons.get(i).setActivated(universalPresets.get(i) == matchedPreset);
             }
-            List<WearDialConfig.Preset> circularPresets = WearDialConfig.Preset.circularOuterRingPresets();
-            for (int i = 0; i < circularPresetButtons.size() && i < circularPresets.size(); i++) {
-                circularPresetButtons.get(i).setActivated(circularPresets.get(i) == matchedPreset);
+            for (int i = 0; i < circularPresetButtons.size() && i < activeFormFactorPresets.size(); i++) {
+                circularPresetButtons.get(i).setActivated(activeFormFactorPresets.get(i) == matchedPreset);
             }
             if (presetStatusView != null) {
                 presetStatusView.setText(WearDialStudioModel.presetStatusText(matchedPreset));
@@ -1844,23 +2062,58 @@ final class WearDialStudioDialog {
                                 isMatched ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
             }
 
-            // Circular outer-ring controls state
+            // Form-factor adaptive perimeter gauge & layout controls state
+            boolean isSquareBezel = wearableBezel == WearDialStudioModel.PreviewFrame.SQUARE;
+            boolean isBandBezel = wearableBezel == WearDialStudioModel.PreviewFrame.RECT
+                    || wearableBezel == WearDialStudioModel.PreviewFrame.CAPSULE;
+            boolean isRoundBezel = !isSquareBezel && !isBandBezel;
+
+            if (formFactorGaugeTitleView != null) {
+                formFactorGaugeTitleView.setText(isSquareBezel
+                        ? "方表流光边框与布局"
+                        : (isBandBezel ? "手环光轨与车图视角" : "圆表外圈电量环"));
+            }
+            if (roundGaugeBox != null) roundGaugeBox.setVisibility(isRoundBezel ? View.VISIBLE : View.GONE);
+            if (squareGaugeBox != null) squareGaugeBox.setVisibility(isSquareBezel ? View.VISIBLE : View.GONE);
+            if (bandGaugeBox != null) bandGaugeBox.setVisibility(isBandBezel ? View.VISIBLE : View.GONE);
+
             WearDialConfig.RingStyle[] ringStyles = WearDialConfig.RingStyle.values();
             for (int i = 0; i < ringStyleButtons.size() && i < ringStyles.length; i++) {
                 ringStyleButtons.get(i).setActivated(ringStyles[i] == draftRingStyle);
             }
+            WearDialConfig.SquareStyle[] sqStyles = WearDialConfig.SquareStyle.values();
+            for (int i = 0; i < squareStyleButtons.size() && i < sqStyles.length; i++) {
+                squareStyleButtons.get(i).setActivated(sqStyles[i] == draftSquareStyle);
+            }
+            WearDialConfig.BandStyle[] bdStyles = WearDialConfig.BandStyle.values();
+            for (int i = 0; i < bandStyleButtons.size() && i < bdStyles.length; i++) {
+                bandStyleButtons.get(i).setActivated(bdStyles[i] == draftBandStyle);
+            }
+
+            boolean detailActive = isSquareBezel
+                    ? (draftSquareStyle.isEnabled() || draftSquareLayout != WearDialConfig.SquareLayout.CLASSIC)
+                    : (isBandBezel
+                    ? (draftBandStyle.isEnabled() || draftBandCarView != WearDialConfig.BandCarView.STANDARD)
+                    : draftRingStyle.isEnabled());
             if (circularRingStatusView != null) {
-                boolean ringOn = draftRingStyle.isEnabled();
-                circularRingStatusView.setText(ringOn
-                        ? (draftRingStyle.shortLabel + " · 预览尝鲜")
-                        : "默认关闭");
+                String activeBadge = isSquareBezel
+                        ? (draftSquareStyle.isEnabled() ? draftSquareStyle.shortLabel : draftSquareLayout.shortLabel)
+                        : (isBandBezel
+                        ? (draftBandStyle.isEnabled() ? draftBandStyle.shortLabel : draftBandCarView.shortLabel)
+                        : draftRingStyle.shortLabel);
+                circularRingStatusView.setText(detailActive ? (activeBadge + " · 预览尝鲜") : "默认关闭");
                 ui.themeStyles().bind(circularRingStatusView, (v, palette) ->
                         ((TextView) v).setTextColor(PhoneUiKit.foreground(
-                                ringOn ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
+                                detailActive ? PhoneUiKit.MINT : PhoneUiKit.MUTED, palette)));
             }
             if (circularRingDetailBox != null) {
-                circularRingDetailBox.setVisibility(draftRingStyle.isEnabled() ? View.VISIBLE : View.GONE);
+                // On Square & Band bezels, always keep inner layout / car view section reachable; on Round show when ring enabled
+                circularRingDetailBox.setVisibility((detailActive || isSquareBezel || isBandBezel) ? View.VISIBLE : View.GONE);
             }
+            if (roundLayoutSection != null) roundLayoutSection.setVisibility(isRoundBezel ? View.VISIBLE : View.GONE);
+            if (squareLayoutSection != null) squareLayoutSection.setVisibility(isSquareBezel ? View.VISIBLE : View.GONE);
+            if (bandCarViewSection != null) bandCarViewSection.setVisibility(isBandBezel ? View.VISIBLE : View.GONE);
+
             for (int i = 0; i < ringMetricButtons.size() && i < ringMetricChoices.size(); i++) {
                 ringMetricButtons.get(i).setActivated(ringMetricChoices.get(i) == draftRingMetric);
             }
@@ -1868,13 +2121,28 @@ final class WearDialStudioDialog {
             for (int i = 0; i < roundLayoutButtons.size() && i < roundLayouts.length; i++) {
                 roundLayoutButtons.get(i).setActivated(roundLayouts[i] == draftRoundLayout);
             }
+            WearDialConfig.SquareLayout[] sqLayouts = WearDialConfig.SquareLayout.values();
+            for (int i = 0; i < squareLayoutButtons.size() && i < sqLayouts.length; i++) {
+                squareLayoutButtons.get(i).setActivated(sqLayouts[i] == draftSquareLayout);
+            }
+            WearDialConfig.BandCarView[] bdCars = WearDialConfig.BandCarView.values();
+            for (int i = 0; i < bandCarViewButtons.size() && i < bdCars.length; i++) {
+                bandCarViewButtons.get(i).setActivated(bdCars[i] == draftBandCarView);
+            }
             WearDialStudioModel.PreviewSimState[] simStates = WearDialStudioModel.PreviewSimState.values();
             for (int i = 0; i < previewSimStateButtons.size() && i < simStates.length; i++) {
                 previewSimStateButtons.get(i).setActivated(simStates[i] == previewSimState);
             }
             if (circularRingHintView != null) {
-                circularRingHintView.setText(WearDialStudioModel.describeCircularRingHint(
-                        wearableBezel, draftRingStyle, draftRoundLayout, app.brand.vehicleType()));
+                String hint = isSquareBezel
+                        ? WearDialStudioModel.describeSquareDialHint(
+                                draftSquareStyle, draftSquareLayout, app.brand.vehicleType())
+                        : (isBandBezel
+                        ? WearDialStudioModel.describeBandDialHint(
+                                wearableBezel, draftBandStyle, draftBandCarView, app.brand.vehicleType())
+                        : WearDialStudioModel.describeCircularRingHint(
+                                wearableBezel, draftRingStyle, draftRoundLayout, app.brand.vehicleType()));
+                circularRingHintView.setText(hint);
             }
 
             // Car mode 3-segment pills + inline custom cutout strip
@@ -2240,10 +2508,11 @@ final class WearDialStudioDialog {
             WearDialConfig.BrandProfile draftProfile = new WearDialConfig.BrandProfile(
                     draftCarMode, draftHeroMetric, draftShowBars, draftShowTitle, draftMinimalMeta,
                     List.of(), Set.of(), Map.of(), draftShowSettings,
-                    draftRingStyle, draftRingMetric, draftRoundLayout);
+                    draftRingStyle, draftRingMetric, draftRoundLayout,
+                    draftSquareStyle, draftSquareLayout, draftBandStyle, draftBandCarView);
             WearDialConfig.RingTelemetry ring = WearDialConfig.resolveRingTelemetry(
                     rawJson, draftProfile, app.brand.vehicleType());
-            if (ring != null && draftRingStyle.isEnabled()) {
+            if (ring != null && draftProfile.hasAnyPerimeterGaugeEnabled()) {
                 if (previewSimState == WearDialStudioModel.PreviewSimState.FAST_CHARGE) {
                     ring = new WearDialConfig.RingTelemetry(
                             ring.channel(),
@@ -2305,7 +2574,7 @@ final class WearDialStudioDialog {
                 }
             }
             String motion = compiled.optString("motion", "").trim();
-            if (draftRingStyle.isEnabled()) {
+            if (draftProfile.hasAnyPerimeterGaugeEnabled()) {
                 if (previewSimState == WearDialStudioModel.PreviewSimState.FAST_CHARGE) {
                     motion = "⚡ 快充中";
                 } else if (previewSimState == WearDialStudioModel.PreviewSimState.LOW_BATTERY) {
@@ -2380,9 +2649,13 @@ final class WearDialStudioDialog {
         private final RectF rearSubRect = new RectF();
         private final Matrix rearShaderMatrix = new Matrix();
         private final List<HotspotBox> hotspots = new ArrayList<>(8);
+        private final Path haloPath = new Path();
+        private final Path haloSegmentPath = new Path();
         private XiaomiRearScreenModel.BackgroundStyle cachedRearBgStyle;
         private int cachedRearBgSeed;
         private Bitmap cachedRearBgBitmap;
+        private Bitmap cachedHeadlightCropSource;
+        private Bitmap cachedHeadlightCropBitmap;
         private final int touchSlop;
         private float downX;
         private float downY;
@@ -2469,6 +2742,26 @@ final class WearDialStudioDialog {
                 cachedRearBgBitmap.recycle();
             }
             cachedRearBgBitmap = null;
+            if (cachedHeadlightCropBitmap != null && !cachedHeadlightCropBitmap.isRecycled()) {
+                cachedHeadlightCropBitmap.recycle();
+            }
+            cachedHeadlightCropBitmap = null;
+            cachedHeadlightCropSource = null;
+        }
+
+        private Bitmap ensureHeadlightCropBitmap(Bitmap carBmp) {
+            if (carBmp == null || carBmp.isRecycled()) return null;
+            if (cachedHeadlightCropBitmap != null
+                    && !cachedHeadlightCropBitmap.isRecycled()
+                    && cachedHeadlightCropSource == carBmp) {
+                return cachedHeadlightCropBitmap;
+            }
+            if (cachedHeadlightCropBitmap != null && !cachedHeadlightCropBitmap.isRecycled()) {
+                cachedHeadlightCropBitmap.recycle();
+            }
+            cachedHeadlightCropSource = carBmp;
+            cachedHeadlightCropBitmap = CarImage.cropCapsuleHeadlightBitmap(carBmp);
+            return cachedHeadlightCropBitmap != null ? cachedHeadlightCropBitmap : carBmp;
         }
 
         private Bitmap ensureRearBackdropBitmap(Bitmap carBmp, boolean showCar) {
@@ -3026,7 +3319,11 @@ final class WearDialStudioDialog {
                             showCar,
                             draftShowBars,
                             draftRingStyle,
-                            draftRoundLayout);
+                            draftRoundLayout,
+                            draftSquareStyle,
+                            draftSquareLayout,
+                            draftBandStyle,
+                            draftBandCarView);
 
             float badgeHeaderH = 18 * d;
             float bezelAreaTop = 5 * d + badgeHeaderH;
@@ -3174,24 +3471,39 @@ final class WearDialStudioDialog {
             float cx = (left + right) / 2f;
             float cy = (top + bottom) / 2f;
             boolean round = wearableBezel == WearDialStudioModel.PreviewFrame.ROUND;
+            boolean square = wearableBezel == WearDialStudioModel.PreviewFrame.SQUARE;
+            boolean rectBand = wearableBezel == WearDialStudioModel.PreviewFrame.RECT;
             boolean capsule = wearableBezel == WearDialStudioModel.PreviewFrame.CAPSULE;
+            boolean band = rectBand || capsule;
             boolean outerRingOn = round && draftRingStyle.isEnabled();
+            boolean squareGaugeOn = square && draftSquareStyle.isEnabled();
+            boolean bandGaugeOn = band && draftBandStyle.isEnabled();
+            boolean anyGaugeOn = outerRingOn || squareGaugeOn || bandGaugeOn;
             boolean orbitalDock = round && draftRoundLayout == WearDialConfig.RoundLayout.ORBITAL_DOCK;
+            boolean squareBento = square && draftSquareLayout == WearDialConfig.SquareLayout.BENTO_2X2;
+            boolean squareHud = square && draftSquareLayout == WearDialConfig.SquareLayout.HUD_DOCK;
+            boolean sidePillar = band && draftBandStyle == WearDialConfig.BandStyle.SIDE_PILLAR;
             float scale = draftScale.factor;
 
             if (outerRingOn) {
                 drawCircularOuterRing(canvas, left, top, right, bottom, d, reading.ring());
+            } else if (squareGaugeOn) {
+                drawSquarePerimeterGauge(canvas, left, top, right, bottom, radius, d, reading.ring());
+            } else if (bandGaugeOn) {
+                drawBandPerimeterGauge(canvas, left, top, right, bottom, radius, capsule, d, reading.ring());
             }
 
-            float ringInsetTop = outerRingOn ? 6.5f * d : 0f;
-            float innerPadX = outerRingOn ? 8 * d : 4 * d;
+            float ringInsetTop = outerRingOn ? 6.5f * d
+                    : (squareGaugeOn ? 4.5f * d
+                    : (band && draftBandStyle == WearDialConfig.BandStyle.CROWN_ARC ? 5.5f * d : 0f));
+            float innerPadX = outerRingOn ? 8 * d : ((squareGaugeOn || bandGaugeOn) ? 6.5f * d : 4 * d);
 
             // Connection & status header
             float statusY = top + ringInsetTop + (round ? 10.5f * d : 8.5f * d);
             WearDialConfig.RingTelemetry ringTel = reading.ring();
-            boolean ringCharging = outerRingOn && ringTel != null
+            boolean ringCharging = anyGaugeOn && ringTel != null
                     && ringTel.state() == WearDialConfig.RingState.CHARGING;
-            boolean ringLow = outerRingOn && ringTel != null
+            boolean ringLow = anyGaugeOn && ringTel != null
                     && (ringTel.state() == WearDialConfig.RingState.LOW || ringTel.primaryLow());
             paint.setColor(ringLow ? 0xFFF59E0B : (ringCharging ? 0xFF10B981 : 0xFF4EE0B5));
             boolean showMotion = (!draftMinimalMeta || ringCharging || ringLow)
@@ -3261,23 +3573,82 @@ final class WearDialStudioDialog {
                 drawOrbitalDockButtons(canvas, cx, cy, Math.min(bezelW, bezelH) / 2f, quickBtns, d);
                 registerHotspot(left + innerPadX, bottom - 34 * d, right - innerPadX, bottom - 4 * d,
                         WearDialStudioModel.HotspotTarget.CONTROL_SLOTS);
-            } else {
-                float footerBottomReserve = spec.twoPageLayout()
-                        ? (round ? (outerRingOn ? 16 * d : 13 * d) : 11 * d)
-                        : (outerRingOn ? 11 * d : 7 * d);
-                float quickAreaH = quickBtns.isEmpty() ? 0f : 14 * d;
-                float quickStartY = bottom - footerBottomReserve - quickAreaH;
+            } else if (squareBento && !quickBtns.isEmpty()) {
+                // Square Watch 2x2 Frosted Glass Bento Layout (+ compact car strip above if showCar)
+                float padX = (squareGaugeOn ? 9.5f : 7.0f) * d;
+                float padBot = (squareGaugeOn ? 9.0f : 6.5f) * d;
+                float gap = 3.0f * d;
+                float gridW = bezelW - padX * 2f;
+                int shown = Math.min(4, quickBtns.size());
+                int rows = shown <= 2 ? 1 : 2;
+                float cellH = rows == 2 ? 14.2f * d : 16.5f * d;
+                float bentoH = rows * cellH + (rows - 1) * gap;
+                float bentoTop = bottom - padBot - bentoH;
 
-                if (showCar && quickStartY - cursorY >= 13 * d) {
-                    float carW = bezelW * (round ? (outerRingOn ? 0.64f : 0.72f) : 0.80f);
-                    float carH = Math.min(quickStartY - cursorY - 2 * d,
-                            spec.twoPageLayout() ? (outerRingOn ? 32 * d : 38 * d) : 22 * d);
-                    float carY = cursorY + (quickStartY - cursorY - carH) / 2f;
+                if (showCar && bentoTop - cursorY >= 13 * d) {
+                    float carW = gridW * 0.84f;
+                    float carH = bentoTop - cursorY - 2.5f * d;
                     float fit = Math.min(carW / previewCarBmp.getWidth(), carH / previewCarBmp.getHeight());
                     float dw = previewCarBmp.getWidth() * fit;
                     float dh = previewCarBmp.getHeight() * fit;
-                    rect.set(cx - dw / 2f, carY + (carH - dh) / 2f, cx + dw / 2f, carY + (carH + dh) / 2f);
+                    rect.set(cx - dw / 2f, cursorY + (carH - dh) / 2f, cx + dw / 2f, cursorY + (carH + dh) / 2f);
                     canvas.drawBitmap(previewCarBmp, null, rect, bitmapPaint);
+                    registerHotspot(left + innerPadX, cursorY, right - innerPadX, bentoTop,
+                            WearDialStudioModel.HotspotTarget.CAR_IMAGE);
+                }
+                for (int i = 0; i < shown; i++) {
+                    int rIdx = i / 2;
+                    int cIdx = i % 2;
+                    int colsInRow = (rIdx == rows - 1 && shown % 2 == 1) ? 1 : 2;
+                    float cellW = (gridW - gap * (colsInRow - 1)) / colsInRow;
+                    float bx = left + padX + cIdx * (cellW + gap);
+                    float by = bentoTop + rIdx * (cellH + gap);
+                    rect.set(bx, by, bx + cellW, by + cellH);
+                    drawMiniButton(canvas, rect, quickBtns.get(i), i == 0, scale, d);
+                }
+                registerHotspot(left + innerPadX, bentoTop - 2 * d, right - innerPadX, bottom - 3 * d,
+                        WearDialStudioModel.HotspotTarget.CONTROL_SLOTS);
+            } else if (sidePillar && !showCar) {
+                // Capsule / Narrow Band Liquid Energy Pillar Stage
+                drawLiquidSidePillar(canvas, left, cursorY + 2 * d, right, bottom - 12 * d, capsule, d, reading.ring());
+                registerHotspot(left + 4 * d, cursorY, right - 4 * d, bottom - 10 * d,
+                        WearDialStudioModel.HotspotTarget.OUTER_RING);
+            } else {
+                float footerBottomReserve = spec.twoPageLayout()
+                        ? (round ? (outerRingOn ? 16 * d : 13 * d) : ((squareGaugeOn || bandGaugeOn) ? 13.5f * d : 11 * d))
+                        : (outerRingOn ? 11 * d : ((squareGaugeOn || bandGaugeOn) ? 9.5f * d : 7 * d));
+                if (squareHud) {
+                    footerBottomReserve = squareGaugeOn ? 9.5f * d : 7.0f * d;
+                }
+                float quickAreaH = quickBtns.isEmpty() ? 0f : (squareHud ? 14.5f * d : 14 * d);
+                float quickStartY = bottom - footerBottomReserve - quickAreaH;
+
+                Bitmap activeCarBmp = (band && draftBandCarView == WearDialConfig.BandCarView.HEADLIGHT_CROP && showCar)
+                        ? ensureHeadlightCropBitmap(previewCarBmp)
+                        : previewCarBmp;
+
+                if (showCar && activeCarBmp != null && quickStartY - cursorY >= 13 * d) {
+                    boolean headlightZoom = band && draftBandCarView == WearDialConfig.BandCarView.HEADLIGHT_CROP;
+                    float carW = bezelW * (round
+                            ? (outerRingOn ? 0.64f : 0.72f)
+                            : (headlightZoom ? (capsule ? 0.90f : 0.86f)
+                            : (squareHud ? 0.84f : (bandGaugeOn ? 0.74f : 0.80f))));
+                    float carH = Math.min(quickStartY - cursorY - 2 * d,
+                            squareHud ? 42 * d : (spec.twoPageLayout() ? (outerRingOn ? 32 * d : 38 * d) : 22 * d));
+                    float carY = cursorY + (quickStartY - cursorY - carH) / 2f;
+                    if (band && draftBandCarView == WearDialConfig.BandCarView.TOPDOWN_AERO) {
+                        paint.setStyle(Paint.Style.STROKE);
+                        paint.setStrokeWidth(0.9f * d);
+                        paint.setColor(0x44599CFF);
+                        rect.set(cx - carW * 0.48f, carY + 2 * d, cx + carW * 0.48f, carY + carH - 2 * d);
+                        canvas.drawRoundRect(rect, 6 * d, 6 * d, paint);
+                        paint.setStyle(Paint.Style.FILL);
+                    }
+                    float fit = Math.min(carW / activeCarBmp.getWidth(), carH / activeCarBmp.getHeight());
+                    float dw = activeCarBmp.getWidth() * fit;
+                    float dh = activeCarBmp.getHeight() * fit;
+                    rect.set(cx - dw / 2f, carY + (carH - dh) / 2f, cx + dw / 2f, carY + (carH + dh) / 2f);
+                    canvas.drawBitmap(activeCarBmp, null, rect, bitmapPaint);
                     registerHotspot(left + innerPadX, cursorY, right - innerPadX, quickStartY,
                             WearDialStudioModel.HotspotTarget.CAR_IMAGE);
                 } else if (!showCar) {
@@ -3297,7 +3668,8 @@ final class WearDialStudioDialog {
                 }
 
                 if (!quickBtns.isEmpty()) {
-                    float gridPad = round ? (outerRingOn ? 18 * d : 14 * d) : 8 * d;
+                    float gridPad = round ? (outerRingOn ? 18 * d : 14 * d)
+                            : ((squareGaugeOn || bandGaugeOn) ? 9.5f * d : 8 * d);
                     float gridW = bezelW - gridPad * 2f;
                     float gap = 3 * d;
                     int cols = Math.min(3, quickBtns.size());
@@ -3309,23 +3681,23 @@ final class WearDialStudioDialog {
                     }
                     registerHotspot(left + innerPadX, quickStartY - 2 * d, right - innerPadX, bottom - 4 * d,
                             WearDialStudioModel.HotspotTarget.CONTROL_SLOTS);
-                } else if (!outerRingOn || draftRingStyle == WearDialConfig.RingStyle.TICKS_360) {
+                } else if (!anyGaugeOn || (outerRingOn && draftRingStyle == WearDialConfig.RingStyle.TICKS_360)) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(1.3f * d);
                     paint.setColor(0x999FB4C9);
-                    float chevronY = bottom - (outerRingOn ? 11.5f : (round ? 7.5f : 6.5f)) * d;
+                    float chevronY = bottom - (anyGaugeOn ? 11.5f : (round ? 7.5f : 6.5f)) * d;
                     canvas.drawLine(cx - 3.2f * d, chevronY - 1.5f * d, cx, chevronY + 1.3f * d, paint);
                     canvas.drawLine(cx, chevronY + 1.3f * d, cx + 3.2f * d, chevronY - 1.5f * d, paint);
                     paint.setStyle(Paint.Style.FILL);
                 }
             }
 
-            if (spec.twoPageLayout() && !outerRingOn) {
+            if (spec.twoPageLayout() && !anyGaugeOn && !squareBento && !squareHud) {
                 drawVerticalPagerDots(canvas, right, cy, true, d);
             }
 
-            if (outerRingOn) {
-                // Top and side outer-bezel zones jump directly to Circular Outer-Ring Card
+            if (anyGaugeOn) {
+                // Top and side outer-bezel zones jump directly to Form-Factor Gauge Card
                 registerHotspot(left, top, right, top + 8 * d, WearDialStudioModel.HotspotTarget.OUTER_RING);
                 registerHotspot(left, top, left + 8 * d, bottom, WearDialStudioModel.HotspotTarget.OUTER_RING);
                 registerHotspot(right - 8 * d, top, right, bottom, WearDialStudioModel.HotspotTarget.OUTER_RING);
@@ -3439,6 +3811,218 @@ final class WearDialStudioDialog {
                 }
                 paint.setStyle(Paint.Style.FILL);
             }
+        }
+
+        private void drawSquarePerimeterGauge(
+                Canvas canvas,
+                float left,
+                float top,
+                float right,
+                float bottom,
+                float bezelRadius,
+                float d,
+                WearDialConfig.RingTelemetry ring) {
+            int primaryPct = ring == null ? 82 : ring.primaryPct();
+            int secondaryPct = (ring != null && ring.hasSecondary()) ? ring.secondaryPct() : primaryPct;
+            boolean charging = ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
+            boolean pLow = ring != null && (ring.primaryLow() || ring.state() == WearDialConfig.RingState.LOW);
+            boolean sLow = ring != null && ring.secondaryLow();
+            boolean isFuel = ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL;
+
+            int primaryColor = charging ? 0xFF10B981
+                    : (pLow ? 0xFFF59E0B : (isFuel ? 0xFF60A5FA : 0xFF34D399));
+            int secondaryColor = charging ? 0xFF38BDF8
+                    : (sLow ? 0xFFF59E0B : (ring != null && ring.hasSecondary() ? 0xFF60A5FA : primaryColor));
+            int trackColor = 0x4238506B;
+
+            float inset = 4.2f * d;
+            float r = Math.max(8 * d, bezelRadius - inset);
+            float cx = (left + right) * 0.5f;
+
+            if (draftSquareStyle == WearDialConfig.SquareStyle.SQUIRCLE_HALO) {
+                rect.set(left + inset, top + inset, right - inset, bottom - inset);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(3.1f * d);
+                paint.setColor(trackColor);
+                canvas.drawRoundRect(rect, r, r, paint);
+
+                // Build clockwise rounded-rect path starting at 12 o'clock top center
+                haloPath.reset();
+                haloPath.moveTo(cx, rect.top);
+                haloPath.lineTo(rect.right - r, rect.top);
+                rearSubRect.set(rect.right - 2 * r, rect.top, rect.right, rect.top + 2 * r);
+                haloPath.arcTo(rearSubRect, -90f, 90f, false);
+                haloPath.lineTo(rect.right, rect.bottom - r);
+                rearSubRect.set(rect.right - 2 * r, rect.bottom - 2 * r, rect.right, rect.bottom);
+                haloPath.arcTo(rearSubRect, 0f, 90f, false);
+                haloPath.lineTo(rect.left + r, rect.bottom);
+                rearSubRect.set(rect.left, rect.bottom - 2 * r, rect.left + 2 * r, rect.bottom);
+                haloPath.arcTo(rearSubRect, 90f, 90f, false);
+                haloPath.lineTo(rect.left, rect.top + r);
+                rearSubRect.set(rect.left, rect.top, rect.left + 2 * r, rect.top + 2 * r);
+                haloPath.arcTo(rearSubRect, 180f, 90f, false);
+                haloPath.lineTo(cx, rect.top);
+
+                PathMeasure pm = new PathMeasure(haloPath, false);
+                float len = pm.getLength();
+                float stop = len * Math.max(0.04f, Math.min(1f, primaryPct / 100f));
+                haloSegmentPath.reset();
+                pm.getSegment(0f, stop, haloSegmentPath, true);
+                paint.setColor(primaryColor);
+                canvas.drawPath(haloSegmentPath, paint);
+                paint.setStyle(Paint.Style.FILL);
+
+                float[] tipPos = new float[2];
+                if (pm.getPosTan(stop, tipPos, null)) {
+                    paint.setColor(0x55FFFFFF & (primaryColor | 0xFF000000));
+                    canvas.drawCircle(tipPos[0], tipPos[1], 2.7f * d, paint);
+                    paint.setColor(Color.WHITE);
+                    canvas.drawCircle(tipPos[0], tipPos[1], 1.3f * d, paint);
+                }
+            } else if (draftSquareStyle == WearDialConfig.SquareStyle.DUAL_RAIL) {
+                float railXPad = 4.2f * d;
+                float railTop = top + Math.max(13 * d, bezelRadius * 0.72f);
+                float railBot = bottom - Math.max(13 * d, bezelRadius * 0.72f);
+                float railH = Math.max(16 * d, railBot - railTop);
+                float strokeW = 3.2f * d;
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(strokeW);
+                paint.setColor(trackColor);
+                canvas.drawLine(left + railXPad, railTop, left + railXPad, railBot, paint);
+                canvas.drawLine(right - railXPad, railTop, right - railXPad, railBot, paint);
+
+                float leftFillH = railH * Math.max(0.06f, primaryPct / 100f);
+                paint.setColor(primaryColor);
+                canvas.drawLine(left + railXPad, railBot - leftFillH, left + railXPad, railBot, paint);
+
+                float rightFillH = railH * Math.max(0.06f, secondaryPct / 100f);
+                paint.setColor(secondaryColor);
+                canvas.drawLine(right - railXPad, railBot - rightFillH, right - railXPad, railBot, paint);
+                paint.setStyle(Paint.Style.FILL);
+
+                if (draftSquareLayout == WearDialConfig.SquareLayout.CLASSIC) {
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize(5.6f * d);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xFFB8CDE0);
+                    String dualLabel = (ring != null && ring.hasSecondary())
+                            ? ("电" + primaryPct + "·油" + secondaryPct)
+                            : (primaryPct + "%");
+                    canvas.drawText(dualLabel, cx, bottom - 4.8f * d, textPaint);
+                }
+            }
+        }
+
+        private void drawBandPerimeterGauge(
+                Canvas canvas,
+                float left,
+                float top,
+                float right,
+                float bottom,
+                float bezelRadius,
+                boolean capsule,
+                float d,
+                WearDialConfig.RingTelemetry ring) {
+            int primaryPct = ring == null ? 82 : ring.primaryPct();
+            int secondaryPct = (ring != null && ring.hasSecondary()) ? ring.secondaryPct() : primaryPct;
+            boolean charging = ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
+            boolean pLow = ring != null && (ring.primaryLow() || ring.state() == WearDialConfig.RingState.LOW);
+            boolean sLow = ring != null && ring.secondaryLow();
+            boolean isFuel = ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL;
+
+            int primaryColor = charging ? 0xFF10B981
+                    : (pLow ? 0xFFF59E0B : (isFuel ? 0xFF60A5FA : 0xFF34D399));
+            int secondaryColor = charging ? 0xFF38BDF8
+                    : (sLow ? 0xFFF59E0B : (ring != null && ring.hasSecondary() ? 0xFF60A5FA : primaryColor));
+            int trackColor = 0x4238506B;
+            float cx = (left + right) * 0.5f;
+
+            if (draftBandStyle == WearDialConfig.BandStyle.TWIN_RAIL) {
+                float xPad = (capsule ? 3.5f : 4.0f) * d;
+                float railTop = top + (capsule ? bezelRadius * 0.85f : 15 * d);
+                float railBot = bottom - (capsule ? bezelRadius * 0.85f : 15 * d);
+                float railH = Math.max(18 * d, railBot - railTop);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth((capsule ? 2.6f : 3.0f) * d);
+                paint.setColor(trackColor);
+                canvas.drawLine(left + xPad, railTop, left + xPad, railBot, paint);
+                canvas.drawLine(right - xPad, railTop, right - xPad, railBot, paint);
+
+                paint.setColor(primaryColor);
+                canvas.drawLine(left + xPad, railBot - railH * Math.max(0.06f, primaryPct / 100f),
+                        left + xPad, railBot, paint);
+                paint.setColor(secondaryColor);
+                canvas.drawLine(right - xPad, railBot - railH * Math.max(0.06f, secondaryPct / 100f),
+                        right - xPad, railBot, paint);
+                paint.setStyle(Paint.Style.FILL);
+            } else if (draftBandStyle == WearDialConfig.BandStyle.CROWN_ARC) {
+                float inset = (capsule ? 3.8f : 4.2f) * d;
+                float arcR = Math.max(10 * d, (right - left) * 0.5f - inset);
+                float arcCy = top + inset + arcR;
+                rect.set(cx - arcR, arcCy - arcR, cx + arcR, arcCy + arcR);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth((capsule ? 2.9f : 3.2f) * d);
+                paint.setColor(trackColor);
+                canvas.drawArc(rect, 195f, 150f, false, paint);
+
+                float sweep = 150f * Math.max(0.06f, primaryPct / 100f);
+                paint.setColor(primaryColor);
+                canvas.drawArc(rect, 195f, sweep, false, paint);
+                paint.setStyle(Paint.Style.FILL);
+
+                double endRad = Math.toRadians(195.0 + sweep);
+                float tipX = cx + (float) Math.cos(endRad) * arcR;
+                float tipY = arcCy + (float) Math.sin(endRad) * arcR;
+                paint.setColor(Color.WHITE);
+                canvas.drawCircle(tipX, tipY, 1.25f * d, paint);
+
+                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                textPaint.setTextSize((capsule ? 5.6f : 6.0f) * d);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setColor(primaryColor);
+                canvas.drawText((charging ? "⚡" : "") + primaryPct + "%", cx, bottom - 5.2f * d, textPaint);
+            }
+        }
+
+        private void drawLiquidSidePillar(
+                Canvas canvas,
+                float left,
+                float top,
+                float right,
+                float bottom,
+                boolean capsule,
+                float d,
+                WearDialConfig.RingTelemetry ring) {
+            int primaryPct = ring == null ? 82 : ring.primaryPct();
+            boolean charging = ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
+            boolean pLow = ring != null && (ring.primaryLow() || ring.state() == WearDialConfig.RingState.LOW);
+            boolean isFuel = ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL;
+            int fillCol = charging ? 0xFF10B981 : (pLow ? 0xFFF59E0B : (isFuel ? 0xFF60A5FA : 0xFF34D399));
+
+            float cx = (left + right) * 0.5f;
+            float pillarW = Math.min((right - left) * 0.42f, (capsule ? 18f : 24f) * d);
+            float pillarH = Math.max(18 * d, bottom - top);
+            rect.set(cx - pillarW * 0.5f, top, cx + pillarW * 0.5f, bottom);
+            float pr = pillarW * 0.45f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x3638506B);
+            canvas.drawRoundRect(rect, pr, pr, paint);
+
+            float fillH = Math.max(pillarW * 0.55f, pillarH * Math.max(0.08f, primaryPct / 100f));
+            rearSubRect.set(rect.left, bottom - fillH, rect.right, bottom);
+            paint.setColor(fillCol);
+            canvas.drawRoundRect(rearSubRect, pr, pr, paint);
+
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            textPaint.setTextSize((capsule ? 6.0f : 6.6f) * d);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setColor(Color.WHITE);
+            canvas.drawText((charging ? "⚡" : "") + primaryPct + "%", cx, bottom - 3.6f * d, textPaint);
         }
 
         private void drawOrbitalDockButtons(

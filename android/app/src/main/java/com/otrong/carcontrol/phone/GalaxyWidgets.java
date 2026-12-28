@@ -137,6 +137,8 @@ class GalaxyWidgets implements BrandAdapter {
         private boolean carImageRejected;
         private CarImage.Packaged carImage;
         private CarImage.Packaged liteCarImage;
+        CarImage.Packaged headlightCropCarImage;
+        String headlightCropSourceHash = "";
         private String canonicalCarKeyHash = "";
         private Set<String> compatibleCarKeyHashes = Set.of();
         private final CarImage.Cache carImageCache = new CarImage.Cache(8);
@@ -1037,6 +1039,8 @@ class GalaxyWidgets implements BrandAdapter {
             if (result.packaged() != null) {
                 card.carImage = result.packaged();
                 card.liteCarImage = result.litePackaged();
+                card.headlightCropCarImage = null;
+                card.headlightCropSourceHash = "";
                 card.canonicalCarKeyHash = result.canonicalKeyHash() == null || result.canonicalKeyHash().isEmpty()
                         ? result.packaged().hash() : result.canonicalKeyHash();
                 card.compatibleCarKeyHashes = result.compatibleKeyHashes() == null || result.compatibleKeyHashes().isEmpty()
@@ -1050,6 +1054,8 @@ class GalaxyWidgets implements BrandAdapter {
             } else if (result.rejectedBackdrop()) {
                 card.carImage = null;
                 card.liteCarImage = null;
+                card.headlightCropCarImage = null;
+                card.headlightCropSourceHash = "";
                 card.canonicalCarKeyHash = "";
                 card.compatibleCarKeyHashes = Set.of();
                 card.carImageRejected = true;
@@ -1064,6 +1070,20 @@ class GalaxyWidgets implements BrandAdapter {
         if (!velaLiteSession) return standard;
         Card card = primary();
         return CarImage.resolveWearCarImage(standard, card == null ? null : card.liteCarImage, true);
+    }
+
+    CarImage.Packaged headlightCropForWear() {
+        CarImage.Packaged standard = carImage();
+        Card card = primary();
+        if (standard == null || card == null) return null;
+        if (!standard.hash().equals(card.headlightCropSourceHash)) {
+            card.headlightCropCarImage = CarImage.packageCapsuleHeadlightFromPackaged(standard);
+            card.headlightCropSourceHash = standard.hash();
+            if (card.headlightCropCarImage != null) {
+                card.carImageCache.remember(card.headlightCropCarImage);
+            }
+        }
+        return card.headlightCropCarImage;
     }
 
     CarImage.Packaged retainedDisplayCarImage() {

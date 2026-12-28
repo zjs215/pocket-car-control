@@ -1639,7 +1639,7 @@ final class FeedbackDiagnosticProbes {
                 dialProfile.carMode().name(),
                 dialProfile.slotOrder().size(),
                 dialProfile.hiddenActions().size(),
-                dialProfile.ringStyle().id,
+                dialProfile.diagnosticGaugeSummary(),
                 WearInstallerLink.queryInstallerDiagnosticChannelSummary(app));
         return formatActiveConfigDigestSection(digest);
     }

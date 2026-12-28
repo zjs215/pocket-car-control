@@ -3156,11 +3156,25 @@ public final class GarageApp extends Application {
         CarImage.Packaged overrideCarImage = customCarImages == null || dialSnapshot == null ? null
                 : customCarImages.packagedForVehicleMode(activeVehId, wireBrand.id,
                         dialSnapshot.brandProfile().carMode(), velaLiteSession);
+        boolean wantsHeadlightCrop = includeRasterAssets
+                && dialSnapshot != null
+                && dialSnapshot.brandProfile().bandCarView() == WearDialConfig.BandCarView.HEADLIGHT_CROP
+                && !dialSnapshot.brandProfile().carMode().disablesCarImage();
+        CarImage.Packaged headlightCropCarImage = null;
+        if (wantsHeadlightCrop) {
+            if (overrideCarImage != null && customCarImages != null) {
+                headlightCropCarImage = customCarImages.headlightCropForVehicleMode(
+                        activeVehId, wireBrand.id, dialSnapshot.brandProfile().carMode());
+            } else if (antiCrossover.allowCacheWrite() && widgets != null) {
+                headlightCropCarImage = widgets.headlightCropForWear();
+            }
+        }
         boolean cardDisablesCar = widgets != null && widgets.currentCardDisablesCarImage();
         if (brand.readOnly()) {
             response.put("mapped", new JSONArray())
                     .put("controlNotice", "当前品牌仅支持读取车况");
-            return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+            return WearDialConfig.applyToWireReply(
+                    brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
         }
         ActionRouter.ControlPause pause = actions.wearControlPause();
         String status = response.optString("status");
@@ -3168,13 +3182,13 @@ public final class GarageApp extends Application {
             JSONObject saved = widgets.cachedWearReading("cached".equals(status));
             if (saved != null) {
                 return WearDialConfig.applyToWireReply(
-                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage);
+                        brand, dialSnapshot, WearVehicleCache.apply(response, saved), cardDisablesCar, overrideCarImage, headlightCropCarImage);
             }
             if (widgets.wearRefreshTimedOut() && widgets.read().updatedAt() == 0) {
                 response.put("status", "cached").put("message", "暂无手机缓存，请打开官方 App 刷新")
                         .put("mapped", new JSONArray()).put("vehicleCached", true)
                         .put("controlNotice", "请在手机刷新官方卡片");
-                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+                return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
             }
         }
         String notice = actions.liveControlNotice(pause, true);
@@ -3255,7 +3269,7 @@ public final class GarageApp extends Application {
                 .put("vehicleCached", widgets.showsLastReading())
                 .put("phoneConfirmation", pause == ActionRouter.ControlPause.PHONE_CONFIRM)
                 .put("controlPending", pause != ActionRouter.ControlPause.NONE);
-        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage);
+        return WearDialConfig.applyToWireReply(brand, dialSnapshot, response, cardDisablesCar, overrideCarImage, headlightCropCarImage);
     }
 
     JSONObject lynkSample(GalaxyWidgets.Card card) throws JSONException {
@@ -3316,6 +3330,8 @@ public final class GarageApp extends Application {
         response.remove("actionIcons");
         response.remove("carImageHash");
         response.remove("carImageChunks");
+        response.remove("carCropHash");
+        response.remove("carCropChunks");
         response.remove("noCarImage");
         response.remove("autoExitSeconds");
         response.remove("mode");
