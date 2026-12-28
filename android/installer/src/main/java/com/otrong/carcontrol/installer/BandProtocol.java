@@ -30,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Authenticated quick-app RPK transfer supporting both Vela SPP V2 (AES-CTR + windowed ACKs,
  * adapted from minstall under MIT) and Xiaomi SPP V1 (AES-CCM-32 over SppPacket framing for
- * Xiaomi Smart Band 8 Pro, REDMI Watch 4, and Watch H1).
+ * Xiaomi Smart Band 8 Pro and Watch H1).
  */
 final class BandProtocol implements AutoCloseable {
     private static final byte[] HELLO = {

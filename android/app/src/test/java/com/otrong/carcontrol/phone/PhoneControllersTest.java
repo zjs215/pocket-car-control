@@ -135,7 +135,7 @@ public final class PhoneControllersTest {
         assertEquals("穿戴设备类型 · 安卓手表 APK", WearDeviceMode.buttonLabel(WearDeviceMode.ANDROID_WATCH));
         assertEquals("穿戴设备类型 · 华米手表（Amazfit / Zepp）", WearDeviceMode.buttonLabel(WearDeviceMode.ZEPP_OS));
         assertEquals(5, WearDeviceMode.dialogChoiceLabels().length);
-        assertTrue(WearDeviceMode.XIAOMI_VELA.choiceLabel.contains("REDMI Watch 4–6"));
+        assertTrue(WearDeviceMode.XIAOMI_VELA.choiceLabel.contains("REDMI Watch 5–6"));
         assertTrue(WearDeviceMode.XIAOMI_VELA.choiceLabel.contains("8 Pro–11"));
         assertTrue(WearDeviceMode.ANDROID_WATCH.choiceLabel.contains("华为 WATCH 3 / 4"));
     }

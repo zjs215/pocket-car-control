@@ -120,7 +120,6 @@ final class WearableCatalog {
         return Arrays.asList(
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
@@ -157,7 +156,6 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.WEAR_OS_WATCH, R.string.wear_os_watch, R.string.catalog_badge_wearos_generic_adb),
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.catalog_redmi_watch_5_full, R.string.catalog_badge_full_bt_esim_note),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.catalog_badge_full_v1_note),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.catalog_watch_s4_full, R.string.catalog_badge_full_bt),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.catalog_watch_s5_full, R.string.catalog_badge_full_bt_unverified),
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.catalog_watch_s3, R.string.catalog_badge_full_bt),
@@ -175,7 +173,6 @@ final class WearableCatalog {
                 new ModelChoice(WearableProfile.BAND_10_PRO, R.string.band_10_pro, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.REDMI_WATCH_6, R.string.redmi_watch_6, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.REDMI_WATCH_5, R.string.redmi_watch_5, R.string.choose_full_help),
-                new ModelChoice(WearableProfile.REDMI_WATCH_4, R.string.redmi_watch_4, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S3, R.string.watch_s3, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S4, R.string.watch_s4, R.string.choose_full_help),
                 new ModelChoice(WearableProfile.WATCH_S5, R.string.watch_s5, R.string.choose_full_help),

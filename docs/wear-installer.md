@@ -11,10 +11,10 @@
 | **A 类 · OPPO Watch 全智能系列（1 / 2 / 3 / 4 Pro / SE / X / X2 / X3）与一加手表 2 / 2R / 3** | `wrist-car-control-watch.apk` | 必须先切至**全智能模式**。国行固件多无无线调试菜单，推荐直接用**原装 4 触点充电底座连手机 Type-C 口走 USB OTG 3 秒直装**（装完自动激活本次开机周期的 `:5555` 无线端口）；开放无线调试的固件亦支持手机热点双栈 mDNS 零输入 6 位码自动连贯安装（无线安装前请临时关闭手表蓝牙以防抢断 Wi-Fi） |
 | **A 类 · 小米 Watch 5 / 6 及标准 Wear OS 智能手表** | `wrist-car-control-watch.apk` | 开启手机个人热点（或同一 Wi-Fi）与手表无线调试，双栈 mDNS 自动捕获配对与连接双端口，**输满 6 位数字配对码即自动完成配对、推送安装与拉起应用**（亦兼容充电底座 USB OTG 直装） |
 | **A 类 · 华为 WATCH 3 / 3 Pro / 4 / 4 Pro（HarmonyOS 2–4 双框架）** | `wrist-car-control-watch.apk` | 开启手表「HDC 调试 + 通过 WLAN 调试」，助手自动并发扫描局域网/热点 `:5555` 端口免配对码直连，首次在手表屏幕勾选「始终允许」即可 |
-| **B 类 · REDMI Watch 4 / 5（含 eSIM）/ 6、小米 Watch S3 / S4 / S5 / H1、小米手环 10 Pro** | `wrist-car-control.rpk`（普通 RPK） | 蓝牙直装（手环 8 Pro / REDMI Watch 4 / Watch H1 内置 SPP V1 免解绑直连；其余走 Vela V2 协议，性能或槽位受限时可一键切换 Lite 包） |
+| **B 类 · REDMI Watch 5（含 eSIM）/ 6、小米 Watch S3 / S4 / S5 / H1、小米手环 10 Pro** | `wrist-car-control.rpk`（普通 RPK） | 蓝牙直装（手环 8 Pro / Watch H1 内置 SPP V1 免解绑直连；其余走 Vela V2 协议，性能或槽位受限时可一键切换 Lite 包） |
 | **C 类 · 小米手环 8 Pro、9 Pro、小米手环 9 / 10 / 11 全系（标准 / NFC / 陶瓷 / 金属版）** | `wrist-car-control-lite.rpk`（Lite RPK） | 蓝牙直装轻量包，兼顾手环内存与帧率 |
 
-> **D 类不支持穿戴说明**：OPPO Watch Free、OPPO Watch S、一加手表 1 代、REDMI 手环 1–3（含无快应用引擎的 REDMI 手环 3）、REDMI Watch 1–3 及 Active / Lite / Move / 青春版、小米手环 1–8 标准版与 Active 活力版、小米 Watch Color / S1 / S2 / 2019 初代、华为 WATCH GT / FIT / 手环 / Ultimate（轻鸿蒙）及 WATCH 5 / 纯血鸿蒙 NEXT（5.0+）均不支持安装表端，可在上方直接安装手机端独立控车。
+> **D 类不支持穿戴说明**：OPPO Watch Free、OPPO Watch S、一加手表 1 代、REDMI Watch 4（官方小米运动健康未开放 XMS 第三方通信节点）、REDMI 手环 1–3（含无快应用引擎的 REDMI 手环 3）、REDMI Watch 1–3 及 Active / Lite / Move / 青春版、小米手环 1–8 标准版与 Active 活力版、小米 Watch Color / S1 / S2 / 2019 初代、华为 WATCH GT / FIT / 手环 / Ultimate（轻鸿蒙）及 WATCH 5 / 纯血鸿蒙 NEXT（5.0+）均不支持安装表端，可在上方直接安装手机端独立控车。
 
 ## OPPO / 一加与 Wear OS 手表安装流程
 
@@ -38,7 +38,7 @@
 
 1. 先在小米运动健康确认设备已连接并下拉同步一次，进入「我的 → 关于」连点图标导出日志（通常位于 `Download/wearablelog`）。
 2. 切回「车控安装助手」点「从运动健康日志自动识别」，授权目录或选择导出的 ZIP，即可自动匹配型号、蓝牙地址与 `AuthKey`（支持多把无地址密钥自动逐把握手）。
-3. 手环 8 Pro、REDMI Watch 4 与 Watch H1 优先走 SPP V1 免解绑直连；其余 Vela V2 设备按屏幕提示在穿戴端打开「设置 → 系统 / 我的设备 → 连接新手机」（切勿误点恢复出厂设置）保持亮屏，点「安装或更新」完成分片传输与回执校验，完成后点「打开小米运动健康」恢复日常连接。
+3. 手环 8 Pro 与 Watch H1 优先走 SPP V1 免解绑直连；其余 Vela V2 设备按屏幕提示在穿戴端打开「设置 → 系统 / 我的设备 → 连接新手机」（切勿误点恢复出厂设置）保持亮屏，点「安装或更新」完成分片传输与回执校验，完成后点「打开小米运动健康」恢复日常连接。
 
 ## 在线版本检查与本地自选包
 

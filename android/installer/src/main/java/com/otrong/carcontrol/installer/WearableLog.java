@@ -158,6 +158,10 @@ final class WearableLog {
         boolean candidateRecognized = WearableProfile.fromLogMetadata("", candidate) != null;
         if (candidateRecognized && !currentRecognized) return candidate;
         if (currentRecognized && !candidateRecognized) return current;
+        boolean currentUnsupported = WearableProfile.isUnsupportedXiaomiRtos("", current);
+        boolean candidateUnsupported = WearableProfile.isUnsupportedXiaomiRtos("", candidate);
+        if (candidateUnsupported && !currentUnsupported) return candidate;
+        if (currentUnsupported && !candidateUnsupported) return current;
         return candidate;
     }
 

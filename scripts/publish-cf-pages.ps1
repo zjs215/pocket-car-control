@@ -436,7 +436,7 @@ $indexHtml = @"
     </ul>
     <p class="group-title">穿戴端（按手表 / 手环平台并排选择）</p>
     <div class="pkg-grid">
-      $(PackageTile $companionNames[2] '普通版 RPK' '适配新款小米手环 / Vela 手表（如手环 10 Pro、Watch S3、REDMI Watch 4/5），支持双屏切换与日夜主题。')
+      $(PackageTile $companionNames[2] '普通版 RPK' '适配新款小米手环 / Vela 手表（如手环 10 Pro、Watch S3/S4、REDMI Watch 5/6），支持双屏切换与日夜主题。')
       $(PackageTile $companionNames[3] 'Lite RPK' '适配小米手环 8 Pro / 9 Pro / 9 / 10 与 Watch S4 等机型，精简界面与资源，运行更流畅。')
       $(PackageTile $companionNames[1] '穿戴版 APK' '适配支持直接安装 APK 的智能手表（如小米 Watch 5 / 6、OPPO / 一加、Wear OS 等安卓手表）。')
       $vivoTile

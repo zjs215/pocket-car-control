@@ -183,7 +183,7 @@ final class BandInstallController {
         if (profile == null) return R.string.band_pair_onboarding;
         return switch (profile) {
             case BAND_10_PRO -> R.string.band_pair_onboarding_10_pro;
-            case BAND_8_PRO, REDMI_WATCH_4, WATCH_H1 -> R.string.band_pair_onboarding_v1_spp;
+            case BAND_8_PRO, WATCH_H1 -> R.string.band_pair_onboarding_v1_spp;
             case BAND_9_PRO -> R.string.band_pair_onboarding_pro_band;
             case STRAIGHT_BAND -> R.string.band_pair_onboarding_straight_band;
             case WATCH_S3, WATCH_S4, WATCH_S5, REDMI_WATCH_5, REDMI_WATCH_6, VELA_WATCH -> R.string.band_pair_onboarding_vela_watch;
@@ -882,7 +882,7 @@ final class BandInstallController {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         boolean prefersV1 = profile != null && profile.prefersV1Spp();
 
-        // First-generation SPP V1 devices (Band 8 Pro / REDMI Watch 4 / Watch H1) accept standard SPP RFCOMM
+        // First-generation SPP V1 devices (Band 8 Pro / Watch H1) accept standard SPP RFCOMM
         // directly over their existing Classic Bluetooth bond once Mi Fitness releases the socket.
         if (prefersV1 && device.getBondState() == BluetoothDevice.BOND_BONDED) {
             trace.event("v1.direct_bonded_try");

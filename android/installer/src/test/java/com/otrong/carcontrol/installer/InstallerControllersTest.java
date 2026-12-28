@@ -16,6 +16,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -157,13 +158,24 @@ public final class InstallerControllersTest {
     }
 
     @Test
-    public void logClaimRecognizesInternalModelCodeForBand8ProAndRedmiWatch4() throws Exception {
+    public void logClaimRecognizesBand8ProAndFlagsRedmiWatch4InternalModelCodeUnsupported() throws Exception {
         String log = "{\"mac\":\"" + MAC_A + "\",\"deviceName\":\"我的穿戴\",\"model\":\"lchz.watch.m67\",\"encryptKey\":\"" + KEY_A + "\"}";
         try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", log))) {
             DiagnosticsExportController.ClaimDecision decision =
                     DiagnosticsExportController.decideLogClaim(keys, "", null, false);
             assertEquals(DiagnosticsExportController.ClaimAction.AUTO_CLAIM, decision.action());
             assertEquals(WearableProfile.BAND_8_PRO, decision.primary().profile());
+        }
+
+        String rw4Log = "{\"mac\":\"" + MAC_B + "\",\"deviceName\":\"我的手表\",\"model\":\"lchz.watch.n65\",\"productId\":\"14666\",\"encryptKey\":\"" + KEY_B + "\"}";
+        try (WearableLog.Keys keys = WearableLog.read(zip("XiaomiFit.device.log", rw4Log))) {
+            DiagnosticsExportController.ClaimDecision decision =
+                    DiagnosticsExportController.decideLogClaim(keys, "", null, false);
+            assertEquals(DiagnosticsExportController.ClaimAction.AUTO_CLAIM, decision.action());
+            assertNull(decision.primary().profile());
+            assertEquals("lchz.watch.n65", decision.primary().model());
+            assertNotNull(WearableProfile.classifyUnsupported(
+                    decision.primary().displayName(), decision.primary().model()));
         }
     }
 
@@ -217,8 +229,6 @@ public final class InstallerControllersTest {
         assertEquals(R.string.band_pair_onboarding_v1_spp,
                 BandInstallController.onboardingTextRes(WearableProfile.BAND_8_PRO));
         assertEquals(R.string.band_pair_onboarding_v1_spp,
-                BandInstallController.onboardingTextRes(WearableProfile.REDMI_WATCH_4));
-        assertEquals(R.string.band_pair_onboarding_v1_spp,
                 BandInstallController.onboardingTextRes(WearableProfile.WATCH_H1));
         assertEquals(R.string.band_pair_onboarding_10_pro,
                 BandInstallController.onboardingTextRes(WearableProfile.BAND_10_PRO));
@@ -253,7 +263,6 @@ public final class InstallerControllersTest {
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet());
         assertTrue(watchProfiles.contains(WearableProfile.REDMI_WATCH_6));
         assertTrue(watchProfiles.contains(WearableProfile.REDMI_WATCH_5));
-        assertTrue(watchProfiles.contains(WearableProfile.REDMI_WATCH_4));
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_S3));
         assertTrue(watchProfiles.contains(WearableProfile.WATCH_S4));
         assertTrue(watchProfiles.contains(WearableProfile.VELA_WATCH));
@@ -265,7 +274,7 @@ public final class InstallerControllersTest {
         assertTrue(watchProfiles.contains(WearableProfile.WEAR_OS_WATCH));
         assertFalse(watchProfiles.contains(WearableProfile.WATCH_2));
 
-        assertEquals(18, WearableCatalog.unrecognizedDeviceModelChoices().size());
+        assertEquals(17, WearableCatalog.unrecognizedDeviceModelChoices().size());
         assertFalse(WearableCatalog.unrecognizedDeviceModelChoices().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .contains(WearableProfile.WATCH_2));
@@ -284,8 +293,8 @@ public final class InstallerControllersTest {
         Set<WearableProfile> expectedCatB = new HashSet<WearableProfile>(Arrays.asList(
                 WearableProfile.BAND_10_PRO, WearableProfile.WATCH_S3,
                 WearableProfile.WATCH_S4, WearableProfile.WATCH_S5,
-                WearableProfile.REDMI_WATCH_6, WearableProfile.REDMI_WATCH_5,
-                WearableProfile.REDMI_WATCH_4));
+                WearableProfile.WATCH_H1,
+                WearableProfile.REDMI_WATCH_6, WearableProfile.REDMI_WATCH_5));
         assertTrue(WearableCatalog.categoryBModels().stream()
                 .map(WearableCatalog.ModelChoice::profile).collect(Collectors.toSet())
                 .containsAll(expectedCatB));

@@ -2951,7 +2951,7 @@ test('Jiyue five controls fit the short rectangular two-page screen with setting
   assert.ok(28 + 32 + cells.length * (8 + height) + 44 <= 396)
 })
 
-test('REDMI Watch 6 (432x514) and Watch 4 (390x450) four-control shortRect shells avoid CSS cascade override and vertical clipping', () => {
+test('REDMI Watch 5 / 6 (432x514) four-control shortRect shells avoid CSS cascade override and vertical clipping', () => {
   const fixture = hapticsFixture(new Map([['rect-two-page', 'on']]))
   fixture.native['@app-module/system.device'] = {
     getInfo({ success }) { success({ screenWidth: 432, screenHeight: 514, screenShape: 'rect' }) }
@@ -2981,7 +2981,7 @@ test('REDMI Watch 6 (432x514) and Watch 4 (390x450) four-control shortRect shell
   const shortSettingsBlock = indexUx.match(/[.]watch-settings-pill-short\s*\{([^}]+)\}/)[1]
   const shortSettingsH = Number(shortSettingsBlock.match(/height:\s*(\d+)px/)[1])
   const shortSettingsMt = Number(shortSettingsBlock.match(/margin-top:\s*(\d+)px/)[1])
-  // Must fit both REDMI Watch 6 (399.8 design px) and REDMI Watch 4 (387.7 design px)
+  // Must fit REDMI Watch 5 / 6 (399.8 design px) compact shortRect vertical budget
   const controlsTotal = 12 + 32 + 4 * (8 + shortCellH) + shortSettingsMt + shortSettingsH + 16
   assert.ok(controlsTotal <= 387, `shortRect 4-control height ${controlsTotal} exceeds 387px budget`)
 
@@ -3874,7 +3874,7 @@ test('rectangular single-screen car hero centers full-width flow image without 7
   assert.equal(styles.get('flat-car-tall').width, '298px')
   assert.equal(styles.get('flat-car-tall').height, '134px')
 
-  // Short rectangular single-screen (REDMI Watch 4 390x450 and REDMI Watch 5 432x514)
+  // Short rectangular single-screen (compact 390x450 and REDMI Watch 5 / 6 432x514)
   for (const info of [
     { screenWidth: 390, screenHeight: 450, screenShape: 'rect' },
     { screenWidth: 432, screenHeight: 514, screenShape: 'rect' }

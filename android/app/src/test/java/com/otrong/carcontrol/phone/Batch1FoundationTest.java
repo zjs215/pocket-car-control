@@ -80,7 +80,7 @@ public final class Batch1FoundationTest {
                 false, false, false, false, false);
         assertEquals(0, freshInstall.completedCount());
         assertTrue(freshInstall.visible());
-        assertTrue(freshInstall.step4Subtitle().contains("REDMI Watch 4–6"));
+        assertTrue(freshInstall.step4Subtitle().contains("REDMI Watch 5–6"));
 
         var midSetup = OnboardingChecklistController.evaluate(
                 false, "吉利银河", false, true, false, true,

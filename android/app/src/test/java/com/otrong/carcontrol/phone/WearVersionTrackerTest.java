@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -243,5 +244,36 @@ public class WearVersionTrackerTest {
         assertEquals(WearVersionTracker.LABEL_ANDROID_WATCH, watchPending.channelLabel());
         assertTrue(watchPending.hasPendingInstall());
         assertEquals("0.8.2", watchPending.effectiveVersion());
+    }
+
+    @Test
+    public void ignoresAndClearsUnsupportedRedmiWatch4PendingInstallReceipts() {
+        Map<String, String> backing = new HashMap<String, String>();
+        WearVersionTracker.Store store = WearVersionTracker.mapStore(backing);
+
+        assertTrue(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "1.1.0", false, "REDMI Watch 5", 2000L));
+        assertTrue(WearVersionTracker.resolve(
+                store, WearDeviceMode.XIAOMI_VELA, Collections.<ModuleRegistry.Wear>emptySet(), false, false)
+                .hasPendingInstall());
+
+        // Recording a Redmi Watch 4 receipt clears pending Vela state instead of sticking in "待打开"
+        assertTrue(WearVersionTracker.recordPendingInstall(
+                store, ModuleRegistry.Wear.VELA, "1.1.0", false, "REDMI Watch 4", 3000L));
+        WearVersionTracker.Snapshot cleared = WearVersionTracker.resolve(
+                store, WearDeviceMode.XIAOMI_VELA, Collections.<ModuleRegistry.Wear>emptySet(), false, false);
+        assertFalse(cleared.hasPendingInstall());
+        assertEquals("", cleared.effectiveVersion());
+
+        // Legacy persisted SharedPreferences with REDMI Watch 4 also suppresses hasPendingInstall & auto-launch
+        store.put(WearVersionTracker.KEY_PENDING_VERSION_VELA, "1.1.0");
+        store.put(WearVersionTracker.KEY_PENDING_AT_VELA, "4000");
+        store.put(WearVersionTracker.KEY_PENDING_DEVICE_VELA, "Redmi Watch 4 32DA");
+        WearVersionTracker.Snapshot legacySnap = WearVersionTracker.resolve(
+                store, WearDeviceMode.XIAOMI_VELA, Collections.<ModuleRegistry.Wear>emptySet(), false, false);
+        assertFalse(legacySnap.hasPendingInstall());
+        assertEquals("", legacySnap.effectiveVersion());
+        assertEquals("Redmi Watch 4 32DA", legacySnap.pendingDeviceLabel());
+        assertFalse(WearVersionTracker.consumeAutoLaunchPendingVela(store));
     }
 }

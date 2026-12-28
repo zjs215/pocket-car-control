@@ -7,7 +7,7 @@ enum WearDeviceMode {
     XIAOMI_VELA(
             "vela",
             "小米手环 / 小米·REDMI 手表",
-            "小米手环 / 小米·REDMI 手表 · 手环 8 Pro–11、REDMI Watch 4–6、小米 Watch S3–S5（小米运动健康）"
+            "小米手环 / 小米·REDMI 手表 · 手环 8 Pro–11、REDMI Watch 5–6、小米 Watch S3–S5（小米运动健康）"
     ),
     ANDROID_WATCH(
             "android_watch",

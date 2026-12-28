@@ -43,7 +43,7 @@ final class BandMessages {
 
     // Both Vela SPP V2 and Xiaomi SPP V1 interpret AppInstaller.Request field 2 as target version_code
     // and compare it against the installed rpk_info.json versionCode. Using >= 114514 prevents
-    // PREPARE_DOWNGRADE (5) when overwriting previously installed releases on Band 8 Pro / REDMI Watch 4.
+    // PREPARE_DOWNGRADE (5) when overwriting previously installed releases on Band 8 Pro / Watch H1.
     static final int INSTALL_VERSION_MARKER = 114514;
     private static final byte[] EMPTY = new byte[0];
 

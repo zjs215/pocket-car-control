@@ -59,6 +59,7 @@ final class WearVersionTracker {
 
         boolean hasPendingInstall() {
             return AppUpdater.isVersion(pendingInstalledVersion)
+                    && !WearConnectionDiagnostics.isUnsupportedRedmiWatch4(pendingDeviceLabel)
                     && (!AppUpdater.isVersion(version)
                             || AppUpdater.compareVersions(pendingInstalledVersion, version) != 0);
         }
@@ -189,6 +190,10 @@ final class WearVersionTracker {
         if (store == null || (transport != ModuleRegistry.Wear.VELA && transport != ModuleRegistry.Wear.SPP)) {
             return false;
         }
+        if (transport == ModuleRegistry.Wear.VELA
+                && WearConnectionDiagnostics.isUnsupportedRedmiWatch4(deviceLabel)) {
+            return clearPendingForTransport(store, transport);
+        }
         String normalized = validOrEmpty(rawVersion);
         if (normalized.isEmpty()) return false;
 
@@ -238,6 +243,9 @@ final class WearVersionTracker {
         if (store == null) return false;
         String pendingVer = validOrEmpty(store.get(KEY_PENDING_VERSION_VELA));
         if (pendingVer.isEmpty()) return false;
+        if (WearConnectionDiagnostics.isUnsupportedRedmiWatch4(store.get(KEY_PENDING_DEVICE_VELA))) {
+            return false;
+        }
         long pendingAt = parsePositiveLong(store.get(KEY_PENDING_AT_VELA));
         if (pendingAt <= 0) return false;
         long attemptedAt = parsePositiveLong(store.get(KEY_AUTO_LAUNCH_AT_VELA));
