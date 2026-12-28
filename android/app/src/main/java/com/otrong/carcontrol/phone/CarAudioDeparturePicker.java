@@ -58,7 +58,7 @@ final class CarAudioDeparturePicker {
             seconds.setVisibility(mode == DepartureMode.FIXED_DELAY ? View.VISIBLE : View.GONE);
             select(seconds, delay);
             hint.setText(switch (mode) {
-                case SUPPRESS_ONLY -> "不按断开时间补锁。仅当蓝牙钥匙测到从近到远的变化时，才会自动上锁。";
+                case SUPPRESS_ONLY -> "不按断开时间补锁。仅当无感钥匙测到从近到远的变化时，才会自动上锁。";
                 case SMART_WALK_AWAY -> "至少等待 8 秒，确认步行离开后补锁。2 分钟内未确认就放弃。"
                         + "若手机没有可用的运动传感器，改为断开 30 秒后检查并补锁。";
                 case FIXED_DELAY -> "若没有再测到本车近场信号，断开 " + delay
