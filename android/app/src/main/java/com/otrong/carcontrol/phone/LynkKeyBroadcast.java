@@ -55,6 +55,13 @@ final class LynkKeyBroadcast {
 
     void resetStaleRestarts() { consecutiveStaleRestarts = 0; }
 
+    private long burstStart = -1L;
+
+    /** Request a filtered pulse for the next update. Never synthesize a valid BLE observation. */
+    void triggerPostAudioDisconnectBurst(long disconnectedAt) {
+        burstStart = disconnectedAt;
+    }
+
     boolean onScreenOn(long now, boolean connectedRssiActive, boolean homeSuppressed) {
         if (connectedRssiActive || homeSuppressed) return false;
         if (!GalaxyKeyScanHealthPolicy.shouldRecoverOnScreenOn(
@@ -110,7 +117,11 @@ final class LynkKeyBroadcast {
                 boolean keepBalancedForScreenOffUnlock,
                 boolean discoverByName, Consumer<CarTransport.Sample> samples,
                 Consumer<CarTransport.Sample> reconnectSamples) {
-        boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0 && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
+        boolean burst = burstStart >= 0 && now >= burstStart
+                && now - burstStart < GenericKeyCarAudioMonitor.POST_DISCONNECT_BURST_MS;
+        burstStart = -1L;
+        boolean wantFast = !preparingWindow && !homeSuppressed
+                && (burst || (lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS));
         int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
                 wantFast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         String nameFilter = discoverByName ? key.savedName() : "";
@@ -209,6 +220,7 @@ final class LynkKeyBroadcast {
     }
 
     void pause(GalaxyProximity.ScanState reason) {
+        burstStart = -1L;
         transport.stopScanning();
         state = reason;
         lastSeen = -1;

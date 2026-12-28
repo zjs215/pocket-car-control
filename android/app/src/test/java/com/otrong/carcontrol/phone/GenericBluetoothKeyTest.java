@@ -187,27 +187,18 @@ public final class GenericBluetoothKeyTest {
         assertFalse(GenericKeyCarAudioMonitor.suppressesAutoLock(false));
 
         long disconnectAt = 100_000L;
-        // Connected -> never trigger departure lock
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, true, disconnectAt, 112_000L, false));
-
-        // Within 10s grace window -> wait for grace
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_FOR_GRACE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, disconnectAt, 106_000L, false));
-
-        // After 10s grace: if BLE key is still actively advertising NEAR, hand off to normal BLE departure ranging
-        assertTrue(GenericKeyCarAudioMonitor.isBleNearRecently(105_000L, 111_000L));
+        PowerOffDepartureGuard guard = new PowerOffDepartureGuard(PowerOffDepartureGuard.Source.AUDIO,
+                disconnectAt, 1, "test", null, GenericKeyCarAudioMonitor.DepartureMode.SMART_WALK_AWAY, 30);
+        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_WALK_AWAY,
+                guard.evaluate(106_000L, false, DepartureWalkDetector.WalkGateState.WAITING_MIN_GRACE, () -> PowerOffDepartureGuard.DoorReading.UNKNOWN));
+        assertTrue(GenericKeyCarAudioMonitor.isBleNearRecently(105_000L, 120_000L));
+        assertFalse(GenericKeyCarAudioMonitor.isBleNearRecently(105_000L, 120_001L));
+        assertFalse(ProximityMonitorRuntime.canBleTakeOverCarAudioDeparture(disconnectAt, 98_000L, 111_000L));
+        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.WAIT_WALK_AWAY,
+                guard.evaluate(111_000L, false, DepartureWalkDetector.WalkGateState.HOLDING_STATIONARY_OR_NEARBY, () -> PowerOffDepartureGuard.DoorReading.UNKNOWN));
         assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.HANDOFF_TO_BLE_NEAR,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, disconnectAt, 111_000L, true));
-
-        // After 10s grace: if BLE key stopped advertising / silent, trigger departure lock
-        assertFalse(GenericKeyCarAudioMonitor.isBleNearRecently(98_000L, 111_000L));
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.TRIGGER_DEPARTURE_LOCK,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, disconnectAt, 111_000L, false));
-
-        // Past 30s bounded window -> expired (NONE)
-        assertEquals(GenericKeyCarAudioMonitor.DepartureDecision.NONE,
-                GenericKeyCarAudioMonitor.evaluateDeparture(true, false, disconnectAt, 135_000L, false));
+                guard.evaluate(111_001L, true, DepartureWalkDetector.WalkGateState.CONFIRMED_WALK_AWAY, () -> PowerOffDepartureGuard.DoorReading.UNKNOWN));
+        assertFalse(guard.ready(111_001L));
     }
 
     @Test
@@ -458,7 +449,7 @@ public final class GenericBluetoothKeyTest {
         throw new IllegalStateException("Could not locate brand-packs directory from " + cwd);
     }
 
-    private static final class InMemoryPreferences {
+    static final class InMemoryPreferences {
         private final Map<String, Object> data = new HashMap<>();
 
         SharedPreferences asSharedPreferences() {

@@ -126,6 +126,13 @@ final class GalaxyProximityPolicy {
 
     Visit visit() { return visit; }
 
+    void rearmNearFromInCabinAudio(long nowElapsedMs) {
+        clearSampleWindow();
+        visit = Visit.NEAR;
+        nearEnteredAt = lastNearAt = nowElapsedMs;
+        rearmAfter = -1L;
+    }
+
     boolean canTrackApproach() { return visit == Visit.WAITING || visit == Visit.LEFT; }
 
     boolean unlockedThisVisit() { return unlockedThisVisit; }

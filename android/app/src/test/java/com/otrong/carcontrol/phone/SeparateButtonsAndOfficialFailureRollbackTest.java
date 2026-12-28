@@ -192,20 +192,17 @@ public final class SeparateButtonsAndOfficialFailureRollbackTest {
         assertEquals(lockFailureHint, log.snapshot().get(0).detail());
         assertTrue(log.snapshot().get(0).warning());
 
-        // 5. Car audio 10s departure-lock notices clearly warn slow-exit drivers across all setup & bind UIs
+        // All entry points must describe the vehicle's chosen policy instead of promising a fixed lock.
         String bindNotice = GenericKeyCarAudioMonitor.bindingSectionNotice();
-        assertTrue(bindNotice.contains("10 秒"));
-        assertTrue(bindNotice.contains("车门"));
-        assertTrue(bindNotice.contains("不关联"));
-
+        assertTrue(bindNotice.contains("仅防误锁"));
+        assertTrue(bindNotice.contains("智能步行补锁"));
+        assertTrue(bindNotice.contains("固定延时"));
         String step2Notice = GenericKeyCarAudioMonitor.wizardStep2Notice();
-        assertTrue(step2Notice.contains("10 秒"));
-        assertTrue(step2Notice.contains("车门"));
-        assertTrue(step2Notice.contains("暂不关联"));
-
+        assertTrue(step2Notice.contains("离开上锁"));
+        assertFalse(step2Notice.contains("10 秒"));
+        assertFalse(step2Notice.contains("建议取消关联"));
         String step3Hint = GenericKeyCarAudioMonitor.wizardStep3ActiveHint();
-        assertTrue(step3Hint.contains("10 秒"));
-        assertTrue(step3Hint.contains("门未关"));
-        assertTrue(step3Hint.contains("取消关联"));
+        assertTrue(step3Hint.contains("本车设置"));
+        assertFalse(step3Hint.contains("取消关联"));
     }
 }

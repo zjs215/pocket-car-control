@@ -73,6 +73,13 @@ final class GenericKeyBroadcast {
         return error;
     }
 
+    private long burstStart = -1L;
+
+    /** Request a filtered pulse for the next update. Never synthesize a valid BLE observation. */
+    void triggerPostAudioDisconnectBurst(long disconnectedAt) {
+        burstStart = disconnectedAt;
+    }
+
     boolean scanning() {
         return scanCallback != null;
     }
@@ -181,7 +188,12 @@ final class GenericKeyBroadcast {
             recordLifecycle(FeedbackDiagnosticProbes.MARKER_BONDED_HW_FILTER_FALLBACK,
                     "count=1");
         }
-        boolean wantFast = !preparingWindow && !homeSuppressed && lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS;
+        boolean burst = burstStart >= 0 && now >= burstStart
+                && now - burstStart < GenericKeyCarAudioMonitor.POST_DISCONNECT_BURST_MS && !allowWideForeground
+                && key.probeSensitivity() != GenericKeyProbePolicy.Sensitivity.POWER_SAVE;
+        burstStart = -1L;
+        boolean wantFast = !preparingWindow && !homeSuppressed
+                && (burst || (lastSeen >= 0L && now - lastSeen <= FAST_AFTER_SAMPLE_MS));
         int desiredMode = GalaxyKeyPowerSavePolicy.desiredScanMode(
                 wantFast, homeSuppressed, awayIdle, keepBalancedForScreenOffUnlock);
         if (scanning()
@@ -400,6 +412,7 @@ final class GenericKeyBroadcast {
     }
 
     void pause(GalaxyProximity.ScanState reason) {
+        burstStart = -1L;
         stopScanning();
         state = reason;
         lastSeen = -1L;

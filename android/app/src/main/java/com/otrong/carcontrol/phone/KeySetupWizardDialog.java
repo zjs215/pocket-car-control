@@ -134,6 +134,7 @@ final class KeySetupWizardDialog {
     private String selectedConfirmedAddresses = "";
     private String selectedCarAudioAddress = "";
     private String selectedCarAudioName = "";
+    private final CarAudioDeparturePicker departurePicker;
     private KeySetupAdvisor.ActionPreset selectedPreset = KeySetupAdvisor.ActionPreset.UNLOCK_AND_LOCK;
     private KeySetupAdvisor.DistancePreset selectedDistancePreset = KeySetupAdvisor.DistancePreset.STANDARD;
 
@@ -156,6 +157,9 @@ final class KeySetupWizardDialog {
         this.adapter = adapter;
         this.completionHandler = completionHandler;
         this.expectedBrand = adapter.expectedBrand();
+        String vehicleId = app.activeVehicleId();
+        TopHeaderAndCarAudioPolicy.CarAudioBinding audio = app.carAudioForVehicle(vehicleId);
+        this.departurePicker = new CarAudioDeparturePicker(dialogs, vehicleId, audio);
 
         GenericKeyProfile existing = adapter.existingProfile();
         boolean hasExisting = existing != null && existing.isValid();
@@ -170,6 +174,10 @@ final class KeySetupWizardDialog {
             this.selectedCarAudioName = existing.carAudioName();
         } else {
             this.selectedMatchMode = adapter.defaultMatchMode();
+        }
+        if (selectedCarAudioAddress.isEmpty() && audio.isBound()) {
+            selectedCarAudioAddress = audio.address();
+            selectedCarAudioName = audio.name();
         }
         this.selectedPreset = KeySetupAdvisor.ActionPreset.fromCurrent(
                 currentUnlock, currentLock, currentNotice, !hasExisting);
@@ -474,6 +482,9 @@ final class KeySetupWizardDialog {
         }
 
         if (!selectedCarAudioAddress.isEmpty()) {
+            LinearLayout departureCard = surface(false);
+            add(departureCard, departurePicker.build(), 0);
+            add(stepBodyContainer, departureCard, 12);
             Button clearAudio = button("取消关联车载蓝牙", () -> {
                 selectedCarAudioAddress = "";
                 selectedCarAudioName = "";
@@ -490,7 +501,8 @@ final class KeySetupWizardDialog {
         add(summaryBox, summary(draft.summaryLabel()
                 + (draft.hasCarAudio() ? "" : " · 未关联车载音频（仅按距离控锁）")), 4);
         if (draft.hasCarAudio()) {
-            add(summaryBox, summary(GenericKeyCarAudioMonitor.wizardStep3ActiveHint()), 4);
+            add(summaryBox, summary(GenericKeyCarAudioMonitor.wizardStep3ActiveHint()
+                    + " 已选「" + departurePicker.summary() + "」"), 4);
         }
         add(stepBodyContainer, summaryBox, 0);
 
@@ -564,8 +576,8 @@ final class KeySetupWizardDialog {
     }
 
     private void finishWizard() {
-        if (app.brand != expectedBrand) {
-            Toast.makeText(activity, "当前品牌已切换，请重新打开绑定向导", Toast.LENGTH_LONG).show();
+        if (app.brand != expectedBrand || !departurePicker.current(app)) {
+            Toast.makeText(activity, "当前车辆已切换，请重新打开绑定向导", Toast.LENGTH_LONG).show();
             if (dialog != null) dialog.dismiss();
             return;
         }
@@ -584,6 +596,7 @@ final class KeySetupWizardDialog {
             Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
             return;
         }
+        if (finalProfile.hasCarAudio()) departurePicker.save(app);
         if (dialog != null) {
             dialog.dismiss();
         }

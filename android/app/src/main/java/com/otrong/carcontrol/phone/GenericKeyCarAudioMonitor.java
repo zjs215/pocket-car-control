@@ -29,15 +29,40 @@ import java.util.List;
  * {@code ACTION_ACL_DISCONNECTED} when BLE beacons stop advertising.
  */
 final class GenericKeyCarAudioMonitor {
-    static final long DEPARTURE_DELAY_MS = 10_000L;
-    static final long DEPARTURE_WINDOW_MS = 30_000L;
-    static final long BLE_NEAR_FRESH_MS = 8_000L;
+    static final long BLE_NEAR_FRESH_MS = 15_000L;
+    static final long POST_DISCONNECT_BURST_MS = 15_000L;
     static final long STABLE_IN_CABIN_CONNECTED_MS = 5_000L;
     static final long MIN_STANDALONE_DEPARTURE_CONNECTED_MS = 15_000L;
+
+    enum DepartureMode {
+        SUPPRESS_ONLY("suppress_only", "仅防误锁"),
+        SMART_WALK_AWAY("smart_walk_away", "智能步行补锁"),
+        FIXED_DELAY("fixed_delay", "固定延时");
+
+        final String id;
+        final String label;
+
+        DepartureMode(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        static DepartureMode parse(String id) {
+            for (DepartureMode mode : values()) if (mode.id.equals(id)) return mode;
+            return SMART_WALK_AWAY;
+        }
+    }
+
+    static int fixedDelaySec(int seconds) {
+        return seconds == 15 || seconds == 60 ? seconds : 30;
+    }
 
     enum DepartureDecision {
         NONE,
         WAIT_FOR_GRACE,
+        WAIT_WALK_AWAY,
+        DEFERRED_DOOR_AJAR,
+        ABANDON,
         HANDOFF_TO_BLE_NEAR,
         TRIGGER_DEPARTURE_LOCK
     }
@@ -73,23 +98,16 @@ final class GenericKeyCarAudioMonitor {
     private long disconnectedAtElapsedMs = -1L;
 
     static String bindingSectionNotice() {
-        long sec = DEPARTURE_DELAY_MS / 1000L;
-        return "手机连上车载蓝牙音乐/通话时自动抑制车内误锁；熄火断连约 " + sec
-                + " 秒后（若钥匙信号已减弱或停发）会辅助触发自动锁车。提示：若平时熄火后下车拿东西、关好车门常超过 "
-                + sec + " 秒，建议保持不关联（仅靠走远测距锁车），避免车门未关严时提前锁车报错。";
+        return "连接车载音乐或通话蓝牙时暂停自动上锁。断开后可选仅防误锁、智能步行补锁或固定延时。"
+                + "钥匙仍在车边时优先按蓝牙测距判断。";
     }
 
     static String wizardStep2Notice() {
-        long sec = DEPARTURE_DELAY_MS / 1000L;
-        return "可选防误锁与断连补锁：连着车载音响时判定人在车内、绝不误锁；熄火断开车载蓝牙约 " + sec
-                + " 秒后（若钥匙信号已减弱或停发）会辅助触发自动锁车。\n提示：若平时熄火后下车拿东西、关好车门常超过 "
-                + sec + " 秒，建议点下方「暂不关联」（仅靠走远测距锁车），避免车门未关严时提前锁车报错。";
+        return bindingSectionNotice() + " 未开启离开上锁时不会补锁。";
     }
 
     static String wizardStep3ActiveHint() {
-        long sec = DEPARTURE_DELAY_MS / 1000L;
-        return "已关联车载蓝牙：熄火断连约 " + sec + " 秒辅助锁车；若平时下车关门常超 " + sec
-                + " 秒，建议取消关联以避免门未关拒锁。";
+        return "已关联车载蓝牙。连接时防误锁，断开后按本车设置判断是否补锁。";
     }
 
     static boolean suppressesAutoLock(boolean carAudioConnected) {
@@ -115,24 +133,6 @@ final class GenericKeyCarAudioMonitor {
         return lastBleNearAtElapsedMs > 0L
                 && nowElapsedMs >= lastBleNearAtElapsedMs
                 && (nowElapsedMs - lastBleNearAtElapsedMs) <= BLE_NEAR_FRESH_MS;
-    }
-
-    static DepartureDecision evaluateDeparture(boolean lockEnabled,
-                                               boolean carAudioConnected,
-                                               long disconnectedAtElapsedMs,
-                                               long nowElapsedMs,
-                                               boolean bleFreshNear) {
-        if (!lockEnabled || carAudioConnected || disconnectedAtElapsedMs <= 0L) {
-            return DepartureDecision.NONE;
-        }
-        long elapsed = nowElapsedMs - disconnectedAtElapsedMs;
-        if (elapsed < 0L || elapsed > DEPARTURE_WINDOW_MS) {
-            return DepartureDecision.NONE;
-        }
-        if (elapsed < DEPARTURE_DELAY_MS) {
-            return DepartureDecision.WAIT_FOR_GRACE;
-        }
-        return bleFreshNear ? DepartureDecision.HANDOFF_TO_BLE_NEAR : DepartureDecision.TRIGGER_DEPARTURE_LOCK;
     }
 
     boolean connected() {

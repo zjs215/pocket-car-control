@@ -269,6 +269,15 @@ final class SmartVehicleAlerts {
                 || upper.contains("阿维塔") || upper.contains("岚图") || upper.contains("车载");
     }
 
+    private static final java.util.regex.Pattern PHYSICAL_AJAR = java.util.regex.Pattern.compile(
+            "(?:车门|左前门|右前门|左后门|右后门|前备[箱厢]|后备[箱厢]|尾门|引擎盖|机盖)"
+                    + "[\\s：:]*(?:未关|未闭|没关|已?开启|已?打开)");
+
+    /** Window ventilation still counts for the general reminder, never for this interlock. */
+    static boolean detectDoorOrTrunkAjar(String widgetText) {
+        return widgetText != null && PHYSICAL_AJAR.matcher(widgetText).find();
+    }
+
     static String detectAjarWarning(String motion) {
         if (motion == null || motion.isBlank()) return "";
         String text = motion.trim();

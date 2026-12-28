@@ -167,6 +167,13 @@ final class GenericKeyBindDialog {
         confirmedAddresses = existing.confirmedAddresses();
         selectedCarAudioAddress = existing.carAudioAddress();
         selectedCarAudioName = existing.carAudioName();
+        String vehicleId = app.activeVehicleId();
+        TopHeaderAndCarAudioPolicy.CarAudioBinding audio = app.carAudioForVehicle(vehicleId);
+        if (selectedCarAudioAddress.isEmpty() && audio.isBound()) {
+            selectedCarAudioAddress = audio.address();
+            selectedCarAudioName = audio.name();
+        }
+        CarAudioDeparturePicker departurePicker = new CarAudioDeparturePicker(dialogs, vehicleId, audio);
 
         LinearLayout content = column();
 
@@ -245,6 +252,8 @@ final class GenericKeyBindDialog {
         clearParams.setMarginStart(dp(8));
         audioActions.addView(clearAudioButton, clearParams);
         add(audioCard, audioActions, 8);
+        View departureOptions = departurePicker.build();
+        add(audioCard, departureOptions, 12);
         add(content, audioCard, 8);
 
         Runnable updateRulePreview = () -> {
@@ -293,13 +302,14 @@ final class GenericKeyBindDialog {
                 }
             }
 
+            departureOptions.setVisibility(selectedCarAudioAddress.isEmpty() ? View.GONE : View.VISIBLE);
             if (selectedCarAudioAddress.isEmpty()) {
                 audioSummary.setText("当前关联：未关联（仅按无感钥匙距离判断）");
                 clearAudioButton.setVisibility(View.GONE);
             } else {
                 String tail = selectedCarAudioAddress.substring(selectedCarAudioAddress.length() - 5);
                 String title = selectedCarAudioName.isEmpty() ? "车载蓝牙" : selectedCarAudioName;
-                audioSummary.setText("当前关联：" + title + "（尾号 " + tail + " · 熄火断连约 " + (GenericKeyCarAudioMonitor.DEPARTURE_DELAY_MS / 1000L) + " 秒辅助锁车）");
+                audioSummary.setText("当前关联：" + title + "（尾号 " + tail + " · 连接时防误锁）");
                 clearAudioButton.setVisibility(View.VISIBLE);
             }
         };
@@ -427,9 +437,9 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, "请填写至少 2 个字符的蓝牙名称/前缀，或填写有效 MAC 地址", Toast.LENGTH_LONG).show();
                     return;
                 }
-                if (app.brand != expectedBrand) {
+                if (app.brand != expectedBrand || !departurePicker.current(app)) {
                     stopLiveScan();
-                    Toast.makeText(activity, "当前品牌已切换，已停止扫描，请重新打开配置", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, "当前车辆已切换，请重新打开配置", Toast.LENGTH_LONG).show();
                     dialog.dismiss();
                     return;
                 }
@@ -451,6 +461,7 @@ final class GenericKeyBindDialog {
                     Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
                     return;
                 }
+                if (draft.hasCarAudio()) departurePicker.save(app);
                 String notice = (app.brand == BrandConfig.GALAXY && app.loadedCarKey() != null)
                         ? app.loadedCarKey().status()
                         : (app.brand == BrandConfig.LYNKCO ? app.lynkKey.status() : app.genericKey.status());
@@ -758,9 +769,8 @@ final class GenericKeyBindDialog {
         List<GenericKeyCarAudioMonitor.BondedCandidate> bonded =
                 GenericKeyCarAudioMonitor.listBondedCarAudioCandidates(activity);
         LinearLayout box = column();
-        long depSec = GenericKeyCarAudioMonitor.DEPARTURE_DELAY_MS / 1000L;
-        add(box, summary("选择手机系统设置里已配对的车载蓝牙（多媒体/电话音频）。如果列表未出现，也可在下方直接输入车机蓝牙 MAC。\n熄火断连约 "
-                + depSec + " 秒会辅助锁车；若下车拿物品关门常超 " + depSec + " 秒，建议点「清除」仅靠走远锁车。"), 0);
+        add(box, summary("选择手机已配对的车载音乐或通话蓝牙。也可在下方输入车机蓝牙 MAC。\n"
+                + GenericKeyCarAudioMonitor.bindingSectionNotice()), 0);
 
         EditText manualMac = styledInput(selectedCarAudioAddress, "车机蓝牙 MAC（如 11:22:33:44:55:66）", 17);
         EditText manualName = styledInput(selectedCarAudioName, "车机蓝牙名称（可选，仅用于展示）", 32);

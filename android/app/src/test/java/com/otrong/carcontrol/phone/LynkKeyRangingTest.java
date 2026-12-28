@@ -180,22 +180,16 @@ public final class LynkKeyRangingTest {
     }
 
     @Test public void carAudioDisconnectHandoffRequiresActiveConnectedNearVisitOnLynk() {
-        // Active connected NEAR visit in cabin -> hand off to BLE ranging instead of locking driver inside
-        assertTrue(LynkKeyAutomation.isBleNearForCarAudioHandoff(
-                true, true, true, GalaxyProximityPolicy.Visit.NEAR, GalaxyProximityPolicy.Band.NEAR));
-        assertTrue(LynkKeyAutomation.isBleNearForCarAudioHandoff(
-                true, true, true, GalaxyProximityPolicy.Visit.NEAR, GalaxyProximityPolicy.Band.MIDDLE));
-
-        // BLE GATT already disconnected (passive beacon cannot trigger Lynk lock) -> must trigger departure lock
-        assertFalse(LynkKeyAutomation.isBleNearForCarAudioHandoff(
-                false, true, true, GalaxyProximityPolicy.Visit.NEAR, GalaxyProximityPolicy.Band.NEAR));
-
-        // Connected in FAR band -> must trigger departure lock
-        assertFalse(LynkKeyAutomation.isBleNearForCarAudioHandoff(
-                true, true, true, GalaxyProximityPolicy.Visit.LEFT, GalaxyProximityPolicy.Band.FAR));
-
-        // Mid-drive pocket shielding drifted lockVisit to AWAY before owner exited in MIDDLE -> trigger departure lock
-        assertFalse(LynkKeyAutomation.isBleNearForCarAudioHandoff(
-                true, true, true, GalaxyProximityPolicy.Visit.AWAY, GalaxyProximityPolicy.Band.MIDDLE));
+        // Verified broadcasts can also restore near tracking while the GATT link is down.
+        ProximityMonitorRuntime runtime = new ProximityMonitorRuntime();
+        PowerOffDepartureGuard guard = new PowerOffDepartureGuard(PowerOffDepartureGuard.Source.AUDIO,
+                5_000L, 1L, "test", null, GenericKeyCarAudioMonitor.DepartureMode.SMART_WALK_AWAY, 30);
+        runtime.observeBleNearForCarAudio(-58, -85, 4_900L);
+        assertFalse(runtime.bleReturned(guard, 5_000L));
+        runtime.observeBleNearForCarAudio(-85, -85, 6_000L);
+        assertFalse(runtime.bleReturned(guard, 6_000L));
+        runtime.observeBleNearForCarAudio(-72, -85, 7_000L);
+        assertTrue(runtime.bleReturned(guard, 7_000L));
+        assertFalse(runtime.bleReturned(guard, 22_001L));
     }
 }

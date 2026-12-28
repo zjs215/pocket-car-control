@@ -109,6 +109,26 @@ final class WidgetTree {
         return alarmObservation(named(root, config.alarm));
     }
 
+    /** A warning may live in a separate banner, outside the parsed driving status. Never read action labels. */
+    String visibleDoorWarning(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return "";
+        String name = resource(view);
+        if (!name.isEmpty() && config.slots.contains(name)) return "";
+        if (!view.hasOnClickListeners() || name.equals(config.motion)) {
+            String label = text(view);
+            if (SmartVehicleAlerts.detectDoorOrTrunkAjar(label)) return label;
+            String description = rawDescription(view);
+            if (SmartVehicleAlerts.detectDoorOrTrunkAjar(description)) return description;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                String warning = visibleDoorWarning(group.getChildAt(i));
+                if (!warning.isEmpty()) return warning;
+            }
+        }
+        return "";
+    }
+
     String alarmObservation(View alarm) {
         String visible = text(motionView(alarm));
         if (VehiclePlugState.explicitlyUnplugged(visible)) return visible;

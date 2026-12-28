@@ -176,20 +176,6 @@ final class LynkKeyAutomation {
         return ProposalLinkDecision.WAIT_FOR_LINK;
     }
 
-    static boolean isBleNearForCarAudioHandoff(boolean sameVehicle,
-                                               boolean bleNearRecently,
-                                               boolean sampleFresh,
-                                               GalaxyProximityPolicy.Visit lockVisit,
-                                               GalaxyProximityPolicy.Band lockBand) {
-        return ProximityMonitorRuntime.canBleTakeOverCarAudioDeparture(
-                sameVehicle,
-                bleNearRecently ? 1_000L : -1L,
-                1_000L,
-                sampleFresh,
-                lockVisit,
-                lockBand);
-    }
-
     /**
      * Evaluates whether a Lynk secondary widget confirmation overlay ("确认上锁车辆？") may be
      * submitted after the initial lock tap was already dispatched from a verified FAR proposal.

@@ -122,12 +122,40 @@ final class TopHeaderAndCarAudioPolicy {
         }
     }
 
-    record CarAudioBinding(String address, String name) {
+    record CarAudioBinding(String address, String name,
+                           GenericKeyCarAudioMonitor.DepartureMode departureMode, int fixedDelaySec) {
         static final CarAudioBinding EMPTY = new CarAudioBinding("", "");
+
+        CarAudioBinding(String address, String name) {
+            this(address, name, GenericKeyCarAudioMonitor.DepartureMode.SMART_WALK_AWAY, 30);
+        }
 
         CarAudioBinding {
             address = GenericKeyProfile.normalizeMac(address == null ? "" : address.trim().replace('-', ':'));
             name = address.isEmpty() || name == null ? "" : sanitizeAudioName(name);
+            if (departureMode == null) departureMode = GenericKeyCarAudioMonitor.DepartureMode.SMART_WALK_AWAY;
+            fixedDelaySec = GenericKeyCarAudioMonitor.fixedDelaySec(fixedDelaySec);
+        }
+
+        CarAudioBinding withDepartureSettings(String json) {
+            if (json == null || json.trim().isEmpty()) return this;
+            try {
+                JSONObject value = new JSONObject(json);
+                return new CarAudioBinding(address, name,
+                        GenericKeyCarAudioMonitor.DepartureMode.parse(value.optString("departureMode")),
+                        value.optInt("fixedDelaySec", 30));
+            } catch (JSONException malformed) {
+                return this;
+            }
+        }
+
+        String departureSettingsJson() {
+            try {
+                return new JSONObject().put("departureMode", departureMode.id)
+                        .put("fixedDelaySec", fixedDelaySec).toString();
+            } catch (JSONException invalid) {
+                throw new IllegalStateException(invalid);
+            }
         }
 
         boolean isBound() {
@@ -467,6 +495,20 @@ final class TopHeaderAndCarAudioPolicy {
             String vehicleId,
             BrandConfig brand,
             boolean isActiveVehicle) {
+        CarAudioBinding binding = resolveDevice(prefs, vehicleId, brand, isActiveVehicle);
+        if (prefs == null || vehicleId == null || vehicleId.trim().isEmpty()) return binding;
+        return binding.withDepartureSettings(prefs.getString(UNIFIED_CAR_AUDIO_PREFIX + vehicleId.trim(), ""));
+    }
+
+    static void saveDepartureSettings(SharedPreferences prefs, String vehicleId,
+                                      GenericKeyCarAudioMonitor.DepartureMode mode, int delaySec) {
+        if (prefs == null || vehicleId == null || vehicleId.trim().isEmpty()) return;
+        CarAudioBinding settings = new CarAudioBinding("", "", mode, delaySec);
+        prefs.edit().putString(UNIFIED_CAR_AUDIO_PREFIX + vehicleId.trim(), settings.departureSettingsJson()).apply();
+    }
+
+    private static CarAudioBinding resolveDevice(SharedPreferences prefs, String vehicleId,
+                                                 BrandConfig brand, boolean isActiveVehicle) {
         if (prefs == null) return CarAudioBinding.EMPTY;
         String cleanVehicleId = vehicleId == null ? "" : vehicleId.trim();
 
@@ -550,7 +592,8 @@ final class TopHeaderAndCarAudioPolicy {
             putBrandKeyCarAudio(editor, brand, clean);
         }
         editor.apply();
-        return clean;
+        return cleanVehicleId.isEmpty() ? clean
+                : clean.withDepartureSettings(prefs.getString(UNIFIED_CAR_AUDIO_PREFIX + cleanVehicleId, ""));
     }
 
     /**

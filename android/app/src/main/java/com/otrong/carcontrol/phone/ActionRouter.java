@@ -1549,6 +1549,11 @@ final class ActionRouter {
     }
 
     DispatchResult executeGalaxyQuickNoticeControl(GalaxyProximity.Binding selected, ControlDirection direction) {
+        return executeGalaxyQuickNoticeControl(selected, direction, false);
+    }
+
+    DispatchResult executeGalaxyQuickNoticeControl(GalaxyProximity.Binding selected, ControlDirection direction,
+                                                   boolean requireKnownDirection) {
         if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
             return new DispatchResult("blocked", "不支持的车控方向");
         }
@@ -1577,7 +1582,7 @@ final class ActionRouter {
                 return dispatchGalaxyKeyNotification(selected, direction, direct, false, LegacyEntry.QUICK_ISLAND);
             }
         }
-        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        boolean stateCheck = requireKnownDirection || confirmations.switchStateCheckEnabled();
         GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(
                 now,
                 !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
@@ -1606,6 +1611,11 @@ final class ActionRouter {
     }
 
     DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction) {
+        return executeLynkQuickNoticeControl(run, direction, false);
+    }
+
+    DispatchResult executeLynkQuickNoticeControl(LynkKeyAutomation.Run run, ControlDirection direction,
+                                                 boolean requireKnownDirection) {
         if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
             return new DispatchResult("blocked", "不支持的车控方向");
         }
@@ -1625,7 +1635,7 @@ final class ActionRouter {
         if (confirmations.pendingMiHome() != null) {
             return new DispatchResult("blocked", "已有语音车控在等待确认");
         }
-        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        boolean stateCheck = requireKnownDirection || confirmations.switchStateCheckEnabled();
         var check = widgets.checkAutomaticLock(
                 System.currentTimeMillis(),
                 !stateCheck && direction == ControlDirection.UNLOCK ? ControlDirection.UNLOCK : null,
@@ -1658,6 +1668,11 @@ final class ActionRouter {
     }
 
     DispatchResult executeGenericQuickNoticeControl(GenericKeyAutomation.Run run, ControlDirection direction) {
+        return executeGenericQuickNoticeControl(run, direction, false);
+    }
+
+    DispatchResult executeGenericQuickNoticeControl(GenericKeyAutomation.Run run, ControlDirection direction,
+                                                    boolean requireKnownDirection) {
         if (direction != ControlDirection.UNLOCK && direction != ControlDirection.LOCK) {
             return new DispatchResult("blocked", "不支持的车控方向");
         }
@@ -1683,7 +1698,7 @@ final class ActionRouter {
         if (confirmations.pendingMiHome() != null) {
             return new DispatchResult("blocked", "已有语音车控在等待确认");
         }
-        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        boolean stateCheck = requireKnownDirection || confirmations.switchStateCheckEnabled();
         var check = app.widgets.checkGenericAutomaticLock(
                 System.currentTimeMillis(),
                 direction,
