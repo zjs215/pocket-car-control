@@ -11,6 +11,7 @@ import {
   readThemeConfig,
   resolveActionIcon,
   resolveCircularOuterRingSpec,
+  resolveSquareWatchDialSpec,
   resolveMotionDotColor,
   resolveThemePalette,
   resolveThemeVariant
@@ -87,6 +88,7 @@ export function createZeppGarageController(options) {
   let bridgeState = 'checking'
   let pairPollTimer = null
   let lastCachedOuterRing = null
+  let lastCachedSquareDial = null
 
   const view = {
     isRound: isRound,
@@ -110,6 +112,7 @@ export function createZeppGarageController(options) {
     showSettings: true,
     textScale: 'M',
     outerRing: resolveCircularOuterRingSpec(isRound, null, null, null, false),
+    squareDial: resolveSquareWatchDialSpec(isRound, null, null, null, false),
     vehicleId: '',
     vehicleType: 'car',
     vehicleGuard: '',
@@ -294,6 +297,11 @@ export function createZeppGarageController(options) {
         lastCachedOuterRing = nextRing
       }
       view.outerRing = nextRing
+      const nextSquareDial = resolveSquareWatchDialSpec(isRound, ctx.dialConfig, view, lastCachedSquareDial, isDay)
+      if (nextSquareDial.perimeterEnabled && nextSquareDial.hasTelemetry) {
+        lastCachedSquareDial = nextSquareDial
+      }
+      view.squareDial = nextSquareDial
       syncPairingCopy()
     },
     onSavePrefs: function (basePrefs) {
