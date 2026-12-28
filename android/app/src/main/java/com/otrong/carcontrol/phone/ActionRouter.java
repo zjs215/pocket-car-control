@@ -293,7 +293,7 @@ final class ActionRouter {
             case QUICK_ISLAND -> "快捷入口";
             case QUICK_TILE -> "快捷开关";
             case PHONE_WIDGET -> "桌面组件";
-            case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "蓝牙钥匙";
+            case PROXIMITY, LYNK_PROXIMITY, GENERIC_PROXIMITY -> "无感钥匙";
         };
         String label = resolvedLockscreenActionLabel(action, null);
         if (direction == ControlDirection.LOCK) label = "上锁";
@@ -1456,7 +1456,7 @@ final class ActionRouter {
 
     GalaxyWidgets.PhoneLockCheck checkGalaxyPhoneLock() {
         if (!canUseGalaxyPhoneKey()) {
-            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开口袋车控的蓝牙钥匙页面");
+            return new GalaxyWidgets.PhoneLockCheck(null, "请解锁手机并打开口袋车控的无感钥匙页面");
         }
         String blocked = liveControlNotice(controlPause(), false);
         if (!blocked.isEmpty()) return new GalaxyWidgets.PhoneLockCheck(null, blocked);
@@ -1475,7 +1475,7 @@ final class ActionRouter {
                     CarAction.LOCK, reviewed, null, null));
             note = result.state().equals("dispatched") ? "已点按官方小组件，请核对实车锁态" : result.note();
         }
-        app.setResult("蓝牙钥匙 · " + reviewed.title() + " · " + note);
+        app.setResult("无感钥匙 · " + reviewed.title() + " · " + note);
         return note;
     }
 
@@ -1696,7 +1696,7 @@ final class ActionRouter {
                         CarAction.LOCK, fallback.target(), null, null, direction, this::canUseQuickIsland, false, false);
                 return app.brand.ownerButtons != null
                         ? dispatchOwnerControl(authorized)
-                        : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+                        : dispatchGenericQuickOrProximityControl(authorized, "无感钥匙");
             }
         }
         if (check.needsRefresh()) {
@@ -1713,7 +1713,7 @@ final class ActionRouter {
                     check.action(), check.target(), null, null, direction, this::canUseQuickIsland, false, false);
             return app.brand.ownerButtons != null
                     ? dispatchOwnerControl(authorized)
-                    : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+                    : dispatchGenericQuickOrProximityControl(authorized, "无感钥匙");
         }
         if (stateCheck && check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "卡片当前已锁" : "卡片当前已解锁");
@@ -1725,7 +1725,7 @@ final class ActionRouter {
                 check.action(), check.target(), null, null, direction, this::canUseQuickIsland, false, false);
         return app.brand.ownerButtons != null
                 ? dispatchOwnerControl(authorized)
-                : dispatchGenericQuickOrProximityControl(authorized, "蓝牙钥匙");
+                : dispatchGenericQuickOrProximityControl(authorized, "无感钥匙");
     }
 
     private long nextLynkKeyActionAt;
@@ -3669,18 +3669,18 @@ if (app.brand.externalControl())
         } else if (finished.phoneLockDirection() != null && app.isArmed()) {
             if (app.brand == BrandConfig.LYNKCO) {
                 if (lynkLockReadBack(finished)) {
-                    app.setResult("蓝牙钥匙 · 顶部卡片回读"
+                    app.setResult("无感钥匙 · 顶部卡片回读"
                             + (finished.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
                     return;
                 }
             } else if (app.brand != BrandConfig.GALAXY) {
                 if (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS) {
-                    app.setResult("蓝牙钥匙 · 已点按" + app.brand.name + "小组件"
+                    app.setResult("无感钥匙 · 已点按" + app.brand.name + "小组件"
                             + (finished.phoneLockDirection() == ControlDirection.LOCK ? "上锁" : "解锁"));
                     return;
                 }
                 if (genericLockReadBack(finished)) {
-                    app.setResult("蓝牙钥匙 · 顶部卡片回读"
+                    app.setResult("无感钥匙 · 顶部卡片回读"
                             + (finished.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
                     return;
                 }
@@ -3689,7 +3689,7 @@ if (app.brand.externalControl())
                     ? app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target() : null;
             if (observed != null && observed.cardId() == finished.cardId() && observed.slot().equals(finished.slot())
                     && observed.direction() != finished.phoneLockDirection()) {
-                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "蓝牙钥匙";
+                String source = finished.entry() == LegacyEntry.PROXIMITY ? "银河自动车锁" : "无感钥匙";
                 app.setResult(source + " · 官方卡片回读" + (observed.direction() == ControlDirection.UNLOCK ? "已锁" : "已解锁"));
             } else {
                 if (timedOut) {

@@ -22,6 +22,7 @@ import java.util.function.Supplier;
 
 /** Foreground-only, address-filtered observation. No connection, service or control handle. */
 final class BleRehearsalDialog {
+    static final String DIALOG_TITLE = "无感钥匙演练 · 只读";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BleKeyRehearsal session;
     private final BooleanSupplier stillAllowed;
@@ -54,7 +55,7 @@ final class BleRehearsalDialog {
         this.session = session;
         this.stillAllowed = stillAllowed;
         this.conditions = conditions;
-        dialog = dialogs.builder().setTitle("蓝牙钥匙演练 · 只读")
+        dialog = dialogs.builder().setTitle(DIALOG_TITLE)
                 .setMessage(session.summary(SystemClock.elapsedRealtime()))
                 .setPositiveButton("结束并回看", null).setNegativeButton("关闭", null).create();
         dialog.setOnDismissListener(ignored -> finish("已结束"));

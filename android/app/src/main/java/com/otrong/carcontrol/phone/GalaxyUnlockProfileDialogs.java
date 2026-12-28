@@ -150,7 +150,7 @@ final class GalaxyUnlockProfileDialogs {
         LinearLayout key = surface();
         add(key, heading("车辆与权限"), 0);
         if (reviewVehicle != null) {
-            add(key, button(generic ? "配置蓝牙钥匙" : "核对车机", () -> {
+            add(key, button(generic ? "配置无感钥匙" : "核对车机", () -> {
                 list.dismiss();
                 reviewVehicle.run();
             }), 6);
@@ -242,7 +242,7 @@ final class GalaxyUnlockProfileDialogs {
         render.run();
         add(parent, duration, 10);
         add(parent, toggle, 4);
-        add(parent, summary("暂停口袋车控的自动解闭锁（适用于洗车、保养、露营驻留），也可在蓝牙钥匙常驻监测通知栏一键开启；结束后需先确认远离再恢复靠近解锁。"), 3);
+        add(parent, summary("暂停口袋车控的自动解闭锁（适用于洗车、保养、露营驻留），也可在无感钥匙常驻监测通知栏一键开启；结束后需先确认远离再恢复靠近解锁。"), 3);
     }
 
     static String washSettingsToggleLabel(long washState) {

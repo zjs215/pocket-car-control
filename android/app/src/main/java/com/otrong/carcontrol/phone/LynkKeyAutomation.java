@@ -667,7 +667,7 @@ final class LynkKeyAutomation {
     }
 
     String start() {
-        if (!supported() || !app.phoneVisible() || app.brand != BrandConfig.LYNKCO) return "请在领克蓝牙钥匙页开启监测";
+        if (!supported() || !app.phoneVisible() || app.brand != BrandConfig.LYNKCO) return "请在领克无感钥匙页开启监测";
         if (!addressReviewed()) return "请先完成本车识别";
         if (!hasEnabledAction()) return "请先开启至少一项自动动作或近距离车锁通知";
         CardState card = cardState();

@@ -412,7 +412,7 @@ public final class GenericBluetoothKeyTest {
         assertTrue(v3WithSaved.shouldShowCard());
         assertEquals(GenericKeyEligibility.UnavailableReason.FOREGROUND_LAUNCH_REQUIRED, v3WithSaved.reason());
         assertTrue(v3WithSaved.stateLabel().contains("需前台执行"));
-        assertTrue(v3WithSaved.detail().contains("已保留原蓝牙钥匙配置（UNI-V 蓝牙钥匙），未丢失"));
+        assertTrue(v3WithSaved.detail().contains("已保留原无感钥匙配置（UNI-V 蓝牙钥匙），未丢失"));
         assertTrue(v3WithSaved.detail().contains("长安引力域"));
         assertEquals("打开长安引力域 App", v3WithSaved.actionLabel());
 
@@ -420,7 +420,7 @@ public final class GenericBluetoothKeyTest {
         GenericKeyEligibility.UnavailableGuidance v3Fresh = GenericKeyEligibility.unavailableGuidance(
                 changanV3, false, false, "");
         assertTrue(v3Fresh.shouldShowCard());
-        assertFalse(v3Fresh.detail().contains("已保留原蓝牙钥匙配置"));
+        assertFalse(v3Fresh.detail().contains("已保留原无感钥匙配置"));
         assertTrue(v3Fresh.detail().contains("息屏锁屏下无法通过小组件静默自动解闭锁"));
 
         // Unselected brand on onboarding stays hidden

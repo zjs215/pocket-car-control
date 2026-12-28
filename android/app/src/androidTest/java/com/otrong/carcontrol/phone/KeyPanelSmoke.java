@@ -184,16 +184,16 @@ final class KeyPanelSmoke {
         var unbound = new MainActivity.KeyCardContent(MainActivity.KeyStep.KEY, "", "", GalaxyProximity.ScanState.STOPPED,
                 null, false, false, false, false);
         var waiting = show(activity, null, unbound);
-        require(find(waiting, "绑定蓝牙钥匙") != null && find(waiting, "靠近自动解锁") == null, "unbound actions");
+        require(find(waiting, "绑定无感钥匙") != null && find(waiting, "靠近自动解锁") == null, "unbound actions");
         var ready = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
                 null, false, true, true, false);
         var panel = show(activity, null, ready);
         require(find(panel, "未监测") != null && find(panel, "启用监测").isEnabled(), "ready state");
         require(find(panel, identity) != null && find(panel, "自动车锁方案") != null, "key details");
         checkPlanEntry(panel, "Lynk");
-        require(find(panel, "收起蓝牙钥匙信息").performClick(), "collapse");
+        require(find(panel, "收起无感钥匙信息").performClick(), "collapse");
         require(find(panel, identity) == null && find(panel, "启用监测") != null, "collapsed content");
-        require(find(panel, "展开蓝牙钥匙信息").performClick() && find(panel, identity) != null, "expand");
+        require(find(panel, "展开无感钥匙信息").performClick() && find(panel, identity) != null, "expand");
         save(panel, context, "key-ready-fixture.png");
         var lockOnly = new MainActivity.KeyCardContent(MainActivity.KeyStep.READY, identity, "", GalaxyProximity.ScanState.STOPPED,
                 null, false, false, true, false);

@@ -73,7 +73,7 @@ final class FeedbackUploader {
     enum Category {
         CONTROL("control", "控车异常"),
         WEARABLE("wearable", "穿戴断连"),
-        BLE_KEY("ble_key", "蓝牙钥匙"),
+        BLE_KEY("ble_key", "无感钥匙"),
         BRAND_ADAPT("brand_adapt", "新品牌适配"),
         OTHER("other", "建议与其他");
 

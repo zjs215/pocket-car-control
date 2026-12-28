@@ -80,11 +80,11 @@ public final class MainActivity extends Activity {
     enum KeyStep {
         CARD("待添加卡片", "添加官方卡片"),
         AUTHORIZATION("待授权", "允许车控"),
-        KEY("待绑定", "绑定蓝牙钥匙"),
+        KEY("待绑定", "绑定无感钥匙"),
         LOADING("正在读取车卡", ""),
         READY("未监测", "启用监测"),
         MONITORING("监测中", "停止监测"),
-        INACTIVE("当前品牌未使用蓝牙钥匙", ""),
+        INACTIVE("当前品牌未使用无感钥匙", ""),
         UNSUPPORTED("系统版本过低", "");
 
         final String title;
@@ -2953,7 +2953,7 @@ public final class MainActivity extends Activity {
             switchStateCheck = addConfirmationSwitch(directionRow, "开关状态确认",
                     app.actions.confirmations.switchStateCheckEnabled(), switchWidth);
             add(fields, directionRow, 8);
-            add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与蓝牙钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（蓝牙钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
+            add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与无感钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（无感钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
                     13, MUTED, false), 2);
         }
         Switch foregroundLaunch = null;

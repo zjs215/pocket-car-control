@@ -1424,7 +1424,7 @@ final class BrandCenterUi {
         View spacer = new View(activity);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         boolean hasBleKey = brand == BrandConfig.GALAXY || brand == BrandConfig.LYNKCO;
-        top.addView(makeBadge(active ? "使用中" : (hasBleKey ? "内置 · 蓝牙钥匙" : "内置"), active));
+        top.addView(makeBadge(active ? "使用中" : (hasBleKey ? "内置 · 无感钥匙" : "内置"), active));
         add(card, top, 0);
 
         TextView name = makeText(displayBrandName(brand), 16, Tone.INK, true);
@@ -2337,7 +2337,7 @@ final class BrandCenterUi {
 
     private static String builtInCapabilitySummary(BrandConfig brand) {
         return brand == BrandConfig.GALAXY || brand == BrandConfig.LYNKCO
-                ? "车况 · 车控 · 蓝牙钥匙 · 快捷磁贴"
+                ? "车况 · 车控 · 无感钥匙 · 快捷磁贴"
                 : "车况 · 车控 · 快捷磁贴";
     }
 

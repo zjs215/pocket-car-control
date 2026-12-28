@@ -36,7 +36,7 @@ public final class LayoutStreamlineBatch1Test {
                 MainActivity.KeyStep.KEY, false, true));
 
         // Master switch accessibility description tracks start/stop action for screen readers & KeyPanelSmoke
-        assertEquals("启用蓝牙钥匙监测",
+        assertEquals("启用无感钥匙监测",
                 BluetoothKeyPanelController.masterSwitchContentDescription(false, false));
         assertEquals("启用监测",
                 BluetoothKeyPanelController.masterSwitchContentDescription(true, false));

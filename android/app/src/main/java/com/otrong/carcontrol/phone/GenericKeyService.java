@@ -290,7 +290,7 @@ public final class GenericKeyService extends Service {
         endRanging();
         run = selected;
         if (!ProximityMonitorRuntime.startConnectedDeviceForeground(this, NOTICE_ID, notification())) {
-            stop("系统未能启动蓝牙钥匙监测");
+            stop("系统未能启动无感钥匙监测");
             return false;
         }
         engine = new CarProximityEngine(TUNING);
@@ -383,10 +383,10 @@ public final class GenericKeyService extends Service {
         String brandName = app == null || app.brand == null ? "通用" : app.brand.name;
         long activeWash = app == null || app.washMode == null ? 0L : app.washMode.state();
         String body = ProximityMonitorRuntime.washNotificationBody(
-                activeWash, "监测已绑定的蓝牙钥匙，通过官方小组件自动解闭锁");
+                activeWash, "监测已绑定的无感钥匙，通过官方小组件自动解闭锁");
         return ProximityMonitorRuntime.buildMonitorNotification(
-                this, CHANNEL, "蓝牙钥匙息屏监测", true, NOTICE_ID,
-                brandName + "蓝牙钥匙监测", body, stopIntent,
+                this, CHANNEL, "无感钥匙息屏监测", true, NOTICE_ID,
+                brandName + "无感钥匙监测", body, stopIntent,
                 washIntent, KeySetupAdvisor.washNotificationActionLabel(activeWash), true);
     }
 
@@ -1493,7 +1493,7 @@ public final class GenericKeyService extends Service {
             }
             case HANDOFF_TO_BLE_NEAR -> {
                 runtime.clearCarAudioDeparture();
-                app.appendEvent("车机蓝牙断连", "检测到蓝牙钥匙仍在近场，交由近距远离测距接管上锁", false);
+                app.appendEvent("车机蓝牙断连", "检测到无感钥匙仍在近场，交由近距远离测距接管上锁", false);
             }
             case TRIGGER_DEPARTURE_LOCK -> {
                 var time = LocalDateTime.now();
@@ -1596,11 +1596,11 @@ public final class GenericKeyService extends Service {
         } else if (fresh) {
             status = BluetoothKeyDisplay.distanceStatus(engine, now, run.lock(), unlockInWindow);
         } else if (gattConnected) {
-            status = "蓝牙钥匙已连接，等待距离信号";
+            status = "无感钥匙已连接，等待距离信号";
         } else {
             status = app.genericKey.cardState() == GenericKeyAutomation.CardState.LOADING
                     ? "等待顶部小组件加载车辆信息"
-                    : "息屏监测中，等待蓝牙钥匙信号";
+                    : "息屏监测中，等待无感钥匙信号";
         }
         if (app.washMode.blocked()) {
             status = "洗车已结束 · 确认远离后恢复靠近解锁";
@@ -1997,7 +1997,7 @@ public final class GenericKeyService extends Service {
 
     @Override public void onDestroy() {
         endRanging();
-        if (app != null && app.genericKey != null) app.genericKey.finished(run, "蓝牙钥匙监测已停止");
+        if (app != null && app.genericKey != null) app.genericKey.finished(run, "无感钥匙监测已停止");
         super.onDestroy();
     }
 }

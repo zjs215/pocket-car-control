@@ -153,9 +153,9 @@ final class TopHeaderAndCarAudioPolicy {
 
         String smartAlertsSummaryLabel() {
             if (!isBound()) {
-                return "自动识别车载蓝牙音频（也可指定并与蓝牙钥匙防误锁共用）";
+                return "自动识别车载蓝牙音频（也可指定并与无感钥匙防误锁共用）";
             }
-            return shortDisplayTitle() + " · 与车库档案及蓝牙钥匙共用";
+            return shortDisplayTitle() + " · 与车库档案及无感钥匙共用";
         }
     }
 
@@ -371,7 +371,7 @@ final class TopHeaderAndCarAudioPolicy {
                     HealthIssueKind.HOST_BATTERY_RESTRICTED,
                     ignoreKeyForIssue(HealthIssueKind.HOST_BATTERY_RESTRICTED, ""),
                     "口袋车控省电策略受限",
-                    "锁屏后易冻结后台车控、蓝牙钥匙与穿戴通信",
+                    "锁屏后易冻结后台车控、无感钥匙与穿戴通信",
                     "设为无限制"));
         }
         if (hasActiveVehicle && officialAppBatteryRestricted) {

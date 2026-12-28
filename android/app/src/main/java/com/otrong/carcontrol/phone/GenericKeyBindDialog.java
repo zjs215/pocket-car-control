@@ -171,7 +171,7 @@ final class GenericKeyBindDialog {
         LinearLayout content = column();
 
         // Section 1: Candidate discovery
-        add(content, heading("1. 扫描或选择蓝牙钥匙"), 0);
+        add(content, heading("1. 扫描或选择无感钥匙"), 0);
         LinearLayout discoveryCard = surface();
         TextView scanStatus = summary("点击下方设备可自动填入名称、MAC 与息屏唤醒特征");
         add(discoveryCard, scanStatus, 0);
@@ -294,7 +294,7 @@ final class GenericKeyBindDialog {
             }
 
             if (selectedCarAudioAddress.isEmpty()) {
-                audioSummary.setText("当前关联：未关联（仅按蓝牙钥匙距离判断）");
+                audioSummary.setText("当前关联：未关联（仅按无感钥匙距离判断）");
                 clearAudioButton.setVisibility(View.GONE);
             } else {
                 String tail = selectedCarAudioAddress.substring(selectedCarAudioAddress.length() - 5);
@@ -408,7 +408,7 @@ final class GenericKeyBindDialog {
 
         ScrollView scroll = scroll(content);
         AlertDialog dialog = dialogs.builder()
-                .setTitle("高级手动配置 · " + app.brand.name + "蓝牙钥匙")
+                .setTitle("高级手动配置 · " + app.brand.name + "无感钥匙")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存并绑定", null)
@@ -454,7 +454,7 @@ final class GenericKeyBindDialog {
                 String notice = (app.brand == BrandConfig.GALAXY && app.loadedCarKey() != null)
                         ? app.loadedCarKey().status()
                         : (app.brand == BrandConfig.LYNKCO ? app.lynkKey.status() : app.genericKey.status());
-                Toast.makeText(activity, (notice == null || notice.isEmpty()) ? "已保存蓝牙钥匙配置" : notice, Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, (notice == null || notice.isEmpty()) ? "已保存无感钥匙配置" : notice, Toast.LENGTH_SHORT).show();
                 dialog.dismiss();
                 if (onBound != null) onBound.run();
             });

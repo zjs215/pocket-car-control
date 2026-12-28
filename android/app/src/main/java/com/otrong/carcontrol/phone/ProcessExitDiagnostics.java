@@ -88,7 +88,7 @@ final class ProcessExitDiagnostics {
         String timeText = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(new Date(timestampMs));
         String label = reasonLabel(reasonCode);
         String summary = kind == ExitKind.SYSTEM_RECLAIMED
-                ? "上次后台进程于 " + timeText + " 因「" + label + "」被系统回收，若穿戴或蓝牙钥匙断连请检查自启动与无限制省电设置"
+                ? "上次后台进程于 " + timeText + " 因「" + label + "」被系统回收，若穿戴或无感钥匙断连请检查自启动与无限制省电设置"
                 : "上次进程于 " + timeText + " 因「" + label + "」退出，已自动恢复运行";
         return new ExitReport(kind, reasonCode, importance, timestampMs, summary);
     }

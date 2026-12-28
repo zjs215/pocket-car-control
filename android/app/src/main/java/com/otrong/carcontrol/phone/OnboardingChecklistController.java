@@ -166,7 +166,7 @@ final class OnboardingChecklistController {
         boolean s4 = hasExternalChannel || standalonePhoneConfirmed;
         String s4Sub;
         if (hasExternalChannel) {
-            s4Sub = "已启用穿戴通信、语音直控或蓝牙钥匙";
+            s4Sub = "已启用穿戴通信、语音直控或无感钥匙";
         } else if (standalonePhoneConfirmed) {
             s4Sub = STANDALONE_PHONE_READY_SUBTITLE;
         } else {

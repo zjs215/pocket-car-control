@@ -184,15 +184,15 @@ public final class BrandCatalogCancelAndDisarmGuardTest {
         assertTrue(msg.contains("领克"));
         assertTrue(msg.contains("穿戴控车"));
         assertTrue(msg.contains("米家语音直控"));
-        assertTrue(msg.contains("蓝牙钥匙"));
+        assertTrue(msg.contains("无感钥匙"));
 
-        assertEquals("车控、语音直控与蓝牙钥匙监测已暂停",
+        assertEquals("车控、语音直控与无感钥匙监测已暂停",
                 ControlPolicy.formatDisarmEventDetail(""));
-        assertEquals("车控、语音直控与蓝牙钥匙监测已暂停",
+        assertEquals("车控、语音直控与无感钥匙监测已暂停",
                 ControlPolicy.formatDisarmEventDetail("   "));
-        assertEquals("车控、语音直控与蓝牙钥匙监测已暂停 · 手动关闭车控授权",
+        assertEquals("车控、语音直控与无感钥匙监测已暂停 · 手动关闭车控授权",
                 ControlPolicy.formatDisarmEventDetail(ControlPolicy.MANUAL_DISARM_REASON));
-        assertEquals("车控、语音直控与蓝牙钥匙监测已暂停 · 重新绑定小组件",
+        assertEquals("车控、语音直控与无感钥匙监测已暂停 · 重新绑定小组件",
                 ControlPolicy.formatDisarmEventDetail("重新绑定小组件"));
     }
 }

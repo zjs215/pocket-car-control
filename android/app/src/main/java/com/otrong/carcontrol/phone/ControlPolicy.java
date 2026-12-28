@@ -250,11 +250,11 @@ final class ControlPolicy {
 
     static String manualDisarmConfirmMessage(String brandName) {
         String safeBrand = (brandName == null || brandName.trim().isEmpty()) ? "当前车辆" : brandName.trim();
-        return "关闭后将暂停" + safeBrand + "穿戴控车、米家语音直控与蓝牙钥匙自动解闭锁监测。后续可随时重新开启。";
+        return "关闭后将暂停" + safeBrand + "穿戴控车、米家语音直控与无感钥匙自动解闭锁监测。后续可随时重新开启。";
     }
 
     static String formatDisarmEventDetail(String reason) {
         String trimmed = reason == null ? "" : reason.trim();
-        return "车控、语音直控与蓝牙钥匙监测已暂停" + (trimmed.isEmpty() ? "" : " · " + trimmed);
+        return "车控、语音直控与无感钥匙监测已暂停" + (trimmed.isEmpty() ? "" : " · " + trimmed);
     }
 }

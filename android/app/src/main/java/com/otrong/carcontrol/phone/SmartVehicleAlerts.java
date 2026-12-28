@@ -867,7 +867,7 @@ final class SmartVehicleAlerts {
         refreshAudioCopy.run();
         ui.add(container, audioSummary, 14);
 
-        Button pickAudioBtn = ui.button("关联车载多媒体蓝牙（与蓝牙钥匙共用）", () -> {
+        Button pickAudioBtn = ui.button("关联车载多媒体蓝牙（与无感钥匙共用）", () -> {
             if (!ensureRuntimePermissions(activity, true, false)) return;
             showCarAudioPicker(activity, dialogs, carAudioAddress, carAudioName, refreshAudioCopy);
         });
@@ -924,8 +924,8 @@ final class SmartVehicleAlerts {
             String inheritedName = resolveInheritedCarAudioName(prefs, app.brand);
             String tail = inheritedAddr.length() >= 5
                     ? inheritedAddr.substring(inheritedAddr.length() - 5) : inheritedAddr;
-            String title = inheritedName.isEmpty() ? "跟随蓝牙钥匙车载音频" : inheritedName;
-            return title + "（跟随蓝牙钥匙 · 尾号 " + tail + "）";
+            String title = inheritedName.isEmpty() ? "跟随无感钥匙车载音频" : inheritedName;
+            return title + "（跟随无感钥匙 · 尾号 " + tail + "）";
         }
         return "自动识别车载蓝牙音频（无需手动指定）";
     }
@@ -938,7 +938,7 @@ final class SmartVehicleAlerts {
         List<GenericKeyCarAudioMonitor.BondedCandidate> candidates =
                 GenericKeyCarAudioMonitor.listBondedCarAudioCandidates(activity);
         List<String> labels = new ArrayList<>();
-        labels.add("自动跟随蓝牙钥匙 / 自动识别车载蓝牙（推荐）");
+        labels.add("自动跟随无感钥匙 / 自动识别车载蓝牙（推荐）");
         int checked = 0;
         for (int i = 0; i < candidates.size(); i++) {
             GenericKeyCarAudioMonitor.BondedCandidate item = candidates.get(i);

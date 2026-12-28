@@ -19,11 +19,11 @@ public final class GalaxyLiveIslandTest {
     }
 
     @Test public void formatsDynamicBrandLiveIslandTitles() {
-        assertEquals("比亚迪蓝牙钥匙 · 已靠近", GalaxyLiveIsland.formatTitle("比亚迪", "通用", "已靠近"));
-        assertEquals("极狐蓝牙钥匙 · 缓冲区", GalaxyLiveIsland.formatTitle("极狐", "通用", "缓冲区"));
-        assertEquals("领克蓝牙钥匙 · 洗车模式", GalaxyLiveIsland.formatTitle("领克", "领克", "洗车模式"));
-        assertEquals("银河蓝牙钥匙 · 已连接", GalaxyLiveIsland.formatTitle("", "银河", "已连接"));
-        assertEquals("通用蓝牙钥匙 · 远场", GalaxyLiveIsland.formatTitle(" ", "", "远场"));
+        assertEquals("比亚迪无感钥匙 · 已靠近", GalaxyLiveIsland.formatTitle("比亚迪", "通用", "已靠近"));
+        assertEquals("极狐无感钥匙 · 缓冲区", GalaxyLiveIsland.formatTitle("极狐", "通用", "缓冲区"));
+        assertEquals("领克无感钥匙 · 洗车模式", GalaxyLiveIsland.formatTitle("领克", "领克", "洗车模式"));
+        assertEquals("银河无感钥匙 · 已连接", GalaxyLiveIsland.formatTitle("", "银河", "已连接"));
+        assertEquals("通用无感钥匙 · 远场", GalaxyLiveIsland.formatTitle(" ", "", "远场"));
     }
 
     @Test public void refreshesWithoutRepeatedPosts() {

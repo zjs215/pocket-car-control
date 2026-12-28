@@ -270,7 +270,7 @@ record GenericKeyProfile(
         } else if (!keyName.isEmpty()) {
             out.append(keyName);
         } else {
-            out.append("蓝牙钥匙");
+            out.append("无感钥匙");
         }
         String activeAddr = activeScanAddress();
         if (!activeAddr.isEmpty()) {

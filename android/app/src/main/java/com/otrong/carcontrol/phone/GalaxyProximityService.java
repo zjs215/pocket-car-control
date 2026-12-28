@@ -54,7 +54,7 @@ public final class GalaxyProximityService extends Service {
     private static final GalaxyProximityPolicy.Tuning TUNING = GalaxyProximityPolicy.Tuning.VEHICLE_TUNED;
     private static final DateTimeFormatter RESTORE_TIME = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter RESTORE_DATE_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm");
-    private static final String SCANNING_NOTICE = "正在监测已绑定的蓝牙钥匙";
+    private static final String SCANNING_NOTICE = "正在监测已绑定的无感钥匙";
     private static final long DEFERRED_WAKE_FAILURE_DELAY_MS = 2_500L;
     static final String WAKE_BLOCKED_REASON =
             "系统未允许启动官方钥匙服务（请将「吉利银河」省电设为无限制并开启自启动）";
@@ -694,7 +694,7 @@ public final class GalaxyProximityService extends Service {
         long activeWash = app == null || app.washMode == null ? 0L : app.washMode.state();
         return ProximityMonitorRuntime.buildMonitorNotification(
                 this, CHANNEL, "银河自动车锁监测", createChannel, NOTICE_ID,
-                "银河蓝牙钥匙监测", notificationText, stopIntent,
+                "银河无感钥匙监测", notificationText, stopIntent,
                 washIntent, KeySetupAdvisor.washNotificationActionLabel(activeWash), true);
     }
     private void hideQuickControlNotice() {
