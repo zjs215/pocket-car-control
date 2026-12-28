@@ -28,9 +28,21 @@ final class InstallPackages {
     private static final String LEGACY_PACKAGE = "com.garage.bandcontrol";
     private static final int MAX_LOCAL_BYTES = 24 * 1024 * 1024;
 
-    record Selected(byte[] bytes, String version, int versionCode, String source) {
+    record Selected(byte[] bytes, String version, int versionCode, String source,
+                    String releaseTag, boolean preview) {
+        Selected(byte[] bytes, String version, int versionCode, String source) {
+            this(bytes, version, versionCode, source, "", false);
+        }
+
         boolean isLocal() { return versionCode == 0; }
-        String label() { return isLocal() ? source : source + " · v" + version; }
+
+        String label() {
+            if (isLocal()) return source;
+            if (preview && releaseTag != null && !releaseTag.isEmpty()) {
+                return source + " · " + releaseTag + " (#" + versionCode + ")";
+            }
+            return source + " · v" + version;
+        }
     }
 
     record LocalPackage(String name, Selected selected) {}
@@ -102,11 +114,12 @@ final class InstallPackages {
                 byte[] reference = fallback == null ? null : bundled.verifiedBytes(fallback);
                 Version version = target.isRpk() ? validateRpk(target, bytes)
                         : validateApk(target, bytes, reference);
-                if (!asset.version().equals(version.name)) throw new IOException("发布标签与包内版本不一致");
+                verifyOnlineVersionMatch(asset, version.name, version.code);
                 if (fallback != null && version.code < fallback.versionCode()) {
                     throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }
-                return new Selected(bytes, version.name, version.code, download.source());
+                return new Selected(bytes, version.name, version.code, download.source(),
+                        asset.tag(), asset.isPreview());
             } catch (LegacyPackage legacy) {
                 if (fallback == null) {
                     throw new InstallFailure("线上包仍使用旧包名，暂无法安装。", legacy);
@@ -124,6 +137,16 @@ final class InstallPackages {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         progress.report(bundledProgress, -1);
         return new Selected(bundled.verifiedBytes(fallback), fallback.version(), fallback.versionCode(), "内置");
+    }
+
+    static void verifyOnlineVersionMatch(GitHubRelease.Asset asset, String packageVersionName, int packageVersionCode)
+            throws IOException {
+        if (!asset.version().equals(packageVersionName)) {
+            throw new IOException("发布标签与包内版本不一致");
+        }
+        if (asset.versionCode() > 0 && asset.versionCode() != packageVersionCode) {
+            throw new IOException("发布清单构建号 #" + asset.versionCode() + " 与包内构建号 #" + packageVersionCode + " 不一致");
+        }
     }
 
     private Version validateRpk(InstallTarget target, byte[] bytes) throws IOException {

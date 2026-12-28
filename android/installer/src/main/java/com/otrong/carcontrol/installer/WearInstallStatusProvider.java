@@ -10,8 +10,7 @@ import android.os.Bundle;
 
 /**
  * Read-only IPC endpoint allowing {@code com.otrong.carcontrol.phone} to query the latest
- * wearable package version flashed by {@code 车控安装助手} without requiring a user-initiated
- * deep-link jump or live Bluetooth handshake.
+ * wearable and phone package channel/version flashed by {@code 车控安装助手}.
  */
 public final class WearInstallStatusProvider extends ContentProvider {
     @Override
@@ -37,18 +36,31 @@ public final class WearInstallStatusProvider extends ContentProvider {
             return null;
         }
 
-        WearInstallStatusStore.Record record = WearInstallStatusStore.read(
-                WearInstallStatusStore.prefsStore(
-                        context.getSharedPreferences(WearInstallStatusStore.PREFS_NAME, Context.MODE_PRIVATE)));
+        WearInstallStatusStore.Store store = WearInstallStatusStore.prefsStore(
+                context.getSharedPreferences(WearInstallStatusStore.PREFS_NAME, Context.MODE_PRIVATE));
+        WearInstallStatusStore.Record record = WearInstallStatusStore.read(store);
+        WearInstallStatusStore.PhoneRecord phoneRecord = WearInstallStatusStore.readPhoneInstall(store);
         Bundle result = new Bundle();
-        if (record == null) {
-            return result;
+        if (record != null) {
+            result.putString(WearInstallStatusStore.KEY_VERSION, record.version());
+            result.putString(WearInstallStatusStore.KEY_TARGET, record.targetHint());
+            result.putBoolean(WearInstallStatusStore.KEY_LITE, record.lite());
+            result.putString(WearInstallStatusStore.KEY_DEVICE_LABEL, record.deviceLabel());
+            result.putLong(WearInstallStatusStore.KEY_INSTALLED_AT_MS, record.installedAtMs());
+            result.putString(WearInstallStatusStore.KEY_CHANNEL, record.channel());
+            if (!record.releaseTag().isEmpty()) {
+                result.putString(WearInstallStatusStore.KEY_RELEASE_TAG, record.releaseTag());
+            }
         }
-        result.putString(WearInstallStatusStore.KEY_VERSION, record.version());
-        result.putString(WearInstallStatusStore.KEY_TARGET, record.targetHint());
-        result.putBoolean(WearInstallStatusStore.KEY_LITE, record.lite());
-        result.putString(WearInstallStatusStore.KEY_DEVICE_LABEL, record.deviceLabel());
-        result.putLong(WearInstallStatusStore.KEY_INSTALLED_AT_MS, record.installedAtMs());
+        if (phoneRecord != null) {
+            result.putString(WearInstallStatusStore.KEY_PHONE_CHANNEL, phoneRecord.channel());
+            if (!phoneRecord.releaseTag().isEmpty()) {
+                result.putString(WearInstallStatusStore.KEY_PHONE_RELEASE_TAG, phoneRecord.releaseTag());
+            }
+            if (phoneRecord.installedAtMs() > 0) {
+                result.putLong(WearInstallStatusStore.KEY_PHONE_INSTALLED_AT_MS, phoneRecord.installedAtMs());
+            }
+        }
         return result;
     }
 
