@@ -92,9 +92,9 @@ final class QuickTilesSmoke {
         var pm = app.getPackageManager();
         var services = pm.queryIntentServices(new Intent(TileService.ACTION_QS_TILE)
                 .setPackage(app.getPackageName()), 0);
-        int expectedCount = QuickTiles.supportedActions().size();
-        if (app.quickTilesEnabled() != enabled || services.size() != (enabled ? expectedCount : 0)) {
-            throw new AssertionError("unexpected visible tiles " + services.size());
+        int expectedCount = enabled ? QuickTiles.expectedEnabledActions(app).size() : 0;
+        if (app.quickTilesEnabled() != enabled || services.size() != expectedCount) {
+            throw new AssertionError("unexpected visible tiles " + services.size() + " vs " + expectedCount);
         }
         var icons = new HashSet<Integer>();
         for (var action : QuickTiles.supportedActions()) {

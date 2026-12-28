@@ -202,7 +202,10 @@ public final class GarageApp extends Application {
         if (modules.hasBrand()) {
             widgets = createWidgets();
             restoreControlAuthorization();
+            QuickTiles.syncComponentsEnabled(this);
             main.post(this::tryResumeKeyMonitoring);
+        } else {
+            QuickTiles.syncComponentsEnabled(this);
         }
         main.post(this::syncNotificationListener);
         main.post(() -> {
@@ -452,7 +455,9 @@ public final class GarageApp extends Application {
 
     private void reloadBrandScopedPreferences() {
         vehicleName = normalizeVehicleName(prefs.getString(VEHICLE_NAME_KEY, DEFAULT_VEHICLE_NAME));
-        QuickTiles.setComponentsEnabled(this, quickTilesEnabled());
+        if (!quickTilesEnabled()) {
+            QuickTiles.setComponentsEnabled(this, false);
+        }
     }
 
     boolean hasSavedBrandProfile(BrandConfig candidate) {
@@ -2369,9 +2374,11 @@ public final class GarageApp extends Application {
         }
         boolean armed = isArmed() || hasDeferredControlAuthorization();
         boolean keyMonitoringRunning = wantsAnyKeyMonitoring();
+        boolean activeSurfaceConsumer = QuickTiles.hasListeningTiles()
+                || (xiaomiRearCard != null && xiaomiRearCard.isActive());
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected,
-                keyMonitoringRunning, armed, widgets.isConfiguring()));
+                keyMonitoringRunning, armed, widgets.isConfiguring(), activeSurfaceConsumer));
     }
 
     void galaxyProximityChanged() {
@@ -2613,6 +2620,7 @@ public final class GarageApp extends Application {
         if (quickTilesEnabled()) {
             QuickTileIcons.syncActiveVehicleTileIcons(this);
         }
+        QuickTiles.syncComponentsEnabled(this);
         QuickTiles.refreshListening();
         if (xiaomiRearCard != null) xiaomiRearCard.onAppStateChanged();
         if (smartAlerts != null) smartAlerts.onAppStateChanged();

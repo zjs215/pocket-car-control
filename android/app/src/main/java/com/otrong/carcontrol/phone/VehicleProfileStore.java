@@ -1155,6 +1155,50 @@ final class VehicleProfileStore {
         }
     }
 
+    Set<CarAction> readCachedQuickTileActions(Fleet fleet, String vehicleId, BrandConfig brand) {
+        if (vehicleId == null || vehicleId.isBlank() || brand == null || brand.readOnly()) {
+            return Collections.emptySet();
+        }
+        String raw = prefs.getString(cacheVehicleKey(vehicleId), "");
+        if (raw == null || raw.isEmpty()) {
+            VehicleProfile profile = fleet == null ? getVehicle(vehicleId) : fleet.byId.get(vehicleId);
+            if (profile != null && profile.hasBoundWidget()) {
+                raw = prefs.getString(
+                        "wear.lastVehicle.v1." + profile.brandId() + "." + profile.appWidgetId(), "");
+            }
+        }
+        return parseCachedQuickTileActionsJson(raw, brand);
+    }
+
+    static Set<CarAction> parseCachedQuickTileActionsJson(String rawJson, BrandConfig brand) {
+        if (rawJson == null || rawJson.isBlank() || brand == null || brand.readOnly()) {
+            return Collections.emptySet();
+        }
+        try {
+            JSONObject obj = new JSONObject(rawJson);
+            JSONArray mapped = obj.optJSONArray("mapped");
+            if (mapped == null || mapped.length() == 0) {
+                return Collections.emptySet();
+            }
+            JSONObject labels = obj.optJSONObject("controlLabels");
+            Map<CarAction, BrandAdapter.Control> syntheticRaw = new LinkedHashMap<>();
+            BrandAdapter.Target placeholderTarget = new BrandAdapter.Target(
+                    brand.brand, 1, 1L, "cached_slot", "cached_fp", "缓存", "", null, null, 0L);
+            for (int i = 0; i < mapped.length(); i++) {
+                String actionId = mapped.optString(i, "").trim();
+                if (actionId.isEmpty()) continue;
+                CarAction rawAction = CarAction.fromId(actionId);
+                if (rawAction == null) continue;
+                String slotLabel = labels == null ? "" : labels.optString(actionId, "");
+                if ("待验证".equals(slotLabel)) continue;
+                syntheticRaw.put(rawAction, new BrandAdapter.Control(placeholderTarget, "", "", slotLabel));
+            }
+            return QuickTiles.collectAddableActionSet(brand, syntheticRaw);
+        } catch (JSONException invalid) {
+            return Collections.emptySet();
+        }
+    }
+
     boolean isVehicleVoiceEnabled(
             String vehicleId,
             BrandConfig brand,
