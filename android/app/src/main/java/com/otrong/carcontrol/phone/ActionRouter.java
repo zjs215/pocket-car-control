@@ -735,6 +735,25 @@ final class ActionRouter {
                 ? VoiceRoute.LEGACY_MI_HOME_CONTROL : VoiceRoute.REJECTED;
     }
 
+    boolean isVoiceControlImmediatelyReady(VoiceAdapter.Proposal proposal) {
+        if (proposal == null) return false;
+        if (proposal.kind() != VoiceAdapter.Kind.CONTROL) return true;
+        if (!app.isArmed()) return false;
+        LynkConfirmation toggle = proposal.toggle();
+        if (toggle != null) {
+            LynkVoiceSelection selection = selectLynkVoiceControl(
+                    app.activeBrand().resolve(), toggle, proposal.direction());
+            return selection.control() != null
+                    && selection.control().ready()
+                    && selection.control().target() != null
+                    && app.widgets != null
+                    && app.widgets.hasValidReading(selection.control().target().cardId());
+        }
+        ResolvedVoiceControl resolved = resolveVoiceControl(
+                app.activeBrand().resolve(), proposal.action(), proposal.direction());
+        return resolved.control() != null && resolved.control().ready();
+    }
+
     boolean onVoiceProposal(VoiceIngress.Accepted accepted) {
         VoiceAdapter.Proposal proposal = accepted.proposal();
         if (!app.voiceEnabled(proposal.source())) return false;
