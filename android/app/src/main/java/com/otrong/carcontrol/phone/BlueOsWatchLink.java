@@ -155,9 +155,17 @@ final class BlueOsWatchLink implements WearTransport {
         CONFIG_PUSH
     }
 
-    private record AttOp(OpKind kind, OutboundLane lane, byte[] payload, Runnable onComplete, Consumer<String> onError) {
+    // Shared by all fragments, including a retry requeued during coexistence backoff.
+    static final class OutboundMessage {
+        final OutboundLane lane;
+        boolean started;
+
+        OutboundMessage(OutboundLane lane) { this.lane = lane; }
+    }
+
+    record AttOp(OpKind kind, OutboundMessage message, byte[] payload, Runnable onComplete, Consumer<String> onError) {
         AttOp(OpKind kind, byte[] payload, Runnable onComplete, Consumer<String> onError) {
-            this(kind, OutboundLane.INTERNAL, payload, onComplete, onError);
+            this(kind, null, payload, onComplete, onError);
         }
     }
 
@@ -472,12 +480,13 @@ final class BlueOsWatchLink implements WearTransport {
                 : BlueOsCoexistencePolicy.COEXIST_BACKGROUND_MAX_SERVICE_MISSING_DELAY_MS;
     }
 
-    static boolean shouldPreemptInFlightConnectOnWakeScan(boolean connectingViaScanDevice,
+    static boolean shouldPreemptInFlightConnectOnWakeScan(BlueOsHandshake handshake,
+                                                          boolean connectingViaScanDevice,
                                                           boolean currentAttemptTargetBleConnected,
                                                           ScanMatchKind match,
                                                           String currentAttemptAddress,
                                                           String scannedAddress) {
-        if (connectingViaScanDevice || match == null) return false;
+        if (handshake == null || !handshake.awaitingConnection() || connectingViaScanDevice || match == null) return false;
         if (match == ScanMatchKind.FOREGROUND_SERVICE) return true;
         if (match == ScanMatchKind.BOUND_ADDRESS_ONLY && !currentAttemptTargetBleConnected) {
             String scanned = scannedAddress == null ? "" : scannedAddress.trim();
@@ -1094,14 +1103,19 @@ final class BlueOsWatchLink implements WearTransport {
             onFailure.accept("invalid_payload");
             return;
         }
-        evictSupersededOutboundOps(lane);
+        if (evictSupersededOutboundOps(attQueue, lane)) {
+            logEvent(lane == OutboundLane.HELLO_REPLY
+                    ? "hello_reply_superseded"
+                    : "config_push_superseded", false);
+        }
+        OutboundMessage message = new OutboundMessage(lane);
         watchInStandby = false;
         markTraffic();
         boolean[] failed = {false};
         for (int i = 0; i < packets.size(); i++) {
             boolean last = i == packets.size() - 1;
             byte[] packet = packets.get(i);
-            enqueueAtt(new AttOp(OpKind.WRITE, lane, packet, () -> {
+            enqueueAtt(new AttOp(OpKind.WRITE, message, packet, () -> {
                 if (last) {
                     if (lane == OutboundLane.HELLO_REPLY) {
                         logEvent("hello_reply_delivered", false);
@@ -1122,25 +1136,16 @@ final class BlueOsWatchLink implements WearTransport {
         }
     }
 
-    private void evictSupersededOutboundOps(OutboundLane incomingLane) {
-        if (attQueue.isEmpty()
-                || (incomingLane != OutboundLane.HELLO_REPLY && incomingLane != OutboundLane.CONFIG_PUSH)) {
-            return;
-        }
-        boolean evicted = false;
-        java.util.Iterator<AttOp> it = attQueue.iterator();
-        while (it.hasNext()) {
-            AttOp queued = it.next();
-            if (queued.kind() == OpKind.WRITE && shouldEvictQueuedOutboundLane(queued.lane(), incomingLane)) {
-                it.remove();
-                evicted = true;
-            }
-        }
-        if (evicted) {
-            logEvent(incomingLane == OutboundLane.HELLO_REPLY
-                    ? "hello_reply_superseded"
-                    : "config_push_superseded", false);
-        }
+    static boolean evictSupersededOutboundOps(ArrayDeque<AttOp> queue, OutboundLane lane) {
+        if (lane != OutboundLane.HELLO_REPLY && lane != OutboundLane.CONFIG_PUSH) return false;
+        return queue.removeIf(op -> op.message() != null && !op.message().started
+                && shouldEvictQueuedOutboundLane(op.message().lane, lane));
+    }
+
+    static AttOp takeNextAtt(ArrayDeque<AttOp> queue) {
+        AttOp next = queue.removeFirst();
+        if (next.message() != null) next.message().started = true;
+        return next;
     }
 
     private boolean enqueuePriorityReadBeforeQueuedWrites() {
@@ -1153,7 +1158,7 @@ final class BlueOsWatchLink implements WearTransport {
         }
         // Interleave one fast READ between completed outbound messages when additional config/reply
         // chunks remain queued so an inbound watch hello/status/prepare is never starved.
-        attQueue.addFirst(new AttOp(OpKind.READ, OutboundLane.INTERNAL, null, () -> {}, reason -> {}));
+        attQueue.addFirst(new AttOp(OpKind.READ, null, () -> {}, reason -> {}));
         return true;
     }
 
@@ -2291,7 +2296,7 @@ final class BlueOsWatchLink implements WearTransport {
         main.removeCallbacks(attRetryTask);
         main.removeCallbacks(attPacingTask);
         if (inFlight != null || attQueue.isEmpty() || !active || !connected || gatt == null || mailbox == null) return;
-        AttOp next = attQueue.pollFirst();
+        AttOp next = takeNextAtt(attQueue);
         inFlight = next;
         main.removeCallbacks(attTimeoutTask);
         main.postDelayed(attTimeoutTask, attOperationTimeoutMs(watchInStandby));
@@ -2768,6 +2773,7 @@ final class BlueOsWatchLink implements WearTransport {
                     String scannedAddr = result != null && result.getDevice() != null
                             ? result.getDevice().getAddress() : "";
                     if (gatt != null && !shouldPreemptInFlightConnectOnWakeScan(
+                            handshake,
                             connectingViaScanDevice,
                             currentAttemptTargetBleConnected,
                             match,

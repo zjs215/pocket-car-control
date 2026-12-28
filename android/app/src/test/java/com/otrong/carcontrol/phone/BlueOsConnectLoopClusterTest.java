@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -279,18 +280,19 @@ public final class BlueOsConnectLoopClusterTest {
         assertTrue(hasCompactGt2);
         assertTrue(hasSpacedGt2);
 
+        BlueOsHandshake attempt = new BlueOsHandshake("watch", (task, ms) -> {}, task -> {});
         // Hearing a distinct BLE RPA while an unverified Classic BR/EDR direct connect is stuck preempts immediately
         assertTrue(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
-                false, false, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
+                attempt, false, false, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
                 "AA:BB:CC:DD:E7:37", "5E:11:22:33:44:55"));
         assertFalse(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
-                false, false, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
+                attempt, false, false, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
                 "AA:BB:CC:DD:E7:37", "aa:bb:cc:dd:e7:37"));
         assertFalse(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
-                false, true, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
+                attempt, false, true, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY,
                 "AA:BB:CC:DD:E7:37", "5E:11:22:33:44:55"));
         assertTrue(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
-                false, true, BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE,
+                attempt, false, true, BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE,
                 "AA:BB:CC:DD:E7:37", "AA:BB:CC:DD:E7:37"));
 
         // FB-261228-HWU3: initial read settle window after reset_write_ok
@@ -300,6 +302,43 @@ public final class BlueOsConnectLoopClusterTest {
                 "src/main/java/com/otrong/carcontrol/phone/BlueOsWatchLink.java");
         String src = new String(Files.readAllBytes(linkPath), StandardCharsets.UTF_8);
         assertTrue(src.contains("schedulePoll(INITIAL_READ_SETTLE_MS)"));
+    }
+
+    @Test public void wakeCannotInterruptDiscoveryOrMtuEvenWithServiceBeacon() {
+        BlueOsHandshake attempt = new BlueOsHandshake("watch", (task, ms) -> {}, task -> {});
+        assertTrue(attempt.beginDiscovery(false, () -> {}));
+        assertFalse(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
+                attempt, false, false, BlueOsWatchLink.ScanMatchKind.BOUND_ADDRESS_ONLY, "A", "B"));
+        assertTrue(attempt.servicesDiscovered());
+        attempt.awaitMtu(() -> {});
+        assertFalse(BlueOsWatchLink.shouldPreemptInFlightConnectOnWakeScan(
+                attempt, false, false, BlueOsWatchLink.ScanMatchKind.FOREGROUND_SERVICE, "A", "B"));
+    }
+
+    @Test public void supersedingMessagesKeepStartedFragmentsThroughRetryAndPacing() {
+        for (BlueOsWatchLink.OutboundLane lane : new BlueOsWatchLink.OutboundLane[] {
+                BlueOsWatchLink.OutboundLane.HELLO_REPLY, BlueOsWatchLink.OutboundLane.CONFIG_PUSH}) {
+            ArrayDeque<BlueOsWatchLink.AttOp> queue = new ArrayDeque<>();
+            BlueOsWatchLink.OutboundMessage started = new BlueOsWatchLink.OutboundMessage(lane);
+            BlueOsWatchLink.OutboundMessage stale = new BlueOsWatchLink.OutboundMessage(lane);
+            for (BlueOsWatchLink.OutboundMessage message : new BlueOsWatchLink.OutboundMessage[]{started, stale}) {
+                for (byte i = 1; i <= 18; i++) {
+                    queue.add(new BlueOsWatchLink.AttOp(BlueOsWatchLink.OpKind.WRITE, message,
+                            new byte[]{i}, () -> {}, reason -> {}));
+                }
+            }
+            for (int i = 1; i <= 9; i++) assertEquals(i, BlueOsWatchLink.takeNextAtt(queue).payload()[0]);
+            assertTrue(BlueOsWatchLink.evictSupersededOutboundOps(queue, lane));
+            assertEquals(9, queue.size());
+            queue.addFirst(BlueOsWatchLink.takeNextAtt(queue));
+            assertFalse(BlueOsWatchLink.evictSupersededOutboundOps(queue, BlueOsWatchLink.OutboundLane.HELLO_REPLY));
+            for (int i = 10; i <= 18; i++) {
+                BlueOsWatchLink.AttOp next = BlueOsWatchLink.takeNextAtt(queue);
+                assertEquals(started, next.message());
+                assertEquals(i, next.payload()[0]);
+            }
+            assertTrue(queue.isEmpty());
+        }
     }
 
     private static Path resolveProjectFile(String fromRepoRoot, String fromModuleDir) {
