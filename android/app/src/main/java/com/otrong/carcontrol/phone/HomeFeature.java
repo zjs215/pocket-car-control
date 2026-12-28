@@ -9,8 +9,9 @@ import java.util.List;
  */
 enum HomeFeature {
     BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
-    QUICK_TILES("quick_tiles", "快捷开关与 NFC"),
     VOICE("voice", "语音助手"),
+    NFC_AUTOMATION("nfc_automation", "NFC 碰一碰"),
+    QUICK_TILES("quick_tiles", "快捷开关"),
     WEARABLE("wearable", "穿戴设备"),
     LOGS("logs", "运行日志");
 
@@ -37,8 +38,22 @@ enum HomeFeature {
         }
         for (HomeFeature feature : defaults) {
             if (order.contains(feature)) continue;
-            if (feature == QUICK_TILES && order.contains(BLUETOOTH_KEY)) {
-                order.add(order.indexOf(BLUETOOTH_KEY) + 1, feature);
+            if (feature == NFC_AUTOMATION) {
+                if (order.contains(QUICK_TILES)) {
+                    order.add(order.indexOf(QUICK_TILES), feature);
+                } else if (order.contains(BLUETOOTH_KEY)) {
+                    order.add(order.indexOf(BLUETOOTH_KEY) + 1, feature);
+                } else {
+                    order.add(feature);
+                }
+            } else if (feature == QUICK_TILES) {
+                if (order.contains(NFC_AUTOMATION)) {
+                    order.add(order.indexOf(NFC_AUTOMATION) + 1, feature);
+                } else if (order.contains(BLUETOOTH_KEY)) {
+                    order.add(order.indexOf(BLUETOOTH_KEY) + 1, feature);
+                } else {
+                    order.add(feature);
+                }
             } else {
                 order.add(feature);
             }

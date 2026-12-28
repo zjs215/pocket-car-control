@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
@@ -164,19 +165,31 @@ final class QuickTiles {
         return action.label;
     }
 
-    static Icon displayIcon(GarageApp app, CarAction action, BrandAdapter.Control control) {
-        // Use the official button direction for state, never scale the provider's small bitmap.
-        if (action == CarAction.LOCK && control != null && control.ready() && control.target() != null) {
-            String lockState = control.target().lockState() == null ? "" : control.target().lockState();
-            boolean dedicatedStatic = lockState.isEmpty()
-                    && (MiHomeVoice.usesDedicatedUnlockButton(app.brand)
-                            || "解锁".equals(control.slotLabel())
-                            || "上锁".equals(control.slotLabel()));
-            if (dedicatedStatic ? control.statelessTap() : control.target().direction() == ControlDirection.LOCK) {
-                return Icon.createWithResource(app, R.drawable.ic_tile_unlocked);
-            }
+    static boolean isUnlockedLockPresentation(BrandConfig brand, CarAction action, BrandAdapter.Control control) {
+        if (action != CarAction.LOCK || control == null || !control.ready() || control.target() == null) {
+            return false;
         }
-        return Icon.createWithResource(app, iconFor(action));
+        String lockState = control.target().lockState() == null ? "" : control.target().lockState();
+        boolean dedicatedStatic = lockState.isEmpty()
+                && (MiHomeVoice.usesDedicatedUnlockButton(brand)
+                        || "解锁".equals(control.slotLabel())
+                        || "上锁".equals(control.slotLabel()));
+        return dedicatedStatic ? control.statelessTap() : control.target().direction() == ControlDirection.LOCK;
+    }
+
+    static int fallbackResourceFor(BrandConfig brand, CarAction action, BrandAdapter.Control control) {
+        if (isUnlockedLockPresentation(brand, action, control)) {
+            return R.drawable.ic_tile_unlocked;
+        }
+        return iconFor(action);
+    }
+
+    static Icon displayIcon(GarageApp app, CarAction action, BrandAdapter.Control control) {
+        Bitmap officialSilhouette = QuickTileIcons.resolveSystemTileBitmap(app, action, control);
+        if (officialSilhouette != null && !officialSilhouette.isRecycled()) {
+            return Icon.createWithBitmap(officialSilhouette);
+        }
+        return Icon.createWithResource(app, fallbackResourceFor(app == null ? null : app.brand, action, control));
     }
 
     static int iconFor(CarAction action) {
@@ -404,7 +417,7 @@ final class QuickTiles {
             GarageApp app = (GarageApp) getApplication();
             if (!app.quickTilesEnabled()) {
                 tile.setLabel(action.label);
-                tile.setIcon(Icon.createWithResource(this, iconFor(action)));
+                tile.setIcon(displayIcon(app, action, null));
                 tile.setState(Tile.STATE_UNAVAILABLE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.setSubtitle("快捷开关已关闭");

@@ -356,6 +356,22 @@ final class ExternalAutomationManager {
                 : "已开启 · 按「授权确认」NFC 独立开关执行（高风险默认确认）";
     }
 
+    static void openWriteNfcActionPicker(Activity activity,
+                                         GarageApp app,
+                                         SharedPreferences prefs,
+                                         ThemeDialogs dialogs,
+                                         PhoneUiKit ui,
+                                         Runnable onChanged) {
+        if (activity == null || app == null || prefs == null) return;
+        ensureToken(prefs);
+        if (!isEnabled(prefs)) {
+            setEnabled(app, prefs, true);
+            app.note("外部自动化与 NFC 接口已开启", settingsRowSubtitle(prefs), false);
+            if (onChanged != null) onChanged.run();
+        }
+        showActionPickerForExport(activity, app, prefs, dialogs, ui, true);
+    }
+
     static void showSettingsDialog(Activity activity,
                                    GarageApp app,
                                    ThemeDialogs dialogs,

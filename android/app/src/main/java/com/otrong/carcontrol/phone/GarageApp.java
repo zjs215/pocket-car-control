@@ -2602,6 +2602,9 @@ public final class GarageApp extends Application {
             }
             observedWindowBlock = recordObservedBlock("车窗暂不可用", windowBlock, observedWindowBlock);
         }
+        if (quickTilesEnabled()) {
+            QuickTileIcons.syncActiveVehicleTileIcons(this);
+        }
         QuickTiles.refreshListening();
         if (xiaomiRearCard != null) xiaomiRearCard.onAppStateChanged();
         if (smartAlerts != null) smartAlerts.onAppStateChanged();

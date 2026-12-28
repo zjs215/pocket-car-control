@@ -28,7 +28,11 @@ final class QuickTilesSmoke {
                         var target = entry.getValue().target();
                         if (target == null) continue;
                         var icon = QuickTiles.displayIcon(app, entry.getKey(), entry.getValue());
-                        if (icon.loadDrawable(context) instanceof android.graphics.drawable.VectorDrawable) {
+                        var drawable = icon.loadDrawable(context);
+                        if (drawable instanceof android.graphics.drawable.VectorDrawable
+                                || (drawable instanceof android.graphics.drawable.BitmapDrawable bd
+                                        && bd.getBitmap() != null
+                                        && bd.getBitmap().getWidth() > 0)) {
                             count++;
                         }
                     }

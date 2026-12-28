@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
     private BrandCenterUi brandCenter;
     private WidgetProbeSandbox probeSandbox;
     private RuntimeLogSectionController runtimeLogs;
+    private NfcSectionController nfcSection;
     private QuickTilesSectionController quickTilesSection;
     private VoiceSectionController voiceSection;
     private WearableSectionController wearableSection;
@@ -275,7 +276,8 @@ public final class MainActivity extends Activity {
     private void initControllers() {
         runtimeLogs = new RuntimeLogSectionController(this, app, dialogs, ui,
                 probeSandbox, EXPORT_DIAGNOSTICS_REQUEST, () -> resumed, this::toast);
-        quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui, this::openConfirmationSettingsFromAutomation);
+        nfcSection = new NfcSectionController(this, app, dialogs, ui, this::openConfirmationSettingsFromAutomation);
+        quickTilesSection = new QuickTilesSectionController(this, app, dialogs, ui);
         voiceSection = new VoiceSectionController(this, app, dialogs, ui,
                 VOICE_NOTIFICATIONS_REQUEST, new VoiceSectionController.Host() {
             @Override public boolean isResumed() { return resumed; }
@@ -786,6 +788,8 @@ public final class MainActivity extends Activity {
         settingsController.applyRecentTaskVisibility(app.hideFromRecents());
         voiceSection.updateVoiceControls();
         voiceSection.refreshCopyPageIfOpen();
+        if (nfcSection != null) nfcSection.refreshSummary();
+        if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
         if (app.xiaomiRearCard() != null) {
             app.xiaomiRearCard().displayHelper().refreshFocusPermissionAsync(() -> {
                 if (resumed && xiaomiRearStagePage != null && cockpitStage != null && cockpitStage.isShowingRearCard()) {
@@ -1538,8 +1542,9 @@ public final class MainActivity extends Activity {
 
         homeFeatures = column();
         addHomeFeature(HomeFeature.BLUETOOTH_KEY, bluetoothKeySection.buildBluetoothKeyPanel());
-        addHomeFeature(HomeFeature.QUICK_TILES, quickTilesSection.buildPanel());
         addHomeFeature(HomeFeature.VOICE, voiceSection.buildVoicePanel());
+        addHomeFeature(HomeFeature.NFC_AUTOMATION, nfcSection.buildPanel());
+        addHomeFeature(HomeFeature.QUICK_TILES, quickTilesSection.buildPanel());
         addHomeFeature(HomeFeature.WEARABLE, wearableSection.buildWearablePanel());
         addHomeFeature(HomeFeature.LOGS, runtimeLogs.buildLogsPanel());
         for (HomeFeature feature : settingsController.homeFeatureOrder()) {
@@ -1686,8 +1691,8 @@ public final class MainActivity extends Activity {
                 oldParent.removeView(homeFeatures);
             }
             if (seamlessTabScreen != null) {
-                for (HomeFeature item : List.of(
-                        HomeFeature.BLUETOOTH_KEY, HomeFeature.VOICE, HomeFeature.QUICK_TILES)) {
+                for (HomeFeature item : HomeLayoutMode.orderedFeaturesFor(
+                        HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.SEAMLESS, List.of())) {
                     attachFeaturePanel(seamlessTabScreen, homeFeaturePanels.get(item), dp(12));
                 }
             }
@@ -2465,6 +2470,8 @@ public final class MainActivity extends Activity {
         updateParkingCard();
         runtimeLogs.updateLogs();
         voiceSection.updateVoiceControls();
+        if (nfcSection != null) nfcSection.refreshSummary();
+        if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         controlPanel.setVisibility(card == null || app.brand.readOnly() ? View.GONE : View.VISIBLE);
         if (card == null) {
@@ -2996,7 +3003,8 @@ public final class MainActivity extends Activity {
             }
             ExternalAutomationManager.setForceConfirmAll(
                     app.getSharedPreferences("garage", MODE_PRIVATE), false);
-            if (quickTilesSection != null) quickTilesSection.refreshSummary();
+            if (nfcSection != null) nfcSection.refreshSummary();
+            if (quickTilesSection != null) quickTilesSection.refreshTilesPanel();
             if (finalStrictRefresh != null) finalStrictRefresh.setChecked(false);
             if (finalForegroundLaunch != null && app.brand.controls != null
                     && ForegroundLaunchPolicy.shouldResetOnSeamlessDirectControl(app.brand.controls.foregroundLaunch())) {

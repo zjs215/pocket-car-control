@@ -54,9 +54,12 @@ public final class LayoutStreamlineBatch1Test {
 
     @Test
     public void voiceAndQuickTilesPromoteNfcAndHideHealthyNotificationAccessCta() {
+        assertEquals("nfc_automation", HomeFeature.NFC_AUTOMATION.key);
+        assertEquals("NFC 碰一碰", HomeFeature.NFC_AUTOMATION.label);
+        assertEquals("NFC 碰一碰", NfcSectionController.CARD_TITLE);
         assertEquals("quick_tiles", HomeFeature.QUICK_TILES.key);
-        assertEquals("快捷开关与 NFC", HomeFeature.QUICK_TILES.label);
-        assertEquals("快捷开关与 NFC", QuickTilesSectionController.CARD_TITLE);
+        assertEquals("快捷开关", HomeFeature.QUICK_TILES.label);
+        assertEquals("快捷开关", QuickTilesSectionController.CARD_TITLE);
 
         // Voice panel hides top-level Notification Access button when granted and healthy
         assertFalse(VoiceSectionController.shouldShowTopLevelNotificationAccessButton(true, false, false));

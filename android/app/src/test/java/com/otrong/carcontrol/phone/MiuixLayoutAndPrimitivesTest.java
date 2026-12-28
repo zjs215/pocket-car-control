@@ -166,11 +166,13 @@ public final class MiuixLayoutAndPrimitivesTest {
                     HomeLayoutMode.Mode.THREE_TAB, HomeLayoutMode.Tab.COCKPIT, f, true, false));
         }
 
-        // Tab 2 (无感): shows Bluetooth Key + Voice + Quick Tiles (even if unchecked in old single-page prefs)
+        // Tab 2 (无感): shows Bluetooth Key + Voice + NFC + Quick Tiles (even if unchecked in old single-page prefs)
         assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.BLUETOOTH_KEY, false));
         assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, false));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.NFC_AUTOMATION, false));
         assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, false));
         assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
@@ -178,11 +180,13 @@ public final class MiuixLayoutAndPrimitivesTest {
         assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.LOGS, false));
 
-        // Read-only brands still suppress Voice & Quick Tiles on Seamless tab
+        // Read-only brands suppress Voice & Quick Tiles while preserving NFC card for vehicle refresh tags
         assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.VOICE, true));
         assertFalse(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
                 HomeLayoutMode.Tab.SEAMLESS, HomeFeature.QUICK_TILES, true));
+        assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(
+                HomeLayoutMode.Tab.SEAMLESS, HomeFeature.NFC_AUTOMATION, true));
 
         // Tab 3 (穿戴): shows Wearable 2x2 card + co-located Runtime Logs right below it!
         assertTrue(HomeLayoutMode.showsFeaturePanelInDedicatedTab(

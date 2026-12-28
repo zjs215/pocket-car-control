@@ -221,6 +221,7 @@ final class HomeLayoutMode {
             case COCKPIT -> false;
             case SEAMLESS -> feature == HomeFeature.BLUETOOTH_KEY
                     || feature == HomeFeature.VOICE
+                    || feature == HomeFeature.NFC_AUTOMATION
                     || feature == HomeFeature.QUICK_TILES;
             case WEARABLE -> feature == HomeFeature.WEARABLE
                     || feature == HomeFeature.LOGS;
@@ -245,6 +246,7 @@ final class HomeLayoutMode {
             case SEAMLESS -> List.of(
                     HomeFeature.BLUETOOTH_KEY,
                     HomeFeature.VOICE,
+                    HomeFeature.NFC_AUTOMATION,
                     HomeFeature.QUICK_TILES);
             case WEARABLE -> List.of(
                     HomeFeature.WEARABLE,
@@ -253,13 +255,14 @@ final class HomeLayoutMode {
     }
 
     /**
-     * Returns all 5 {@link HomeFeature}s in deterministic container order for 3-tab mode:
+     * Returns all 6 {@link HomeFeature}s in deterministic container order for 3-tab mode:
      * Seamless carrier cards first, followed by Wearable + co-located Runtime Logs.
      */
     static List<HomeFeature> threeTabContainerOrder() {
-        List<HomeFeature> all = new ArrayList<>(5);
+        List<HomeFeature> all = new ArrayList<>(6);
         all.add(HomeFeature.BLUETOOTH_KEY);
         all.add(HomeFeature.VOICE);
+        all.add(HomeFeature.NFC_AUTOMATION);
         all.add(HomeFeature.QUICK_TILES);
         all.add(HomeFeature.WEARABLE);
         all.add(HomeFeature.LOGS);
