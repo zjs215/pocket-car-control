@@ -371,6 +371,41 @@ final class ForegroundLaunchPolicy {
         };
     }
 
+    static String wearBlockedHint(Readiness readiness, String appName) {
+        String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
+        return switch (readiness) {
+            case DISABLED -> "未发送：需跳" + name + "执行，请在手机开启「允许跳转官方 App 执行」";
+            case SCREEN_OFF, LOCKED, READY -> "";
+        };
+    }
+
+    static String prepareBlockedHint(BrandConfig brand,
+                                     CarAction action,
+                                     ControlDirection direction,
+                                     boolean userForegroundSwitchEnabled,
+                                     String appName) {
+        return prepareBlockedHint(brand, action, direction, true, userForegroundSwitchEnabled, appName, false);
+    }
+
+    static String prepareBlockedHint(BrandConfig brand,
+                                     CarAction action,
+                                     ControlDirection direction,
+                                     boolean directionResolved,
+                                     boolean userForegroundSwitchEnabled,
+                                     String appName,
+                                     boolean forWearable) {
+        if (brand == null || brand.controls == null) return "";
+        boolean definitivelyDeclared = directionResolved || direction != null
+                ? brand.controls.requiresForegroundForAction(action, direction)
+                : brand.controls.requiresForegroundForAction(action);
+        if (!definitivelyDeclared) return "";
+        ExecutionDecision decision = resolveExecution(brand, action, direction, userForegroundSwitchEnabled);
+        if (!decision.requiresForegroundGate()) return "";
+        Readiness readiness = checkReadiness(decision.effectiveForegroundLaunch(), true, false);
+        if (!shouldBlock(readiness)) return "";
+        return forWearable ? wearBlockedHint(readiness, appName) : blockedHint(readiness, appName);
+    }
+
     static String settingsHint(boolean brandDeclares, String appName) {
         String name = appName == null || appName.isEmpty() ? "官方 App" : appName;
         if (brandDeclares) {

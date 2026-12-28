@@ -1095,6 +1095,13 @@ final class ActionRouter {
             app.reply(session, request, "blocked", "请核对品牌和车控方向后重新选择");
             return;
         }
+        String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
+                app.brand, request.action(), request.direction(), false,
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true);
+        if (!earlyFgBlock.isEmpty()) {
+            app.reply(session, request, "blocked", earlyFgBlock);
+            return;
+        }
         if (!confirmations.strictRefreshEnabled()) {
             BrandAdapter.Control current = control(request.action());
             if (!app.isArmed() || liPending != null || controlPause() != ControlPause.NONE
@@ -1266,6 +1273,14 @@ final class ActionRouter {
             result.accept("blocked", "车控按钮已变化，请重新选择");
             return;
         }
+        ControlDirection selDir = selected.target() == null ? null : selected.target().direction();
+        String earlyFgBlock = ForegroundLaunchPolicy.prepareBlockedHint(
+                brand, action, selDir, selected.target() != null,
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), false);
+        if (!earlyFgBlock.isEmpty()) {
+            result.accept("blocked", earlyFgBlock);
+            return;
+        }
         if (!confirmations.strictRefreshEnabled()) {
             String brandName = externalCarBrand();
             if (!entryReady.getAsBoolean() || !app.isArmed() || !isControlUsable(selected)) {
@@ -1356,6 +1371,13 @@ final class ActionRouter {
                 && (app.brand.ownerButtons != null || request.direction() != null)
                 && request.direction() != target.direction()) {
             app.reply(session, request, "blocked", "按钮状态已变化，请重新选择");
+            return;
+        }
+        String fgBlocked = ForegroundLaunchPolicy.prepareBlockedHint(
+                app.brand, request.action(), target.direction(), true,
+                confirmations.foregroundLaunchEnabled(), externalCarApp(), true);
+        if (!fgBlocked.isEmpty()) {
+            app.reply(session, request, "blocked", fgBlocked);
             return;
         }
         String token = confirmations.prepare(session, request.action(), target);
@@ -2275,7 +2297,10 @@ if (app.brand.externalControl())
             ForegroundLaunchPolicy.Readiness readiness = ForegroundLaunchPolicy.checkReadiness(
                     foregroundLaunch, app.widgets.isScreenInteractive(), app.widgets.isKeyguardLocked());
             if (ForegroundLaunchPolicy.shouldBlock(readiness)) {
-                return new DispatchResult("blocked", ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp()));
+                String hint = authorized.entry() == LegacyEntry.WEAR
+                        ? ForegroundLaunchPolicy.wearBlockedHint(readiness, externalCarApp())
+                        : ForegroundLaunchPolicy.blockedHint(readiness, externalCarApp());
+                return new DispatchResult("blocked", hint);
             }
             foregroundWakeAttempt = ForegroundLaunchPolicy.needsWakeAttempt(readiness);
         } else if (perActionOfficialConfirm) {
