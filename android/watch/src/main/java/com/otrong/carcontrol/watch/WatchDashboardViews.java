@@ -187,6 +187,10 @@ final class WatchDashboardViews {
     private boolean showSettings = true;
     private boolean lastHasCarBitmap;
     private JSONObject lastDialConfig;
+    private JSONObject lastVehicleJson;
+    private boolean lastTwoWheel;
+    private WatchCircularRingSpec.CachedPercentages lastRingPercentages;
+    private WatchCircularRingSpec.Spec outerRingSpec = WatchCircularRingSpec.Spec.DISABLED;
     private GridState lastGridState;
 
     private FrameLayout watchRoot;
@@ -262,6 +266,9 @@ final class WatchDashboardViews {
     private View vehicleMotionDot;
     private TextView vehicleMotionView;
     private ImageView carImageView;
+    private LinearLayout orbitalDockRow;
+    private ImageView nextPageChevronView;
+    private WatchCircularRingView circularRingView;
     private LinearLayout controlsPageView;
     private TextView controlsRefreshView;
     private TextView controlsSettingsLabel;
@@ -478,6 +485,7 @@ final class WatchDashboardViews {
                 renderGrid(lastGridState);
             }
         }
+        refreshCircularOuterRingAndLayout();
     }
 
     void showCarBitmap(Bitmap bitmap) {
@@ -565,6 +573,7 @@ final class WatchDashboardViews {
         if (homePager != null) homePager.setVisibility(twoPage ? View.VISIBLE : View.GONE);
         if (pagerDots != null) pagerDots.setVisibility(twoPage ? View.VISIBLE : View.GONE);
         if (singlePage != null) singlePage.setVisibility(twoPage ? View.GONE : View.VISIBLE);
+        updateCircularRingVisibility();
         host.onNavigationStateChanged();
     }
 
@@ -577,6 +586,17 @@ final class WatchDashboardViews {
     }
 
     VehicleDisplayResult applyVehicle(JSONObject vehicle, boolean cached, boolean optionalStatusBrand, JSONObject dial, boolean twoWheel) {
+        this.lastVehicleJson = vehicle;
+        this.lastTwoWheel = twoWheel;
+        WatchCircularRingSpec.CachedPercentages freshPct = WatchCircularRingSpec.deriveFromVehicleJson(
+                dial,
+                dial == null ? WatchCircularRingSpec.RingStyle.NONE
+                        : WatchCircularRingSpec.RingStyle.fromId(dial.optString("ring", "none")),
+                vehicle,
+                twoWheel);
+        if (freshPct != null) {
+            this.lastRingPercentages = freshPct;
+        }
         applyDial(dial);
         boolean ready = WatchProtocol.hasVehicleData(vehicle);
         String hero = WatchProtocol.heroDisplay(vehicle, dial);
@@ -778,6 +798,7 @@ final class WatchDashboardViews {
         cancelActiveHold();
         if (gridContainer != null) renderControlRows(gridContainer, emptyView, false, state);
         if (singleGridContainer != null) renderControlRows(singleGridContainer, singleEmptyView, true, state);
+        renderOrbitalDockRow(state);
     }
 
     private void renderControlRows(LinearLayout targetGrid, TextView targetEmpty,
@@ -1390,6 +1411,7 @@ final class WatchDashboardViews {
         homePager.addView(buildControlsPage());
         homePager.setOnPageChangeListener(page -> {
             updatePagerDots(page);
+            updateCircularRingVisibility();
             host.onNavigationStateChanged();
         });
         homePager.setOnCrownHapticListener(host::onCrownHaptic);
@@ -1415,6 +1437,17 @@ final class WatchDashboardViews {
 
         singlePage = buildSinglePage();
         homeShell.addView(singlePage, new FrameLayout.LayoutParams(-1, -1));
+        if (roundScreen) {
+            circularRingView = new WatchCircularRingView(activity);
+            circularRingView.setVisibility(View.GONE);
+            circularRingView.setOnAmbientChangedListener(() -> {
+                if (themeBackdrop != null) {
+                    themeBackdrop.setAlpha(circularRingView.isAmbientMode() ? 0.18f : 1.0f);
+                }
+                updateCircularRingVisibility();
+            });
+            homeShell.addView(circularRingView, new FrameLayout.LayoutParams(-1, -1));
+        }
         showCarBitmap(null);
         applyShellMode();
 
@@ -1748,7 +1781,20 @@ final class WatchDashboardViews {
         LinearLayout.LayoutParams motionParams = new LinearLayout.LayoutParams(-2, u(25, 24));
         motionParams.bottomMargin = r(6);
         page.addView(buildHomeStatus(), motionParams);
+
+        if (roundScreen) {
+            orbitalDockRow = new LinearLayout(activity);
+            orbitalDockRow.setOrientation(LinearLayout.HORIZONTAL);
+            orbitalDockRow.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+            orbitalDockRow.setClipToPadding(false);
+            orbitalDockRow.setVisibility(View.GONE);
+            LinearLayout.LayoutParams dockParams = new LinearLayout.LayoutParams(-1, -2);
+            dockParams.bottomMargin = u(10, 8);
+            page.addView(orbitalDockRow, dockParams);
+        }
+
         ImageView nextPage = new ImageView(activity);
+        nextPageChevronView = nextPage;
         nextPage.setImageBitmap(assetCache.assetBitmap("chevron-down.png"));
         nextPage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         nextPage.setPadding(r(15), r(9), r(15), r(9));
@@ -2085,6 +2131,167 @@ final class WatchDashboardViews {
 
     private int u(int round336, int rectDp) {
         return uiScale.px(round336, rectDp);
+    }
+
+    private void refreshCircularOuterRingAndLayout() {
+        if (!roundScreen) return;
+        WatchCircularRingSpec.Spec resolved = WatchCircularRingSpec.resolve(
+                true, lastDialConfig, lastVehicleJson, lastTwoWheel, lastRingPercentages);
+        if (resolved.enabled()) {
+            lastRingPercentages = resolved.toCachedPercentages();
+        }
+        boolean prevOrbital = outerRingSpec.isOrbitalDock();
+        outerRingSpec = resolved;
+
+        if (circularRingView != null) {
+            circularRingView.updateSpec(outerRingSpec, themeStyles.isDay());
+        }
+        if (mileagePage != null) {
+            boolean ringOn = outerRingSpec.enabled();
+            int sidePad = u(ringOn ? 24 : 14, narrowScreen ? 9 : 14);
+            int topPad = u(ringOn ? 32 : 26, 27);
+            int botPad = u(ringOn ? 14 : 8, 11);
+            if (mileagePage.getPaddingLeft() != sidePad
+                    || mileagePage.getPaddingTop() != topPad
+                    || mileagePage.getPaddingBottom() != botPad) {
+                mileagePage.setPadding(sidePad, topPad, sidePad, botPad);
+            }
+        }
+        if (singlePage != null) {
+            boolean ringOn = outerRingSpec.enabled();
+            int sidePad = u(ringOn ? 34 : 28, 12);
+            int topPad = u(ringOn ? 22 : 15, 12);
+            int botPad = u(ringOn ? 20 : 12, 12);
+            if (singlePage.getPaddingLeft() != sidePad
+                    || singlePage.getPaddingTop() != topPad
+                    || singlePage.getPaddingBottom() != botPad) {
+                singlePage.setPadding(sidePad, topPad, sidePad, botPad);
+            }
+        }
+        if (carImageView != null) {
+            boolean hideCarForOrbital = outerRingSpec.isOrbitalDock();
+            carImageView.setVisibility((lastHasCarBitmap && !hideCarForOrbital) ? View.VISIBLE : View.GONE);
+        }
+        if (nextPageChevronView != null) {
+            boolean hideChevron = outerRingSpec.isOrbitalDock()
+                    || (outerRingSpec.enabled() && !outerRingSpec.bottomBadgeText().isEmpty());
+            nextPageChevronView.setVisibility(hideChevron ? View.GONE : View.VISIBLE);
+        }
+        if (pagerDots != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pagerDots.getLayoutParams();
+            int wantedEnd = u(outerRingSpec.enabled() ? 18 : 11, 10);
+            if (lp != null && lp.getMarginEnd() != wantedEnd) {
+                lp.setMarginEnd(wantedEnd);
+                pagerDots.setLayoutParams(lp);
+            }
+        }
+        if (prevOrbital != outerRingSpec.isOrbitalDock() || outerRingSpec.isOrbitalDock()) {
+            renderOrbitalDockRow(lastGridState);
+        }
+        updateCircularRingVisibility();
+    }
+
+    private void updateCircularRingVisibility() {
+        if (circularRingView == null) return;
+        if (!outerRingSpec.enabled()) {
+            circularRingView.setVisibility(View.GONE);
+            return;
+        }
+        boolean showOnActivePage = !useTwoPageShell()
+                || currentPage() == 0
+                || circularRingView.isAmbientMode();
+        circularRingView.setVisibility(showOnActivePage ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderOrbitalDockRow(GridState state) {
+        if (!roundScreen || orbitalDockRow == null) return;
+        orbitalDockRow.removeAllViews();
+        if (!outerRingSpec.isOrbitalDock()
+                || state == null
+                || !state.compatibilityNotice().isEmpty()
+                || state.mapped().isEmpty()) {
+            orbitalDockRow.setVisibility(View.GONE);
+            return;
+        }
+        List<String> mapped = state.mapped();
+        int count = Math.min(WatchCircularRingSpec.MAX_ORBITAL_DOCK_BUTTONS, mapped.size());
+        int[] lifts336 = WatchCircularRingSpec.orbitalButtonBottomLift336(count);
+        int orbDiameter = u(count >= 4 ? 46 : 52, 42);
+        int iconSize = u(count >= 4 ? 24 : 28, 22);
+        int gap = u(count >= 4 ? 8 : 12, 8);
+        boolean day = themeStyles.isDay();
+
+        for (int i = 0; i < count; i++) {
+            String action = mapped.get(i);
+            boolean isAvailable = state.available().contains(action);
+            String direction = state.controlDirections().get(action);
+            boolean dedicatedUnlock = mapped.contains("unlock");
+            boolean isActive = WatchProtocol.isActionActive(
+                    action, direction, isAvailable, dedicatedUnlock, state.lockUnlocked());
+            boolean lynk = action.startsWith("lynk_");
+            String label = WatchProtocol.displayControlLabel(
+                    state.lynkControlLabels(), state.controlStates(), action, direction);
+            boolean unverified = lynk && WatchProtocol.LYNK_UNVERIFIED.equals(label);
+
+            int fill = isAvailable
+                    ? (isActive
+                        ? (day ? 0xE0256FF0 : 0xCC1E64E8)
+                        : (day ? 0xCCF0F6FC : 0xCC1B2B42))
+                    : (day ? 0x80DCE6F0 : 0x88111B29);
+
+            FrameLayout orbBtn = new FrameLayout(activity);
+            GradientDrawable oval = new GradientDrawable();
+            oval.setShape(GradientDrawable.OVAL);
+            oval.setColor(fill);
+            oval.setStroke(Math.max(1, r(1)), isActive ? 0x998AB8FF : 0x448EA6C5);
+            orbBtn.setBackground(oval);
+            orbBtn.setContentDescription(label);
+
+            GradientDrawable sweepBase = new GradientDrawable();
+            sweepBase.setShape(GradientDrawable.OVAL);
+            sweepBase.setColor(day ? 0x48127A68 : 0x529EE9CE);
+            ClipDrawable cardFill = new ClipDrawable(sweepBase, Gravity.BOTTOM, ClipDrawable.VERTICAL);
+            cardFill.setLevel(0);
+            View sweepView = new View(activity);
+            sweepView.setBackground(cardFill);
+            sweepView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            orbBtn.addView(sweepView, new FrameLayout.LayoutParams(-1, -1));
+
+            ImageView icon = new ImageView(activity);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            Bitmap syncedIcon = unverified ? null : assetCache.controlIconBitmap(state.brand(), action);
+            if (syncedIcon != null) {
+                icon.setTag(Boolean.TRUE);
+                icon.clearColorFilter();
+                icon.setImageBitmap(syncedIcon);
+            } else {
+                icon.setTag(Boolean.FALSE);
+                icon.setImageBitmap(assetCache.assetBitmap(
+                        WatchProtocol.iconAsset(action, direction, label, dedicatedUnlock)));
+                tintIcon(icon);
+            }
+            icon.setAlpha(isAvailable ? 1f : 0.58f);
+            orbBtn.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+
+            View dummyBarTrack = new View(activity);
+            dummyBarTrack.setVisibility(View.GONE);
+            ClipDrawable dummyBarFill = new ClipDrawable(
+                    rounded(MINT, 2), Gravity.START, ClipDrawable.HORIZONTAL);
+
+            if (WatchProtocol.blocksControl(state.lynkControlLabels(), state.controlStates(), action)) {
+                orbBtn.setEnabled(false);
+            } else if (!state.longPressMode()) {
+                orbBtn.setOnClickListener(v -> host.onSelectAction(action, false));
+            } else {
+                bindLongPressGesture(orbBtn, action, cardFill, dummyBarFill, dummyBarTrack, null);
+            }
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(orbDiameter, orbDiameter);
+            if (i > 0) lp.setMarginStart(gap);
+            lp.bottomMargin = i < lifts336.length ? u(lifts336[i], 0) : 0;
+            orbitalDockRow.addView(orbBtn, lp);
+        }
+        orbitalDockRow.setVisibility(View.VISIBLE);
     }
 
     private int r(int value) {
