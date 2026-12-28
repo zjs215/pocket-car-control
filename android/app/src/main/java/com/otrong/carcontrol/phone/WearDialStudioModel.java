@@ -11,18 +11,19 @@ import java.util.Set;
  *
  * <p>Centralizes top-level {@link StudioScope} ({@code 手机座舱} | {@code 穿戴表盘} | {@code 妙享背屏})
  * separation, 2nd-tier {@link StudioTab} ({@code 画面与读数} | {@code 按键与车名}) progressive card
- * filtering, auto-matched wearable bezel routing, side-by-side dual-screen wearable preview
- * compilation ({@code 第 1 屏 · 车况主屏} + {@code 第 2 屏 · 车控副屏}), circular watch outer-ring
- * battery/fuel schemes ({@code 270° 星环} / {@code 左右双弧} / {@code 360° 刻度极简环岛}) &amp; 3-state
- * rehearsal, interactive canvas hotspot targeting, Screen 1 / Screen 2 control-slot visual
- * grouping, preset matching, custom-car-image protection, two-wheel/four-wheel metric filtering,
- * Lynk unverified-slot sanitization, and honest wearable session sync receipts.
+ * filtering, auto-matched 4-form-factor wearable bezel routing ({@code 圆表 / 方表 / 窄矩手环 / 胶囊手环}),
+ * side-by-side dual-screen wearable preview compilation ({@code 第 1 屏 · 车况主屏} + {@code 第 2 屏 · 车控副屏}),
+ * circular outer-ring / square G2 squircle halo / smart band twin-rail &amp; headlight crop schemes,
+ * 3-state rehearsal, interactive canvas hotspot targeting, preset matching, custom-car-image protection,
+ * two-wheel/four-wheel metric filtering, Lynk unverified-slot sanitization, and honest sync receipts.
  */
 final class WearDialStudioModel {
 
     static final String PHONE_TO_WEAR_SYNC_HINT = "车图、主指标与按键排序将同步应用至穿戴端";
     static final String INTERACTIVE_HOTSPOT_CAPTION = "轻点画面元素可快速跳转对应设置";
     static final int MAX_ORBITAL_DOCK_BUTTONS = 4;
+    static final int MAX_SQUARE_BENTO_BUTTONS = 4;
+    static final int MAX_SQUARE_HUD_DOCK_BUTTONS = 3;
 
     enum EntrySource {
         COCKPIT,
@@ -88,8 +89,8 @@ final class WearDialStudioModel {
         PHONE_COCKPIT("手机座舱"),
         ROUND("圆表"),
         SQUARE("方表"),
-        RECT("手环"),
-        CAPSULE("胶囊");
+        RECT("窄矩手环"),
+        CAPSULE("胶囊手环");
 
         final String label;
 
@@ -119,12 +120,16 @@ final class WearDialStudioModel {
                     if (lower.contains("胶囊")) {
                         return CAPSULE;
                     }
-                    if (lower.contains("手环") || lower.contains("band")) {
+                    if (lower.contains("窄矩")) {
                         return RECT;
+                    }
+                    if (lower.contains("手环") || lower.contains("band")) {
+                        return lower.contains("pro") ? RECT : CAPSULE;
                     }
                     if (lower.contains("方表")
                             || lower.contains("bip")
                             || lower.contains("active 2 square")
+                            || lower.contains("watch square")
                             || lower.contains("watch gt")
                             || lower.contains("redmi watch")) {
                         return SQUARE;
@@ -270,8 +275,8 @@ final class WearDialStudioModel {
             return "按住右侧把手拖动排序：手机原生座舱按此顺序全量展示，前 5 项同步至穿戴表盘。";
         }
         if (twoPage && quickCap > 0) {
-            return "按住右侧把手拖动排序：环岛圆表模式下，前 " + quickCap
-                    + " 项在「第 1 屏 · 环岛圆钮」支持盲操，前 5 项同步展示于「第 2 屏 · 控车副屏」。";
+            return "按住右侧把手拖动排序：首屏快捷模式下，前 " + quickCap
+                    + " 项在「第 1 屏」支持一屏盲操，前 5 项同步展示于「第 2 屏 · 控车副屏」。";
         }
         if (twoPage) {
             return "按住右侧把手拖动排序：穿戴双屏模式下，前 5 项展示在「第 2 屏 · 控车副屏」，手机座舱同步全量展示。";
@@ -305,15 +310,10 @@ final class WearDialStudioModel {
             boolean showBars) {
         return firstScreenQuickSlotCapacity(
                 bezel, twoPageLayout, showCar, showBars,
-                WearDialConfig.RingStyle.NONE, WearDialConfig.RoundLayout.CLASSIC_STACK);
+                WearDialConfig.RingStyle.NONE, WearDialConfig.RoundLayout.CLASSIC_STACK,
+                WearDialConfig.SquareLayout.CLASSIC);
     }
 
-    /**
-     * Computes how many quick-action buttons fit on Wearable Screen 1 above the fold.
-     * When {@link WearDialConfig.RoundLayout#ORBITAL_DOCK} is active on a {@link PreviewFrame#ROUND}
-     * watch, Screen 1 always exposes up to {@code 4} lower-arc orbital circular buttons for blind
-     * wrist operation even when two-page paging is active.
-     */
     static int firstScreenQuickSlotCapacity(
             PreviewFrame bezel,
             boolean twoPageLayout,
@@ -321,10 +321,32 @@ final class WearDialStudioModel {
             boolean showBars,
             WearDialConfig.RingStyle ringStyle,
             WearDialConfig.RoundLayout roundLayout) {
+        return firstScreenQuickSlotCapacity(
+                bezel, twoPageLayout, showCar, showBars, ringStyle, roundLayout,
+                WearDialConfig.SquareLayout.CLASSIC);
+    }
+
+    /**
+     * Computes how many quick-action buttons fit on Wearable Screen 1 above the fold.
+     */
+    static int firstScreenQuickSlotCapacity(
+            PreviewFrame bezel,
+            boolean twoPageLayout,
+            boolean showCar,
+            boolean showBars,
+            WearDialConfig.RingStyle ringStyle,
+            WearDialConfig.RoundLayout roundLayout,
+            WearDialConfig.SquareLayout squareLayout) {
         PreviewFrame target = (bezel == null || bezel == PreviewFrame.PHONE_COCKPIT)
                 ? PreviewFrame.RECT : bezel;
         if (target == PreviewFrame.ROUND && roundLayout == WearDialConfig.RoundLayout.ORBITAL_DOCK) {
             return MAX_ORBITAL_DOCK_BUTTONS;
+        }
+        if (target == PreviewFrame.SQUARE && squareLayout == WearDialConfig.SquareLayout.BENTO_2X2) {
+            return MAX_SQUARE_BENTO_BUTTONS;
+        }
+        if (target == PreviewFrame.SQUARE && squareLayout == WearDialConfig.SquareLayout.HUD_DOCK) {
+            return MAX_SQUARE_HUD_DOCK_BUTTONS;
         }
         if (twoPageLayout) {
             return 0;
@@ -366,7 +388,9 @@ final class WearDialStudioModel {
         return compileDualScreenPreviewSpec(
                 brand, order, hiddenIds, customLabels, liveControls,
                 deviceMode, bezel, bandTwoPage, showCar, showBars,
-                WearDialConfig.RingStyle.NONE, WearDialConfig.RoundLayout.CLASSIC_STACK);
+                WearDialConfig.RingStyle.NONE, WearDialConfig.RoundLayout.CLASSIC_STACK,
+                WearDialConfig.SquareStyle.NONE, WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE, WearDialConfig.BandCarView.STANDARD);
     }
 
     static DualScreenPreviewSpec compileDualScreenPreviewSpec(
@@ -382,12 +406,46 @@ final class WearDialStudioModel {
             boolean showBars,
             WearDialConfig.RingStyle ringStyle,
             WearDialConfig.RoundLayout roundLayout) {
+        return compileDualScreenPreviewSpec(
+                brand, order, hiddenIds, customLabels, liveControls,
+                deviceMode, bezel, bandTwoPage, showCar, showBars,
+                ringStyle, roundLayout,
+                WearDialConfig.SquareStyle.NONE, WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE, WearDialConfig.BandCarView.STANDARD);
+    }
+
+    static DualScreenPreviewSpec compileDualScreenPreviewSpec(
+            BrandConfig brand,
+            List<CarAction> order,
+            Set<String> hiddenIds,
+            Map<String, String> customLabels,
+            Map<CarAction, BrandAdapter.Control> liveControls,
+            WearDeviceMode deviceMode,
+            PreviewFrame bezel,
+            boolean bandTwoPage,
+            boolean showCar,
+            boolean showBars,
+            WearDialConfig.RingStyle ringStyle,
+            WearDialConfig.RoundLayout roundLayout,
+            WearDialConfig.SquareStyle squareStyle,
+            WearDialConfig.SquareLayout squareLayout,
+            WearDialConfig.BandStyle bandStyle,
+            WearDialConfig.BandCarView bandCarView) {
         PreviewFrame safeBezel = (bezel == null || bezel == PreviewFrame.PHONE_COCKPIT)
                 ? PreviewFrame.RECT : bezel;
         WearDialConfig.RingStyle safeRing = ringStyle == null
                 ? WearDialConfig.RingStyle.NONE : ringStyle;
         WearDialConfig.RoundLayout safeLayout = roundLayout == null
                 ? WearDialConfig.RoundLayout.CLASSIC_STACK : roundLayout;
+        WearDialConfig.SquareStyle safeSqStyle = squareStyle == null
+                ? WearDialConfig.SquareStyle.NONE : squareStyle;
+        WearDialConfig.SquareLayout safeSqLayout = squareLayout == null
+                ? WearDialConfig.SquareLayout.CLASSIC : squareLayout;
+        WearDialConfig.BandStyle safeBandStyle = bandStyle == null
+                ? WearDialConfig.BandStyle.NONE : bandStyle;
+        WearDialConfig.BandCarView safeBandCar = bandCarView == null
+                ? WearDialConfig.BandCarView.STANDARD : bandCarView;
+
         boolean twoPage = effectiveWearTwoPageLayout(deviceMode, safeBezel, bandTwoPage);
         List<String> fullWearButtons = buildWearableScreenButtonLabels(
                 brand,
@@ -397,6 +455,7 @@ final class WearDialStudioModel {
                 liveControls,
                 safeBezel == PreviewFrame.CAPSULE ? MAX_CAPSULE_TWO_PAGE_BUTTONS : WearDialConfig.MAX_HOME_SLOTS);
 
+        // 1. Round Watch Orbital Dock
         boolean roundOrbital = safeBezel == PreviewFrame.ROUND
                 && safeLayout == WearDialConfig.RoundLayout.ORBITAL_DOCK;
         if (roundOrbital) {
@@ -424,20 +483,62 @@ final class WearDialStudioModel {
                     rest);
         }
 
-        String ringPrefix = (safeBezel == PreviewFrame.ROUND && safeRing.isEnabled())
-                ? (safeRing.shortLabel + "外圈 · ")
-                : "";
+        // 2. Square Watch 2x2 Frosted Bento or Panoramic HUD Dock
+        if (safeBezel == PreviewFrame.SQUARE && safeSqLayout != WearDialConfig.SquareLayout.CLASSIC) {
+            int cap = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
+                    ? MAX_SQUARE_BENTO_BUTTONS : MAX_SQUARE_HUD_DOCK_BUTTONS;
+            int shown = Math.min(cap, fullWearButtons.size());
+            List<String> sqQuick = List.copyOf(fullWearButtons.subList(0, shown));
+            String sqPrefix = safeSqStyle.isEnabled() ? (safeSqStyle.shortLabel + " · ") : "";
+            String s1Title = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
+                    ? "第 1 屏 · 毛玻璃方格"
+                    : "第 1 屏 · 全景 HUD";
+            String caption = safeSqLayout == WearDialConfig.SquareLayout.BENTO_2X2
+                    ? (sqPrefix + "2×2 毛玻璃方格 · 首屏车况与四键直控同屏触达")
+                    : (sqPrefix + "全景车图 HUD · 居中大车图配底部快捷控车坞");
+            return new DualScreenPreviewSpec(
+                    twoPage,
+                    s1Title,
+                    twoPage ? "第 2 屏 · 车控副屏" : "第 2 屏 · 下滑控车",
+                    caption,
+                    sqQuick,
+                    fullWearButtons);
+        }
+
+        // 3. Form-factor gauge caption prefix
+        String stylePrefix = "";
+        if (safeBezel == PreviewFrame.ROUND && safeRing.isEnabled()) {
+            stylePrefix = safeRing.shortLabel + "外圈 · ";
+        } else if (safeBezel == PreviewFrame.SQUARE && safeSqStyle.isEnabled()) {
+            stylePrefix = safeSqStyle.shortLabel + " · ";
+        } else if (safeBezel == PreviewFrame.RECT || safeBezel == PreviewFrame.CAPSULE) {
+            List<String> bandTags = new ArrayList<>(2);
+            if (safeBandStyle.isEnabled()) bandTags.add(safeBandStyle.shortLabel);
+            if (safeBandCar != WearDialConfig.BandCarView.STANDARD && showCar) {
+                bandTags.add(safeBandCar.shortLabel);
+            }
+            if (!bandTags.isEmpty()) {
+                stylePrefix = String.join(" · ", bandTags) + " · ";
+            }
+        }
+
         if (twoPage) {
+            String s1Title = (safeBezel == PreviewFrame.CAPSULE && safeBandStyle == WearDialConfig.BandStyle.SIDE_PILLAR)
+                    ? "第 1 屏 · 液态立柱"
+                    : ((safeBezel == PreviewFrame.CAPSULE && safeBandCar == WearDialConfig.BandCarView.HEADLIGHT_CROP && showCar)
+                    ? "第 1 屏 · 前脸特写"
+                    : "第 1 屏 · 车况主屏");
             return new DualScreenPreviewSpec(
                     true,
-                    "第 1 屏 · 车况主屏",
+                    s1Title,
                     "第 2 屏 · 车控副屏",
-                    ringPrefix + "双屏分页 · 上下滑动切换车况与车控",
+                    stylePrefix + "双屏分页 · 上下滑动切换车况与车控",
                     List.of(),
                     fullWearButtons);
         }
 
-        int quickCap = firstScreenQuickSlotCapacity(safeBezel, false, showCar, showBars, safeRing, safeLayout);
+        int quickCap = firstScreenQuickSlotCapacity(
+                safeBezel, false, showCar, showBars, safeRing, safeLayout, safeSqLayout);
         int splitIndex = Math.min(quickCap, fullWearButtons.size());
         List<String> screen1Quick = List.copyOf(fullWearButtons.subList(0, splitIndex));
         List<String> screen2Controls = splitIndex < fullWearButtons.size()
@@ -447,7 +548,7 @@ final class WearDialStudioModel {
                 false,
                 "第 1 屏 · 首屏快捷",
                 "第 2 屏 · 下滑控车",
-                ringPrefix + "单屏滚动 · 首屏看车况与快捷，下滑展开副屏按键",
+                stylePrefix + "单屏滚动 · 首屏看车况与快捷，下滑展开副屏按键",
                 screen1Quick,
                 screen2Controls);
     }
@@ -498,6 +599,37 @@ final class WearDialStudioModel {
         return List.copyOf(labels);
     }
 
+    static List<WearDialConfig.Preset> formFactorPresetsForBezel(PreviewFrame bezel) {
+        PreviewFrame safe = bezel == null ? PreviewFrame.ROUND : bezel;
+        return switch (safe) {
+            case SQUARE -> WearDialConfig.Preset.squareWatchPresets();
+            case RECT, CAPSULE -> WearDialConfig.Preset.smartBandPresets();
+            case ROUND, PHONE_COCKPIT -> WearDialConfig.Preset.circularOuterRingPresets();
+        };
+    }
+
+    static String formFactorPresetSectionTitle(PreviewFrame bezel) {
+        PreviewFrame safe = bezel == null ? PreviewFrame.ROUND : bezel;
+        return switch (safe) {
+            case SQUARE -> "方表流光一键方案";
+            case RECT, CAPSULE -> "手环光轨一键方案";
+            case ROUND, PHONE_COCKPIT -> "圆表外圈一键方案";
+        };
+    }
+
+    static PreviewFrame targetBezelForPreset(WearDialConfig.Preset preset, PreviewFrame currentBezel) {
+        if (preset == null) {
+            return currentBezel == null ? PreviewFrame.ROUND : currentBezel;
+        }
+        return switch (preset.group) {
+            case ROUND -> PreviewFrame.ROUND;
+            case SQUARE -> PreviewFrame.SQUARE;
+            case RECT_BAND -> PreviewFrame.RECT;
+            case CAPSULE_BAND -> PreviewFrame.CAPSULE;
+            case UNIVERSAL -> currentBezel == null ? PreviewFrame.ROUND : currentBezel;
+        };
+    }
+
     static WearDialConfig.Preset matchingPreset(
             WearDialConfig.TextScale scale,
             WearDialConfig.CarMode carMode,
@@ -509,13 +641,14 @@ final class WearDialStudioModel {
                 scale, carMode, heroMetric, showBars, showTitle, minimalMeta,
                 WearDialConfig.RingStyle.NONE,
                 WearDialConfig.RingMetric.AUTO,
-                WearDialConfig.RoundLayout.CLASSIC_STACK);
+                WearDialConfig.RoundLayout.CLASSIC_STACK,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandCarView.STANDARD,
+                PreviewFrame.ROUND);
     }
 
-    /**
-     * Resolves which {@link WearDialConfig.Preset} matches the current draft parameters, or
-     * {@code null} when the user has customized an arbitrary combination.
-     */
     static WearDialConfig.Preset matchingPreset(
             WearDialConfig.TextScale scale,
             WearDialConfig.CarMode carMode,
@@ -526,19 +659,58 @@ final class WearDialStudioModel {
             WearDialConfig.RingStyle ringStyle,
             WearDialConfig.RingMetric ringMetric,
             WearDialConfig.RoundLayout roundLayout) {
+        return matchingPreset(
+                scale, carMode, heroMetric, showBars, showTitle, minimalMeta,
+                ringStyle, ringMetric, roundLayout,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandCarView.STANDARD,
+                PreviewFrame.ROUND);
+    }
+
+    /**
+     * Resolves which {@link WearDialConfig.Preset} matches the current draft parameters under the
+     * active {@link PreviewFrame}, or {@code null} when the user has customized an arbitrary combination.
+     */
+    static WearDialConfig.Preset matchingPreset(
+            WearDialConfig.TextScale scale,
+            WearDialConfig.CarMode carMode,
+            WearDialConfig.HeroMetric heroMetric,
+            boolean showBars,
+            boolean showTitle,
+            boolean minimalMeta,
+            WearDialConfig.RingStyle ringStyle,
+            WearDialConfig.RingMetric ringMetric,
+            WearDialConfig.RoundLayout roundLayout,
+            WearDialConfig.SquareStyle squareStyle,
+            WearDialConfig.SquareLayout squareLayout,
+            WearDialConfig.BandStyle bandStyle,
+            WearDialConfig.BandCarView bandCarView,
+            PreviewFrame bezel) {
         WearDialConfig.TextScale s = scale == null ? WearDialConfig.TextScale.MEDIUM : scale;
         WearDialConfig.CarMode car = carMode == null ? WearDialConfig.CarMode.AUTO : carMode;
         WearDialConfig.HeroMetric hero = heroMetric == null ? WearDialConfig.HeroMetric.AUTO : heroMetric;
         WearDialConfig.RingStyle ring = ringStyle == null ? WearDialConfig.RingStyle.NONE : ringStyle;
         WearDialConfig.RingMetric rMetric = ringMetric == null ? WearDialConfig.RingMetric.AUTO : ringMetric;
         WearDialConfig.RoundLayout rLayout = roundLayout == null ? WearDialConfig.RoundLayout.CLASSIC_STACK : roundLayout;
+        WearDialConfig.SquareStyle sqStyle = squareStyle == null ? WearDialConfig.SquareStyle.NONE : squareStyle;
+        WearDialConfig.SquareLayout sqLayout = squareLayout == null ? WearDialConfig.SquareLayout.CLASSIC : squareLayout;
+        WearDialConfig.BandStyle bdStyle = bandStyle == null ? WearDialConfig.BandStyle.NONE : bandStyle;
+        WearDialConfig.BandCarView bdCar = bandCarView == null ? WearDialConfig.BandCarView.STANDARD : bandCarView;
+        PreviewFrame activeBezel = bezel == null ? PreviewFrame.ROUND : bezel;
 
         if (hero != WearDialConfig.HeroMetric.AUTO) {
             return null;
         }
-        if (ring == WearDialConfig.RingStyle.NONE
+        boolean noFormSpecials = ring == WearDialConfig.RingStyle.NONE
                 && rMetric == WearDialConfig.RingMetric.AUTO
-                && rLayout == WearDialConfig.RoundLayout.CLASSIC_STACK) {
+                && rLayout == WearDialConfig.RoundLayout.CLASSIC_STACK
+                && sqStyle == WearDialConfig.SquareStyle.NONE
+                && sqLayout == WearDialConfig.SquareLayout.CLASSIC
+                && bdStyle == WearDialConfig.BandStyle.NONE
+                && bdCar == WearDialConfig.BandCarView.STANDARD;
+        if (noFormSpecials) {
             if (s == WearDialConfig.TextScale.MEDIUM && !car.disablesCarImage() && showBars && showTitle && !minimalMeta) {
                 return WearDialConfig.Preset.CLASSIC;
             }
@@ -550,6 +722,58 @@ final class WearDialStudioModel {
             }
             return null;
         }
+
+        if (activeBezel == PreviewFrame.SQUARE) {
+            if (sqStyle == WearDialConfig.SquareStyle.SQUIRCLE_HALO
+                    && sqLayout == WearDialConfig.SquareLayout.BENTO_2X2
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.SQUIRCLE_BENTO;
+            }
+            if (sqStyle == WearDialConfig.SquareStyle.DUAL_RAIL
+                    && (rMetric == WearDialConfig.RingMetric.DUAL_ENERGY || rMetric == WearDialConfig.RingMetric.AUTO)
+                    && sqLayout == WearDialConfig.SquareLayout.HUD_DOCK
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.SQUARE_HUD;
+            }
+        }
+
+        if (activeBezel == PreviewFrame.RECT || activeBezel == PreviewFrame.CAPSULE) {
+            if (bdStyle == WearDialConfig.BandStyle.TWIN_RAIL
+                    && bdCar == WearDialConfig.BandCarView.STANDARD
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.PRO_TWIN_RAIL;
+            }
+            if (bdStyle == WearDialConfig.BandStyle.CROWN_ARC
+                    && bdCar == WearDialConfig.BandCarView.HEADLIGHT_CROP
+                    && s == WearDialConfig.TextScale.MEDIUM
+                    && !car.disablesCarImage()
+                    && !showBars
+                    && showTitle
+                    && !minimalMeta) {
+                return WearDialConfig.Preset.CAPSULE_HEADLIGHT;
+            }
+            if (bdStyle == WearDialConfig.BandStyle.SIDE_PILLAR
+                    && s == WearDialConfig.TextScale.LARGE
+                    && car == WearDialConfig.CarMode.OFF
+                    && !showBars
+                    && !showTitle
+                    && minimalMeta) {
+                return WearDialConfig.Preset.CAPSULE_PILLAR;
+            }
+        }
+
         if (ring == WearDialConfig.RingStyle.ARC_270
                 && rMetric == WearDialConfig.RingMetric.AUTO
                 && rLayout == WearDialConfig.RoundLayout.COCKPIT_CARD
@@ -585,9 +809,13 @@ final class WearDialStudioModel {
 
     static String presetStatusText(WearDialConfig.Preset matched) {
         if (matched == null) return "当前：自定义组合";
-        return matched.circularOuterRing
-                ? ("当前：" + matched.title + "（圆表外圈）")
-                : ("当前：" + matched.title);
+        return switch (matched.group) {
+            case ROUND -> "当前：" + matched.title + "（圆表外圈）";
+            case SQUARE -> "当前：" + matched.title + "（方表专属）";
+            case RECT_BAND -> "当前：" + matched.title + "（窄矩手环）";
+            case CAPSULE_BAND -> "当前：" + matched.title + "（胶囊手环）";
+            case UNIVERSAL -> "当前：" + matched.title;
+        };
     }
 
     static WearDialConfig.Snapshot applyPresetPreservingCustomCar(
@@ -614,7 +842,11 @@ final class WearDialStudioModel {
                             p.showSettings(),
                             p.ringStyle(),
                             p.ringMetric(),
-                            p.roundLayout()));
+                            p.roundLayout(),
+                            p.squareStyle(),
+                            p.squareLayout(),
+                            p.bandStyle(),
+                            p.bandCarView()));
         }
         return updated;
     }
@@ -654,7 +886,7 @@ final class WearDialStudioModel {
             return "默认关闭外圈（与现有正式版 100% 一致）；开启后圆形表盘最外侧渲染动态电量/油量环。";
         }
         if (bezel != null && bezel != PreviewFrame.ROUND && bezel != PreviewFrame.PHONE_COCKPIT) {
-            return "当前预览画框为「" + bezel.label + "」：外圈电量环仅在圆形表盘真机生效，方表/手环自动保持标准布局。";
+            return "当前预览画框为「" + bezel.label + "」：圆表外圈仅在圆形手表生效，方表与手环自动应用各自的专属样式。";
         }
         boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
         return switch (safeRing) {
@@ -667,6 +899,60 @@ final class WearDialStudioModel {
                     : "360° 精密 36 刻度电量环（Vela Lite 轻量圆表自动平滑降级为单环以保障内存余量）。";
             case NONE -> "";
         };
+    }
+
+    static String describeSquareDialHint(
+            WearDialConfig.SquareStyle squareStyle,
+            WearDialConfig.SquareLayout squareLayout,
+            VehicleType vehicleType) {
+        WearDialConfig.SquareStyle safeStyle = squareStyle == null ? WearDialConfig.SquareStyle.NONE : squareStyle;
+        WearDialConfig.SquareLayout safeLayout = squareLayout == null ? WearDialConfig.SquareLayout.CLASSIC : squareLayout;
+        if (!safeStyle.isEnabled() && safeLayout == WearDialConfig.SquareLayout.CLASSIC) {
+            return "默认关闭方表流光框（与现有正式版一致）；适配 REDMI Watch 5/6、vivo WATCH GT 与华米 Bip/Active 方表。";
+        }
+        boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
+        String stylePart = switch (safeStyle) {
+            case SQUIRCLE_HALO -> "澎湃 G2 超椭圆连续曲率能量环贴合方表四边，Wear OS 息屏自动降为 1.5dp 防烧屏细框；";
+            case DUAL_RAIL -> twoWheel
+                    ? "左右对称双侧能量立轨映射实时电量%，低电量自动切换琥珀预警色；"
+                    : "左翼翡翠绿纯电轨 + 右翼冰晶蓝燃油轨对称夹持，一眼读清增程/插混双能余量；";
+            case NONE -> "保持无外框清爽边缘；";
+        };
+        String layoutPart = switch (safeLayout) {
+            case BENTO_2X2 -> "内盘采用「上部车况 + 2×2 毛玻璃方格」首屏直控布局。";
+            case HUD_DOCK -> "内盘采用「居中全景大车图 + 底部 3 键 HUD 快捷坞」座舱布局。";
+            case CLASSIC -> "内盘保持经典上下分页/滚动座舱层次。";
+        };
+        return stylePart + layoutPart;
+    }
+
+    static String describeBandDialHint(
+            PreviewFrame bezel,
+            WearDialConfig.BandStyle bandStyle,
+            WearDialConfig.BandCarView bandCarView,
+            VehicleType vehicleType) {
+        WearDialConfig.BandStyle safeStyle = bandStyle == null ? WearDialConfig.BandStyle.NONE : bandStyle;
+        WearDialConfig.BandCarView safeCar = bandCarView == null ? WearDialConfig.BandCarView.STANDARD : bandCarView;
+        if (!safeStyle.isEnabled() && safeCar == WearDialConfig.BandCarView.STANDARD) {
+            return bezel == PreviewFrame.CAPSULE
+                    ? "默认标准胶囊布局；推荐开启「顶冠天际弧 + 前脸大灯特写」解决 192×490 窄屏整车缩成邮票的痛点。"
+                    : "默认标准窄矩布局；推荐开启「双翼能量侧轨」充分释放 336×480 手环 Pro 纵向视野。";
+        }
+        boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
+        String stylePart = switch (safeStyle) {
+            case TWIN_RAIL -> twoWheel
+                    ? "左右双翼纵向光轨自下而上同步映射电量%；"
+                    : "左右双翼纵向光轨（双能车型左电右油独立映射，纯电对称双轨）；";
+            case CROWN_ARC -> "顶部半圆表冠天际弧展示实时电量/快充态，零挤占横向宽度；";
+            case SIDE_PILLAR -> "纵向液态能量立柱搭配巨字竖排续航，抬腕 0.3 秒盲读且零车图蓝牙传输；";
+            case NONE -> "";
+        };
+        String carPart = switch (safeCar) {
+            case HEADLIGHT_CROP -> "车图自动裁切前 58% 前脸与日行灯特写并柔化尾缘，窄屏辨识度提升约 1.8 倍。";
+            case TOPDOWN_AERO -> "车图舞台叠加强对比流线导轨衬底，突出车身轮廓。";
+            case STANDARD -> "保持完整 3/4 整车比例展示。";
+        };
+        return stylePart + carPart;
     }
 
     static String carModeSegmentLabel(WearDialConfig.CarMode mode) {
@@ -836,9 +1122,6 @@ final class WearDialStudioModel {
         return sb.toString();
     }
 
-    /**
-     * Builds the real-time button labels rendered inside the pinned studio preview canvas.
-     */
     static List<String> buildPreviewButtonLabels(
             BrandConfig brand,
             List<CarAction> order,
@@ -872,6 +1155,10 @@ final class WearDialStudioModel {
                 WearDialConfig.RingStyle.NONE,
                 WearDialConfig.RingMetric.AUTO,
                 WearDialConfig.RoundLayout.CLASSIC_STACK,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandCarView.STANDARD,
                 draftOrder, defaultOrder, hiddenIds, customLabels);
     }
 
@@ -890,6 +1177,35 @@ final class WearDialStudioModel {
             List<CarAction> defaultOrder,
             Set<String> hiddenIds,
             Map<String, String> customLabels) {
+        return isDraftAtDefault(
+                scale, carMode, heroMetric, showBars, showTitle, minimalMeta, showSettings,
+                ringStyle, ringMetric, roundLayout,
+                WearDialConfig.SquareStyle.NONE,
+                WearDialConfig.SquareLayout.CLASSIC,
+                WearDialConfig.BandStyle.NONE,
+                WearDialConfig.BandCarView.STANDARD,
+                draftOrder, defaultOrder, hiddenIds, customLabels);
+    }
+
+    static boolean isDraftAtDefault(
+            WearDialConfig.TextScale scale,
+            WearDialConfig.CarMode carMode,
+            WearDialConfig.HeroMetric heroMetric,
+            boolean showBars,
+            boolean showTitle,
+            boolean minimalMeta,
+            boolean showSettings,
+            WearDialConfig.RingStyle ringStyle,
+            WearDialConfig.RingMetric ringMetric,
+            WearDialConfig.RoundLayout roundLayout,
+            WearDialConfig.SquareStyle squareStyle,
+            WearDialConfig.SquareLayout squareLayout,
+            WearDialConfig.BandStyle bandStyle,
+            WearDialConfig.BandCarView bandCarView,
+            List<CarAction> draftOrder,
+            List<CarAction> defaultOrder,
+            Set<String> hiddenIds,
+            Map<String, String> customLabels) {
         if (scale != WearDialConfig.TextScale.MEDIUM) return false;
         if (carMode != WearDialConfig.CarMode.AUTO) return false;
         if (heroMetric != WearDialConfig.HeroMetric.AUTO) return false;
@@ -897,6 +1213,10 @@ final class WearDialStudioModel {
         if (ringStyle != null && ringStyle != WearDialConfig.RingStyle.NONE) return false;
         if (ringMetric != null && ringMetric != WearDialConfig.RingMetric.AUTO) return false;
         if (roundLayout != null && roundLayout != WearDialConfig.RoundLayout.CLASSIC_STACK) return false;
+        if (squareStyle != null && squareStyle != WearDialConfig.SquareStyle.NONE) return false;
+        if (squareLayout != null && squareLayout != WearDialConfig.SquareLayout.CLASSIC) return false;
+        if (bandStyle != null && bandStyle != WearDialConfig.BandStyle.NONE) return false;
+        if (bandCarView != null && bandCarView != WearDialConfig.BandCarView.STANDARD) return false;
         if (hiddenIds != null && !hiddenIds.isEmpty()) return false;
         if (customLabels != null && !customLabels.isEmpty()) return false;
         if (draftOrder != null && defaultOrder != null && !draftOrder.equals(defaultOrder)) return false;
