@@ -22,6 +22,13 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:taskAffinity="" />
+        <activity
+            android:name=".ShortcutActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/WatchShortcutRelayTheme" />
         <!-- Preserve the launcher component used by earlier versions. -->
         <activity-alias
             android:name="com.garage.watchcontrol.WatchActivity"
@@ -31,6 +38,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name="com.garage.bandcontrol.LauncherIconMono"
@@ -42,6 +52,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name="com.garage.bandcontrol.LauncherIconCoral"
@@ -53,6 +66,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name="com.garage.bandcontrol.LauncherIconCobalt"
@@ -64,6 +80,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
     </application>
 </manifest>

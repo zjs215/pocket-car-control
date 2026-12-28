@@ -2,6 +2,7 @@ package com.otrong.carcontrol.watch;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -87,6 +88,10 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     private boolean hapticsEnabled = true;
     private String triggerMode = WatchProtocol.TRIGGER_DIALOG;
     private boolean pendingLongPress;
+    private boolean pendingFromShortcut;
+    private WatchShortcuts.SafetyTier pendingShortcutSafety = WatchShortcuts.SafetyTier.HIGH_SENSITIVITY;
+    private WatchShortcuts.ParsedRequest pendingShortcutRequest;
+    private long pendingShortcutDeadlineMs;
     private boolean twoPageMode = true;
     private String localTextScale = WatchProtocol.SCALE_AUTO;
     private Object backInvokedCallback;
@@ -163,6 +168,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     };
     private final Runnable confirmTimeoutTask = this::onConfirmTimeout;
     private final Runnable secondPulseTask = this::vibrateShort;
+    private final Runnable shortcutTimeoutTask = this::onShortcutWaitTimeout;
 
     private final WatchDashboardViews.Host dashboardHost = new WatchDashboardViews.Host() {
         @Override public void onRetryVehicle() { retryVehicle(); }
@@ -284,6 +290,13 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         assetCache.loadCachedControlIcons(brand);
         views.showCarBitmap(assetCache.loadCachedCarImage(brand, vehicleId));
         renderAll();
+        handleShortcutRelayIntent(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShortcutRelayIntent(intent);
     }
 
     @Override protected void onStart() {
@@ -610,6 +623,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         interruptedExecution |= pending != null && "execute".equals(pending.type());
         pending = null;
         pendingLongPress = false;
+        pendingFromShortcut = false;
+        pendingShortcutSafety = WatchShortcuts.SafetyTier.HIGH_SENSITIVITY;
+        clearPendingShortcutRequest();
         assetCache.pauseImageSync();
         handshakeComplete = false;
         linked = false;
@@ -912,6 +928,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         main.removeCallbacks(requestTimeoutTask);
         pending = null;
         pendingLongPress = false;
+        pendingFromShortcut = false;
+        pendingShortcutSafety = WatchShortcuts.SafetyTier.HIGH_SENSITIVITY;
     }
 
     private void receiveTriggerMode(JSONObject message) {
@@ -938,6 +956,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             features = list;
             compatibilityNotice = WatchProtocol.compatibilityMessage(reply, BuildConfig.VERSION_NAME);
             if (!compatibilityNotice.isEmpty()) {
+                clearPendingShortcutRequest();
                 modeLabel = "版本不符";
                 if (vehicleReady || settingsOpen) showToast(compatibilityNotice);
                 renderAll();
@@ -1097,6 +1116,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         receiveDial(reply.optJSONObject("dial"));
         boolean firstReply = !linked || !mode.equals(replyMode);
         boolean wasLongPress = pendingLongPress;
+        boolean wasFromShortcut = pendingFromShortcut;
+        WatchShortcuts.SafetyTier shortcutSafety = pendingShortcutSafety;
         clearPending();
         if ("status".equals(request.type())) recovery.statusReceived();
         linked = true;
@@ -1216,7 +1237,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             }
         }
         if ("status".equals(request.type())) statusOnly = false;
-        if ("status".equals(request.type()) && allowVoice && !voiceAction.isEmpty()
+        if ("status".equals(request.type()) && pendingShortcutRequest == null && allowVoice && !voiceAction.isEmpty()
                 && available.contains(voiceAction) && confirmTitle.isEmpty()) {
             selectAction(voiceAction);
             return;
@@ -1236,8 +1257,9 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             clearToast();
             confirmAction = request.action();
             confirmToken = token;
-            if (WatchProtocol.shouldAutoExecutePrepare(reply.opt("confirmationRequired"), wasLongPress, phoneConfirmation)) {
-                executeConfirmation(message, wasLongPress);
+            if (WatchShortcuts.shouldAutoExecutePrepare(reply.opt("confirmationRequired"),
+                    wasLongPress, wasFromShortcut, phoneConfirmation, shortcutSafety)) {
+                executeConfirmation(message, wasLongPress && !wasFromShortcut);
                 return;
             }
             confirmIconAsset = WatchProtocol.iconAsset(request.action(), directions.get(request.action()),
@@ -1280,6 +1302,12 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
         renderAll();
         if (assetCache.syncActionIconMetadata(brand, mapped, reply.optJSONObject("actionIcons"))) {
             renderGrid();
+        }
+        if ("status".equals(request.type()) && pendingShortcutRequest != null && dispatchPendingShortcutIfReady()) {
+            if (pending == null && confirmTitle.isEmpty()) {
+                schedulePoll();
+            }
+            return;
         }
         boolean statusReply = "status".equals(request.type()) || "refresh".equals(request.type())
                 || WatchProtocol.SWITCH_VEHICLE_FEATURE.equals(request.type())
@@ -1328,6 +1356,120 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             return false;
         }
         return true;
+    }
+
+    private void handleShortcutRelayIntent(Intent intent) {
+        if (intent == null) return;
+        String kind = intent.getStringExtra(WatchShortcuts.EXTRA_RELAY_KIND);
+        String target = intent.getStringExtra(WatchShortcuts.EXTRA_RELAY_TARGET);
+        boolean lockOnly = intent.getBooleanExtra(WatchShortcuts.EXTRA_RELAY_LOCK_ONLY, false);
+        String token = intent.getStringExtra(WatchShortcuts.EXTRA_RELAY_TOKEN);
+        intent.removeExtra(WatchShortcuts.EXTRA_RELAY_KIND);
+        intent.removeExtra(WatchShortcuts.EXTRA_RELAY_TARGET);
+        intent.removeExtra(WatchShortcuts.EXTRA_RELAY_LOCK_ONLY);
+        intent.removeExtra(WatchShortcuts.EXTRA_RELAY_TOKEN);
+
+        long now = SystemClock.elapsedRealtime();
+        WatchShortcuts.ParsedRequest parsed = WatchShortcuts.consumeRelayIntent(
+                kind, target, lockOnly, token, now);
+        if (parsed == null) return;
+
+        recordEvent("shortcut", null, parsed.kind() == WatchShortcuts.Kind.OPEN_CONTROLS
+                ? WatchShortcuts.RELAY_KIND_OPEN_CONTROLS
+                : (parsed.lockOnly() ? "lock_only" : parsed.targetAction()));
+        focusControlsPageForShortcut();
+        if (parsed.kind() == WatchShortcuts.Kind.OPEN_CONTROLS) {
+            clearPendingShortcutRequest();
+            return;
+        }
+        if (visible && (isBusy() || !confirmTitle.isEmpty() || !switchingVehicleId.isEmpty())) {
+            clearPendingShortcutRequest();
+            showToast("当前有车控操作进行中，请稍候");
+            vibrateFailure();
+            return;
+        }
+        pendingShortcutRequest = parsed;
+        pendingShortcutDeadlineMs = now + WatchShortcuts.WAIT_CONNECTION_TIMEOUT_MS;
+        main.removeCallbacks(shortcutTimeoutTask);
+        main.postDelayed(shortcutTimeoutTask, WatchShortcuts.WAIT_CONNECTION_TIMEOUT_MS);
+
+        if (visible && linked && handshakeComplete && client.isConnected()) {
+            if (pending != null && "status".equals(pending.type())) {
+                return;
+            }
+            dispatchPendingShortcutIfReady();
+        } else if (visible) {
+            ensureBluetoothAndConnect();
+        }
+    }
+
+    private void focusControlsPageForShortcut() {
+        if (views == null) return;
+        if (confirmTitle.isEmpty() && !isBusy()) {
+            boolean overlayClosed = vehiclePickerOpen || settingsOpen;
+            vehiclePickerOpen = false;
+            pickerOpenedFromSettings = false;
+            pickerFocusId = "";
+            settingsOpen = false;
+            gestureSettingsOverride = false;
+            if (overlayClosed) renderScreens();
+        }
+        if (views.useTwoPageShell()) {
+            views.setCurrentPage(1, visible);
+            updateBackInvokedCallback();
+        }
+    }
+
+    private boolean dispatchPendingShortcutIfReady() {
+        WatchShortcuts.ParsedRequest req = pendingShortcutRequest;
+        if (req == null) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (now > pendingShortcutDeadlineMs) {
+            clearPendingShortcutRequest();
+            return false;
+        }
+        if (!visible || !linked || !handshakeComplete || !client.isConnected()) {
+            return false;
+        }
+        clearPendingShortcutRequest();
+        focusControlsPageForShortcut();
+        if (isBusy() || !confirmTitle.isEmpty() || !switchingVehicleId.isEmpty()) {
+            showToast("当前有车控操作进行中，请稍候");
+            vibrateFailure();
+            return true;
+        }
+        WatchShortcuts.Resolution resolution = WatchShortcuts.resolveControlTarget(
+                req, brand, mapped, controlDirections, tapActions, lynkControlLabels, controlStates);
+        if (resolution.outcome() == WatchShortcuts.ResolutionOutcome.ALREADY_SATISFIED) {
+            showToast(resolution.notice());
+            vibrateShort();
+            return true;
+        }
+        if (resolution.outcome() != WatchShortcuts.ResolutionOutcome.DISPATCH) {
+            return false;
+        }
+        String targetAction = resolution.resolvedAction();
+        selectAction(targetAction, false);
+        if (pending != null && "prepare".equals(pending.type()) && targetAction.equals(pending.action())) {
+            pendingFromShortcut = true;
+            pendingShortcutSafety = resolution.safetyTier();
+        }
+        return true;
+    }
+
+    private void clearPendingShortcutRequest() {
+        main.removeCallbacks(shortcutTimeoutTask);
+        pendingShortcutRequest = null;
+        pendingShortcutDeadlineMs = 0L;
+    }
+
+    private void onShortcutWaitTimeout() {
+        if (pendingShortcutRequest == null) return;
+        clearPendingShortcutRequest();
+        if (visible && !linked) {
+            showToast("连接手机超时，未执行快捷车控");
+            vibrateFailure();
+        }
     }
 
     private void selectAction(String action) {

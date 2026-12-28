@@ -554,6 +554,10 @@ final class WatchProtocol {
         };
     }
 
+    static boolean isKnownActionId(String action) {
+        return action != null && ACTION_LABELS.containsKey(action);
+    }
+
     static List<String> knownActions(JSONArray ids) {
         List<String> result = new ArrayList<>();
         if (ids == null) return result;
