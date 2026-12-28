@@ -684,8 +684,8 @@ final class XiaomiRearScreenModel {
         return switch (label) {
             case "车窗全开" -> "窗全开";
             case "车窗微开" -> "窗微开";
-            case "快速升温" -> "快升温";
-            case "快速降温" -> "快降温";
+            case "快速升温", "极速升温", "急速升温" -> "快升温";
+            case "快速降温", "极速降温" -> "快降温";
             case "哨兵模式" -> "哨兵";
             case "方向盘加热" -> "盘加热";
             case "座椅加热" -> "椅加热";

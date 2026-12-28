@@ -284,8 +284,8 @@ final class LockedActionQueue {
         if (action == null) return "车控";
         CarAction canonical = brand == null ? action : brand.canonicalControlAction(action);
         if (slotLabel != null && !slotLabel.trim().isEmpty()) {
-            String trimmed = slotLabel.trim();
-            return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, trimmed) : trimmed;
+            String expanded = PhoneCockpitCard.expandStandardShortActionLabel(slotLabel.trim());
+            return brand != null ? brand.vehicleType().sanitizeActionLabel(canonical, expanded) : expanded;
         }
         if (brand != null) {
             if (brand.isTwoWheel()) {

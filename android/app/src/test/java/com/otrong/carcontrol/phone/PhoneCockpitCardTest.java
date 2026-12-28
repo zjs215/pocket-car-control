@@ -368,7 +368,7 @@ public final class PhoneCockpitCardTest {
                 .orElseThrow();
         assertTrue(ventClosedTile.ready());
         assertFalse(ventClosedTile.active());
-        assertEquals("窗微开", ventClosedTile.label());
+        assertEquals("车窗微开", ventClosedTile.label());
         assertEquals("", ventClosedTile.subtitle());
         assertEquals("", ventClosedTile.blockedReason());
 
