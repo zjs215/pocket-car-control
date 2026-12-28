@@ -25,6 +25,8 @@ final class CompanionBridge {
     static final String EXTRA_INSTALLED_WEAR_DEVICE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_DEVICE";
     static final String EXTRA_INSTALLED_WEAR_LITE = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_LITE";
     static final String EXTRA_INSTALLED_WEAR_AT_MS = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_AT_MS";
+    static final String EXTRA_INSTALLED_WEAR_CHANNEL = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_CHANNEL";
+    static final String EXTRA_INSTALLED_WEAR_TAG = "com.otrong.carcontrol.phone.EXTRA_INSTALLED_WEAR_TAG";
 
     enum TargetTab {
         DEFAULT,
@@ -136,7 +138,8 @@ final class CompanionBridge {
                                             String installedVersion,
                                             String deviceLabel) {
         return buildVerifyWearableIntent(
-                pm, phonePackage, installedTarget, installedVersion, deviceLabel, System.currentTimeMillis());
+                pm, phonePackage, installedTarget, installedVersion, deviceLabel,
+                System.currentTimeMillis(), UpdateChannel.Channel.STABLE, "");
     }
 
     static Intent buildVerifyWearableIntent(PackageManager pm,
@@ -145,6 +148,19 @@ final class CompanionBridge {
                                             String installedVersion,
                                             String deviceLabel,
                                             long installedAtMs) {
+        return buildVerifyWearableIntent(
+                pm, phonePackage, installedTarget, installedVersion, deviceLabel,
+                installedAtMs, UpdateChannel.Channel.STABLE, "");
+    }
+
+    static Intent buildVerifyWearableIntent(PackageManager pm,
+                                            String phonePackage,
+                                            InstallTarget installedTarget,
+                                            String installedVersion,
+                                            String deviceLabel,
+                                            long installedAtMs,
+                                            UpdateChannel.Channel channel,
+                                            String releaseTag) {
         if (pm == null || phonePackage == null || phonePackage.isEmpty()) return null;
         Intent launch = pm.getLaunchIntentForPackage(phonePackage);
         if (launch == null) return null;
@@ -156,6 +172,11 @@ final class CompanionBridge {
         launch.putExtra(EXTRA_INSTALLED_WEAR_LITE, installedTarget == InstallTarget.BAND_LITE);
         if (installedAtMs > 0) {
             launch.putExtra(EXTRA_INSTALLED_WEAR_AT_MS, installedAtMs);
+        }
+        UpdateChannel.Channel resolvedChannel = channel == null ? UpdateChannel.Channel.STABLE : channel;
+        launch.putExtra(EXTRA_INSTALLED_WEAR_CHANNEL, resolvedChannel.key);
+        if (releaseTag != null && !releaseTag.trim().isEmpty()) {
+            launch.putExtra(EXTRA_INSTALLED_WEAR_TAG, releaseTag.trim());
         }
         return launch;
     }

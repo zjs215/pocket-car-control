@@ -351,6 +351,15 @@ public final class InstallerActivity extends Activity {
                     bottomNavBar.setTabBadge(1, wearHasUpdate);
                 }
             }
+            @Override public void onPhoneInstalled(UpdateChannel.Channel channel, String releaseTag) {
+                WearInstallStatusStore.recordPhoneInstall(
+                        WearInstallStatusStore.prefsStore(
+                                getSharedPreferences(WearInstallStatusStore.PREFS_NAME, MODE_PRIVATE)),
+                        channel,
+                        releaseTag,
+                        System.currentTimeMillis());
+            }
+            @Override public InstallerUiKit uiKit() { return uiKit; }
             @Override public InstallerMiuixPrimitives.Palette palette() { return uiKit.palette(); }
         });
 
@@ -1262,6 +1271,11 @@ public final class InstallerActivity extends Activity {
         }));
         uiKit.add(bandSettings, diagRow, 6);
 
+        uiKit.add(bandSettings, uiKit.secondaryButton(R.string.channel_switch_entry, () -> {
+            dismissBandAdvancedToolsSheet();
+            releaseController.showAllReleaseNotesDialog();
+        }), 6);
+
         bandController.bindViews(bandTitle, bandProduct, bandDevice, bandOnboarding,
                 wizardStepper, wizardKeyBox, wizardCompleteBox, astroBoxPanel, astroGuide, copyTroubleshooting,
                 connectBandButton, installBandButton, bandActions, bandSettings,
@@ -1901,19 +1915,43 @@ public final class InstallerActivity extends Activity {
         return null;
     }
 
+    private GitHubRelease.Release matchedOnlineWearRelease(InstallTarget installedTarget, String cleanVersion) {
+        if (installedTarget == null || installedTarget == InstallTarget.PHONE || cleanVersion.isEmpty()) {
+            return null;
+        }
+        boolean localOverride = installedTarget == InstallTarget.WATCH
+                ? (watchPackage != null)
+                : (bandPackage != null);
+        if (localOverride || releaseController == null) {
+            return null;
+        }
+        GitHubRelease.Release rel = releaseController.updates().forTarget(installedTarget);
+        if (rel != null && cleanVersion.equals(rel.version())) {
+            return rel;
+        }
+        return null;
+    }
+
     private void persistWearableInstallStatus(InstallTarget installedTarget, String installedVersion) {
         lastInstalledWearVersion = installedVersion == null ? "" : installedVersion.trim();
         long nowMs = System.currentTimeMillis();
         String deviceLabel = selectedWearable != null
                 ? getString(selectedWearable.label)
                 : getString(R.string.wearable_product);
+        GitHubRelease.Release matched = matchedOnlineWearRelease(installedTarget, lastInstalledWearVersion);
+        UpdateChannel.Channel installChannel = (matched != null && matched.isPreview())
+                ? UpdateChannel.Channel.PREVIEW
+                : UpdateChannel.Channel.STABLE;
+        String releaseTag = matched == null ? "" : matched.tag();
         if (WearInstallStatusStore.recordInstall(
                 WearInstallStatusStore.prefsStore(
                         getSharedPreferences(WearInstallStatusStore.PREFS_NAME, MODE_PRIVATE)),
                 installedTarget,
                 lastInstalledWearVersion,
                 deviceLabel,
-                nowMs)) {
+                nowMs,
+                installChannel,
+                releaseTag)) {
             lastInstalledWearAtMs = nowMs;
         }
     }
@@ -1922,13 +1960,21 @@ public final class InstallerActivity extends Activity {
         String deviceLabel = selectedWearable != null
                 ? getString(selectedWearable.label)
                 : getString(R.string.wearable_product);
+        String cleanVersion = installedVersion == null ? "" : installedVersion.trim();
+        GitHubRelease.Release matched = matchedOnlineWearRelease(installedTarget, cleanVersion);
+        UpdateChannel.Channel installChannel = (matched != null && matched.isPreview())
+                ? UpdateChannel.Channel.PREVIEW
+                : UpdateChannel.Channel.STABLE;
+        String releaseTag = matched == null ? "" : matched.tag();
         Intent verify = CompanionBridge.buildVerifyWearableIntent(
                 getPackageManager(),
                 InstallTarget.PHONE.packageName,
                 installedTarget,
                 installedVersion,
                 deviceLabel,
-                lastInstalledWearAtMs);
+                lastInstalledWearAtMs,
+                installChannel,
+                releaseTag);
         if (verify != null) {
             try {
                 startActivity(verify);
