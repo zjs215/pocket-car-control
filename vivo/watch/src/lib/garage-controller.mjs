@@ -53,6 +53,8 @@ export {
 
 export const SNAPSHOT_STORAGE_KEY = 'pcc.snapshot.v1'
 export const PREFS_STORAGE_KEY = 'pcc.prefs.v2'
+export const BLUEOS_HELLO_TIMEOUT_MS = 12000
+export const BLUEOS_HELLO_RETRY_GRACE_MS = 2500
 export const STATUS_POLL_MS = 30000
 export const POST_EXECUTE_SYNC_MS = 1500
 export const TOAST_DURATION_MS = 2800
@@ -218,7 +220,8 @@ export function createGarageController(options) {
     now: clock,
     appVersion: appVersion,
     alwaysSendBandApp: false,
-    helloTimeoutMs: 5000,
+    helloTimeoutMs: typeof cfg.helloTimeoutMs === 'number' ? cfg.helloTimeoutMs : BLUEOS_HELLO_TIMEOUT_MS,
+    helloRetryGraceMs: typeof cfg.helloRetryGraceMs === 'number' ? cfg.helloRetryGraceMs : BLUEOS_HELLO_RETRY_GRACE_MS,
     emitConnectingBeforeHello: false,
     statusPollMs: STATUS_POLL_MS,
     postExecuteSyncMs: POST_EXECUTE_SYNC_MS,

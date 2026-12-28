@@ -1464,13 +1464,6 @@ public final class GarageApp extends Application {
             String zeppPayload = BandMessage.configPush(
                     wearableTriggerMode, wearableHaptics, dialJson, wireBrand.id, wireBrand.name, blueOsTheme, null, activeVehId, vehicleName);
             link.broadcastConfigBySession(session -> {
-                if (diagnosticProbes != null) {
-                    diagnosticProbes.wearWireRing().recordOutbound(
-                            System.currentTimeMillis(),
-                            session,
-                            "config",
-                            "brand=" + wireBrand.id + " fleet=" + fleetCount);
-                }
                 ModuleRegistry.Wear transport = session.transport();
                 if (transport == ModuleRegistry.Wear.BLUEOS_BLE) {
                     boolean lite = link.sessions().isLiteSession(session);
@@ -1480,6 +1473,14 @@ public final class GarageApp extends Application {
                 if (transport == ModuleRegistry.Wear.ZEPP_LOOPBACK) return zeppPayload;
                 if (transport == ModuleRegistry.Wear.VELA) return velaPayload;
                 return sppPayload;
+            }, deliveredSession -> {
+                if (diagnosticProbes != null) {
+                    diagnosticProbes.wearWireRing().recordOutbound(
+                            System.currentTimeMillis(),
+                            deliveredSession,
+                            "config",
+                            "brand=" + wireBrand.id + " fleet=" + fleetCount);
+                }
             });
         } catch (JSONException ignored) {
         }
@@ -2774,10 +2775,13 @@ public final class GarageApp extends Application {
                         changed();
                     }
                     BrandConfig helloBrand = effectiveWireBrand();
-                    diagnosticProbes.wearWireRing().recordOutbound(
-                            System.currentTimeMillis(), session, "hello-reply",
-                            "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
                     sendReply(session, request.id(), () -> {
+                        if (diagnosticProbes != null) {
+                            diagnosticProbes.wearWireRing().recordOutbound(
+                                    System.currentTimeMillis(), session, "hello-reply",
+                                    "ver=" + BuildConfig.VERSION_NAME + " brand=" + helloBrand.id);
+                        }
+                    }, () -> {
                         BrandConfig wireBrand = effectiveWireBrand();
                         WearDialConfig.Snapshot dial = wearDialSnapshot();
                         JSONObject hello = BandMessage.helloReply(request.id(), BuildConfig.VERSION_NAME)
@@ -2796,6 +2800,10 @@ public final class GarageApp extends Application {
                     }
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
                         boolean blueOsLite = link.sessions().isLiteSession(session);
+                        if (!link.isBlueOsDynamicMtuActive()) {
+                            applyBlueOsHelloFields(hello, null, null, blueOsLite);
+                            return compactBlueOsHelloReplyFor20B(hello);
+                        }
                         JSONObject blueOsTheme = blueOsLite ? null : sanitizeBlueOsTheme(wearableThemeReply());
                         link.sessions().recordBlueOsTheme(session, blueOsTheme);
                         return applyBlueOsHelloFields(
@@ -2877,9 +2885,13 @@ public final class GarageApp extends Application {
         if (outcome != null && request.wantsCancelAck()) {
             String status = outcome.wearReplyStatus();
             String msg = outcome.wearReplyMessage();
-            diagnosticProbes.wearWireRing().recordOutbound(
-                    System.currentTimeMillis(), session, "cancel_ack:" + status, "req=cancel · " + msg);
             sendReply(session, request.id(),
+                    () -> {
+                        if (diagnosticProbes != null) {
+                            diagnosticProbes.wearWireRing().recordOutbound(
+                                    System.currentTimeMillis(), session, "cancel_ack:" + status, "req=cancel · " + msg);
+                        }
+                    },
                     () -> BandMessage.cancelAck(request.id(), status, msg, outcome.queueId()));
         }
     }
@@ -2938,13 +2950,17 @@ public final class GarageApp extends Application {
     }
 
     void reply(WearTransport.Session session, BandMessage request, String state, String note) {
-        if (!"status".equals(request.type()) || !"ready".equals(state)) {
-            String outDetail = "req=" + request.type()
-                    + (request.action() == null ? "" : ("/" + request.action().id))
-                    + (note == null || note.isEmpty() ? "" : (" · " + note));
-            diagnosticProbes.wearWireRing().recordOutbound(
-                    System.currentTimeMillis(), session, state, outDetail);
-        }
+        Runnable recordDelivered = (!"status".equals(request.type()) || !"ready".equals(state))
+                ? () -> {
+                    if (diagnosticProbes != null) {
+                        String outDetail = "req=" + request.type()
+                                + (request.action() == null ? "" : ("/" + request.action().id))
+                                + (note == null || note.isEmpty() ? "" : (" · " + note));
+                        diagnosticProbes.wearWireRing().recordOutbound(
+                                System.currentTimeMillis(), session, state, outDetail);
+                    }
+                }
+                : null;
         if ("prepare".equals(request.type()) && !"confirm".equals(state)) {
             note("操作暂不可用", brand.defaultActionLabel(request.action()) + " · " + note, true);
         }
@@ -2957,9 +2973,10 @@ public final class GarageApp extends Application {
         long remMs = queueSnap == null ? 0L : queueSnap.remainingMs();
         long qId = queueSnap == null ? 0L : queueSnap.queueId();
         if ("execute".equals(request.type()) && request.compactAck()) {
-            sendReply(session, request.id(), () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
+            sendReply(session, request.id(), recordDelivered,
+                    () -> BandMessage.executeAck(request.id(), state, note, remMs, qId));
         } else {
-            send(session, request.id(), () -> {
+            send(session, request.id(), recordDelivered, () -> {
                 JSONObject r = BandMessage.reply(request.id(), state, note);
                 if (remMs > 0L) {
                     r.put("remainingMs", remMs);
@@ -3028,8 +3045,12 @@ public final class GarageApp extends Application {
     }
 
     void send(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
+        send(session, id, null, builder);
+    }
+
+    void send(WearTransport.Session session, String id, Runnable onDelivered, BandMessage.ReplyBuilder builder) {
         Boolean themeDay = link.sessions().themeDayFor(session);
-        sendReply(session, id, () -> {
+        sendReply(session, id, onDelivered, () -> {
             JSONObject base = builder.build();
             if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE
                     && isBlueOsCompactConfirmReply(base)) {
@@ -3057,9 +3078,15 @@ public final class GarageApp extends Application {
     }
 
     private void sendReply(WearTransport.Session session, String id, BandMessage.ReplyBuilder builder) {
+        sendReply(session, id, null, builder);
+    }
+
+    private void sendReply(WearTransport.Session session, String id, Runnable onDelivered,
+                           BandMessage.ReplyBuilder builder) {
         String text = BandMessage.encodeReply(id, builder,
                 error -> Log.e(TAG, "event=reply_state_failed id=" + id, error));
         link.send(session, text,
+                onDelivered,
                 reason -> {
                     Log.i(TAG, "event=reply_send_failed id=" + id + " reason=" + reason);
                     diagnosticProbes.wearWireRing().recordOutbound(
@@ -3261,7 +3288,20 @@ public final class GarageApp extends Application {
         hello.put("features", features);
         if (!liteSession && sanitizedTheme != null) hello.put("theme", sanitizedTheme);
         else hello.remove("theme");
-        hello.put("bandDisplay", bandDisplayJson);
+        if (bandDisplayJson != null) hello.put("bandDisplay", bandDisplayJson);
+        else hello.remove("bandDisplay");
+        return hello;
+    }
+
+    static JSONObject compactBlueOsHelloReplyFor20B(JSONObject hello) {
+        if (hello == null) return null;
+        hello.remove("dial");
+        hello.remove("theme");
+        hello.remove("bandDisplay");
+        hello.remove("haptics");
+        hello.remove("trigger");
+        hello.remove("vehicleType");
+        hello.remove("autoExitSeconds");
         return hello;
     }
 
