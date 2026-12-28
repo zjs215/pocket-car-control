@@ -8,4 +8,10 @@
         <item name="android:statusBarColor">#10161B</item>
         <item name="android:navigationBarColor">#10161B</item>
     </style>
+
+    <style name="WatchShortcutRelayTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>
