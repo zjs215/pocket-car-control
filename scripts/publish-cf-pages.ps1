@@ -161,18 +161,18 @@ foreach ($archiveTag in $uniqueArchiveTags) {
 }
 
 $notes = ''
-$changelogPath = Join-Path $project 'CHANGELOG.md'
-if (Test-Path -LiteralPath $changelogPath -PathType Leaf) {
-    $changelog = Get-Content -LiteralPath $changelogPath -Raw
-    $pattern = "(?ms)^## $([regex]::Escape($version))\r?\n\r?\n(.*?)(?=\r?\n## |\z)"
-    if ($changelog -match $pattern) {
-        $notes = $Matches[1].Trim()
-    }
+$companionNotesFile = Join-Path (Join-Path $ArtifactsDir $tag) 'RELEASE-NOTES.md'
+if (Test-Path -LiteralPath $companionNotesFile -PathType Leaf) {
+    $notes = (Get-Content -LiteralPath $companionNotesFile -Raw).Trim()
 }
 if (!$notes) {
-    $companionNotesFile = Join-Path (Join-Path $ArtifactsDir $tag) 'RELEASE-NOTES.md'
-    if (Test-Path -LiteralPath $companionNotesFile -PathType Leaf) {
-        $notes = (Get-Content -LiteralPath $companionNotesFile -Raw).Trim()
+    $changelogPath = Join-Path $project 'CHANGELOG.md'
+    $releaseNotesScript = Join-Path $project 'scripts/lib/release-notes.mjs'
+    if ((Test-Path -LiteralPath $changelogPath -PathType Leaf) -and (Test-Path -LiteralPath $releaseNotesScript -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+        $extracted = & node $releaseNotesScript extract --file $changelogPath --channel companion --version $version --fallback-title '' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $extracted) {
+            $notes = ($extracted -join "`n").Trim()
+        }
     }
 }
 

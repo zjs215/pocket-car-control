@@ -223,17 +223,14 @@ jobs:
           $sumPath = Join-Path $stage 'SHA256SUMS.txt'
           [IO.File]::WriteAllLines($sumPath, $sums, [Text.Encoding]::ASCII)
 
+          $notesFile = Join-Path $PWD 'artifacts/RELEASE-NOTES-BODY.md'
           $notes = $env:CUSTOM_NOTES.Trim()
           if (!$notes) {
-            $cl = Get-Content -LiteralPath 'CHANGELOG.md' -Raw -Encoding UTF8
-            if ($cl -match "(?ms)^## [^\r\n]*$([regex]::Escape($version))[^\r\n]*\r?\n\r?\n(.*?)(?=\r?\n## |\z)") {
-              $notes = $Matches[1].Trim()
-            } else {
-              $notes = $title
-            }
+            & node scripts/lib/release-notes.mjs extract --file CHANGELOG.md --channel $env:CHANNEL --version $version --fallback-title $title --output $notesFile | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract release notes for channel '$env:CHANNEL' version '$version'." }
+          } else {
+            [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding($false)))
           }
-          $notesFile = Join-Path $PWD 'artifacts/RELEASE-NOTES-BODY.md'
-          [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding($false)))
 
           $uploadFiles = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object { $_.FullName })
           $createArgs = @('release', 'create', $tag) + $uploadFiles + @('--repo', $env:GITHUB_REPOSITORY, '--target', 'main', '--title', $title, '--notes-file', $notesFile)

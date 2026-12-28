@@ -34,3 +34,7 @@
    - `https://otrong.com/brands/catalog.json`
 
 同时配置 `concurrency`（`group: pocket-car-release-train`，`cancel-in-progress: false`），避免多发车并发踩踏。
+
+## 按端更新日志（Release Notes）
+
+`publish-release.yml` 与 `release-train.yml` 通过 `scripts/lib/release-notes.mjs` 按通道提取 `CHANGELOG.md` 中面向用户的更新说明（`phone` / `wear` / `vivo` / `zepp` / `installer` 严格隔离，绝不跨端混入），书写模板与校验命令见 [docs/changelog-template.md](changelog-template.md)。
