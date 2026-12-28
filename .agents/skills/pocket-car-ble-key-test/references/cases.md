@@ -20,7 +20,8 @@
 | 误开锁或漏锁 | 车边冷启动、一次瞬时跳变、已开锁仍靠近、手动操作后切 Wi-Fi 或关蓝牙、暂停后立即恢复。分清持续远场、主动监测中 20 秒失联和 25 秒确认离车。主动暂停的时长不能充当离车证据。 | `CarProximityEngineTest`、`LateConnectionApproachTest`、`PocketProximityTest` |
 | 时段和环境 | 对照仅解锁、同时上锁、仅提醒、默认档关闭、跨午夜、洗车、充电和家庭 Wi-Fi。中途改成省电档、退出 Doze 或取消授权时，旧定时器或旧会话回调不得重新发起主动探测或派发。 | `GalaxyUnlockProfilesTest`、`ChargingGateTest`、`NetworkProximityArbiterTest`、`ProximityMonitorRuntimeTest` |
 | 开车仍在快扫 | 手机解锁、配对记录、普通 ACL、一次派发都不足以暂停。核对关联车机 A2DP/HFP 稳定 5 秒及本次靠近的新鲜证据。仅解锁且确认已开锁才可有界暂停，最长 90 秒。需要离开上锁、近车提醒或口袋离车判断时保留低频监测。无可靠锁态的独立按钮路径还需本轮解锁、近期近场、稳定音频 15 秒，最多降频。 | `CabinPowerPolicyTest`、`GenericKeyCarAudioMonitor`、`KeyRuntimeHistoryTest` |
-| 下车没恢复 | 分开音频断开、音频协议断开但 ACL 仍在、瞬断重连、停车后车机延迟断开。允许监测时恢复窗口只启动一次，20 秒到期。断开后 10 秒保护期内不抢锁，人在车边时由 BLE 继续判断。通用 AUTO 与省电档分测，不能无限续快速扫描或绕过环境限制。 | `CarAudioFlapAndSeparateLockDebounceTest`、`DepartureGuardTest`、`CabinPowerPolicyTest` |
+| 下车没恢复 | 分开音频断开、音频协议断开但 ACL 仍在、瞬断重连、停车后车机延迟断开。监测恢复窗口只启动一次，20 秒到期。旧版 1.1.0 核验断开后 10 秒保护；有断电保护的版本按下一行核对。通用 AUTO 与省电档分测，不能无限续快速扫描或绕过环境限制。 | `CarAudioFlapAndSeparateLockDebounceTest`、`DepartureGuardTest`、`CabinPowerPolicyTest` |
+| 断电后车边误锁 | 车机稳定 5 秒后断开，模拟行车遮挡造成的 AWAY 与断开后新到的 MIDDLE。区分 15 秒过滤快扫和普通测距恢复。分别测仅防误锁、智能步行、固定 15/30/60 秒。强信号断崖先重扫 6 秒，弱信号拉断保留原 12 秒有效窗。智能模式最早 8 秒，静止满 120 秒放弃，无传感器或 2.5 秒无首帧则 30 秒后复核。门盖警告后须新车况稳定 4 秒，断开满 180 秒放弃。核对车机重连、切车、手动干预、本轮豁免、迟到的二次确认与唤醒锁释放。 | `BlePowerOffDepartureGuardTest`、`GalaxyLiveIslandTest`、`DepartureSmoke` |
 | 派发或回执异常 | 用模拟卡片区分显式开锁、显式上锁和切换按钮。方向不明、锁态冲突、取消、超时、重复请求和迟到回调不得反向操作或重复派发。检查失败后是否正确回滚。 | `BleKeyRehearsalTest`、`GalaxyKeyLockDeliveryPolicyTest`、`LynkWidgetAutomaticLockTest`、`SeparateButtonsAndOfficialFailureRollbackTest` |
 
 同一策略在 `GalaxyProximityService`、`GenericKeyService`、`LynkKeyService` 分别接线。改共享代码时逐个核对入参及回调取消，特别看新广播是否重新请求快扫、旧 GATT 回调能否污染换车后的会话、暂停时是否释放测距唤醒锁及无用途的定位。检查需要的定位是否仍在。脚本不会执行这些服务的真实系统调用。

@@ -26,7 +26,7 @@ NetworkProximityArbiterTest PocketProximityTest ProximityMonitorRuntimeTest
 ProximityServiceLifecycleTest ReconnectVisitTest SeparateButtonsAndOfficialFailureRollbackTest
 BluetoothKeyMonitoringPersistenceTest GalaxyKeyBridgeTest GalaxyLynkUnifiedKeyPickerTest
 GalaxyUnlockPreScanTest KeyLockRefreshCoordinatorTest KeyReconnectDiscoveryTest PocketMotionTest
-VehicleBeaconVerifierTest FeedbackU375GalaxyLockAndProbeTest
+VehicleBeaconVerifierTest FeedbackU375GalaxyLockAndProbeTest GalaxyLiveIslandTest
 """.split()
 GROUPS = [f"{profile} {delay} {absent}" for profile in ("TUNED", "RESILIENT")
           for delay in (0, 16000) for absent in ("false", "true")]
@@ -36,14 +36,14 @@ NEGATIVES = {f"{profile} {delay} {trace}" for profile in ("TUNED", "RESILIENT")
 TRIPS = {f"{profile} ROUND_TRIP {lock}" for profile in ("TUNED", "RESILIENT") for lock in ("false", "true")}
 
 
-def check_tests(android, full, offline):
+def check_tests(android, suites, full, offline):
     wrapper = android / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [str(wrapper)] if os.name == "nt" else ["sh", str(wrapper)]
     command += [":app:testDebugUnitTest", "--rerun"]
     if full:
         command.append(":app:lintDebug")
     else:
-        for suite in SUITES:
+        for suite in suites:
             command += ["--tests", f"{PACKAGE}.{suite}"]
     if offline:
         command.append("--offline")
@@ -54,7 +54,7 @@ def check_tests(android, full, offline):
     passed = skipped = 0
     covered = set()
     methods = set()
-    required = {f"{PACKAGE}.{s}" for s in SUITES}
+    required = {f"{PACKAGE}.{s}" for s in suites}
     results = android / "app/build/test-results/testDebugUnitTest"
     for path in results.glob("TEST-*.xml"):
         if path.stat().st_mtime < start:
@@ -152,7 +152,11 @@ def main():
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--", "android"], cwd=root))
     print(f"Target: {root} @ {revision} android_dirty={dirty}", flush=True)
     sources = android / "app/src/test/java" / PACKAGE.replace(".", "/")
-    missing = [s for s in SUITES if not (sources / (s + ".java")).is_file()]
+    suites = list(SUITES)
+    production = android / "app/src/main/java" / PACKAGE.replace(".", "/")
+    if any((production / name).exists() for name in ("DepartureWalkDetector.java", "PowerOffDepartureGuard.java")):
+        suites.append("BlePowerOffDepartureGuardTest")
+    missing = [s for s in suites if not (sources / (s + ".java")).is_file()]
     if missing:
         raise ValueError("Check the target version and suite names. Missing: " + ", ".join(missing))
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -175,7 +179,7 @@ def main():
             raise ValueError("Baseline and current replay differ. Rerun both with the same skill.")
         print(f"Baseline: {data['revision']} android_dirty={data['android_dirty']}", flush=True)
 
-    methods = check_tests(android, args.full, args.offline)
+    methods = check_tests(android, suites, args.full, args.offline)
     if args.compare:
         lost = set(data["ble_tests"]) - methods
         if lost:
