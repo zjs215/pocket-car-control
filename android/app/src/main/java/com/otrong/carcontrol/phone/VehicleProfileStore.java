@@ -912,17 +912,20 @@ final class VehicleProfileStore {
                 isTwinSwitchConfirmed(vehicle.vehicleId()),
                 appName,
                 singleVehicleGarage);
-        // Auto-heal drifted px_ car artwork anchor on a single-vehicle garage so a stale v1-migrated
-        // signature or official App 2.0.0 artwork update refreshes cleanly in storage.
+        // Auto-heal drifted px_ car artwork or in-place renamed modelText (verified by matching px_)
+        // on a single-vehicle garage so official App car renames and artwork updates refresh cleanly.
         if (singleVehicleGarage && sameBrandCount < 2 && eval.verdict() == VehicleIdentityAnchor.VerdictKind.ALLOW) {
+            String normalizedLiveModel = VehicleIdentityAnchor.normalizeModelText(liveOfficialVehicleText);
             String normalizedLivePx = VehicleIdentityAnchor.normalizePixelFingerprint(livePixelFingerprint);
-            if (!normalizedLivePx.isEmpty() && !normalizedLivePx.equals(currentAnchor.pixelFingerprint())) {
-                String nextModel = !currentAnchor.modelText().isEmpty()
-                        ? currentAnchor.modelText()
-                        : VehicleIdentityAnchor.normalizeModelText(liveOfficialVehicleText);
+            String nextModel = !normalizedLiveModel.isEmpty() ? normalizedLiveModel : currentAnchor.modelText();
+            String nextPx = !normalizedLivePx.isEmpty() ? normalizedLivePx : currentAnchor.pixelFingerprint();
+            boolean nextSysCfg = hasSystemConfigure || currentAnchor.systemConfigurable();
+            if (!nextModel.equals(currentAnchor.modelText())
+                    || !nextPx.equals(currentAnchor.pixelFingerprint())
+                    || nextSysCfg != currentAnchor.systemConfigurable()) {
                 recalibrateIdentityAnchor(
                         vehicle.vehicleId(),
-                        new VehicleIdentityAnchor(nextModel, normalizedLivePx, hasSystemConfigure || currentAnchor.systemConfigurable()),
+                        new VehicleIdentityAnchor(nextModel, nextPx, nextSysCfg),
                         System.currentTimeMillis());
             }
         }

@@ -1231,7 +1231,8 @@ final class VehicleGarageController {
                 .setTitle("防串车保护已开启")
                 .setMessage("检测到" + appName + "小组件当前停留在" + liveDetail
                         + "，与「" + vehName + "」（" + expectedAnchor + "）不一致。\n\n"
-                        + "已暂停本车车况覆盖与远控按键；在「" + appName + "」切回「" + vehName + "」后自动恢复。")
+                        + "已暂停本车车况覆盖与远控按键；在「" + appName + "」切回「" + vehName
+                        + "」后自动恢复。若刚在「" + appName + "」修改了本车名称或涂装，请点「本车已换涂装/改名」重新校准。")
                 .setPositiveButton("打开" + appName + "切车", (d, w) -> {
                     if (!OfficialAppUpgradeDetector.launchOfficialApp(activity, app.brand.packageName)) {
                         host.toast("未找到可打开的" + appName);
@@ -1248,7 +1249,7 @@ final class VehicleGarageController {
         dialogs.builder()
                 .setTitle("重新校准「" + vehName + "」特征？")
                 .setMessage("仅当「" + appName + "」当前显示的就是「" + vehName
-                        + "」本人（如刚更换了官方车身涂装或车牌展示）时才可执行校准。")
+                        + "」本人（如刚在官方 App 修改了车名、更换了车身涂装或车牌展示）时才可执行校准。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("确认校准", (d, w) -> {
                     if (app.recalibrateActiveIdentityAnchor()) {
