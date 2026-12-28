@@ -93,7 +93,7 @@ final class GalaxyLiveIsland {
         String brand = (brandLabel == null || brandLabel.trim().isEmpty())
                 ? ((fallbackBrandLabel == null || fallbackBrandLabel.trim().isEmpty()) ? "通用" : fallbackBrandLabel.trim())
                 : brandLabel.trim();
-        return brand + "蓝牙钥匙 · " + status;
+        return brand + "无感钥匙 · " + status;
     }
 
     void clear(Context context) {
@@ -188,7 +188,7 @@ final class GalaxyLiveIsland {
                 clear(context);
                 return;
             }
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "蓝牙钥匙实况通知",
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "无感钥匙实况通知",
                     NotificationManager.IMPORTANCE_DEFAULT);
             channel.setSound(null, null);
             manager.createNotificationChannel(channel);

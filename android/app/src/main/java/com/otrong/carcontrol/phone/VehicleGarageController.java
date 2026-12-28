@@ -1137,7 +1137,7 @@ final class VehicleGarageController {
                     } else {
                         GenericKeyCarAudioMonitor.BondedCandidate picked = candidates.get(which - 1);
                         saved = app.setUnifiedCarAudioForVehicle(target.vehicleId(), picked.address(), picked.name());
-                        host.toast("已关联车载蓝牙：" + saved.shortDisplayTitle() + "（蓝牙钥匙与离车守护已同步）");
+                        host.toast("已关联车载蓝牙：" + saved.shortDisplayTitle() + "（无感钥匙与离车守护已同步）");
                     }
                     if (onUpdated != null) onUpdated.accept(saved);
                     host.onGarageStateMutated(false);

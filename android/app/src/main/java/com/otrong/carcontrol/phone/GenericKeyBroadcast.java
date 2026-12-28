@@ -148,7 +148,7 @@ final class GenericKeyBroadcast {
         GenericKeyProfile currentProfile = key.profile();
         if (!currentProfile.isValid()) {
             pause(GalaxyProximity.ScanState.PAUSED);
-            error = "请先配置有效的蓝牙钥匙规则";
+            error = "请先配置有效的无感钥匙规则";
             return;
         }
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);

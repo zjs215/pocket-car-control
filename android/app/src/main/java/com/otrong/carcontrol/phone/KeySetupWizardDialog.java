@@ -194,7 +194,7 @@ final class KeySetupWizardDialog {
         bodyScroll.addView(root);
 
         dialog = dialogs.builder()
-                .setTitle("绑定" + app.brand.name + "蓝牙钥匙")
+                .setTitle("绑定" + app.brand.name + "无感钥匙")
                 .setView(bodyScroll)
                 .setNegativeButton("取消", null)
                 .setNeutralButton("上一步", null)
@@ -591,12 +591,12 @@ final class KeySetupWizardDialog {
     }
 
     private void showFieldTestReadyDialog() {
-        String tip = "蓝牙钥匙已保存并开启后台监测！\n\n"
+        String tip = "无感钥匙已保存并开启后台监测！\n\n"
                 + "现场试车小贴士：\n"
                 + "• 测离开自动上锁：关好车门直接走远 6–10 米即可触发自动上锁；\n"
                 + "• 测靠近自动解锁：因您当前已在车旁，系统默认处于「防原地重复开锁保护」状态——请先锁车走出 10 米外，再走回爱车门旁即可触发首次自动解锁。";
         dialogs.builder()
-                .setTitle("蓝牙钥匙已启用")
+                .setTitle("无感钥匙已启用")
                 .setMessage(tip)
                 .setPositiveButton("我知道了", null)
                 .show();

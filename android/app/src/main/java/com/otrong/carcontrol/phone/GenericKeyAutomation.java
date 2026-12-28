@@ -515,7 +515,7 @@ final class GenericKeyAutomation {
         }
         if (run != null) {
             clearMonitoringIntent();
-            stop("重新配置蓝牙钥匙，监测已暂停");
+            stop("重新配置无感钥匙，监测已暂停");
         }
         SharedPreferences.Editor editor = prefs.edit();
         writeProfile(editor, updatedProfile);
@@ -538,7 +538,7 @@ final class GenericKeyAutomation {
             unlockProfiles().clearPocketUnlock();
         }
         status = updatedProfile.hasScreenOffHardwareFilter()
-                ? "已保存蓝牙钥匙与当前车卡绑定"
+                ? "已保存无感钥匙与当前车卡绑定"
                 : "已保存前缀规则；建议在车旁亮屏扫描捕获一次广播特征以保障息屏唤醒";
         app.changed();
         return true;
@@ -572,13 +572,13 @@ final class GenericKeyAutomation {
 
     String start() {
         if (!supported() || !app.phoneVisible() || !supportedForCurrentBrand()) {
-            return "请在当前品牌蓝牙钥匙卡片开启监测";
+            return "请在当前品牌无感钥匙卡片开启监测";
         }
         if (blockedByForegroundLaunch()) {
             return CardState.FOREGROUND_BLOCKED.hint;
         }
         if (!profileConfigured()) {
-            return "请先配置并绑定蓝牙钥匙";
+            return "请先配置并绑定无感钥匙";
         }
         if (!hasEnabledAction()) {
             return "请先开启至少一项自动动作或近距离车锁通知";
@@ -646,7 +646,7 @@ final class GenericKeyAutomation {
             return "";
         } catch (IllegalStateException | SecurityException unavailable) {
             if (clearIntentOnError) clearMonitoringIntent();
-            finished(selected, clearIntentOnError ? "系统未能启动蓝牙钥匙监测" : "等待系统允许恢复蓝牙钥匙监测");
+            finished(selected, clearIntentOnError ? "系统未能启动无感钥匙监测" : "等待系统允许恢复无感钥匙监测");
             if (replacing) app.stopService(new Intent(app, GenericKeyService.class));
             return status;
         }

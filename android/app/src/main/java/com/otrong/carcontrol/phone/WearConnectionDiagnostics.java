@@ -672,7 +672,7 @@ final class WearConnectionDiagnostics {
                     "已配对机型不支持第三方快应用（" + peerName + "）",
                     "检测到 " + peerName + " 为封闭轻智能固件，不支持第三方跨端通信",
                     "该机型不含开放的 Vela 第三方快应用通信引擎，因此即使在「" + miLabel
-                            + "」显示已连接，官方服务也不会向第三方应用返回该设备（你仍可在手机端独立使用多车座舱、快捷磁贴、语音与蓝牙钥匙）。",
+                            + "」显示已连接，官方服务也不会向第三方应用返回该设备（你仍可在手机端独立使用多车座舱、快捷磁贴、语音与无感钥匙）。",
                     true,
                     "",
                     "",
@@ -724,7 +724,7 @@ final class WearConnectionDiagnostics {
                     Verdict.DEVICE_UNSUPPORTED_OTHER_RTOS,
                     "检测到非小米 Vela 穿戴（" + unsupportedOther.displayName() + "）",
                     "已配对的 " + unsupportedOther.displayName() + " 不属于小米 Vela 快应用设备",
-                    "该设备采用轻鸿蒙 / 封闭 RTOS 系统，不支持通过小米运动健康连接腕上车控（可在手机端独立使用座舱、磁贴与蓝牙钥匙）。",
+                    "该设备采用轻鸿蒙 / 封闭 RTOS 系统，不支持通过小米运动健康连接腕上车控（可在手机端独立使用座舱、磁贴与无感钥匙）。",
                     true,
                     "",
                     "",

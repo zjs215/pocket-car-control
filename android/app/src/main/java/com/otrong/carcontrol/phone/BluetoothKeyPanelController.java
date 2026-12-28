@@ -37,6 +37,11 @@ final class BluetoothKeyPanelController {
     private static final String GALAXY_KEY_INFO_COLLAPSED = "galaxyKeyInfoCollapsed";
     private static final String LYNK_KEY_INFO_COLLAPSED = "lynkKeyInfoCollapsed";
     private static final String GENERIC_KEY_INFO_COLLAPSED = "genericKeyInfoCollapsed";
+    static final String CARD_TITLE = "无感钥匙";
+    static final String REHEARSAL_BUTTON_LABEL = "无感钥匙演练";
+    static final String REHEARSAL_DIALOG_TITLE = "无感钥匙演练";
+    static final String POWER_STATS_BUTTON_LABEL = "耗电统计";
+    static final String POWER_STATS_DIALOG_TITLE = "耗电统计 · 无感钥匙运行明细";
 
     private enum Backend { GALAXY, LYNK, GENERIC }
 
@@ -248,7 +253,7 @@ final class BluetoothKeyPanelController {
                     case LYNK -> app.lynkKey.savedKeyLabel();
                     case GENERIC -> app.genericKey.savedKeyLabel();
                 };
-                yield "已保留蓝牙钥匙配置" + (savedLabel.isEmpty() ? "" : "（" + savedLabel + "）")
+                yield "已保留无感钥匙配置" + (savedLabel.isEmpty() ? "" : "（" + savedLabel + "）")
                         + "，请先点击下方「允许车控」，即可开启无感解闭锁。";
             }
             case KEY -> switch (backend) {
@@ -257,7 +262,7 @@ final class BluetoothKeyPanelController {
                         : KeySetupAdvisor.onboardingStepBanner(step, false, brandLabel);
                 case GENERIC -> app.genericKey.blockedByForegroundLaunch()
                         ? (canSwitchToBackgroundSilentControl()
-                                ? "当前已开启「前台拉起官方 App」，点击下方按钮切回后台静默控车即可使用无感蓝牙钥匙。"
+                                ? "当前已开启「前台拉起官方 App」，点击下方按钮切回后台静默控车即可使用无感钥匙。"
                                 : GenericKeyAutomation.CardState.FOREGROUND_BLOCKED.hint)
                         : (app.genericKey.profileConfigured()
                                 ? "小组件或车辆已变化，请重新完成钥匙核对"
@@ -289,7 +294,7 @@ final class BluetoothKeyPanelController {
         LinearLayout card = ui.panel();
         LinearLayout header = ui.row();
         LinearLayout heading = ui.column();
-        TextView title = ui.text("蓝牙钥匙", 18, PhoneUiKit.INK, true);
+        TextView title = ui.text(CARD_TITLE, 18, PhoneUiKit.INK, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         ui.add(heading, title, 0);
@@ -344,7 +349,7 @@ final class BluetoothKeyPanelController {
         };
         LinearLayout header = ui.row();
         LinearLayout heading = ui.column();
-        TextView title = ui.text("蓝牙钥匙", 18, PhoneUiKit.INK, true);
+        TextView title = ui.text(CARD_TITLE, 18, PhoneUiKit.INK, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         ui.add(heading, title, 0);
@@ -376,13 +381,13 @@ final class BluetoothKeyPanelController {
         information.setNestedScrollingEnabled(true);
         information.setScrollbarFadingEnabled(false);
         information.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        ImageButton disclosure = ui.addHeaderIcon(header, R.drawable.ic_chevron_down, "收起蓝牙钥匙信息", () -> {
+        ImageButton disclosure = ui.addHeaderIcon(header, R.drawable.ic_chevron_down, "收起无感钥匙信息", () -> {
             boolean collapsed = homeDisplay.getBoolean(collapseKey, false);
             homeDisplay.edit().putBoolean(collapseKey, !collapsed).apply();
             information.scrollTo(0, 0);
             renderKeyPanel.run();
         });
-        Switch masterSwitch = ui.styledSwitch("启用蓝牙钥匙监测");
+        Switch masterSwitch = ui.styledSwitch("启用无感钥匙监测");
         masterSwitch.setMinimumHeight(ui.dp(48));
         LinearLayout.LayoutParams masterLp = new LinearLayout.LayoutParams(-2, ui.dp(48));
         masterLp.setMarginStart(ui.dp(4));
@@ -471,11 +476,11 @@ final class BluetoothKeyPanelController {
         ui.add(card, washQuickBtn, 4);
 
         LinearLayout utilityRow = ui.row();
-        Button rehearsalBtn = ui.button("蓝牙钥匙演练", () -> showRehearsal(backend, proximity), true);
+        Button rehearsalBtn = ui.button(REHEARSAL_BUTTON_LABEL, () -> showRehearsal(backend, proximity), true);
         rehearsalBtn.setMinimumHeight(ui.dp(38));
         rehearsalBtn.setMinHeight(ui.dp(38));
-        Button historyBtn = ui.button("为什么在耗电", () -> dialogs.builder()
-                .setTitle("耗电诊断 · 蓝牙钥匙运行明细")
+        Button historyBtn = ui.button(POWER_STATS_BUTTON_LABEL, () -> dialogs.builder()
+                .setTitle(POWER_STATS_DIALOG_TITLE)
                 .setMessage(KeyRuntimeHistory.INSTANCE.describe(source.get().scan().label,
                         android.os.SystemClock.elapsedRealtime()))
                 .setPositiveButton("关闭", null).show(), true);
@@ -533,7 +538,7 @@ final class BluetoothKeyPanelController {
             boolean collapsed = bound && homeDisplay.getBoolean(collapseKey, false);
             disclosure.setVisibility(bound ? View.VISIBLE : View.GONE);
             disclosure.setRotation(collapsed ? 0f : 180f);
-            String disclosureLabel = collapsed ? "展开蓝牙钥匙信息" : "收起蓝牙钥匙信息";
+            String disclosureLabel = collapsed ? "展开无感钥匙信息" : "收起无感钥匙信息";
             if (!TextUtils.equals(disclosure.getContentDescription(), disclosureLabel)) {
                 disclosure.setContentDescription(disclosureLabel);
                 disclosure.setTooltipText(disclosureLabel);
@@ -644,7 +649,7 @@ final class BluetoothKeyPanelController {
                     .setPositiveButton("知道了", null).show();
             return;
         }
-        dialogs.builder().setTitle("蓝牙钥匙演练")
+        dialogs.builder().setTitle(REHEARSAL_DIALOG_TITLE)
                 .setMessage("从车外远处开始，停留几秒，走到车旁再离开。90 秒内仅扫描已绑定钥匙的广播，切到后台即结束。\n\n"
                         + "使用“其他地点”方案，不获取位置，不连接钥匙，不执行车控。记录仅在本次页面显示。仅支持连接后读信号的钥匙可能收不到广播。")
                 .setNegativeButton("取消", null)
@@ -735,7 +740,7 @@ final class BluetoothKeyPanelController {
     }
 
     static String masterSwitchContentDescription(boolean bound, boolean monitoring) {
-        if (!bound) return "启用蓝牙钥匙监测";
+        if (!bound) return "启用无感钥匙监测";
         return monitoring ? "停止监测" : "启用监测";
     }
 
@@ -823,7 +828,7 @@ final class BluetoothKeyPanelController {
                     app.actions.confirmations.setForegroundLaunchEnabled(false);
                     app.changed();
                     renderIfReady();
-                    host.toast("已切换为后台静默控车，请点击「绑定蓝牙钥匙」继续");
+                    host.toast("已切换为后台静默控车，请点击「绑定无感钥匙」继续");
                     return;
                 }
                 if (backend == Backend.LYNK) configureLynkKey();
@@ -1294,7 +1299,7 @@ final class BluetoothKeyPanelController {
         var peer = candidate.peer();
         if (peer == null) {
             var help = dialogs.builder()
-                    .setTitle(review.previous().isEmpty() ? "绑定蓝牙钥匙" : "核对车机")
+                    .setTitle(review.previous().isEmpty() ? "绑定无感钥匙" : "核对车机")
                     .setMessage(candidate.state().lynkHint())
                     .setNegativeButton("返回", null)
                     .setPositiveButton("重新检测", (dialog, which) -> checkLynkVehicle(review));

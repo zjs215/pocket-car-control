@@ -8,7 +8,7 @@ import java.util.List;
  * Reorderable, toggleable feature cards shown on the phone home screen below the vehicle widget.
  */
 enum HomeFeature {
-    BLUETOOTH_KEY("bluetooth_key", "蓝牙钥匙"),
+    BLUETOOTH_KEY("bluetooth_key", "无感钥匙"),
     VOICE("voice", "语音助手"),
     NFC_AUTOMATION("nfc_automation", "NFC 碰一碰"),
     QUICK_TILES("quick_tiles", "快捷开关"),

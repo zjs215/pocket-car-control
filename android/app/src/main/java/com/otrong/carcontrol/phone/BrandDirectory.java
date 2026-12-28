@@ -524,6 +524,9 @@ final class BrandDirectory {
         if (item.features() != null) {
             for (String feature : item.features()) {
                 appendField(sb, feature);
+                if ("无感钥匙".equals(feature)) {
+                    appendField(sb, "蓝牙钥匙");
+                }
             }
         }
 
@@ -587,7 +590,7 @@ final class BrandDirectory {
                 String slug = normalizeSlug(builtIn.id);
                 String displayName = builtIn == BrandConfig.GALAXY ? "吉利银河" : builtIn.name;
                 List<String> features = builtIn == BrandConfig.GALAXY || builtIn == BrandConfig.LYNKCO
-                        ? List.of("车况", "车控", "蓝牙钥匙", "快捷磁贴", "语音")
+                        ? List.of("车况", "车控", "无感钥匙", "快捷磁贴", "语音")
                         : List.of("车况", "车控", "快捷磁贴", "语音");
                 BrandMeta meta = resolveMeta(slug, displayName, builtIn.packageName);
                 sourceCandidates.add(new Item(

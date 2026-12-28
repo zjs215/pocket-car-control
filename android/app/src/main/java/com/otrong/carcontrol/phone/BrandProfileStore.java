@@ -299,17 +299,17 @@ final class BrandProfileStore {
     }
 
     static String brandCenterHint() {
-        return "切换品牌会自动保留原品牌配置（含蓝牙钥匙与小组件），切回后可恢复；切换后新品牌默认未启用。";
+        return "切换品牌会自动保留原品牌配置（含无感钥匙与小组件），切回后可恢复；切换后新品牌默认未启用。";
     }
 
     static String switchDialogMessage(BrandConfig current, BrandConfig target, boolean targetHasSavedProfile) {
         String currentName = current == null ? "当前品牌" : current.name;
         String targetName = target == null ? "目标品牌" : target.name;
         boolean readOnly = target != null && target.readOnly();
-        String preserved = "已保留当前" + currentName + "的配置（含小组件绑定、蓝牙钥匙与车控偏好），切回后可恢复；当前车控与蓝牙钥匙监测将立即暂停。";
+        String preserved = "已保留当前" + currentName + "的配置（含小组件绑定、无感钥匙与车控偏好），切回后可恢复；当前车控与无感钥匙监测将立即暂停。";
         String nextStep = targetHasSavedProfile
                 ? "切换到" + targetName + "后将恢复其已保存的配置，但默认处于未启用状态"
-                + (readOnly ? "，请核对官方小组件以同步车况。" : "，请核对小组件后手动开启「允许车控」（蓝牙钥匙需手动启用监测）。")
+                + (readOnly ? "，请核对官方小组件以同步车况。" : "，请核对小组件后手动开启「允许车控」（无感钥匙需手动启用监测）。")
                 : "切换到" + targetName + "后默认处于未启用状态，请绑定或核对官方小组件"
                 + (readOnly ? "以同步车况。" : "，确认无误后再手动开启「允许车控」。");
         return preserved + "\n\n" + nextStep;

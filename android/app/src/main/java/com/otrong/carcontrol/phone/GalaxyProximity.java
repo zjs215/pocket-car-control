@@ -817,7 +817,7 @@ final class GalaxyProximity {
         if (!sameVehicle) unlockProfiles().clearPocketUnlock();
         revision++;
         app.note("银河钥匙档案已保存",
-                sameVehicle ? "已更新钥匙规则或关联车机蓝牙，保留原有自动动作" : "已关联官方卡片与蓝牙钥匙",
+                sameVehicle ? "已更新钥匙规则或关联车机蓝牙，保留原有自动动作" : "已关联官方卡片与无感钥匙",
                 false);
         app.changed();
         return sameVehicle ? "已保存银河钥匙配置，保留原有开关" : "钥匙档案已保存，选择要启用的自动动作";
@@ -899,7 +899,7 @@ final class GalaxyProximity {
     }
 
     String start(Activity activity) {
-        if (!supported()) return "后台蓝牙钥匙监测需要 Android 12 或更新版本";
+        if (!supported()) return "后台无感钥匙监测需要 Android 12 或更新版本";
         if (running()) return "监测已启动";
         if (!hasEnabledAction()) return "请先开启自动动作或近距离车锁通知";
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
