@@ -41,6 +41,8 @@ public final class JumpRelayActivity extends Activity {
         owner = router.jump;
         owner.attached(this, nonce, displayId(), state != null);
         if (isFinishing()) return;
+        // Reassert the manifest flag only on the verified relay. Never wake or dismiss the main lock screen.
+        setShowWhenLocked(true);
         content = new FrameLayout(this);
         setContentView(content);
     }

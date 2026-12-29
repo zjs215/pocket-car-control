@@ -3,11 +3,34 @@ package com.otrong.carcontrol.phone;
 import android.view.Display;
 
 import org.junit.Test;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import java.io.File;
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import static org.junit.Assert.*;
 import static com.otrong.carcontrol.phone.JumpPreparation.Stage;
 
 public final class JumpPreparationTest {
+    @Test public void relayCanShowWhenLockedWithoutWakingThePhoneOrBecomingPublic() throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        NodeList activities = factory.newDocumentBuilder().parse(new File("src/main/AndroidManifest.xml"))
+                .getElementsByTagName("activity");
+        String android = "http://schemas.android.com/apk/res/android";
+        for (int i = 0; i < activities.getLength(); i++) {
+            Element activity = (Element) activities.item(i);
+            if (!".JumpRelayActivity".equals(activity.getAttributeNS(android, "name"))) continue;
+            assertEquals("true", activity.getAttributeNS(android, "showWhenLocked"));
+            assertEquals("false", activity.getAttributeNS(android, "exported"));
+            assertEquals("true", activity.getAttributeNS(android, "excludeFromRecents"));
+            assertNotEquals("true", activity.getAttributeNS(android, "turnScreenOn"));
+            return;
+        }
+        fail("Missing JumpRelayActivity declaration");
+    }
+
     @Test public void onlyNonInteractiveSecureLockAndFullyOffQualify() {
         assertEquals("", screen(true, true, false, Display.STATE_OFF).blockedReason());
         assertFalse(screen(false, true, false, Display.STATE_OFF).blockedReason().isEmpty());
