@@ -38,7 +38,7 @@ public final class BrandCenterTest {
                 "mercedes", "buick", "exeed", "nissan", "neta", "cheryqq", "landian", "fengyunxing", "fawvw", "baic",
                 "forthing", "bestune", "qiankun", "ninebot", "yadea", "baojun", "hondaconnect", "tailg", "niu",
                 "bluelink", "kia", "mazda", "jinjian", "onstar", "vwanhui");
-        int[] versions = {3, 4, 4, 2, 2, 1, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
+        int[] versions = {3, 4, 4, 3, 2, 1, 2, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 1, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1};
         for (int i = 0; i < slugs.size(); i++) {
             String slug = slugs.get(i);
             Path signed = brandPacks().resolve(slug + "-v" + versions[i] + ".brandpack");
@@ -509,6 +509,9 @@ public final class BrandCenterTest {
         BrandPack gwmV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("gwm-v1.brandpack")));
         assertEquals(List.of("车况", "闭锁", "解锁", "空调", "切换车窗", "寻车", "尾门", "语音", "快捷磁贴"),
                 BrandResourceCenter.deriveFeatures(gwmV1));
+        BrandPack gwmV3 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("gwm-v3.brandpack")));
+        assertEquals(java.util.Arrays.asList("车况", ForegroundLaunchPolicy.FEATURE_TAG, "闭锁", "解锁", "空调", "切换车窗", "寻车", "尾门", "语音", "快捷磁贴"),
+                BrandResourceCenter.deriveFeatures(gwmV3));
 
         BrandPack nioV1 = BrandPackStore.verified(Files.readAllBytes(brandPacks().resolve("nio-v1.brandpack")));
         assertEquals(List.of("车况", "车锁", "空调", "尾门", "车窗", "寻车", "一键除雪", "语音", "快捷磁贴"),

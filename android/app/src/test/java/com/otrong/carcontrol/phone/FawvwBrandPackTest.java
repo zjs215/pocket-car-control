@@ -258,7 +258,7 @@ public final class FawvwBrandPackTest {
 
     @Test
     public void formatsControlPauseMessagesWithActiveBrandNameFor7epjGwmWithoutHardcodedGalaxyLeak() throws Exception {
-        BrandConfig gwm = new BrandConfig(readVerifiedPack("gwm-v2.brandpack"));
+        BrandConfig gwm = new BrandConfig(readVerifiedPack("gwm-v3.brandpack"));
         BrandConfig fawvw = new BrandConfig(readVerifiedPack("fawvw-v2.brandpack"));
 
         assertEquals("正在同步长城汽车车况", ActionRouter.ControlPause.DISPATCH.messageForBrand(gwm));

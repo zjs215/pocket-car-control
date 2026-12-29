@@ -5,7 +5,7 @@
 - [理想汽车 v3](lixiang-v3.brandpack)
 - [深蓝汽车 v4](deepal-v4.brandpack)
 - [长安引力域 v4](changan-v4.brandpack)
-- [长城汽车 v2](gwm-v2.brandpack)
+- [长城汽车 v3](gwm-v3.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [蔚来 v2](nio-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
 - [乐道 v1](onvo-v1.brandpack)
 - [零跑 v2](leapmotor-v2.brandpack)（需跳官方App · 手机解锁态配合语音/快捷磁贴可用）
@@ -87,9 +87,11 @@
 
 长安官方 App 签名证书 SHA-256 为 `d8e4296eade7685be5a0cd0a4f0cae172b4bc160094fc71eb1bf42f06eb4d178`。手机 Manifest 保持通用 `APPWIDGET_UPDATE` 查询，不写死品牌包名。APK 经加固，登录后的官方按钮是否可点击、点击目标是容器还是图标、闭锁/解锁/空调/鸣笛资源语义、真实刷新与车况回读、实体穿戴通信和实车动作均待车主在安全条件下验证。
 
-## 长城汽车 v1
+## 长城汽车 v3（需跳转官方 App 执行）
 
-官方 App 2.2.5（2250，`com.gwm.fusion`，兼容哈弗、魏牌、坦克、欧拉、长城炮共用客户端），仅支持官方 4x2 中号小组件 `com.gwm.widgets.MiddleAppWidgetProvider`（布局 `widget_layout_layout_middle`）。请先在长城汽车 App 登录并选择车辆，再在口袋车控绑定 4x2 中号小组件；不要绑定 2x2 小号（无车控按钮）或 4x4 大号小组件。
+> **使用条件标记（`foregroundLaunch: true`）**：长城汽车官方小组件车控动作需拉起长城汽车 App 前台完成确认（`AUQM` / `HSMU` 真机快照均实证 `redirectedToOfficialApp: true`）。请在口袋车控「授权确认」中开启**「允许跳转官方 App 执行」**并授予后台弹出界面/悬浮窗权限；在**手机解锁状态下配合穿戴、语音或系统快捷磁贴**即可顺畅控车（通用蓝牙靠近解闭锁按策略自动禁用）。
+
+官方 App 2.2.5（2250，`com.gwm.fusion`，兼容哈弗、魏牌、坦克、欧拉、长城炮共用客户端），支持官方 4x2 中号小组件 `com.gwm.widgets.MiddleAppWidgetProvider`（布局 `widget_layout_layout_middle`）与 4x4 大号车控小组件（布局 `widget_layout_layout_large`）。请先在长城汽车 App 登录并选择车辆，再在口袋车控绑定 4x2 或 4x4 车控小组件；不要绑定 2x2 小号（无车控按钮）。
 
 支持插混/增程（总可续航、纯电续航与电量条、燃油续航与油量条）、纯电（电量百分比与进度条）、纯燃油（排除「总里程」表显里程误当续航）及双油箱车型（主副油箱续航累加），自动过滤未刷新的 XML 模板占位数据（`05-12 12:45`），支持分钟精度刷新与车辆图片同步。四槽 `icon_buttons` 按官方 `widget_ic_control_*` 图标识别六项动作：闭锁、解锁、空调（按高亮态区分开关方向）、切换车窗（自动跳过带「未学习」防夹角标的槽位）、寻车（含闪灯鸣笛/鸣笛/闪灯变体）、尾门（按高亮态区分开关方向）；中号卡片无车名文本，车控令牌绑定卡片 revision 与车型图哈希防串卡，且每次执行前先触发官方刷新核对。发动机启停、天窗、车门、前机舱盖等需 PIN 码或高风险机械动作未纳入映射。支持米家语音（`GWM_EXTERNAL`：测试、闭锁、解锁、空调、切换车窗、尾门、寻车）、OPPO 小布确认页与系统快捷磁贴（车锁、空调、尾门、寻车），外置品牌指令均需确认。
 
