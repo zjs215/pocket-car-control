@@ -135,9 +135,10 @@ public final class WearVehicleSwitchPhoneTest {
                     BandMessage.decode(invalid.toString().getBytes(StandardCharsets.UTF_8)));
         }
 
-        JSONObject cfg = new JSONObject(BandMessage.configPush(
+        JSONObject cfg = new JSONObject(new WearConfig(
                 "long_press", true, new JSONObject().put("rev", 4),
-                "BYD", "比亚迪", null, null, "veh_byd_02"));
+                "BYD", "比亚迪", null, null, "veh_byd_02", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals("BYD", cfg.getString("brand"));
         assertEquals("veh_byd_02", cfg.getString("vehicleId"));
 

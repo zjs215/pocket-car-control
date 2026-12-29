@@ -116,72 +116,6 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
         return TRIGGER_LONG_PRESS.equals(mode) ? TRIGGER_LONG_PRESS : TRIGGER_DIALOG;
     }
 
-    static String configPush(String trigger, boolean haptics) throws JSONException {
-        return configPush(trigger, haptics, null);
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial) throws JSONException {
-        return configPush(trigger, haptics, dial, "", "");
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial,
-                             String brandId, String brandName) throws JSONException {
-        return configPush(trigger, haptics, dial, brandId, brandName, null);
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial,
-                             String brandId, String brandName, JSONObject theme) throws JSONException {
-        return configPush(trigger, haptics, dial, brandId, brandName, theme, null);
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial,
-                             String brandId, String brandName, JSONObject theme,
-                             JSONObject bandDisplay) throws JSONException {
-        return configPush(trigger, haptics, dial, brandId, brandName, theme, bandDisplay, "");
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial,
-                             String brandId, String brandName, JSONObject theme,
-                             JSONObject bandDisplay, String vehicleId) throws JSONException {
-        return configPush(trigger, haptics, dial, brandId, brandName, theme, bandDisplay, vehicleId, "");
-    }
-
-    static String configPush(String trigger, boolean haptics, JSONObject dial,
-                             String brandId, String brandName, JSONObject theme,
-                             JSONObject bandDisplay, String vehicleId, String vehicleName) throws JSONException {
-        JSONObject payload = envelope("cfg_" + Long.toString(System.currentTimeMillis(), 36), "config")
-                .put("trigger", normalizeTrigger(trigger))
-                .put("haptics", haptics);
-        if (brandId != null && !brandId.isEmpty()) payload.put("brand", brandId);
-        if (brandName != null && !brandName.isEmpty()) payload.put("brandName", brandName);
-        if (vehicleId != null && !vehicleId.isEmpty()) payload.put("vehicleId", vehicleId);
-        if (vehicleName != null && !vehicleName.trim().isEmpty()) {
-            payload.put("vehicleName", vehicleName.trim());
-            if (!fits(payload.toString())) {
-                payload.remove("vehicleName");
-            }
-        }
-        if (dial != null) {
-            payload.put("dial", dial);
-            if (!fits(payload.toString()) && payload.remove("vehicleName") != null && !fits(payload.toString())) {
-                payload.remove("dial");
-            }
-        }
-        if (bandDisplay != null) {
-            payload.put("bandDisplay", bandDisplay);
-            if (!fits(payload.toString())) {
-                payload.remove("bandDisplay");
-            }
-        }
-        if (theme != null) {
-            payload.put("theme", theme);
-            String withTheme = payload.toString();
-            if (fits(withTheme)) return withTheme;
-            payload.remove("theme");
-        }
-        return payload.toString();
-    }
-
     private static final Pattern THEME_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{6,48}");
     private static final Pattern HASH = Pattern.compile("[a-zA-Z0-9_-]{6,32}");
@@ -371,99 +305,18 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
 
     static String encodeReply(String id, ReplyBuilder builder, Consumer<Exception> onError) {
         try {
-            JSONObject reply = builder.build();
-            String text = reply.toString();
-            if (fits(text)) return text;
-            // A parking note must not displace a departure warning or control evidence.
-            JSONObject reading = reply.optJSONObject("vehicle");
-            if (reading != null && reading.has("parking")) {
-                JSONObject parking = reading.optJSONObject("parking");
-                if (parking != null && parking.remove("note") != null) {
-                    text = reply.toString();
-                    if (fits(text)) return text;
-                }
-                if (parking != null && parking.remove("remindAt") != null) {
-                    text = reply.toString();
-                    if (fits(text)) return text;
-                }
-                reading.remove("parking");
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("departureGuard") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, false)) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("lockedQueueRemainingMs") != null | reply.remove("lockedQueueId") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("autoExitSeconds") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("actionIcons") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("theme") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("bandDisplay") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("dial") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if ("LYNKCO".equals(reply.optString("brand"))) {
-                // Preserve the ordered slots and their evidence even when optional metadata is large.
-                for (String field : new String[]{"blocked", "vehicleName"}) {
-                    if (reply.remove(field) == null) continue;
-                    text = reply.toString();
-                    if (fits(text)) return text;
-                }
-                reply.remove("carImageHash");
-                reply.remove("carImageChunks");
-                reply.remove("noCarImage");
-                text = reply.toString();
-                if (fits(text)) return text;
-                JSONObject vehicle = reply.optJSONObject("vehicle");
-                if (vehicle != null && vehicle.remove("motion") != null) {
-                    text = reply.toString();
-                    if (fits(text)) return text;
-                }
-            } else if (reply.remove("controlStates") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (WearVehicleSwitchProtocol.slimVehiclesForBudget(reply, true)) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("trigger") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            if (reply.remove("vehicles") != null) {
-                text = reply.toString();
-                if (fits(text)) return text;
-            }
-            return errorReply(id, "too_large");
+            String text = WearReplyBudget.encode(builder.build());
+            return text != null ? text : errorReply(id, "too_large");
         } catch (JSONException | RuntimeException invalid) {
             onError.accept(invalid);
             return errorReply(id, "internal");
         }
     }
 
-    private static boolean fits(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length <= MAX_BYTES;
+    static int excessBytes(String text) {
+        // Even a three-byte encoding of every UTF-16 code unit fits in a short frame.
+        if (text.length() <= MAX_BYTES / 3) return 0;
+        return Math.max(0, text.getBytes(StandardCharsets.UTF_8).length - MAX_BYTES);
     }
 
     private static String errorReply(String id, String error) {
@@ -471,7 +324,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 + ",\"error\":" + JSONObject.quote(error) + "}";
     }
 
-    private static JSONObject envelope(String id, String type) throws JSONException {
+    static JSONObject envelope(String id, String type) throws JSONException {
         return new JSONObject().put("v", VERSION).put("type", type).put("id", id);
     }
 }

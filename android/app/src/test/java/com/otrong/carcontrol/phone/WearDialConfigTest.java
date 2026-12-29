@@ -257,8 +257,9 @@ public final class WearDialConfigTest {
     @Test
     public void configPushIncludesDialAndOversizedReplyShedsDialWithin2048ByteFrameBudget() throws Exception {
         WearDialConfig.Snapshot snap = WearDialConfig.Snapshot.DEFAULT.applyPreset(WearDialConfig.Preset.BIG_NUMERAL);
-        JSONObject push = new JSONObject(BandMessage.configPush(
-                BandMessage.TRIGGER_LONG_PRESS, true, snap.toDialJson(null, 4)));
+        JSONObject push = new JSONObject(new WearConfig(
+                BandMessage.TRIGGER_LONG_PRESS, true, snap.toDialJson(null, 4), "", "", null, null, "", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals("config", push.getString("type"));
         assertEquals("L", push.getJSONObject("dial").getString("scale"));
         assertEquals("off", push.getJSONObject("dial").getString("car"));

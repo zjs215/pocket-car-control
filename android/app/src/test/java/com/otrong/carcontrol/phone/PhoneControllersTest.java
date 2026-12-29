@@ -171,7 +171,7 @@ public final class PhoneControllersTest {
                 .put(ThemeConfig.FOLLOW_TOKEN, "tok_follow")
                 .put(WearThemeSync.RETRY_TOKEN, "tok_retry");
 
-        JSONObject cleaned = GarageApp.sanitizeBlueOsTheme(raw);
+        JSONObject cleaned = WearConfig.sanitizeBlueOsTheme(raw);
         assertEquals("ridge", cleaned.getString("themeId"));
         assertEquals("fixed", cleaned.getString("mode"));
         assertEquals("night", cleaned.getString("variant"));
@@ -225,7 +225,7 @@ public final class PhoneControllersTest {
                 .put("dayStartMinute", 360)
                 .put("nightStartMinute", 1080)
                 .put("online", new JSONObject().put("id", "ridge").put("version", 3).put("title", "山脊"));
-        JSONObject remapped = GarageApp.sanitizeBlueOsTheme(onlineBuiltInMatch);
+        JSONObject remapped = WearConfig.sanitizeBlueOsTheme(onlineBuiltInMatch);
         assertEquals("ridge", remapped.getString("themeId"));
         assertFalse(remapped.has("online"));
 
@@ -237,7 +237,7 @@ public final class PhoneControllersTest {
                 .put("dayStartMinute", 360)
                 .put("nightStartMinute", 1080)
                 .put("online", new JSONObject().put("id", "bamboo").put("version", 1).put("title", "翠竹"));
-        assertEquals(null, GarageApp.sanitizeBlueOsTheme(pureOnline));
+        assertEquals(null, WearConfig.sanitizeBlueOsTheme(pureOnline));
 
         JSONObject helloNoTheme = BandMessage.helloReply("hello_2", "0.7.8").put("theme", pureOnline);
         GarageApp.applyBlueOsHelloFields(helloNoTheme, null, bandDisplayJson);

@@ -202,7 +202,8 @@ public final class ZeppLoopbackLinkTest {
             }
         });
         Thread.sleep(120);
-        String configPush = BandMessage.configPush(GarageApp.TRIGGER_LONG_PRESS, false);
+        String configPush = new WearConfig(GarageApp.TRIGGER_LONG_PRESS, false, null, "", "", null, null, "", "")
+                .encode(WearConfig.Target.ZEPP).text();
         link.send("zepp:8716544", configPush, reason -> {
             throw new AssertionError("Unexpected send failure: " + reason);
         });

@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.SystemClock;
 
+import org.json.JSONException;
+
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -14,7 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 final class WearLink {
     static final String PREF_DEVICE_MODE = "wearDeviceMode";
@@ -639,32 +640,34 @@ final class WearLink {
                 || transport == ModuleRegistry.Wear.ZEPP_LOOPBACK;
     }
 
-    void broadcastConfig(String payload) {
-        broadcastConfig(ignored -> payload);
+    void broadcastToWatchSpp(String frame) {
+        for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
+            if (session.transport() == ModuleRegistry.Wear.SPP) send(session, frame, ignored -> {});
+        }
     }
 
-    void broadcastConfig(Function<ModuleRegistry.Wear, String> payloadByTransport) {
-        if (payloadByTransport == null) return;
-        Map<ModuleRegistry.Wear, String> cache = new EnumMap<>(ModuleRegistry.Wear.class);
-        broadcastConfigBySession(session -> cache.computeIfAbsent(session.transport(), payloadByTransport));
-    }
-
-    void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession) {
-        broadcastConfigBySession(payloadBySession, null);
-    }
-
-    void broadcastConfigBySession(Function<WearTransport.Session, String> payloadBySession,
-                                  Consumer<WearTransport.Session> onDelivered) {
-        if (payloadBySession == null) return;
+    void broadcastConfig(WearConfig config, Consumer<WearTransport.Session> onDelivered) throws JSONException {
+        Map<WearConfig.Target, WearConfig.Encoded> frames = new EnumMap<>(WearConfig.Target.class);
         for (WearTransport.Session session : List.copyOf(confirmedSessions)) {
             if (!supportsConfigBroadcast(session.transport())) continue;
-            String payload = payloadBySession.apply(session);
-            if (payload != null && !payload.isEmpty()) {
-                send(session, payload,
-                        onDelivered == null ? null : () -> onDelivered.accept(session),
-                        ignored -> {});
+            WearConfig.Target target = WearConfig.Target.forSession(session, sessionRegistry);
+            WearConfig.Encoded frame = frames.get(target);
+            if (frame == null) {
+                frame = config.encode(target);
+                frames.put(target, frame);
             }
+            sendConfig(session, frame, onDelivered);
         }
+    }
+
+    private void sendConfig(WearTransport.Session session, WearConfig.Encoded frame,
+                            Consumer<WearTransport.Session> onDelivered) {
+        send(session, frame.text(), () -> {
+            if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE) {
+                sessionRegistry.recordBlueOsTheme(session, frame.includedTheme());
+            }
+            if (onDelivered != null) onDelivered.accept(session);
+        }, ignored -> {});
     }
 
     void send(WearTransport.Session session, String text, Consumer<String> onFailure) {

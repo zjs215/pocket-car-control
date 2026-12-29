@@ -112,13 +112,15 @@ public final class GalaxyWidgetRefreshTest {
         assertFalse(GalaxyWidgets.isOwnerStrictRefreshStale(
                 false, true, true, true, false, false, false, tboxThirtyMinAgo, unconfirmedAge));
 
-        // BandMessage.configPush embeds brand and brandName on brand-switch push while keeping legacy overload intact
-        org.json.JSONObject legacy = new org.json.JSONObject(BandMessage.configPush("long_press", true));
+        // A brand switch adds brand identity, while an unbranded config omits it.
+        org.json.JSONObject legacy = new org.json.JSONObject(new WearConfig("long_press", true, null, "", "", null, null, "", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals("config", legacy.getString("type"));
         assertEquals("", legacy.optString("brand"));
 
-        org.json.JSONObject switched = new org.json.JSONObject(BandMessage.configPush(
-                "long_press", true, new org.json.JSONObject().put("rev", 0), "DEEPAL", "深蓝汽车"));
+        org.json.JSONObject switched = new org.json.JSONObject(new WearConfig(
+                "long_press", true, new org.json.JSONObject().put("rev", 0), "DEEPAL", "深蓝汽车", null, null, "", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals("config", switched.getString("type"));
         assertEquals("DEEPAL", switched.getString("brand"));
         assertEquals("深蓝汽车", switched.getString("brandName"));

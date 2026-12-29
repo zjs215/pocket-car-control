@@ -13,6 +13,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -192,6 +193,49 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
         assertNull(decode(message.put("action", CarAction.CLIMATE.id)));
     }
 
+    @Test public void configDropsOversizedDialEvenWithoutVehicleName() throws Exception {
+        JSONObject dial = new JSONObject().put("title", "车🚗".repeat(320));
+        JSONObject display = new JSONObject().put("twoPage", true);
+        JSONObject theme = new JSONObject().put("mode", "dark");
+
+        String wire = new WearConfig("long_press", true, dial, "LYNKCO", "领克",
+                theme, display, "veh_1", "  ")
+                .encode(WearConfig.Target.VELA).text();
+
+        assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
+        JSONObject config = new JSONObject(wire);
+        assertFalse(config.has("dial"));
+        assertFalse(config.has("vehicleName"));
+        assertEquals("veh_1", config.getString("vehicleId"));
+        assertEquals("long_press", config.getString("trigger"));
+        assertTrue(config.getBoolean("haptics"));
+        assertTrue(config.getJSONObject("bandDisplay").getBoolean("twoPage"));
+        assertEquals("dark", config.getJSONObject("theme").getString("mode"));
+    }
+
+    @Test public void configRefusesAnOversizedIdentityInsteadOfSendingAnUnusableFrame() {
+        WearConfig config = new WearConfig("dialog", true, null, "BYD", "车".repeat(700),
+                null, null, "veh_1", "");
+        assertThrows(JSONException.class, () -> config.encode(WearConfig.Target.WATCH));
+    }
+
+    @Test public void configPreservesDialBeforeNameAndRetriesThemeWithoutOversizedDisplay() throws Exception {
+        JSONObject dial = new JSONObject().put("rev", 7).put("title", "车".repeat(550));
+        JSONObject display = new JSONObject().put("extra", "大".repeat(700));
+        JSONObject theme = new JSONObject().put("mode", "light");
+
+        String wire = new WearConfig("dialog", false, dial, "LYNKCO", "领克",
+                theme, display, "veh_1", "名称".repeat(70))
+                .encode(WearConfig.Target.VELA).text();
+
+        assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
+        JSONObject config = new JSONObject(wire);
+        assertFalse(config.has("vehicleName"));
+        assertFalse(config.has("bandDisplay"));
+        assertEquals(7, config.getJSONObject("dial").getInt("rev"));
+        assertEquals("light", config.getJSONObject("theme").getString("mode"));
+    }
+
     @Test public void replyBudgetCountsUtf8BytesAndAllowsExactly2048() throws Exception {
         String id = "test-123";
         JSONObject reply = BandMessage.reply(id, "ready", "");
@@ -202,6 +246,27 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
         assertEquals(reply.toString(), BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())));
         reply.put("message", message + "x");
         assertError(id, "too_large", BandMessage.encodeReply(id, () -> reply, invalid -> fail(invalid.toString())));
+    }
+
+    @Test public void trimmingKeepsTheFirstFittingReplyAndDropsQueueFieldsTogether() throws Exception {
+        for (int extra : new int[]{0, 1}) {
+            JSONObject reply = BandMessage.reply("queue_1", "ready", "")
+                    .put("autoExitSeconds", 15).put("theme", new JSONObject().put("name", "日🚗\n夜"))
+                    .put("vehicleName", "测试车")
+                    .put("controlDirections", new JSONObject().put("lock", "unlock"));
+            int room = BandMessage.MAX_BYTES - reply.toString().getBytes(StandardCharsets.UTF_8).length;
+            reply.put("message", "x".repeat(room + extra)).put("lockedQueueId", 87)
+                    .put("lockedQueueRemainingMs", 900).put("departureGuard", "车窗未关");
+            String wire = BandMessage.encodeReply("queue_1", () -> reply, invalid -> fail(invalid.toString()));
+            JSONObject sent = new JSONObject(wire);
+            assertFalse(sent.has("departureGuard"));
+            assertFalse(sent.has("lockedQueueId"));
+            assertFalse(sent.has("lockedQueueRemainingMs"));
+            assertEquals(extra == 0, sent.has("autoExitSeconds"));
+            assertEquals("日🚗\n夜", sent.getJSONObject("theme").getString("name"));
+            assertEquals("unlock", sent.getJSONObject("controlDirections").getString("lock"));
+            assertTrue(wire.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES);
+        }
     }
 
     @Test public void anOversizedLynkReplyKeepsAllFourSlotStatesAndLabels() throws Exception {
@@ -250,7 +315,8 @@ case FIND, TRUNK, WINDOW_TOGGLE, LYNK_UNLOCK, LYNK_WINDOW, LYNK_KJCK, LYNK_CCQK,
         assertEquals(BandMessage.TRIGGER_DIALOG, BandMessage.normalizeTrigger("dialog"));
         assertEquals(BandMessage.TRIGGER_LONG_PRESS, BandMessage.normalizeTrigger("long_press"));
 
-        JSONObject push = new JSONObject(BandMessage.configPush("long_press", true));
+        JSONObject push = new JSONObject(new WearConfig("long_press", true, null, "", "", null, null, "", "")
+                .encode(WearConfig.Target.WATCH).text());
         assertEquals(1, push.getInt("v"));
         assertEquals("config", push.getString("type"));
         assertEquals("long_press", push.getString("trigger"));
