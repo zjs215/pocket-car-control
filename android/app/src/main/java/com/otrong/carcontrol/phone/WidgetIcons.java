@@ -125,6 +125,16 @@ final class WidgetIcons {
             new Match(CarAction.TRUNK, ""),
             "00000000000007801fce305c6440465e465e6440305c1fce0780000000000000:000c75d5d5650c00",
             new Match(CarAction.FIND, ""));
+    static final String NIU_4X2_SOLID_CIRCLE_ALPHA =
+            "0ff01ff83ffc7ffeffffffffffffffffffffffffffffffff7ffe3ffc1ff80ff0";
+    /**
+     * Empirically verified NIU 5.22.2 {@code app_widget_info_comm_4x2} icon digest table (FB-261229-LDUV).
+     * Only slots with hard text/icon evidence ({@code ivCall} backed by {@code tvCall="寻车"}) are included;
+     * unconfirmed {@code rlPower} ({@code <CN:3>}) and {@code rlCushion} ({@code <CN:2>}) are intentionally excluded.
+     */
+    private static final Map<String, Match> NIU_4X2_DIGEST16 = Collections.singletonMap(
+            NIU_4X2_SOLID_CIRCLE_ALPHA + ":0f03714c68653b0f",
+            new Match(CarAction.FIND, ""));
     private static final Map<String, Match> YADEA_VEHICLE_DIGEST16 = Map.of(
             "000003c007e006600c300c301ff83ffc300c300c300c300c300c3ffc1ff80000:0c16123361616103",
             new Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
@@ -259,6 +269,9 @@ final class WidgetIcons {
             }
             if ("NINEBOT".equals(config.id)) {
                 return matchRenderedDigest16(drawable, NINEBOT_MIDDLE_DIGEST16);
+            }
+            if ("NIU".equals(config.id)) {
+                return matchRenderedNiu4x2(drawable);
             }
             if ("YADEA".equals(config.id)) {
                 return matchRenderedDigest16(drawable, YADEA_VEHICLE_DIGEST16);
@@ -675,6 +688,51 @@ final class WidgetIcons {
             case "glance_view_id_029" -> new Match(CarAction.TRUNK, "");
             default -> null;
         };
+    }
+
+    private static final int NIU_SOLID_CIRCLE_MAX_ALPHA_DIST = 16;
+    private static final int NIU_SOLID_CIRCLE_MAX_DHASH_DIST = 4;
+
+    private static Match matchRenderedNiu4x2(Drawable drawable) {
+        Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+        try {
+            int[] pixels = new int[DEFAULT_RENDER_SIZE * DEFAULT_RENDER_SIZE];
+            bitmap.getPixels(pixels, 0, DEFAULT_RENDER_SIZE, 0, 0, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
+            return matchNiu4x2Digest16(SnapshotRedactor.computeIconDigest16(pixels));
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static Match matchNiu4x2Digest16(String digest16) {
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
+        Match direct = NIU_4X2_DIGEST16.get(digest16);
+        if (direct != null) return direct;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        if ("0000000000000000".equals(dhashHex)) return null;
+        Match bestMatch = null;
+        int bestDhash = Integer.MAX_VALUE;
+        int secondDhash = Integer.MAX_VALUE;
+        for (Map.Entry<String, Match> entry : NIU_4X2_DIGEST16.entrySet()) {
+            String key = entry.getKey();
+            int aDist = hexHammingDistance(alphaHex, key.substring(0, 64));
+            int dDist = hexHammingDistance(dhashHex, key.substring(65));
+            if (aDist < 0 || aDist > NIU_SOLID_CIRCLE_MAX_ALPHA_DIST || dDist < 0) continue;
+            if (dDist < bestDhash) {
+                secondDhash = bestDhash;
+                bestDhash = dDist;
+                bestMatch = entry.getValue();
+            } else if (dDist < secondDhash) {
+                secondDhash = dDist;
+            }
+        }
+        // NIU 4x2 circular buttons share the exact solid-circle alpha mask (alphaDist=0) with dHash>=10 between
+        // ivCall (:0f03714c68653b0f) and unconfirmed ivPower (:0f1375544469330f) / ivAlarm (:0f13694c4471130f).
+        // Enforcing dHash <= 4 prevents cross-matching unconfirmed power/cushion/alarm buttons.
+        if (bestMatch == null || bestDhash > NIU_SOLID_CIRCLE_MAX_DHASH_DIST) return null;
+        if (secondDhash != Integer.MAX_VALUE && secondDhash - bestDhash < 2) return null;
+        return bestMatch;
     }
 
     private record DigestCandidate(Match match, int alphaDist, int dhashDist) {}
