@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /** The phone core is the only caller allowed to dispatch a resolved control. */
@@ -1329,8 +1330,9 @@ final class ActionRouter {
             return;
         }
         DispatchResult sent = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
-        boolean waitPrompt = app.brand.requiresSecondTap(authorized.action());
+        recordAuthorizedDispatch(authorized, sent);
+        boolean waitPrompt = authorized != null && authorized.action() != null
+                && app.brand.requiresSecondTap(authorized.action());
         if (!"dispatched".equals(sent.state()) || !waitPrompt) {
             result.accept(sent.state(), sent.note());
             return;
@@ -1789,11 +1791,80 @@ final class ActionRouter {
                 stillEligible, canConfirm, allowStaleForLock, allowDisconnectGrace, false);
     }
 
+    static String nonEmptyAutoLockReason(String reason, String fallback) {
+        return (reason != null && !reason.isEmpty()) ? reason : fallback;
+    }
+
+    static String validateSeparateAutoLockTarget(CarAction checkAction,
+                                                 BrandAdapter.Target checkTarget,
+                                                 ControlDirection requestedDirection,
+                                                 String checkReason,
+                                                 String missingTargetFallback) {
+        if (requestedDirection != ControlDirection.LOCK && requestedDirection != ControlDirection.UNLOCK) {
+            return "不支持的车控方向";
+        }
+        if (checkAction == null || checkTarget == null) {
+            return nonEmptyAutoLockReason(checkReason, missingTargetFallback);
+        }
+        return "";
+    }
+
+    static String validateStatefulAutoLockTarget(CarAction checkAction,
+                                                 BrandAdapter.Target checkTarget,
+                                                 ControlDirection checkDirection,
+                                                 ControlDirection requestedDirection,
+                                                 boolean inferredOverride,
+                                                 String checkReason,
+                                                 String missingTargetFallback,
+                                                 String directionMismatchFallback) {
+        if (requestedDirection != ControlDirection.LOCK && requestedDirection != ControlDirection.UNLOCK) {
+            return "不支持的车控方向";
+        }
+        if (checkAction == null || checkTarget == null) {
+            return nonEmptyAutoLockReason(checkReason, missingTargetFallback);
+        }
+        boolean directionMatches = checkDirection == requestedDirection
+                || (inferredOverride && requestedDirection == ControlDirection.UNLOCK && checkDirection != null);
+        if (!directionMatches) {
+            return nonEmptyAutoLockReason(checkReason, directionMismatchFallback);
+        }
+        return "";
+    }
+
+    static boolean matchesDispatchedProximityWidgetTarget(CarAction authorizedAction,
+                                                          BrandAdapter.Target authorizedTarget,
+                                                          ControlDirection authorizedDirection,
+                                                          boolean allowStaleLock,
+                                                          boolean separateButtons,
+                                                          CarAction liveAction,
+                                                          BrandAdapter.Target liveTarget,
+                                                          ControlDirection liveDirection) {
+        if (authorizedAction == null || authorizedTarget == null || authorizedDirection == null
+                || liveAction == null || liveTarget == null) {
+            return false;
+        }
+        if (liveAction != authorizedAction || !Objects.equals(authorizedTarget, liveTarget)) {
+            return false;
+        }
+        if (separateButtons) {
+            return true;
+        }
+        return liveDirection == authorizedDirection
+                || (allowStaleLock && authorizedDirection == ControlDirection.UNLOCK && liveDirection != null);
+    }
+
+    static boolean hasValidAuthorizedTargetParts(Object entry, CarAction action, BrandAdapter.Target target) {
+        return entry != null && action != null && target != null;
+    }
+
     DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
                                        boolean requireConfirmedLock, long minimumLockObservedAt, BooleanSupplier stillEligible,
                                        BooleanSupplier canConfirm, boolean allowStaleForLock, boolean allowDisconnectGrace,
                                        boolean allowInferredStaleUnlock) {
-        if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+        if (run == null
+                || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)
+                || stillEligible == null
+                || !app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或本车距离证据已失效");
         }
         if (SystemClock.elapsedRealtime() < nextLynkKeyActionAt || controlPause() != ControlPause.NONE
@@ -1807,13 +1878,20 @@ final class ActionRouter {
                 ? direction : null;
         boolean inferredOverride = staleDirection != null && allowInferredStaleUnlock;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection, inferredOverride);
+        if (check == null) {
+            return new DispatchResult("blocked", "领克小组件车锁按钮不可用");
+        }
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
+        if (check.action() == null || check.target() == null) {
+            return new DispatchResult("blocked",
+                    nonEmptyAutoLockReason(check.reason(), "领克小组件车锁按钮不可用"));
+        }
         if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
         long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
-        if (last != null && check.target() != null && check.target().cardId() == last.cardId()
+        if (last != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
             if (staleDirection == null || System.currentTimeMillis() - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
@@ -1825,8 +1903,13 @@ final class ActionRouter {
         if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked()) && !inferredOverride) {
             return new DispatchResult("blocked", "领克小组件尚未确认车辆已锁");
         }
-        if ((check.direction() != direction && !inferredOverride) || !stillEligible.getAsBoolean()) {
-            return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或本车距离证据已变化" : check.reason());
+        String statefulTargetBlock = validateStatefulAutoLockTarget(
+                check.action(), check.target(), check.direction(), direction, inferredOverride,
+                check.reason(), "领克小组件车锁按钮不可用", "车锁方向或本车距离证据已变化");
+        if (!statefulTargetBlock.isEmpty() || !stillEligible.getAsBoolean()) {
+            return new DispatchResult("blocked", !statefulTargetBlock.isEmpty()
+                    ? statefulTargetBlock
+                    : nonEmptyAutoLockReason(check.reason(), "车锁方向或本车距离证据已变化"));
         }
         var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
                 check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm,
@@ -1849,7 +1932,11 @@ final class ActionRouter {
                                           boolean allowStaleForLock,
                                           boolean allowDisconnectGrace,
                                           boolean allowInferredStaleUnlock) {
-        if (!app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
+        if (run == null
+                || (direction != ControlDirection.LOCK && direction != ControlDirection.UNLOCK)
+                || stillEligible == null
+                || canConfirm == null
+                || !app.genericKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或蓝牙距离证据已失效");
         }
         if (GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)) {
@@ -1869,11 +1956,16 @@ final class ActionRouter {
         boolean inferredOverride = staleDirection != null && allowInferredStaleUnlock;
         long nowWall = System.currentTimeMillis();
         var check = app.widgets.checkGenericAutomaticLock(nowWall, direction, staleDirection, inferredOverride);
+        if (check == null) {
+            return new DispatchResult("blocked", "车锁按钮不可用");
+        }
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
 
         if (check.separateButtons()) {
-            if (check.action() == null || check.target() == null) {
-                return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁按钮不可用" : check.reason());
+            String separateTargetBlock = validateSeparateAutoLockTarget(
+                    check.action(), check.target(), direction, check.reason(), "车锁按钮不可用");
+            if (!separateTargetBlock.isEmpty()) {
+                return new DispatchResult("blocked", separateTargetBlock);
             }
             Dispatch last = lastGenericAutoDispatch;
             boolean sameManualEpoch = ledger.matchesManualSequence(lastGenericSeparateManualSeq);
@@ -1903,12 +1995,15 @@ final class ActionRouter {
             return result;
         }
 
+        if (check.action() == null || check.target() == null) {
+            return new DispatchResult("blocked", nonEmptyAutoLockReason(check.reason(), "车锁按钮不可用"));
+        }
         if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待接近后的最新官方锁态");
         }
         Dispatch last = lastGenericAutoDispatch;
         long staleCooldownMs = confirmations.switchStateCheckEnabled() ? 45_000L : 15_000L;
-        if (last != null && check.target() != null && check.target().cardId() == last.cardId()
+        if (last != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
             if (staleDirection == null || nowWall - last.dispatchedWall() < staleCooldownMs) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
@@ -1920,8 +2015,13 @@ final class ActionRouter {
         if (requireConfirmedLock && !Boolean.TRUE.equals(check.locked()) && !inferredOverride) {
             return new DispatchResult("blocked", app.brand.name + "小组件尚未确认车辆已锁");
         }
-        if ((check.direction() != direction && !inferredOverride) || !stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
-            return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或距离证据已变化" : check.reason());
+        String statefulTargetBlock = validateStatefulAutoLockTarget(
+                check.action(), check.target(), check.direction(), direction, inferredOverride,
+                check.reason(), "车锁按钮不可用", "车锁方向或距离证据已变化");
+        if (!statefulTargetBlock.isEmpty() || !stillEligible.getAsBoolean() || !canConfirm.getAsBoolean()) {
+            return new DispatchResult("blocked", !statefulTargetBlock.isEmpty()
+                    ? statefulTargetBlock
+                    : nonEmptyAutoLockReason(check.reason(), "车锁方向或距离证据已变化"));
         }
         var result = dispatchGenericProximityControl(new AuthorizedTarget(
                 LegacyEntry.GENERIC_PROXIMITY, null, check.action(), check.target(), null, null,
@@ -1939,8 +2039,10 @@ final class ActionRouter {
     private DispatchResult dispatchGenericQuickOrProximityControl(AuthorizedTarget authorized, String resultPrefix) {
         long started = SystemClock.elapsedRealtime();
         DispatchResult sent = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, sent.state(), sent.note());
-        if ("dispatched".equals(sent.state()) && app.brand.requiresSecondTap(authorized.action())) {
+        recordAuthorizedDispatch(authorized, sent);
+        if ("dispatched".equals(sent.state())
+                && authorized != null && authorized.action() != null
+                && app.brand.requiresSecondTap(authorized.action())) {
             BooleanSupplier confirmReady = authorized.confirmationSource() != null
                     ? authorized.confirmationSource() : app::isArmed;
             scheduleSecondTapPending(authorized, "", started, confirmReady,
@@ -2202,16 +2304,26 @@ final class ActionRouter {
         if ("dispatched".equals(result.state())) {
             result = new DispatchResult(result.state(), "已转交" + app.brand.name + "，请核对车况");
         }
-        recordDispatch(authorized.entry().name(), authorized.action().id, result.state(), result.note());
+        recordAuthorizedDispatch(authorized, result);
         return result;
     }
 
     private DispatchResult dispatchControl(AuthorizedTarget authorized) {
-if (app.brand.externalControl())
+        if (app.brand.externalControl()) {
             return new DispatchResult("blocked", "请在手机或穿戴端确认" + externalCarBrand() + "操作");
+        }
         DispatchResult result = executeDispatchControl(authorized);
-        recordDispatch(authorized.entry().name(), authorized.action().id, result.state(), result.note());
+        recordAuthorizedDispatch(authorized, result);
         return result;
+    }
+
+    private void recordAuthorizedDispatch(AuthorizedTarget authorized, DispatchResult result) {
+        if (result == null) return;
+        String entryName = (authorized == null || authorized.entry() == null)
+                ? "UNKNOWN" : authorized.entry().name();
+        String actionId = (authorized == null || authorized.action() == null)
+                ? "unknown" : authorized.action().id;
+        recordDispatch(entryName, actionId, result.state(), result.note());
     }
 
     private void recordDispatch(String entry, String action, String state, String note) {
@@ -2239,6 +2351,10 @@ if (app.brand.externalControl())
     }
 
     private DispatchResult executeDispatchControl(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())) {
+            return new DispatchResult("blocked", "车控目标无效，请核对卡片按钮");
+        }
         boolean fromVoice = authorized.entry() == LegacyEntry.MI_HOME
                 && authorized.voiceTitle() != null && !authorized.voiceTitle().isEmpty();
         GalaxyProximity proximity = app.loadedCarKey();
@@ -2249,7 +2365,9 @@ if (app.brand.externalControl())
             case PHONE_KEY -> canUseGalaxyPhoneKey();
             case QUICK_ISLAND -> canUseQuickIsland();
             case QUICK_TILE -> tileAuthorized();
-            case PROXIMITY -> proximity != null && proximity.running() && proximity.enabled(authorized.target().direction());
+            case PROXIMITY -> proximity != null && proximity.running()
+                    && authorized.target().direction() != null
+                    && proximity.enabled(authorized.target().direction());
             case LYNK_PROXIMITY -> canDispatchLynkWidget(authorized);
             case GENERIC_PROXIMITY -> canDispatchGenericWidget(authorized);
         };
@@ -2287,7 +2405,7 @@ if (app.brand.externalControl())
                 case PHONE_WIDGET -> app::isArmed;
                 case QUICK_TILE -> this::tileAuthorized;
                 case QUICK_ISLAND -> this::canUseQuickIsland;
-                case LYNK_PROXIMITY -> authorized.confirmationSource();
+                case LYNK_PROXIMITY -> authorized.confirmationSource() != null ? authorized.confirmationSource() : () -> false;
                 default -> () -> app.hasService() && app.link.isCurrent(authorized.session());
             };
             attempt = legacyLynk.prepare(target, authorized.expected(), confirmationReady);
@@ -3215,25 +3333,43 @@ if (app.brand.externalControl())
     }
 
     private boolean canDispatchLynkWidget(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())
+                || authorized.proximityDirection() == null) {
+            return false;
+        }
         var run = app.lynkKey.run();
-        if (!app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
-                || !(app.widgets instanceof LynkWidgets widgets)) return false;
+        if (run == null || !app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
+                || !(app.widgets instanceof LynkWidgets widgets)) {
+            return false;
+        }
         boolean connected = app.lynkKey.connectedForControl(run)
-                || authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
-                        && app.lynkKey.readyForDisconnectLock(run);
+                || (authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
+                        && app.lynkKey.readyForDisconnectLock(run));
         if (!connected) return false;
         ControlDirection staleDirection = authorized.allowStaleLock() ? authorized.proximityDirection() : null;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection,
                 authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK);
-        return (check.direction() == authorized.proximityDirection()
-                || authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK)
-                && check.action() == authorized.action()
-                && authorized.target().equals(check.target());
+        if (check == null) return false;
+        return matchesDispatchedProximityWidgetTarget(
+                authorized.action(),
+                authorized.target(),
+                authorized.proximityDirection(),
+                authorized.allowStaleLock(),
+                false,
+                check.action(),
+                check.target(),
+                check.direction());
     }
 
     private boolean canDispatchGenericWidget(AuthorizedTarget authorized) {
+        if (authorized == null
+                || !hasValidAuthorizedTargetParts(authorized.entry(), authorized.action(), authorized.target())
+                || authorized.proximityDirection() == null) {
+            return false;
+        }
         var run = app.genericKey.run();
-        if (!app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
+        if (run == null || !app.genericKey.current(run) || !run.enabled(authorized.proximityDirection())
                 || GenericKeyEligibility.blockedByForegroundLaunch(app.brand, confirmations)
                 || app.widgets == null) {
             return false;
@@ -3242,13 +3378,16 @@ if (app.brand.externalControl())
         var check = app.widgets.checkGenericAutomaticLock(System.currentTimeMillis(),
                 authorized.proximityDirection(), staleDirection,
                 authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK);
-        if (check.separateButtons()) {
-            return check.action() == authorized.action() && authorized.target().equals(check.target());
-        }
-        return (check.direction() == authorized.proximityDirection()
-                || (authorized.allowStaleLock() && authorized.proximityDirection() == ControlDirection.UNLOCK))
-                && check.action() == authorized.action()
-                && authorized.target().equals(check.target());
+        if (check == null) return false;
+        return matchesDispatchedProximityWidgetTarget(
+                authorized.action(),
+                authorized.target(),
+                authorized.proximityDirection(),
+                authorized.allowStaleLock(),
+                check.separateButtons(),
+                check.action(),
+                check.target(),
+                check.direction());
     }
 
     private long beginControlMicroTrace(Dispatch dispatch, boolean clicked) {
@@ -4058,8 +4197,9 @@ if (app.brand.externalControl())
         if (control == null) return unmappedMessage;
         if (liveNotice != null && !liveNotice.isEmpty()) return liveNotice;
         if (isControlUsableWithStatePolicy(control, switchStateCheck)) return "";
-        return ControlPolicy.decorateWearDirectionBlockReason(
+        String decorated = ControlPolicy.decorateWearDirectionBlockReason(
                 control.blockedReason(), GarageApp.isDirectionUnknownBlock(control), switchStateCheck);
+        return (decorated == null || decorated.isEmpty()) ? unmappedMessage : decorated;
     }
 
     private String wearBlockedReason(BrandAdapter.Control control) {
@@ -4073,7 +4213,10 @@ if (app.brand.externalControl())
     private String voiceBlockedReason(CarAction action, BrandAdapter.Control control) {
         String notice = liveControlNotice(manualControlPause(action, control), false);
         if (!notice.isEmpty()) return notice;
-        return control == null ? UNMAPPED.replace("银河", app.brand.name) : control.blockedReason();
+        String unmapped = UNMAPPED.replace("银河", app.brand.name);
+        if (control == null) return unmapped;
+        String blocked = control.blockedReason();
+        return (control.target() == null && (blocked == null || blocked.isEmpty())) ? unmapped : blocked;
     }
 
     private PowerManager.WakeLock acquireScreenOffRefreshWakeLock() {
