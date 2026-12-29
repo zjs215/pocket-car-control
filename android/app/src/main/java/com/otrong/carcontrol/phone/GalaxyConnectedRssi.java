@@ -37,7 +37,7 @@ final class GalaxyConnectedRssi {
     private BluetoothGatt gatt;
     private final Object rangeTiming = new Object();
     private final Object pollTiming = new Object();
-    private KeyRuntimeHistory.FastReason pollReason = KeyRuntimeHistory.FastReason.CONNECTION;
+    private final ConnectedRssiSchedule schedule = new ConnectedRssiSchedule();
     private boolean connected;
     private long connectedSinceMs = -1L;
     private boolean checkingOriginalBond;
@@ -45,9 +45,7 @@ final class GalaxyConnectedRssi {
     private long connectAt;
     private long nextAttemptAt;
     private long requestedAt = -1;
-    private long lastReadAt = -1;
     private int consecutiveReadFailures;
-    private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
     private boolean probeMode;
     private boolean autoConnect;
     private long authRejectBackoffUntil = -1L;
@@ -67,13 +65,13 @@ final class GalaxyConnectedRssi {
                     connectedSinceMs = now;
                 }
                 connected = true;
+                schedule.reset();
                 if (context instanceof android.app.Service) {
                     KeyRuntimeHistory.INSTANCE.change(rangeTiming, KeyRuntimeHistory.Mode.RANGE, now);
-                    KeyRuntimeHistory.INSTANCE.ranging(pollTiming, pollIntervalMs, pollReason, now);
+                    KeyRuntimeHistory.INSTANCE.ranging(pollTiming, schedule.interval(), schedule.reason(), now);
                 }
                 authRejectBackoffUntil = -1L;
                 consecutiveReadFailures = 0;
-                lastReadAt = -1;
                 GalaxyConnectedRssi.this.status = "测距连接已打开，等待 RSSI";
                 notifyStateChanged();
             } else {
@@ -118,18 +116,27 @@ final class GalaxyConnectedRssi {
     }
 
     void setPollIntervalMs(long intervalMs, KeyRuntimeHistory.FastReason reason) {
-        long next = Math.max(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS,
-                Math.min(5_000L, intervalMs));
-        if (pollIntervalMs == next && pollReason == reason) return;
-        pollIntervalMs = next;
-        pollReason = reason;
+        long now = SystemClock.elapsedRealtime();
+        if (!schedule.configure(intervalMs, reason, now)) return;
         if (connected && context instanceof android.app.Service) {
-            KeyRuntimeHistory.INSTANCE.ranging(pollTiming, next, reason, SystemClock.elapsedRealtime());
+            KeyRuntimeHistory.INSTANCE.ranging(pollTiming, schedule.interval(), reason, now);
         }
     }
 
     long currentPollIntervalMs() {
-        return pollIntervalMs;
+        return schedule.interval();
+    }
+
+    boolean beginApproach(long now) {
+        if (!schedule.beginApproach(now)) return false;
+        setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+        return true;
+    }
+
+    long nextPollDelay(long now, long delay) {
+        if (!connected) return delay;
+        if (requestedAt >= 0 && schedule.interval() != ConnectedRssiSchedule.APPROACH_INTERVAL_MS) return delay;
+        return schedule.nextDelay(now, delay);
     }
 
     /**
@@ -283,10 +290,9 @@ final class GalaxyConnectedRssi {
                 requestedAt = -1;
                 recordReadFailure(now, "等待 RSSI 回调超时");
             }
-        } else if (lastReadAt < 0 || now - lastReadAt >= pollIntervalMs) {
+        } else if (schedule.startReadIfDue(now)) {
             try {
                 requestedAt = now;
-                lastReadAt = now;
                 if (!gatt.readRemoteRssi()) {
                     requestedAt = -1;
                     recordReadFailure(now, "系统拒绝读取 RSSI");
@@ -363,7 +369,7 @@ final class GalaxyConnectedRssi {
         checkingOriginalBond = false;
         bondProbe.encryptionChanged(false);
         requestedAt = -1;
-        lastReadAt = -1;
+        schedule.reset();
         consecutiveReadFailures = 0;
         if (old != null) {
             try {

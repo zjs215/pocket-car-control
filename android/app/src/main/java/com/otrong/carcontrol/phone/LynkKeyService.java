@@ -83,6 +83,7 @@ public final class LynkKeyService extends Service {
     private void handleInteractiveWake(long eventNow, String wakeMarker, String wakeDetail) {
         if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
         screenOn = true;
+        if (engine != null) engine.clearPriorityRanging();
         screenOffSinceMs = 0L;
         long sid = currentSessionId();
         FeedbackDiagnosticProbes.recordBleLifecycle(app, "LYNK_KEY", sid, wakeMarker, wakeDetail);
@@ -476,6 +477,7 @@ public final class LynkKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+        if (activeRanging && connectedRssi != null) delay = connectedRssi.nextPollDelay(nowElapsed, delay);
         boolean connRssiActive = sameVehicle && connectedRssi != null && connectedRssi.connected();
         long connPollMs = connectedRssi != null ? connectedRssi.currentPollIntervalMs() : -1L;
         long handshakeDelayMs = (sameVehicle && connectedRssi != null)
@@ -557,9 +559,7 @@ public final class LynkKeyService extends Service {
             FeedbackDiagnosticProbes.recordBlePostWakeKeyConnected(
                     app, "LYNK_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
-                    && engine.hasUnlockApproachTrend(now)) {
-                connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                    && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, rssi, at);

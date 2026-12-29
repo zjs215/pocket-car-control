@@ -529,6 +529,7 @@ public final class GalaxyProximityService extends Service {
     }
 
     private void onUserPresent() {
+        engine.clearPriorityRanging();
         long now = SystemClock.elapsedRealtime();
         boolean wasInteractive = screenOn;
         screenOn = true;
@@ -547,6 +548,7 @@ public final class GalaxyProximityService extends Service {
         long now = SystemClock.elapsedRealtime();
         boolean wasInteractive = screenOn;
         screenOn = interactive;
+        if (interactive) engine.clearPriorityRanging();
         if (!interactive) {
             screenOnSinceMs = 0L;
             if (screenOffSinceMs == 0L) screenOffSinceMs = now;
@@ -1139,9 +1141,7 @@ public final class GalaxyProximityService extends Service {
         }
         boolean approachReaccelerated = false;
         if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
-                && engine.hasUnlockApproachTrend(now)) {
-            connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
             approachReaccelerated = true;
         }
         runtime.observeVerifiedKeySample(engine, rssi, at);
@@ -1742,7 +1742,7 @@ public final class GalaxyProximityService extends Service {
         boolean sustainedNearInCar = connectedNearSinceMs > 0L
                 && lastEvaluatedAt - connectedNearSinceMs >= GalaxyKeyPowerSavePolicy.DRIVING_NEAR_DWELL_MS;
         long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, lastEvaluatedAt,
-                unlock && connectedDwell && !sustainedNearInCar && maySampleConnection);
+                unlock && connectedDwell && (!sustainedNearInCar || engine.trackingPriorityExit()) && maySampleConnection);
         connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
                 : runtime.cabin.rssiInterval(lastEvaluatedAt, sustainedNearInCar || runtime.arbiter.home()
                         || connectedDwell, weakReturn && !sustainedNearInCar),
@@ -1883,6 +1883,7 @@ public final class GalaxyProximityService extends Service {
             if ((weakReturn || priorityInterval > 0) && activeRanging) {
                 delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
             }
+            if (activeRanging) delay = connectedRssi.nextPollDelay(lastEvaluatedAt, delay);
             delay = runtime.cabin.tickDelay(lastEvaluatedAt, delay, connectedRssi.measuring());
             if (!runtime.cabin.saving() && !sampleFresh(lastEvaluatedAt)
                     && nextWaitingLinkCheckAt > lastEvaluatedAt

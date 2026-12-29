@@ -5,6 +5,18 @@ import static com.otrong.carcontrol.phone.KeyRuntimeHistory.Mode.*;
 import static org.junit.Assert.*;
 
 public class KeyRuntimeHistoryTest {
+    @Test public void approachBurstIsSeparateFromNormalRangingAndStopsWithTheConnection() {
+        var h = new KeyRuntimeHistory();
+        var token = new Object();
+        h.ranging(token, 250, KeyRuntimeHistory.FastReason.MOTION, 1_000L);
+        assertTrue(h.describe("连接", 2_000L).contains("250 毫秒"));
+        h.ranging(token, 500, KeyRuntimeHistory.FastReason.LOCKED_RETURN, 4_000L);
+        h.ranging(token, 0, null, 4_500L);
+        assertEquals(3_000L, h.duration(RSSI_BURST, 5_000L));
+        assertEquals(500L, h.duration(RSSI_FAST, 5_000L));
+        assertFalse(h.describe("停止", 5_000L).contains("靠近确认中"));
+    }
+
     @Test public void mergesOverlappingRequestsAndSeparatesModes() {
         var history = new KeyRuntimeHistory();
         Object a = new Object(), b = new Object();

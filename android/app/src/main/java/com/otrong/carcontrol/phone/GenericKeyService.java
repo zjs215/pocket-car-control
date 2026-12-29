@@ -122,6 +122,7 @@ public final class GenericKeyService extends Service {
     private void handleInteractiveWake(long eventNow, String wakeMarker, String wakeDetail) {
         if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
         screenOn = true;
+        if (engine != null) engine.clearPriorityRanging();
         screenOffSinceMs = 0L;
         long sid = currentSessionId();
         FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", sid, wakeMarker, wakeDetail);
@@ -507,6 +508,7 @@ public final class GenericKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+        if (activeRanging && connectedRssi != null) delay = connectedRssi.nextPollDelay(nowElapsed, delay);
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
         long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
                 ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
@@ -835,7 +837,7 @@ public final class GenericKeyService extends Service {
                                 == GalaxyProximityPolicy.Band.NEAR);
         boolean guarded = connectedDwell && !runtime.arbiter.home() && !sustainedNearInCar && engine.guardWeakReturn(now);
         long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, now,
-                connectedDwell && unlockActive && !sustainedNearInCar);
+                connectedDwell && unlockActive && (!sustainedNearInCar || engine.trackingPriorityExit()));
         connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
                 : runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell || sustainedNearInCar, guarded),
                 priorityInterval > 0 ? KeyRuntimeHistory.FastReason.LOCKED_RETURN
@@ -946,9 +948,7 @@ public final class GenericKeyService extends Service {
                         app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             }
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
-                    && engine.hasUnlockApproachTrend(now)) {
-                connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                    && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());

@@ -167,12 +167,16 @@ final class ProximityMonitorRuntime {
     }
 
     // Only consulted by the connected RSSI scheduler. No additional BLE scans,
-    // location requests, wake locks or changes to the departure path.
+    // location requests, wake locks or changes to lock confirmation.
     long lockedReturnIntervalMs(GarageApp app, CarProximityEngine engine, long now, boolean eligible) {
-        if (!eligible || carAudioConnected() || hasPendingCarAudioDeparture() || environmentPaused()
+        if (!eligible && !engine.trackingPriorityExit()) return 0L;
+        if (carAudioConnected() || hasPendingCarAudioDeparture() || environmentPaused()
                 || cabin.saving() || cabin.recovering(now) || arbiter.home() || arbiter.blockUnlock()
-                || app.washMode.blocked() || !app.lockedApproachPriority()) return 0L;
-        return engine.lockedReturnIntervalMs(now);
+                || app.washMode.blocked() || !app.lockedApproachPriority()) {
+            engine.clearPriorityRanging();
+            return 0L;
+        }
+        return eligible ? engine.lockedReturnIntervalMs(now) : 0L;
     }
 
     long burstStart() { return burstStart; }
