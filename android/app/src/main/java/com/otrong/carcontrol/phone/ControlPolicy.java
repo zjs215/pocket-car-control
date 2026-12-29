@@ -142,7 +142,15 @@ final class ControlPolicy {
     static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,
                                        boolean voiceEnabled, boolean keyMonitoringRunning,
                                        boolean armed, boolean configuringWidget) {
-        return screenVisible || configuringWidget || wearServiceRunning
+        return shouldListenWidgets(screenVisible, wearServiceRunning, voiceEnabled, keyMonitoringRunning,
+                armed, configuringWidget, false);
+    }
+
+    static boolean shouldListenWidgets(boolean screenVisible, boolean wearServiceRunning,
+                                       boolean voiceEnabled, boolean keyMonitoringRunning,
+                                       boolean armed, boolean configuringWidget,
+                                       boolean hasActiveAuxiliaryConsumer) {
+        return screenVisible || configuringWidget || wearServiceRunning || hasActiveAuxiliaryConsumer
                 || ((voiceEnabled || keyMonitoringRunning) && armed);
     }
 
