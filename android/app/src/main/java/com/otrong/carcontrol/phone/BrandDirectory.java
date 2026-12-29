@@ -214,6 +214,8 @@ final class BrandDirectory {
                 "icar 奇瑞icar 奇瑞新能源 v23 03 03t", 4);
         register(map, "cheryqq", GROUP_CHERY, "QQ冰淇淋 / 小蚂蚁",
                 "奇瑞qq qq冰淇淋 小蚂蚁 无界pro cheryqq qq", 5);
+        register(map, "freelander", GROUP_CHERY, "奇瑞捷豹路虎合资新能源 · 神行者8",
+                "freelander 神行者 freelander神行者 神行者8 奇瑞捷豹路虎 shenxingzhe sxz fr", 6);
 
         // 4. 长安汽车集团
         register(map, "changan", GROUP_CHANGAN, "长安汽车 / UNI 引力系列",
@@ -418,7 +420,7 @@ final class BrandDirectory {
         if (containsAny(combined, "saic", "roewe", "feifan", "rising", "rcar", "immotors", "zhiji", "svw", "shanghaionstar", "onstar", "buick", "cadillac", "chevrolet", "wuling", "linglingbang", "baojun", "上汽", "名爵", "荣威", "飞凡", "智己", "别克", "凯迪拉克", "雪佛兰", "五菱", "宝骏", "安吉星")) {
             return GROUP_SAIC;
         }
-        if (containsAny(combined, "chery", "jetour", "exeed", "icar", "奇瑞", "捷途", "星途")) {
+        if (containsAny(combined, "chery", "jetour", "exeed", "icar", "freelander", "奇瑞", "捷途", "星途", "神行者")) {
             return GROUP_CHERY;
         }
         if (containsAny(combined, "mazda", "yuemaxk", "马自达", "悦马星空")) {
@@ -830,6 +832,7 @@ final class BrandDirectory {
         registerPublished(map, "ford", "福特派互联", "com.ford.fordpasscn");
         registerPublished(map, "lincoln", "林肯之道", "com.lincoln.lincolnwaycn");
         registerPublishedTwoWheel(map, "benda", "奔达", "com.benda.motor");
+        registerPublished(map, "freelander", "FREELANDER神行者", "com.chery.app.fr");
         return Map.copyOf(map);
     }
 
