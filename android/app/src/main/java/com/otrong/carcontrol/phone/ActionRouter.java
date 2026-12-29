@@ -365,7 +365,7 @@ final class ActionRouter {
 
     // Publish on the main thread. The APK streaming worker must never inspect a widget or inFlight.
     private void publishRelayBusy() {
-        busyForRelay = liPending != null || !inFlight.isEmpty()
+        busyForRelay = liPending != null || pendingDormantControlWake != null || !inFlight.isEmpty()
                 || relayConfirmCard != AppWidgetManager.INVALID_APPWIDGET_ID
                 || handledConfirmation != AppWidgetManager.INVALID_APPWIDGET_ID;
     }
@@ -376,6 +376,9 @@ final class ActionRouter {
     void disconnect(WearTransport.Session session) {
         confirmations.disconnect(session);
         if (liPending != null && session.equals(liPending.session())) finishLi(liPending, false);
+        if (pendingDormantControlWake != null && Objects.equals(session, pendingDormantControlWake.session)) {
+            cancelPendingDormantControlWake();
+        }
     }
 
     private String activeWearLockedQueueToken = "";
@@ -2592,6 +2595,40 @@ final class ActionRouter {
                             jump.enabled() ? jump.prereqSnapshot() : null);
             return new DispatchResult(CoreDispatchStage.WAITING_UNLOCK.code, queuedNote);
         }
+        boolean proximityEntry = authorized.entry() == LegacyEntry.PROXIMITY
+                || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
+                || authorized.entry() == LegacyEntry.GENERIC_PROXIMITY;
+        OfficialWidgetWakePolicy.PackageRuntimeState pkgState = app.widgets.inspectOfficialPackageState();
+        OfficialWidgetWakePolicy.DormancyReason dormancy = app.widgets.primaryDormancyReason(pkgState);
+        boolean userFgOverrideWithOverlay = foregroundLaunch
+                && !brandDeclaresForeground
+                && (app.phoneVisible() || ForegroundLaunchPolicy.canDrawOverlays(app));
+        OfficialWidgetWakePolicy.WakeChannel controlWakeChannel =
+                OfficialWidgetWakePolicy.resolveControlWakeChannel(
+                        proximityEntry,
+                        authorized.entry() == LegacyEntry.PHONE_WIDGET,
+                        jump.canWakeOffscreen(),
+                        app.phoneVisible(),
+                        app.widgets.isScreenInteractive(),
+                        app.widgets.isKeyguardLocked(),
+                        userFgOverrideWithOverlay);
+        OfficialWidgetWakePolicy.ControlPreWakeDecision preWakeDecision =
+                OfficialWidgetWakePolicy.evaluateControlPreWake(
+                        app.brand.readOnly(),
+                        proximityEntry,
+                        brandDeclaresForeground,
+                        dormancy,
+                        controlWakeChannel,
+                        isOfficialWakeOnCooldown(app.brand.packageName));
+        if (preWakeDecision == OfficialWidgetWakePolicy.ControlPreWakeDecision.PRE_WAKE_THEN_CLICK) {
+            DispatchResult preWoken = beginDormantControlPreWake(
+                    authorized, dispatch, function, exclusive, foregroundLaunch,
+                    perActionOfficialConfirm, unnecessaryForegroundLaunch,
+                    controlWakeChannel, dormancy);
+            if (preWoken != null) {
+                return preWoken;
+            }
+        }
         return clickAuthorized(authorized, dispatch, function, exclusive, foregroundLaunch,
                 perActionOfficialConfirm, unnecessaryForegroundLaunch, null);
     }
@@ -2614,11 +2651,16 @@ final class ActionRouter {
                     action, target, relay == null && authorized.allowStaleLock(),
                     foregroundLaunch || perActionOfficialConfirm));
             if (!clicked) {
+                boolean forceStopped = app.widgets != null
+                        && app.widgets.inspectOfficialPackageState().forceStopped();
+                String blockedReason = forceStopped
+                        ? OfficialWidgetWakePolicy.formatForceStoppedControlBlockedNote(externalCarApp())
+                        : "官方按钮当前不可点击";
                 receipts.begin(app.activeVehicleId(), System.currentTimeMillis(),
                         receiptLabel(authorized.entry(), action, dispatch.targetDirection()), ControlReceipts.Stage.BLOCKED);
                 recordImmediateBlockedMicroTrace(authorized.entry(), action, target == null ? "" : target.slot(),
-                        foregroundLaunch, "官方按钮当前不可点击");
-                return new DispatchResult("blocked", "官方按钮当前不可点击");
+                        foregroundLaunch, blockedReason);
+                return new DispatchResult("blocked", blockedReason);
             }
         } catch (RuntimeException unavailable) {
             if (!exclusive || authorized.entry() == LegacyEntry.LYNK_PROXIMITY
@@ -3861,6 +3903,13 @@ final class ActionRouter {
                 postRev,
                 pending.preOfficialUpdatedAtMs,
                 postUpdatedAt);
+        if (outcome == FeedbackDiagnosticProbes.ControlTraceOutcome.TIMEOUT_NO_FRAME
+                && postRev <= preRev
+                && app.widgets != null) {
+            OfficialWidgetWakePolicy.PackageRuntimeState pkgState = app.widgets.inspectOfficialPackageState();
+            String dormantTag = OfficialWidgetWakePolicy.formatControlNoFrameDiagNote(pkgState);
+            traceNote = traceNote.isEmpty() ? dormantTag : (traceNote + " · " + dormantTag);
+        }
         LegacyEntry traceEntry = pending.dispatch.entry();
         if (traceEntry == LegacyEntry.GENERIC_PROXIMITY
                 || traceEntry == LegacyEntry.PROXIMITY
@@ -4001,6 +4050,7 @@ final class ActionRouter {
     }
 
     void finishControlObservation() {
+        cancelPendingDormantControlWake();
         for (PendingControl pending : inFlight.snapshot()) finishControlObservation(pending, false);
     }
 
@@ -4287,6 +4337,34 @@ final class ActionRouter {
             if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
                 app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
                 return;
+            }
+            if (timedOut && app.widgets != null) {
+                long postRev = app.widgets.primaryRevision();
+                boolean noFrameDormant = OfficialWidgetWakePolicy.shouldRecordNoFrameDormancy(
+                        true,
+                        finished.widgetRevision(),
+                        postRev,
+                        false,
+                        false,
+                        confirming,
+                        !pending.observedOfficialFailure.isEmpty());
+                if (noFrameDormant) {
+                    app.widgets.markPrimaryNoFrameDormant(finished.widgetRevision());
+                    OfficialWidgetWakePolicy.PackageRuntimeState pkgState =
+                            app.widgets.inspectOfficialPackageState();
+                    boolean autoWoken = maybeWakeAndRefreshOnlyAfterControlNoFrameTimeout(finished);
+                    String title = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutTitle(
+                            externalCarApp(), pkgState);
+                    String hint = OfficialWidgetWakePolicy.formatControlNoFrameTimeoutHint(
+                            externalCarApp(), pkgState, autoWoken);
+                    if (voice == null) {
+                        app.setFailureResult(title, hint);
+                    } else {
+                        app.appendEvent(title, hint, true);
+                        app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, title + " · " + hint);
+                    }
+                    return;
+                }
             }
             if (timedOut) {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
@@ -4600,7 +4678,7 @@ final class ActionRouter {
     }
 
     private ControlPause controlPause(String function, boolean exclusive) {
-        if (liPending != null) return ControlPause.DISPATCH;
+        if (liPending != null || pendingDormantControlWake != null) return ControlPause.DISPATCH;
         GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
         if (card != null && app.widgets.hasOfficialConfirmation(card.id)) {
             return card.id == handledConfirmation || app.brand.controls != null
@@ -4676,27 +4754,383 @@ final class ActionRouter {
         }
     }
 
+    private final Map<String, Long> lastDormantWakeElapsedByPackage = new LinkedHashMap<>();
+    private PendingDormantControlWake pendingDormantControlWake;
+
+    private static final class PendingDormantControlWake {
+        final WearTransport.Session session;
+        Runnable providerNudgeTask;
+        Runnable dispatchTask;
+        boolean retriedAfterLoading;
+        boolean cancelled;
+
+        PendingDormantControlWake(WearTransport.Session session) {
+            this.session = session;
+        }
+    }
+
+    private void cancelPendingDormantControlWake() {
+        PendingDormantControlWake active = pendingDormantControlWake;
+        pendingDormantControlWake = null;
+        if (active != null) {
+            active.cancelled = true;
+            if (active.providerNudgeTask != null) main.removeCallbacks(active.providerNudgeTask);
+            if (active.dispatchTask != null) main.removeCallbacks(active.dispatchTask);
+            publishRelayBusy();
+        }
+    }
+
+    boolean isOfficialWakeOnCooldown(String packageName) {
+        if (packageName == null || packageName.isEmpty()) return false;
+        Long last = lastDormantWakeElapsedByPackage.get(packageName);
+        return last != null && OfficialWidgetWakePolicy.isWithinWakeCooldown(last, SystemClock.elapsedRealtime());
+    }
+
+    private void recordOfficialWakeAttempt(String packageName) {
+        if (packageName != null && !packageName.isEmpty()) {
+            lastDormantWakeElapsedByPackage.put(packageName, SystemClock.elapsedRealtime());
+        }
+    }
+
+    boolean tryWakeOfficialAppForRefresh(
+            boolean userInitiatedForegroundRefresh,
+            boolean proximityRefresh,
+            OfficialWidgetWakePolicy.DormancyReason reason,
+            boolean preWake,
+            Runnable onWoken,
+            Runnable onWakeFailed) {
+        if (app.brand == null || app.brand.readOnly() || app.widgets == null) {
+            return false;
+        }
+        OfficialWidgetWakePolicy.WakeChannel channel =
+                OfficialWidgetWakePolicy.resolveRefreshWakeChannel(
+                        userInitiatedForegroundRefresh,
+                        proximityRefresh,
+                        jump.canWakeOffscreen(),
+                        app.phoneVisible(),
+                        app.widgets.isScreenInteractive(),
+                        app.widgets.isKeyguardLocked());
+        boolean withinCooldown = isOfficialWakeOnCooldown(app.brand.packageName);
+        boolean approved = preWake
+                ? OfficialWidgetWakePolicy.evaluateRefreshPreWake(true, reason, channel, withinCooldown)
+                        == OfficialWidgetWakePolicy.RefreshPreWakeDecision.WAKE_AND_REFRESH
+                : OfficialWidgetWakePolicy.evaluateRefreshTimeoutRecovery(true, true, false, channel, withinCooldown)
+                        == OfficialWidgetWakePolicy.RefreshTimeoutDecision.WAKE_AND_RETRY_ONCE;
+        if (!approved) {
+            return false;
+        }
+        String appName = externalCarApp();
+        String progressNote = OfficialWidgetWakePolicy.formatRefreshWakeProgressNote(appName, reason);
+        boolean allowFgFallback = userInitiatedForegroundRefresh
+                && app.phoneVisible()
+                && app.widgets.isScreenInteractive()
+                && !app.widgets.isKeyguardLocked();
+        return executeDormantWakeChannel(
+                channel, app.brand.packageName, appName, progressNote, allowFgFallback, onWoken, onWakeFailed);
+    }
+
+    private boolean executeDormantWakeChannel(
+            OfficialWidgetWakePolicy.WakeChannel channel,
+            String packageName,
+            String appName,
+            String progressNote,
+            boolean allowForegroundFallback,
+            Runnable onWoken,
+            Runnable onWakeFailed) {
+        if (packageName == null || packageName.isEmpty() || channel == OfficialWidgetWakePolicy.WakeChannel.NONE) {
+            return false;
+        }
+        if (channel == OfficialWidgetWakePolicy.WakeChannel.SHIZUKU_OFFSCREEN) {
+            boolean started = jump.wakeOffscreen(
+                    packageName,
+                    () -> {
+                        app.note("已后台唤醒" + appName, progressNote, false);
+                        if (onWoken != null) onWoken.run();
+                    },
+                    err -> {
+                        if (allowForegroundFallback
+                                && app.phoneVisible()
+                                && app.widgets != null
+                                && app.widgets.isScreenInteractive()
+                                && !app.widgets.isKeyguardLocked()
+                                && launchForegroundForDormantWake(packageName, appName, progressNote)) {
+                            if (onWoken != null) onWoken.run();
+                            return;
+                        }
+                        if (onWakeFailed != null) onWakeFailed.run();
+                    });
+            if (started) {
+                recordOfficialWakeAttempt(packageName);
+                return true;
+            }
+            if (!allowForegroundFallback) {
+                return false;
+            }
+        }
+        if (launchForegroundForDormantWake(packageName, appName, progressNote)) {
+            if (onWoken != null) onWoken.run();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean launchForegroundForDormantWake(String packageName, String appName, String progressNote) {
+        if (app.widgets == null || !app.widgets.isScreenInteractive() || app.widgets.isKeyguardLocked()) {
+            return false;
+        }
+        Intent launchIntent = ForegroundLaunchPolicy.prepareOfficialLaunchIntent(
+                app.getPackageManager().getLaunchIntentForPackage(packageName));
+        if (launchIntent == null) return false;
+        try {
+            app.startActivity(launchIntent, ForegroundLaunchPolicy.backgroundActivityLaunchOptions());
+            recordOfficialWakeAttempt(packageName);
+            app.note("正在唤醒" + appName, progressNote, false);
+            return true;
+        } catch (RuntimeException blocked) {
+            Log.w(TAG, "dormant wake launch blocked: " + blocked.getMessage());
+            return false;
+        }
+    }
+
+    private DispatchResult beginDormantControlPreWake(
+            AuthorizedTarget authorized,
+            Dispatch dispatch,
+            String function,
+            boolean exclusive,
+            boolean foregroundLaunch,
+            boolean perActionOfficialConfirm,
+            boolean unnecessaryForegroundLaunch,
+            OfficialWidgetWakePolicy.WakeChannel wakeChannel,
+            OfficialWidgetWakePolicy.DormancyReason dormancy) {
+        if (pendingDormantControlWake != null || app.brand == null || app.widgets == null) {
+            return null;
+        }
+        String pkg = app.brand.packageName;
+        String appName = externalCarApp();
+        String actionLabel = resolvedLockscreenActionLabel(authorized.action(), authorized.target());
+        String progressNote = OfficialWidgetWakePolicy.formatControlPreWakeDispatchedNote(
+                appName, actionLabel, dormancy);
+        PendingDormantControlWake task = new PendingDormantControlWake(authorized.session());
+        pendingDormantControlWake = task;
+        publishRelayBusy();
+        boolean allowFgFallback = authorized.entry() == LegacyEntry.PHONE_WIDGET
+                && app.phoneVisible()
+                && app.widgets.isScreenInteractive()
+                && !app.widgets.isKeyguardLocked();
+        boolean started = executeDormantWakeChannel(
+                wakeChannel,
+                pkg,
+                appName,
+                progressNote,
+                allowFgFallback,
+                () -> {
+                    if (task.cancelled || pendingDormantControlWake != task) return;
+                    task.providerNudgeTask = () -> {
+                        if (!task.cancelled && pendingDormantControlWake == task && app.widgets != null) {
+                            app.widgets.nudgePrimaryProviderUpdate();
+                        }
+                    };
+                    main.postDelayed(task.providerNudgeTask,
+                            OfficialWidgetWakePolicy.PROVIDER_NUDGE_AFTER_WAKE_MS);
+                    task.dispatchTask = () -> completeDormantControlPreWake(
+                            task, authorized, dispatch, function, exclusive,
+                            foregroundLaunch, perActionOfficialConfirm, unnecessaryForegroundLaunch,
+                            pkg, appName, actionLabel);
+                    main.postDelayed(task.dispatchTask, OfficialWidgetWakePolicy.WAKE_SETTLE_DELAY_MS);
+                },
+                () -> {
+                    if (pendingDormantControlWake == task) {
+                        cancelPendingDormantControlWake();
+                        app.setFailureResult("唤醒" + appName + "未成功",
+                                "请手动打开一次" + appName + "恢复小组件后再试");
+                    }
+                });
+        if (!started) {
+            pendingDormantControlWake = null;
+            publishRelayBusy();
+            return null;
+        }
+        confirmations.clearWearable();
+        confirmations.clearMiHome();
+        return new DispatchResult("dispatched", progressNote);
+    }
+
+    private void completeDormantControlPreWake(
+            PendingDormantControlWake task,
+            AuthorizedTarget authorized,
+            Dispatch originalDispatch,
+            String function,
+            boolean exclusive,
+            boolean foregroundLaunch,
+            boolean perActionOfficialConfirm,
+            boolean unnecessaryForegroundLaunch,
+            String expectedPkg,
+            String appName,
+            String actionLabel) {
+        if (task.cancelled || pendingDormantControlWake != task) return;
+        BrandAdapter.Control freshControl = (app.brand != null && app.widgets != null)
+                ? control(authorized.action()) : null;
+        boolean cardLoading = app.widgets != null && (app.widgets.isLoadingPrimaryCard()
+                || (freshControl != null && "loading".equals(freshControl.slotState())));
+        if (cardLoading && !task.retriedAfterLoading) {
+            task.retriedAfterLoading = true;
+            task.dispatchTask = () -> completeDormantControlPreWake(
+                    task, authorized, originalDispatch, function, exclusive,
+                    foregroundLaunch, perActionOfficialConfirm, unnecessaryForegroundLaunch,
+                    expectedPkg, appName, actionLabel);
+            main.postDelayed(task.dispatchTask, OfficialWidgetWakePolicy.POST_WAKE_LOADING_GRACE_MS);
+            return;
+        }
+        pendingDormantControlWake = null;
+        publishRelayBusy();
+
+        boolean stillAuthorized = app.brand != null
+                && expectedPkg.equals(app.brand.packageName)
+                && app.isArmed()
+                && Objects.equals(originalDispatch.vehicleId(), app.activeVehicleId())
+                && sourceReady(authorized);
+        boolean antiCrossoverOk = app.evaluateActiveAntiCrossover().allowRemoteControl();
+        boolean stateCheck = confirmations.switchStateCheckEnabled();
+        boolean usable = isControlUsableWithStatePolicy(freshControl, stateCheck);
+        BrandAdapter.Target freshTarget = freshControl == null ? null : freshControl.target();
+        String expectedSlot = authorized.target() == null ? "" : authorized.target().slot();
+        String currentSlot = freshTarget == null ? "" : freshTarget.slot();
+        ControlDirection expectedDir = authorized.target() == null ? null : authorized.target().direction();
+        ControlDirection currentDir = freshTarget == null ? null : freshTarget.direction();
+
+        OfficialWidgetWakePolicy.PostWakeControlCheck safety =
+                OfficialWidgetWakePolicy.evaluatePostWakeControlSafety(
+                        stillAuthorized, antiCrossoverOk, usable,
+                        expectedSlot, currentSlot, expectedDir, currentDir);
+        VoiceObservation voice = originalDispatch.voice();
+        if (safety == OfficialWidgetWakePolicy.PostWakeControlCheck.ALREADY_AT_TARGET_DIRECTION) {
+            String note = OfficialWidgetWakePolicy.formatPostWakeAlreadySatisfiedNote(appName, actionLabel);
+            if (voice != null) app.reportMiHomeControl(voice.title(), ControlStage.READ_BACK, note);
+            else app.setResult(note);
+            return;
+        }
+        if (safety != OfficialWidgetWakePolicy.PostWakeControlCheck.PROCEED_CLICK || freshTarget == null) {
+            if (app.widgets != null) app.widgets.nudgePrimaryProviderUpdate();
+            String note = OfficialWidgetWakePolicy.formatPostWakeControlAbortedNote(appName, actionLabel);
+            if (voice != null) app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, note);
+            else app.setFailureResult("已唤醒" + appName, note);
+            return;
+        }
+
+        AuthorizedTarget refreshedAuth = new AuthorizedTarget(
+                authorized.entry(),
+                authorized.session(),
+                authorized.action(),
+                freshTarget,
+                lynkConfirmation(freshTarget),
+                authorized.voiceTitle(),
+                authorized.proximityDirection(),
+                authorized.confirmationSource(),
+                authorized.allowStaleLock(),
+                authorized.allowDisconnectLock());
+        VehicleStatus postWakeReading = app.widgets.read();
+        Dispatch refreshedDispatch = new Dispatch(
+                freshTarget.cardId(),
+                freshTarget.revision(),
+                System.currentTimeMillis(),
+                authorized.action(),
+                freshTarget.slot(),
+                freshTarget.key(),
+                originalDispatch.lynkAttempt(),
+                voice,
+                originalDispatch.phoneLockDirection(),
+                freshTarget.direction(),
+                authorized.entry(),
+                foregroundLaunch || perActionOfficialConfirm,
+                originalDispatch.foregroundWakeAttempt(),
+                postWakeReading.motion(),
+                app.activeVehicleId(),
+                postWakeReading.updatedAt());
+        DispatchResult result = clickAuthorized(
+                refreshedAuth, refreshedDispatch, function, exclusive,
+                foregroundLaunch, perActionOfficialConfirm, unnecessaryForegroundLaunch, null);
+        if (!"dispatched".equals(result.state())) {
+            if (voice != null) app.reportMiHomeControl(voice.title(), ControlStage.BLOCKED, result.note());
+            else app.setResult(result.note());
+        }
+    }
+
+    private boolean maybeWakeAndRefreshOnlyAfterControlNoFrameTimeout(Dispatch finished) {
+        if (finished == null || app.brand == null || app.widgets == null) return false;
+        boolean proximityEntry = finished.entry() == LegacyEntry.PROXIMITY
+                || finished.entry() == LegacyEntry.LYNK_PROXIMITY
+                || finished.entry() == LegacyEntry.GENERIC_PROXIMITY;
+        OfficialWidgetWakePolicy.WakeChannel channel =
+                OfficialWidgetWakePolicy.resolveControlWakeChannel(
+                        proximityEntry,
+                        finished.entry() == LegacyEntry.PHONE_WIDGET,
+                        jump.canWakeOffscreen(),
+                        app.phoneVisible(),
+                        app.widgets.isScreenInteractive(),
+                        app.widgets.isKeyguardLocked(),
+                        false);
+        boolean shouldWake = OfficialWidgetWakePolicy.shouldWakeAndRefreshOnlyAfterControlNoFrameTimeout(
+                app.brand.readOnly(),
+                proximityEntry,
+                finished.foregroundLaunch(),
+                true,
+                channel,
+                isOfficialWakeOnCooldown(app.brand.packageName));
+        if (!shouldWake) return false;
+        String appName = externalCarApp();
+        String pkg = app.brand.packageName;
+        String progress = OfficialWidgetWakePolicy.formatRefreshWakeProgressNote(
+                appName, OfficialWidgetWakePolicy.DormancyReason.NO_FRAME_TIMEOUT);
+        boolean allowFgFallback = finished.entry() == LegacyEntry.PHONE_WIDGET
+                && app.phoneVisible()
+                && app.widgets.isScreenInteractive()
+                && !app.widgets.isKeyguardLocked();
+        return executeDormantWakeChannel(
+                channel,
+                pkg,
+                appName,
+                progress,
+                allowFgFallback,
+                () -> main.postDelayed(() -> {
+                    if (app.widgets != null && app.brand != null && pkg.equals(app.brand.packageName)) {
+                        app.widgets.nudgePrimaryProviderUpdate();
+                        refreshInternal(false, true, (s, n, ev) -> app.changed());
+                    }
+                }, OfficialWidgetWakePolicy.WAKE_SETTLE_DELAY_MS),
+                null);
+    }
+
     void refresh(GalaxyWidgets.RefreshResult result) {
-        refreshWithEvidence((state, note, evidence) -> result.accept(state, note));
+        boolean proximityActive = (app.loadedCarKey() != null && app.loadedCarKey().running())
+                || (app.lynkKey != null && app.lynkKey.run() != null)
+                || (app.genericKey != null && app.genericKey.run() != null);
+        refreshInternal(false, proximityActive, (state, note, evidence) -> result.accept(state, note));
     }
 
     void refreshWithEvidence(GalaxyWidgets.DetailedRefreshResult result) {
+        refreshInternal(true, false, result);
+    }
+
+    private void refreshInternal(boolean userInitiatedForeground,
+                                 boolean proximityRefresh,
+                                 GalaxyWidgets.DetailedRefreshResult result) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
             return;
         }
-        if (inFlight.block(null, true) != ControlDispatches.Block.NONE) {
+        if (pendingDormantControlWake != null
+                || inFlight.block(null, true) != ControlDispatches.Block.NONE) {
             result.accept("cached", ControlPause.DISPATCH.messageForBrand(app.brand));
             return;
         }
         PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
         if (refreshWakeLock == null) {
-            app.widgets.refreshWithEvidence(result);
+            app.widgets.refreshWithEvidence(result, userInitiatedForeground, proximityRefresh);
             return;
         }
         app.widgets.refreshWithEvidence((state, note, evidence) -> {
             releaseWakeLockQuietly(refreshWakeLock);
             result.accept(state, note, evidence);
-        });
+        }, userInitiatedForeground, proximityRefresh);
     }
 }
