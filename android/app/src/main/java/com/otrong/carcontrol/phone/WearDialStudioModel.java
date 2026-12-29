@@ -128,15 +128,6 @@ final class WearDialStudioModel {
                     if (lower.contains("手环") || lower.contains("band")) {
                         return lower.contains("pro") ? RECT : CAPSULE;
                     }
-                    boolean huaweiDevice = mode == WearDeviceMode.HUAWEI
-                            || lower.contains("huawei")
-                            || lower.contains("华为");
-                    if (huaweiDevice) {
-                        if (lower.contains("fit") || lower.contains("watch d") || lower.contains("方表")) {
-                            return SQUARE;
-                        }
-                        return ROUND;
-                    }
                     if (lower.contains("方表")
                             || lower.contains("bip")
                             || lower.contains("active 2 square")

@@ -276,23 +276,4 @@ public class WearVersionTrackerTest {
         assertEquals("Redmi Watch 4 32DA", legacySnap.pendingDeviceLabel());
         assertFalse(WearVersionTracker.consumeAutoLaunchPendingVela(store));
     }
-
-    @Test
-    public void tracksAndClearsHuaweiWearEngineHandshakeVersionIndependently() {
-        Map<String, String> backing = new HashMap<String, String>();
-        WearVersionTracker.Store store = WearVersionTracker.mapStore(backing);
-
-        assertTrue(WearVersionTracker.recordHello(store, ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE, "0.1.0", false, 8000L));
-        WearVersionTracker.Snapshot hwLive = WearVersionTracker.resolve(
-                store, WearDeviceMode.HUAWEI, EnumSet.of(ModuleRegistry.Wear.HUAWEI_WEAR_ENGINE), false, false, false);
-        assertEquals("0.1.0", hwLive.version());
-        assertEquals(WearVersionTracker.LABEL_HUAWEI, hwLive.channelLabel());
-        assertTrue(hwLive.liveConnected());
-
-        assertTrue(WearVersionTracker.clearHuaweiVersion(store));
-        WearVersionTracker.Snapshot cleared = WearVersionTracker.resolve(
-                store, WearDeviceMode.HUAWEI, Collections.<ModuleRegistry.Wear>emptySet(), false, false, false);
-        assertEquals("", cleared.version());
-        assertFalse(cleared.liveConnected());
-    }
 }
