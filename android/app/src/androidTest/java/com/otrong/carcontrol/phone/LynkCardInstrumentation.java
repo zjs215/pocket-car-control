@@ -96,10 +96,11 @@ public final class LynkCardInstrumentation extends Instrumentation {
         if (parkingSmoke) {
             try {
                 ParkingSmoke.run(getTargetContext());
-                result.putString("stream", "\nPASS offline parking OCR and camera cleanup\n");
+                ParkingCheckoutSmoke.run(getTargetContext());
+                result.putString("stream", "\nPASS offline parking OCR and camera cleanup, parking checkout\n");
                 finish(Activity.RESULT_OK, result);
             } catch (Throwable failure) {
-                result.putString("stream", "\nFAIL parking OCR " + failure + "\n");
+                result.putString("stream", "\nFAIL parking " + failure + "\n");
                 finish(Activity.RESULT_CANCELED, result);
             }
             return;

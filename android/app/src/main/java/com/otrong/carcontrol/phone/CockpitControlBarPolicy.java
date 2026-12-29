@@ -139,9 +139,12 @@ final class CockpitControlBarPolicy {
         return "停车 " + saved.description();
     }
 
-    static String formatParkingSecondaryHint(ParkingCard saved, boolean sideBySideWithRecent) {
+    static String formatParkingSecondaryHint(ParkingCard saved, boolean sideBySideWithRecent, long now) {
         if (saved == null) {
             return "拍照或手填车位";
+        }
+        if (saved.hasReminder()) {
+            return ParkingTimer.countdown(saved.remindAt(), now);
         }
         return sideBySideWithRecent ? saved.time() : (saved.time() + " 记录");
     }

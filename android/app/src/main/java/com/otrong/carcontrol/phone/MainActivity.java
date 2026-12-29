@@ -151,6 +151,8 @@ public final class MainActivity extends Activity {
     private LinearLayout parkingCardCopyBox;
     private TextView parkingCard;
     private TextView parkingCardSubtitle;
+    private final Runnable parkingTick = this::updateParkingCard;
+    private Boolean parkingNotificationsBlocked;
     private LinearLayout recentControlsHost;
     private View authStateDot;
     private TextView authStateTitle;
@@ -266,6 +268,7 @@ public final class MainActivity extends Activity {
                     wearableSection.renderThemes(now, homeRoot, homeBackdrop, homeFade, navigationShade,
                             settingsController.phoneThemeSettingView(),
                             isSolidSubpageOpen());
+                    if (resumed) updateParkingCard();
                     syncMiuixHeaderScroll();
                     invalidateGlassChrome();
                 });
@@ -797,6 +800,8 @@ public final class MainActivity extends Activity {
         if (probeSandbox != null) probeSandbox.onHostResumed();
         runtimeLogs.startWifiMonitoring();
         ledger.refresh();
+        parkingNotificationsBlocked = ParkingAlarmRecovery.blockedOnResume(app,
+                parkingNotificationsBlocked == null || parkingNotificationsBlocked);
         updateParkingCard();
         updateHomeFeature(HomeFeature.BLUETOOTH_KEY);
         app.syncNotificationListener();
@@ -899,6 +904,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (parkingCard != null) parkingCard.removeCallbacks(parkingTick);
         bluetoothKeySection.stopRehearsal();
         if (app.widgets != null) app.widgets.onHostPaused();
         if (probeSandbox != null) probeSandbox.onHostPaused();
@@ -4402,7 +4408,15 @@ public final class MainActivity extends Activity {
             }
         }
         String primaryTitle = CockpitControlBarPolicy.formatParkingPrimaryTitle(saved, sideBySide);
-        String secondaryHint = CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide);
+        long now = System.currentTimeMillis();
+        String secondaryHint = Boolean.TRUE.equals(parkingNotificationsBlocked)
+                && saved != null && saved.hasReminder() && saved.remindAt() > now
+                ? "停车通知已关闭" : CockpitControlBarPolicy.formatParkingSecondaryHint(saved, sideBySide, now);
+        parkingCard.removeCallbacks(parkingTick);
+        if (resumed && visible && saved != null && saved.hasReminder()) {
+            long delay = ParkingTimer.nextChange(saved.remindAt(), now);
+            if (delay > 0) parkingCard.postDelayed(parkingTick, delay);
+        }
         if (!primaryTitle.contentEquals(parkingCard.getText())) {
             parkingCard.setText(primaryTitle);
         }
