@@ -3075,6 +3075,7 @@ public final class MainActivity extends Activity {
             add(fields, text("覆盖米家语音、快捷磁贴、手表/手环与无感钥匙：关闭后不因方向缺失或车况滞后拦截/等待刷新（无感钥匙在独立解锁、卡片已处待解锁或确认离车后免等待直解）。",
                     13, MUTED, false), 2);
         }
+        Switch jumpToggle = null;
         Switch foregroundLaunch = null;
         if (app.brand.controls != null) {
             LinearLayout launchRow = row();
@@ -3093,6 +3094,35 @@ public final class MainActivity extends Activity {
             Button overlayButton = button("去开启悬浮窗 / 后台弹出界面权限",
                     () -> ForegroundLaunchPolicy.openOverlayPermissionSettings(this, this::toast));
             add(fields, overlayButton, 6);
+            ShizukuJump jump = app.actions.jump;
+            LinearLayout jumpRow = row();
+            String jumpTitle = "Shizuku 增强模式（试用）";
+            jumpRow.addView(text(jumpTitle, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            jumpToggle = addConfirmationSwitch(jumpRow, jumpTitle, jump.enabled(), switchWidth);
+            add(fields, jumpRow, 12);
+            add(fields, text("锁屏息屏时用临时屏幕尝试跳转，适用于已授权动作。直控无需开启。"
+                    + "保留原有确认，官方验证需本人完成。不保存密码。切屏可能使官方 App 重启。"
+                    + "Shizuku 调试权限较大，可随时关闭增强并在 Shizuku 撤销授权。",
+                    13, MUTED, false), 4);
+            TextView jumpStatus = text(jump.status(), 13, MUTED, false);
+            jumpStatus.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+                if (focused && jumpStatus.isAttachedToWindow()) jumpStatus.setText(jump.status());
+            });
+            add(fields, jumpStatus, 6);
+            add(fields, button("检查环境（不发送车控）", () -> {
+                if (!jump.enabled()) { toast("请先开启并保存增强模式"); return; }
+                if (jump.readiness() != null) {
+                    jump.request(this, this::toast);
+                    jumpStatus.setText(jump.status());
+                    return;
+                }
+                jumpStatus.setText("正在检查临时屏幕…");
+                jump.check(message -> { jumpStatus.setText(jump.status()); toast(message); });
+            }), 4);
+            add(fields, button("查看 Shizuku 安装与使用指南", () -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuJump.GUIDE))); }
+                catch (RuntimeException unavailable) { toast("请在口袋车控官网查看使用指南"); }
+            }), 4);
             Switch launchToggleRef = foregroundLaunch;
             boolean brandRequiresJump = app.brand.controls.foregroundLaunch();
             Runnable syncOverlayRow = () -> {
@@ -3113,6 +3143,7 @@ public final class MainActivity extends Activity {
         Switch finalStrictRefresh = strictRefresh;
         Switch finalSwitchStateCheck = switchStateCheck;
         Switch finalForegroundLaunch = foregroundLaunch;
+        Switch finalJumpToggle = jumpToggle;
         android.app.AlertDialog[] dialogRef = new android.app.AlertDialog[1];
         Button seamlessAll = button("一键设为无感直控（免二次确认 / 免强制刷新）", () -> {
             for (ConfirmationDraft draft : drafts) {
@@ -3130,7 +3161,7 @@ public final class MainActivity extends Activity {
                 finalForegroundLaunch.setChecked(false);
             }
             saveConfirmationSettings(
-                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch);
+                    drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, null);
             updateScreen();
             if (dialogRef[0] != null) dialogRef[0].dismiss();
             toast("已设为无感直控并立即生效");
@@ -3152,7 +3183,7 @@ public final class MainActivity extends Activity {
                 13, MUTED, false), 4);
         dialogRef[0] = dialogs.builder().setTitle("授权确认").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> saveConfirmationSettings(
-                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch)).show();
+                        drafts, finalStrictRefresh, finalSwitchStateCheck, finalForegroundLaunch, finalJumpToggle)).show();
     }
 
     private String confirmationLabel(CarAction action, BrandAdapter.Control control) {
@@ -3190,7 +3221,7 @@ public final class MainActivity extends Activity {
                                      Switch wearable, Switch voice, Switch automation) {}
 
     private void saveConfirmationSettings(List<ConfirmationDraft> drafts, Switch strictRefresh,
-                                          Switch switchStateCheck, Switch foregroundLaunch) {
+                                          Switch switchStateCheck, Switch foregroundLaunch, Switch jumpToggle) {
         List<ConfirmationCoordinator.Change> changes = new ArrayList<>();
         boolean enabledVoice = false;
         for (ConfirmationDraft draft : drafts) {
@@ -3208,6 +3239,10 @@ public final class MainActivity extends Activity {
         boolean launchChanged = foregroundLaunch != null
                 && app.actions.confirmations.setForegroundLaunchEnabled(foregroundLaunch.isChecked());
         boolean saved = app.actions.confirmations.saveConfirmationSettings(changes);
+        if (saved && jumpToggle != null && app.actions.jump.enabled() != jumpToggle.isChecked()) {
+            app.actions.jump.enable(jumpToggle.isChecked());
+            if (jumpToggle.isChecked()) app.actions.jump.request(this, this::toast);
+        }
         if ((refreshChanged || directionChanged || launchChanged) && changes.isEmpty() && saved) {
             List<String> notes = new ArrayList<>();
             if (refreshChanged) notes.add("控车前强制刷新已" + (strictRefresh.isChecked() ? "开启" : "关闭"));

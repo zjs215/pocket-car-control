@@ -745,8 +745,12 @@ final class LiAuto {
 
         void cancel() { done = true; }
 
+        boolean isOpen(long now) {
+            return !done && now >= started && now - started < windowMs;
+        }
+
         boolean consume(long now, boolean prompt) {
-            if (done || !prompt || now < started || now - started >= windowMs) return false;
+            if (!prompt || !isOpen(now)) return false;
             done = true;
             return true;
         }

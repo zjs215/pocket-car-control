@@ -30,3 +30,7 @@
 # 保留行号与脱敏源文件名以便崩溃日志定位
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Shizuku creates this service by class name in the shell process.
+-keep public class com.otrong.carcontrol.phone.JumpDisplayService { *; }
+-keep class com.otrong.carcontrol.phone.IJump* { *; }
