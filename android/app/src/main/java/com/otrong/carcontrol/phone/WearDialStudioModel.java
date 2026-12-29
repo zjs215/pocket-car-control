@@ -71,7 +71,8 @@ final class WearDialStudioModel {
         REAR_SLOT_0,
         REAR_SLOT_1,
         REAR_SLOT_2,
-        REAR_SLOT_3
+        REAR_SLOT_3,
+        REAR_LENS_RINGS
     }
 
     enum PreviewSimState {
@@ -231,7 +232,7 @@ final class WearDialStudioModel {
         }
         return switch (target) {
             case VEHICLE_NAME, CONTROL_SLOTS, REAR_SLOT_0, REAR_SLOT_1, REAR_SLOT_2, REAR_SLOT_3 -> StudioTab.CONTROLS;
-            case HERO_METRIC, CAR_IMAGE, OUTER_RING, WEAR_SETTINGS -> StudioTab.VISUAL;
+            case HERO_METRIC, CAR_IMAGE, OUTER_RING, WEAR_SETTINGS, REAR_LENS_RINGS -> StudioTab.VISUAL;
         };
     }
 

@@ -3,7 +3,8 @@
      CRITICAL RULES (com.xiaomi.subscreencenter AppCompat RemoteViews inflation):
      1. Framework views MUST use fully qualified class names (<android.widget.ImageView>, <android.widget.TextView>)
         so AppCompat does not substitute AppCompatImageView/AppCompatTextView and crash subscreencenter.
-     2. Left 105dp clears the dual-lens rear camera cutout (296px @ 450dpi on 976x596 rear display).
+     2. Left 105dp clears the dual-lens rear camera cutout (296px @ 450dpi on 976x596 rear display), while
+        the DPI-invariant 33.0% weightSum overlay wraps dual-camera EV & Fuel percentage neon rings around both cutouts.
      3. Layered RelativeLayout places inline status refresh next to the timestamp while giving the
         bottom dock 4 borderless, caption-free icon buttons and an enlarged 162x82dp vehicle stage. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -18,6 +19,24 @@
         android:layout_height="match_parent"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop" />
+
+    <!-- DPI-invariant 33.0% left strip wrapping EV (top lens) & Fuel (bottom lens) neon percentage rings -->
+    <LinearLayout
+        android:id="@+id/xiaomi_rear_lens_rings_host"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:weightSum="1000">
+
+        <android.widget.ImageView
+            android:id="@+id/xiaomi_rear_lens_rings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="330"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <RelativeLayout
         android:layout_width="match_parent"

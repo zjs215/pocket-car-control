@@ -23,7 +23,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
+import android.graphics.Rect;
 import android.view.Display;
+import android.view.DisplayCutout;
+import java.util.ArrayList;
+import java.util.Collections;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -215,6 +219,9 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
 
     private volatile int matchedRearDisplayId = -1;
     private volatile int lastDisplayState = Display.STATE_UNKNOWN;
+    private volatile int matchedRearWidthPx = 976;
+    private volatile int matchedRearHeightPx = 596;
+    private volatile List<int[]> cachedRearCutoutRects = Collections.emptyList();
     private volatile Boolean cachedFocusAllowed;
     private volatile Boolean cachedMiuiKeyguardAllowed;
     private volatile long lastFocusProbeWallMs;
@@ -316,6 +323,55 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         }
         matchedRearDisplayId = matched == null ? -1 : matched.getDisplayId();
         lastDisplayState = matched == null ? Display.STATE_UNKNOWN : matched.getState();
+        if (matched != null) {
+            updateHardwareCutoutCache(matched);
+        }
+    }
+
+    private void updateHardwareCutoutCache(Display rearDisplay) {
+        try {
+            Display.Mode mode = rearDisplay.getMode();
+            int rawW = mode == null ? 0 : mode.getPhysicalWidth();
+            int rawH = mode == null ? 0 : mode.getPhysicalHeight();
+            if (rawW > 0 && rawH > 0) {
+                matchedRearWidthPx = Math.max(rawW, rawH);
+                matchedRearHeightPx = Math.min(rawW, rawH);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                DisplayCutout cutout = rearDisplay.getCutout();
+                if (cutout != null) {
+                    List<Rect> rects = cutout.getBoundingRects();
+                    if (rects != null && !rects.isEmpty()) {
+                        boolean portrait = rawH > rawW && rawW > 0;
+                        List<int[]> converted = new ArrayList<>(rects.size());
+                        for (Rect r : rects) {
+                            if (r == null || r.isEmpty()) continue;
+                            if (portrait) {
+                                // Normalize portrait cutout coordinates into landscape rear-card orientation
+                                converted.add(new int[]{r.top, rawW - r.right, r.bottom, rawW - r.left});
+                            } else {
+                                converted.add(new int[]{r.left, r.top, r.right, r.bottom});
+                            }
+                        }
+                        if (!converted.isEmpty()) {
+                            cachedRearCutoutRects = Collections.unmodifiableList(converted);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    XiaomiRearScreenModel.LensGeometry resolveHardwareLensGeometry(
+            XiaomiRearScreenModel.LensRingScale scale,
+            XiaomiRearScreenModel.LensRingOffset offset) {
+        return XiaomiRearScreenModel.resolveLensGeometryFromCutoutRects(
+                matchedRearWidthPx,
+                matchedRearHeightPx,
+                cachedRearCutoutRects,
+                scale,
+                offset);
     }
 
     private static Display findMatchingRearDisplay(
