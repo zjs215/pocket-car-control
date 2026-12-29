@@ -191,6 +191,8 @@ final class CockpitPullRefreshScrollView extends ScrollView {
         removeCallbacks(delayedCollapseTask);
         CockpitPullRefreshPolicy.Phase mapped = CockpitPullRefreshPolicy.mapTerminalRefreshState(state);
         if (mapped == CockpitPullRefreshPolicy.Phase.SETTLING_UPDATED
+                || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_SAME_TIME_PENDING
+                || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_NO_REPLY
                 || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_PENDING_CONFIRM
                 || mapped == CockpitPullRefreshPolicy.Phase.SETTLING_UNCHANGED) {
             phase = mapped;

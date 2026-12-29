@@ -113,6 +113,9 @@ public final class GarageApp extends Application {
     private boolean wearableHaptics = true;
     private String wearableTriggerMode = TRIGGER_DIALOG;
     private int wearableAutoExitSeconds = DEFAULT_AUTO_EXIT_SECONDS;
+    // Invalidate open phone prompts even when authorization is revoked and restored on the same card.
+    private long authorizationGeneration;
+
     private int armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private final ControlPolicy.SetupGrace setupGrace = new ControlPolicy.SetupGrace(
             main::postDelayed, main::removeCallbacks, this::onSetupDisarmGraceExpired);
@@ -1070,6 +1073,11 @@ public final class GarageApp extends Application {
             widgets.setPreferredPrimaryCardId(AppWidgetManager.INVALID_APPWIDGET_ID);
         }
         return created;
+    }
+
+    ControlAuthorizationPrompt.Target authorizationTarget() {
+        GalaxyWidgets.Card card = widgets == null ? null : widgets.primary();
+        return new ControlAuthorizationPrompt.Target(activeVehicleId(), brand, card, isArmed(), authorizationGeneration);
     }
 
     boolean isArmed() {
@@ -2467,6 +2475,7 @@ public final class GarageApp extends Application {
 
     private void clearControlAuthorization() {
         setupGrace.clear();
+        authorizationGeneration++;
         armedCardId = AppWidgetManager.INVALID_APPWIDGET_ID;
         clearSavedAuthorization();
     }
@@ -2536,6 +2545,7 @@ public final class GarageApp extends Application {
         setupGrace.clear();
         widgets.restore();
         ControlPolicy.AuthorizationRecord saved = savedAuthorization();
+        authorizationGeneration++;
         armedCardId = saved.cardId();
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             if (prefs.contains(ARMED_BRAND) || prefs.contains(ARMED_PACK_VERSION) || prefs.contains(ARMED_PACK_SHA256)) {
@@ -2569,6 +2579,7 @@ public final class GarageApp extends Application {
             setupGrace.clear();
             ControlPolicy.AuthorizationRecord record = ControlPolicy.AuthorizationRecord.forBrand(
                     brand.id, card.id, brand.external(), brand.pack);
+            authorizationGeneration++;
             armedCardId = card.id;
             var edit = prefs.edit().putInt(ARMED_CARD_ID, record.cardId()).putString(ARMED_BRAND, record.brandId());
             if (brand.external()) {

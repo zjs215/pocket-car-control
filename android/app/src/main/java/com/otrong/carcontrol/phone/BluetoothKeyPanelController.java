@@ -51,7 +51,7 @@ final class BluetoothKeyPanelController {
         boolean showsKeyFeature();
         boolean canConnectBluetooth();
         void bindWidget();
-        void toggleControl();
+        void requestControlAuthorization();
         void openNotificationAccess();
         void toast(String message);
     }
@@ -836,7 +836,7 @@ final class BluetoothKeyPanelController {
                 else if (backend == Backend.GALAXY) openGalaxyApp();
                 else openCurrentBrandApp();
             }
-            case AUTHORIZATION -> host.toggleControl();
+            case AUTHORIZATION -> host.requestControlAuthorization();
             case KEY -> {
                 if (backend == Backend.GENERIC
                         && app.genericKey.blockedByForegroundLaunch()

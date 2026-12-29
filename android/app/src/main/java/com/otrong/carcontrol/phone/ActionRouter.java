@@ -4359,6 +4359,10 @@ final class ActionRouter {
     }
 
     void refresh(GalaxyWidgets.RefreshResult result) {
+        refreshWithEvidence((state, note, evidence) -> result.accept(state, note));
+    }
+
+    void refreshWithEvidence(GalaxyWidgets.DetailedRefreshResult result) {
         if (app.widgets == null) {
             result.accept("blocked", "请先选择车辆品牌");
             return;
@@ -4369,12 +4373,12 @@ final class ActionRouter {
         }
         PowerManager.WakeLock refreshWakeLock = acquireScreenOffRefreshWakeLock();
         if (refreshWakeLock == null) {
-            app.widgets.refresh(result);
+            app.widgets.refreshWithEvidence(result);
             return;
         }
-        app.widgets.refresh((state, note) -> {
+        app.widgets.refreshWithEvidence((state, note, evidence) -> {
             releaseWakeLockQuietly(refreshWakeLock);
-            result.accept(state, note);
+            result.accept(state, note, evidence);
         });
     }
 }
