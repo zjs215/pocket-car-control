@@ -1471,7 +1471,7 @@
 }
 
 .sb-fill-fuel {
-  background-color: #60a5fa;
+  background-color: #38bdf8;
 }
 
 .sb-fill-charging {
@@ -1608,14 +1608,23 @@
 }
 
 .watch-mileage-sb-inset {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+.watch-mileage-sb-crown {
+  padding-top: 22px;
   padding-left: 16px;
   padding-right: 16px;
 }
 
-.watch-mileage-sb-crown {
-  padding-top: 24px;
-  padding-left: 14px;
-  padding-right: 14px;
+.watch-connection-row-sb-center {
+  height: 24px;
+  margin-bottom: 2px;
+  padding-right: 0px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
 }
 
 .sb-watch-underlay {
@@ -1626,107 +1635,148 @@
 .sb-crown-stage {
   width: 100%;
   height: 100%;
-  padding-top: 5px;
+}
+
+.sb-crown-top-wrap {
+  width: 100%;
+  height: 100%;
+  padding-top: 6px;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
 }
 
-.sb-crown-arc-box {
-  width: 318px;
-  height: 318px;
+.sb-crown-bottom-wrap {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 6px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .sb-crown-arc {
-  width: 318px;
-  height: 318px;
-  stroke-width: 9px;
+  width: 312px;
+  height: 312px;
+  stroke-width: 12px;
 }
 
-.sb-crown-cap-single {
+.sb-crown-cap-top {
   start-angle: 288deg;
   total-angle: 144deg;
 }
 
-.sb-crown-cap-left {
-  start-angle: 288deg;
-  total-angle: 67deg;
+.sb-crown-cap-bottom {
+  start-angle: 252deg;
+  total-angle: -144deg;
 }
 
-.sb-crown-cap-right {
-  start-angle: 72deg;
-  total-angle: -67deg;
+.sb-crown-rect-top {
+  start-angle: 306deg;
+  total-angle: 108deg;
 }
 
-.sb-crown-rect-single {
-  start-angle: 308deg;
-  total-angle: 104deg;
-}
-
-.sb-crown-rect-left {
-  start-angle: 308deg;
-  total-angle: 47deg;
-}
-
-.sb-crown-rect-right {
-  start-angle: 52deg;
-  total-angle: -47deg;
+.sb-crown-rect-bottom {
+  start-angle: 234deg;
+  total-angle: -108deg;
 }
 
 .sb-watch-rails-row {
   width: 100%;
   height: 100%;
-  padding: 46px 5px;
+  padding: 40px 8px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
 }
 
 .sb-watch-rail-track {
-  width: 5px;
+  width: 12px;
   height: 100%;
-  border-radius: 3px;
-  background-color: #223349;
+  border-radius: 6px;
+  background-color: rgba(14, 27, 43, 0.78);
   flex-direction: column;
   justify-content: flex-end;
 }
 
 .sb-watch-rail-fill {
-  width: 5px;
-  border-radius: 3px;
+  width: 12px;
+  border-radius: 6px;
 }
 
 .sb-watch-pillars-row {
   width: 100%;
   height: 100%;
-  padding: 56px 7px;
+  padding: 50px 9px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
 }
 
 .sb-watch-pillar-track {
-  width: 8px;
+  width: 16px;
   height: 100%;
-  border-radius: 4px;
-  background-color: #223349;
+  border-radius: 8px;
+  background-color: rgba(14, 27, 43, 0.78);
   flex-direction: column;
   justify-content: flex-end;
 }
 
 .sb-watch-pillar-fill {
-  width: 8px;
-  border-radius: 4px;
+  width: 16px;
+  border-radius: 8px;
 }
 
 .sb-watch-badge-row {
-  width: 252px;
-  height: 20px;
-  margin-top: 2px;
+  width: 268px;
+  height: 32px;
+  margin-top: 4px;
   margin-bottom: 2px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
+}
+
+.sb-watch-badge-pill {
+  height: 30px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 15px;
+  border-width: 1px;
+  border-color: #2c4663;
+  background-color: rgba(10, 22, 38, 0.84);
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.sb-pill-text {
+  font-size: 17px;
+  font-weight: bold;
+  lines: 1;
+}
+
+.sb-pill-sep {
+  color: #94a3b8;
+  font-size: 16px;
+  font-weight: bold;
+  lines: 1;
+}
+
+.sb-pill-ev {
+  color: #4ade80;
+}
+
+.sb-pill-fuel {
+  color: #7dd3fc;
+}
+
+.sb-pill-low {
+  color: #fbbf24;
+}
+
+.sb-pill-critical {
+  color: #fb7185;
 }
 
 .sb-range-stack {
@@ -1748,39 +1798,76 @@
 .sb-range-crown-stage {
   width: 100%;
   height: 100%;
-  padding-top: 3px;
+}
+
+.sb-range-crown-top-wrap {
+  width: 100%;
+  height: 100%;
+  padding-top: 4px;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
 }
 
-.sb-range-crown-box {
-  width: 288px;
-  height: 288px;
+.sb-range-crown-bottom-wrap {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 4px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .sb-range-crown-arc {
   width: 288px;
   height: 288px;
-  stroke-width: 8px;
+  stroke-width: 11px;
 }
 
 .sb-range-rails-row {
   width: 100%;
   height: 100%;
-  padding: 20px 4px;
+  padding: 20px 6px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
 }
 
+.sb-range-rail-track {
+  width: 10px;
+  height: 100%;
+  border-radius: 5px;
+  background-color: rgba(14, 27, 43, 0.78);
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sb-range-rail-fill {
+  width: 10px;
+  border-radius: 5px;
+}
+
 .sb-range-pillars-row {
   width: 100%;
   height: 100%;
-  padding: 22px 5px;
+  padding: 22px 6px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
+}
+
+.sb-range-pillar-track {
+  width: 14px;
+  height: 100%;
+  border-radius: 7px;
+  background-color: rgba(14, 27, 43, 0.78);
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sb-range-pillar-fill {
+  width: 14px;
+  border-radius: 7px;
 }
 
 .range-sb-clear {
@@ -1788,15 +1875,16 @@
 }
 
 .range-sb-crown-pad {
-  padding-top: 18px;
+  padding-top: 20px;
+  padding-bottom: 20px;
 }
 
 .sb-watch-track-day {
-  background-color: #c6d5e6;
+  background-color: rgba(159, 181, 204, 0.48);
 }
 
 .sb-watch-badge {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: bold;
   lines: 1;
 }

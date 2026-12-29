@@ -1076,17 +1076,17 @@ final class WearDialStudioModel {
         String scopePrefix = capsule ? "【胶囊手环独立配置】" : "【窄矩手环独立配置】";
         if (!safeStyle.isEnabled() && safeCar == WearDialConfig.BandCarView.STANDARD) {
             return capsule
-                    ? scopePrefix + "默认标准胶囊布局；推荐「顶冠天际弧 + 前脸大灯特写」解决 192×490 跑道屏整车偏小痛点（与窄矩手环配置互不干扰）。"
-                    : scopePrefix + "默认标准窄矩布局；推荐「双翼能量侧轨」或「顶冠天际弧」释放 336×480 手环 Pro 纵向视野（与胶囊手环配置互不干扰）。";
+                    ? scopePrefix + "默认标准胶囊布局；推荐「上下天际弧 + 前脸大灯特写」解决 192×490 跑道屏整车偏小痛点（与窄矩手环配置互不干扰）。"
+                    : scopePrefix + "默认标准窄矩布局；推荐「双翼能量侧轨」或「上下天际弧」释放 336×480 手环 Pro 纵向视野（与胶囊手环配置互不干扰）。";
         }
         boolean twoWheel = vehicleType != null && vehicleType.isTwoWheel();
         String stylePart = switch (safeStyle) {
             case TWIN_RAIL -> twoWheel
-                    ? "左右双翼纵向光轨同步映射电量%；"
-                    : "左右双翼纵向光轨（油电双能车型左翡翠绿纯电 + 右冰晶蓝燃油独立映射）；";
+                    ? "加宽左右双翼纵向光轨同步映射电量%，搭配居中车名与高对比胶囊读数；"
+                    : "加宽左右双翼纵向光轨（左翡翠绿纯电 + 右冰晶蓝燃油），搭配居中车名与高对比分色油电胶囊；";
             case CROWN_ARC -> twoWheel
-                    ? "贴合顶冠弧线的真实圆弧展示实时电量/快充态；"
-                    : "贴合顶冠曲面的真实圆弧（油电双能车型自动左弧纯电 + 右弧燃油分色展示，纯电/纯油展示整弧）；";
+                    ? "贴合顶部弧面的真实天际圆弧展示实时电量/快充态；"
+                    : "上下对称天际圆弧（油电双能车型自动上弧翡翠绿纯电 + 下弧冰晶蓝燃油，纯电/纯油展示顶部天际圆弧）；";
             case SIDE_PILLAR -> twoWheel
                     ? "纵向液态能量立柱搭配巨字续航，零车图传输；"
                     : "纵向液态能量立柱（油电双能车型并列双柱区分电与油）搭配巨字续航；";

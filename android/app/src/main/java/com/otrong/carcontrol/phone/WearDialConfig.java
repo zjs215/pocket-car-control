@@ -288,7 +288,7 @@ final class WearDialConfig {
     enum BandStyle {
         NONE("none", "关闭光轨", "无光轨"),
         TWIN_RAIL("twin_rail", "双翼能量侧轨", "双翼侧轨"),
-        CROWN_ARC("crown_arc", "顶冠天际弧", "顶冠弧"),
+        CROWN_ARC("crown_arc", "上下天际弧", "天际弧"),
         SIDE_PILLAR("side_pillar", "胶囊液态立柱", "液态立柱");
 
         final String id;
@@ -401,9 +401,9 @@ final class WearDialConfig {
         SQUIRCLE_BENTO("squircle_bento", "澎湃超椭圆", "G2 超椭圆流光框 · 2×2 毛玻璃方格", PresetGroup.SQUARE),
         SQUARE_HUD("square_hud", "双轨全景舱", "左右电油双侧轨 · 全景车图 · 底部 HUD 坞", PresetGroup.SQUARE),
         PRO_TWIN_RAIL("pro_twin_rail", "双轨窄矩舱", "双翼油电侧轨 · 标准整车 · 手环 Pro 推荐", PresetGroup.RECT_BAND),
-        PRO_CROWN_AERO("pro_crown_aero", "天际窄矩舱", "顶冠油电天际弧 · 极简轮廓舱", PresetGroup.RECT_BAND),
+        PRO_CROWN_AERO("pro_crown_aero", "天际窄矩舱", "上电下油天际双弧 · 极简轮廓舱", PresetGroup.RECT_BAND),
         PRO_PILLAR_HUD("pro_pillar_hud", "窄矩立柱舱", "窄矩双能液态柱 · 大字续航 · 无车图", PresetGroup.RECT_BAND),
-        CAPSULE_HEADLIGHT("capsule_headlight", "胶囊前脸舱", "顶冠油电天际弧 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
+        CAPSULE_HEADLIGHT("capsule_headlight", "胶囊前脸舱", "上电下油天际双弧 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
         CAPSULE_TWIN_RAIL("capsule_twin_rail", "胶囊双翼舱", "双翼油电侧轨 · 前 58% 前脸大灯特写", PresetGroup.CAPSULE_BAND),
         CAPSULE_PILLAR("capsule_pillar", "胶囊立柱舱", "胶囊双能液态柱 · 大字续航 · 无车图省传输", PresetGroup.CAPSULE_BAND);
 

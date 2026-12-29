@@ -350,6 +350,14 @@ public final class SquareAndBandDialConfigStudioTest {
         assertTrue(rectStyleHandlerBody.contains("wearableBezel = WearDialStudioModel.PreviewFrame.RECT;"));
         assertFalse("Narrow-Rect style pill handler must never jump wearableBezel to CAPSULE",
                 rectStyleHandlerBody.contains("PreviewFrame.CAPSULE"));
+        assertTrue(dialogSrc.contains("drawHighContrastEnergyPill("));
+        assertTrue(dialogSrc.contains("botArcCy = bottom - inset - arcR"));
+        assertEquals("上下天际弧", WearDialConfig.BandStyle.CROWN_ARC.label);
+        assertTrue(WearDialStudioModel.describeBandDialHint(
+                WearDialStudioModel.PreviewFrame.RECT,
+                WearDialConfig.BandStyle.CROWN_ARC,
+                WearDialConfig.BandCarView.STANDARD,
+                VehicleType.CAR).contains("上弧翡翠绿纯电 + 下弧冰晶蓝燃油"));
 
         // Preserves custom car image when applying CAPSULE_HEADLIGHT
         WearDialConfig.Snapshot customSaved = WearDialStudioModel.applyPresetPreservingCustomCar(

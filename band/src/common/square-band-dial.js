@@ -1,7 +1,8 @@
 // Pure ES2015 square watch ('square'), narrow-rect smart band ('rect'),
 // and pill capsule smart band ('capsule') dial spec resolver for Xiaomi Vela (Standard + Lite).
 // Separates 'rect' (rectStyle / rectCar) from 'capsule' (capStyle / capCar) with legacy bdStyle / bdCar fallback,
-// renders true curved <progress type="arc"> crown skyline arcs, and distinguishes Electric + Fuel dual energy.
+// renders symmetric Top (Electric) + Bottom (Fuel) curved <progress type="arc"> skyline arcs,
+// thickened dual rails, and a high-contrast color-coded Electric + Fuel capsule readout pill.
 
 import { isChargingMotionText } from './circular-ring.js'
 
@@ -37,11 +38,15 @@ export function createDisabledSquareBandSpec() {
     isCrownArc: false,
     isSidePillar: false,
     isDualChannel: false,
+    crownTopShow: false,
+    crownBottomShow: false,
+    crownTopShapeClass: 'sb-crown-rect-top',
+    crownBottomShapeClass: 'sb-crown-rect-bottom',
     crownSingleShow: false,
     crownDualShow: false,
-    crownSingleShapeClass: 'sb-crown-rect-single',
-    crownLeftShapeClass: 'sb-crown-rect-left',
-    crownRightShapeClass: 'sb-crown-rect-right',
+    crownSingleShapeClass: 'sb-crown-rect-top',
+    crownLeftShapeClass: 'sb-crown-rect-top',
+    crownRightShapeClass: 'sb-crown-rect-bottom',
     showWatchBar: false,
     channel: 'ev',
     primaryPct: 0,
@@ -55,8 +60,8 @@ export function createDisabledSquareBandSpec() {
     primaryTone: 'ev',
     secondaryTone: 'ev',
     primaryColor: '#34d399',
-    secondaryColor: '#60a5fa',
-    trackColor: '#223349',
+    secondaryColor: '#38bdf8',
+    trackColor: '#192b40',
     primaryFillClass: 'sb-fill-ev',
     secondaryFillClass: 'sb-fill-ev',
     haloFrameClass: '',
@@ -66,8 +71,12 @@ export function createDisabledSquareBandSpec() {
     watchCarClass: '',
     flatCarClass: '',
     badgeText: '',
-    badgeColor: '#34d399',
-    badgeToneClass: 'sb-badge-ev'
+    badgeColor: '#4ade80',
+    badgeToneClass: 'sb-badge-ev',
+    badgePrimaryText: '',
+    badgeSecondaryText: '',
+    badgePrimaryClass: 'sb-pill-ev',
+    badgeSecondaryClass: ''
   }
 }
 
@@ -79,10 +88,14 @@ export function resolveVelaSquareBandSpec(options) {
     return disabled
   }
   const isCapsule = profile === 'capsule'
+  const topShapeClass = isCapsule ? 'sb-crown-cap-top' : 'sb-crown-rect-top'
+  const bottomShapeClass = isCapsule ? 'sb-crown-cap-bottom' : 'sb-crown-rect-bottom'
   disabled.profile = profile
-  disabled.crownSingleShapeClass = isCapsule ? 'sb-crown-cap-single' : 'sb-crown-rect-single'
-  disabled.crownLeftShapeClass = isCapsule ? 'sb-crown-cap-left' : 'sb-crown-rect-left'
-  disabled.crownRightShapeClass = isCapsule ? 'sb-crown-cap-right' : 'sb-crown-rect-right'
+  disabled.crownTopShapeClass = topShapeClass
+  disabled.crownBottomShapeClass = bottomShapeClass
+  disabled.crownSingleShapeClass = topShapeClass
+  disabled.crownLeftShapeClass = topShapeClass
+  disabled.crownRightShapeClass = bottomShapeClass
 
   const dial = opts.dial
   if (!dial || typeof dial !== 'object') {
@@ -229,7 +242,7 @@ export function resolveVelaSquareBandSpec(options) {
     }
   } else if (channel === 'fuel') {
     primaryTone = 'fuel'
-    primaryColor = themeDay ? '#2563eb' : '#60a5fa'
+    primaryColor = themeDay ? '#0284c7' : '#38bdf8'
   } else {
     primaryTone = 'ev'
     primaryColor = themeDay ? '#0d9488' : '#34d399'
@@ -246,14 +259,14 @@ export function resolveVelaSquareBandSpec(options) {
     secondaryColor = '#f59e0b'
   } else if (isDualChannel) {
     secondaryTone = 'fuel'
-    secondaryColor = themeDay ? '#2563eb' : '#60a5fa'
+    secondaryColor = themeDay ? '#0284c7' : '#38bdf8'
   } else {
     secondaryTone = primaryTone === 'critical' ? 'low' : primaryTone
     secondaryColor = primaryColor
   }
 
   const daySuffix = themeDay ? '-day' : ''
-  const trackColor = themeDay ? '#c6d5e6' : '#223349'
+  const trackColor = themeDay ? '#9fb5cc' : '#192b40'
   const secondaryRenderPct = isDualChannel ? secondaryPct : primaryPct
   const isHalo = renderStyle === 'squircle_halo'
   const isDualRail = renderStyle === 'dual_rail' || renderStyle === 'twin_rail'
@@ -261,14 +274,33 @@ export function resolveVelaSquareBandSpec(options) {
   const isSidePillar = renderStyle === 'side_pillar'
 
   let badgeText = ''
+  let badgePrimaryText = ''
+  let badgeSecondaryText = ''
+  let badgePrimaryClass = 'sb-pill-ev'
+  let badgeSecondaryClass = ''
   const isDualBadge = isDualChannel && (isDualRail || isCrownArc || isSidePillar)
   if (perimeterEnabled && hasTelemetry) {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
-    badgeText = isDualBadge
-      ? (prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%')
-      : (prefix + primaryPct + '%')
+    if (isDualBadge) {
+      badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+      badgePrimaryText = (charging ? '⚡ 电 ' : (primaryLow ? '⚠ 电 ' : '电 ')) + primaryPct + '%'
+      badgeSecondaryText = (secondaryLow ? '⚠ 油 ' : '油 ') + secondaryPct + '%'
+      badgePrimaryClass = (primaryLow || state === 'low')
+        ? (primaryPct <= 8 ? 'sb-pill-critical' : 'sb-pill-low')
+        : 'sb-pill-ev'
+      badgeSecondaryClass = secondaryLow ? 'sb-pill-low' : 'sb-pill-fuel'
+    } else {
+      badgeText = prefix + primaryPct + '%'
+      const singleLabel = charging
+        ? ('⚡ ' + (channel === 'fuel' ? '油 ' : '电 ') + primaryPct + '%')
+        : ((primaryLow ? ('⚠ ' + (channel === 'fuel' ? '油 ' : '电 ')) : (channel === 'fuel' ? '油 ' : '电 ')) + primaryPct + '%')
+      badgePrimaryText = singleLabel
+      badgePrimaryClass = (primaryLow || state === 'low')
+        ? (primaryPct <= 8 ? 'sb-pill-critical' : 'sb-pill-low')
+        : (channel === 'fuel' ? 'sb-pill-fuel' : 'sb-pill-ev')
+    }
   }
-  const badgeColor = isDualBadge ? (themeDay ? '#365068' : '#b8cde0') : primaryColor
+  const badgeColor = isDualBadge ? '#e2f0fc' : primaryColor
   const badgeToneClass = 'sb-badge-' + (isDualBadge ? 'dual' : primaryTone) + daySuffix
 
   const haloFrameClass = isHalo ? (' sb-halo-frame sb-halo-' + primaryTone + daySuffix) : ''
@@ -285,9 +317,14 @@ export function resolveVelaSquareBandSpec(options) {
   const scrollCarClass = bdCar === 'headlight_crop'
     ? ' vehicle-image-headlight'
     : (bdCar === 'topdown_aero' ? ' vehicle-image-aero' : '')
-  const watchCarClass = bdCar === 'headlight_crop'
-    ? ' watch-car-headlight'
-    : (bdCar === 'topdown_aero' ? ' watch-car-aero' : '')
+  let watchCarClass = ''
+  if (bdCar === 'headlight_crop') {
+    watchCarClass = ' watch-car-headlight'
+  } else if (bdCar === 'topdown_aero') {
+    watchCarClass = ' watch-car-aero'
+  } else if (perimeterEnabled) {
+    watchCarClass = ' watch-car-sb-framed'
+  }
   const flatCarClass = bdCar === 'headlight_crop'
     ? ' flat-car-headlight'
     : (bdCar === 'topdown_aero' ? ' flat-car-aero' : '')
@@ -307,11 +344,15 @@ export function resolveVelaSquareBandSpec(options) {
     isCrownArc: isCrownArc,
     isSidePillar: isSidePillar,
     isDualChannel: isDualChannel,
+    crownTopShow: isCrownArc,
+    crownBottomShow: isCrownArc && isDualChannel,
+    crownTopShapeClass: topShapeClass,
+    crownBottomShapeClass: bottomShapeClass,
     crownSingleShow: isCrownArc && !isDualChannel,
     crownDualShow: isCrownArc && isDualChannel,
-    crownSingleShapeClass: isCapsule ? 'sb-crown-cap-single' : 'sb-crown-rect-single',
-    crownLeftShapeClass: isCapsule ? 'sb-crown-cap-left' : 'sb-crown-rect-left',
-    crownRightShapeClass: isCapsule ? 'sb-crown-cap-right' : 'sb-crown-rect-right',
+    crownSingleShapeClass: topShapeClass,
+    crownLeftShapeClass: topShapeClass,
+    crownRightShapeClass: bottomShapeClass,
     showWatchBar: false,
     channel: channel,
     primaryPct: primaryPct,
@@ -337,7 +378,11 @@ export function resolveVelaSquareBandSpec(options) {
     flatCarClass: flatCarClass,
     badgeText: badgeText,
     badgeColor: badgeColor,
-    badgeToneClass: badgeToneClass
+    badgeToneClass: badgeToneClass,
+    badgePrimaryText: badgePrimaryText,
+    badgeSecondaryText: badgeSecondaryText,
+    badgePrimaryClass: badgePrimaryClass,
+    badgeSecondaryClass: badgeSecondaryClass
   }
 }
 

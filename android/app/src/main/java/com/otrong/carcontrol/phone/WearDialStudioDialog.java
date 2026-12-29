@@ -3604,61 +3604,89 @@ final class WearDialStudioDialog {
 
             float ringInsetTop = outerRingOn ? 6.5f * d
                     : (squareGaugeOn ? 4.5f * d
-                    : (band && activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC ? 6.2f * d : 0f));
-            float innerPadX = outerRingOn ? 8 * d : ((squareGaugeOn || bandGaugeOn) ? 6.5f * d : 4 * d);
+                    : (band && activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC ? 6.8f * d : 0f));
+            float innerPadX = outerRingOn ? 8 * d : ((squareGaugeOn || bandGaugeOn) ? 8.0f * d : 4 * d);
 
-            // Connection & status header
-            float statusY = top + ringInsetTop + (round ? 10.5f * d : 8.5f * d);
+            // Classic rect/square two-page mode without perimeter gauge puts vehicle title top-left & status top-right;
+            // whenever any perimeter gauge (Crown Arc / Twin Rail / Squircle Halo / Side Pillar) is enabled, center both 1:1 with Vela!
+            boolean classicTopLeftTitle = !anyGaugeOn && (rectBand || square) && spec.twoPageLayout();
             WearDialConfig.RingTelemetry ringTel = reading.ring();
             boolean ringCharging = anyGaugeOn && ringTel != null
                     && ringTel.state() == WearDialConfig.RingState.CHARGING;
             boolean ringLow = anyGaugeOn && ringTel != null
                     && (ringTel.state() == WearDialConfig.RingState.LOW || ringTel.primaryLow());
             paint.setColor(ringLow ? 0xFFF59E0B : (ringCharging ? 0xFF10B981 : 0xFF4EE0B5));
-            boolean showMotion = (!draftMinimalMeta || ringCharging || ringLow)
-                    && !reading.motion().isEmpty() && !capsule;
-            canvas.drawCircle(cx - (showMotion ? 13 * d : 0), statusY, 1.9f * d, paint);
-            if (showMotion) {
-                textPaint.setColor(ringLow ? 0xFFFBBF24 : (ringCharging ? 0xFF6EE7B7 : 0xFF9FB4C9));
-                textPaint.setTypeface(Typeface.DEFAULT);
-                textPaint.setTextSize(6.4f * d);
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                String shortMotion = reading.motion().length() > 5
-                        ? reading.motion().substring(0, 5) : reading.motion();
-                canvas.drawText(shortMotion, cx - 9f * d, statusY + 2.3f * d, textPaint);
-            }
 
-            float cursorY = top + ringInsetTop + (round ? 15.0f * d : 12.5f * d);
-            if (draftShowTitle) {
-                textPaint.setColor(0xFFE6F0FA);
-                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize((capsule ? 7.4f : (outerRingOn ? 8.0f : 8.8f)) * d * Math.min(1.12f, scale));
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                String displayTitle = resolvePreviewDisplayTitle();
-                int maxChars = capsule ? 5 : (outerRingOn ? 7 : 8);
-                String title = displayTitle.length() > maxChars
-                        ? displayTitle.substring(0, maxChars - 1) + "…" : displayTitle;
-                canvas.drawText(title, cx, cursorY + 7.0f * d, textPaint);
-                registerHotspot(left + innerPadX, top + ringInsetTop, right - innerPadX, cursorY + 10.5f * d,
+            float cursorY;
+            if (classicTopLeftTitle) {
+                float rowY = top + 10.5f * d;
+                if (draftShowTitle) {
+                    textPaint.setColor(0xFFE6F0FA);
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize(8.8f * d * Math.min(1.12f, scale));
+                    textPaint.setTextAlign(Paint.Align.LEFT);
+                    String displayTitle = resolvePreviewDisplayTitle();
+                    String title = displayTitle.length() > 6
+                            ? displayTitle.substring(0, 5) + "…" : displayTitle;
+                    canvas.drawText(title, left + 6.5f * d, rowY + 3.0f * d, textPaint);
+                }
+                registerHotspot(left + 4 * d, top + 2 * d, cx + 6 * d, rowY + 7 * d,
                         WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
-                cursorY += (capsule ? 10.5f : (outerRingOn ? 11.2f : 12.5f)) * d;
+                canvas.drawCircle(right - 22.5f * d, rowY, 1.7f * d, paint);
+                textPaint.setColor(0xFFD6E4F2);
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(5.6f * d);
+                textPaint.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText("已连接", right - 5.5f * d, rowY + 2.0f * d, textPaint);
+                cursorY = top + 19.5f * d;
             } else {
-                registerHotspot(left + innerPadX + 2 * d, top + ringInsetTop, right - innerPadX - 2 * d, cursorY + 5 * d,
-                        WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
-                cursorY += orbitalDock ? 7.5f * d : 3 * d;
+                float statusY = top + ringInsetTop + (round ? 10.5f * d : 8.2f * d);
+                boolean showStatusText = !capsule;
+                canvas.drawCircle(cx - (showStatusText ? 12.5f * d : 0), statusY, 1.8f * d, paint);
+                if (showStatusText) {
+                    textPaint.setColor(ringLow ? 0xFFFBBF24 : (ringCharging ? 0xFF6EE7B7 : 0xFFD6E4F2));
+                    textPaint.setTypeface(Typeface.DEFAULT);
+                    textPaint.setTextSize(6.0f * d);
+                    textPaint.setTextAlign(Paint.Align.LEFT);
+                    canvas.drawText("已连接", cx - 8.8f * d, statusY + 2.1f * d, textPaint);
+                }
+
+                cursorY = top + ringInsetTop + (round ? 15.0f * d : 12.2f * d);
+                if (draftShowTitle) {
+                    textPaint.setColor(0xFFE6F0FA);
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize((capsule ? 7.4f : (outerRingOn ? 8.0f : 8.6f)) * d * Math.min(1.12f, scale));
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    String displayTitle = resolvePreviewDisplayTitle();
+                    int maxChars = capsule ? 5 : (outerRingOn ? 7 : 8);
+                    String title = displayTitle.length() > maxChars
+                            ? displayTitle.substring(0, maxChars - 1) + "…" : displayTitle;
+                    canvas.drawText(title, cx, cursorY + 6.8f * d, textPaint);
+                    registerHotspot(left + innerPadX, top + ringInsetTop, right - innerPadX, cursorY + 10.2f * d,
+                            WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
+                    cursorY += (capsule ? 10.2f : (outerRingOn ? 11.2f : 12.0f)) * d;
+                } else {
+                    registerHotspot(left + innerPadX + 2 * d, top + ringInsetTop, right - innerPadX - 2 * d, cursorY + 5 * d,
+                            WearDialStudioModel.HotspotTarget.VEHICLE_NAME);
+                    cursorY += orbitalDock ? 7.5f * d : 3 * d;
+                }
             }
 
             float heroStartTop = cursorY;
             float baseHeroDp = showCar
-                    ? (capsule ? 13.5f : (outerRingOn ? 15.5f : 17.5f))
-                    : (capsule ? 16.5f : (orbitalDock ? 20.5f : (outerRingOn ? 19.5f : 22f)));
+                    ? (capsule ? 13.0f : (outerRingOn ? 15.5f : ((bandGaugeOn || squareGaugeOn) ? 16.2f : 17.5f)))
+                    : (capsule ? 16.0f : (orbitalDock ? 20.5f : (outerRingOn ? 19.5f : 21.5f)));
             textPaint.setColor(Color.WHITE);
             textPaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             textPaint.setTextSize(baseHeroDp * d * scale);
             textPaint.setTextAlign(Paint.Align.CENTER);
             float heroBaseline = cursorY + baseHeroDp * 0.88f * d * scale;
             canvas.drawText(reading.heroNum() + reading.heroUnit(), cx, heroBaseline, textPaint);
-            cursorY = heroBaseline + 3.4f * d;
+            cursorY = heroBaseline + 3.0f * d;
+
+            if ((bandGaugeOn || squareGaugeOn) && !(sidePillar && !showCar)) {
+                cursorY = drawHighContrastEnergyPill(canvas, cx, cursorY, bezelW - innerPadX * 1.4f, capsule, d, ringTel);
+            }
 
             if (draftShowBars && (!reading.evText().isEmpty() || !reading.fuelText().isEmpty())) {
                 boolean dual = !reading.evText().isEmpty() && !reading.fuelText().isEmpty() && !capsule;
@@ -3990,16 +4018,16 @@ final class WearDialStudioDialog {
                     canvas.drawCircle(tipPos[0], tipPos[1], 1.3f * d, paint);
                 }
             } else if (draftSquareStyle == WearDialConfig.SquareStyle.DUAL_RAIL) {
-                float railXPad = 4.2f * d;
+                float railXPad = 5.2f * d;
                 float railTop = top + Math.max(13 * d, bezelRadius * 0.72f);
                 float railBot = bottom - Math.max(13 * d, bezelRadius * 0.72f);
                 float railH = Math.max(16 * d, railBot - railTop);
-                float strokeW = 3.2f * d;
+                float strokeW = 4.6f * d;
 
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeWidth(strokeW);
-                paint.setColor(trackColor);
+                paint.setColor(0x88132438);
                 canvas.drawLine(left + railXPad, railTop, left + railXPad, railBot, paint);
                 canvas.drawLine(right - railXPad, railTop, right - railXPad, railBot, paint);
 
@@ -4008,21 +4036,68 @@ final class WearDialStudioDialog {
                 canvas.drawLine(left + railXPad, railBot - leftFillH, left + railXPad, railBot, paint);
 
                 float rightFillH = railH * Math.max(0.06f, secondaryPct / 100f);
-                paint.setColor(secondaryColor);
+                paint.setColor(secondaryColor == 0xFF60A5FA ? 0xFF38BDF8 : secondaryColor);
                 canvas.drawLine(right - railXPad, railBot - rightFillH, right - railXPad, railBot, paint);
                 paint.setStyle(Paint.Style.FILL);
-
-                if (draftSquareLayout == WearDialConfig.SquareLayout.CLASSIC) {
-                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    textPaint.setTextSize(5.6f * d);
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    textPaint.setColor(0xFFB8CDE0);
-                    String dualLabel = (ring != null && ring.hasSecondary())
-                            ? ("电" + primaryPct + "·油" + secondaryPct)
-                            : (primaryPct + "%");
-                    canvas.drawText(dualLabel, cx, bottom - 4.8f * d, textPaint);
-                }
             }
+        }
+
+        private float drawHighContrastEnergyPill(
+                Canvas canvas,
+                float cx,
+                float topY,
+                float maxPillW,
+                boolean capsule,
+                float d,
+                WearDialConfig.RingTelemetry ring) {
+            int primaryPct = ring == null ? 82 : ring.primaryPct();
+            boolean hasDual = ring != null && ring.hasSecondary();
+            int secondaryPct = hasDual ? ring.secondaryPct() : primaryPct;
+            boolean charging = ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
+            boolean pLow = ring != null && (ring.primaryLow() || ring.state() == WearDialConfig.RingState.LOW);
+            boolean sLow = ring != null && ring.secondaryLow();
+            boolean isFuel = ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL;
+
+            int evTextCol = pLow ? 0xFFFBBF24 : 0xFF4ADE80;
+            int fuelTextCol = sLow ? 0xFFFBBF24 : 0xFF7DD3FC;
+
+            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            textPaint.setTextSize((capsule ? 5.6f : 6.5f) * d);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+
+            String leftPart = (charging ? "⚡" : "") + (isFuel && !hasDual ? "油 " : "电 ") + primaryPct + "%";
+            String sepPart = hasDual ? " · " : "";
+            String rightPart = hasDual ? ("油 " + secondaryPct + "%") : "";
+
+            float wLeft = textPaint.measureText(leftPart);
+            float wSep = hasDual ? textPaint.measureText(sepPart) : 0f;
+            float wRight = hasDual ? textPaint.measureText(rightPart) : 0f;
+            float textW = wLeft + wSep + wRight;
+            float padX = (capsule ? 3.8f : 5.0f) * d;
+            float pillW = Math.min(maxPillW, textW + padX * 2f);
+            float pillH = (capsule ? 8.8f : 10.0f) * d;
+
+            rect.set(cx - pillW * 0.5f, topY, cx + pillW * 0.5f, topY + pillH);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xDC0A1626);
+            canvas.drawRoundRect(rect, pillH * 0.5f, pillH * 0.5f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(0.75f * d);
+            paint.setColor(0x88335172);
+            canvas.drawRoundRect(rect, pillH * 0.5f, pillH * 0.5f, paint);
+            paint.setStyle(Paint.Style.FILL);
+
+            float startX = cx - textW * 0.5f;
+            float baseY = topY + pillH * 0.72f;
+            textPaint.setColor(isFuel && !hasDual ? fuelTextCol : evTextCol);
+            canvas.drawText(leftPart, startX, baseY, textPaint);
+            if (hasDual) {
+                textPaint.setColor(0xFF94A3B8);
+                canvas.drawText(sepPart, startX + wLeft, baseY, textPaint);
+                textPaint.setColor(fuelTextCol);
+                canvas.drawText(rightPart, startX + wLeft + wSep, baseY, textPaint);
+            }
+            return topY + pillH + 2.4f * d;
         }
 
         private void drawBandPerimeterGauge(
@@ -4045,20 +4120,20 @@ final class WearDialStudioDialog {
             boolean isFuel = ring != null && ring.channel() == WearDialConfig.RingChannel.FUEL;
 
             int primaryColor = charging ? 0xFF10B981
-                    : (pLow ? 0xFFF59E0B : (isFuel ? 0xFF60A5FA : 0xFF34D399));
+                    : (pLow ? 0xFFF59E0B : (isFuel ? 0xFF38BDF8 : 0xFF34D399));
             int secondaryColor = charging ? 0xFF38BDF8
-                    : (sLow ? 0xFFF59E0B : (hasDual ? 0xFF60A5FA : primaryColor));
-            int trackColor = 0x4238506B;
+                    : (sLow ? 0xFFF59E0B : (hasDual ? 0xFF38BDF8 : primaryColor));
+            int trackColor = 0x8816283D;
             float cx = (left + right) * 0.5f;
 
             if (activeBandStyle == WearDialConfig.BandStyle.TWIN_RAIL) {
-                float xPad = (capsule ? 3.5f : 4.0f) * d;
-                float railTop = top + (capsule ? bezelRadius * 0.85f : 15 * d);
-                float railBot = bottom - (capsule ? bezelRadius * 0.85f : 15 * d);
+                float xPad = (capsule ? 4.4f : 5.2f) * d;
+                float railTop = top + (capsule ? bezelRadius * 0.82f : 14 * d);
+                float railBot = bottom - (capsule ? bezelRadius * 0.82f : 14 * d);
                 float railH = Math.max(18 * d, railBot - railTop);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth((capsule ? 2.6f : 3.0f) * d);
+                paint.setStrokeWidth((capsule ? 3.8f : 4.6f) * d);
                 paint.setColor(trackColor);
                 canvas.drawLine(left + xPad, railTop, left + xPad, railBot, paint);
                 canvas.drawLine(right - xPad, railTop, right - xPad, railBot, paint);
@@ -4070,83 +4145,58 @@ final class WearDialStudioDialog {
                 canvas.drawLine(right - xPad, railBot - railH * Math.max(0.06f, secondaryPct / 100f),
                         right - xPad, railBot, paint);
                 paint.setStyle(Paint.Style.FILL);
-
-                if (hasDual) {
-                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    textPaint.setTextSize((capsule ? 5.1f : 5.6f) * d);
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    textPaint.setColor(0xFFB8CDE0);
-                    canvas.drawText("电" + primaryPct + "·油" + secondaryPct, cx, bottom - 4.8f * d, textPaint);
-                }
             } else if (activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC) {
-                // 1:1 with Vela <progress type="arc"> geometry: capsule ±72° dome (198°..342°), narrow-rect ±52° dome (218°..322°)
+                // 1:1 with Vela Top (Electric) + Bottom (Fuel) Skyline Dual Arcs:
+                // capsule ±72° dome (144° span), narrow-rect ±54° dome (108° span), both sweeping left -> right
                 float inset = (capsule ? 3.8f : 4.2f) * d;
                 float arcR = Math.max(10 * d, (right - left) * 0.5f - inset);
-                float arcCy = top + inset + arcR;
-                rect.set(cx - arcR, arcCy - arcR, cx + arcR, arcCy + arcR);
+                float strokeW = (capsule ? 3.4f : 3.9f) * d;
+                float topStart = capsule ? 198f : 216f;
+                float fullSpan = capsule ? 144f : 108f;
+
+                // 1. Top Crown Skyline Arc (Electric / Primary)
+                float topArcCy = top + inset + arcR;
+                rect.set(cx - arcR, topArcCy - arcR, cx + arcR, topArcCy + arcR);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth((capsule ? 2.9f : 3.2f) * d);
+                paint.setStrokeWidth(strokeW);
+                paint.setColor(trackColor);
+                canvas.drawArc(rect, topStart, fullSpan, false, paint);
 
+                float topSweep = fullSpan * Math.max(0.06f, primaryPct / 100f);
+                paint.setColor(primaryColor);
+                canvas.drawArc(rect, topStart, topSweep, false, paint);
+                paint.setStyle(Paint.Style.FILL);
+
+                double topEndRad = Math.toRadians(topStart + topSweep);
+                paint.setColor(Color.WHITE);
+                canvas.drawCircle(
+                        cx + (float) Math.cos(topEndRad) * arcR,
+                        topArcCy + (float) Math.sin(topEndRad) * arcR,
+                        1.25f * d, paint);
+
+                // 2. Bottom Horizon Skyline Arc (Fuel / Secondary on PHEV & EREV, sweeping left -> right)
                 if (hasDual) {
-                    float leftStart = capsule ? 198f : 218f;
-                    float halfSpan = capsule ? 67f : 47f;
-                    float rightStart = capsule ? 342f : 322f;
-
+                    float botStart = capsule ? 162f : 144f;
+                    float botArcCy = bottom - inset - arcR;
+                    rect.set(cx - arcR, botArcCy - arcR, cx + arcR, botArcCy + arcR);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeCap(Paint.Cap.ROUND);
+                    paint.setStrokeWidth(strokeW);
                     paint.setColor(trackColor);
-                    canvas.drawArc(rect, leftStart, halfSpan, false, paint);
-                    canvas.drawArc(rect, rightStart, -halfSpan, false, paint);
+                    canvas.drawArc(rect, botStart, -fullSpan, false, paint);
 
-                    float leftSweep = halfSpan * Math.max(0.08f, primaryPct / 100f);
-                    paint.setColor(primaryColor);
-                    canvas.drawArc(rect, leftStart, leftSweep, false, paint);
-
-                    float rightSweep = -halfSpan * Math.max(0.08f, secondaryPct / 100f);
+                    float botSweep = -fullSpan * Math.max(0.06f, secondaryPct / 100f);
                     paint.setColor(secondaryColor);
-                    canvas.drawArc(rect, rightStart, rightSweep, false, paint);
+                    canvas.drawArc(rect, botStart, botSweep, false, paint);
                     paint.setStyle(Paint.Style.FILL);
 
-                    double leftEndRad = Math.toRadians(leftStart + leftSweep);
-                    double rightEndRad = Math.toRadians(rightStart + rightSweep);
+                    double botEndRad = Math.toRadians(botStart + botSweep);
                     paint.setColor(Color.WHITE);
                     canvas.drawCircle(
-                            cx + (float) Math.cos(leftEndRad) * arcR,
-                            arcCy + (float) Math.sin(leftEndRad) * arcR,
-                            1.15f * d, paint);
-                    canvas.drawCircle(
-                            cx + (float) Math.cos(rightEndRad) * arcR,
-                            arcCy + (float) Math.sin(rightEndRad) * arcR,
-                            1.15f * d, paint);
-
-                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    textPaint.setTextSize((capsule ? 5.1f : 5.6f) * d);
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    textPaint.setColor(0xFFB8CDE0);
-                    canvas.drawText(
-                            (charging ? "⚡" : "") + "电" + primaryPct + "·油" + secondaryPct,
-                            cx, bottom - 5.0f * d, textPaint);
-                } else {
-                    float startDeg = capsule ? 198f : 218f;
-                    float fullSpan = capsule ? 144f : 104f;
-                    paint.setColor(trackColor);
-                    canvas.drawArc(rect, startDeg, fullSpan, false, paint);
-
-                    float sweep = fullSpan * Math.max(0.06f, primaryPct / 100f);
-                    paint.setColor(primaryColor);
-                    canvas.drawArc(rect, startDeg, sweep, false, paint);
-                    paint.setStyle(Paint.Style.FILL);
-
-                    double endRad = Math.toRadians(startDeg + sweep);
-                    float tipX = cx + (float) Math.cos(endRad) * arcR;
-                    float tipY = arcCy + (float) Math.sin(endRad) * arcR;
-                    paint.setColor(Color.WHITE);
-                    canvas.drawCircle(tipX, tipY, 1.25f * d, paint);
-
-                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                    textPaint.setTextSize((capsule ? 5.6f : 6.0f) * d);
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    textPaint.setColor(primaryColor);
-                    canvas.drawText((charging ? "⚡" : "") + primaryPct + "%", cx, bottom - 5.2f * d, textPaint);
+                            cx + (float) Math.cos(botEndRad) * arcR,
+                            botArcCy + (float) Math.sin(botEndRad) * arcR,
+                            1.25f * d, paint);
                 }
             }
         }
@@ -4197,11 +4247,7 @@ final class WearDialStudioDialog {
                 paint.setColor(fuelCol);
                 canvas.drawRoundRect(rearSubRect, pr, pr, paint);
 
-                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize((capsule ? 5.0f : 5.6f) * d);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xFFE6F0FA);
-                canvas.drawText("电" + primaryPct + "·油" + secondaryPct, cx, bottom + 7.2f * d, textPaint);
+                drawHighContrastEnergyPill(canvas, cx, bottom + 2.2f * d, (right - left) - 6 * d, capsule, d, ring);
             } else {
                 float pillarW = Math.min((right - left) * 0.42f, (capsule ? 18f : 24f) * d);
                 rect.set(cx - pillarW * 0.5f, top, cx + pillarW * 0.5f, bottom);
