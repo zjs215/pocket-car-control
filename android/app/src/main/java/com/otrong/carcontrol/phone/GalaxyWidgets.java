@@ -1854,7 +1854,13 @@ class GalaxyWidgets implements BrandAdapter {
                     }
                 }
             }
-            live.put(action, new Control(target, blockedReason, unknown ? "unknown" : "", slotLabel, display, statelessTap));
+            String slotState = unknown ? "unknown" : "";
+            if (!unknown && blockedReason.isEmpty() && "DEEPAL".equals(config.id)
+                    && baseAction == CarAction.WINDOW_TOGGLE && action == baseAction
+                    && ("on".equals(variantLabel) || "off".equals(variantLabel))) {
+                slotState = variantLabel;
+            }
+            live.put(action, new Control(target, blockedReason, slotState, slotLabel, display, statelessTap));
             liveSlots.put(button.slot(), action);
         }
         if (!duplicateOwnerActions.isEmpty()) {

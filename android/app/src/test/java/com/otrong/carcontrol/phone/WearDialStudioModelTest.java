@@ -37,6 +37,18 @@ public final class WearDialStudioModelTest {
                 WearDialStudioModel.PreviewFrame.ROUND,
                 WearDialStudioModel.PreviewFrame.defaultFor(
                         WearDialStudioModel.EntrySource.WEARABLE, WearDeviceMode.BLUEOS));
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.ROUND,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.HUAWEI, List.of("HUAWEI WATCH GT 6 · 华为运动健康")));
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.SQUARE,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.HUAWEI, List.of("HUAWEI WATCH FIT 4 · 华为运动健康")));
+        assertEquals(
+                WearDialStudioModel.PreviewFrame.SQUARE,
+                WearDialStudioModel.PreviewFrame.resolveWearableBezel(
+                        WearDeviceMode.BLUEOS, List.of("vivo WATCH GT")));
 
         assertTrue(WearDialStudioModel.PreviewFrame.PHONE_COCKPIT.viewportCaption().contains("手机原生座舱"));
         assertTrue(WearDialStudioModel.PreviewFrame.ROUND.viewportCaption().contains("表端按真机屏幕自动适配"));

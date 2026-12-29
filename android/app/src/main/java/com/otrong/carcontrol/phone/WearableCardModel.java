@@ -119,6 +119,17 @@ final class WearableCardModel {
         return hasPendingPair || quickPairArmed || !hasZeppTarget;
     }
 
+    static boolean shouldShowTopLevelHuaweiCta(WearDeviceMode mode,
+                                               boolean healthInstalled,
+                                               boolean watchCertConfigured,
+                                               boolean serviceRunning,
+                                               boolean hasConnectedDevice) {
+        WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
+        if (!effective.showsHuaweiControls()) return false;
+        if (!healthInstalled || !watchCertConfigured) return true;
+        return serviceRunning && !hasConnectedDevice;
+    }
+
     static String dialTileSummary(WearDialConfig.Snapshot snapshot) {
         if (snapshot == null || snapshot.isDefault()) {
             return "默认车图与按键";
@@ -176,6 +187,29 @@ final class WearableCardModel {
                                     String blueOsSummary,
                                     boolean zeppBound,
                                     String zeppSummary) {
+        return deviceTileSummary(
+                mode,
+                installedWearVersion,
+                latestWearVersion,
+                blueOsBound,
+                blueOsSummary,
+                zeppBound,
+                zeppSummary,
+                true,
+                true,
+                "");
+    }
+
+    static String deviceTileSummary(WearDeviceMode mode,
+                                    String installedWearVersion,
+                                    String latestWearVersion,
+                                    boolean blueOsBound,
+                                    String blueOsSummary,
+                                    boolean zeppBound,
+                                    String zeppSummary,
+                                    boolean huaweiHealthInstalled,
+                                    boolean huaweiWatchCertConfigured,
+                                    String huaweiSummary) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         if (WearInstallerLink.supportsInstallerHelper(effective)
                 && WearInstallerLink.hasWearUpdate(installedWearVersion, latestWearVersion)) {
@@ -191,6 +225,14 @@ final class WearableCardModel {
             case ZEPP_OS -> zeppBound && zeppSummary != null && !zeppSummary.isBlank()
                     ? "华米 · " + zeppSummary.trim()
                     : "华米手表 · 待配对";
+            case HUAWEI -> {
+                if (!huaweiHealthInstalled) yield "华为手表 · 待装运动健康";
+                if (!huaweiWatchCertConfigured) yield "华为手表 · 待填表端指纹";
+                if (huaweiSummary != null && !huaweiSummary.isBlank()) {
+                    yield "华为 · " + huaweiSummary.trim() + verSuffix;
+                }
+                yield verSuffix.isEmpty() ? "华为运动手表" : "华为手表" + verSuffix;
+            }
             case ANDROID_WATCH -> verSuffix.isEmpty() ? "安卓手表 APK" : "安卓手表" + verSuffix;
             case XIAOMI_VELA -> verSuffix.isEmpty() ? "小米手环 / Vela" : "小米手环" + verSuffix;
             case AUTO -> verSuffix.isEmpty() ? "自动（手环 / 手表）" : "自动模式" + verSuffix;
@@ -205,6 +247,31 @@ final class WearableCardModel {
                                     boolean zeppBound,
                                     String zeppSummary,
                                     boolean hasDetectedUnboundBlueOs) {
+        return deviceTileSummary(
+                mode,
+                wearSnap,
+                latestWearVersion,
+                blueOsBound,
+                blueOsSummary,
+                zeppBound,
+                zeppSummary,
+                hasDetectedUnboundBlueOs,
+                true,
+                true,
+                "");
+    }
+
+    static String deviceTileSummary(WearDeviceMode mode,
+                                    WearVersionTracker.Snapshot wearSnap,
+                                    String latestWearVersion,
+                                    boolean blueOsBound,
+                                    String blueOsSummary,
+                                    boolean zeppBound,
+                                    String zeppSummary,
+                                    boolean hasDetectedUnboundBlueOs,
+                                    boolean huaweiHealthInstalled,
+                                    boolean huaweiWatchCertConfigured,
+                                    String huaweiSummary) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
         if (effective == WearDeviceMode.AUTO
@@ -214,7 +281,16 @@ final class WearableCardModel {
             return "检测到蓝河手表 · 待绑定";
         }
         return deviceTileSummary(
-                effective, wearSnap, latestWearVersion, blueOsBound, blueOsSummary, zeppBound, zeppSummary);
+                effective,
+                wearSnap,
+                latestWearVersion,
+                blueOsBound,
+                blueOsSummary,
+                zeppBound,
+                zeppSummary,
+                huaweiHealthInstalled,
+                huaweiWatchCertConfigured,
+                huaweiSummary);
     }
 
     static String deviceTileSummary(WearDeviceMode mode,
@@ -224,6 +300,29 @@ final class WearableCardModel {
                                     String blueOsSummary,
                                     boolean zeppBound,
                                     String zeppSummary) {
+        return deviceTileSummary(
+                mode,
+                wearSnap,
+                latestWearVersion,
+                blueOsBound,
+                blueOsSummary,
+                zeppBound,
+                zeppSummary,
+                true,
+                true,
+                "");
+    }
+
+    static String deviceTileSummary(WearDeviceMode mode,
+                                    WearVersionTracker.Snapshot wearSnap,
+                                    String latestWearVersion,
+                                    boolean blueOsBound,
+                                    String blueOsSummary,
+                                    boolean zeppBound,
+                                    String zeppSummary,
+                                    boolean huaweiHealthInstalled,
+                                    boolean huaweiWatchCertConfigured,
+                                    String huaweiSummary) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
         if (WearInstallerLink.supportsInstallerHelper(effective)
@@ -240,7 +339,10 @@ final class WearableCardModel {
                 blueOsBound,
                 blueOsSummary,
                 zeppBound,
-                zeppSummary);
+                zeppSummary,
+                huaweiHealthInstalled,
+                huaweiWatchCertConfigured,
+                huaweiSummary);
     }
 
     static boolean isDeviceTileHighlighted(WearDeviceMode mode,
@@ -249,6 +351,25 @@ final class WearableCardModel {
                                            boolean blueOsBound,
                                            boolean zeppBound,
                                            boolean zeppPendingPair) {
+        return isDeviceTileHighlighted(
+                mode,
+                installedWearVersion,
+                latestWearVersion,
+                blueOsBound,
+                zeppBound,
+                zeppPendingPair,
+                true,
+                true);
+    }
+
+    static boolean isDeviceTileHighlighted(WearDeviceMode mode,
+                                           String installedWearVersion,
+                                           String latestWearVersion,
+                                           boolean blueOsBound,
+                                           boolean zeppBound,
+                                           boolean zeppPendingPair,
+                                           boolean huaweiHealthInstalled,
+                                           boolean huaweiWatchCertConfigured) {
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         if (WearInstallerLink.supportsInstallerHelper(effective)
                 && WearInstallerLink.hasWearUpdate(installedWearVersion, latestWearVersion)) {
@@ -256,6 +377,9 @@ final class WearableCardModel {
         }
         if (effective == WearDeviceMode.BLUEOS && !blueOsBound) return true;
         if (effective == WearDeviceMode.ZEPP_OS && (!zeppBound || zeppPendingPair)) return true;
+        if (effective == WearDeviceMode.HUAWEI && (!huaweiHealthInstalled || !huaweiWatchCertConfigured)) {
+            return true;
+        }
         return false;
     }
 
@@ -266,7 +390,7 @@ final class WearableCardModel {
                                            boolean zeppBound,
                                            boolean zeppPendingPair) {
         return isDeviceTileHighlighted(
-                mode, wearSnap, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair, false);
+                mode, wearSnap, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair, false, true, true);
     }
 
     static boolean isDeviceTileHighlighted(WearDeviceMode mode,
@@ -276,6 +400,27 @@ final class WearableCardModel {
                                            boolean zeppBound,
                                            boolean zeppPendingPair,
                                            boolean hasDetectedUnboundBlueOs) {
+        return isDeviceTileHighlighted(
+                mode,
+                wearSnap,
+                latestWearVersion,
+                blueOsBound,
+                zeppBound,
+                zeppPendingPair,
+                hasDetectedUnboundBlueOs,
+                true,
+                true);
+    }
+
+    static boolean isDeviceTileHighlighted(WearDeviceMode mode,
+                                           WearVersionTracker.Snapshot wearSnap,
+                                           String latestWearVersion,
+                                           boolean blueOsBound,
+                                           boolean zeppBound,
+                                           boolean zeppPendingPair,
+                                           boolean hasDetectedUnboundBlueOs,
+                                           boolean huaweiHealthInstalled,
+                                           boolean huaweiWatchCertConfigured) {
         String effectiveVer = wearSnap == null ? "" : wearSnap.effectiveVersion();
         WearDeviceMode effective = mode == null ? WearDeviceMode.AUTO : mode;
         if (effective == WearDeviceMode.AUTO
@@ -285,7 +430,14 @@ final class WearableCardModel {
             return true;
         }
         return isDeviceTileHighlighted(
-                mode, effectiveVer, latestWearVersion, blueOsBound, zeppBound, zeppPendingPair);
+                mode,
+                effectiveVer,
+                latestWearVersion,
+                blueOsBound,
+                zeppBound,
+                zeppPendingPair,
+                huaweiHealthInstalled,
+                huaweiWatchCertConfigured);
     }
 
     static String blueOsChannelDescription(boolean bound, String targetSummary, String status) {
