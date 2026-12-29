@@ -186,6 +186,8 @@ public final class MainActivity extends Activity {
     private Button configureWidget;
     private Button rebindWidget;
     private Button liveControl;
+    private ControlAuthorizationPrompt.Target displayedAuthorization;
+    private AlertDialog authorizationDialog;
     private Button widgetMoreBtn;
     private LinearLayout externalControlRow;
     private Button phoneConfirmation;
@@ -314,7 +316,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean canConnectBluetooth() { return wearableSection.canConnectBluetooth(); }
             @Override public void bindWidget() { MainActivity.this.bindWidget(); }
-            @Override public void toggleControl() { MainActivity.this.toggleControl(); }
+            @Override public void requestControlAuthorization() { MainActivity.this.requestControlAuthorization(); }
             @Override public void openNotificationAccess() { runtimeLogs.openNotificationAccess(); }
             @Override public void toast(String message) { MainActivity.this.toast(message); }
         });
@@ -530,7 +532,7 @@ public final class MainActivity extends Activity {
                         } else if (app.widgets.needsConfiguration(card) && app.widgets.canConfigure(card)) {
                             MainActivity.this.openWidgetConfiguration();
                         } else if (!app.brand.readOnly() && !app.isArmed()) {
-                            MainActivity.this.toggleControl();
+                            MainActivity.this.requestControlAuthorization();
                         }
                     }
                     @Override public void openKeepAliveGuide() { runtimeLogs.showBatteryGuide(); }
@@ -918,6 +920,7 @@ public final class MainActivity extends Activity {
             appUpdater.onDestroy();
             appUpdater = null;
         }
+        if (authorizationDialog != null) authorizationDialog.dismiss();
         if (freeNoticeDialog != null) {
             freeNoticeDialog.dismiss();
             freeNoticeDialog = null;
@@ -1268,9 +1271,7 @@ public final class MainActivity extends Activity {
                 ui,
                 this::refreshCockpitReading,
                 () -> wearableSection.openWearDialStudio(this::updateScreen),
-                () -> {
-                    if (!app.isArmed()) toggleControl();
-                },
+                this::requestControlAuthorization,
                 this::onCockpitTileClicked);
         cockpitCard.bindFleetCallbacks(
                 this::onFleetCapsuleTapped,
@@ -1512,7 +1513,8 @@ public final class MainActivity extends Activity {
         authCopyLp.setMarginEnd(dp(10));
         authMasterTile.addView(authMasterCopy, authCopyLp);
 
-        liveControl = buildAuthMasterActionPill(this::toggleControl);
+        displayedAuthorization = null;
+        liveControl = buildAuthMasterActionPill();
         authMasterTile.addView(liveControl, new LinearLayout.LayoutParams(-2, -2));
         add(controlPanel, authMasterTile, 10);
 
@@ -1546,10 +1548,7 @@ public final class MainActivity extends Activity {
         externalControlRow = row();
         externalControl = button("在手机控车", this::chooseExternalControl);
         externalControl.setSingleLine(true);
-        externalRefresh = button("刷新车况", () -> app.actions.refresh((state, note) -> {
-            toast(note);
-            updateScreen();
-        }));
+        externalRefresh = button("刷新车况", this::refreshOfficialCard);
         externalRefresh.setSingleLine(true);
         LinearLayout.LayoutParams extCtrlLp = new LinearLayout.LayoutParams(0, -2, 1f);
         LinearLayout.LayoutParams extRefLp = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -2745,7 +2744,8 @@ public final class MainActivity extends Activity {
     }
 
     private void updateBandControls(Map<CarAction, BrandAdapter.Control> controls) {
-        boolean armed = app.isArmed();
+        ControlAuthorizationPrompt.Target authTarget = app.authorizationTarget();
+        boolean armed = authTarget.armed();
         boolean hasReady = controls.values().stream().anyMatch(BrandAdapter.Control::ready);
         boolean showingCockpit = cockpitStage != null && cockpitStage.isShowingCockpit();
         boolean strictRefreshStale = controls.isEmpty() && app.widgets != null && app.widgets.isStrictRefreshStale();
@@ -2810,7 +2810,7 @@ public final class MainActivity extends Activity {
             lynkIconStatus.setVisibility(recognized.isEmpty() ? View.GONE : View.VISIBLE);
             if (!recognized.isEmpty()) lynkIconStatus.setText("自动识别 · " + String.join("、", recognized));
         }
-        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        GalaxyWidgets.Card card = authTarget.card();
         boolean hasSystemConfigure = card != null && app.widgets.hasSystemConfigure(card);
         boolean canConfigure = card != null && app.widgets.canConfigure(card);
         boolean needsConfig = card != null && app.widgets.needsConfiguration(card);
@@ -2919,6 +2919,16 @@ public final class MainActivity extends Activity {
         }
         rebindWidget.setVisibility(View.GONE);
         rebindWidget.setEnabled(idleForControl);
+        if (!authTarget.equals(displayedAuthorization)) {
+            liveControl.cancelPendingInputEvents();
+            liveControl.setPressed(false);
+            if (authorizationDialog != null) authorizationDialog.dismiss();
+            displayedAuthorization = authTarget;
+            ControlAuthorizationPrompt master = ControlAuthorizationPrompt.fromMaster(authTarget);
+            liveControl.setOnClickListener(v -> {
+                if (v == liveControl && v.isShown()) showAuthorizationPrompt(master);
+            });
+        }
         liveControl.setText(armed ? "关闭车控" : "允许车控");
         liveControl.setActivated(!armed);
         liveControl.setEnabled(armed || hasReady);
@@ -3682,27 +3692,45 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void toggleControl() {
-        if (app.isArmed()) {
-            dialogs.builder()
+    private void requestControlAuthorization() {
+        if (displayedAuthorization != null) {
+            showAuthorizationPrompt(ControlAuthorizationPrompt.enableOnly(displayedAuthorization));
+        }
+    }
+
+    private void showAuthorizationPrompt(ControlAuthorizationPrompt prompt) {
+        if (!resumed || isFinishing() || isDestroyed() || authorizationDialog != null
+                || !prompt.applicableTo(app.authorizationTarget())) return;
+        AlertDialog.Builder builder = dialogs.builder().setNegativeButton("取消", null);
+        if (prompt.action() == ControlAuthorizationPrompt.Action.DISABLE) {
+            builder
                     .setTitle(ControlPolicy.manualDisarmConfirmTitle())
                     .setMessage(ControlPolicy.manualDisarmConfirmMessage(app.brand.name))
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("关闭车控",
-                            (dialog, which) -> app.disarm(ControlPolicy.MANUAL_DISARM_REASON))
-                    .show();
-            return;
+                    .setPositiveButton("关闭车控", (dialog, which) -> confirmAuthorization(dialog, prompt));
+        } else {
+            String intro = ControlPolicy.enableControlDialogIntro(app.brand);
+            String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
+            builder
+                    .setTitle("允许车控")
+                    .setMessage(intro
+                            + "\n\n安全与免责提示：本工具为独立开源项目，与" + disclaimerBrand + "及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
+                            + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
+                    .setPositiveButton("已知晓并允许", (dialog, which) -> confirmAuthorization(dialog, prompt));
         }
-        String intro = ControlPolicy.enableControlDialogIntro(app.brand);
-        String disclaimerBrand = app.brand.external() ? app.brand.name : "吉利汽车";
-        dialogs.builder()
-                .setTitle("允许车控")
-                .setMessage(intro
-                        + "\n\n安全与免责提示：本工具为独立开源项目，与" + disclaimerBrand + "及小米无官方关联。远程控车存在通信与刷新延迟，车辆实际状态以" + app.brand.appName + " App 为准；"
-                        + "请谨慎设置米家触发口令；如搭配穿戴设备使用，请开启锁屏密码，离车或非本人佩戴时及时关闭车控授权。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("已知晓并允许", (dialog, which) -> app.arm())
-                .show();
+        authorizationDialog = builder.show();
+        authorizationDialog.setOnDismissListener(dialog -> {
+            if (dialog == authorizationDialog) authorizationDialog = null;
+        });
+    }
+
+    private void confirmAuthorization(android.content.DialogInterface dialog, ControlAuthorizationPrompt prompt) {
+        if (dialog != authorizationDialog || authorizationDialog == null || !authorizationDialog.isShowing()) return;
+        if (!resumed || isFinishing() || isDestroyed() || !prompt.applicableTo(app.authorizationTarget())) return;
+        if (prompt.action() == ControlAuthorizationPrompt.Action.DISABLE) {
+            app.disarm(ControlPolicy.MANUAL_DISARM_REASON);
+        } else {
+            app.arm();
+        }
     }
 
     private void bindWidget() {
@@ -4205,7 +4233,7 @@ public final class MainActivity extends Activity {
         return chevron;
     }
 
-    private Button buildAuthMasterActionPill(Runnable clicked) {
+    private Button buildAuthMasterActionPill() {
         Button pill = new Button(this);
         pill.setText("允许车控");
         pill.setAllCaps(false);
@@ -4221,7 +4249,6 @@ public final class MainActivity extends Activity {
         pill.setElevation(0f);
         themeStyles.bind(pill, (target, palette) -> applyAuthMasterPillStyle((Button) target, palette));
         MiuixUiPrimitives.attachSpringPress(pill);
-        pill.setOnClickListener(v -> clicked.run());
         return pill;
     }
 
@@ -4359,6 +4386,20 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("关闭", null).show();
     }
 
+    private void refreshOfficialCard() {
+        String scope = PhoneCockpitCard.resolveVehicleScope(app);
+        app.actions.refreshWithEvidence((state, note, evidence) -> {
+            if (isFinishing() || isDestroyed() || !scope.equals(PhoneCockpitCard.resolveVehicleScope(app))) return;
+            toast(switch (evidence) {
+                case SAME_TIME -> PhoneCockpitCard.SAME_TIME_HINT;
+                case NO_REPLY -> PhoneCockpitCard.NO_REPLY_HINT;
+                case INCONCLUSIVE -> PhoneCockpitCard.REFRESH_UNCHANGED_TIMEOUT_HINT;
+                case OTHER -> note;
+            });
+            updateScreen();
+        });
+    }
+
     private void refreshCockpitReading() {
         if (cockpitCard != null && cockpitCard.isRefreshSpinning()) {
             return;
@@ -4384,24 +4425,22 @@ public final class MainActivity extends Activity {
                             ? CockpitPullRefreshPolicy.TriggerSource.PULL_GESTURE
                             : CockpitPullRefreshPolicy.TriggerSource.INLINE_CAPSULE);
         }
-        app.actions.refresh((state, note) -> {
+        PhoneCockpitCard origin = cockpitCard;
+        app.actions.refreshWithEvidence((state, note, evidence) -> {
+            if (isFinishing() || isDestroyed() || origin != cockpitCard) return;
             boolean suppressedByPull = cockpitCard != null
                     && cockpitCard.isInlineRefreshFeedbackSuppressed();
             boolean officialFailure = "blocked".equals(state) || "phone_confirm".equals(state);
             PhoneCockpitCard.RefreshState outcome = cockpitCard == null
                     ? PhoneCockpitCard.RefreshState.IDLE
-                    : cockpitCard.completeRefreshCycle(app, state, officialFailure);
+                    : cockpitCard.completeRefreshCycle(app, baseline, state, officialFailure, evidence);
+            if (outcome == PhoneCockpitCard.RefreshState.IDLE) return;
             updateScreen();
             if ("phone_confirm".equals(state) || ("blocked".equals(state) && note != null && !note.isEmpty())) {
                 toast(note);
-            } else if (outcome == PhoneCockpitCard.RefreshState.PENDING_CONFIRM
-                    && !CockpitPullRefreshPolicy.shouldSuppressPendingConfirmToast(
-                            outcome, suppressedByPull, officialFailure)) {
-                toast(PhoneCockpitCard.REFRESH_PENDING_CONFIRM_HINT);
-            } else if (outcome == PhoneCockpitCard.RefreshState.UNCHANGED
-                    && !CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
-                            outcome, suppressedByPull, officialFailure)) {
-                toast(PhoneCockpitCard.REFRESH_UNCHANGED_TIMEOUT_HINT);
+            } else {
+                String hint = CockpitPullRefreshPolicy.feedbackToast(outcome, suppressedByPull);
+                if (!hint.isEmpty()) toast(hint);
             }
         });
     }
@@ -4423,7 +4462,7 @@ public final class MainActivity extends Activity {
         if (!app.isArmed()) {
             boolean anyReady = live.values().stream().anyMatch(BrandAdapter.Control::ready);
             if (anyReady) {
-                toggleControl();
+                requestControlAuthorization();
             } else {
                 toast("请先配置" + app.brand.name + "官方小组件并开启允许车控");
             }

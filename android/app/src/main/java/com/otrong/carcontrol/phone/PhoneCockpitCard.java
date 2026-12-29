@@ -70,10 +70,12 @@ import java.util.regex.Pattern;
  */
 final class PhoneCockpitCard extends LinearLayout {
     static final String PREF_ENABLED_KEY = "home.nativeCockpitEnabled.v2";
-    static final long REFRESH_WATCHDOG_TIMEOUT_MS = 9_000L;
+    static final long REFRESH_WATCHDOG_TIMEOUT_MS = GalaxyWidgets.MAX_REFRESH_WAIT_MS + 1_000L;
     static final long REFRESH_UPDATED_HOLD_MS = 1_400L;
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
+    static final String SAME_TIME_HINT = "官方卡片已回传，车况时间未变，状态待确认";
+    static final String NO_REPLY_HINT = "暂未收到官方卡片回传";
     static final String REFRESH_PENDING_CONFIRM_HINT = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
     private static final Pattern LYNK_PLACEHOLDER_PATTERN = Pattern.compile("^功能[1-4]$");
@@ -91,6 +93,8 @@ final class PhoneCockpitCard extends LinearLayout {
         REFRESHING,
         UPDATED,
         PENDING_CONFIRM,
+        SAME_TIME_PENDING,
+        NO_REPLY,
         UNCHANGED
     }
 
@@ -541,6 +545,9 @@ final class PhoneCockpitCard extends LinearLayout {
             case UPDATED -> new RefreshCapsuleSpec("已更新", RefreshGlyphMode.CHECKMARK, true, false);
             case PENDING_CONFIRM -> new RefreshCapsuleSpec(
                     WidgetReadBackJudge.PENDING_CONFIRM_PROMPT, RefreshGlyphMode.REFRESH_STATIC, true, false);
+            case SAME_TIME_PENDING -> new RefreshCapsuleSpec(
+                    "时间未变，状态待确认", RefreshGlyphMode.REFRESH_STATIC, true, false);
+            case NO_REPLY -> new RefreshCapsuleSpec("暂未收到回传", RefreshGlyphMode.REFRESH_STATIC, false, true);
             case UNCHANGED -> new RefreshCapsuleSpec("暂未更新", RefreshGlyphMode.REFRESH_STATIC, false, true);
             case IDLE -> {
                 String compact = compactCapsuleTimeText(updatedText);
@@ -631,7 +638,17 @@ final class PhoneCockpitCard extends LinearLayout {
             String callbackState,
             boolean officialFailureRollback,
             boolean periodicRedrawNoise) {
-        if (baseline == null || officialFailureRollback) {
+        return evaluateRefreshCompletion(baseline, currentScope, currentReading, currentControls,
+                currentRevision, callbackState, officialFailureRollback, periodicRedrawNoise,
+                GalaxyWidgets.RefreshEvidence.OTHER);
+    }
+
+    static RefreshState evaluateRefreshCompletion(
+            RefreshBaseline baseline, String currentScope, VehicleStatus currentReading,
+            Map<CarAction, BrandAdapter.Control> currentControls, long currentRevision,
+            String callbackState, boolean officialFailureRollback, boolean periodicRedrawNoise,
+            GalaxyWidgets.RefreshEvidence evidence) {
+        if (baseline == null) {
             return RefreshState.UNCHANGED;
         }
         String safeBaseScope = baseline.vehicleScope() == null ? "" : baseline.vehicleScope();
@@ -639,7 +656,16 @@ final class PhoneCockpitCard extends LinearLayout {
         if (!Objects.equals(safeBaseScope, safeCurrentScope)) {
             return RefreshState.IDLE;
         }
+        if (officialFailureRollback) return RefreshState.UNCHANGED;
+        if (evidence == GalaxyWidgets.RefreshEvidence.NO_REPLY) return RefreshState.NO_REPLY;
         VehicleStatus st = currentReading == null ? VehicleStatus.EMPTY : currentReading;
+        if (st.updatedAt() <= 0L || evidence == GalaxyWidgets.RefreshEvidence.INCONCLUSIVE) {
+            return RefreshState.UNCHANGED;
+        }
+        // Cached controls can be re-resolved without a new frame (e.g. when authorization changes).
+        if (currentRevision <= baseline.widgetRevision() && st.updatedAt() <= baseline.updatedAt()) {
+            return RefreshState.UNCHANGED;
+        }
         String currentLabel = st.updatedLabel() == null ? "" : compactCapsuleTimeText(st.updatedLabel());
         String baseFull = baseline.telemetrySignature() == null ? "" : baseline.telemetrySignature();
         int sep = baseFull.indexOf(';');
@@ -668,11 +694,13 @@ final class PhoneCockpitCard extends LinearLayout {
                 passiveMidFlight,
                 false,
                 periodicRedrawNoise,
-                false);
+                evidence == GalaxyWidgets.RefreshEvidence.SAME_TIME);
         return switch (verdict) {
             case VEHICLE_MISMATCH -> RefreshState.IDLE;
             case TARGET_MATCHED, REFRESHED_CONTENT_CHANGED -> RefreshState.UPDATED;
-            case REDRAWN_PENDING_CONFIRM -> RefreshState.PENDING_CONFIRM;
+            case REDRAWN_PENDING_CONFIRM -> evidence == GalaxyWidgets.RefreshEvidence.SAME_TIME
+                    && st.updatedAt() > 0L && st.updatedAt() == baseline.updatedAt() && !loadingSlots
+                    ? RefreshState.SAME_TIME_PENDING : RefreshState.PENDING_CONFIRM;
             case OFFICIAL_FAILURE, NO_UPDATE -> RefreshState.UNCHANGED;
         };
     }
@@ -3110,16 +3138,17 @@ final class PhoneCockpitCard extends LinearLayout {
         postDelayed(refreshWatchdogTask, REFRESH_WATCHDOG_TIMEOUT_MS);
     }
 
+    static boolean isCurrentRefresh(RefreshBaseline active, RefreshBaseline callback) {
+        // Consecutive requests can have identical readings and revisions.
+        return active != null && active == callback;
+    }
+
     RefreshState completeRefreshCycle(
-            GarageApp app,
-            String callbackState,
-            boolean officialFailureRollback) {
+            GarageApp app, RefreshBaseline baseline, String callbackState,
+            boolean officialFailureRollback, GalaxyWidgets.RefreshEvidence evidence) {
+        if (!isCurrentRefresh(activeRefreshBaseline, baseline)) return RefreshState.IDLE;
         removeCallbacks(refreshWatchdogTask);
         removeCallbacks(refreshResetToIdleTask);
-        if (refreshState == RefreshState.UPDATED && activeRefreshBaseline == null) {
-            return RefreshState.UPDATED;
-        }
-        RefreshBaseline baseline = this.activeRefreshBaseline;
         this.activeRefreshBaseline = null;
         String scope = resolveVehicleScope(app);
         VehicleStatus currentReading = app == null ? VehicleStatus.EMPTY : app.currentVehicleReading();
@@ -3128,7 +3157,7 @@ final class PhoneCockpitCard extends LinearLayout {
         boolean periodicRedrawNoise = app != null && app.brand != null && app.brand.hasPeriodicRedrawNoise();
         RefreshState next = evaluateRefreshCompletion(
                 baseline, scope, currentReading, controls, revision,
-                callbackState, officialFailureRollback, periodicRedrawNoise);
+                callbackState, officialFailureRollback, periodicRedrawNoise, evidence);
         applyTerminalRefreshState(next);
         return next;
     }
@@ -3155,7 +3184,8 @@ final class PhoneCockpitCard extends LinearLayout {
         VehicleStatus currentReading = app.currentVehicleReading();
         long revision = resolvePrimaryWidgetRevision(app);
         RefreshState checked = evaluateRefreshCompletion(
-                activeRefreshBaseline, scope, currentReading, lastRenderedControls, revision, "", false);
+                activeRefreshBaseline, scope, currentReading, lastRenderedControls, revision, "", false,
+                app.brand.hasPeriodicRedrawNoise());
         if (checked == RefreshState.UPDATED) {
             removeCallbacks(refreshWatchdogTask);
             activeRefreshBaseline = null;
@@ -3187,16 +3217,9 @@ final class PhoneCockpitCard extends LinearLayout {
                     ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
                     : REFRESH_UPDATED_HOLD_MS;
             postDelayed(refreshResetToIdleTask, holdMs);
-        } else if (terminal == RefreshState.PENDING_CONFIRM) {
-            this.refreshState = RefreshState.PENDING_CONFIRM;
-            syncRefreshCapsuleVisuals(activePalette);
-            onRefreshStateChanged.accept(this.refreshState);
-            long holdMs = suppressInlineRefreshFeedback
-                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
-                    : REFRESH_UNCHANGED_HOLD_MS;
-            postDelayed(refreshResetToIdleTask, holdMs);
-        } else if (terminal == RefreshState.UNCHANGED) {
-            this.refreshState = RefreshState.UNCHANGED;
+        } else if (terminal == RefreshState.PENDING_CONFIRM || terminal == RefreshState.SAME_TIME_PENDING
+                || terminal == RefreshState.UNCHANGED || terminal == RefreshState.NO_REPLY) {
+            this.refreshState = terminal;
             syncRefreshCapsuleVisuals(activePalette);
             onRefreshStateChanged.accept(this.refreshState);
             long holdMs = suppressInlineRefreshFeedback
@@ -3229,7 +3252,8 @@ final class PhoneCockpitCard extends LinearLayout {
     static String resolveVehicleScope(GarageApp app) {
         if (app == null || app.brand == null) return "";
         String vid = app.activeVehicleId();
-        return (vid == null || vid.isBlank()) ? app.brand.id : (app.brand.id + "#" + vid);
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        return app.brand.id + "#" + (vid == null ? "" : vid) + "#" + (card == null ? -1 : card.id);
     }
 
     static long resolvePrimaryWidgetRevision(GarageApp app) {
