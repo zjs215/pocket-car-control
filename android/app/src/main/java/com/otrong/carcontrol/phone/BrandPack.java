@@ -685,8 +685,32 @@ record BrandPack(String id, String name, int version, String packageName, String
                 fuelDistance = deputyDistance;
             }
         }
-        Integer electricPercent = owner == null ? firstPercent(text, batteries, percent)
-                : readOwnerPercent(text, batteries, owner.batteryUnits());
+        boolean wulingBatteryIsKm = "WULING".equals(id)
+                && "km".equalsIgnoreCase(text.apply("tv_battery_suffix").trim());
+        if (wulingBatteryIsKm) {
+            WidgetReadings.Distance wulingKm = units(text.apply("tv_battery"), "km");
+            if (wulingKm.kilometers() != null) {
+                String wulingLabel = text.apply("tv_battery_label");
+                boolean wulingPhevDual = visible.test("layout_phev_dual_bar")
+                        || visible.test("bar_phev_fuel")
+                        || visible.test("bar_phev_fuel_low")
+                        || wulingLabel.contains("续航")
+                        || wulingLabel.contains("综合");
+                boolean wulingFuelOnly = !wulingPhevDual
+                        && (wulingLabel.contains("油")
+                        || (visible.test("bar_battery_fuel") && !visible.test("bar_battery")));
+                if (wulingPhevDual) {
+                    if (totalDistance.kilometers() == null) totalDistance = wulingKm;
+                } else if (wulingFuelOnly) {
+                    if (fuelDistance.kilometers() == null) fuelDistance = wulingKm;
+                } else if (electricDistance.kilometers() == null) {
+                    electricDistance = wulingKm;
+                }
+            }
+        }
+        Integer electricPercent = wulingBatteryIsKm ? null
+                : (owner == null ? firstPercent(text, batteries, percent)
+                        : readOwnerPercent(text, batteries, owner.batteryUnits()));
         if (owner == null && electricPercent == null) {
             for (String key : batteries) {
                 if (!electrics.contains(key)) continue;
