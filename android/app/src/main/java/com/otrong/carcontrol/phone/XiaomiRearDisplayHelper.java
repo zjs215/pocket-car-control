@@ -6,6 +6,8 @@ import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -828,7 +830,7 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 "主屏亮屏未锁屏时，系统防误触会将背屏锁定在默认时钟或息屏状态。请先确认主屏下拉通知栏已有口袋车控常驻通知，再按电源键锁屏、反扣手机点亮背屏，并在默认时钟界面左右或上下滑动切换到动态卡片页。");
         appendGuideStep(root, ui,
                 "4. 小米 17 Pro 系统与「背屏中心」版本要求",
-                "小米 18 Pro 出厂澎湃 OS 4 原生支持第三方动态卡片；小米 17 Pro 出厂澎湃 OS 3 早期固件仅放行内置白名单应用。若前 3 步均已开启仍只显示时钟，请前往「设置 → 我的设备 → 澎湃 OS」及「应用商店 → 系统应用更新」将系统与背屏组件升至最新版（建议 1.0.261210 及以上）。");
+                XiaomiRearScreenModel.buildStep4VersionGuideBody());
 
         // Inline 1-tap action buttons inside the guide sheet
         LinearLayout actionRow1 = ui.row();
@@ -865,6 +867,15 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
         r2Lp.topMargin = ui.dp(8);
         root.addView(actionRow2, r2Lp);
 
+        Button quarkRearBtn = compactSheetButton(
+                ui,
+                "夸克网盘 · 『" + XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER + "』 ↗",
+                () -> openQuarkRearUpdateShare(context, safeToast));
+        LinearLayout.LayoutParams qkLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(34));
+        qkLp.topMargin = ui.dp(8);
+        root.addView(quarkRearBtn, qkLp);
+
         scroll.addView(root);
 
         dialogs.builder()
@@ -872,6 +883,22 @@ final class XiaomiRearDisplayHelper implements DisplayManager.DisplayListener {
                 .setView(scroll)
                 .setNegativeButton("完成", null)
                 .show();
+    }
+
+    static void openQuarkRearUpdateShare(Context context, Consumer<String> toast) {
+        if (context == null) return;
+        Consumer<String> safeToast = toast == null ? msg -> {} : toast;
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(BrandCatalog.QUARK_SHARE_URL))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (tryStart(context, view)) {
+            safeToast.accept("请在夸克网盘进入『" + XiaomiRearScreenModel.QUARK_REAR_UPDATE_FOLDER + "』目录下载官方更新包");
+            return;
+        }
+        ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("口袋车控夸克网盘", BrandCatalog.QUARK_SHARE_URL));
+        }
+        safeToast.accept("未找到可用浏览器，已复制夸克网盘链接：" + BrandCatalog.QUARK_SHARE_URL);
     }
 
     private static void appendGuideStep(LinearLayout parent, PhoneUiKit ui, String title, String body) {
