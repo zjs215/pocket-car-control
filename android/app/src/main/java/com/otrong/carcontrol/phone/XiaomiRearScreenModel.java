@@ -102,12 +102,12 @@ final class XiaomiRearScreenModel {
     static final String ACTION_KEY_MAIN = "miui.rear.action_play_pause";
     static final String ACTION_KEY_NEXT = "miui.rear.action_next";
 
-    static final int MAX_QUICK_SLOTS = 3;
+    static final int MAX_QUICK_SLOTS = 4;
     static final long DOUBLE_TAP_WINDOW_MS = 3_500L;
     static final int MAX_SINGLE_RV_BITMAP_BYTES = 500 * 1024;
 
     /**
-     * Enlarged native CarImage tier ceiling (320x148) feeding the 158x78dp rear-screen vehicle
+     * Enlarged native CarImage tier ceiling (320x148) feeding the 162x82dp rear-screen vehicle
      * showcase without lossy downscaling while keeping total RemoteViews bitmaps well below 500 KB.
      */
     static final int CAR_THUMB_MAX_W_PX = 320;
@@ -192,7 +192,7 @@ final class XiaomiRearScreenModel {
                 true,
                 false,
                 BackgroundStyle.HYPER_GLOW,
-                List.of(CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK));
+                List.of(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK));
     }
 
     /**
@@ -637,9 +637,8 @@ final class XiaomiRearScreenModel {
     }
 
     /**
-     * Produces a compact (2-4 Chinese character) micro-caption below the official/vector control icon
-     * that never folds into ellipsis ({@code ...}). Active state is communicated visually via the
-     * HyperOS blue squircle + active status dot rather than appending {@code "·开"} to long names.
+     * Produces a compact (2-4 Chinese character) semantic title for accessibility and notification
+     * mirror actions (the rear card visual buttons themselves render in caption-free pure-icon mode).
      */
     static String formatSlotButtonText(PhoneCockpitCard.TileModel tile, boolean waitingSecondTap) {
         if (tile == null) return "--";
@@ -668,14 +667,22 @@ final class XiaomiRearScreenModel {
     }
 
     /**
-     * Label shown in the main-screen 3-slot picker pills (e.g. {@code 槽1 · 车锁}).
+     * Label shown for a mapped rear quick-action slot (e.g. {@code 车锁}, {@code 窗微开}).
      */
     static String formatSlotAssignmentTitle(PhoneCockpitCard.TileModel tile) {
-        if (tile == null) return "未映射";
+        if (tile == null) return "未设";
         if (tile.slotAction() == CarAction.LOCK && tile.iconAction() == CarAction.LOCK) {
             return "车锁";
         }
         return compactActionLabel(tile.label());
+    }
+
+    /**
+     * Compact single-line 4-column assignment pill label (e.g. {@code 1 · 车锁}) aligned 1:1 below the
+     * 4 borderless rear-screen icon buttons without wrapping or ellipsis on narrow phones.
+     */
+    static String formatCompactSlotPillLabel(int zeroBasedIndex, PhoneCockpitCard.TileModel tile) {
+        return (zeroBasedIndex + 1) + " · " + formatSlotAssignmentTitle(tile);
     }
 
     static String compactActionLabel(String rawLabel) {

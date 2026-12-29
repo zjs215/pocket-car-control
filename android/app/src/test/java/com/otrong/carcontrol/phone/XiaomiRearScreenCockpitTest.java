@@ -104,7 +104,7 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void xmlLayoutsUseFullyQualifiedWidgetTagsEnlargedCarAndNonFoldingHero() throws Exception {
+    public void xmlLayoutsUseFourBorderlessCaptionFreeIconSlotsAndTopStatusInlineRefresh() throws Exception {
         Set<String> forbiddenShortTags = new HashSet<>(Arrays.asList(
                 "ImageView", "TextView", "Button", "ImageButton", "Chronometer", "ViewFlipper", "Switch", "CheckBox", "View"));
         Set<String> allowedTags = new HashSet<>(Arrays.asList(
@@ -138,20 +138,58 @@ public final class XiaomiRearScreenCockpitTest {
             assertEquals("uniform", heroEl.getAttribute("android:autoSizeTextType"));
         }
 
-        // Screen-on card must declare all 3 official-icon ImageViews and 4 visual-state backgrounds per slot
+        assertEquals(4, XiaomiRearScreenModel.MAX_QUICK_SLOTS);
+        assertEquals("com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_3", XiaomiRearActionReceiver.ACTION_SLOT_3);
+
         File activeXml = resolveProjectFile("src/main/res/layout/xiaomi_rear_card.xml");
         Document activeDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(activeXml);
         Map<String, Element> activeIds = new HashMap<>();
         inspectElementTree(activeDoc.getDocumentElement(), "xiaomi_rear_card.xml",
                 forbiddenShortTags, allowedTags, new boolean[]{false}, activeIds);
-        for (int i = 0; i < 3; i++) {
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_icon"));
-            assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_label"));
+
+        for (int i = 0; i < 4; i++) {
+            assertNotNull("Slot " + i + " must declare centered icon ImageView",
+                    activeIds.get("xiaomi_rear_slot" + i + "_icon"));
+            assertNull("Slot " + i + " must NOT declare any button text label (caption-free pure icon mode)",
+                    activeIds.get("xiaomi_rear_slot" + i + "_label"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_idle"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_active"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_warn"));
             assertNotNull(activeIds.get("xiaomi_rear_slot" + i + "_bg_dim"));
         }
+
+        // Refresh button must be relocated out of bottom button row into top status row
+        Element refreshEl = activeIds.get("xiaomi_rear_refresh_btn");
+        Element statusRowEl = activeIds.get("xiaomi_rear_status_row");
+        Element buttonRowEl = activeIds.get("xiaomi_rear_button_row");
+        assertNotNull(refreshEl);
+        assertNotNull(statusRowEl);
+        assertNotNull(buttonRowEl);
+        assertTrue("Refresh button must reside inside top xiaomi_rear_status_row",
+                isDescendantOf(refreshEl, statusRowEl));
+        assertFalse("Refresh button must NOT occupy the bottom 4-slot quick-action dock",
+                isDescendantOf(refreshEl, buttonRowEl));
+
+        // All rear button & refresh drawables must be borderless (zero <stroke> tags)
+        for (String drawableName : Arrays.asList(
+                "bg_xiaomi_rear_pill.xml",
+                "bg_xiaomi_rear_pill_active.xml",
+                "bg_xiaomi_rear_pill_warn.xml",
+                "bg_xiaomi_rear_pill_dim.xml",
+                "bg_xiaomi_rear_refresh_chip.xml")) {
+            File dFile = resolveProjectFile("src/main/res/drawable/" + drawableName);
+            String xml = new String(Files.readAllBytes(dFile.toPath()), StandardCharsets.UTF_8);
+            assertFalse(drawableName + " must be borderless (no <stroke> tag)", xml.contains("<stroke"));
+        }
+    }
+
+    private static boolean isDescendantOf(Node child, Node ancestor) {
+        Node cursor = child == null ? null : child.getParentNode();
+        while (cursor != null) {
+            if (cursor == ancestor) return true;
+            cursor = cursor.getParentNode();
+        }
+        return false;
     }
 
     private static void inspectElementTree(
@@ -298,8 +336,8 @@ public final class XiaomiRearScreenCockpitTest {
                 XiaomiRearScreenModel.CAR_THUMB_MAX_H_PX,
                 true,
                 XiaomiRearScreenModel.MAX_QUICK_SLOTS);
-        assertEquals(278_528, maxRvBytes);
-        assertTrue("Single RemoteViews bitmap payload (enlarged car + bg + 3 slot icons) must remain well below 500 KB",
+        assertEquals(294_912, maxRvBytes);
+        assertTrue("Single RemoteViews bitmap payload (enlarged car + bg + 4 slot icons) must remain well below 500 KB",
                 maxRvBytes < XiaomiRearScreenModel.MAX_SINGLE_RV_BITMAP_BYTES);
     }
 
@@ -482,83 +520,99 @@ public final class XiaomiRearScreenCockpitTest {
     public void repostDeduplicationSuppressesTimestampChurnDuringAodDozeWhileAllowingTelemetryOrUrgentChanges() {
         XiaomiRearScreenModel.CardSnapshotKey base = new XiaomiRearScreenModel.CardSnapshotKey(
                 "GALAXY#v1", "星舰 7", "865 km · 81%", "已驻车 · 14:26",
-                "lock:已上锁:READY_IDLE:false:h1|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
+                "lock:READY_IDLE:false:h1|engine:ACTIVE:false:h2|", "auto:hash1",
                 XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
 
         assertFalse(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, base, true));
 
         XiaomiRearScreenModel.CardSnapshotKey minorTimeTick = new XiaomiRearScreenModel.CardSnapshotKey(
                 "GALAXY#v1", "星舰 7", "865 km · 81%", "已驻车 · 14:27",
-                "lock:已上锁:READY_IDLE:false:h1|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
+                "lock:READY_IDLE:false:h1|engine:ACTIVE:false:h2|", "auto:hash1",
                 XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
         assertTrue(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, minorTimeTick, true));
         assertFalse(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, minorTimeTick, false));
 
         XiaomiRearScreenModel.CardSnapshotKey unlocked = new XiaomiRearScreenModel.CardSnapshotKey(
                 "GALAXY#v1", "星舰 7", "865 km · 81%", "未上锁 · 14:27",
-                "lock:未上锁:ACTIVE:true:h3|engine:发动机:ACTIVE:false:h2|", "auto:hash1",
+                "lock:ACTIVE:true:h3|engine:ACTIVE:false:h2|", "auto:hash1",
                 XiaomiRearScreenModel.BackgroundStyle.HYPER_GLOW, false);
         assertTrue(XiaomiRearScreenModel.CardSnapshotKey.shouldRepost(base, unlocked, false));
     }
 
     @Test
-    public void resolvesOfficialAlignedSlotVisualStatesNonFoldingCaptionsAndThreePagePaging() {
+    public void resolvesFourQuickActionSlotsCompactPillsAndThreePagePaging() {
         List<PhoneCockpitCard.TileModel> tiles = Arrays.asList(
                 new PhoneCockpitCard.TileModel(CarAction.LOCK, CarAction.LOCK, "解锁", "已上锁", true, false, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.ENGINE, CarAction.ENGINE, "发动机", "已开启", true, true, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.WINDOW_OPEN, CarAction.WINDOW_OPEN, "车窗全开", "", true, false, false, ""),
-                new PhoneCockpitCard.TileModel(CarAction.FIND, CarAction.FIND, "寻车", "", false, false, false, "暂不可用"));
+                new PhoneCockpitCard.TileModel(CarAction.FIND, CarAction.FIND, "寻车", "", true, false, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.CLIMATE, CarAction.CLIMATE, "空调", "已开启", true, true, false, ""),
+                new PhoneCockpitCard.TileModel(CarAction.WINDOW_VENT, CarAction.WINDOW_VENT, "车窗微开", "", false, false, false, "暂不可用"));
 
-        PhoneCockpitCard.Model hongqiModel = new PhoneCockpitCard.Model(
-                true, "红旗", "", PhoneCockpitCard.StatusTone.NORMAL,
-                "126", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
-                Arrays.asList(new PhoneCockpitCard.EnergyBarModel("燃油", "126 km · 24%", 24, false)),
-                "12/26 07:21", true, false, true, tiles,
+        PhoneCockpitCard.Model geelyModel = new PhoneCockpitCard.Model(
+                true, "吉利汽车", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "482", "km", "续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Arrays.asList(new PhoneCockpitCard.EnergyBarModel("纯电", "482 km · 86%", 86, false)),
+                "12/28 22:25", true, false, true, tiles,
                 VehicleType.CAR, Collections.emptyList(), "");
 
-        assertEquals("126 km · 24%", XiaomiRearScreenModel.formatRearHeroLine(hongqiModel));
-        assertEquals("12/26 07:21", XiaomiRearScreenModel.formatRearSubtitle(hongqiModel, "", ""));
-        assertEquals("再点一次确认「发动机」",
-                XiaomiRearScreenModel.formatRearSubtitle(hongqiModel, "", "发动机"));
+        assertEquals("482 km · 86%", XiaomiRearScreenModel.formatRearHeroLine(geelyModel));
+        assertEquals("12/28 22:25", XiaomiRearScreenModel.formatRearSubtitle(geelyModel, "", ""));
+        assertEquals("再点一次确认「空调」",
+                XiaomiRearScreenModel.formatRearSubtitle(geelyModel, "", "空调"));
 
+        // Legacy 3-slot preference seamlessly auto-fills 4th available action (e.g. WINDOW_VENT)
         List<PhoneCockpitCard.TileModel> resolved = XiaomiRearScreenModel.resolveDisplaySlots(
                 BrandConfig.GALAXY,
-                hongqiModel,
-                Arrays.asList(CarAction.LOCK, CarAction.ENGINE, CarAction.WINDOW_OPEN));
-        assertEquals(3, resolved.size());
+                geelyModel,
+                Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE));
+        assertEquals(4, resolved.size());
+        assertEquals(CarAction.WINDOW_VENT, resolved.get(3).slotAction());
 
-        // Slot 0: Locked -> READY_IDLE + "已上锁", assignment pill shows "车锁"
+        // 4-slot persistence round-trip
+        SharedPreferences prefs = createInMemoryPrefs();
+        XiaomiRearScreenModel.savePreferredSlots(
+                prefs,
+                "GALAXY#v1",
+                Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.WINDOW_VENT, CarAction.TRUNK));
+        XiaomiRearScreenModel.Config savedCfg = XiaomiRearScreenModel.loadConfig(prefs, "GALAXY#v1", true);
+        assertEquals(
+                Arrays.asList(CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.WINDOW_VENT),
+                savedCfg.preferredSlots());
+
+        // Compact 4-column assignment pills
+        assertEquals("1 · 车锁", XiaomiRearScreenModel.formatCompactSlotPillLabel(0, resolved.get(0)));
+        assertEquals("2 · 寻车", XiaomiRearScreenModel.formatCompactSlotPillLabel(1, resolved.get(1)));
+        assertEquals("3 · 空调", XiaomiRearScreenModel.formatCompactSlotPillLabel(2, resolved.get(2)));
+        assertEquals("4 · 窗微开", XiaomiRearScreenModel.formatCompactSlotPillLabel(3, resolved.get(3)));
+        assertEquals("4 · 未设", XiaomiRearScreenModel.formatCompactSlotPillLabel(3, null));
+
+        // Slot visual states & semantic mirror labels
         assertEquals(XiaomiRearScreenModel.SlotVisualState.READY_IDLE,
                 XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(0), true, false));
         assertEquals("已上锁", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(0), false));
-        assertEquals("车锁", XiaomiRearScreenModel.formatSlotAssignmentTitle(resolved.get(0)));
 
-        // Slot 1: Engine ON -> ACTIVE visual state + compact 3-char "发动机" (never 5-char "发动机·开" -> "发动...")
         assertEquals(XiaomiRearScreenModel.SlotVisualState.ACTIVE,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(1), true, false));
-        assertEquals("发动机", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), false));
-        assertTrue(XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), false).length() <= 4);
+                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(2), true, false));
+        assertEquals("空调", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(2), false));
 
-        // 2nd-tap confirmation -> CONFIRM_WAIT + "再确认"
         assertEquals(XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT,
-                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(1), true, true));
-        assertEquals("再确认", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(1), true));
+                XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(2), true, true));
+        assertEquals("再确认", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(2), true));
 
-        // Slot 2: "车窗全开" -> compact 3-char "窗全开"
-        assertEquals("窗全开", XiaomiRearScreenModel.formatSlotButtonText(resolved.get(2), false));
-
-        // Unlocked lock tile -> ACTIVE + "未上锁"
         PhoneCockpitCard.TileModel unlockedTile = new PhoneCockpitCard.TileModel(
                 CarAction.LOCK, CarAction.LOCK, "上锁", "当前未锁", true, true, true, "");
         assertEquals(XiaomiRearScreenModel.SlotVisualState.ACTIVE,
                 XiaomiRearScreenModel.resolveSlotVisualState(unlockedTile, true, false));
         assertEquals("未上锁", XiaomiRearScreenModel.formatSlotButtonText(unlockedTile, false));
 
-        // Disarmed or unready -> DISABLED
         assertEquals(XiaomiRearScreenModel.SlotVisualState.DISABLED,
                 XiaomiRearScreenModel.resolveSlotVisualState(resolved.get(0), false, false));
         assertEquals(XiaomiRearScreenModel.SlotVisualState.DISABLED,
                 XiaomiRearScreenModel.resolveSlotVisualState(tiles.get(3), true, false));
+
+        // Studio hotspot routing covers 4th rear slot
+        assertEquals(
+                WearDialStudioModel.StudioTab.CONTROLS,
+                WearDialStudioModel.resolveSubTabForHotspot(WearDialStudioModel.HotspotTarget.REAR_SLOT_3));
 
         // Anti-crossover banner overrides rear subtitle
         PhoneCockpitCard.Model fusedModel = new PhoneCockpitCard.Model(
@@ -611,19 +665,28 @@ public final class XiaomiRearScreenCockpitTest {
     }
 
     @Test
-    public void studioDialogRoutesRearScopeToDedicatedDecoPreviewAndHidesRearEntryOnUnsupportedPhones() throws Exception {
-        File studioSrc = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
-        String src = new String(Files.readAllBytes(studioSrc.toPath()), StandardCharsets.UTF_8);
+    public void studioAndStagePreviewsEnforceBorderlessFourIconDesignAndHideRearEntryOnUnsupportedPhones() throws Exception {
+        File studioSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/WearDialStudioDialog.java");
+        String studioSrc = new String(Files.readAllBytes(studioSrcFile.toPath()), StandardCharsets.UTF_8);
 
         assertFalse("Must remove cross-brand rear-screen toggle copy",
-                src.contains("其他机型开启后亦可"));
+                studioSrc.contains("其他机型开启后亦可"));
         assertTrue("Studio must gate rearScopeButton strictly on rearScreenSupported",
-                src.contains("boolean showRearTab = rearScreenSupported;"));
+                studioSrc.contains("boolean showRearTab = rearScreenSupported;"));
+        assertTrue("Studio preview must wire REAR_SLOT_3 interactive hotspot",
+                studioSrc.contains("WearDialStudioModel.HotspotTarget.REAR_SLOT_3"));
 
-        int phoneDrawIdx = src.indexOf("drawPhoneCockpitPreview(canvas");
-        int rearDrawIdx = src.indexOf("drawRearScreenPreview(canvas");
-        int wearDrawIdx = src.indexOf("drawDualScreenWearablePreview(canvas");
+        int phoneDrawIdx = studioSrc.indexOf("drawPhoneCockpitPreview(canvas");
+        int rearDrawIdx = studioSrc.indexOf("drawRearScreenPreview(canvas");
+        int wearDrawIdx = studioSrc.indexOf("drawDualScreenWearablePreview(canvas");
         assertTrue("MiniDialPreviewView must draw dedicated rear-screen Deco preview before wearable fallback",
                 phoneDrawIdx > 0 && rearDrawIdx > phoneDrawIdx && wearDrawIdx > rearDrawIdx);
+
+        File stageSrcFile = resolveProjectFile("src/main/java/com/otrong/carcontrol/phone/XiaomiRearStagePageView.java");
+        String stageSrc = new String(Files.readAllBytes(stageSrcFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue("Stage page card surface must enforce zero border stroke",
+                stageSrc.contains("cardSurfaceDrawable.setStroke(0, 0)"));
+        assertTrue("Stage page issue banner must enforce zero border stroke",
+                stageSrc.contains("issueBannerDrawable.setStroke(0, 0)"));
     }
 }

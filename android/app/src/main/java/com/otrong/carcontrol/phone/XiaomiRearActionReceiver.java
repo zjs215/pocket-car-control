@@ -13,6 +13,7 @@ public final class XiaomiRearActionReceiver extends BroadcastReceiver {
     static final String ACTION_SLOT_0 = "com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_0";
     static final String ACTION_SLOT_1 = "com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_1";
     static final String ACTION_SLOT_2 = "com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_2";
+    static final String ACTION_SLOT_3 = "com.otrong.carcontrol.phone.XIAOMI_REAR_SLOT_3";
     static final String ACTION_REFRESH = "com.otrong.carcontrol.phone.XIAOMI_REAR_REFRESH";
     static final String ACTION_DISMISSED = "com.otrong.carcontrol.phone.XIAOMI_REAR_DISMISSED";
 

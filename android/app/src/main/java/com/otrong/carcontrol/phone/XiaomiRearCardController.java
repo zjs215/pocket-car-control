@@ -70,8 +70,7 @@ final class XiaomiRearCardController {
             int bgDimId,
             int dotActiveId,
             int dotWarnId,
-            int iconId,
-            int labelId) {}
+            int iconId) {}
 
     private static final SlotViewIds[] SLOT_VIEW_IDS = {
             new SlotViewIds(
@@ -82,8 +81,7 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot0_bg_dim,
                     R.id.xiaomi_rear_slot0_dot_active,
                     R.id.xiaomi_rear_slot0_dot_warn,
-                    R.id.xiaomi_rear_slot0_icon,
-                    R.id.xiaomi_rear_slot0_label),
+                    R.id.xiaomi_rear_slot0_icon),
             new SlotViewIds(
                     R.id.xiaomi_rear_slot1_wrap,
                     R.id.xiaomi_rear_slot1_bg_idle,
@@ -92,8 +90,7 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot1_bg_dim,
                     R.id.xiaomi_rear_slot1_dot_active,
                     R.id.xiaomi_rear_slot1_dot_warn,
-                    R.id.xiaomi_rear_slot1_icon,
-                    R.id.xiaomi_rear_slot1_label),
+                    R.id.xiaomi_rear_slot1_icon),
             new SlotViewIds(
                     R.id.xiaomi_rear_slot2_wrap,
                     R.id.xiaomi_rear_slot2_bg_idle,
@@ -102,8 +99,16 @@ final class XiaomiRearCardController {
                     R.id.xiaomi_rear_slot2_bg_dim,
                     R.id.xiaomi_rear_slot2_dot_active,
                     R.id.xiaomi_rear_slot2_dot_warn,
-                    R.id.xiaomi_rear_slot2_icon,
-                    R.id.xiaomi_rear_slot2_label)
+                    R.id.xiaomi_rear_slot2_icon),
+            new SlotViewIds(
+                    R.id.xiaomi_rear_slot3_wrap,
+                    R.id.xiaomi_rear_slot3_bg_idle,
+                    R.id.xiaomi_rear_slot3_bg_active,
+                    R.id.xiaomi_rear_slot3_bg_warn,
+                    R.id.xiaomi_rear_slot3_bg_dim,
+                    R.id.xiaomi_rear_slot3_dot_active,
+                    R.id.xiaomi_rear_slot3_dot_warn,
+                    R.id.xiaomi_rear_slot3_icon)
     };
 
     private final GarageApp app;
@@ -426,6 +431,7 @@ final class XiaomiRearCardController {
             case XiaomiRearActionReceiver.ACTION_SLOT_0 -> 0;
             case XiaomiRearActionReceiver.ACTION_SLOT_1 -> 1;
             case XiaomiRearActionReceiver.ACTION_SLOT_2 -> 2;
+            case XiaomiRearActionReceiver.ACTION_SLOT_3 -> 3;
             default -> -1;
         };
         if (slotIdx >= 0) {
@@ -494,7 +500,7 @@ final class XiaomiRearCardController {
                 && (selected.ready() || (!stateCheck && GarageApp.isDirectionUnknownBlock(selected)));
         if (!usable) {
             String reason = (tile.blockedReason() == null || tile.blockedReason().isEmpty())
-                    ? "该按键暂不可用，请点右侧刷新"
+                    ? "该按键暂不可用，请点上方刷新"
                     : tile.blockedReason();
             showTransientFeedback(reason);
             return;
@@ -636,8 +642,6 @@ final class XiaomiRearCardController {
                     cachedOfficialIconHashes.getOrDefault(s.iconAction().id, ""));
             slotSig.append(s.slotAction().id)
                     .append(':')
-                    .append(XiaomiRearScreenModel.formatSlotButtonText(s, waitTap))
-                    .append(':')
                     .append(vState.name())
                     .append(':')
                     .append(s.unlockedIcon())
@@ -693,6 +697,7 @@ final class XiaomiRearCardController {
             PendingIntent piSlot2 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_2, 3);
             PendingIntent piRefresh = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_REFRESH, 4);
             PendingIntent piDismiss = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_DISMISSED, 5);
+            PendingIntent piSlot3 = broadcastPendingIntent(XiaomiRearActionReceiver.ACTION_SLOT_3, 6);
 
             List<Bitmap> renderedSlotIcons = new ArrayList<>(SLOT_VIEW_IDS.length);
             for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
@@ -710,7 +715,7 @@ final class XiaomiRearCardController {
             RemoteViews rv = buildScreenOnRemoteViews(
                     title, heroLine, subtitleLine, carThumb, bgBitmap,
                     slots, renderedSlotIcons, modelArmed, pendingConfirm,
-                    openApp, piSlot0, piSlot1, piSlot2, piRefresh);
+                    openApp, piSlot0, piSlot1, piSlot2, piSlot3, piRefresh);
             RemoteViews rvAod = buildAodRemoteViews(title, heroLine, subtitleLine, carThumb);
 
             Bundle pics = new Bundle();
@@ -782,11 +787,12 @@ final class XiaomiRearCardController {
             PendingIntent piSlot0,
             PendingIntent piSlot1,
             PendingIntent piSlot2,
+            PendingIntent piSlot3,
             PendingIntent piRefresh) {
         RemoteViews rv = new RemoteViews(app.getPackageName(), R.layout.xiaomi_rear_card);
         rv.setOnClickPendingIntent(R.id.xiaomi_rear_root, openApp);
         rv.setTextViewText(R.id.xiaomi_rear_title, title);
-        rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+        rv.setViewVisibility(R.id.xiaomi_rear_title, title.isEmpty() ? View.GONE : View.VISIBLE);
         rv.setTextViewText(R.id.xiaomi_rear_hero, heroLine);
         rv.setTextViewText(R.id.xiaomi_rear_subtitle, subtitleLine);
         rv.setTextColor(R.id.xiaomi_rear_subtitle, pendingConfirm != null ? 0xFFFFD166 : 0xB8FFFFFF);
@@ -805,7 +811,7 @@ final class XiaomiRearCardController {
             rv.setViewVisibility(R.id.xiaomi_rear_car_image, View.GONE);
         }
 
-        PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2};
+        PendingIntent[] slotIntents = {piSlot0, piSlot1, piSlot2, piSlot3};
         for (int i = 0; i < SLOT_VIEW_IDS.length; i++) {
             Bitmap iconBmp = i < renderedSlotIcons.size() ? renderedSlotIcons.get(i) : null;
             bindSlotView(rv, i, slots, iconBmp, modelArmed, pendingConfirm, SLOT_VIEW_IDS[i], slotIntents[i]);
@@ -832,7 +838,6 @@ final class XiaomiRearCardController {
         boolean waitingSecond = pendingConfirm != null && tile.slotAction() == pendingConfirm;
         XiaomiRearScreenModel.SlotVisualState state =
                 XiaomiRearScreenModel.resolveSlotVisualState(tile, modelArmed, waitingSecond);
-        String label = XiaomiRearScreenModel.formatSlotButtonText(tile, waitingSecond);
 
         rv.setViewVisibility(ids.wrapId(), View.VISIBLE);
         rv.setViewVisibility(ids.bgIdleId(),
@@ -856,14 +861,6 @@ final class XiaomiRearCardController {
             rv.setViewVisibility(ids.iconId(), View.GONE);
         }
 
-        int labelColor = switch (state) {
-            case CONFIRM_WAIT -> 0xFFFFFBEB;
-            case ACTIVE -> 0xFFFFFFFF;
-            case READY_IDLE -> 0xF2FFFFFF;
-            case DISABLED -> 0x73FFFFFF;
-        };
-        rv.setTextViewText(ids.labelId(), label);
-        rv.setTextColor(ids.labelId(), labelColor);
         rv.setOnClickPendingIntent(ids.wrapId(), clickIntent);
     }
 
@@ -1010,7 +1007,7 @@ final class XiaomiRearCardController {
         Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
         if (tile == null) return out;
         Canvas canvas = new Canvas(out);
-        int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 115 : 255;
+        int alpha = state == XiaomiRearScreenModel.SlotVisualState.DISABLED ? 110 : 255;
 
         Bitmap official = officialIcons == null ? null : officialIcons.get(tile.slotAction().id);
         if (official == null && officialIcons != null && tile.iconAction() != null) {
@@ -1043,7 +1040,7 @@ final class XiaomiRearCardController {
             int tintRgb = state == XiaomiRearScreenModel.SlotVisualState.CONFIRM_WAIT ? 0xFFFFFBEB : 0xFFFFFFFF;
             copy.setColorFilter(new PorterDuffColorFilter(tintRgb, PorterDuff.Mode.SRC_IN));
             copy.setAlpha(alpha);
-            int inset = 6;
+            int inset = 5;
             copy.setBounds(inset, inset, side - inset, side - inset);
             copy.draw(canvas);
         }
@@ -1161,28 +1158,28 @@ final class XiaomiRearCardController {
                 : 0xFF0D6EFD;
         float[] hsv = new float[3];
         Color.colorToHSV(effectiveSeed, hsv);
-        int topColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.65f, hsv[1]), 0.08f});
-        int baseColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.70f, hsv[1]), 0.15f});
+        int topColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.60f, hsv[1]), 0.06f});
+        int baseColor = Color.HSVToColor(new float[]{hsv[0], Math.min(0.68f, hsv[1]), 0.14f});
 
         Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         basePaint.setAlpha(255);
         basePaint.setShader(new LinearGradient(0, 0, 0, h, topColor, baseColor, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, basePaint);
 
-        int glowMain = Color.HSVToColor(190, new float[]{hsv[0], Math.max(0.55f, hsv[1]), 0.72f});
-        int glowAccent = Color.HSVToColor(150, new float[]{(hsv[0] + 48f) % 360f, 0.55f, 0.78f});
+        int glowMain = Color.HSVToColor(175, new float[]{hsv[0], Math.max(0.52f, hsv[1]), 0.70f});
+        int glowAccent = Color.HSVToColor(140, new float[]{(hsv[0] + 44f) % 360f, 0.52f, 0.76f});
 
         Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         glowPaint.setAlpha(255);
         glowPaint.setShader(new RadialGradient(
-                w * 0.42f, h * 1.05f, h * 0.85f,
+                w * 0.45f, h * 1.04f, h * 0.90f,
                 new int[]{glowMain, Color.TRANSPARENT},
                 new float[]{0f, 1f},
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, glowPaint);
 
         glowPaint.setShader(new RadialGradient(
-                w * 0.88f, h * 0.96f, h * 0.68f,
+                w * 0.88f, h * 0.94f, h * 0.72f,
                 new int[]{glowAccent, Color.TRANSPARENT},
                 new float[]{0f, 1f},
                 Shader.TileMode.CLAMP));
@@ -1238,7 +1235,7 @@ final class XiaomiRearCardController {
         if (actions.isEmpty()) {
             VehicleType vt = app.brand == null ? VehicleType.CAR : app.brand.vehicleType();
             for (CarAction fallback : List.of(
-                    CarAction.LOCK, CarAction.CLIMATE, CarAction.TRUNK, CarAction.FIND, CarAction.WINDOW_VENT)) {
+                    CarAction.LOCK, CarAction.FIND, CarAction.CLIMATE, CarAction.TRUNK, CarAction.WINDOW_VENT)) {
                 if (vt.allowsAction(fallback)) actions.add(fallback);
             }
         }
