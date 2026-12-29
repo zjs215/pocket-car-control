@@ -607,6 +607,16 @@ public final class XiaomiRearScreenCockpitTest {
                 XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 426_121_015L, "RELEASE-1.0.2612101509"));
         assertEquals("1.0.261210",
                 XiaomiRearScreenModel.formatSubScreenVersionShort("RELEASE-1.0.2612101509", 426_121_015L));
+        // HyperOS semantic 4.0.x branch (FB-261229-F2N8: versionName "4.0.8.0" with non-date versionCode) must be READY
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 40_008_000L, "4.0.8.0"));
+        assertEquals(
+                XiaomiRearScreenModel.SubScreenCenterStatus.READY,
+                XiaomiRearScreenModel.evaluateSubScreenCenterStatus(true, 4_008_000L, "RELEASE-4.0.8.0"));
+        assertEquals("4.0.8.0",
+                XiaomiRearScreenModel.formatSubScreenVersionShort("4.0.8.0", 40_008_000L));
+        assertTrue(XiaomiRearScreenModel.buildStep4VersionGuideBody().contains("4.0.x"));
 
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("25098PN5AC", ""));
         assertTrue(XiaomiRearScreenModel.isLikelyXiaomi17Series("2509FPN0BC", ""));
