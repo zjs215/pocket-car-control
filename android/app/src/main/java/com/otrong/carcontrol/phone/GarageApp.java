@@ -1610,7 +1610,8 @@ public final class GarageApp extends Application {
                 link.hasZeppTarget(),
                 link.zeppStatus(),
                 link.zeppListenerDiagnostic(),
-                WearConnectionDiagnostics.formatDiagnosticSection(wearRuntimeSnap, wearConnDiag));
+                WearConnectionDiagnostics.formatDiagnosticSection(
+                        wearRuntimeSnap, wearConnDiag, link.autoResolution()));
         if (watchSelfUpdate != null) {
             wearPeerSection += watchSelfUpdate.diagnosticLine() + "\n";
         }
@@ -2293,6 +2294,7 @@ public final class GarageApp extends Application {
         screenVisible = visible;
         this.observer = observer;
         if (opening) {
+            link.onHostUiForeground();
             link.discoverVela();
             link.recheckZeppLoopback();
         }
@@ -2325,6 +2327,18 @@ public final class GarageApp extends Application {
     }
 
     WearDeviceMode wearDeviceMode() { return link.deviceMode(); }
+
+    WearAutoModeResolver.SelectionPolicy wearSelectionPolicy() { return link.selectionPolicy(); }
+
+    WearAutoModeResolver.Resolution wearAutoResolution() { return link.autoResolution(); }
+
+    void refreshWearAutoDetection() { link.refreshAutoResolution(true); }
+
+    String wearRememberedOrLiveScreenForm() { return link.rememberedOrLiveScreenForm(); }
+
+    String wearFallbackDeviceModelHint() { return link.fallbackDeviceModelHint(); }
+
+    WearAutoModeResolver.Peer detectedInstallerPeer() { return link.detectedInstallerPeer(); }
 
     WearVersionTracker.Snapshot wearVersionSnapshot() { return link.wearVersionSnapshot(); }
 
@@ -2367,10 +2381,40 @@ public final class GarageApp extends Application {
                 status.installedAtMs());
     }
 
+    void setWearAutoDetectPolicy() {
+        if (link.selectionPolicy() == WearAutoModeResolver.SelectionPolicy.AUTO_DETECT) {
+            link.refreshAutoResolution(true);
+            changed();
+            return;
+        }
+        appendEvent("穿戴设备类型已切换", "自动识别（推荐）", false);
+        link.setAutoDetectPolicy(screenVisible);
+        changed();
+    }
+
+    void claimWearAutoAmbiguousMode(WearDeviceMode preferredMode) {
+        if (preferredMode == null) return;
+        appendEvent("穿戴自动识别已选定", preferredMode.shortLabel, false);
+        link.claimAutoAmbiguousMode(preferredMode, screenVisible);
+        changed();
+    }
+
+    void dismissWearSwitchSuggestion(String dismissKey) {
+        link.dismissManualSwitchSuggestion(dismissKey);
+        changed();
+    }
+
     void setWearDeviceMode(WearDeviceMode mode) {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
-        if (target == link.deviceMode()) return;
-        appendEvent("穿戴设备类型已切换", target.shortLabel, false);
+        if (target == WearDeviceMode.AUTO) {
+            setWearAutoDetectPolicy();
+            return;
+        }
+        if (link.selectionPolicy() == WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED
+                && target == link.deviceMode()) {
+            return;
+        }
+        appendEvent("穿戴设备类型已锁定", target.shortLabel, false);
         link.setDeviceMode(target, screenVisible);
         changed();
     }
@@ -2862,12 +2906,16 @@ public final class GarageApp extends Application {
             Log.i(TAG, "event=request_received" + ActionRouter.requestFields(request));
             switch (request.type()) {
                 case "hello" -> {
+                    long helloNowMs = System.currentTimeMillis();
                     boolean versionChanged = WearVersionTracker.recordHello(
                             WearVersionTracker.prefsStore(prefs),
                             session.transport(),
                             request.bandApp(),
-                            request.lite());
-                    link.sessions().recordHello(session, request.bandApp(), request.lite());
+                            request.lite(),
+                            request.screenForm(),
+                            helloNowMs);
+                    link.sessions().recordHello(
+                            session, request.bandApp(), request.lite(), request.screenForm(), helloNowMs);
                     if (session.transport() == ModuleRegistry.Wear.BLUEOS_BLE && link.sessions().isLiteSession(session)) {
                         updateThemeSyncLite(session, versionChanged);
                     } else if (versionChanged || session.transport() == ModuleRegistry.Wear.VELA

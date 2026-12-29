@@ -1,15 +1,23 @@
 package com.otrong.carcontrol.phone;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -19,7 +27,9 @@ import java.util.function.Function;
 final class WearLink {
     static final String PREF_DEVICE_MODE = "wearDeviceMode";
     private static final String PREF_WATCH_ONLY_DETECTED = "wearAutoWatchDetected";
+    private static final String PREF_USER_UNBOUND_BLUEOS_ADDR = "wearUserUnboundBlueOsAddr";
     private static final long VELA_DISCOVERY_MS = 30_000;
+    private static final long BT_TOPOLOGY_DEBOUNCE_MS = 800L;
     static final long VELA_ACTIVE_SESSION_WINDOW_MS = WearSessionRegistry.VELA_ACTIVE_SESSION_WINDOW_MS;
 
     private record Device(ModuleRegistry.Wear transport, String node) {}
@@ -38,11 +48,19 @@ final class WearLink {
     private final WearSessionRegistry sessionRegistry = new WearSessionRegistry();
     private final Runnable reconcileDiscovery = this::reconcileDiscovery;
     private final Runnable finishDiscovery = this::finishDiscovery;
+    private final Runnable debouncedTopologyReeval = () -> refreshAutoResolution(true);
+    private BroadcastReceiver btTopologyReceiver;
     private XiaomiLink xiaomiTransport;
     private long connectionGeneration;
     private long sessionGeneration;
     private WearDiscovery discovery;
     private boolean discoveringVela;
+    private boolean phoneVisibleHint;
+    private WearAutoModeResolver.Resolution cachedResolution;
+    private WearConnectionDiagnostics.AutoEnvironmentProbe lastEnvironmentProbe =
+            new WearConnectionDiagnostics.AutoEnvironmentProbe(
+                    Collections.<WearAutoModeResolver.Peer>emptyList(), false, false, false, false);
+    private boolean environmentProbedOnce;
     private String lastStatus = "通信服务未启动";
     private XiaomiNodeDiscovery.Result lastNodeResult = XiaomiNodeDiscovery.Result.INACTIVE;
     private String lastBlueOsStatus = "";
@@ -65,34 +83,264 @@ final class WearLink {
         this.diagnostics = diagnostics;
     }
 
+    WearAutoModeResolver.SelectionPolicy selectionPolicy() {
+        if (prefs == null) return WearAutoModeResolver.SelectionPolicy.AUTO_DETECT;
+        return WearAutoModeResolver.resolvePolicy(
+                prefs.getString(WearAutoModeResolver.PREF_SELECTION_POLICY, ""),
+                prefs.getString(PREF_DEVICE_MODE, ""));
+    }
+
+    WearAutoModeResolver.Resolution autoResolution() {
+        if (cachedResolution == null) {
+            recomputeResolution(WearAutoModeResolver.canProbeEnvironment(context, discovery != null));
+        }
+        return cachedResolution;
+    }
+
     WearDeviceMode deviceMode() {
-        return WearDeviceMode.resolve(
-                prefs.getString(PREF_DEVICE_MODE, ""),
-                hasBlueOsTarget(),
-                hasZeppTarget(),
-                prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false)
-        );
+        if (prefs == null) return WearDeviceMode.AUTO;
+        return autoResolution().effectiveTarget();
+    }
+
+    void refreshAutoResolution(boolean allowEnvironmentProbe) {
+        boolean canProbe = allowEnvironmentProbe
+                && WearAutoModeResolver.canProbeEnvironment(context, discovery != null);
+        WearDeviceMode previousEffective = cachedResolution == null ? null : cachedResolution.effectiveTarget();
+        String previousReason = cachedResolution == null ? "" : cachedResolution.reasonSummary();
+        WearAutoModeResolver.SwitchSuggestion prevSug =
+                cachedResolution == null ? null : cachedResolution.switchSuggestion();
+        recomputeResolution(canProbe);
+        WearDeviceMode currentEffective = cachedResolution.effectiveTarget();
+        boolean changed = previousEffective != currentEffective
+                || !previousReason.equals(cachedResolution.reasonSummary())
+                || (prevSug == null) != (cachedResolution.switchSuggestion() == null);
+        if (discovery != null && previousEffective != currentEffective) {
+            if (xiaomiTransport != null) xiaomiTransport.setDeviceMode(currentEffective);
+            if (currentEffective == WearDeviceMode.XIAOMI_VELA) {
+                discovery = new WearDiscovery(false);
+            } else if (currentEffective == WearDeviceMode.AUTO) {
+                discovery = new WearDiscovery(prefs != null && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+                if (phoneVisibleHint && discovery.prefersWatch()) startDiscoveryWindow();
+            } else {
+                discoveringVela = false;
+                if (main != null) main.removeCallbacks(finishDiscovery);
+            }
+            syncModeTransports(currentEffective);
+            reconcileDiscovery();
+            return;
+        }
+        if (changed && onChange != null) {
+            onChange.run();
+        }
+    }
+
+    private void recomputeResolution(boolean probeEnvironment) {
+        if (prefs == null) {
+            cachedResolution = WearAutoModeResolver.evaluate(null);
+            return;
+        }
+        if (probeEnvironment || !environmentProbedOnce && WearAutoModeResolver.canProbeEnvironment(context, discovery != null)) {
+            lastEnvironmentProbe = WearConnectionDiagnostics.collectAutoEnvironment(context);
+            environmentProbedOnce = true;
+        }
+        String savedPolicy = prefs.getString(WearAutoModeResolver.PREF_SELECTION_POLICY, "");
+        String savedMode = prefs.getString(PREF_DEVICE_MODE, "");
+        WearAutoModeResolver.SelectionPolicy policy = WearAutoModeResolver.resolvePolicy(savedPolicy, savedMode);
+        WearDeviceMode manualMode = WearAutoModeResolver.parseConcreteMode(savedMode);
+        WearDeviceMode prevAuto = WearAutoModeResolver.parseConcreteMode(
+                prefs.getString(WearAutoModeResolver.PREF_EFFECTIVE_TARGET, ""));
+
+        WearVersionTracker.Store vStore = WearVersionTracker.prefsStore(prefs);
+        ModuleRegistry.Wear lastHello = WearVersionTracker.lastHelloTransport(vStore);
+        long lastHelloTs = WearVersionTracker.lastHelloTimestampMs(vStore, lastHello);
+        long nowMs = System.currentTimeMillis();
+        long lastHelloAgeMs = (lastHello != null && lastHelloTs > 0L && nowMs >= lastHelloTs)
+                ? (nowMs - lastHelloTs) : Long.MAX_VALUE;
+        ModuleRegistry.Wear freshInstall = WearVersionTracker.freshPendingInstallTransport(vStore);
+        String freshInstallDev = WearVersionTracker.pendingInstallDeviceFor(vStore, freshInstall);
+
+        XiaomiLink xiaomi = vela();
+        boolean xmsVisible = xiaomi != null && xiaomi.nodeResult() == XiaomiNodeDiscovery.Result.VISIBLE;
+        boolean blueBound = hasBlueOsTarget();
+        String blueName = prefs.getString(BlueOsWatchLink.PREF_NAME, "").trim();
+        boolean zeppBound = hasZeppTarget();
+        String zeppName = prefs.getString(ZeppLoopbackLink.PREF_DEVICE_NAME, "").trim();
+
+        WearAutoModeResolver.Input input = new WearAutoModeResolver.Input(
+                policy,
+                manualMode == null ? WearDeviceMode.AUTO : manualMode,
+                prevAuto,
+                confirmedTransports(),
+                xmsVisible,
+                hasPendingZeppPair(),
+                isZeppQuickPairArmed(),
+                lastHello,
+                lastHelloAgeMs,
+                freshInstall,
+                freshInstallDev,
+                blueBound,
+                blueName,
+                zeppBound,
+                zeppName,
+                prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false),
+                lastEnvironmentProbe.peers(),
+                lastEnvironmentProbe.miHealthInstalled(),
+                lastEnvironmentProbe.vivoHealthInstalled(),
+                lastEnvironmentProbe.hostIsVivoOriginOs(),
+                lastEnvironmentProbe.zeppAppInstalled(),
+                prefs.getString(WearAutoModeResolver.PREF_DISMISSED_SWITCH_SUGGESTION, ""));
+
+        WearAutoModeResolver.Resolution next = WearAutoModeResolver.evaluate(input);
+
+        // Zero-tap single BlueOS watch auto-binding when uniquely identified and not manually unbound by user
+        WearAutoModeResolver.BlueOsAutoBind autoBind = next.blueOsAutoBind();
+        if (next.isAutoDetect()
+                && next.effectiveTarget() == WearDeviceMode.BLUEOS
+                && autoBind != null
+                && !hasBlueOsTarget()) {
+            String userUnboundAddr = prefs.getString(PREF_USER_UNBOUND_BLUEOS_ADDR, "").trim().toUpperCase(Locale.ROOT);
+            if (!autoBind.address().equals(userUnboundAddr)) {
+                prefs.edit()
+                        .putString(BlueOsWatchLink.PREF_ADDRESS, autoBind.address())
+                        .putString(BlueOsWatchLink.PREF_NAME, autoBind.name())
+                        .putBoolean(WearAutoModeResolver.PREF_AUTO_BOUND_BLUEOS, true)
+                        .apply();
+                BlueOsWatchLink blueOs = blueOs();
+                if (blueOs != null) {
+                    blueOs.bindTarget(autoBind.address(), autoBind.name());
+                }
+            }
+        }
+
+        if (next.isAutoDetect() && next.effectiveTarget() != WearDeviceMode.AUTO) {
+            String curSaved = prefs.getString(WearAutoModeResolver.PREF_EFFECTIVE_TARGET, "");
+            if (!next.effectiveTarget().id.equals(curSaved)) {
+                prefs.edit().putString(WearAutoModeResolver.PREF_EFFECTIVE_TARGET, next.effectiveTarget().id).apply();
+            }
+        }
+        cachedResolution = next;
+    }
+
+    void setAutoDetectPolicy(boolean phoneVisible) {
+        this.phoneVisibleHint = phoneVisible;
+        if (prefs != null) {
+            prefs.edit()
+                    .putString(WearAutoModeResolver.PREF_SELECTION_POLICY, WearAutoModeResolver.SelectionPolicy.AUTO_DETECT.id)
+                    .putString(PREF_DEVICE_MODE, WearDeviceMode.AUTO.id)
+                    .remove(PREF_USER_UNBOUND_BLUEOS_ADDR)
+                    .apply();
+        }
+        applyUpdatedSelection(phoneVisible);
+    }
+
+    void claimAutoAmbiguousMode(WearDeviceMode preferredMode, boolean phoneVisible) {
+        if (preferredMode == null || preferredMode == WearDeviceMode.AUTO) {
+            setAutoDetectPolicy(phoneVisible);
+            return;
+        }
+        this.phoneVisibleHint = phoneVisible;
+        if (prefs != null) {
+            prefs.edit()
+                    .putString(WearAutoModeResolver.PREF_SELECTION_POLICY, WearAutoModeResolver.SelectionPolicy.AUTO_DETECT.id)
+                    .putString(PREF_DEVICE_MODE, WearDeviceMode.AUTO.id)
+                    .putString(WearAutoModeResolver.PREF_EFFECTIVE_TARGET, preferredMode.id)
+                    .apply();
+        }
+        applyUpdatedSelection(phoneVisible);
+    }
+
+    void dismissManualSwitchSuggestion(String dismissKey) {
+        if (prefs == null || dismissKey == null || dismissKey.trim().isEmpty()) return;
+        prefs.edit().putString(WearAutoModeResolver.PREF_DISMISSED_SWITCH_SUGGESTION, dismissKey.trim()).apply();
+        refreshAutoResolution(false);
     }
 
     void setDeviceMode(WearDeviceMode mode, boolean phoneVisible) {
         WearDeviceMode target = mode == null ? WearDeviceMode.AUTO : mode;
-        prefs.edit().putString(PREF_DEVICE_MODE, target.id).apply();
+        if (target == WearDeviceMode.AUTO) {
+            setAutoDetectPolicy(phoneVisible);
+            return;
+        }
+        this.phoneVisibleHint = phoneVisible;
+        if (prefs != null) {
+            prefs.edit()
+                    .putString(WearAutoModeResolver.PREF_SELECTION_POLICY, WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED.id)
+                    .putString(PREF_DEVICE_MODE, target.id)
+                    .remove(WearAutoModeResolver.PREF_DISMISSED_SWITCH_SUGGESTION)
+                    .apply();
+        }
+        applyUpdatedSelection(phoneVisible);
+    }
+
+    private void applyUpdatedSelection(boolean phoneVisible) {
+        recomputeResolution(WearAutoModeResolver.canProbeEnvironment(context, discovery != null));
+        WearDeviceMode effective = cachedResolution.effectiveTarget();
         if (discovery != null) {
-            if (xiaomiTransport != null) xiaomiTransport.setDeviceMode(target);
-            if (target == WearDeviceMode.XIAOMI_VELA) {
+            if (xiaomiTransport != null) xiaomiTransport.setDeviceMode(effective);
+            if (effective == WearDeviceMode.XIAOMI_VELA) {
                 discovery = new WearDiscovery(false);
-            } else if (target == WearDeviceMode.AUTO) {
-                discovery = new WearDiscovery(prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+            } else if (effective == WearDeviceMode.AUTO) {
+                discovery = new WearDiscovery(prefs != null && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
                 if (phoneVisible && discovery.prefersWatch()) startDiscoveryWindow();
             } else {
                 discoveringVela = false;
-                main.removeCallbacks(finishDiscovery);
+                if (main != null) main.removeCallbacks(finishDiscovery);
             }
-            syncModeTransports(target);
+            syncModeTransports(effective);
             reconcileDiscovery();
-        } else {
+        } else if (onChange != null) {
             onChange.run();
         }
+    }
+
+    String rememberedOrLiveScreenForm() {
+        String live = sessionRegistry.latestLiveScreenForm();
+        if (!live.isEmpty()) return live;
+        if (prefs == null) return "";
+        return WearVersionTracker.resolveRememberedScreenForm(
+                WearVersionTracker.prefsStore(prefs),
+                deviceMode(),
+                confirmedTransports(),
+                hasBlueOsTarget(),
+                hasZeppTarget());
+    }
+
+    String fallbackDeviceModelHint() {
+        WearAutoModeResolver.Resolution res = autoResolution();
+        if (res.primaryDetectedPeer() != null && !res.primaryDetectedPeer().displayName().isEmpty()) {
+            return res.primaryDetectedPeer().displayName();
+        }
+        if (!res.matchedDeviceLabel().isEmpty()) {
+            return res.matchedDeviceLabel();
+        }
+        WearVersionTracker.Snapshot snap = wearVersionSnapshot();
+        if (snap.pendingDeviceLabel() != null && !snap.pendingDeviceLabel().trim().isEmpty()) {
+            return snap.pendingDeviceLabel().trim();
+        }
+        if (prefs != null) {
+            WearDeviceMode mode = deviceMode();
+            if (mode == WearDeviceMode.BLUEOS) {
+                return prefs.getString(BlueOsWatchLink.PREF_NAME, "").trim();
+            }
+            if (mode == WearDeviceMode.ZEPP_OS) {
+                return prefs.getString(ZeppLoopbackLink.PREF_DEVICE_NAME, "").trim();
+            }
+        }
+        return "";
+    }
+
+    WearAutoModeResolver.Peer detectedInstallerPeer() {
+        WearAutoModeResolver.Resolution res = autoResolution();
+        WearAutoModeResolver.Peer primary = res.primaryDetectedPeer();
+        if (primary != null && primary.classification().ecosystem().isInstallerSupported()) {
+            return primary;
+        }
+        for (WearAutoModeResolver.Peer p : lastEnvironmentProbe.peers()) {
+            if (p != null && p.classification().ecosystem().isInstallerSupported()) {
+                return p;
+            }
+        }
+        return null;
     }
 
     String status() {
@@ -111,9 +359,7 @@ final class WearLink {
     String diagnosticSummary() {
         WearDeviceMode mode = deviceMode();
         BluetoothWatchLink watch = (BluetoothWatchLink) active.get(ModuleRegistry.Wear.SPP);
-        // AUTO can park Vela while another channel is active. The retained transport keeps
-        // the service metadata but drops its live nodes and listeners on close.
-        return formatDiagnosticSummary(
+        String base = formatDiagnosticSummary(
                 mode,
                 xiaomiTransport == null ? "未检查" : xiaomiTransport.environmentSummary(),
                 watch == null ? "" : watch.status(),
@@ -124,6 +370,11 @@ final class WearLink {
                 zeppTargetSummary(),
                 zeppStatus(),
                 zeppListenerShortSummary());
+        WearAutoModeResolver.Resolution res = cachedResolution;
+        if (res != null && res.isAutoDetect()) {
+            return base + " | 策略=auto(" + res.confidenceLevel().code + ")";
+        }
+        return base;
     }
 
     static String formatDiagnosticSummary(WearDeviceMode mode,
@@ -178,12 +429,13 @@ final class WearLink {
     }
 
     boolean hasBlueOsTarget() {
-        return !prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim().isEmpty();
+        return prefs != null && !prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim().isEmpty();
     }
 
     String blueOsTargetSummary() {
         BlueOsWatchLink blueOs = blueOs();
         if (blueOs != null) return blueOs.targetSummary();
+        if (prefs == null) return "未绑定";
         String address = prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim();
         if (address.isEmpty()) return "未绑定";
         String name = prefs.getString(BlueOsWatchLink.PREF_NAME, "").trim();
@@ -198,13 +450,26 @@ final class WearLink {
     }
 
     void bindBlueOsWatch(String address, String name) {
+        if (prefs == null) return;
         String previousAddress = prefs.getString(BlueOsWatchLink.PREF_ADDRESS, "").trim();
         String nextAddress = address == null ? "" : address.trim();
+        if (nextAddress.isEmpty() && !previousAddress.isEmpty()) {
+            prefs.edit()
+                    .putString(PREF_USER_UNBOUND_BLUEOS_ADDR, previousAddress.toUpperCase(Locale.ROOT))
+                    .putBoolean(WearAutoModeResolver.PREF_AUTO_BOUND_BLUEOS, false)
+                    .apply();
+        } else if (!nextAddress.isEmpty()) {
+            prefs.edit()
+                    .remove(PREF_USER_UNBOUND_BLUEOS_ADDR)
+                    .putBoolean(WearAutoModeResolver.PREF_AUTO_BOUND_BLUEOS, false)
+                    .apply();
+        }
         boolean versionCleared = WearVersionTracker.clearBlueOsIfTargetChanged(
                 WearVersionTracker.prefsStore(prefs), previousAddress, nextAddress);
         BlueOsWatchLink blueOs = blueOs();
         if (blueOs != null) {
             blueOs.bindTarget(address, name);
+            recomputeResolution(false);
             refreshStatus();
             if (versionCleared) onChange.run();
             return;
@@ -213,6 +478,7 @@ final class WearLink {
                 .putString(BlueOsWatchLink.PREF_ADDRESS, nextAddress)
                 .putString(BlueOsWatchLink.PREF_NAME, name == null ? "" : name.trim())
                 .apply();
+        refreshAutoResolution(false);
         onChange.run();
     }
 
@@ -229,6 +495,8 @@ final class WearLink {
     }
 
     void onHostUiForeground() {
+        phoneVisibleHint = true;
+        refreshAutoResolution(true);
         BlueOsWatchLink blueOs = blueOs();
         if (blueOs != null) {
             blueOs.onHostUiForeground();
@@ -236,7 +504,7 @@ final class WearLink {
     }
 
     boolean hasZeppTarget() {
-        return !prefs.getString(ZeppLoopbackLink.PREF_TOKEN, "").trim().isEmpty();
+        return prefs != null && !prefs.getString(ZeppLoopbackLink.PREF_TOKEN, "").trim().isEmpty();
     }
 
     String zeppTargetSummary() {
@@ -293,6 +561,7 @@ final class WearLink {
         ZeppLoopbackLink zepp = zepp();
         if (zepp != null) {
             zepp.armQuickPairWindow();
+            refreshAutoResolution(false);
             refreshStatus();
         }
     }
@@ -313,6 +582,7 @@ final class WearLink {
         ZeppLoopbackLink zepp = zepp();
         if (zepp == null) return false;
         boolean ok = zepp.approvePendingPair();
+        refreshAutoResolution(false);
         refreshStatus();
         return ok;
     }
@@ -321,6 +591,7 @@ final class WearLink {
         ZeppLoopbackLink zepp = zepp();
         if (zepp == null) return false;
         boolean ok = zepp.approvePendingPairWithSecret(secret);
+        refreshAutoResolution(false);
         refreshStatus();
         return ok;
     }
@@ -329,6 +600,7 @@ final class WearLink {
         ZeppLoopbackLink zepp = zepp();
         if (zepp == null) return false;
         boolean ok = zepp.denyPendingPair();
+        refreshAutoResolution(false);
         refreshStatus();
         return ok;
     }
@@ -337,20 +609,24 @@ final class WearLink {
         ZeppLoopbackLink zepp = zepp();
         if (zepp == null) return false;
         boolean ok = zepp.denyPendingPairWithSecret(secret);
+        refreshAutoResolution(false);
         refreshStatus();
         return ok;
     }
 
     void clearZeppWatch() {
+        if (prefs == null) return;
         boolean versionCleared = WearVersionTracker.clearZeppVersion(WearVersionTracker.prefsStore(prefs));
         ZeppLoopbackLink zepp = zepp();
         if (zepp != null) {
             zepp.unpair();
+            refreshAutoResolution(false);
             refreshStatus();
             if (versionCleared) onChange.run();
             return;
         }
         ZeppLoopbackLink.prefsTokenStore(prefs).clear();
+        refreshAutoResolution(false);
         onChange.run();
     }
 
@@ -371,11 +647,57 @@ final class WearLink {
 
     void start(boolean phoneVisible) {
         if (discovery != null) return;
+        this.phoneVisibleHint = phoneVisible;
+        recomputeResolution(true);
         WearDeviceMode mode = deviceMode();
-        discovery = new WearDiscovery(mode == WearDeviceMode.AUTO && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+        discovery = new WearDiscovery(mode == WearDeviceMode.AUTO
+                && prefs != null && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+        registerBluetoothTopologyReceiver();
         syncModeTransports(mode);
         if (mode == WearDeviceMode.AUTO && phoneVisible && discovery.prefersWatch()) startDiscoveryWindow();
         reconcileDiscovery();
+    }
+
+    private void registerBluetoothTopologyReceiver() {
+        if (context == null || btTopologyReceiver != null) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+        BroadcastReceiver receiverInstance = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent intent) {
+                scheduleDebouncedTopologyReeval();
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(receiverInstance, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(receiverInstance, filter);
+            }
+            btTopologyReceiver = receiverInstance;
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void unregisterBluetoothTopologyReceiver() {
+        if (context == null || btTopologyReceiver == null) return;
+        try {
+            context.unregisterReceiver(btTopologyReceiver);
+        } catch (RuntimeException ignored) {
+        }
+        btTopologyReceiver = null;
+        if (main != null) {
+            main.removeCallbacks(debouncedTopologyReeval);
+        }
+    }
+
+    private void scheduleDebouncedTopologyReeval() {
+        if (main == null) return;
+        main.removeCallbacks(debouncedTopologyReeval);
+        main.postDelayed(debouncedTopologyReeval, BT_TOPOLOGY_DEBOUNCE_MS);
     }
 
     private void syncModeTransports(WearDeviceMode mode) {
@@ -407,6 +729,7 @@ final class WearLink {
         if (active.get(session.transport()) instanceof BlueOsWatchLink blueOs) {
             blueOs.confirmApplication(session.node());
         }
+        refreshAutoResolution(false);
         if (discovery != null) queueDiscoveryUpdate();
     }
 
@@ -416,6 +739,7 @@ final class WearLink {
     }
 
     private void startDiscoveryWindow() {
+        if (main == null) return;
         discoveringVela = true;
         main.removeCallbacks(finishDiscovery);
         main.postDelayed(finishDiscovery, VELA_DISCOVERY_MS);
@@ -427,6 +751,7 @@ final class WearLink {
     }
 
     private void queueDiscoveryUpdate() {
+        if (main == null) return;
         main.removeCallbacks(reconcileDiscovery);
         main.post(reconcileDiscovery);
     }
@@ -445,7 +770,7 @@ final class WearLink {
         boolean velaReady = xiaomi != null && (hasConfirmed(ModuleRegistry.Wear.VELA) || xiaomi.hasVerifiedWearApp());
         boolean preferredWatch = discovery.prefersWatch();
         if (mode == WearDeviceMode.AUTO && discovery.updateConnections(watch, velaReady)) startDiscoveryWindow();
-        if (mode == WearDeviceMode.AUTO && preferredWatch != discovery.prefersWatch()) {
+        if (mode == WearDeviceMode.AUTO && prefs != null && preferredWatch != discovery.prefersWatch()) {
             prefs.edit().putBoolean(PREF_WATCH_ONLY_DETECTED, discovery.prefersWatch()).apply();
         }
         boolean runVela = mode == WearDeviceMode.XIAOMI_VELA
@@ -497,7 +822,6 @@ final class WearLink {
     }
 
     private boolean acceptTransportCallback(ModuleRegistry.Wear entry, long generation) {
-        // XiaomiLink owns its callback generation and survives mode changes while its SDK unregister completes.
         return entry == ModuleRegistry.Wear.VELA ? active.containsKey(entry)
                 : generations.getOrDefault(entry, 0L) == generation;
     }
@@ -541,15 +865,22 @@ final class WearLink {
 
     private void disconnect(WearTransport.Session session) {
         sessionRegistry.onDisconnected(session);
-        if (confirmedSessions.remove(session) && discovery != null) queueDiscoveryUpdate();
+        boolean wasConfirmed = confirmedSessions.remove(session);
+        if (wasConfirmed) {
+            refreshAutoResolution(false);
+            if (discovery != null) queueDiscoveryUpdate();
+        }
         onDisconnect.accept(session);
     }
 
     void stop() {
+        unregisterBluetoothTopologyReceiver();
         discovery = null;
         discoveringVela = false;
-        main.removeCallbacks(finishDiscovery);
-        main.removeCallbacks(reconcileDiscovery);
+        if (main != null) {
+            main.removeCallbacks(finishDiscovery);
+            main.removeCallbacks(reconcileDiscovery);
+        }
         for (ModuleRegistry.Wear entry : List.copyOf(active.keySet())) close(entry);
         sessionRegistry.clear();
         refreshStatus();
@@ -595,7 +926,7 @@ final class WearLink {
                 confirmedTransports(),
                 hasBlueOsTarget(),
                 hasZeppTarget(),
-                prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+                prefs != null && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
     }
 
     boolean recordPendingWearInstall(ModuleRegistry.Wear transport,
@@ -610,6 +941,9 @@ final class WearLink {
                 lite,
                 deviceLabel,
                 installedAtMs);
+        if (changed) {
+            refreshAutoResolution(false);
+        }
         XiaomiLink xiaomi = vela();
         if (xiaomi != null && transport == ModuleRegistry.Wear.VELA) {
             xiaomi.tryLaunchPendingWearApp();
@@ -622,7 +956,7 @@ final class WearLink {
                 WearVersionTracker.prefsStore(prefs),
                 deviceMode(),
                 confirmedTransports(),
-                prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
+                prefs != null && prefs.getBoolean(PREF_WATCH_ONLY_DETECTED, false));
     }
 
     boolean isBlueOsLiteActive() {
@@ -747,6 +1081,9 @@ final class WearLink {
         boolean canAuthorize = canAuthorize();
         boolean authorizing = isAuthorizing();
         XiaomiNodeDiscovery.Result nodeResult = velaNodeResult();
+        if (nodeResult != lastNodeResult && nodeResult == XiaomiNodeDiscovery.Result.VISIBLE) {
+            recomputeResolution(false);
+        }
         if (combined.equals(lastStatus)
                 && nodeResult == lastNodeResult
                 && blueStatus.equals(lastBlueOsStatus)
@@ -769,7 +1106,7 @@ final class WearLink {
         connectedDevices = List.copyOf(devices);
         lastCanAuthorize = canAuthorize;
         lastAuthorizing = authorizing;
-        onChange.run();
+        if (onChange != null) onChange.run();
     }
 
     static String resolveCombinedStatus(String xiaomiStatus,

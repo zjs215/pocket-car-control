@@ -76,6 +76,12 @@ final class WearableSectionController {
     private Switch serviceSwitch;
     private TextView connectedDevices;
     private TextView handshakeBannerView;
+    private LinearLayout manualSwitchSuggestionCard;
+    private TextView manualSwitchSuggestionText;
+    private Button manualSwitchAcceptBtn;
+    private Button manualSwitchAutoBtn;
+    private Button manualSwitchDismissBtn;
+    private TextView unsupportedDeviceNoticeView;
     private LinearLayout firstConnectGuideCard;
     private TextView firstConnectGuideTitle;
     private TextView firstConnectGuideSteps;
@@ -189,6 +195,34 @@ final class WearableSectionController {
         });
         handshakeBannerView.setVisibility(View.GONE);
         ui.add(bandPanel, handshakeBannerView, 8);
+
+        manualSwitchSuggestionCard = ui.column();
+        manualSwitchSuggestionCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        ui.bindSurface(manualSwitchSuggestionCard, PhoneUiKit.CONTROL, 12);
+        manualSwitchSuggestionText = ui.text("", 12, PhoneUiKit.INK, false);
+        manualSwitchSuggestionText.setLineSpacing(ui.dp(2), 1f);
+        manualSwitchSuggestionCard.addView(manualSwitchSuggestionText);
+        LinearLayout suggestionActions = ui.row();
+        manualSwitchAcceptBtn = buildSegmentPill("");
+        manualSwitchAutoBtn = buildSegmentPill("恢复自动识别");
+        manualSwitchDismissBtn = buildSegmentPill("忽略");
+        suggestionActions.addView(manualSwitchAcceptBtn, new LinearLayout.LayoutParams(0, ui.dp(34), 1.3f));
+        LinearLayout.LayoutParams autoBtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 1.1f);
+        autoBtnLp.setMarginStart(ui.dp(6));
+        suggestionActions.addView(manualSwitchAutoBtn, autoBtnLp);
+        LinearLayout.LayoutParams dismissBtnLp = new LinearLayout.LayoutParams(0, ui.dp(34), 0.7f);
+        dismissBtnLp.setMarginStart(ui.dp(6));
+        suggestionActions.addView(manualSwitchDismissBtn, dismissBtnLp);
+        ui.add(manualSwitchSuggestionCard, suggestionActions, 8);
+        manualSwitchSuggestionCard.setVisibility(View.GONE);
+        ui.add(bandPanel, manualSwitchSuggestionCard, 8);
+
+        unsupportedDeviceNoticeView = ui.text("", 12, PhoneUiKit.MUTED, false);
+        unsupportedDeviceNoticeView.setLineSpacing(ui.dp(3), 1f);
+        unsupportedDeviceNoticeView.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        ui.bindSurface(unsupportedDeviceNoticeView, PhoneUiKit.CONTROL, 12);
+        unsupportedDeviceNoticeView.setVisibility(View.GONE);
+        ui.add(bandPanel, unsupportedDeviceNoticeView, 8);
 
         firstConnectGuideCard = ui.column();
         firstConnectGuideCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
@@ -545,10 +579,14 @@ final class WearableSectionController {
                 installedLite,
                 deviceLabel,
                 installedAtMs);
-        WearDeviceMode currentMode = app.wearDeviceMode();
-        WearDeviceMode reconciled = WearInstallerLink.reconcileModeAfterInstall(currentMode, targetHint);
-        if (reconciled != currentMode) {
-            app.setWearDeviceMode(reconciled);
+        if (app.wearSelectionPolicy() == WearAutoModeResolver.SelectionPolicy.AUTO_DETECT) {
+            app.refreshWearAutoDetection();
+        } else {
+            WearDeviceMode currentMode = app.wearDeviceMode();
+            WearDeviceMode reconciled = WearInstallerLink.reconcileModeAfterInstall(currentMode, targetHint);
+            if (reconciled != currentMode) {
+                app.setWearDeviceMode(reconciled);
+            }
         }
         long now = System.currentTimeMillis();
         handshakeSession = new WearInstallerLink.HandshakeSession(targetHint, installedVer, deviceLabel,
@@ -718,6 +756,46 @@ final class WearableSectionController {
             interactionTile.setContentDescription(interTitle + "，" + interSummary);
         }
 
+        WearAutoModeResolver.Resolution autoRes = app.wearAutoResolution();
+        if (manualSwitchSuggestionCard != null) {
+            WearAutoModeResolver.SwitchSuggestion suggestion = autoRes == null ? null : autoRes.switchSuggestion();
+            if (suggestion == null) {
+                manualSwitchSuggestionCard.setVisibility(View.GONE);
+            } else {
+                manualSwitchSuggestionText.setText(WearableCardModel.formatManualSwitchSuggestionText(suggestion));
+                manualSwitchAcceptBtn.setText("切换至" + suggestion.suggestedMode().shortLabel);
+                styleSegmentPill(manualSwitchAcceptBtn, true);
+                styleSegmentPill(manualSwitchAutoBtn, false);
+                styleSegmentPill(manualSwitchDismissBtn, false);
+                manualSwitchAcceptBtn.setOnClickListener(v -> {
+                    if (suggestion.suggestedMode() == WearDeviceMode.BLUEOS
+                            && !suggestion.peerAddress().isEmpty()
+                            && !app.link.hasBlueOsTarget()) {
+                        app.link.bindBlueOsWatch(suggestion.peerAddress(), suggestion.peerName());
+                    }
+                    app.setWearDeviceMode(suggestion.suggestedMode());
+                });
+                manualSwitchAutoBtn.setOnClickListener(v -> app.setWearAutoDetectPolicy());
+                manualSwitchDismissBtn.setOnClickListener(v -> app.dismissWearSwitchSuggestion(suggestion.dismissKey()));
+                manualSwitchSuggestionCard.setVisibility(View.VISIBLE);
+            }
+        }
+
+        boolean showUnsupportedNotice = !hasConnectedDevice
+                && autoRes != null
+                && autoRes.isAutoDetect()
+                && autoRes.unsupportedOnlyPeer() != null
+                && !AppUpdater.isVersion(wearSnap.effectiveVersion());
+        if (unsupportedDeviceNoticeView != null) {
+            if (showUnsupportedNotice) {
+                unsupportedDeviceNoticeView.setText(
+                        WearableCardModel.formatUnsupportedPeerNotice(autoRes.unsupportedOnlyPeer()));
+                unsupportedDeviceNoticeView.setVisibility(View.VISIBLE);
+            } else {
+                unsupportedDeviceNoticeView.setVisibility(View.GONE);
+            }
+        }
+
         boolean blueOsBoundForCard = app.link.hasBlueOsTarget();
         boolean zeppBoundForCard = app.link.hasZeppTarget();
         String detectedBlueOsName = (mode == WearDeviceMode.AUTO && !blueOsBoundForCard && !hasConnectedDevice)
@@ -725,14 +803,16 @@ final class WearableSectionController {
         boolean detectedUnboundBlueOs = !detectedBlueOsName.isEmpty();
         boolean handshakeVisible = handshakeBannerView != null
                 && handshakeBannerView.getVisibility() == View.VISIBLE;
-        WearableCardModel.FirstConnectGuide guide = WearableCardModel.resolveFirstConnectGuide(
-                mode,
-                hasConnectedDevice,
-                handshakeVisible,
-                wearSnap.effectiveVersion(),
-                blueOsBoundForCard,
-                zeppBoundForCard,
-                detectedBlueOsName);
+        WearableCardModel.FirstConnectGuide guide = showUnsupportedNotice
+                ? null
+                : WearableCardModel.resolveFirstConnectGuide(
+                        mode,
+                        hasConnectedDevice,
+                        handshakeVisible,
+                        wearSnap.effectiveVersion(),
+                        blueOsBoundForCard,
+                        zeppBoundForCard,
+                        detectedBlueOsName);
         if (firstConnectGuideCard != null) {
             if (guide == null) {
                 firstConnectGuideCard.setVisibility(View.GONE);
@@ -750,7 +830,8 @@ final class WearableSectionController {
 
         if (deviceTile != null) {
             boolean zeppPending = app.link.hasPendingZeppPair();
-            String devSummary = WearableCardModel.deviceTileSummary(
+            String devSummary = WearableCardModel.autoAwareDeviceTileSummary(
+                    autoRes,
                     mode,
                     wearSnap,
                     latestWear,
@@ -1093,11 +1174,15 @@ final class WearableSectionController {
         ui.add(connCard, modalAuthorizeBtn, 8);
         ui.add(root, connCard, 8);
 
-        // 2. Wearable Device Mode Card
+        // 2. Wearable Device Mode Card (Auto-Detect Transparent Status + Multi-Device Disambiguation)
         LinearLayout modeCard = buildDialogSectionCard();
         modeCard.addView(ui.text("穿戴设备类型", 14, PhoneUiKit.INK, true));
         TextView modeSummaryText = ui.text("", 12, PhoneUiKit.MUTED, false);
+        modeSummaryText.setLineSpacing(ui.dp(2), 1f);
         ui.add(modeCard, modeSummaryText, 4);
+        LinearLayout multiDeviceClaimBox = ui.column();
+        multiDeviceClaimBox.setVisibility(View.GONE);
+        ui.add(modeCard, multiDeviceClaimBox, 6);
         Button changeModeBtn = ui.button("", this::chooseDeviceMode);
         ui.add(modeCard, changeModeBtn, 8);
         ui.add(root, modeCard, 8);
@@ -1217,8 +1302,26 @@ final class WearableSectionController {
             modalAuthorizeBtn.setEnabled(app.link.canAuthorize());
             modalAuthorizeBtn.setText(app.link.isAuthorizing() ? "正在等待小米运动健康授权…" : "授权小米设备通信");
 
-            modeSummaryText.setText(mode.choiceLabel);
-            changeModeBtn.setText("切换类型 · 当前为「" + mode.shortLabel + "」");
+            WearAutoModeResolver.Resolution modalRes = app.wearAutoResolution();
+            modeSummaryText.setText(WearableCardModel.modeCardSummary(modalRes, mode));
+            changeModeBtn.setText(WearableCardModel.modeButtonLabel(modalRes, mode));
+            multiDeviceClaimBox.removeAllViews();
+            if (modalRes != null && modalRes.isAutoDetect() && modalRes.hasMultiEcosystemAmbiguity()) {
+                multiDeviceClaimBox.addView(ui.text("检测到多台穿戴设备，点选当前主力设备（免后台来回抢连）：", 12, PhoneUiKit.MINT, true));
+                for (WearDeviceMode candMode : modalRes.ambiguousModes()) {
+                    String devName = modalRes.ambiguousModeDeviceNames().get(candMode);
+                    String btnLabel = (devName == null || devName.isEmpty())
+                            ? ("使用 " + candMode.shortLabel)
+                            : ("使用 " + devName + "（" + candMode.shortLabel + "）");
+                    Button claimBtn = buildSegmentPill(btnLabel);
+                    styleSegmentPill(claimBtn, candMode == mode);
+                    claimBtn.setOnClickListener(v -> app.claimWearAutoAmbiguousMode(candMode));
+                    ui.add(multiDeviceClaimBox, claimBtn, 5);
+                }
+                multiDeviceClaimBox.setVisibility(View.VISIBLE);
+            } else {
+                multiDeviceClaimBox.setVisibility(View.GONE);
+            }
 
             boolean showInstaller = WearInstallerLink.supportsInstallerHelper(mode);
             installerCard.setVisibility(showInstaller ? View.VISIBLE : View.GONE);
@@ -1384,20 +1487,32 @@ final class WearableSectionController {
     }
 
     private void chooseDeviceMode() {
-        WearDeviceMode[] modes = WearDeviceMode.values();
-        WearDeviceMode current = app.wearDeviceMode();
+        WearDeviceMode[] lockModes = new WearDeviceMode[]{
+                WearDeviceMode.AUTO,
+                WearDeviceMode.XIAOMI_VELA,
+                WearDeviceMode.ANDROID_WATCH,
+                WearDeviceMode.BLUEOS,
+                WearDeviceMode.ZEPP_OS
+        };
         int selected = 0;
-        for (int i = 0; i < modes.length; i++) {
-            if (modes[i] == current) {
-                selected = i;
-                break;
+        if (app.wearSelectionPolicy() == WearAutoModeResolver.SelectionPolicy.MANUAL_LOCKED) {
+            WearDeviceMode current = app.wearDeviceMode();
+            for (int i = 1; i < lockModes.length; i++) {
+                if (lockModes[i] == current) {
+                    selected = i;
+                    break;
+                }
             }
         }
         dialogs.builder().setTitle("选择穿戴设备类型")
-                .setSingleChoiceItems(WearDeviceMode.dialogChoiceLabels(), selected, (dialog, which) -> {
-                    WearDeviceMode chosen = modes[which];
-                    app.setWearDeviceMode(chosen);
+                .setSingleChoiceItems(WearAutoModeResolver.policyChoiceLabels(), selected, (dialog, which) -> {
                     dialog.dismiss();
+                    if (which <= 0) {
+                        app.setWearAutoDetectPolicy();
+                        return;
+                    }
+                    WearDeviceMode chosen = lockModes[which];
+                    app.setWearDeviceMode(chosen);
                     if (chosen == WearDeviceMode.BLUEOS && !app.link.hasBlueOsTarget()) {
                         openBlueOsWatchMenu();
                     } else if (chosen == WearDeviceMode.ZEPP_OS && !app.link.hasZeppTarget()) {
@@ -1759,6 +1874,7 @@ final class WearableSectionController {
             toast.accept("请在系统设置里允许连接附近设备");
             return;
         }
+        app.refreshWearAutoDetection();
         if (app.hasService()) {
             if (app.wearDeviceMode().runsBlueOs() || app.link.hasBlueOsTarget()) {
                 app.link.reconnectBlueOsWatch();

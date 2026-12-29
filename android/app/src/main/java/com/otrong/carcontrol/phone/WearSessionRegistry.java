@@ -1,5 +1,7 @@
 package com.otrong.carcontrol.phone;
 
+import com.otrong.carcontrol.wear.WearDeviceClassifier;
+
 import org.json.JSONObject;
 
 import java.util.HashSet;
@@ -9,9 +11,9 @@ import java.util.Set;
 
 /**
  * Owns per-session wear transport state (theme day/night, Vela versioned hello,
- * Vela / BlueOS Lite classification, BlueOS BLE delivered theme deduplication, and
- * inbound activity timestamps for Vela foreground session liveness) so {@link GarageApp}
- * does not store raw transport maps.
+ * Vela / BlueOS Lite classification, BlueOS BLE delivered theme deduplication,
+ * physical screen form-factor reporting, and inbound activity timestamps for Vela
+ * foreground session liveness) so {@link GarageApp} does not store raw transport maps.
  */
 final class WearSessionRegistry {
     static final long VELA_ACTIVE_SESSION_WINDOW_MS = 45_000L;
@@ -54,6 +56,7 @@ final class WearSessionRegistry {
     }
 
     private final Map<WearTransport.Session, Boolean> nodeThemeDay = new LinkedHashMap<>();
+    private final Map<WearTransport.Session, String> sessionScreenForm = new LinkedHashMap<>();
     private final Set<WearTransport.Session> velaVersionedHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> velaExplicitFullHelloSessions = new HashSet<>();
     private final Set<WearTransport.Session> liteSessions = new HashSet<>();
@@ -88,11 +91,19 @@ final class WearSessionRegistry {
     }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite) {
-        recordHello(session, bandApp, lite, System.currentTimeMillis());
+        recordHello(session, bandApp, lite, "", System.currentTimeMillis());
     }
 
     void recordHello(WearTransport.Session session, String bandApp, boolean lite, long nowMs) {
+        recordHello(session, bandApp, lite, "", nowMs);
+    }
+
+    void recordHello(WearTransport.Session session, String bandApp, boolean lite, String rawScreenForm, long nowMs) {
         if (session == null) return;
+        String validScreen = WearDeviceClassifier.ScreenFormFactor.fromWireToken(rawScreenForm).wireToken;
+        if (!validScreen.isEmpty()) {
+            sessionScreenForm.put(session, validScreen);
+        }
         ModuleRegistry.Wear transport = session.transport();
         if (transport == ModuleRegistry.Wear.VELA || transport == ModuleRegistry.Wear.SPP) {
             hellos.put(session, new HelloEvidence(bandApp == null ? "" : bandApp.trim(), lite, nowMs, false));
@@ -123,6 +134,16 @@ final class WearSessionRegistry {
                 liteSessions.remove(session);
             }
         }
+    }
+
+    String latestLiveScreenForm() {
+        String latest = "";
+        for (String form : sessionScreenForm.values()) {
+            if (form != null && !form.isEmpty()) {
+                latest = form;
+            }
+        }
+        return latest;
     }
 
     StatusLiteDecision resolveStatusLiteMode(WearTransport.Session session, boolean hasThemeSync) {
@@ -189,6 +210,7 @@ final class WearSessionRegistry {
     void onDisconnected(WearTransport.Session session) {
         if (session == null) return;
         nodeThemeDay.remove(session);
+        sessionScreenForm.remove(session);
         hellos.remove(session);
         velaVersionedHelloSessions.remove(session);
         velaExplicitFullHelloSessions.remove(session);
@@ -199,6 +221,7 @@ final class WearSessionRegistry {
 
     void clear() {
         nodeThemeDay.clear();
+        sessionScreenForm.clear();
         hellos.clear();
         velaVersionedHelloSessions.clear();
         velaExplicitFullHelloSessions.clear();
@@ -209,6 +232,7 @@ final class WearSessionRegistry {
 
     int trackedSessionCount() {
         Set<WearTransport.Session> all = new HashSet<>(nodeThemeDay.keySet());
+        all.addAll(sessionScreenForm.keySet());
         all.addAll(hellos.keySet());
         all.addAll(velaVersionedHelloSessions);
         all.addAll(velaExplicitFullHelloSessions);
