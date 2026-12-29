@@ -1283,7 +1283,7 @@ class GalaxyWidgets implements BrandAdapter {
                                                    Set<String> visibleSlots,
                                                    Map<CarAction, Control> controls) {
         if (config == null) return List.of();
-        if (!config.hasCollectionSlots()) return config.slots;
+        if (!config.hasCollectionSlots() && !config.externalControl()) return config.slots;
         Set<String> active = new HashSet<>();
         if (visibleSlots != null) active.addAll(visibleSlots);
         if (controls != null) {
@@ -1293,9 +1293,10 @@ class GalaxyWidgets implements BrandAdapter {
                 }
             }
         }
+        if (active.isEmpty()) return config.slots;
         List<String> resolved = new ArrayList<>(config.slotModels.size());
         for (BrandConfig.Slot model : config.slotModels) {
-            if (!model.isCollectionItem() || active.contains(model.slotKey())) {
+            if ((!model.isCollectionItem() && !config.externalControl()) || active.contains(model.slotKey())) {
                 resolved.add(model.slotKey());
             }
         }
@@ -1303,7 +1304,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     List<String> displayControlSlots(Map<CarAction, Control> controls) {
-        if (!config.hasCollectionSlots()) return config.slots;
+        if (!config.hasCollectionSlots() && !config.externalControl()) return config.slots;
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || showsSetup(card) || showsUnavailable(card)) {
             return config.slots;
