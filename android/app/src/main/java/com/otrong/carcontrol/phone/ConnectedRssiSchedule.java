@@ -23,7 +23,7 @@ final class ConnectedRssiSchedule {
         if (reason == FastReason.LOCKED_RETURN) reason = FastReason.CONNECTION;
     }
 
-    // A real trend can start while the priority sampler is already at 500 ms.
+    // A trend or a weak-band crossing can occur when already at 500 ms.
     // Re-evaluate once, just as when coming from a slower interval. Repeated
     // strong samples cannot renew this window.
     boolean beginApproach(long now) {

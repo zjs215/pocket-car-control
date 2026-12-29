@@ -51,8 +51,9 @@ final class CarProximityEngine {
     private String unlockEndReason = "";
     private GattState boundLink = GattState.UNKNOWN;
     private long boundSinceMs = -1L;
-    // Scheduling hints only. Neither of these is evidence for a vehicle action.
-    private long lastPriorityWeakAt = -1L;
+    // Scheduling hints only. None of these is evidence for a vehicle action.
+    private long lastPriorityBandAt = -1L;
+    private boolean crossedWeakBoundary;
     private boolean trackingPriorityExit;
     private KeyJourneyHistory.Session journey;
 
@@ -211,7 +212,8 @@ final class CarProximityEngine {
     }
 
     void clearPriorityRanging() {
-        lastPriorityWeakAt = -1L;
+        lastPriorityBandAt = -1L;
+        crossedWeakBoundary = false;
         trackingPriorityExit = false;
     }
 
@@ -560,9 +562,9 @@ final class CarProximityEngine {
         // Only the automatic lock paired with this accelerated return needs
         // a handoff. Manual operations and ordinary visits keep their clock.
         trackingPriorityExit = lockProfile != null && lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR
-                && lastPriorityWeakAt >= 0 && lastSampleAtMs >= lastPriorityWeakAt
-                && lastSampleAtMs - lastPriorityWeakAt <= APPROACH_RANGING_BOOST_MS;
-        lastPriorityWeakAt = -1L;
+                && lastPriorityBandAt >= 0 && lastSampleAtMs >= lastPriorityBandAt
+                && lastSampleAtMs - lastPriorityBandAt <= APPROACH_RANGING_BOOST_MS;
+        lastPriorityBandAt = -1L;
         unlockEndReason = "";
         unlockPolicy.markUnlocked();
         unlockPath = UnlockPath.REGULAR_UNLOCK;
@@ -658,6 +660,11 @@ final class CarProximityEngine {
 
     boolean trackingPriorityExit() { return trackingPriorityExit; }
 
+    boolean shouldRecheckRanging(long now, boolean priorityRead) {
+        return hasUnlockApproachTrend(now)
+                || (priorityRead && crossedWeakBoundary && sampleFresh(now) && !pocketSuppressed);
+    }
+
     // A supplemental read must not remove the next regular read when RSSI
     // crosses either edge of the weak band. A steady far signal cannot renew it.
     long lockedReturnIntervalMs(long now) {
@@ -670,14 +677,17 @@ final class CarProximityEngine {
         if (upcoming == null || unlockConsumedForVisit || unlockPathChosenThisApproach()
                 || lockPolicy.visit() == GalaxyProximityPolicy.Visit.NEAR || lastRssi >= upcoming.dbm()) return 0L;
         boolean inBand = lastRssi > unlockPolicy.farThreshold(upcoming);
-        if (inBand && lastRssi <= upcoming.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM
-                && lateConnection.hasRecentWeakSignal(now, tuning)) {
-            lastPriorityWeakAt = lastSampleAtMs;
+        // With both directions armed, missing a short weak dip can also hide
+        // the near visit required for a subsequent independent departure lock.
+        boolean weak = lastRssi <= upcoming.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM
+                && lateConnection.hasRecentWeakSignal(now, tuning);
+        if (inBand && (lockProfile != null || weak)) {
+            lastPriorityBandAt = lastSampleAtMs;
         }
         // Cover one slow poll and the fast tick which evaluates the sample.
         long holdMs = GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS
                 + GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
-        if (lastPriorityWeakAt >= 0 && now >= lastPriorityWeakAt && now - lastPriorityWeakAt <= holdMs) {
+        if (lastPriorityBandAt >= 0 && now >= lastPriorityBandAt && now - lastPriorityBandAt <= holdMs) {
             return GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
         }
         return inBand ? GalaxyKeyPowerSavePolicy.GUARDED_CONNECTED_RSSI_INTERVAL_MS : 0L;
@@ -773,7 +783,7 @@ final class CarProximityEngine {
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
-        if (!Objects.equals(upcoming, next)) lastPriorityWeakAt = -1L;
+        if (!Objects.equals(upcoming, next)) lastPriorityBandAt = -1L;
         boolean allowMigration = tuning.resolveFallbackProfile();
         lateConnection.selectPlan(next, allowMigration);
         reconnectVisit.selectPlan(next, allowMigration);
@@ -820,6 +830,7 @@ final class CarProximityEngine {
                          boolean allowApproachFallback, boolean chargingBlocked,
                          Supplier<GalaxyUnlockProfiles.Choice> profileChooser) {
         if (!acceptsSample(sample)) return false;
+        crossedWeakBoundary = false;
         long at = sample.atElapsedMs();
         long now = sample.nowElapsedMs();
         markMonitoringActive(now);
@@ -852,7 +863,7 @@ final class CarProximityEngine {
         long retainedBefore = lockPolicy.retainedGaps() + unlockPolicy.retainedGaps();
         if (lockEnabled) lockPolicy.receive(rssi, at, now);
         if (!lockEnabled || rssi <= farDbm()) trackingPriorityExit = false;
-        if (!unlockEnabled) lastPriorityWeakAt = -1L;
+        if (!unlockEnabled) lastPriorityBandAt = -1L;
         boolean approachFallback = false;
         if (unlockEnabled) {
             boolean trackApproach = allowApproachFallback && !reconnectVisit.confirming() && !unlockPathChosenThisApproach()
@@ -864,11 +875,14 @@ final class CarProximityEngine {
             if (upcoming != null) {
                 if (!unlockConsumedForVisit && !unlockPathChosenThisApproach() && !pocketSuppressed) {
                     int farThreshold = unlockPolicy.farThreshold(upcoming);
+                    int weakBoundary = upcoming.dbm() - GalaxyUnlockProfiles.MIN_DISTANCE_GAP_DBM;
+                    crossedWeakBoundary = lockEnabled && boundLink == GattState.PRESENT && sampleFresh(now)
+                            && lastRssi > weakBoundary && lastRssi < upcoming.dbm() && rssi <= weakBoundary;
                     // One fading sample just outside the band must not silence
                     // a return already being monitored at the guarded interval.
                     if (boundLink == GattState.PRESENT && sampleFresh(now)
                             && lastRssi > farThreshold && lastRssi < upcoming.dbm() && rssi <= farThreshold) {
-                        lastPriorityWeakAt = at;
+                        lastPriorityBandAt = at;
                     }
                     boolean crossedOutOfFar = lastSampleAtMs >= 0 && lastRssi <= farThreshold && rssi > farThreshold;
                     boolean crossedIntoNear = lastSampleAtMs >= 0 && lastRssi < upcoming.dbm()

@@ -948,7 +948,7 @@ public final class GenericKeyService extends Service {
                         app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             }
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
+                    && connectedRssi.recheckApproach(engine, now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());

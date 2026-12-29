@@ -53,7 +53,8 @@ public final class LockedApproachCadenceTest {
                 long now = at + lag;
                 var sample = new CarTransport.Sample("bound", dbm, at, now, "CONNECTION");
                 assertTrue(e.recordSample(sample, lockEnabled, true, true, () -> DOOR));
-                boolean evaluate = e.hasUnlockApproachTrend(now) && clock.beginApproach(now);
+                boolean evaluate = e.shouldRecheckRanging(now, clock.reason() == FastReason.LOCKED_RETURN)
+                        && clock.beginApproach(now);
                 if (evaluate) clock.configure(500, FastReason.MOTION, now);
                 e.offerLateConnectionUnlock(sample, DOOR, () -> true);
                 var proposal = e.nextProposal(now);
@@ -128,6 +129,31 @@ public final class LockedApproachCadenceTest {
             var visit = replay(tuning, true, -79, -85, -71, 100, 3_300, 20, true);
             assertTrue(visit.unlock >= 0 && visit.unlock <= 2_940);
             assertTrue(visit.lock >= 6_000);
+            for (int middle : new int[]{-84, -85}) {
+                var shortVisit = replay(tuning, true, middle + 6, middle, -71, 1_100, 2_000, 20, true);
+                assertTrue(shortVisit.unlock >= 0 && shortVisit.unlock < 2_000);
+                assertTrue(shortVisit.lock >= 6_000 && shortVisit.lock < 8_000);
+            }
+        }
+    }
+
+    @Test public void bothDirectionsArmedNeverTurnAStationaryMiddleSignalIntoAnAction() {
+        for (var tuning : TUNINGS) {
+            var e = new CarProximityEngine(tuning);
+            e.syncSettings(1L, CONNECTED);
+            e.syncUnlockSelection(1L);
+            e.selectLockProfile(AWAY);
+            e.observeBoundLink(GalaxyKeyAcl.GattState.PRESENT, CONNECTED);
+            for (long at = CONNECTED; at < CONNECTED + 90_000; at += 500) {
+                var sample = new CarTransport.Sample("bound", -78, at, at, "CONNECTION");
+                assertTrue(e.recordSample(sample, true, true, true, () -> DOOR));
+                e.offerLateConnectionUnlock(sample, DOOR, () -> true);
+                assertEquals(500, e.lockedReturnIntervalMs(at));
+                assertFalse(e.shouldRecheckRanging(at, true));
+                assertNull(e.nextProposal(at));
+            }
+            e.selectLockProfile(null);
+            assertEquals(1_000, e.lockedReturnIntervalMs(CONNECTED + 90_000));
         }
     }
 

@@ -559,7 +559,7 @@ public final class LynkKeyService extends Service {
             FeedbackDiagnosticProbes.recordBlePostWakeKeyConnected(
                     app, "LYNK_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
+                    && connectedRssi.recheckApproach(engine, now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, rssi, at);

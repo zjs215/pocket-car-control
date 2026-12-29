@@ -815,7 +815,7 @@ final class BluetoothKeyPanelController {
         boolean priority = app.lockedApproachPriority();
         String mode = priority ? "锁屏靠近优先已开启" : "当前使用均衡测距";
         dialogs.builder().setTitle("行程复盘 · " + app.vehicleName())
-                .setMessage(mode + "\n开启后，锁屏时在返车过渡区每 0.5–1 秒测距一次。检测到靠近趋势时，短时加快到每 0.25 秒一次。"
+                .setMessage(mode + "\n开启后，锁屏时在返车过渡区每 0.5–1 秒测距一次。检测到靠近趋势或信号跨过弱信号门槛时，短时加快到每 0.25 秒一次。"
                         + "启用离开上锁时，优先测距解锁后每 0.5 秒跟踪首次离车信号，连接车机音频后退出。长时间在车旁或未连接车机音频时会增加耗电。"
                         + "此偏好适用于所有车辆，不改变解锁距离。\n\n"
                         + app.keyJourneys.describe(app.activeVehicleId()))

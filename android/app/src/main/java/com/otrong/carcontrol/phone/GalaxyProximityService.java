@@ -1141,7 +1141,7 @@ public final class GalaxyProximityService extends Service {
         }
         boolean approachReaccelerated = false;
         if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                && engine.hasUnlockApproachTrend(now) && connectedRssi.beginApproach(now)) {
+                && connectedRssi.recheckApproach(engine, now)) {
             approachReaccelerated = true;
         }
         runtime.observeVerifiedKeySample(engine, rssi, at);

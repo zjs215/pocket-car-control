@@ -127,7 +127,10 @@ final class GalaxyConnectedRssi {
         return schedule.interval();
     }
 
-    boolean beginApproach(long now) {
+    boolean recheckApproach(CarProximityEngine engine, long now) {
+        if (!engine.shouldRecheckRanging(now, schedule.reason() == KeyRuntimeHistory.FastReason.LOCKED_RETURN)) {
+            return false;
+        }
         if (!schedule.beginApproach(now)) return false;
         setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
         return true;
