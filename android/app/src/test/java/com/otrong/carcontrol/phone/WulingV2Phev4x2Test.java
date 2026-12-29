@@ -1,10 +1,7 @@
 package com.otrong.carcontrol.phone;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.junit.Test;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -22,20 +19,20 @@ import java.util.function.Predicate;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Regression suite for Wuling V8.2.27 (1966) {@code wuling-v2} upgrade covering:
+ * Regression suite for Wuling V8.2.27 (1966) {@code wuling-v2} &amp; {@code wuling-v3} upgrades covering:
  * <ul>
  *     <li>FB-261229-2DBM / FB-261229-2F23 ({@code layout_car_widget_control_phev_4x2}, owner-confirmed 4 slots:
  *     解锁、解锁尾门、快速降温、开车窗, plus dual PHEV progress bars {@code bar_phev_fuel} + {@code bar_battery}
  *     and {@code tv_battery} + {@code tv_battery_suffix="km"} range disambiguation)</li>
- *     <li>FB-261229-UMH4 ({@code layout_car_widget_control_4x2}, {@code "车门未锁"} text &amp; white-on-blue open
- *     padlock digest, while strictly refusing to guess unverified red {@code <CN:2>}, map-pin, and battery-box)</li>
- *     <li>FB-261229-DJX9 / FB-261229-JKSJ ({@code layout_car_widget_control_phev_4x2}, matching {@code "解锁"} and
- *     dual PHEV telemetry while strictly rejecting unverified warm-yellow circular {@code <CN:4>} badge via blue-chroma gate)</li>
+ *     <li>FB-261229-GE69 / FB-261229-T3SK (+ FB-261229-6ES5 slot 3) ({@code layout_car_widget_control_4x2},
+ *     dual-owner-confirmed second 4-button set: 解锁、远程启动、双闪鸣笛、快速升温, with warm-amber vs ice-blue
+ *     chroma separation preventing circular-badge collisions)</li>
+ *     <li>FB-261229-UMH4 / 6ES5 unverified slots (strictly returning {@code null} for unlabelled red {@code <CN:2>},
+ *     map-pin {@code <CN:4>}, battery-box {@code <CN:4>}, and neutral grey circular badges)</li>
  * </ul>
  *
  * <p>Strictly 100% Java 8 compatible (no Java 9+ APIs, no Robolectric).
@@ -54,6 +51,11 @@ public final class WulingV2Phev4x2Test {
             }
         }
         throw new AssertionError("brand-packs directory not found");
+    }
+
+    private static BrandPack loadSignedWulingV3() throws Exception {
+        byte[] signed = Files.readAllBytes(resolveBrandPacksDir().resolve("wuling-v3.brandpack"));
+        return BrandPackStore.verified(signed);
     }
 
     private static BrandPack loadSignedWulingV2() throws Exception {
@@ -96,14 +98,13 @@ public final class WulingV2Phev4x2Test {
         };
     }
 
-    private static int[] solidCirclePixels48(int r, int g, int b, String alphaHex, String dhashTarget) {
+    private static int[] solidCirclePixels48(int r, int g, int b, String alphaHex) {
         int[] pixels = new int[48 * 48];
         for (int cy = 0; cy < 16; cy++) {
             int rowWord = Integer.parseInt(alphaHex.substring(cy * 4, cy * 4 + 4), 16);
             for (int cx = 0; cx < 16; cx++) {
                 boolean opaque = ((rowWord >>> (15 - cx)) & 1) == 1;
                 int a = opaque ? 255 : 0;
-                // Add slight radial shading toward center so 9x8 dHash reproduces real circular badge gradient
                 int dx = cx - 7;
                 int dy = cy - 7;
                 int lift = Math.max(0, 14 - (dx * dx + dy * dy) / 3);
@@ -121,18 +122,40 @@ public final class WulingV2Phev4x2Test {
         return pixels;
     }
 
+    /**
+     * Synthesizes a cream-white circular Wuling badge with a warm amber center sun/heat glyph
+     * matching FB-261229-GE69 / T3SK / 6ES5 {@code ic_6} ({@code avgChromaRGB ~ (251, 217, 133)}).
+     */
+    private static int[] warmAmberHeatBadgePixels48(String alphaHex) {
+        int[] pixels = solidCirclePixels48(245, 246, 244, alphaHex);
+        for (int y = 16; y < 32; y++) {
+            for (int x = 16; x < 32; x++) {
+                int dx = x - 24;
+                int dy = y - 24;
+                int d2 = dx * dx + dy * dy;
+                if (d2 >= 12 && d2 <= 44) {
+                    pixels[y * 48 + x] = (255 << 24) | (251 << 16) | (217 << 8) | 133;
+                }
+            }
+        }
+        return pixels;
+    }
+
     @Test
     public void matchesPhev4x2AndFuel4x2LayoutsAndReadsDualBarsPlusKilometerSuffixTelemetry() throws Exception {
-        BrandPack v2 = loadSignedWulingV2();
-        assertEquals(2, v2.version());
-        assertEquals("V8.2.27", v2.officialVersionName());
-        assertEquals(1966L, v2.officialVersion());
-        assertTrue(v2.matchesLayout("layout_car_widget_control_4x2"));
-        assertTrue(v2.matchesLayout("layout_car_widget_control_phev_4x2"));
-        assertTrue(v2.matchesLayout("layout_car_widget_control_fuel_4x2"));
-        assertTrue(v2.matchesLayout("layout_car_widget_control_4x5"));
-        assertTrue(v2.matchesLayout("layout_car_widget_control_phev_4x5"));
-        assertTrue(v2.matchesLayout("layout_car_widget_control_fuel_4x5"));
+        BrandPack v2Legacy = loadSignedWulingV2();
+        assertEquals(2, v2Legacy.version());
+
+        BrandPack v3 = loadSignedWulingV3();
+        assertEquals(3, v3.version());
+        assertEquals("V8.2.27", v3.officialVersionName());
+        assertEquals(1966L, v3.officialVersion());
+        assertTrue(v3.matchesLayout("layout_car_widget_control_4x2"));
+        assertTrue(v3.matchesLayout("layout_car_widget_control_phev_4x2"));
+        assertTrue(v3.matchesLayout("layout_car_widget_control_fuel_4x2"));
+        assertTrue(v3.matchesLayout("layout_car_widget_control_4x5"));
+        assertTrue(v3.matchesLayout("layout_car_widget_control_phev_4x5"));
+        assertTrue(v3.matchesLayout("layout_car_widget_control_fuel_4x5"));
 
         // 1. FB-261229-2DBM / 2F23 PHEV 4x2: tv_battery="428" + tv_battery_suffix="km", bar_phev_fuel=41, bar_battery=76
         Map<String, String> phevTexts = new HashMap<String, String>();
@@ -147,14 +170,13 @@ public final class WulingV2Phev4x2Test {
         phevBars.put("bar_phev_fuel", Integer.valueOf(41));
         phevBars.put("bar_battery", Integer.valueOf(76));
 
-        VehicleStatus phevStatus = v2.read(
+        VehicleStatus phevStatus = v3.read(
                 mapText(phevTexts), setVisible(phevVis), mapBars(phevBars), FIXED_NOW_MS, SHANGHAI, true);
         assertEquals(Integer.valueOf(428), phevStatus.totalKm());
         assertEquals(Integer.valueOf(76), phevStatus.electricPercent());
         assertEquals(Integer.valueOf(41), phevStatus.fuelPercent());
 
-        // 2. Low-range <= 100 km on EV 4x2 (tv_battery="85" + tv_battery_suffix="km", bar_battery=24):
-        // must NOT misparse 85 km as 85% battery!
+        // 2. Low-range <= 100 km on EV 4x2 (tv_battery="85" + tv_battery_suffix="km", bar_battery=24)
         Map<String, String> evLowRange = new HashMap<String, String>();
         evLowRange.put("tv_car_name", "五菱缤果");
         evLowRange.put("tv_battery_label", "剩余电量");
@@ -165,7 +187,7 @@ public final class WulingV2Phev4x2Test {
         Map<String, Integer> evBars = new HashMap<String, Integer>();
         evBars.put("bar_battery", Integer.valueOf(24));
 
-        VehicleStatus evStatus = v2.read(
+        VehicleStatus evStatus = v3.read(
                 mapText(evLowRange), setVisible(evVis), mapBars(evBars), FIXED_NOW_MS, SHANGHAI, true);
         assertEquals(Integer.valueOf(85), evStatus.electricKm());
         assertEquals(Integer.valueOf(24), evStatus.electricPercent());
@@ -179,7 +201,7 @@ public final class WulingV2Phev4x2Test {
         ev4x5.put("tv_battery_suffix", "%");
         ev4x5.put("tv_mileage", "410");
         ev4x5.put("tv_time", "19:50");
-        VehicleStatus ev4x5Status = v2.read(
+        VehicleStatus ev4x5Status = v3.read(
                 mapText(ev4x5), setVisible(evVis), mapBars(Collections.<String, Integer>emptyMap()),
                 FIXED_NOW_MS, SHANGHAI, true);
         assertEquals(Integer.valueOf(410), ev4x5Status.electricKm());
@@ -187,22 +209,28 @@ public final class WulingV2Phev4x2Test {
     }
 
     @Test
-    public void mapsOwnerConfirmed2dbm2f23AndUmh4SlotsWhileStrictlyRefusingUnverifiedSlots() throws Exception {
-        BrandConfig config = new BrandConfig(loadSignedWulingV2());
+    public void mapsBothVerifiedWulingV8227ButtonSetsWithStrictChromaIsolationAndZeroUnverifiedGuessing() throws Exception {
+        BrandConfig config = new BrandConfig(loadSignedWulingV3());
 
-        // 1. Owner-confirmed 4 slot text labels in FB-261229-2DBM / FB-261229-2F23 + FB-261229-UMH4
+        // 1. Owner-confirmed text labels across 2DBM/2F23, UMH4, and GE69/T3SK
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
                 config.controls.matchTextLabel("解锁"));
         assertEquals(new WidgetIcons.Match(CarAction.TRUNK, "", ControlDirection.OPEN),
                 config.controls.matchTextLabel("解锁尾门"));
         assertEquals(new WidgetIcons.Match(CarAction.COOL, "", ControlDirection.OPEN),
                 config.controls.matchTextLabel("快速降温"));
+        assertEquals(new WidgetIcons.Match(CarAction.HEAT, "", ControlDirection.OPEN),
+                config.controls.matchTextLabel("快速升温"));
+        assertEquals(new WidgetIcons.Match(CarAction.ENGINE, "", ControlDirection.OPEN),
+                config.controls.matchTextLabel("远程启动"));
+        assertEquals(new WidgetIcons.Match(CarAction.FIND, "", null),
+                config.controls.matchTextLabel("双闪鸣笛"));
         assertEquals(new WidgetIcons.Match(CarAction.WINDOW_OPEN, "", ControlDirection.OPEN),
                 config.controls.matchTextLabel("开车窗"));
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK),
                 config.controls.matchTextLabel("车门未锁"));
 
-        // 2. Verified V8.2.27 icon digest fallback
+        // 2. First verified V8.2.27 icon digest set (2DBM / 2F23 / UMH4)
         assertEquals(new WidgetIcons.Match(CarAction.LOCK, WidgetTree.LOCKED, ControlDirection.UNLOCK),
                 WidgetIcons.matchWulingV2Digest16(
                         "018007e004200c300ff00e701818300c318c318c318c318c10081c380ff003c0:0e3233614d493106",
@@ -226,35 +254,60 @@ public final class WulingV2Phev4x2Test {
         assertEquals(new WidgetIcons.Match(CarAction.COOL, "", ControlDirection.OPEN),
                 WidgetIcons.matchWulingV2Digest16(
                         "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0:0f0331707031030f",
-                        false, true));
+                        false, true, false));
 
-        // 3. STRICT ZERO-GUESS REDLINE:
-        // Unverified DJX9 / JKSJ warm-yellow circular badge (B - R = -2.9 -> iceBlueCoolBadge=false) MUST return null!
-        String circleAlpha = "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7fff7ffe3ffc1ff807f0";
-        assertNull("DJX9 warm-yellow <CN:4> badge must never be guessed as COOL",
-                WidgetIcons.matchWulingV2Digest16(circleAlpha + ":0f0331606831030f", false, false));
-        assertNull("JKSJ warm-yellow <CN:4> badge must never be guessed as COOL",
-                WidgetIcons.matchWulingV2Digest16(circleAlpha + ":0f0331786831030f", false, false));
+        // 3. Second dual-owner-confirmed V8.2.27 icon digest set (FB-261229-GE69 & FB-261229-T3SK + 6ES5 slot 3)
+        assertEquals(new WidgetIcons.Match(CarAction.ENGINE, ""),
+                WidgetIcons.matchWulingV2Digest16(
+                        "03c007e01ff8318c318c20046006781ffbdff9dfd00bc003cff3dffb781e2004:062d4d6069e0a261",
+                        false, false, false));
+        assertEquals(new WidgetIcons.Match(CarAction.FIND, ""),
+                WidgetIcons.matchWulingV2Digest16(
+                        "018003c003e007e00f700e701c381c3c381c780e700effff7ffe00000ff007f0:0c0e173321610106",
+                        false, false, false));
+        String heatCircleAlpha = "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7fff7ffe3ffc1ff807f0";
+        assertEquals(new WidgetIcons.Match(CarAction.HEAT, "", ControlDirection.OPEN),
+                WidgetIcons.matchWulingV2Digest16(
+                        heatCircleAlpha + ":0f0331786831030f",
+                        false, false, true));
+        assertEquals(new WidgetIcons.Match(CarAction.HEAT, "", ControlDirection.OPEN),
+                WidgetIcons.matchWulingV2Digest16(
+                        heatCircleAlpha + ":0f0331706831030f",
+                        false, false, true));
+
+        // 4. Chroma isolation: COOL requires iceBlueCoolBadge, HEAT requires warmAmberHeatBadge,
+        // and neutral grey/achromatic circular badges (like im_set_up gear badge) return null!
+        assertNull("Circular badge without ice-blue or warm-amber chroma must never match COOL or HEAT",
+                WidgetIcons.matchWulingV2Digest16(heatCircleAlpha + ":0f0331786831030f", false, false, false));
+        assertNull("im_set_up gear badge dHash (:0f1369545469130f) must never match HEAT even if warm-tinted",
+                WidgetIcons.matchWulingV2Digest16(
+                        "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0:0f1369545469130f",
+                        false, false, true));
 
         int[] iceBlueCoolPixels = solidCirclePixels48(226, 238, 246,
-                "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0", "0f0331707031030f");
-        int[] warmYellowUnknownPixels = solidCirclePixels48(244, 244, 240, circleAlpha, "0f0331606831030f");
+                "07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0");
+        int[] neutralGreyCirclePixels = solidCirclePixels48(224, 224, 224, heatCircleAlpha);
+        int[] warmAmberHeatPixels = warmAmberHeatBadgePixels48(heatCircleAlpha);
         assertTrue(WidgetIcons.isIceBlueWulingCoolBadge(iceBlueCoolPixels));
-        assertFalse(WidgetIcons.isIceBlueWulingCoolBadge(warmYellowUnknownPixels));
-        assertNull(WidgetIcons.matchWulingV2Pixels(warmYellowUnknownPixels));
+        assertFalse(WidgetIcons.isWarmAmberWulingHeatBadge(iceBlueCoolPixels));
+        assertFalse(WidgetIcons.isIceBlueWulingCoolBadge(neutralGreyCirclePixels));
+        assertFalse(WidgetIcons.isWarmAmberWulingHeatBadge(neutralGreyCirclePixels));
+        assertNull(WidgetIcons.matchWulingV2Pixels(neutralGreyCirclePixels));
+        assertFalse(WidgetIcons.isIceBlueWulingCoolBadge(warmAmberHeatPixels));
+        assertTrue(WidgetIcons.isWarmAmberWulingHeatBadge(warmAmberHeatPixels));
 
-        // Unverified UMH4 slot 0 red <CN:2>, map-pin <CN:4>, and battery-box <CN:4> MUST all return null!
+        // 5. Unverified UMH4 & 6ES5 slots (red <CN:2>, map-pin <CN:4>, battery-box <CN:4>) MUST all return null!
         assertNull(WidgetIcons.matchWulingV2Digest16(
                 "01800180018007e06c36381c1008300c300c1008381c6c3607e0018001800180:088e336161338e08",
-                false, false));
+                false, false, false));
         assertNull(WidgetIcons.matchWulingV2Digest16(
                 "07e00e701818118813c8324c124819980c300c30066003c00180000007e00000:1629554d33160c06",
-                false, false));
+                false, false, false));
         assertNull(WidgetIcons.matchWulingV2Digest16(
-                "07e00e701818118813c8324c124819980c300c30066003c00180000007e003c0:1629554d33160c06",
-                false, false));
+                "07e00e701818118813c8324c124819980c100c30066003c00180000007e00000:1629554d33160c06",
+                false, false, false));
         assertNull(WidgetIcons.matchWulingV2Digest16(
                 "03c00ff01ff87ffe4002c003c003c183c3c3c3c3c183c003c00360063ffc0000:1623c0888c88c003",
-                false, false));
+                false, false, false));
     }
 }

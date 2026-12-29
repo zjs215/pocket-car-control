@@ -161,7 +161,25 @@ final class WidgetIcons {
     private static final Map<String, Match> WULING_V2_ACTIVE_WHITE_DIGEST16 = Collections.singletonMap(
             "018007e004000c000fe00e701818300c318c318c318c318c18081c380ff003c0:0e3637614d693306",
             new Match(CarAction.LOCK, WidgetTree.UNLOCKED, ControlDirection.LOCK));
+    private static final Map<String, Match> WULING_V2_COOL_BADGE_DIGEST16 = createWulingV2CoolBadgeDigest16();
+    private static final Map<String, Match> WULING_V3_HEAT_BADGE_DIGEST16 = createWulingV3HeatBadgeDigest16();
     private static final Map<String, Match> WULING_V2_DIGEST16 = createWulingV2Digest16();
+
+    private static Map<String, Match> createWulingV2CoolBadgeDigest16() {
+        Map<String, Match> map = new LinkedHashMap<>();
+        Match coolOpen = new Match(CarAction.COOL, "", ControlDirection.OPEN);
+        map.put("07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0:0f0331707031030f", coolOpen);
+        map.put("07e01ff83ffc7ffe7fffffffffffffffffffffffffff7fff7ffe3ffc1ff80ff0:0f0331707031030f", coolOpen);
+        return Collections.unmodifiableMap(map);
+    }
+
+    private static Map<String, Match> createWulingV3HeatBadgeDigest16() {
+        Map<String, Match> map = new LinkedHashMap<>();
+        Match heatOpen = new Match(CarAction.HEAT, "", ControlDirection.OPEN);
+        map.put("07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7fff7ffe3ffc1ff807f0:0f0331786831030f", heatOpen);
+        map.put("07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7fff7ffe3ffc1ff807f0:0f0331706831030f", heatOpen);
+        return Collections.unmodifiableMap(map);
+    }
 
     private static Map<String, Match> createWulingV2Digest16() {
         Map<String, Match> map = new LinkedHashMap<>();
@@ -172,9 +190,10 @@ final class WidgetIcons {
                 new Match(CarAction.TRUNK, "", ControlDirection.OPEN));
         map.put("01f807fc0c0c184c1b4c310c300c3ffc3ffc280c280c600c600c600c3ffc3ff8:01356d4161614143",
                 new Match(CarAction.WINDOW_OPEN, "", ControlDirection.OPEN));
-        Match coolOpen = new Match(CarAction.COOL, "", ControlDirection.OPEN);
-        map.put("07e01ff83ffc7ffe7ffeffffffffffffffffffffffff7ffe7ffe3ffc1ff807e0:0f0331707031030f", coolOpen);
-        map.put("07e01ff83ffc7ffe7fffffffffffffffffffffffffff7fff7ffe3ffc1ff80ff0:0f0331707031030f", coolOpen);
+        map.put("03c007e01ff8318c318c20046006781ffbdff9dfd00bc003cff3dffb781e2004:062d4d6069e0a261",
+                new Match(CarAction.ENGINE, ""));
+        map.put("018003c003e007e00f700e701c381c3c381c780e700effff7ffe00000ff007f0:0c0e173321610106",
+                new Match(CarAction.FIND, ""));
         return Collections.unmodifiableMap(map);
     }
 
@@ -648,6 +667,10 @@ final class WidgetIcons {
     private static final int WULING_MIN_OPAQUE_ALPHA = 48;
     private static final int WULING_ACTIVE_WHITE_MIN_LUMA = 200;
     private static final int WULING_COOL_BLUE_MIN_DIFF = 12;
+    private static final int WULING_HEAT_MIN_CHROMA = 16;
+    private static final int WULING_HEAT_MIN_CHROMA_PIXELS = 32;
+    private static final int WULING_HEAT_CHROMA_RED_MIN_DIFF = 36;
+    private static final int WULING_HEAT_BADGE_MAX_DHASH_DIST = 4;
 
     private static Match matchRenderedWulingV2(Drawable drawable) {
         Bitmap bitmap = renderIcon(drawable, DEFAULT_RENDER_SIZE, DEFAULT_RENDER_SIZE);
@@ -665,23 +688,54 @@ final class WidgetIcons {
             return null;
         }
         String digest16 = SnapshotRedactor.computeIconDigest16(pixels48);
+        boolean iceBlue = isIceBlueWulingCoolBadge(pixels48);
+        boolean warmAmber = !iceBlue && isWarmAmberWulingHeatBadge(pixels48);
         return matchWulingV2Digest16(
                 digest16,
                 isBrightWhiteWulingActiveGlyph(pixels48),
-                isIceBlueWulingCoolBadge(pixels48));
+                iceBlue,
+                warmAmber);
     }
 
     static Match matchWulingV2Digest16(String digest16, boolean brightWhiteActiveGlyph, boolean iceBlueCoolBadge) {
+        return matchWulingV2Digest16(digest16, brightWhiteActiveGlyph, iceBlueCoolBadge, false);
+    }
+
+    static Match matchWulingV2Digest16(
+            String digest16,
+            boolean brightWhiteActiveGlyph,
+            boolean iceBlueCoolBadge,
+            boolean warmAmberHeatBadge) {
         if (brightWhiteActiveGlyph) {
             Match active = matchDigest16(digest16, WULING_V2_ACTIVE_WHITE_DIGEST16);
             if (active != null) return active;
         }
-        Match base = matchDigest16(digest16, WULING_V2_DIGEST16);
-        if (base == null) return null;
-        if (base.action() == CarAction.COOL && !iceBlueCoolBadge) {
-            return null;
+        if (iceBlueCoolBadge) {
+            Match cool = matchDigest16(digest16, WULING_V2_COOL_BADGE_DIGEST16);
+            if (cool != null) return cool;
         }
-        return base;
+        if (warmAmberHeatBadge) {
+            Match heat = matchWulingHeatBadgeDigest16(digest16);
+            if (heat != null) return heat;
+        }
+        return matchDigest16(digest16, WULING_V2_DIGEST16);
+    }
+
+    private static Match matchWulingHeatBadgeDigest16(String digest16) {
+        if (digest16 == null || digest16.indexOf(':') != 64 || digest16.length() != 81) return null;
+        Match direct = WULING_V3_HEAT_BADGE_DIGEST16.get(digest16);
+        if (direct != null) return direct;
+        String alphaHex = digest16.substring(0, 64);
+        String dhashHex = digest16.substring(65);
+        for (Map.Entry<String, Match> entry : WULING_V3_HEAT_BADGE_DIGEST16.entrySet()) {
+            String key = entry.getKey();
+            int aDist = hexHammingDistance(alphaHex, key.substring(0, 64));
+            int dDist = hexHammingDistance(dhashHex, key.substring(65));
+            if (aDist >= 0 && aDist <= 16 && dDist >= 0 && dDist <= WULING_HEAT_BADGE_MAX_DHASH_DIST) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     static boolean isBrightWhiteWulingActiveGlyph(int[] pixels) {
@@ -713,6 +767,33 @@ final class WidgetIcons {
             count++;
         }
         return count > 0 && blueExcessSum >= (long) count * WULING_COOL_BLUE_MIN_DIFF;
+    }
+
+    static boolean isWarmAmberWulingHeatBadge(int[] pixels) {
+        if (pixels == null || pixels.length == 0) return false;
+        long overallRedExcessSum = 0L;
+        long chromaRedExcessSum = 0L;
+        int opaqueCount = 0;
+        int chromaCount = 0;
+        for (int p : pixels) {
+            int a = (p >>> 24) & 0xff;
+            if (a < WULING_MIN_OPAQUE_ALPHA) continue;
+            int r = (p >>> 16) & 0xff;
+            int g = (p >>> 8) & 0xff;
+            int b = p & 0xff;
+            int max = Math.max(r, Math.max(g, b));
+            int min = Math.min(r, Math.min(g, b));
+            overallRedExcessSum += (r - b);
+            opaqueCount++;
+            if (max - min >= WULING_HEAT_MIN_CHROMA) {
+                chromaRedExcessSum += (r - b);
+                chromaCount++;
+            }
+        }
+        return opaqueCount > 0
+                && overallRedExcessSum >= (long) opaqueCount * 2L
+                && chromaCount >= WULING_HEAT_MIN_CHROMA_PIXELS
+                && chromaRedExcessSum >= (long) chromaCount * WULING_HEAT_CHROMA_RED_MIN_DIFF;
     }
 
     private static Match matchJinjianRendered(ImageView image, Drawable drawable) {
