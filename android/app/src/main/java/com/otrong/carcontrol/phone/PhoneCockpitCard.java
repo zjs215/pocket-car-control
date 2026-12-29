@@ -74,6 +74,7 @@ final class PhoneCockpitCard extends LinearLayout {
     static final long REFRESH_UPDATED_HOLD_MS = 1_400L;
     static final long REFRESH_UNCHANGED_HOLD_MS = 2_400L;
     static final String AUTO_PUSH_NO_REFRESH_HINT = "该品牌官方卡片自动推送更新（可左滑查看官方原卡）";
+    static final String REFRESH_PENDING_CONFIRM_HINT = WidgetReadBackJudge.PENDING_CONFIRM_PROMPT;
     static final String REFRESH_UNCHANGED_TIMEOUT_HINT = "官方卡片暂未返回新数据（可左滑查看官方卡片状态）";
     private static final Pattern LYNK_PLACEHOLDER_PATTERN = Pattern.compile("^功能[1-4]$");
 
@@ -89,6 +90,7 @@ final class PhoneCockpitCard extends LinearLayout {
         IDLE,
         REFRESHING,
         UPDATED,
+        PENDING_CONFIRM,
         UNCHANGED
     }
 
@@ -537,6 +539,8 @@ final class PhoneCockpitCard extends LinearLayout {
         return switch (active) {
             case REFRESHING -> new RefreshCapsuleSpec("刷新中…", RefreshGlyphMode.SPINNING, true, false);
             case UPDATED -> new RefreshCapsuleSpec("已更新", RefreshGlyphMode.CHECKMARK, true, false);
+            case PENDING_CONFIRM -> new RefreshCapsuleSpec(
+                    WidgetReadBackJudge.PENDING_CONFIRM_PROMPT, RefreshGlyphMode.REFRESH_STATIC, true, false);
             case UNCHANGED -> new RefreshCapsuleSpec("暂未更新", RefreshGlyphMode.REFRESH_STATIC, false, true);
             case IDLE -> {
                 String compact = compactCapsuleTimeText(updatedText);
@@ -613,44 +617,64 @@ final class PhoneCockpitCard extends LinearLayout {
             long currentRevision,
             String callbackState,
             boolean officialFailureRollback) {
+        return evaluateRefreshCompletion(
+                baseline, currentScope, currentReading, currentControls,
+                currentRevision, callbackState, officialFailureRollback, false);
+    }
+
+    static RefreshState evaluateRefreshCompletion(
+            RefreshBaseline baseline,
+            String currentScope,
+            VehicleStatus currentReading,
+            Map<CarAction, BrandAdapter.Control> currentControls,
+            long currentRevision,
+            String callbackState,
+            boolean officialFailureRollback,
+            boolean periodicRedrawNoise) {
         if (baseline == null || officialFailureRollback) {
             return RefreshState.UNCHANGED;
         }
-        if (!Objects.equals(baseline.vehicleScope(), currentScope == null ? "" : currentScope)) {
+        String safeBaseScope = baseline.vehicleScope() == null ? "" : baseline.vehicleScope();
+        String safeCurrentScope = currentScope == null ? "" : currentScope;
+        if (!Objects.equals(safeBaseScope, safeCurrentScope)) {
             return RefreshState.IDLE;
         }
         VehicleStatus st = currentReading == null ? VehicleStatus.EMPTY : currentReading;
-        if (st.updatedAt() > baseline.updatedAt()) {
-            return RefreshState.UPDATED;
-        }
         String currentLabel = st.updatedLabel() == null ? "" : compactCapsuleTimeText(st.updatedLabel());
-        if (!currentLabel.isEmpty()
-                && !"刷新车况".equals(currentLabel)
-                && !"已缓存".equals(currentLabel)
-                && !currentLabel.equals(baseline.normalizedLabel())) {
-            return RefreshState.UPDATED;
-        }
-        if (hasAnyLoadingControl(currentControls)) {
-            // Intermediate widget loading frame (e.g. control tiles showing "同步中"): do not treat
-            // off->loading slot transitions as settled vehicle data unless core telemetry changed.
-            String baseFull = baseline.telemetrySignature() == null ? "" : baseline.telemetrySignature();
-            int sep = baseFull.indexOf(';');
-            String baseCore = sep >= 0 ? baseFull.substring(0, sep) : baseFull;
-            if (!baseCore.isEmpty() && !Objects.equals(buildVehicleCoreSignature(st), baseCore)) {
-                return RefreshState.UPDATED;
-            }
-            return RefreshState.UNCHANGED;
-        }
-        String currentSig = buildTelemetrySignature(st, currentControls);
-        if (!Objects.equals(currentSig, baseline.telemetrySignature())) {
-            return RefreshState.UPDATED;
-        }
-        if ("refreshed".equals(callbackState)
-                && currentRevision > baseline.widgetRevision()
-                && st.updatedAt() > 0L) {
-            return RefreshState.UPDATED;
-        }
-        return RefreshState.UNCHANGED;
+        String baseFull = baseline.telemetrySignature() == null ? "" : baseline.telemetrySignature();
+        int sep = baseFull.indexOf(';');
+        String baseCore = sep >= 0 ? baseFull.substring(0, sep) : baseFull;
+        String baseControls = sep >= 0 ? baseFull.substring(sep + 1) : "";
+        String currentCore = buildVehicleCoreSignature(st);
+        String currentControlsSig = WidgetReadBackJudge.buildSettledControlsSignature(currentControls);
+        boolean loadingSlots = hasAnyLoadingControl(currentControls);
+        boolean passiveMidFlight = callbackState == null || callbackState.isEmpty();
+
+        WidgetReadBackJudge.Verdict verdict = WidgetReadBackJudge.evaluateRefresh(
+                safeBaseScope,
+                safeCurrentScope,
+                baseline.widgetRevision(),
+                currentRevision,
+                baseline.updatedAt(),
+                st.updatedAt(),
+                st.updatedAt() > 0L,
+                baseline.normalizedLabel(),
+                currentLabel,
+                baseCore,
+                currentCore,
+                baseControls,
+                currentControlsSig,
+                loadingSlots,
+                passiveMidFlight,
+                false,
+                periodicRedrawNoise,
+                false);
+        return switch (verdict) {
+            case VEHICLE_MISMATCH -> RefreshState.IDLE;
+            case TARGET_MATCHED, REFRESHED_CONTENT_CHANGED -> RefreshState.UPDATED;
+            case REDRAWN_PENDING_CONFIRM -> RefreshState.PENDING_CONFIRM;
+            case OFFICIAL_FAILURE, NO_UPDATE -> RefreshState.UNCHANGED;
+        };
     }
 
     /**
@@ -1108,7 +1132,7 @@ final class PhoneCockpitCard extends LinearLayout {
         };
     }
 
-    private static ControlDirection resolveEffectiveDirection(BrandAdapter.Control ctrl) {
+    static ControlDirection resolveEffectiveDirection(BrandAdapter.Control ctrl) {
         if (ctrl == null) return null;
         if (ctrl.wearDirection() != null) return ctrl.wearDirection();
         return ctrl.target() == null ? null : ctrl.target().direction();
@@ -3064,8 +3088,10 @@ final class PhoneCockpitCard extends LinearLayout {
         VehicleStatus currentReading = app == null ? VehicleStatus.EMPTY : app.currentVehicleReading();
         Map<CarAction, BrandAdapter.Control> controls = app == null ? lastRenderedControls : app.resolveLiveControlsSnapshot();
         long revision = resolvePrimaryWidgetRevision(app);
+        boolean periodicRedrawNoise = app != null && app.brand != null && app.brand.hasPeriodicRedrawNoise();
         RefreshState next = evaluateRefreshCompletion(
-                baseline, scope, currentReading, controls, revision, callbackState, officialFailureRollback);
+                baseline, scope, currentReading, controls, revision,
+                callbackState, officialFailureRollback, periodicRedrawNoise);
         applyTerminalRefreshState(next);
         return next;
     }
@@ -3123,6 +3149,14 @@ final class PhoneCockpitCard extends LinearLayout {
             long holdMs = suppressInlineRefreshFeedback
                     ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
                     : REFRESH_UPDATED_HOLD_MS;
+            postDelayed(refreshResetToIdleTask, holdMs);
+        } else if (terminal == RefreshState.PENDING_CONFIRM) {
+            this.refreshState = RefreshState.PENDING_CONFIRM;
+            syncRefreshCapsuleVisuals(activePalette);
+            onRefreshStateChanged.accept(this.refreshState);
+            long holdMs = suppressInlineRefreshFeedback
+                    ? CockpitPullRefreshPolicy.RESULT_HOLD_MS
+                    : REFRESH_UNCHANGED_HOLD_MS;
             postDelayed(refreshResetToIdleTask, holdMs);
         } else if (terminal == RefreshState.UNCHANGED) {
             this.refreshState = RefreshState.UNCHANGED;

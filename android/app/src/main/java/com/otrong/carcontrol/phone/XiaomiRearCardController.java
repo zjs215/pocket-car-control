@@ -447,7 +447,10 @@ final class XiaomiRearCardController {
         showTransientFeedback("正在请求刷新车况…");
         app.actions.refresh((state, note) -> {
             if ("refreshed".equals(state)) {
-                showTransientFeedback("车况已刷新");
+                showTransientFeedback(
+                        WidgetReadBackJudge.PENDING_CONFIRM_PROMPT.equals(note)
+                                ? WidgetReadBackJudge.PENDING_CONFIRM_PROMPT
+                                : "车况已刷新");
             } else if (note != null && !note.trim().isEmpty()) {
                 showTransientFeedback(note.trim());
             } else {

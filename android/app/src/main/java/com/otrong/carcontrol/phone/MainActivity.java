@@ -4394,6 +4394,10 @@ public final class MainActivity extends Activity {
             updateScreen();
             if ("phone_confirm".equals(state) || ("blocked".equals(state) && note != null && !note.isEmpty())) {
                 toast(note);
+            } else if (outcome == PhoneCockpitCard.RefreshState.PENDING_CONFIRM
+                    && !CockpitPullRefreshPolicy.shouldSuppressPendingConfirmToast(
+                            outcome, suppressedByPull, officialFailure)) {
+                toast(PhoneCockpitCard.REFRESH_PENDING_CONFIRM_HINT);
             } else if (outcome == PhoneCockpitCard.RefreshState.UNCHANGED
                     && !CockpitPullRefreshPolicy.shouldSuppressUnchangedToast(
                             outcome, suppressedByPull, officialFailure)) {

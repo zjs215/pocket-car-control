@@ -25,7 +25,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                  OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
                  int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
                  String changeNotes, String payloadSha256, VehicleType vehicleType,
-                 boolean contentDescriptionFallback) {
+                 boolean contentDescriptionFallback, boolean periodicRedrawNoise) {
     static final String VEHICLE_IMAGE_NONE = "none";
     static final String TIME_POLICY_WIDGET = "widget";
     static final String TIME_POLICY_HOST_OBSERVED = "host_observed";
@@ -86,7 +86,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
                 motion, time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR, false);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, VehicleType.CAR, false, false);
     }
 
     BrandPack(String id, String name, int version, String packageName, String provider,
@@ -103,7 +103,26 @@ record BrandPack(String id, String name, int version, String packageName, String
                 login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
                 fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
                 motion, time, times, hostObservedTime, owner, controls, ownerButtons,
-                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, vehicleType, false);
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256, vehicleType, false, false);
+    }
+
+    BrandPack(String id, String name, int version, String packageName, String provider,
+              long officialVersion, String certificate, String layout, String vehicleName, List<String> vehicleImages,
+              String login, String noCar, List<String> noCars, String total, String totalUnit, String totalLabel,
+              String electric, List<String> electrics, String battery, List<String> batteries, List<String> electricBars,
+              String fuel, List<String> fuels, String fuelPercentField, List<String> fuelPercentFields,
+              String deputyFuel, List<String> fuelBars, String charge, List<String> charges,
+              String motion, String time, List<String> times, boolean hostObservedTime,
+              OwnerLayout owner, LiAuto.Profile controls, OwnerButtons ownerButtons,
+              int minPhoneVersionCode, String officialVersionName, BrandIcon icon, BrandIcon darkIcon,
+              String changeNotes, String payloadSha256, VehicleType vehicleType,
+              boolean contentDescriptionFallback) {
+        this(id, name, version, packageName, provider, officialVersion, certificate, layout, vehicleName, vehicleImages,
+                login, noCar, noCars, total, totalUnit, totalLabel, electric, electrics, battery, batteries, electricBars,
+                fuel, fuels, fuelPercentField, fuelPercentFields, deputyFuel, fuelBars, charge, charges,
+                motion, time, times, hostObservedTime, owner, controls, ownerButtons,
+                minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, payloadSha256,
+                vehicleType, contentDescriptionFallback, false);
     }
 
     boolean isTwoWheel() {
@@ -292,6 +311,21 @@ record BrandPack(String id, String name, int version, String packageName, String
             }
             contentDescriptionFallback = flag;
         }
+        boolean periodicRedrawNoise = controls != null && controls.periodicRedrawNoise();
+        if (fields.has("periodicRedrawNoise")) {
+            Object rawPeriodic = fields.get("periodicRedrawNoise");
+            if (!(rawPeriodic instanceof Boolean flag)) {
+                throw new JSONException("无效字段 periodicRedrawNoise");
+            }
+            periodicRedrawNoise = periodicRedrawNoise || flag;
+        }
+        if (value.has("periodicRedrawNoise")) {
+            Object rawTopPeriodic = value.get("periodicRedrawNoise");
+            if (!(rawTopPeriodic instanceof Boolean flag)) {
+                throw new JSONException("无效字段 periodicRedrawNoise");
+            }
+            periodicRedrawNoise = periodicRedrawNoise || flag;
+        }
         return new BrandPack(id, field(value, "name", "[^\\p{C}]{1,24}"), version, packageName,
                 field(value, "provider", "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"),
                 value.getLong("officialVersion"), field(value, "certificate", "[a-f0-9]{64}"), resource(value, "layout"),
@@ -301,7 +335,7 @@ record BrandPack(String id, String name, int version, String packageName, String
                 deputyFuel, fuelBars, charges.isEmpty() ? "" : charges.get(0), charges,
                 resource(fields, "motion"), time, times, hostObservedTime, owner, controls, ownerButtons,
                 minPhoneVersionCode, officialVersionName, icon, darkIcon, changeNotes, normalizedDigest,
-                vehicleType, contentDescriptionFallback);
+                vehicleType, contentDescriptionFallback, periodicRedrawNoise);
     }
 
     private static void validateTwoWheelActionRestrictions(

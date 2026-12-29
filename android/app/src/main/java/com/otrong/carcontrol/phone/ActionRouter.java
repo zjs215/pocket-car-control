@@ -235,6 +235,7 @@ final class ActionRouter {
         final long galaxySession;
         final long manualSequence;
         final long preOfficialUpdatedAtMs;
+        final String preCoreSignature;
         final long diagTraceId;
         final ControlReceipts.Entry receipt;
         boolean sharedConfirmation;
@@ -242,6 +243,32 @@ final class ActionRouter {
         boolean sawNonFailureDetail;
         String observedOfficialFailure = "";
         ReadBackVerdict readBackVerdict = ReadBackVerdict.NO_UPDATE;
+        WidgetReadBackJudge.Verdict unifiedVerdict = WidgetReadBackJudge.Verdict.NO_UPDATE;
+
+        void applyUnifiedVerdict(WidgetReadBackJudge.Verdict next) {
+            if (next == null) return;
+            if (next == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.VEHICLE_MISMATCH;
+                return;
+            }
+            if (next == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
+                return;
+            }
+            if (this.unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                return;
+            }
+            if (next == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            } else if (next == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                    && this.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                this.unifiedVerdict = next;
+                this.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            }
+        }
 
         PendingControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
             this.dispatch = dispatch;
@@ -254,7 +281,9 @@ final class ActionRouter {
             this.exclusive = exclusive;
             this.clicked = clicked;
             this.sawNonFailureDetail = extractOfficialControlFailure(dispatch.initialDetail()).isEmpty();
-            this.preOfficialUpdatedAtMs = app.widgets == null ? 0L : app.widgets.read().updatedAt();
+            VehicleStatus preReading = app.widgets == null ? VehicleStatus.EMPTY : app.widgets.read();
+            this.preOfficialUpdatedAtMs = preReading.updatedAt();
+            this.preCoreSignature = WidgetReadBackJudge.buildSettledCoreSignature(preReading, dispatch.initialDetail());
             this.diagTraceId = beginControlMicroTrace(dispatch, clicked);
             String vehicle = dispatch.vehicleId();
             if (vehicle == null || vehicle.isBlank()) vehicle = app.activeVehicleId();
@@ -659,42 +688,18 @@ final class ActionRouter {
                 for (PendingControl flight : flights) {
                     Dispatch sent = flight.dispatch;
                     if (sent.cardId() != id) continue;
-                    if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
-                        if (lynkLockReadBack(sent)) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                    } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
-                        if (genericLockReadBack(sent)
-                                || (app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS
-                                && separateProximityLockReadBack(sent, activeVehId, liveReading))) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                    } else {
-                        ReadBackVerdict verdict = evaluateReadBack(
-                                current.get(sent.action()),
-                                sent,
-                                activeVehId,
-                                liveReading.updatedAt(),
-                                liveReading.motion(),
-                                app.widgets.hasValidReading(sent.cardId()));
-                        if (verdict == ReadBackVerdict.VEHICLE_MISMATCH) {
-                            inFlight.remove(flight.function, flight);
-                            flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
-                            main.removeCallbacks(flight.timeout);
-                            continue;
-                        }
-                        if (verdict == ReadBackVerdict.VERIFIED_TARGET_STATE) {
-                            flight.readBackVerdict = ReadBackVerdict.VERIFIED_TARGET_STATE;
-                            finishControlObservation(flight, true);
-                            continue;
-                        }
-                        if (verdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY) {
-                            flight.readBackVerdict = ReadBackVerdict.REFRESHED_PENDING_VERIFY;
-                        }
+                    WidgetReadBackJudge.Verdict verdict = evaluateLiveFlightReadBack(
+                            flight, current, liveReading, activeVehId);
+                    if (verdict == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                        inFlight.remove(flight.function, flight);
+                        flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
+                        main.removeCallbacks(flight.timeout);
+                        continue;
+                    }
+                    flight.applyUnifiedVerdict(verdict);
+                    if (verdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED) {
+                        finishControlObservation(flight, true);
+                        continue;
                     }
                     if (flight.clicked) {
                         String currentDetail = liveReading.motion();
@@ -1128,6 +1133,14 @@ final class ActionRouter {
     static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard,
                                           boolean bypassMissingRefreshButton, boolean minutePrecision,
                                           long previousTime, long updatedAt, long ageMs, long elapsedMs) {
+        return canAcceptRefreshResult(state, canUseCachedCard, bypassMissingRefreshButton,
+                minutePrecision, false, previousTime, updatedAt, ageMs, elapsedMs);
+    }
+
+    static boolean canAcceptRefreshResult(String state, boolean canUseCachedCard,
+                                          boolean bypassMissingRefreshButton, boolean minutePrecision,
+                                          boolean contentChanged,
+                                          long previousTime, long updatedAt, long ageMs, long elapsedMs) {
         if (elapsedMs < 0L || elapsedMs > REFRESH_CALLBACK_LIMIT_MS) return false;
         boolean cachedFreshCard = "cached".equals(state) && canUseCachedCard;
         boolean allowStaleWithoutRefreshButton = cachedFreshCard && bypassMissingRefreshButton;
@@ -1137,7 +1150,7 @@ final class ActionRouter {
         }
         if (updatedAt <= 0L || updatedAt < previousTime) return false;
         if (!"refreshed".equals(state) && !cachedFreshCard) return false;
-        boolean sameTimeAllowed = minutePrecision || cachedFreshCard;
+        boolean sameTimeAllowed = minutePrecision || contentChanged || cachedFreshCard;
         return updatedAt > previousTime || sameTimeAllowed;
     }
 
@@ -1172,7 +1185,9 @@ final class ActionRouter {
         String vehicle = hasVehicleName ? widgets.liVehicle() : "";
         CarImage.Packaged beforeImage = hasVehicleName ? null : widgets.carImage();
         String beforeImageHash = beforeImage == null ? "" : beforeImage.hash();
-        long previousTime = widgets.read().updatedAt();
+        VehicleStatus beforeReading = widgets.read();
+        long previousTime = beforeReading.updatedAt();
+        String beforeCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(beforeReading, "");
         long started = SystemClock.elapsedRealtime();
         widgets.refresh((state, note) -> {
             var reading = widgets.read();
@@ -1182,10 +1197,13 @@ final class ActionRouter {
             boolean bypassMissingRefresh = app.brand.controls != null && widgets.canBypassMissingRefreshButton();
             boolean minutePrecision = (app.brand.controls != null && app.brand.controls.minutePrecision())
                     || BrandPack.hasRelativeTimestampPrecision(reading.updatedLabel());
+            String afterCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, beforeReading.motion());
+            boolean contentChanged = !beforeCoreSig.equals(afterCoreSig)
+                    || WidgetReadBackJudge.CONTENT_REFRESHED_NOTE.equals(note);
             if (generation != liGeneration || !entryReady.getAsBoolean() || !app.isArmed()
                     || widgets != app.widgets || card != widgets.primary()
                     || !canAcceptRefreshResult(state, canUseCached, bypassMissingRefresh, minutePrecision,
-                            previousTime, reading.updatedAt(), age, elapsed)) {
+                            contentChanged, previousTime, reading.updatedAt(), age, elapsed)) {
                 result.accept("blocked", refreshFailureMessage(brandName, state, elapsed, age));
                 return;
             }
@@ -3660,12 +3678,40 @@ final class ActionRouter {
         if (confirming) confirmationCandidates(finished.cardId());
         if (!inFlight.remove(pending.function, pending)) return;
         main.removeCallbacks(pending.timeout);
-        completeControlMicroTrace(pending, confirming, widgetUpdated, timedOut);
+        if (!confirming
+                && pending.observedOfficialFailure.isEmpty()
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                && app != null
+                && app.widgets != null) {
+            Map<CarAction, BrandAdapter.Control> latestControls;
+            try {
+                latestControls = app.activeBrand().resolve();
+            } catch (RuntimeException unavailable) {
+                latestControls = Map.of();
+            }
+            VehicleStatus latestReading = app.widgets.read();
+            WidgetReadBackJudge.Verdict finalVerdict = evaluateLiveFlightReadBack(
+                    pending, latestControls, latestReading, app.activeVehicleId());
+            if (finalVerdict != WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
+                pending.applyUnifiedVerdict(finalVerdict);
+            }
+        }
+        boolean effectiveWidgetUpdated = widgetUpdated
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
+                || pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM;
+        boolean effectiveTimedOut = timedOut
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.TARGET_MATCHED
+                && pending.unifiedVerdict != WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED;
+        completeControlMicroTrace(pending, confirming, effectiveWidgetUpdated, effectiveTimedOut);
         if (!confirming || pending.confirmationSubmitted || pending.sharedConfirmation) {
-            pending.receipt.finish(ControlReceipts.outcome(confirming, pending.confirmationSubmitted,
+            pending.receipt.finish(ControlReceipts.outcomeForVerdict(
+                    confirming,
+                    pending.confirmationSubmitted,
                     !pending.observedOfficialFailure.isEmpty(),
-                    pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE,
-                    widgetUpdated, timedOut));
+                    pending.unifiedVerdict,
+                    effectiveWidgetUpdated,
+                    effectiveTimedOut));
         }
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
@@ -3783,7 +3829,12 @@ final class ActionRouter {
             else app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, note);
         } else if (voice != null
                 && (timedOut || pending.readBackVerdict == ReadBackVerdict.REFRESHED_PENDING_VERIFY)) {
-            app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, "已转交，结果待核对");
+            String voicePendingNote = pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED
+                    ? WidgetReadBackJudge.CONTENT_REFRESHED_NOTE
+                    : (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM
+                            ? WidgetReadBackJudge.PENDING_CONFIRM_PROMPT
+                            : "已转交，结果待核对");
+            app.reportMiHomeControl(voice.title(), ControlStage.DISPATCHED, voicePendingNote);
         } else if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
             if (!lynkObservationCurrent(pending)) return;
             if (lynkLockReadBack(finished)) reportLynkReadBack(finished);
@@ -3881,6 +3932,14 @@ final class ActionRouter {
                 app.changed();
             }
         } else {
+            if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REFRESHED_CONTENT_CHANGED) {
+                app.setResult(WidgetReadBackJudge.CONTENT_REFRESHED_NOTE);
+                return;
+            }
+            if (pending.unifiedVerdict == WidgetReadBackJudge.Verdict.REDRAWN_PENDING_CONFIRM) {
+                app.setResult(WidgetReadBackJudge.PENDING_CONFIRM_PROMPT);
+                return;
+            }
             if (timedOut) {
                 String weakWifi = NetworkSuppressionGate.weakWifiHint(app, app.networkSuppressionMinDbm());
                 if (!weakWifi.isEmpty()) {
@@ -3941,37 +4000,20 @@ final class ActionRouter {
                                                      boolean hasValidReading,
                                                      boolean cardLoading) {
         if (dispatched == null || !hasValidReading || cardLoading) return false;
-        if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) return false;
-        boolean revisionAdvanced = currentRevision > dispatched.widgetRevision();
-        boolean readingAdvanced = currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
-        if (!revisionAdvanced && !readingAdvanced) return false;
-        if (dispatched.initialReadingUpdatedAt() > 0L
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt()) {
-            return false;
-        }
-        if (!extractOfficialControlFailure(currentMotionText).isEmpty()) return false;
-        ControlDirection desired = resolveLockOrUnlockDirection(
-                dispatched.action(),
-                dispatched.phoneLockDirection(),
-                dispatched.targetDirection(),
-                GenericKeyEligibility.LockMode.SEPARATE_BUTTONS);
-        if (desired != ControlDirection.LOCK && desired != ControlDirection.UNLOCK) return false;
-        Boolean preLocked = parseExplicitMotionLockState(dispatched.initialDetail());
-        Boolean postLocked = parseExplicitMotionLockState(currentMotionText);
-        if (desired == ControlDirection.UNLOCK) {
-            return Boolean.FALSE.equals(postLocked)
-                    && (!Boolean.FALSE.equals(preLocked) || readingAdvanced);
-        }
-        if (Boolean.TRUE.equals(postLocked)) {
-            return !Boolean.TRUE.equals(preLocked) || readingAdvanced;
-        }
-        // Brands such as GWM display an explicit unlocked banner ("车辆已解锁") while unlocked
-        // and clear motion text to "" on a newer valid non-loading frame once locking succeeds.
-        return revisionAdvanced
-                && Boolean.FALSE.equals(preLocked)
-                && (currentMotionText == null || currentMotionText.trim().isEmpty());
+        return WidgetReadBackJudge.evaluateControl(
+                dispatched,
+                currentVehicleId,
+                null,
+                currentRevision,
+                currentReadingUpdatedAt,
+                "",
+                "",
+                currentMotionText,
+                hasValidReading,
+                cardLoading,
+                false,
+                true,
+                false) == WidgetReadBackJudge.Verdict.TARGET_MATCHED;
     }
 
     static boolean shouldRollBackSeparateLockStillExplicitlyUnlocked(
@@ -4005,15 +4047,60 @@ final class ActionRouter {
     }
 
     private static Boolean parseExplicitMotionLockState(String motion) {
-        if (motion == null || motion.isEmpty()) return null;
-        if (motion.contains("未锁") || motion.contains("未上锁")
-                || motion.contains("未闭锁") || motion.contains("已解锁")) {
-            return Boolean.FALSE;
+        return WidgetReadBackJudge.parseExplicitMotionLockState(motion);
+    }
+
+    private WidgetReadBackJudge.Verdict evaluateLiveFlightReadBack(
+            PendingControl flight,
+            Map<CarAction, BrandAdapter.Control> currentControls,
+            VehicleStatus liveReading,
+            String activeVehicleId) {
+        Dispatch sent = flight.dispatch;
+        VehicleStatus reading = liveReading == null ? VehicleStatus.EMPTY : liveReading;
+        BrandAdapter.Control updated = currentControls == null ? null : currentControls.get(sent.action());
+        GalaxyWidgets.Card card = app.widgets == null ? null : app.widgets.primary();
+        long currentCardRev = (card != null && card.id == sent.cardId())
+                ? app.widgets.revision(card)
+                : -1L;
+        boolean hasValidReading = app.widgets != null && app.widgets.hasValidReading(sent.cardId());
+        boolean cardLoading = app.widgets != null && app.widgets.isLoadingPrimaryCard();
+        boolean slotLoading = updated != null && "loading".equals(updated.slotState());
+        boolean periodicRedrawNoise = app.brand != null && app.brand.hasPeriodicRedrawNoise();
+        String currentCoreSig = WidgetReadBackJudge.buildSettledCoreSignature(reading, sent.initialDetail());
+
+        boolean separateMode = false;
+        boolean externalConfirmed = false;
+        if (sent.entry() == LegacyEntry.LYNK_PROXIMITY) {
+            externalConfirmed = lynkLockReadBack(sent);
+        } else if (sent.entry() == LegacyEntry.GENERIC_PROXIMITY) {
+            separateMode = app.genericKey.lockMode() == GenericKeyEligibility.LockMode.SEPARATE_BUTTONS;
+            if (!separateMode) {
+                externalConfirmed = genericLockReadBack(sent);
+            }
+        } else if (app.brand == BrandConfig.GALAXY && sent.phoneLockDirection() != null && app.isArmed()) {
+            BrandAdapter.Target observed = app.widgets.checkGalaxyPhoneLock(System.currentTimeMillis()).target();
+            externalConfirmed = observed != null
+                    && observed.cardId() == sent.cardId()
+                    && observed.slot().equals(sent.slot())
+                    && currentCardRev > sent.widgetRevision()
+                    && observed.direction() != null
+                    && observed.direction() != sent.phoneLockDirection();
         }
-        if (motion.contains("已锁") || motion.contains("已上锁") || motion.contains("已闭锁")) {
-            return Boolean.TRUE;
-        }
-        return null;
+
+        return WidgetReadBackJudge.evaluateControl(
+                sent,
+                activeVehicleId,
+                updated,
+                currentCardRev,
+                reading.updatedAt(),
+                flight.preCoreSignature,
+                currentCoreSig,
+                reading.motion(),
+                hasValidReading,
+                cardLoading || slotLoading,
+                externalConfirmed,
+                separateMode,
+                periodicRedrawNoise);
     }
 
     static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
@@ -4022,6 +4109,17 @@ final class ActionRouter {
                                             long currentReadingUpdatedAt,
                                             String currentMotionText,
                                             boolean hasValidReading) {
+        return evaluateReadBack(updated, dispatched, currentVehicleId,
+                currentReadingUpdatedAt, currentMotionText, hasValidReading, false);
+    }
+
+    static ReadBackVerdict evaluateReadBack(BrandAdapter.Control updated,
+                                            Dispatch dispatched,
+                                            String currentVehicleId,
+                                            long currentReadingUpdatedAt,
+                                            String currentMotionText,
+                                            boolean hasValidReading,
+                                            boolean periodicRedrawNoise) {
         if (dispatched == null) return ReadBackVerdict.NO_UPDATE;
         if (!LockedActionQueue.vehicleMatches(dispatched.vehicleId(), currentVehicleId)) {
             return ReadBackVerdict.VEHICLE_MISMATCH;
@@ -4033,41 +4131,26 @@ final class ActionRouter {
                 || !target.slot().equals(dispatched.slot())) {
             return ReadBackVerdict.NO_UPDATE;
         }
-        boolean revisionAdvanced = target.revision() > dispatched.widgetRevision();
-        boolean slotKeyChanged = !target.key().equals(dispatched.targetKey());
-        boolean readingAdvanced = hasValidReading
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt > dispatched.initialReadingUpdatedAt();
-        if (!slotKeyChanged && !readingAdvanced && !revisionAdvanced) {
-            return ReadBackVerdict.NO_UPDATE;
-        }
-        boolean timestampRegressed = hasValidReading
-                && dispatched.initialReadingUpdatedAt() > 0L
-                && currentReadingUpdatedAt > 0L
-                && currentReadingUpdatedAt < dispatched.initialReadingUpdatedAt();
-        if (timestampRegressed) {
-            return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
-        }
-        // 1. Stateful single-button toggle: verify actual direction flip (not merely icon/title loading redraw).
-        if (dispatched.targetDirection() != null
-                && !updated.statelessTap()
-                && target.direction() != null
-                && target.direction() != dispatched.targetDirection()) {
-            return ReadBackVerdict.VERIFIED_TARGET_STATE;
-        }
-        // 2. Dedicated separate lock/unlock buttons: verify fresh reading motion explicitly matches target.
-        if (readingAdvanced && (dispatched.action() == CarAction.LOCK || dispatched.action() == CarAction.UNLOCK)) {
-            ControlDirection desired = dispatched.action() == CarAction.UNLOCK
-                    ? ControlDirection.UNLOCK : dispatched.targetDirection();
-            Boolean locked = parseExplicitMotionLockState(currentMotionText);
-            if (desired == ControlDirection.LOCK && Boolean.TRUE.equals(locked)) {
-                return ReadBackVerdict.VERIFIED_TARGET_STATE;
-            }
-            if (desired == ControlDirection.UNLOCK && Boolean.FALSE.equals(locked)) {
-                return ReadBackVerdict.VERIFIED_TARGET_STATE;
-            }
-        }
-        return ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+        WidgetReadBackJudge.Verdict verdict = WidgetReadBackJudge.evaluateControl(
+                dispatched,
+                currentVehicleId,
+                updated,
+                target.revision(),
+                currentReadingUpdatedAt,
+                "",
+                "",
+                currentMotionText,
+                hasValidReading,
+                false,
+                false,
+                false,
+                periodicRedrawNoise);
+        return switch (verdict) {
+            case VEHICLE_MISMATCH -> ReadBackVerdict.VEHICLE_MISMATCH;
+            case TARGET_MATCHED -> ReadBackVerdict.VERIFIED_TARGET_STATE;
+            case REFRESHED_CONTENT_CHANGED, REDRAWN_PENDING_CONFIRM -> ReadBackVerdict.REFRESHED_PENDING_VERIFY;
+            case OFFICIAL_FAILURE, NO_UPDATE -> ReadBackVerdict.NO_UPDATE;
+        };
     }
 
     private void receipt(WearTransport.Session session, BandMessage request, String state, String note) {
