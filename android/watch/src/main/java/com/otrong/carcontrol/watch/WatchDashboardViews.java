@@ -649,8 +649,8 @@ final class WatchDashboardViews {
         electricText.setContentDescription("纯电续航 " + energy.electric());
         fuelText.setText(energy.fuel());
         fuelText.setContentDescription("燃油续航 " + energy.fuel());
-        updateBar(electricFill, WatchProtocol.validPercent(vehicle, "electricPercent"));
-        updateBar(fuelFill, WatchProtocol.validPercent(vehicle, "fuelPercent"));
+        updateBar(electricFill, WatchProtocol.resolveElectricBarPercent(vehicle, dial, twoWheel));
+        updateBar(fuelFill, WatchProtocol.resolveFuelBarPercent(vehicle, twoWheel));
         String motion = vehicle == null ? "" : vehicle.optString("motion").trim();
         boolean hideBenignMotion = WatchProtocol.dialMinimalMeta(dial) && !WatchProtocol.isAlertMotion(motion);
         String nextMotion = hideBenignMotion || (optionalStatusBrand && blankMotion(motion))

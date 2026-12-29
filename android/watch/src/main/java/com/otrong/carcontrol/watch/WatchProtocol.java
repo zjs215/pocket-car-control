@@ -879,6 +879,35 @@ final class WatchProtocol {
         return value >= 0 && value <= 100 ? value : -1;
     }
 
+    static int estimateRangeGaugePercent(int km, float referenceSpanKm) {
+        if (km < 0) return -1;
+        if (km == 0) return 0;
+        float span = Math.max((float) km, referenceSpanKm);
+        return Math.max(1, Math.min(100, Math.round(km * 100f / span)));
+    }
+
+    static int resolveElectricBarPercent(JSONObject vehicle, JSONObject dial, boolean twoWheel) {
+        int pct = validPercent(vehicle, "electricPercent");
+        if (pct >= 0) return pct;
+        int km = (vehicle != null && vehicle.has("electricKm") && !vehicle.isNull("electricKm"))
+                ? vehicle.optInt("electricKm", -1)
+                : -1;
+        if (km < 0 && dial != null && dial.has("evKm") && !dial.isNull("evKm")) {
+            km = dial.optInt("evKm", -1);
+        }
+        return estimateRangeGaugePercent(km, twoWheel ? 100f : 500f);
+    }
+
+    static int resolveFuelBarPercent(JSONObject vehicle, boolean twoWheel) {
+        if (twoWheel) return -1;
+        int pct = validPercent(vehicle, "fuelPercent");
+        if (pct >= 0) return pct;
+        int km = (vehicle != null && vehicle.has("fuelKm") && !vehicle.isNull("fuelKm"))
+                ? vehicle.optInt("fuelKm", -1)
+                : -1;
+        return estimateRangeGaugePercent(km, 800f);
+    }
+
     private static final String MISSING_ENERGY = "— km";
 
     record EnergyBreakdown(String electric, String fuel) {

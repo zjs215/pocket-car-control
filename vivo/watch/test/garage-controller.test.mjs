@@ -1900,3 +1900,46 @@ test('BlueOS 12s hello timeout, late same-session hello-reply acceptance, and co
   })
   assert.equal(h.getRender().connectionOnline, false, 'stale hello-reply from prior reset session must stay rejected')
 })
+
+
+test('BlueOS renders estimated fuel progress bar for Deepal km-only fuel reading without fabricating % text', () => {
+  const h = createHarness({ deviceType: 'watch-round' })
+  h.controller.onShow()
+  h.controller.onConnectionChange(true)
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[0].id,
+    type: 'hello-reply',
+    protocol: 1,
+    phoneApp: '1.1.3',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车'
+  })
+  h.controller.onPhoneMessage({
+    v: 1,
+    id: h.outbound[1].id,
+    type: 'reply',
+    status: 'ready',
+    brand: 'DEEPAL',
+    brandName: '深蓝汽车',
+    vehicleName: '深蓝L07',
+    vehicle: {
+      electricKm: 125,
+      electricPercent: 53,
+      fuelKm: 225,
+      motion: '站岗中',
+      updatedAt: 1766950000000,
+      updatedLabel: '15:20'
+    }
+  })
+  const view = h.getRender()
+  assert.equal(view.heroValue, '350')
+  assert.equal(view.energyItems.length, 2)
+  assert.equal(view.energyItems[0].percent, 53)
+  assert.equal(view.energyItems[0].hasBar, true)
+  assert.equal(view.energyItems[1].id, 'fuel')
+  assert.equal(view.energyItems[1].compactValue, '225 km')
+  assert.equal(view.energyItems[1].text, '油 225 km')
+  assert.equal(view.energyItems[1].hasBar, true)
+  assert.equal(view.energyItems[1].percent, 28)
+})

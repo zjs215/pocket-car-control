@@ -291,6 +291,11 @@ test('formatVehicleDisplay honors dial hero elec_pct, evKm preservation, hidden 
   assert.equal(erevNoTotal.heroValue, '705')
   assert.equal(erevNoTotal.heroUnit, 'km')
   assert.equal(erevNoTotal.energyItems.length, 2)
+  assert.equal(erevNoTotal.energyItems[1].id, 'fuel')
+  assert.equal(erevNoTotal.energyItems[1].text, '油 620 km')
+  assert.equal(erevNoTotal.energyItems[1].compactValue, '620 km')
+  assert.equal(erevNoTotal.energyItems[1].hasBar, true)
+  assert.equal(erevNoTotal.energyItems[1].percent, 78)
 
   const iceFuelOnly = formatVehicleDisplay({
     fuelKm: 540,

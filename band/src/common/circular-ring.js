@@ -89,10 +89,10 @@ export function resolveVelaOuterRingSpec(options) {
   } else {
     let evPct = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
       ? clampPct(opts.electricPercent)
-      : null
+      : ((typeof opts.electricBarPercent === 'number' && isFinite(opts.electricBarPercent)) ? clampPct(opts.electricBarPercent) : null)
     let fuelPct = (!twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent))
       ? clampPct(opts.fuelPercent)
-      : null
+      : ((!twoWheel && typeof opts.fuelBarPercent === 'number' && isFinite(opts.fuelBarPercent)) ? clampPct(opts.fuelBarPercent) : null)
     if (evPct === null && opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || ''))) {
       evPct = clampPct(Number(opts.total))
     }

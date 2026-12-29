@@ -245,6 +245,13 @@ function energyReading(km, percent) {
   return { value: '—', unit: '\u00a0km' }
 }
 
+function estimateEnergyBarPercent(km, refSpan) {
+  if (typeof km !== 'number' || !isFinite(km) || km < 0) return null
+  if (km === 0) return 0
+  const span = Math.max(km, refSpan)
+  return Math.max(1, Math.min(100, Math.round((km * 100) / span)))
+}
+
 function totalReading(data, electricPercent, fuelPercent, dial) {
   if (dial && dial.hero === 'elec_pct' && electricPercent !== null) {
     return { value: String(electricPercent), unit: '%' }
@@ -484,6 +491,8 @@ export function createGaragePage(options = {}) {
     fuelUnit: '\u00a0km',
     electricPercent: null,
     fuelPercent: null,
+    electricBarPercent: null,
+    fuelBarPercent: null,
     motion: '等待车况',
     updated: '等待车况',
     emptyLabel: '在手机打开「口袋车控」绑定车辆后即可抬腕控车',
@@ -741,6 +750,8 @@ export function createGaragePage(options = {}) {
         dial: this.dialRingCfg || this.dial,
         electricPercent: this.electricPercent,
         fuelPercent: this.fuelPercent,
+        electricBarPercent: this.electricBarPercent,
+        fuelBarPercent: this.fuelBarPercent,
         total: this.total,
         totalUnit: this.totalUnit,
         motion: this.motion,
@@ -769,6 +780,8 @@ export function createGaragePage(options = {}) {
         dial: this.dialRingCfg,
         electricPercent: this.electricPercent,
         fuelPercent: this.fuelPercent,
+        electricBarPercent: this.electricBarPercent,
+        fuelBarPercent: this.fuelBarPercent,
         total: this.total,
         totalUnit: this.totalUnit,
         motion: this.motion,
@@ -4137,6 +4150,8 @@ export function createGaragePage(options = {}) {
       dial: this.dialRingCfg,
       electricPercent: this.electricPercent,
       fuelPercent: this.fuelPercent,
+      electricBarPercent: this.electricBarPercent,
+      fuelBarPercent: this.fuelBarPercent,
       total: this.total,
       totalUnit: this.totalUnit,
       motion: this.motion,
@@ -4156,6 +4171,16 @@ export function createGaragePage(options = {}) {
     const evKmSource = (typeof data.electricKm === 'number' && data.electricKm >= 0)
       ? data.electricKm
       : (this.dial && typeof this.dial.evKm === 'number' && this.dial.evKm >= 0 ? this.dial.evKm : data.electricKm)
+    const evKmNum = (typeof evKmSource === 'number' && isFinite(evKmSource) && evKmSource >= 0) ? evKmSource : null
+    const fuelKmNum = (this.vehicleType !== 'two_wheel' && typeof data.fuelKm === 'number' && isFinite(data.fuelKm) && data.fuelKm >= 0)
+      ? data.fuelKm
+      : null
+    this.electricBarPercent = this.electricPercent !== null
+      ? this.electricPercent
+      : estimateEnergyBarPercent(evKmNum, this.vehicleType === 'two_wheel' ? 100 : 500)
+    this.fuelBarPercent = this.vehicleType === 'two_wheel'
+      ? null
+      : (this.fuelPercent !== null ? this.fuelPercent : estimateEnergyBarPercent(fuelKmNum, 800))
     const electric = energyReading(evKmSource, this.electricPercent)
     const fuel = energyReading(data.fuelKm, this.fuelPercent)
     this.total = total.value
@@ -4188,10 +4213,10 @@ export function createGaragePage(options = {}) {
     }
     const readings = []
     if (this.electric !== '—') {
-      readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricPercent })
+      readings.push({ id: 'electric', value: this.electric + this.electricUnit, percent: this.electricBarPercent })
     }
     if (this.vehicleType !== 'two_wheel' && this.fuel !== '—') {
-      readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelPercent })
+      readings.push({ id: 'fuel', value: this.fuel + this.fuelUnit, percent: this.fuelBarPercent })
     }
     this.rangeBreakdown = readings
     if (!readings.length) this.showTotalRange = false
