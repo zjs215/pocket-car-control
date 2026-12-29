@@ -39,6 +39,12 @@ final class LedgerSummarySmoke {
                 if (ledger.merge(rows) != rows.size()) throw new AssertionError("fixture size");
                 inserted = size;
                 verify(ledger, MONTH);
+                if (size == 120) {
+                    // January's selected scope must compare with the same scope in December.
+                    for (String scope : new String[]{null, "demo", "", "empty"}) {
+                        verifyComparison(ledger, MONTH.plusMonths(1), scope);
+                    }
+                }
                 if (benchmark) {
                     measurements.append(String.format(Locale.ROOT,
                             "rows=%d home=%.2fms month=%.2fms vehicle=%.2fms%n", size,
@@ -49,6 +55,8 @@ final class LedgerSummarySmoke {
             }
             verify(ledger, MONTH.plusMonths(1));
             verify(ledger, MONTH.plusMonths(2));
+            ledger.delete(entry(2, MONTH.plusMonths(1)).id());
+            verifyComparison(ledger, MONTH.plusMonths(2), "demo");
         } finally {
             SQLiteDatabase.deleteDatabase(database);
         }
@@ -75,6 +83,22 @@ final class LedgerSummarySmoke {
                 || home.allCents() != monthly.all().cents() || home.allCount() != monthly.all().count()
                 || !home.monthShares().equals(full.shares()) || !home.monthChargeKwh().equals(full.chargeKwh())) {
             throw new AssertionError("home and full summary disagree for " + month);
+        }
+    }
+
+    private static void verifyComparison(LedgerStore ledger, YearMonth month, String scope) {
+        var current = ledger.monthSummary(month, scope);
+        var previous = ledger.monthSummary(month.minusMonths(1), scope);
+        var detailed = LedgerAnalytics.analyzeMonth(previous.entries(), 0);
+        if (current.previousMonthCents() != detailed.totalCents()
+                || current.previousCategories().size() != detailed.shares().size()) {
+            throw new AssertionError("incorrect previous month scope");
+        }
+        for (var category : detailed.shares()) {
+            var expected = new LedgerStore.Totals(category.cents(), category.count());
+            if (!expected.equals(current.previousCategories().get(category.category()))) {
+                throw new AssertionError("previous category total or count does not match");
+            }
         }
     }
 

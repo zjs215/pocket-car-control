@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
@@ -89,9 +90,10 @@ final class LedgerScreen {
     private final TextView monthTotal, monthCount, momBadge, allTotal, monthStatus, distributionLabel;
     private final LinearLayout filterBar;
     private final HorizontalScrollView chipScroll;
-    private final TextView filterCaption, filterSubtotal;
+    private final TextView filterCaption, filterSubtotal, filterComparison;
     private final EnumMap<LedgerEntry.Category, LedgerAnalytics.CategoryShare> monthShares =
             new EnumMap<>(LedgerEntry.Category.class);
+    private Map<LedgerEntry.Category, LedgerStore.Totals> previousCategories = Map.of();
     private final LedgerCharts.EnergyBarView monthEnergyBar;
     private final LedgerCharts.SixMonthTrendView trendView;
     private final Button monthSelector;
@@ -378,6 +380,10 @@ final class LedgerScreen {
         filterChips = ui.row();
         chipScroll.addView(filterChips, new HorizontalScrollView.LayoutParams(-2, -2));
         ui.add(scrollContent, chipScroll, 7);
+        filterComparison = ui.text("", 12.5f, LedgerUi.Tone.INK, true);
+        filterComparison.setVisibility(View.GONE);
+        filterComparison.setPaddingRelative(ui.dp(4), 0, ui.dp(4), 0);
+        ui.add(scrollContent, filterComparison, 9);
 
         // Keep the subtotal and reset action in reach even after scrolling past all category chips.
         filterBar = ui.row();
@@ -666,6 +672,8 @@ final class LedgerScreen {
             readyMonth = null;
             monthlyEntries = new ArrayList<>();
             monthShares.clear();
+            previousCategories = Map.of();
+            filterComparison.setVisibility(View.GONE);
             filterBar.setVisibility(View.GONE);
             timelineContainer.removeAllViews();
             if (totalAnimator != null) totalAnimator.cancel();
@@ -687,6 +695,7 @@ final class LedgerScreen {
             if (request != monthRequest) return;
             List<LedgerEntry> entries = summary.entries();
             monthlyEntries = entries;
+            previousCategories = summary.previousCategories();
             assignMonth.setVisibility("".equals(scope) && !entries.isEmpty() ? View.VISIBLE : View.GONE);
             readyMonth = target;
 
@@ -828,11 +837,21 @@ final class LedgerScreen {
     private void showFiltered() {
         if (!selectedMonth.equals(readyMonth)) return;
         filterBar.setVisibility(filter == null ? View.GONE : View.VISIBLE);
+        filterComparison.setVisibility(View.GONE);
         if (filter != null) {
             LedgerAnalytics.CategoryShare subtotal = monthShares.get(filter);
+            long cents = subtotal == null ? 0 : subtotal.cents();
+            int count = subtotal == null ? 0 : subtotal.count();
             filterCaption.setText(ui.activity.getString(R.string.ledger_category_subtotal,
-                    selectedMonth.getMonthValue(), filter.shortLabel(), subtotal == null ? 0 : subtotal.count()));
-            filterSubtotal.setText(money(subtotal == null ? 0 : subtotal.cents()));
+                    selectedMonth.getMonthValue(), filter.shortLabel(), count));
+            filterSubtotal.setText(money(cents));
+            LedgerStore.Totals previous = previousCategories.get(filter);
+            String comparison = LedgerAnalytics.categoryComparison(cents, count,
+                    previous == null ? 0 : previous.cents(), previous == null ? 0 : previous.count());
+            if (!comparison.isEmpty()) {
+                filterComparison.setText(comparison);
+                filterComparison.setVisibility(View.VISIBLE);
+            }
         }
         List<LedgerEntry> visible = new ArrayList<>();
         for (LedgerEntry entry : monthlyEntries) {

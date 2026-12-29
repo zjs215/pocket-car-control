@@ -49,6 +49,7 @@ final class LedgerStore extends SQLiteOpenHelper {
             List<LedgerEntry> entries,
             Totals all,
             long previousMonthCents,
+            Map<LedgerEntry.Category, Totals> previousCategories,
             List<LedgerAnalytics.MonthPoint> trend) {}
 
     LedgerStore(Context context) {
@@ -135,13 +136,20 @@ final class LedgerStore extends SQLiteOpenHelper {
         String startBound = DB_TIME.format(startMonth.atDay(1).atStartOfDay());
         String endBound = DB_TIME.format(month.atEndOfMonth().atTime(23, 59, 59));
         Map<YearMonth, Totals> buckets = new HashMap<>();
+        YearMonth previous = month.minusMonths(1);
+        var previousCategories = new EnumMap<LedgerEntry.Category, Totals>(LedgerEntry.Category.class);
+        // Reuse the trend query. Changing category on the screen needs no further SQLite reads.
         try (Cursor cursor = db.rawQuery(
-                "SELECT substr(recorded_at, 1, 7), COALESCE(SUM(cents), 0), COUNT(*) "
-                        + "FROM expenses WHERE " + scope.where("recorded_at >= ? AND recorded_at <= ?") + " GROUP BY 1",
+                "SELECT substr(recorded_at, 1, 7), COALESCE(SUM(cents), 0), COUNT(*), category "
+                        + "FROM expenses WHERE " + scope.where("recorded_at >= ? AND recorded_at <= ?") + " GROUP BY 1, category",
                 scope.args(startBound, endBound))) {
             while (cursor.moveToNext()) {
                 YearMonth ym = YearMonth.parse(cursor.getString(0));
-                buckets.put(ym, new Totals(cursor.getLong(1), cursor.getInt(2)));
+                Totals subtotal = new Totals(cursor.getLong(1), cursor.getInt(2));
+                buckets.merge(ym, subtotal, (a, b) -> new Totals(a.cents() + b.cents(), a.count() + b.count()));
+                if (ym.equals(previous)) {
+                    previousCategories.put(LedgerEntry.Category.valueOf(cursor.getString(3)), subtotal);
+                }
             }
         }
         List<LedgerAnalytics.MonthPoint> trend = new ArrayList<>(6);
@@ -150,9 +158,9 @@ final class LedgerStore extends SQLiteOpenHelper {
             Totals t = buckets.get(ym);
             trend.add(new LedgerAnalytics.MonthPoint(ym, t == null ? 0L : t.cents(), t == null ? 0 : t.count()));
         }
-        Totals prev = buckets.get(month.minusMonths(1));
+        Totals prev = buckets.get(previous);
         long prevCents = prev == null ? 0L : prev.cents();
-        return new MonthSummary(entries, all, prevCents, trend);
+        return new MonthSummary(entries, all, prevCents, previousCategories, trend);
     }
 
     private static Totals totals(SQLiteDatabase db, Scope scope) {

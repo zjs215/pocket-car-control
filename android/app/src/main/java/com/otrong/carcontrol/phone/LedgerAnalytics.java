@@ -249,6 +249,18 @@ final class LedgerAnalytics {
         return shares;
     }
 
+    static String categoryComparison(long cents, int count, long previousCents, int previousCount) {
+        if (previousCount == 0) return count == 0 ? "" : "上月无记录";
+        if (count == 0) return "上月 " + previousCount + " 笔 · ¥ " + LedgerEntry.amount(previousCents);
+        long change = cents - previousCents;
+        int visits = count - previousCount;
+        if (change == 0 && visits == 0) return "实付和笔数都与上月持平";
+        String spent = change == 0 ? "实付与上月持平"
+                : (change > 0 ? "比上月多花 ¥ " : "比上月少花 ¥ ") + LedgerEntry.amount(Math.abs(change));
+        String frequency = visits == 0 ? "笔数相同" : (visits > 0 ? "多 " : "少 ") + Math.abs(visits) + " 笔";
+        return spent + " · " + frequency;
+    }
+
     /** LedgerStore returns newest first. Limit rendered rows without cutting the last day's totals. */
     static List<DayGroup> timelineDays(List<LedgerEntry> entries, LocalDate today, int limit) {
         if (limit <= 0 || entries.isEmpty()) return List.of();

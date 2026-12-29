@@ -179,6 +179,24 @@ public class LedgerAnalyticsTest {
     }
 
     @Test
+    public void categoryComparisonDistinguishesNoHistoryFromFreeParking() {
+        assertEquals("上月无记录", LedgerAnalytics.categoryComparison(1230, 1, 0, 0));
+        assertEquals("比上月多花 ¥ 12.30 · 笔数相同", LedgerAnalytics.categoryComparison(1230, 1, 0, 1));
+        assertEquals("实付与上月持平 · 多 1 笔", LedgerAnalytics.categoryComparison(0, 2, 0, 1));
+        assertEquals("上月 2 笔 · ¥ 50.00", LedgerAnalytics.categoryComparison(0, 0, 5000, 2));
+        assertEquals("", LedgerAnalytics.categoryComparison(0, 0, 0, 0));
+    }
+
+    @Test
+    public void categoryComparisonUsesCentsAndCountsIndependently() {
+        assertEquals("比上月多花 ¥ 16.80 · 多 2 笔", LedgerAnalytics.categoryComparison(6680, 4, 5000, 2));
+        assertEquals("比上月少花 ¥ 0.01 · 多 1 笔", LedgerAnalytics.categoryComparison(1999, 3, 2000, 2));
+        assertEquals("比上月少花 ¥ 0.01 · 少 2 笔",
+                LedgerAnalytics.categoryComparison(4_000_000_000L, 50, 4_000_000_001L, 52));
+        assertEquals("实付和笔数都与上月持平", LedgerAnalytics.categoryComparison(1800, 1, 1800, 1));
+    }
+
+    @Test
     public void expandingTheTimelineDoesNotChangeTheLastVisibleDaysTotal() {
         var newest = new LedgerEntry(UUID.randomUUID(), LocalDateTime.of(2026, 12, 2, 9, 0),
                 LedgerEntry.Category.PARKING, 100L, null, null, null, "", false, false);
