@@ -272,9 +272,30 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   assert.equal(rectDualCrown.secondaryColor, '#38bdf8')
   assert.equal(rectDualCrown.badgeText, '电84% · 油62%')
   assert.equal(rectDualCrown.badgePrimaryText, '电 84%')
-  assert.equal(rectDualCrown.badgeSecondaryText, '油 62%')
+  assert.equal(rectDualCrown.badgeSecondaryText, '')
+  assert.equal(rectDualCrown.badgeBottomText, '油 62%')
   assert.equal(rectDualCrown.badgePrimaryClass, 'sb-pill-ev')
-  assert.equal(rectDualCrown.badgeSecondaryClass, 'sb-pill-fuel')
+  assert.equal(rectDualCrown.badgeBottomClass, 'sb-pill-fuel')
+
+  // Single-page mode (twoPage: false) strictly suppresses square/band outer perimeter gauges
+  const singlePageSuppressed = resolveVelaSquareBandSpec({
+    profile: 'rect',
+    lite: false,
+    twoPage: false,
+    dial: {
+      rectStyle: 'perimeter_ring',
+      rectCar: 'topdown_aero',
+      ringCh: 'dual',
+      ringPct: 58,
+      ringSubPct: 88
+    },
+    electricPercent: 58,
+    fuelPercent: 88
+  })
+  assert.equal(singlePageSuppressed.perimeterEnabled, false)
+  assert.equal(singlePageSuppressed.isPerimeterRing, false)
+  assert.equal(singlePageSuppressed.badgePrimaryText, '')
+  assert.equal(singlePageSuppressed.badgeBottomText, '')
 
   const rectExplicitFuelCrown = resolveVelaSquareBandSpec({
     profile: 'rect',
@@ -310,14 +331,15 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   assert.equal(liteSquareFallback.primaryTone, 'critical')
   assert.match(liteSquareFallback.watchMileageClass, /sb-halo-critical/)
 
-  // 3. Compiled Lite Capsule runtime renders split dual curved <progress type="arc"> crown skyline arcs + carCropHash
+  // 3. Compiled Lite Narrow-Rect Two-Page runtime renders split Top Electric + Bottom Fuel crown skyline arcs,
+  // top electric pill + bottom fuel pill, and carCropHash, while Single-Page scroll suppresses outer gauges
   const liteBundlePath = path.join(__dirname, '../build-lite/pages/garage/index.js')
   const runtime = bootCompiledPage(liteBundlePath, {
-    screenWidth: 192,
-    screenHeight: 490,
-    screenShape: 'pill-shaped'
+    screenWidth: 336,
+    screenHeight: 480,
+    screenShape: 'rect'
   })
-  assert.equal(runtime.page.layoutProfile, 'capsule')
+  assert.equal(runtime.page.layoutProfile, 'rect')
   const helloReq = runtime.sent.find(m => m.data && m.data.type === 'hello')
   assert.ok(helloReq)
   runtime.connection.onmessage({
@@ -329,13 +351,14 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
       phoneApp: '1.1.2',
       brand: 'GALAXY',
       vehicleId: 'v_starship7',
-      features: ['confirm', 'cancel', 'refresh', 'car_image', 'car_image_v1', 'control_icon', 'control_icons', 'compact_execute_ack'],
+      bandDisplay: { twoPage: true, revision: 3 },
+      features: ['confirm', 'cancel', 'refresh', 'band_display', 'car_image', 'car_image_v1', 'control_icon', 'control_icons', 'compact_execute_ack'],
       dial: {
         rev: 3,
-        rectStyle: 'twin_rail',
-        rectCar: 'standard',
-        capStyle: 'crown_arc',
-        capCar: 'headlight_crop',
+        rectStyle: 'crown_arc',
+        rectCar: 'headlight_crop',
+        capStyle: 'twin_rail',
+        capCar: 'standard',
         ringCh: 'dual',
         ringPct: 79,
         ringSubPct: 61
@@ -373,10 +396,10 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
       carCropChunks: 18,
       dial: {
         rev: 3,
-        rectStyle: 'twin_rail',
-        rectCar: 'standard',
-        capStyle: 'crown_arc',
-        capCar: 'headlight_crop',
+        rectStyle: 'crown_arc',
+        rectCar: 'headlight_crop',
+        capStyle: 'twin_rail',
+        capCar: 'standard',
         ringCh: 'dual',
         ringPct: 79,
         ringSubPct: 61
@@ -384,24 +407,48 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
     })
   })
   runtime.advance(500)
+  assert.equal(runtime.page.useTwoPageShell, true)
   const carImgReq = runtime.sent.find(m => m.data && m.data.type === 'car_image')
   assert.ok(carImgReq, 'expected car_image chunk request')
   assert.equal(carImgReq.data.hash, 'cropfront58a')
   assert.equal(runtime.page.carImageCacheKey(), 'GALAXY#v_starship7:crop')
   assert.equal(runtime.page.squareBandDial.isCrownArc, true)
   assert.equal(runtime.page.squareBandDial.isDualChannel, true)
-  assert.equal(runtime.page.squareBandDial.scrollCarClass, ' vehicle-image-headlight')
+  assert.equal(runtime.page.squareBandDial.watchCarClass, ' watch-car-headlight')
 
-  const capsuleVisible = runtime.renderVisible()
-  const capsuleArcs = capsuleVisible.filter(n => n.tag === 'progress')
-  assert.equal(capsuleArcs.length, 2, 'PHEV capsule crown_arc must mount Top Electric + Bottom Fuel <progress type="arc"> nodes')
-  assert.ok(capsuleArcs[0].classes.includes('sb-crown-cap-top'))
-  assert.ok(capsuleArcs[1].classes.includes('sb-crown-cap-bottom'))
-  assert.equal(Number(capsuleArcs[0].percent), 79)
-  assert.equal(Number(capsuleArcs[1].percent), 61)
-  assert.ok(capsuleVisible.some(n => n.classes.includes('sb-watch-badge-pill')))
-  assert.ok(capsuleVisible.some(n => n.text === '电 79%' && n.classes.includes('sb-pill-ev')))
-  assert.ok(capsuleVisible.some(n => n.text === '油 61%' && n.classes.includes('sb-pill-fuel')))
+  const liteTwoPageVisible = runtime.renderVisible()
+  const liteTwoPageArcs = liteTwoPageVisible.filter(n => n.tag === 'progress')
+  assert.equal(liteTwoPageArcs.length, 2, 'PHEV two-page crown_arc must mount Top Electric + Bottom Fuel <progress type="arc"> nodes')
+  assert.ok(liteTwoPageArcs[0].classes.includes('sb-crown-rect-top'))
+  assert.ok(liteTwoPageArcs[1].classes.includes('sb-crown-rect-bottom'))
+  assert.equal(Number(liteTwoPageArcs[0].percent), 79)
+  assert.equal(Number(liteTwoPageArcs[1].percent), 61)
+  assert.ok(liteTwoPageVisible.some(n => n.classes.includes('sb-watch-badge-pill')))
+  assert.ok(liteTwoPageVisible.some(n => n.classes.includes('sb-watch-bottom-badge-pill')))
+  assert.ok(liteTwoPageVisible.some(n => n.text === '电 79%' && n.classes.includes('sb-pill-ev')))
+  assert.ok(liteTwoPageVisible.some(n => n.text === '油 61%' && n.classes.includes('sb-pill-fuel')))
+
+  // Switching Lite Narrow-Rect to Single-Page (twoPage: false) immediately suppresses all outer gauges
+  runtime.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: 'cfg_single',
+      type: 'config',
+      brand: 'GALAXY',
+      bandDisplay: { twoPage: false, revision: 4 },
+      dial: {
+        rev: 4,
+        rectStyle: 'crown_arc',
+        ringCh: 'dual',
+        ringPct: 79,
+        ringSubPct: 61
+      }
+    })
+  })
+  runtime.advance(100)
+  assert.equal(runtime.page.useTwoPageShell, false)
+  assert.equal(runtime.page.squareBandDial.perimeterEnabled, false)
+  assert.equal(runtime.renderVisible().filter(n => n.tag === 'progress').length, 0)
 
   // 4. Compiled Standard Narrow-Rect two-page shell mounts curved <progress type="arc"> crown skyline arcs at Child 0 below watchSwiper
   const fullBundlePath = path.join(__dirname, '../build/pages/garage/index.js')
@@ -491,9 +538,33 @@ test('Narrow-Rect and Capsule Band isolate rectStyle/capStyle, render curved <pr
   assert.ok(rectVisible.some(n => n.classes.includes('watch-connection-row-sb-center')))
   assert.ok(rectVisible.some(n => n.text === '星舰7' && n.classes.includes('watch-model-tall')))
   assert.ok(rectVisible.some(n => n.classes.includes('sb-watch-badge-pill')))
+  assert.ok(rectVisible.some(n => n.classes.includes('sb-watch-bottom-badge-pill')))
   assert.ok(rectVisible.some(n => n.text === '⚡ 电 84%' && n.classes.includes('sb-pill-ev')))
   assert.ok(rectVisible.some(n => n.text === '油 62%' && n.classes.includes('sb-pill-fuel')))
   assert.ok(rectVisible.some(n => n.classes.includes('watch-home-footer-sb-arc')))
+
+  // Switching Standard Narrow-Rect to Single-Page (flatSingleShell, twoPage: false) hides outer gauges completely
+  rectRuntime.connection.onmessage({
+    data: JSON.stringify({
+      v: 1,
+      id: 'cfg_rect_single',
+      type: 'config',
+      brand: 'GALAXY',
+      bandDisplay: { twoPage: false, revision: 5 },
+      dial: {
+        rev: 5,
+        rectStyle: 'perimeter_ring',
+        ringCh: 'dual',
+        ringPct: 84,
+        ringSubPct: 62
+      }
+    })
+  })
+  rectRuntime.advance(100)
+  assert.equal(rectRuntime.page.useTwoPageShell, false)
+  assert.equal(rectRuntime.page.showFlatSingle, true)
+  assert.equal(rectRuntime.page.squareBandDial.perimeterEnabled, false)
+  assert.equal(rectRuntime.renderVisible().filter(n => n.tag === 'progress').length, 0)
 })
 
 test('Vela Standard and Lite templates mount non-clickable Child 0 square/band perimeter underlays and obey Lite CSS guards', () => {
@@ -502,12 +573,29 @@ test('Vela Standard and Lite templates mount non-clickable Child 0 square/band p
   const baseCss = readFileSync(path.join(__dirname, '../src/common/garage-base.css'), 'utf8')
   const garagePage = readFileSync(path.join(__dirname, '../src/common/garage-page.js'), 'utf8')
 
-  const flatStackIdx = indexUx.indexOf('<stack class="flat-stage-stack">')
-  const flatUnderlayIdx = indexUx.indexOf('<stack class="sb-flat-underlay" show="{{ squareBandDial.perimeterEnabled }}">')
-  const flatBodyIdx = indexUx.indexOf('<div class="{{ \'flat-stage-body\'')
-  assert.ok(flatStackIdx > 0 && flatUnderlayIdx > flatStackIdx && flatBodyIdx > flatUnderlayIdx)
+  // Single-page templates (homeScroll & flatSingleShell) never mount outer perimeter underlays
+  assert.equal(indexUx.includes('sb-range-underlay'), false)
+  assert.equal(indexUx.includes('sb-flat-underlay'), false)
+  assert.equal(liteUx.includes('sb-range-underlay'), false)
   assert.match(indexUx, /isSquareHudLayout/)
   assert.match(indexUx, /isSquareBentoLayout/)
+
+  // CSS cascade guard: .watch-connection-row-sb-center and .watch-mileage-sb-crown/.watch-mileage-sb-inset
+  // must be declared AFTER .watch-connection-row/.watch-connection-row-rect and .watch-mileage-page-tall in both index.ux and lite.ux
+  for (const [label, src] of [['index.ux', indexUx], ['lite.ux', liteUx]]) {
+    const styleSection = src.slice(src.indexOf('<style>'))
+    const baseConnIdx = styleSection.lastIndexOf('.watch-connection-row {')
+    const rectConnIdx = styleSection.lastIndexOf('.watch-connection-row-rect {')
+    const centerConnIdx = styleSection.lastIndexOf('.watch-connection-row-sb-center {')
+    assert.ok(baseConnIdx > 0 && rectConnIdx > baseConnIdx && centerConnIdx > rectConnIdx,
+      label + ' must declare .watch-connection-row-sb-center after .watch-connection-row and .watch-connection-row-rect')
+
+    const tallPageIdx = styleSection.lastIndexOf('.watch-mileage-page-tall {')
+    const crownPageIdx = styleSection.lastIndexOf('.watch-mileage-sb-crown {')
+    const insetPageIdx = styleSection.lastIndexOf('.watch-mileage-sb-inset {')
+    assert.ok(tallPageIdx > 0 && crownPageIdx > tallPageIdx && insetPageIdx > tallPageIdx,
+      label + ' must declare .watch-mileage-sb-crown and .watch-mileage-sb-inset after .watch-mileage-page-tall')
+  }
 
   // Verify zero legacy straight horizontal crown bars remain in templates, and twin rails are thickened (>= 12px)
   assert.equal(/sb-watch-bar-row|sb-flat-crown-track|sb-scroll-crown/.test(indexUx), false)

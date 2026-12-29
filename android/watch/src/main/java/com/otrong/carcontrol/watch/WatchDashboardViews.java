@@ -2472,10 +2472,9 @@ final class WatchDashboardViews {
             }
         }
         if (singlePage != null) {
-            boolean frameOn = squareDialSpec.perimeterEnabled();
-            int sidePad = u(28, frameOn ? 16 : 12);
-            int topPad = u(15, frameOn ? 15 : 12);
-            int botPad = u(12, frameOn ? 16 : 12);
+            int sidePad = u(28, 12);
+            int topPad = u(15, 12);
+            int botPad = u(12, 12);
             if (singlePage.getPaddingLeft() != sidePad
                     || singlePage.getPaddingTop() != topPad
                     || singlePage.getPaddingBottom() != botPad) {
@@ -2501,8 +2500,7 @@ final class WatchDashboardViews {
             squareFrameView.setVisibility(View.GONE);
             return;
         }
-        boolean showOnActivePage = !useTwoPageShell()
-                || currentPage() == 0
+        boolean showOnActivePage = (useTwoPageShell() && currentPage() == 0)
                 || squareFrameView.isAmbientMode();
         squareFrameView.setVisibility(showOnActivePage ? View.VISIBLE : View.GONE);
     }

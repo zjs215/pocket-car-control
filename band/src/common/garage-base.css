@@ -1749,6 +1749,28 @@
   justify-content: center;
 }
 
+.sb-watch-bottom-badge-row {
+  width: 240px;
+  height: 30px;
+  margin-bottom: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.sb-watch-bottom-badge-pill {
+  height: 28px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 14px;
+  border-width: 1px;
+  border-color: #2c4663;
+  background-color: rgba(10, 22, 38, 0.86);
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
 .sb-pill-text {
   font-size: 17px;
   font-weight: bold;

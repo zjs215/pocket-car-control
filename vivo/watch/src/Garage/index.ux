@@ -6,7 +6,7 @@
 
     <div
       class="{{themeDay ? 'bezel-bg-layer shell-photo-day' : (themeArt ? 'bezel-bg-layer shell-photo-night' : 'bezel-bg-layer shell-classic')}}"
-      show="{{(outerRingEnabled || squareHaloEnabled) && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
+      show="{{((outerRingEnabled && (!useTwoPage || watchPage === 0)) || (squareHaloEnabled && useTwoPage && watchPage === 0)) && !vehiclePickerOpen && !settingsOpen}}"
     ></div>
 
     <stack
@@ -49,7 +49,7 @@
     </stack>
     <stack
       class="sq-perim-underlay"
-      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && !settingsOpen && (!useTwoPage || watchPage === 0)}}"
+      show="{{!isRound && squareHaloEnabled && !needsSetupCard && !vehiclePickerOpen && !settingsOpen && useTwoPage && watchPage === 0}}"
     >
       <div class="sq-perim-corners-col">
         <div class="sq-perim-corners-row">
@@ -91,7 +91,7 @@
 
     <!-- 1. Square / Rectangular Single-Screen Shell (iQOO WATCH GT / vivo WATCH GT) -->
     <div
-      class="{{squareHaloEnabled ? ('square-shell' + squareHaloClass) : ((themeDay ? 'square-shell shell-day' : (themeArt ? 'square-shell shell-night' : 'square-shell shell-classic')) + squareHaloClass)}}"
+      class="{{themeDay ? 'square-shell shell-day' : (themeArt ? 'square-shell shell-night' : 'square-shell shell-classic')}}"
       if="{{!vehiclePickerOpen && !settingsOpen && !useTwoPage && !isRound}}"
       ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
@@ -120,7 +120,7 @@
         </div>
       </div>
 
-      <div class="sq-rail-strip" show="{{squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
+      <div class="sq-rail-strip" show="{{useTwoPage && squareDialEnabled && !squareHaloEnabled && !needsSetupCard}}">
         <div class="{{squareDualRail ? 'sq-rail-half' : (themeDay ? 'sq-rail-full track-day' : 'sq-rail-full')}}">
           <div class="{{'sq-rail-fill ' + squarePrimaryFillClass}}" style="width: {{squarePrimaryPct}}%;"></div>
         </div>
@@ -317,7 +317,7 @@
 
     <!-- 3. Two-Page Vertical Swiper Shell ("双屏显示") -->
     <div
-      class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? 'twopage-shell' : (themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic'))}}"
+      class="{{((outerRingEnabled || squareHaloEnabled) && watchPage === 0) ? ('twopage-shell' + squareHaloClass) : (themeDay ? 'twopage-shell shell-photo-day' : (themeArt ? 'twopage-shell shell-photo-night' : 'twopage-shell shell-classic'))}}"
       if="{{!vehiclePickerOpen && !settingsOpen && useTwoPage}}"
       ontouchstart="onHomeTouchStart" ontouchend="onHomeTouchEnd" ontouchcancel="onHomeTouchCancel"
     >
