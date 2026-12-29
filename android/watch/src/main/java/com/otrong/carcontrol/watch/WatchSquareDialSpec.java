@@ -143,7 +143,9 @@ final class WatchSquareDialSpec {
             boolean pLow = dial.optBoolean("ringLow", st == WatchCircularRingSpec.RingState.LOW || pPct < lowFloor);
             boolean sLow = ch == WatchCircularRingSpec.RingChannel.DUAL
                     && dial.optBoolean("ringSubLow", sPct >= 0 && sPct < WatchCircularRingSpec.LOW_FUEL_PERCENT_THRESHOLD);
-            String badge = buildBadge(style, ch, pPct, sPct, st, pLow, layout);
+            boolean pEst = dial.optBoolean("ringEst", false);
+            boolean sEst = ch == WatchCircularRingSpec.RingChannel.DUAL && dial.optBoolean("ringSubEst", false);
+            String badge = buildBadge(style, ch, pPct, sPct, st, pLow, sLow, layout, twoWheel, pEst, sEst);
             return new Spec(true, true, style, layout, ch, pPct, sPct, st, pLow, sLow, badge);
         }
 
@@ -182,8 +184,14 @@ final class WatchSquareDialSpec {
                     : WatchCircularRingSpec.RingChannel.EV;
             sPct = -1;
         }
+        boolean pEst = derived.primaryEstimated();
+        boolean sEst = ch == WatchCircularRingSpec.RingChannel.DUAL && derived.secondaryEstimated();
+        if (ch != derived.channel() && ch == WatchCircularRingSpec.RingChannel.FUEL && derived.channel() == WatchCircularRingSpec.RingChannel.DUAL) {
+            pEst = derived.secondaryEstimated();
+        }
         String badge = perimeterOn
-                ? buildBadge(style, ch, pPct, sPct, derived.state(), derived.primaryLow(), layout)
+                ? buildBadge(style, ch, pPct, sPct, derived.state(), derived.primaryLow(),
+                        derived.secondaryLow(), layout, twoWheel, pEst, sEst)
                 : "";
         return new Spec(true, perimeterOn, style, layout, ch, pPct, sPct,
                 derived.state(), derived.primaryLow(), derived.secondaryLow(), badge);
@@ -243,7 +251,11 @@ final class WatchSquareDialSpec {
             int secondaryPct,
             WatchCircularRingSpec.RingState state,
             boolean primaryLow,
-            SquareLayout layout) {
+            boolean secondaryLow,
+            SquareLayout layout,
+            boolean twoWheel,
+            boolean primaryEstimated,
+            boolean secondaryEstimated) {
         if (layout == SquareLayout.HUD_DOCK) {
             return "";
         }
@@ -253,7 +265,22 @@ final class WatchSquareDialSpec {
         if (style.isEnabled()
                 && channel == WatchCircularRingSpec.RingChannel.DUAL
                 && secondaryPct >= 0) {
-            return prefix + "电" + primaryPct + "% · 油" + secondaryPct + "%";
+            if (!primaryEstimated && !secondaryEstimated) {
+                return prefix + "电" + primaryPct + "% · 油" + secondaryPct + "%";
+            }
+            if (!primaryEstimated) {
+                return prefix + "电" + primaryPct + "%";
+            }
+            if (!secondaryEstimated) {
+                return (secondaryLow ? "⚠ " : "") + "油" + secondaryPct + "%";
+            }
+            return "";
+        }
+        if (primaryEstimated) {
+            return "";
+        }
+        if (!twoWheel && channel == WatchCircularRingSpec.RingChannel.FUEL) {
+            return prefix + "油" + primaryPct + "%";
         }
         return prefix + primaryPct + "%";
     }

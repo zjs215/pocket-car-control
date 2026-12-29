@@ -128,7 +128,19 @@ final class WatchCircularRingSpec {
             int secondaryPct,
             RingState state,
             boolean primaryLow,
-            boolean secondaryLow) {}
+            boolean secondaryLow,
+            boolean primaryEstimated,
+            boolean secondaryEstimated) {
+        CachedPercentages(
+                RingChannel channel,
+                int primaryPct,
+                int secondaryPct,
+                RingState state,
+                boolean primaryLow,
+                boolean secondaryLow) {
+            this(channel, primaryPct, secondaryPct, state, primaryLow, secondaryLow, false, false);
+        }
+    }
 
     record Spec(
             boolean enabled,
@@ -204,7 +216,9 @@ final class WatchCircularRingSpec {
             RingState st = RingState.fromId(dial.optString("ringState", "normal"));
             boolean pLow = dial.optBoolean("ringLow", st == RingState.LOW || pPct < LOW_ELECTRIC_PERCENT_THRESHOLD);
             boolean sLow = ch == RingChannel.DUAL && dial.optBoolean("ringSubLow", sPct >= 0 && sPct < LOW_FUEL_PERCENT_THRESHOLD);
-            String badge = buildBottomBadge(style, ch, pPct, sPct, st, pLow, roundLayout);
+            boolean pEst = dial.optBoolean("ringEst", false);
+            boolean sEst = ch == RingChannel.DUAL && dial.optBoolean("ringSubEst", false);
+            String badge = buildBottomBadge(style, ch, pPct, sPct, st, pLow, sLow, roundLayout, twoWheel, pEst, sEst);
             return new Spec(true, style, roundLayout, ch, pPct, sPct, st, pLow, sLow, badge);
         }
 
@@ -228,15 +242,19 @@ final class WatchCircularRingSpec {
         RingChannel ch = derived.channel();
         int pPct = clampPercent(derived.primaryPct());
         int sPct = derived.secondaryPct() >= 0 ? clampPercent(derived.secondaryPct()) : -1;
+        boolean pEst = derived.primaryEstimated();
+        boolean sEst = derived.secondaryEstimated();
         if (!twoWheel && style == RingStyle.DUAL_SPLIT && sPct >= 0) {
             ch = RingChannel.DUAL;
         } else if (twoWheel || ch == RingChannel.DUAL && style != RingStyle.DUAL_SPLIT
                 && !"dual_energy".equalsIgnoreCase(dial.optString("ringMetric", "auto"))) {
             ch = RingChannel.EV;
             sPct = -1;
+            sEst = false;
         }
         String badge = style.isEnabled()
-                ? buildBottomBadge(style, ch, pPct, sPct, derived.state(), derived.primaryLow(), roundLayout)
+                ? buildBottomBadge(style, ch, pPct, sPct, derived.state(), derived.primaryLow(),
+                        derived.secondaryLow(), roundLayout, twoWheel, pEst, sEst)
                 : "";
         return new Spec(style.isEnabled(), style, roundLayout, ch, pPct, sPct,
                 derived.state(), derived.primaryLow(), derived.secondaryLow(), badge);
@@ -285,6 +303,13 @@ final class WatchCircularRingSpec {
                 && (style == RingStyle.DUAL_SPLIT || "dual_energy".equalsIgnoreCase(ringMetric))
                 && electricPct != null
                 && fuelPct != null;
+        Integer rawEvPct = readValidPercent(vehicle, "electricPercent");
+        Integer rawFuelPct = twoWheel ? null : readValidPercent(vehicle, "fuelPercent");
+        Integer rawFuelKm = twoWheel ? null : readNonNegativeInt(vehicle, "fuelKm");
+        if (!twoWheel && "fuel_km".equalsIgnoreCase(hero) && rawFuelKm == null && rawFuelPct == null) {
+            rawFuelPct = rawEvPct;
+            rawEvPct = null;
+        }
         if (wantsDual) {
             boolean evLow = electricPct < LOW_ELECTRIC_PERCENT_THRESHOLD;
             boolean fuelLow = fuelPct < LOW_FUEL_PERCENT_THRESHOLD;
@@ -297,7 +322,9 @@ final class WatchCircularRingSpec {
                     fuelPct,
                     charging ? RingState.CHARGING : (low ? RingState.LOW : RingState.NORMAL),
                     evLow,
-                    fuelLow);
+                    fuelLow,
+                    rawEvPct == null,
+                    rawFuelPct == null);
         }
 
         boolean useFuel = !twoWheel && (("fuel_pct".equalsIgnoreCase(ringMetric) && fuelPct != null)
@@ -311,6 +338,8 @@ final class WatchCircularRingSpec {
                     -1,
                     charging ? RingState.CHARGING : (low ? RingState.LOW : RingState.NORMAL),
                     low,
+                    false,
+                    rawFuelPct == null,
                     false);
         }
 
@@ -318,12 +347,15 @@ final class WatchCircularRingSpec {
         int kmFloor = twoWheel ? LOW_TWO_WHEEL_RANGE_KM_THRESHOLD : 60;
         boolean evLow = evVal < LOW_ELECTRIC_PERCENT_THRESHOLD
                 || (fuelPct == null && electricKm != null && electricKm < kmFloor);
+        boolean evEst = rawEvPct == null && !(readNonNegativeInt(vehicle, "electricKm") == null && rawFuelPct != null);
         return new CachedPercentages(
                 RingChannel.EV,
                 evVal,
                 -1,
                 charging ? RingState.CHARGING : (evLow ? RingState.LOW : RingState.NORMAL),
                 evLow,
+                false,
+                evEst,
                 false);
     }
 
@@ -408,13 +440,36 @@ final class WatchCircularRingSpec {
             int secondaryPct,
             RingState state,
             boolean primaryLow,
-            RoundLayout roundLayout) {
+            boolean secondaryLow,
+            RoundLayout roundLayout,
+            boolean twoWheel,
+            boolean primaryEstimated,
+            boolean secondaryEstimated) {
         if (roundLayout == RoundLayout.ORBITAL_DOCK || style == RingStyle.TICKS_360) {
             return "";
         }
         String prefix = state == RingState.CHARGING ? "⚡ " : (primaryLow ? "⚠ " : "");
         if (style == RingStyle.DUAL_SPLIT && channel == RingChannel.DUAL && secondaryPct >= 0) {
-            return prefix + "电" + primaryPct + "% · 油" + secondaryPct + "%";
+            if (!primaryEstimated && !secondaryEstimated) {
+                return prefix + "电" + primaryPct + "% · 油" + secondaryPct + "%";
+            }
+            if (!primaryEstimated) {
+                return prefix + "电" + primaryPct + "%";
+            }
+            if (!secondaryEstimated) {
+                String fuelPrefix = secondaryLow ? "⚠ " : "";
+                return fuelPrefix + "油" + secondaryPct + "%";
+            }
+            return "";
+        }
+        if (primaryEstimated) {
+            return "";
+        }
+        if (!twoWheel && channel == RingChannel.FUEL) {
+            return prefix + "油" + primaryPct + "%";
+        }
+        if (!twoWheel && style == RingStyle.DUAL_SPLIT) {
+            return prefix + "电" + primaryPct + "%";
         }
         return prefix + primaryPct + "%";
     }

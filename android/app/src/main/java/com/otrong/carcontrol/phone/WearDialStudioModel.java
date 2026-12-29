@@ -1618,6 +1618,16 @@ final class WearDialStudioModel {
             boolean showBars,
             int evPct,
             int fuelPct) {
+        return formatRearPreviewHeroLine(heroNum, heroUnit, showBars, evPct, fuelPct, fuelPct > 0);
+    }
+
+    static String formatRearPreviewHeroLine(
+            String heroNum,
+            String heroUnit,
+            boolean showBars,
+            int evPct,
+            int fuelPct,
+            boolean hasFuelChannel) {
         String num = (heroNum == null || heroNum.trim().isEmpty()) ? "--" : heroNum.trim();
         String unit = heroUnit == null ? "" : heroUnit.trim();
         String base = unit.isEmpty() ? num : (num + " " + unit);
@@ -1627,9 +1637,13 @@ final class WearDialStudioModel {
                     : (base + " · 电" + evPct + "% 油" + fuelPct + "%");
         }
         if (!unit.contains("%")) {
-            int primaryPct = evPct > 0 ? evPct : fuelPct;
-            if (primaryPct > 0) {
-                return base + " · " + primaryPct + "%";
+            if (fuelPct > 0) {
+                return base + " · 油" + fuelPct + "%";
+            }
+            if (evPct > 0) {
+                return hasFuelChannel
+                        ? (base + " · 电" + evPct + "%")
+                        : (base + " · " + evPct + "%");
             }
         }
         return base;

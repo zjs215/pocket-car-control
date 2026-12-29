@@ -449,6 +449,27 @@ export function resolveVelaSquareBandSpec(options) {
   const primaryFillClass = 'sb-fill-' + primaryTone + daySuffix
   const secondaryFillClass = 'sb-fill-' + secondaryTone + daySuffix
 
+  let primaryEstimated = false
+  let secondaryEstimated = false
+  if (typeof dial.ringPct === 'number' && isFinite(dial.ringPct)) {
+    primaryEstimated = dial.ringEst === true
+    secondaryEstimated = isDualChannel && dial.ringSubEst === true
+  } else {
+    const hasExactEv = (typeof opts.electricPercent === 'number' && isFinite(opts.electricPercent))
+      || (opts.totalUnit === '%' && /^\d+$/.test(String(opts.total || '')))
+    const hasExactFuel = !twoWheel && typeof opts.fuelPercent === 'number' && isFinite(opts.fuelPercent)
+    if (hasExactEv || hasExactFuel || typeof opts.electricBarPercent === 'number' || typeof opts.fuelBarPercent === 'number') {
+      if (isDualChannel) {
+        primaryEstimated = !hasExactEv
+        secondaryEstimated = !hasExactFuel
+      } else if (channel === 'fuel') {
+        primaryEstimated = !hasExactFuel
+      } else {
+        primaryEstimated = !hasExactEv && !hasExactFuel
+      }
+    }
+  }
+
   let badgeText = ''
   let badgePrimaryText = ''
   let badgeSecondaryText = ''
@@ -460,26 +481,40 @@ export function resolveVelaSquareBandSpec(options) {
   if (perimeterEnabled && hasTelemetry) {
     const prefix = charging ? '⚡ ' : (primaryLow ? '⚠ ' : '')
     if (isDualBadge) {
-      badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
       const evLabel = (charging ? '⚡ 电 ' : (primaryLow ? '⚠ 电 ' : '电 ')) + primaryPct + '%'
       const fuelLabel = (secondaryLow ? '⚠ 油 ' : '油 ') + secondaryPct + '%'
       const evClass = (primaryLow || state === 'low')
         ? (primaryPct <= 8 ? 'sb-pill-critical' : 'sb-pill-low')
         : 'sb-pill-ev'
       const fuelClass = secondaryLow ? 'sb-pill-low' : 'sb-pill-fuel'
-      if (isCrownArc) {
-        // Pair top pill with Top Electric Skyline Arc and bottom pill with Bottom Fuel Skyline Arc
+      if (!primaryEstimated && !secondaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '% · 油' + secondaryPct + '%'
+        if (isCrownArc) {
+          badgePrimaryText = evLabel
+          badgePrimaryClass = evClass
+          badgeBottomText = fuelLabel
+          badgeBottomClass = fuelClass
+        } else {
+          badgePrimaryText = evLabel
+          badgeSecondaryText = fuelLabel
+          badgePrimaryClass = evClass
+          badgeSecondaryClass = fuelClass
+        }
+      } else if (!primaryEstimated) {
+        badgeText = prefix + '电' + primaryPct + '%'
         badgePrimaryText = evLabel
         badgePrimaryClass = evClass
-        badgeBottomText = fuelLabel
-        badgeBottomClass = fuelClass
-      } else {
-        badgePrimaryText = evLabel
-        badgeSecondaryText = fuelLabel
-        badgePrimaryClass = evClass
-        badgeSecondaryClass = fuelClass
+      } else if (!secondaryEstimated) {
+        badgeText = (secondaryLow ? '⚠ ' : '') + '油' + secondaryPct + '%'
+        if (isCrownArc) {
+          badgeBottomText = fuelLabel
+          badgeBottomClass = fuelClass
+        } else {
+          badgePrimaryText = fuelLabel
+          badgePrimaryClass = fuelClass
+        }
       }
-    } else {
+    } else if (!primaryEstimated) {
       badgeText = prefix + primaryPct + '%'
       const singleLabel = charging
         ? ('⚡ ' + (channel === 'fuel' ? '油 ' : '电 ') + primaryPct + '%')

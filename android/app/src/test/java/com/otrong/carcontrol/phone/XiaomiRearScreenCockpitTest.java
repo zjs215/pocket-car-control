@@ -407,6 +407,45 @@ public final class XiaomiRearScreenCockpitTest {
                 "12-28 22:25", true, false, true, statefulLockTiles,
                 VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
         assertEquals("已上锁 · 12-28 22:25", XiaomiRearScreenModel.formatRearSubtitle(statefulParkedModel, "", ""));
+
+        // 3. Single-percent hybrid (real EV% + fuelKm only) and pure-fuel cars explicitly distinguish 电% vs 油%,
+        //    while km-only PHEVs (Voyah 4x2 FB-261229-D8KW) emit zero fabricated percentage
+        VehicleStatus erevEvPctOnly = new VehicleStatus(
+                Integer.valueOf(730), Integer.valueOf(110), Integer.valueOf(620),
+                Integer.valueOf(58), null, "已驻车", 1700000000L, "13:14");
+        PhoneCockpitCard.Model erevModel = new PhoneCockpitCard.Model(
+                true, "深蓝", "已驻车", PhoneCockpitCard.StatusTone.NORMAL,
+                "730", "km", "综合续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "13:14", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("730 km · 电58%", XiaomiRearScreenModel.formatRearHeroLine(erevModel, erevEvPctOnly));
+        assertEquals("730 km · 电58%",
+                WearDialStudioModel.formatRearPreviewHeroLine("730", "km", false, 58, 0, true));
+
+        VehicleStatus pureFuelWithPct = new VehicleStatus(
+                Integer.valueOf(553), null, Integer.valueOf(553),
+                null, Integer.valueOf(75), "已驻车", 1700000000L, "16:00");
+        PhoneCockpitCard.Model fuelModel = new PhoneCockpitCard.Model(
+                true, "红旗", "已驻车", PhoneCockpitCard.StatusTone.NORMAL,
+                "553", "km", "燃油续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "16:00", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("553 km · 油75%", XiaomiRearScreenModel.formatRearHeroLine(fuelModel, pureFuelWithPct));
+        assertEquals("553 km · 油75%",
+                WearDialStudioModel.formatRearPreviewHeroLine("553", "km", false, 0, 75, true));
+
+        VehicleStatus voyahKmOnly = new VehicleStatus(
+                Integer.valueOf(178), Integer.valueOf(170), Integer.valueOf(8),
+                null, null, "", 1700000000L, "13:12");
+        PhoneCockpitCard.Model voyahModel = new PhoneCockpitCard.Model(
+                true, "岚图", "", PhoneCockpitCard.StatusTone.NORMAL,
+                "178", "km", "综合续航", true, WearDialConfig.CarMode.AUTO, 1.0f,
+                Collections.<PhoneCockpitCard.EnergyBarModel>emptyList(),
+                "13:12", true, false, true, statefulLockTiles,
+                VehicleType.CAR, Collections.<PhoneCockpitCard.FleetCapsuleModel>emptyList(), "");
+        assertEquals("178 km", XiaomiRearScreenModel.formatRearHeroLine(voyahModel, voyahKmOnly));
     }
 
 

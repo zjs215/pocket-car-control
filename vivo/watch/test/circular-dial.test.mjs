@@ -200,6 +200,28 @@ test('BlueOS Standard resolves arc_270, charging/low-battery colors, daylight th
   assert.equal(st.outerRingSecondaryColor, '#60a5fa')
   assert.equal(st.outerRingBadgeText, '电76% · 油58%')
 
+  // Honest % badge rules (FB-261229-D8KW): suppress km-estimated % text while keeping arc lengths, and label 电/油
+  st = env.pushStatus({
+    dial: { rev: 71, ring: 'dual_split', ringCh: 'dual', ringPct: 53, ringSubPct: 28, ringSubEst: true, ringState: 'normal' },
+    vehicle: { electricKm: 125, electricPercent: 53, fuelKm: 225, motion: '站岗中', updatedAt: 1800000003100 }
+  })
+  assert.equal(st.outerRingPrimaryPct, 53)
+  assert.equal(st.outerRingSecondaryPct, 28)
+  assert.equal(st.outerRingBadgeText, '电53%')
+
+  st = env.pushStatus({
+    dial: { rev: 72, ring: 'dual_split', ringCh: 'dual', ringPct: 34, ringEst: true, ringSubPct: 1, ringSubEst: true, ringState: 'normal' },
+    vehicle: { totalKm: 178, electricKm: 170, fuelKm: 8, motion: '已驻车', updatedAt: 1800000003150 }
+  })
+  assert.equal(st.outerRingPrimaryPct, 34)
+  assert.equal(st.outerRingBadgeText, '')
+
+  st = env.pushStatus({
+    dial: { rev: 73, ring: 'arc_270', ringCh: 'fuel', ringPct: 71, ringState: 'normal' },
+    vehicle: { totalKm: 553, fuelKm: 553, fuelPercent: 71, motion: '已驻车', updatedAt: 1800000003200 }
+  })
+  assert.equal(st.outerRingBadgeText, '油71%')
+
   // 18-segment ticks_360 in Standard edition
   st = env.pushStatus({
     dial: { rev: 8, ring: 'ticks_360', ringCh: 'ev', ringPct: 50, ringState: 'normal' }

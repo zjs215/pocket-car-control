@@ -976,10 +976,16 @@ final class XiaomiRearScreenModel {
         boolean twoWheel = model.vehicleType() != null && model.vehicleType().isTwoWheel();
         Integer elecPct = rawStatus != null ? sanitizePositivePercent(rawStatus.electricPercent()) : null;
         Integer fuelPct = (!twoWheel && rawStatus != null) ? sanitizePositivePercent(rawStatus.fuelPercent()) : null;
+        boolean hasFuelChannel = !twoWheel && rawStatus != null
+                && (rawStatus.fuelKm() != null || rawStatus.fuelPercent() != null);
 
         if (model.energyBars() != null) {
             for (PhoneCockpitCard.EnergyBarModel bar : model.energyBars()) {
-                if (bar == null || !bar.hasPercent() || bar.percent() <= 0) continue;
+                if (bar == null) continue;
+                if (bar.fuel() && !twoWheel) {
+                    hasFuelChannel = true;
+                }
+                if (!bar.hasPercent() || bar.percent() <= 0) continue;
                 if (!bar.fuel() && elecPct == null) {
                     elecPct = sanitizePositivePercent(bar.percent());
                 } else if (bar.fuel() && !twoWheel && fuelPct == null) {
@@ -994,9 +1000,13 @@ final class XiaomiRearScreenModel {
             }
             return base + " · 油" + fuelPct + "%";
         }
-        Integer singlePct = elecPct != null ? elecPct : fuelPct;
-        if (singlePct != null && !unit.contains("%")) {
-            return base + " · " + singlePct + "%";
+        if (fuelPct != null && !unit.contains("%")) {
+            return base + " · 油" + fuelPct + "%";
+        }
+        if (elecPct != null && !unit.contains("%")) {
+            return hasFuelChannel
+                    ? (base + " · 电" + elecPct + "%")
+                    : (base + " · " + elecPct + "%");
         }
         return base;
     }

@@ -3222,8 +3222,7 @@ final class WearDialStudioDialog {
                 subBaseY = safeTop + 30.5f * d;
             }
 
-            String rearHero = WearDialStudioModel.formatRearPreviewHeroLine(
-                    reading.heroNum(), reading.heroUnit(), draftShowBars, reading.evPct(), reading.fuelPct());
+            String rearHero = resolveHonestRearPreviewHeroLine(reading);
             drawRearAutoSizedText(canvas, rearHero, safeLeft, heroBaseY,
                     titleAvailW, 15.6f * d, 10.2f * d, true, 0xFFFFFFFF);
             registerHotspot(safeLeft, heroBaseY - 14f * d, safeLeft + fullAvailW * 0.65f, subBaseY + 3f * d,
@@ -3860,8 +3859,13 @@ final class WearDialStudioDialog {
             boolean crownDualSplitPills = bandGaugeOn
                     && activeBandStyle == WearDialConfig.BandStyle.CROWN_ARC
                     && ringTel != null
-                    && ringTel.hasSecondary();
-            if ((bandGaugeOn || squareGaugeOn) && !(sidePillar && !showCar)) {
+                    && ringTel.hasSecondary()
+                    && !ringTel.primaryEstimated()
+                    && !ringTel.secondaryEstimated();
+            boolean hasAnyExactRingPct = ringTel == null
+                    || !ringTel.primaryEstimated()
+                    || (ringTel.hasSecondary() && !ringTel.secondaryEstimated());
+            if ((bandGaugeOn || squareGaugeOn) && hasAnyExactRingPct && !(sidePillar && !showCar)) {
                 if (crownDualSplitPills) {
                     cursorY = drawSingleChannelEnergyPill(
                             canvas, cx, cursorY, bezelW - innerPadX * 1.4f, capsule, d, ringTel, false);
@@ -4083,13 +4087,18 @@ final class WearDialStudioDialog {
                 paint.setColor(Color.WHITE);
                 canvas.drawCircle(tipX, tipY, 1.4f * d, paint);
 
-                // Bottom 90° open notch badge ("⚡82%" / "82%")
-                String badge = (charging ? "⚡" : (pLow ? "⚠" : "")) + primaryPct + "%";
-                textPaint.setColor(primaryColor);
-                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize(6.6f * d);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText(badge, cx, bottom - 5.5f * d, textPaint);
+                // Bottom 90° open notch badge: suppress when percentage was only estimated from range km
+                if (ring == null || !ring.primaryEstimated()) {
+                    boolean twoWheel = app.brand.isTwoWheel();
+                    String badge = (charging ? "⚡" : (pLow ? "⚠" : ""))
+                            + (!twoWheel && isFuel ? "油" : "")
+                            + primaryPct + "%";
+                    textPaint.setColor(primaryColor);
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize(6.6f * d);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    canvas.drawText(badge, cx, bottom - 5.5f * d, textPaint);
+                }
             } else if (draftRingStyle == WearDialConfig.RingStyle.DUAL_SPLIT) {
                 float strokeW = 3.4f * d;
                 paint.setStyle(Paint.Style.STROKE);
@@ -4110,15 +4119,15 @@ final class WearDialStudioDialog {
                 canvas.drawArc(rect, 66f, rightSweep, false, paint);
                 paint.setStyle(Paint.Style.FILL);
 
-                // Bottom dual-energy mini readout
-                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize(5.8f * d);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xFFB8CDE0);
-                String dualLabel = (ring != null && ring.hasSecondary())
-                        ? ("电" + primaryPct + "·油" + secondaryPct)
-                        : (primaryPct + "%");
-                canvas.drawText(dualLabel, cx, bottom - 5.4f * d, textPaint);
+                // Bottom dual-energy mini readout: never print fabricated km-estimated % numbers
+                String dualLabel = formatHonestDualSplitBadge(ring, primaryPct, secondaryPct, isFuel, app.brand.isTwoWheel());
+                if (!dualLabel.isEmpty()) {
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize(5.8f * d);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(0xFFB8CDE0);
+                    canvas.drawText(dualLabel, cx, bottom - 5.4f * d, textPaint);
+                }
             } else if (draftRingStyle == WearDialConfig.RingStyle.TICKS_360) {
                 int totalTicks = 36;
                 int activeTicks = primaryPct <= 0 ? 0 : Math.max(1, Math.round(totalTicks * (primaryPct / 100f)));
@@ -4383,6 +4392,57 @@ final class WearDialStudioDialog {
             paint.setStyle(Paint.Style.FILL);
         }
 
+        private String resolveHonestRearPreviewHeroLine(PreviewReading reading) {
+            VehicleStatus live = app.currentVehicleReading();
+            boolean twoWheel = app.brand.isTwoWheel();
+            boolean hasLive = live != null && (live.updatedAt() > 0
+                    || live.totalKm() != null || live.electricKm() != null
+                    || (!twoWheel && live.fuelKm() != null) || live.electricPercent() != null);
+            if (!hasLive) {
+                return WearDialStudioModel.formatRearPreviewHeroLine(
+                        reading.heroNum(), reading.heroUnit(), draftShowBars,
+                        twoWheel ? 86 : 82, twoWheel ? 0 : 64, !twoWheel);
+            }
+            int exactEvPct = (live.electricPercent() != null && live.electricPercent() > 0)
+                    ? Math.min(100, live.electricPercent()) : 0;
+            int exactFuelPct = (!twoWheel && live.fuelPercent() != null && live.fuelPercent() > 0)
+                    ? Math.min(100, live.fuelPercent()) : 0;
+            boolean hasFuelChannel = !twoWheel && (live.fuelKm() != null || live.fuelPercent() != null);
+            return WearDialStudioModel.formatRearPreviewHeroLine(
+                    reading.heroNum(), reading.heroUnit(), draftShowBars,
+                    exactEvPct, exactFuelPct, hasFuelChannel);
+        }
+
+        private static String formatHonestDualSplitBadge(
+                WearDialConfig.RingTelemetry ring,
+                int primaryPct,
+                int secondaryPct,
+                boolean isFuel,
+                boolean twoWheel) {
+            if (ring == null) {
+                return twoWheel ? (primaryPct + "%") : ("电" + primaryPct + "%·油" + secondaryPct + "%");
+            }
+            boolean pEst = ring.primaryEstimated();
+            boolean sEst = ring.secondaryEstimated();
+            if (ring.hasSecondary()) {
+                if (!pEst && !sEst) {
+                    return "电" + primaryPct + "%·油" + secondaryPct + "%";
+                }
+                if (!pEst) {
+                    return "电" + primaryPct + "%";
+                }
+                if (!sEst) {
+                    return "油" + secondaryPct + "%";
+                }
+                return "";
+            }
+            if (pEst) return "";
+            if (!twoWheel) {
+                return (isFuel ? "油" : "电") + primaryPct + "%";
+            }
+            return primaryPct + "%";
+        }
+
         private float drawSingleChannelEnergyPill(
                 Canvas canvas,
                 float cx,
@@ -4392,6 +4452,9 @@ final class WearDialStudioDialog {
                 float d,
                 WearDialConfig.RingTelemetry ring,
                 boolean secondaryFuel) {
+            if (ring != null && (secondaryFuel ? ring.secondaryEstimated() : ring.primaryEstimated())) {
+                return topY;
+            }
             boolean hasDual = ring != null && ring.hasSecondary();
             int pct = ring == null ? 82 : (secondaryFuel && hasDual ? ring.secondaryPct() : ring.primaryPct());
             boolean charging = !secondaryFuel && ring != null && ring.state() == WearDialConfig.RingState.CHARGING;
@@ -4433,6 +4496,15 @@ final class WearDialStudioDialog {
                 boolean capsule,
                 float d,
                 WearDialConfig.RingTelemetry ring) {
+            if (ring != null && ring.primaryEstimated()) {
+                if (ring.hasSecondary() && !ring.secondaryEstimated()) {
+                    return drawSingleChannelEnergyPill(canvas, cx, topY, maxPillW, capsule, d, ring, true);
+                }
+                return topY;
+            }
+            if (ring != null && ring.hasSecondary() && ring.secondaryEstimated()) {
+                return drawSingleChannelEnergyPill(canvas, cx, topY, maxPillW, capsule, d, ring, false);
+            }
             int primaryPct = ring == null ? 82 : ring.primaryPct();
             boolean hasDual = ring != null && ring.hasSecondary();
             int secondaryPct = hasDual ? ring.secondaryPct() : primaryPct;
@@ -4668,11 +4740,13 @@ final class WearDialStudioDialog {
                 paint.setColor(evCol);
                 canvas.drawRoundRect(rearSubRect, pr, pr, paint);
 
-                textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-                textPaint.setTextSize((capsule ? 6.0f : 6.6f) * d);
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(Color.WHITE);
-                canvas.drawText((charging ? "⚡" : "") + primaryPct + "%", cx, bottom - 3.6f * d, textPaint);
+                if (ring == null || !ring.primaryEstimated()) {
+                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    textPaint.setTextSize((capsule ? 6.0f : 6.6f) * d);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(Color.WHITE);
+                    canvas.drawText((charging ? "⚡" : "") + primaryPct + "%", cx, bottom - 3.6f * d, textPaint);
+                }
             }
         }
 
