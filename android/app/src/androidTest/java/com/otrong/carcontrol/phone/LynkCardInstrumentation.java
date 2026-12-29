@@ -229,12 +229,17 @@ public final class LynkCardInstrumentation extends Instrumentation {
         var addressOnly = BleCarTransport.scanFilters(reviewed, "");
         expect(addressOnly.size() == 1 && reviewed.equals(addressOnly.get(0).getDeviceAddress()),
                 "ordinary ranging uses one reviewed address");
-        for (String name : List.of("GeelyAuto", "Lynk&CoVehicle007")) {
+        for (String name : List.of("GeelyAuto", "Geely_Auto", "Lynk&CoVehicle007")) {
             var recovery = BleCarTransport.scanFilters(reviewed, name);
-            expect(recovery.size() == 2 && reviewed.equals(recovery.get(0).getDeviceAddress()),
+            var names = name.startsWith("Geely") ? List.of("GeelyAuto", "Geely_Auto") : List.of(name);
+            expect(recovery.size() == 1 + names.size() && reviewed.equals(recovery.get(0).getDeviceAddress())
+                            && recovery.get(0).getDeviceName() == null,
                     "recovery keeps the reviewed address as an independent filter");
-            expect(name.equals(recovery.get(1).getDeviceName()) && recovery.get(1).getDeviceAddress() == null,
-                    "name discovery accepts new addresses");
+            for (int i = 0; i < names.size(); i++) {
+                var filter = recovery.get(i + 1);
+                expect(names.get(i).equals(filter.getDeviceName()) && filter.getDeviceAddress() == null,
+                        "name discovery accepts new addresses for each supported spelling");
+            }
         }
     }
 

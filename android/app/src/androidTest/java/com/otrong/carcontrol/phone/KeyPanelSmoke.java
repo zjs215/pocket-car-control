@@ -230,6 +230,7 @@ final class KeyPanelSmoke {
         var title = find(panel, "自动车锁方案", TextView.class);
         var subtitle = find(panel, "地点、时段和控锁设置", TextView.class);
         require(leftAligned(title), brand + " plan entry title");
+        require(leftAligned(find(panel, "锁屏靠近与行程复盘", TextView.class)), brand + " journey entry");
         require(leftAligned(subtitle), brand + " plan entry subtitle");
         require(find(panel, "口袋补偿", Switch.class) == null && find(panel, "允许唤醒官方钥匙", Switch.class) == null,
                 brand + " plan controls belong in the plan settings");

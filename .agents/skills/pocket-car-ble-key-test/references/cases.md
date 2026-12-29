@@ -16,6 +16,7 @@
 | 风险 | 必须区分的输入与预期 | 优先读的测试或实现 |
 | --- | --- | --- |
 | 熄屏没反应 | 分开无广播、过滤后无有效样本、已有 GATT 但读不到 RSSI、已有近场却无提案。长熄屏后新连钥匙先按 500 毫秒采样，覆盖 15 秒边界、弱信号保护、静置降频、趋势恢复。弱信号本身不能授权开锁。 | `BleKeyScreenOffUnlockAndDiagnosticsTest`、`ScreenOffRangingReplayTest`、`GalaxyConnectedRssi` |
+| 锁屏到门边短停、解锁后离开 | 分别改变 GATT 请求时点和回调延迟，覆盖进近前先稍微变强或短暂变弱、持续近场后离开、短时遮挡后恢复。对照均衡与优先两种设置，检查上锁没有提前到短暂遮挡期间，降频时不多等一轮。 | `LockedApproachCadenceTest`、`ConnectedRssiSchedule` |
 | 认错车或弹配对框 | 未配对、同名前缀多车、车机音频重名、伴随地址、随机地址轮换。核对候选列表、硬件过滤器、运行时身份和探测目标，不能用歧义候选覆盖主钥匙或触发车控。 | `GenericKeyCarAudioPopupGuardTest`、`GenericKeyProbePolicyTest`、`VehicleBeaconVerifierTest` |
 | 误开锁或漏锁 | 车边冷启动、一次瞬时跳变、已开锁仍靠近、手动操作后切 Wi-Fi 或关蓝牙、暂停后立即恢复。分清持续远场、主动监测中 20 秒失联和 25 秒确认离车。主动暂停的时长不能充当离车证据。 | `CarProximityEngineTest`、`LateConnectionApproachTest`、`PocketProximityTest` |
 | 时段和环境 | 对照仅解锁、同时上锁、仅提醒、默认档关闭、跨午夜、洗车、充电和家庭 Wi-Fi。中途改成省电档、退出 Doze 或取消授权时，旧定时器或旧会话回调不得重新发起主动探测或派发。 | `GalaxyUnlockProfilesTest`、`ChargingGateTest`、`NetworkProximityArbiterTest`、`ProximityMonitorRuntimeTest` |

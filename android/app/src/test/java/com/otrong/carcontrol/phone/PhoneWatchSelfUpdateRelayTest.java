@@ -153,6 +153,47 @@ public final class PhoneWatchSelfUpdateRelayTest {
     }
 
     @Test
+    public void preparedOfferBelongsToTheRequestSessionAndPackage() throws Exception {
+        WearTransport.Session peer = new WearTransport.Session(ModuleRegistry.Wear.SPP, "test", 1L);
+        WearTransport.Session other = new WearTransport.Session(ModuleRegistry.Wear.SPP, "test", 2L);
+        PhoneWatchSelfUpdateCoordinator.WatchApkOffer offer = new PhoneWatchSelfUpdateCoordinator.WatchApkOffer("wear-v1.1.2-rc.2",
+                "1.1.2", 175L, "preview", "RC2", 1171169L, SAMPLE_PREVIEW_SHA,
+                "https://car.otrong.com/wear-v1.1.2-rc.2/wrist-car-control-watch.apk", String.join("", Collections.nCopies(2000, "说明")));
+        String id = "request-0123456789";
+        JSONObject request = new JSONObject().put("v", 1).put("type", "watch_update_request")
+                .put("mode", "prepare_wifi").put("targetSha", SAMPLE_PREVIEW_SHA)
+                .put("targetVersionCode", 175L).put("requestId", id);
+        BandMessage.WatchUpdateRequest decoded = BandMessage.decode(request.toString().getBytes(StandardCharsets.UTF_8)).watchUpdateRequest();
+        assertTrue(decoded.wifiOnly());
+        assertEquals(id, decoded.requestId());
+        assertEquals(SAMPLE_PREVIEW_SHA, decoded.targetSha());
+        PhoneWatchSelfUpdateCoordinator.Start start = new PhoneWatchSelfUpdateCoordinator.Start(peer, decoded.requestId(), "",
+                decoded.targetVersionCode(), decoded.targetSha(), decoded.wifiOnly());
+        assertTrue(start.matches(peer, offer));
+        assertFalse(start.matches(other, offer));
+        assertFalse(new PhoneWatchSelfUpdateCoordinator.Start(peer, id, "", 176L,
+                SAMPLE_PREVIEW_SHA, true).matches(peer, offer));
+        assertFalse(new PhoneWatchSelfUpdateCoordinator.Start(peer, id, "", 175L,
+                String.join("", Collections.nCopies(64, "0")), true).matches(peer, offer));
+        BandMessage.WatchUpdateProgress cancel = new BandMessage.WatchUpdateProgress("cancelled", 7, 173, true, "", "1.1.2", 175, id);
+        assertTrue(start.accepts(peer, cancel));
+        assertFalse(start.accepts(other, cancel));
+        assertFalse(start.accepts(peer, new BandMessage.WatchUpdateProgress(
+                "cancelled", 7, 173, true, "", "1.1.2", 175, "previous")));
+        String frame = PhoneWatchSelfUpdateCoordinator.buildOfferJson(offer, true, true, start);
+        assertTrue(frame.getBytes(StandardCharsets.UTF_8).length <= WatchFraming.MAX_FRAME_BYTES);
+        assertEquals(id, new JSONObject(frame).getString("requestId"));
+        assertTrue(new JSONObject(frame).getBoolean("autoStart"));
+        JSONObject uncached = new JSONObject(PhoneWatchSelfUpdateCoordinator.buildOfferJson(offer, true, false, start));
+        assertFalse(uncached.has("requestId"));
+        assertFalse(uncached.getBoolean("autoStart"));
+        request.put("requestId", "invalid!");
+        assertNull(BandMessage.decode(request.toString().getBytes(StandardCharsets.UTF_8)));
+        request.put("requestId", id).put("targetSha", "bad");
+        assertNull(BandMessage.decode(request.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
     public void watchUpdateOfferStaysStrictlyWithin2048ByteWatchFramingBudgetEvenWithHugeNotes() throws Exception {
         StringBuilder hugeNotes = new StringBuilder();
         for (int i = 0; i < 200; i++) {
@@ -357,6 +398,31 @@ public final class PhoneWatchSelfUpdateRelayTest {
                 runExpectedBulkErrorHandshake(null, 175, 0L));
         assertEquals(WatchBulkSppRelay.ERR_INVALID_OFFSET,
                 runExpectedBulkErrorHandshake(cachedApk, 175, expectedPayload.length + 10L));
+    }
+
+    @Test
+    public void relayWorkerOnlyReadsPublishedBusyFlag() throws Exception {
+        Path src = Paths.get("src", "main", "java", "com", "otrong", "carcontrol", "phone");
+        if (!Files.isDirectory(src)) src = Paths.get("android", "app").resolve(src);
+        String app = new String(Files.readAllBytes(src.resolve("GarageApp.java")), StandardCharsets.UTF_8);
+        int from = app.indexOf("boolean isCarControlBusy()");
+        String callback = app.substring(from, app.indexOf("}", from));
+        assertTrue(callback.contains("actions == null || actions.busyForRelay()"));
+        assertFalse(callback.contains("controlPause("));
+        String router = new String(Files.readAllBytes(src.resolve("ActionRouter.java")), StandardCharsets.UTF_8);
+        assertTrue(router.contains("private volatile boolean busyForRelay"));
+        assertTrue(router.contains("boolean busyForRelay() { return busyForRelay; }"));
+        String[] lines = router.split("\n");
+        int mutations = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.contains("inFlight.add(") || line.contains("inFlight.remove(")
+                    || line.startsWith("liPending = ") || line.startsWith("handledConfirmation = ")) {
+                assertTrue("busy snapshot missing after " + line, lines[i + 1].contains("publishRelayBusy()"));
+                mutations++;
+            }
+        }
+        assertTrue(mutations > 0);
     }
 
     @Test

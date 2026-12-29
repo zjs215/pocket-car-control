@@ -357,6 +357,17 @@ final class ActionRouter {
                              boolean doubleTap, long minDelayMs, long startedElapsed,
                              String vehicleIdentity) {}
     private LiPending liPending;
+    private int relayConfirmCard = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private volatile boolean busyForRelay;
+
+    // Publish on the main thread. The APK streaming worker must never inspect a widget or inFlight.
+    private void publishRelayBusy() {
+        busyForRelay = liPending != null || !inFlight.isEmpty()
+                || relayConfirmCard != AppWidgetManager.INVALID_APPWIDGET_ID
+                || handledConfirmation != AppWidgetManager.INVALID_APPWIDGET_ID;
+    }
+
+    boolean busyForRelay() { return busyForRelay; }
     private long liGeneration;
 
     void disconnect(WearTransport.Session session) {
@@ -440,6 +451,7 @@ final class ActionRouter {
     private void finishLi(LiPending pending, boolean prompt) {
         if (liPending != pending) return;
         liPending = null;
+        publishRelayBusy();
         String appName = externalCarApp();
         String brandName = externalCarBrand();
         boolean hasControls = app.brand.controls != null;
@@ -461,6 +473,7 @@ final class ActionRouter {
                     && app.widgets.confirmLi(pending.action(), pending.target(), foregroundLaunch)) {
                 clicked = true;
                 handledConfirmation = pending.target().cardId();
+                publishRelayBusy();
                 ForegroundLaunchPolicy.ClickTargetKind secondClickKind = app.widgets == null
                         ? ForegroundLaunchPolicy.ClickTargetKind.BACKGROUND_COMPONENT
                         : app.widgets.lastClickTargetKind();
@@ -518,6 +531,7 @@ final class ActionRouter {
                 startedElapsed,
                 vehicleIdentity);
         liPending = pending;
+        publishRelayBusy();
         if (doubleTap) {
             main.postDelayed(() -> tryCompleteDoubleTap(pending, false), minDelayMs);
             main.postDelayed(() -> tryCompleteDoubleTap(pending, true), timeoutMs);
@@ -541,6 +555,7 @@ final class ActionRouter {
         if (!canCompleteSecondTap(hasControls, app.isArmed(), pending.entryReady().getAsBoolean(),
                 brandDeclaresForeground, foregroundLaunch, screenInteractive, keyguardLocked)) {
             liPending = null;
+            publishRelayBusy();
             pending.window().cancel();
             pending.result().accept("blocked", brandName + "确认已取消、超时或卡片变化");
             return;
@@ -557,6 +572,7 @@ final class ActionRouter {
                 return;
             }
             liPending = null;
+            publishRelayBusy();
             boolean withinWindow = pending.window().consume(nowElapsed, true);
             if ((outcome == GalaxyWidgets.SecondTapOutcome.CLICKED_SECOND_TAP && (withinWindow || timedOut))
                     || outcome == GalaxyWidgets.SecondTapOutcome.ALREADY_COMPLETED_FIRST_TAP
@@ -595,6 +611,7 @@ final class ActionRouter {
             }
         } catch (RuntimeException unavailable) {
             liPending = null;
+            publishRelayBusy();
             pending.window().cancel();
             pending.result().accept("unknown", "请在" + appName + " App 核对结果");
             return;
@@ -637,6 +654,7 @@ final class ActionRouter {
             pending.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
         }
         inFlight.clear();
+        relayConfirmCard = AppWidgetManager.INVALID_APPWIDGET_ID;
         ledger.clearReceipts();
         ledger.clearEffectiveLockState();
         nextGenericKeyActionAt = 0L;
@@ -644,6 +662,7 @@ final class ActionRouter {
         lastGenericSeparateDirection = null;
         lastGenericSeparateManualSeq = 0L;
         handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
+        publishRelayBusy();
         updateConfirmationNotice();
     }
 
@@ -662,6 +681,9 @@ final class ActionRouter {
             app.reportMiHomeControl(pending.title(), ControlStage.BLOCKED, "车控按钮已变化，确认已取消");
         }
         boolean confirming = app.widgets.hasOfficialConfirmation(id);
+        if (confirming) relayConfirmCard = id;
+        else if (relayConfirmCard == id) relayConfirmCard = AppWidgetManager.INVALID_APPWIDGET_ID;
+        publishRelayBusy();
         if (liPending != null && !liPending.doubleTap() && liPending.target().cardId() == id && confirming) {
             finishLi(liPending, true);
             return;
@@ -674,6 +696,7 @@ final class ActionRouter {
         }
         if (handledConfirmation == id && !confirming) {
             handledConfirmation = AppWidgetManager.INVALID_APPWIDGET_ID;
+            publishRelayBusy();
         }
         if (confirming) {
             for (PendingControl flight : confirmationCandidates(id)) {
@@ -692,6 +715,7 @@ final class ActionRouter {
                             flight, current, liveReading, activeVehId);
                     if (verdict == WidgetReadBackJudge.Verdict.VEHICLE_MISMATCH) {
                         inFlight.remove(flight.function, flight);
+                        publishRelayBusy();
                         flight.receipt.finish(ControlReceipts.Stage.INTERRUPTED);
                         main.removeCallbacks(flight.timeout);
                         continue;
@@ -3594,8 +3618,13 @@ final class ActionRouter {
     private void observeControl(Dispatch dispatch, String function, boolean exclusive, boolean clicked) {
         if (dispatch.entry() == LegacyEntry.LYNK_PROXIMITY) lastLynkAutoDispatch = dispatch;
         if (dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY) lastGenericAutoDispatch = dispatch;
+        if (clicked && (dispatch.entry() == LegacyEntry.PROXIMITY || dispatch.entry() == LegacyEntry.LYNK_PROXIMITY
+                || dispatch.entry() == LegacyEntry.GENERIC_PROXIMITY)) {
+            app.keyJourneys.sent(dispatch.vehicleId(), dispatch.phoneLockDirection(), dispatch.dispatchedWall());
+        }
         PendingControl pending = new PendingControl(dispatch, function, exclusive, clicked);
         inFlight.add(function, pending, exclusive);
+        publishRelayBusy();
         main.postDelayed(pending.timeout, controlWaitMs(dispatch));
     }
 
@@ -3677,6 +3706,7 @@ final class ActionRouter {
         if (confirming && pending.confirmationSubmitted && !timedOut) return;
         if (confirming) confirmationCandidates(finished.cardId());
         if (!inFlight.remove(pending.function, pending)) return;
+        publishRelayBusy();
         main.removeCallbacks(pending.timeout);
         if (!confirming
                 && pending.observedOfficialFailure.isEmpty()
@@ -3713,6 +3743,11 @@ final class ActionRouter {
                     effectiveWidgetUpdated,
                     effectiveTimedOut));
         }
+        if (finished.entry() == LegacyEntry.PROXIMITY && pending.clicked && !confirming && widgetUpdated
+                && pending.readBackVerdict == ReadBackVerdict.VERIFIED_TARGET_STATE
+                && pending.observedOfficialFailure.isEmpty() && !timedOut) {
+            app.keyJourneys.confirmed(finished.vehicleId(), finished.phoneLockDirection(), finished.dispatchedWall());
+        }
         VoiceObservation voice = pending.clicked ? finished.voice() : null;
         if (confirming) {
             if (pending.confirmationSubmitted) {
@@ -3729,10 +3764,12 @@ final class ActionRouter {
                 if (fallback.isEmpty()) {
                     pending.receipt.finish(ControlReceipts.Stage.SUBMITTED);
                     handledConfirmation = finished.cardId();
+                    publishRelayBusy();
                     if (finished.entry() == LegacyEntry.LYNK_PROXIMITY
                             || finished.entry() == LegacyEntry.QUICK_ISLAND) {
                         pending.confirmationSubmitted = true;
                         inFlight.add(pending.function, pending, pending.exclusive);
+                        publishRelayBusy();
                         main.postDelayed(pending.timeout, LYNK_PROXIMITY_WAIT_MS);
                     }
                     updateConfirmationNotice();
@@ -3964,6 +4001,7 @@ final class ActionRouter {
     }
 
     private void reportLynkReadBack(Dispatch sent) {
+        app.keyJourneys.confirmed(sent.vehicleId(), sent.phoneLockDirection(), sent.dispatchedWall());
         app.setResult("领克自动车锁 · 顶部卡片回读" + (sent.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
     }
 
@@ -4038,6 +4076,7 @@ final class ActionRouter {
     }
 
     private void reportGenericReadBack(Dispatch sent) {
+        app.keyJourneys.confirmed(sent.vehicleId(), sent.phoneLockDirection(), sent.dispatchedWall());
         app.setResult(app.brand.name + "自动车锁 · 顶部卡片回读"
                 + (sent.phoneLockDirection() == ControlDirection.LOCK ? "已锁" : "已解锁"));
     }
@@ -4183,6 +4222,7 @@ final class ActionRouter {
         try {
             boolean clicked = (accept ? current.accept() : current.cancel()).performClick();
             if (clicked) handledConfirmation = card.id;
+            publishRelayBusy();
             updateConfirmationNotice();
             app.setResult(clicked ? "已点击" + app.brand.name + "的" + (accept ? "确认" : "取消") : "官方确认按钮当前不可点击");
         } catch (RuntimeException unavailable) {

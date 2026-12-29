@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -206,7 +207,30 @@ final class PhoneWatchSelfUpdateCoordinator {
     private long cachedApkVersionCode;
     private long lastManifestFetchMs;
     private boolean fetchingOrDownloading;
-    private boolean pendingAutoStartPush;
+    // Main-thread ownership. A completed cache fill may be reused, but only the matching
+    // session and package can consume a user's one-shot permission to start the transfer.
+    record Start(WearTransport.Session session, String requestId, String phoneStart,
+                 long code, String sha, boolean wifiOnly) {
+        boolean matches(WearTransport.Session connected, WatchApkOffer offer) {
+            return connected != null && (session == null || session.equals(connected))
+                    && offer != null && (code <= 0 || code == offer.versionCode)
+                    && (sha.isEmpty() || sha.equals(offer.sha256));
+        }
+
+        boolean accepts(WearTransport.Session sender, BandMessage.WatchUpdateProgress progress) {
+            return (session == null || session.equals(sender))
+                    && (requestId.isEmpty() || requestId.equals(progress.requestId()))
+                    && (code <= 0 || code == progress.targetCode());
+        }
+    }
+
+    private Start pendingStart;
+    private String cancelledRequest = "";
+    private boolean wifiOnly;
+    private ConnectivityManager.NetworkCallback wifiCallback;
+    private final Runnable waitExpired = () -> {
+        if (pendingStart != null) failPreparation("等待手机 Wi-Fi 超时，点击重试");
+    };
     private RelayPhase phase = RelayPhase.IDLE;
     private int progressPercent;
     private String statusMessage = "";
@@ -220,7 +244,7 @@ final class PhoneWatchSelfUpdateCoordinator {
         this.prefs = prefs;
         this.main = main;
         this.host = host;
-        BooleanSupplier busyGate = () -> this.host != null && this.host.isCarControlBusy();
+        BooleanSupplier busyGate = () -> this.host == null || this.host.isCarControlBusy();
         this.bulkRelay = new WatchBulkSppRelay(
                 context,
                 this::resolveCachedApkForBulkRelay,
@@ -230,6 +254,7 @@ final class PhoneWatchSelfUpdateCoordinator {
                     public void onRelayStarted(WatchBulkSppRelay.CachedApk apk, long resumeOffset, int totalBytes) {
                         int pct = totalBytes > 0 ? (int) Math.min(99L, resumeOffset * 100L / totalBytes) : 0;
                         main.post(() -> {
+                            if (phase == RelayPhase.CANCELLED || activeWatchSession == null) return;
                             phase = RelayPhase.TRANSFERRING;
                             progressPercent = pct;
                             statusMessage = "正在通过蓝牙向手表传输更新包…";
@@ -278,12 +303,16 @@ final class PhoneWatchSelfUpdateCoordinator {
     }
 
     void stop() {
+        clearStart();
+        if (phase == RelayPhase.PREPARING_CACHE) phase = RelayPhase.IDLE;
         bulkRelay.stopListening();
         activeWatchSession = null;
     }
 
     void onWatchSppDisconnected(WearTransport.Session session) {
         if (activeWatchSession != null && activeWatchSession.equals(session)) {
+            clearStart();
+            if (phase == RelayPhase.PREPARING_CACHE) phase = RelayPhase.IDLE;
             activeWatchSession = null;
         }
     }
@@ -292,10 +321,14 @@ final class PhoneWatchSelfUpdateCoordinator {
         if (session == null || session.transport() != ModuleRegistry.Wear.SPP || helloMessage == null) {
             return;
         }
+        if (activeWatchSession != null && !session.equals(activeWatchSession)) {
+            onWatchSppDisconnected(activeWatchSession);
+        }
         activeWatchSession = session;
         BandMessage.WatchSelfUpdateHello su = helloMessage.watchSelfUpdate();
         WearVersionTracker.Store store = WearVersionTracker.prefsStore(prefs);
         if (su != null) {
+            wifiOnly = su.wifiOnly();
             WearVersionTracker.recordWatchSelfUpdateHello(
                     store, su.bandCode(), true, su.canInstall());
         } else {
@@ -303,8 +336,6 @@ final class PhoneWatchSelfUpdateCoordinator {
             WearVersionTracker.recordWatchSelfUpdateHello(store, 0, false, false);
             return;
         }
-
-        bulkRelay.ensureListening();
 
         // Check if a previously running update just completed on the watch!
         if (latestOffer != null && compareWatchVersion(
@@ -314,7 +345,7 @@ final class PhoneWatchSelfUpdateCoordinator {
                 phase = RelayPhase.IDLE;
                 progressPercent = 0;
                 statusMessage = "";
-                pendingAutoStartPush = false;
+                clearStart();
                 host.recordUiEvent("手表升级完成",
                         "手表端已更新至 v" + helloMessage.bandApp()
                                 + (su.bandCode() > 0 ? " (#" + su.bandCode() + ")" : ""),
@@ -325,19 +356,17 @@ final class PhoneWatchSelfUpdateCoordinator {
         }
 
         if (latestOffer != null && isWatchOfferApplicableToInstalled(latestOffer)) {
-            pushOfferToWatch(session, pendingAutoStartPush);
-            if (pendingAutoStartPush) {
-                pendingAutoStartPush = false;
-            }
-            maybeStartBackgroundRefreshAndPreCache(false, false);
-        } else {
-            maybeStartBackgroundRefreshAndPreCache(false, false);
+            offerOrStart(session);
         }
+        maybeStartBackgroundRefreshAndPreCache(false, false);
     }
 
     void onWatchUpdateRequest(WearTransport.Session session, BandMessage.WatchUpdateRequest req) {
         if (session == null || session.transport() != ModuleRegistry.Wear.SPP || req == null) return;
+        if (activeWatchSession != null && !activeWatchSession.equals(session)) return;
         activeWatchSession = session;
+        wifiOnly = req.wifiOnly();
+        if ("set_preference".equals(req.mode())) return;
         if (req.bandCode() > 0) {
             WearVersionTracker.recordWatchSelfUpdateHello(
                     WearVersionTracker.prefsStore(prefs),
@@ -345,14 +374,12 @@ final class PhoneWatchSelfUpdateCoordinator {
                     true,
                     WearVersionTracker.sppCanInstallPackages(WearVersionTracker.prefsStore(prefs)));
         }
-        bulkRelay.ensureListening();
-        boolean prepareAndRelay = "prepare_and_relay".equals(req.mode());
-        if (prepareAndRelay) {
-            triggerOneTapWatchUpgrade();
+        if ("prepare_and_relay".equals(req.mode()) || "prepare_wifi".equals(req.mode())) {
+            prepare(new Start(session, req.requestId(), "", req.targetVersionCode(), req.targetSha(), wifiOnly));
             return;
         }
         if (latestOffer != null && isWatchOfferApplicableToInstalled(latestOffer)) {
-            pushOfferToWatch(session, false);
+            pushOfferToWatch(session, null);
         } else {
             maybeStartBackgroundRefreshAndPreCache(true, false);
         }
@@ -360,7 +387,10 @@ final class PhoneWatchSelfUpdateCoordinator {
 
     void onWatchUpdateProgress(WearTransport.Session session, BandMessage.WatchUpdateProgress progress) {
         if (session == null || session.transport() != ModuleRegistry.Wear.SPP || progress == null) return;
-        activeWatchSession = session;
+        if (!session.equals(activeWatchSession)) return;
+        if (!cancelledRequest.isEmpty() && cancelledRequest.equals(progress.requestId())) return;
+        if (pendingStart != null && !pendingStart.accepts(session, progress)) return;
+        if ("downloading".equals(progress.state()) || "error".equals(progress.state())) clearStart();
         WearVersionTracker.recordWatchSelfUpdateHello(
                 WearVersionTracker.prefsStore(prefs),
                 progress.bandCode(),
@@ -408,6 +438,9 @@ final class PhoneWatchSelfUpdateCoordinator {
                         : progress.message();
             }
             case "cancelled" -> {
+                cancelledRequest = progress.requestId();
+                clearStart();
+                bulkRelay.stopListening();
                 phase = RelayPhase.CANCELLED;
                 progressPercent = progress.percent();
                 statusMessage = "已暂停传输，再次点击可从断点继续";
@@ -436,27 +469,88 @@ final class PhoneWatchSelfUpdateCoordinator {
                 || phase == RelayPhase.PREPARING_CACHE) {
             return;
         }
-        bulkRelay.ensureListening();
+        prepare(new Start(activeWatchSession, "", UUID.randomUUID().toString(),
+                latestOffer == null ? 0L : latestOffer.versionCode,
+                latestOffer == null ? "" : latestOffer.sha256, wifiOnly));
+    }
+
+    private void prepare(Start start) {
+        if (phase == RelayPhase.TRANSFERRING || phase == RelayPhase.VERIFYING || phase == RelayPhase.COMMITTING) return;
+        if (!cancelledRequest.isEmpty() && cancelledRequest.equals(start.requestId())) return;
+        clearStart();
+        pendingStart = start;
         if (latestOffer != null && isWatchOfferApplicableToInstalled(latestOffer) && isOfferCachedOnDisk(latestOffer)) {
-            if (activeWatchSession != null) {
-                phase = RelayPhase.OFFERED;
-                statusMessage = "已向手表发起一键升级…";
-                notifyChanged();
-                pushOfferToWatch(activeWatchSession, true);
-            } else {
-                pendingAutoStartPush = true;
-                phase = RelayPhase.OFFERED;
-                statusMessage = "安装包已就绪，请在手表打开「腕上车控」即可自动开始升级";
-                notifyChanged();
-            }
+            phase = RelayPhase.OFFERED;
+            statusMessage = activeWatchSession == null ? "安装包已就绪，请打开手表端" : "正在向手表发送更新";
+            if (activeWatchSession != null) offerOrStart(activeWatchSession);
+            notifyChanged();
             return;
         }
-        pendingAutoStartPush = true;
         phase = RelayPhase.PREPARING_CACHE;
         progressPercent = 0;
-        statusMessage = "手机正在高速拉取并校验手表安装包…";
+        if (start.wifiOnly() && !isUnmeteredWifiConnected()) {
+            waitForWifi();
+            return;
+        }
+        statusMessage = "手机正在拉取并校验手表安装包…";
         notifyChanged();
-        maybeStartBackgroundRefreshAndPreCache(true, true);
+        maybeStartBackgroundRefreshAndPreCache(latestOffer == null, !start.wifiOnly());
+    }
+
+    private void waitForWifi() {
+        if (wifiCallback != null) return;
+        statusMessage = "等待手机接入非计费 Wi-Fi，下载后蓝牙直传";
+        notifyChanged();
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        if (manager == null) {
+            failPreparation("无法检查网络，请接入 Wi-Fi 后重试");
+            return;
+        }
+        wifiCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                main.post(() -> {
+                    if (wifiCallback != this || pendingStart == null || !isUnmeteredWifiConnected()) return;
+                    prepare(pendingStart);
+                });
+            }
+        };
+        try {
+            manager.registerDefaultNetworkCallback(wifiCallback);
+            main.postDelayed(waitExpired, 600_000L);
+        } catch (RuntimeException unavailable) {
+            failPreparation("无法监听网络，请接入 Wi-Fi 后重试");
+        }
+    }
+
+    private void clearStart() {
+        pendingStart = null;
+        if (wifiCallback == null) return;
+        main.removeCallbacks(waitExpired);
+        try {
+            ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+            if (manager != null) manager.unregisterNetworkCallback(wifiCallback);
+        } catch (RuntimeException ignored) {
+            // A callback that failed to register is already inactive.
+        }
+        wifiCallback = null;
+    }
+
+    private void failPreparation(String reason) {
+        clearStart();
+        phase = RelayPhase.FAILED;
+        statusMessage = reason;
+        notifyChanged();
+    }
+
+    private void offerOrStart(WearTransport.Session session) {
+        Start start = pendingStart;
+        if (start != null && !start.matches(session, latestOffer)) {
+            failPreparation("目标版本已变化，请重新检查升级");
+            return;
+        }
+        boolean ready = start != null && isOfferCachedOnDisk(latestOffer);
+        if (ready) clearStart();
+        pushOfferToWatch(session, ready ? start : null);
     }
 
     void maybeRefreshInBackground() {
@@ -511,7 +605,7 @@ final class PhoneWatchSelfUpdateCoordinator {
         String detail = statusDetail == null ? "" : statusDetail;
         switch (phase) {
             case PREPARING_CACHE -> {
-                primaryLabel = progressPercent > 0
+                primaryLabel = detail.startsWith("等待手机接入") ? "等待手机 Wi-Fi" : progressPercent > 0
                         ? ("正在拉取手表更新包 · " + progressPercent + "%")
                         : "正在拉取手表更新包…";
             }
@@ -601,8 +695,9 @@ final class PhoneWatchSelfUpdateCoordinator {
 
     private void startAsyncFetchAndDownload(boolean refreshManifest, boolean allowMeteredDownload) {
         fetchingOrDownloading = true;
-        boolean previewAllowed = isPreviewChannelActive();
+        Start owner = pendingStart;
         worker.execute(() -> {
+            boolean previewAllowed = isPreviewChannelActive();
             WatchApkOffer resolvedOffer = latestOffer;
             String downloadError = null;
             try {
@@ -612,15 +707,16 @@ final class PhoneWatchSelfUpdateCoordinator {
                 final WatchApkOffer offerSnap = resolvedOffer;
                 boolean needsUpdate = offerSnap != null && isWatchOfferApplicableOnWorker(offerSnap);
                 boolean alreadyCached = offerSnap != null && isOfferCachedOnDisk(offerSnap);
+                Network wifi = allowMeteredDownload ? null : unmeteredWifi();
                 boolean shouldDownload = shouldSilentPreCache(
                         true,
                         needsUpdate,
                         alreadyCached,
-                        allowMeteredDownload || isUnmeteredWifiConnected(),
+                        allowMeteredDownload || wifi != null,
                         false);
                 if (offerSnap != null && shouldDownload) {
-                    File downloaded = downloadAndVerifyWatchApk(offerSnap, pct -> main.post(() -> {
-                        if (phase == RelayPhase.PREPARING_CACHE && pct != progressPercent) {
+                    File downloaded = downloadAndVerifyWatchApk(offerSnap, wifi, pct -> main.post(() -> {
+                        if (pendingStart == owner && phase == RelayPhase.PREPARING_CACHE && pct != progressPercent) {
                             progressPercent = pct;
                             notifyChanged();
                         }
@@ -643,47 +739,34 @@ final class PhoneWatchSelfUpdateCoordinator {
                     latestOffer = finalOffer;
                     lastManifestFetchMs = System.currentTimeMillis();
                 }
-                if (finalErr != null && allowMeteredDownload) {
-                    phase = RelayPhase.FAILED;
-                    statusMessage = finalErr;
-                    pendingAutoStartPush = false;
-                    notifyChanged();
+                if (phase == RelayPhase.CANCELLED && pendingStart == null) return;
+                boolean applicable = latestOffer != null && isWatchOfferApplicableToInstalled(latestOffer);
+                boolean cached = applicable && isOfferCachedOnDisk(latestOffer);
+                // A tap can arrive during a silent manifest fetch. Re-evaluate the current
+                // request, never inherit an old job's metered permission or auto-start flag.
+                if (pendingStart != null && (pendingStart != owner || !cached)) {
+                    if (cached || pendingStart != owner) {
+                        prepare(pendingStart);
+                    } else if (pendingStart.wifiOnly() && !isUnmeteredWifiConnected()) {
+                        waitForWifi();
+                    } else {
+                        failPreparation(finalErr != null ? finalErr : "安装包暂不可用，请重新检查");
+                    }
                     return;
                 }
-                if (latestOffer != null && isWatchOfferApplicableToInstalled(latestOffer)) {
-                    boolean cached = isOfferCachedOnDisk(latestOffer);
-                    if (cached) {
-                        bulkRelay.ensureListening();
-                    }
-                    boolean autoStart = pendingAutoStartPush && cached;
-                    if (activeWatchSession != null) {
-                        if (autoStart) {
-                            pendingAutoStartPush = false;
-                        }
-                        if (phase == RelayPhase.PREPARING_CACHE || phase == RelayPhase.IDLE) {
-                            phase = RelayPhase.OFFERED;
-                            statusMessage = cached
-                                    ? "手表更新包已缓存就绪"
-                                    : "发现手表新版本 " + latestOffer.displayLabel();
-                        }
-                        pushOfferToWatch(activeWatchSession, autoStart);
-                    } else if (phase == RelayPhase.PREPARING_CACHE) {
+                if (applicable) {
+                    if (phase == RelayPhase.PREPARING_CACHE || phase == RelayPhase.IDLE) {
                         phase = RelayPhase.OFFERED;
-                        statusMessage = cached
-                                ? "更新包已预缓存完成，在手表打开「腕上车控」即自动升级"
-                                : "";
+                        statusMessage = cached ? "手表更新包已缓存就绪" : "发现手表新版本 " + latestOffer.displayLabel();
                     }
-                } else if (phase == RelayPhase.PREPARING_CACHE) {
-                    phase = RelayPhase.IDLE;
-                    statusMessage = "";
-                    pendingAutoStartPush = false;
+                    if (activeWatchSession != null) offerOrStart(activeWatchSession);
                 }
                 notifyChanged();
             });
         });
     }
 
-    private void pushOfferToWatch(WearTransport.Session session, boolean autoStart) {
+    private void pushOfferToWatch(WearTransport.Session session, Start start) {
         WatchApkOffer offer = latestOffer;
         if (session == null || offer == null || host == null) return;
         boolean cached = isOfferCachedOnDisk(offer);
@@ -691,7 +774,7 @@ final class PhoneWatchSelfUpdateCoordinator {
             bulkRelay.ensureListening();
         }
         try {
-            String frame = buildOfferJson(offer, isPreviewChannelActive(), cached, autoStart);
+            String frame = buildOfferJson(offer, isPreviewChannelActive(), cached, cached ? start : null);
             host.sendToWatchSpp(session, frame);
         } catch (JSONException ignored) {
         }
@@ -749,20 +832,22 @@ final class PhoneWatchSelfUpdateCoordinator {
         return WearInstallerLink.queryInstallerChannelSnapshot(context).hasPreviewTrack();
     }
 
-    private boolean isUnmeteredWifiConnected() {
-        if (context == null) return false;
+    private boolean isUnmeteredWifiConnected() { return unmeteredWifi() != null; }
+
+    private Network unmeteredWifi() {
+        if (context == null) return null;
         try {
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-            if (cm == null) return false;
+            if (cm == null) return null;
             Network active = cm.getActiveNetwork();
-            if (active == null) return false;
+            if (active == null) return null;
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
             return caps != null
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                    && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? active : null;
         } catch (RuntimeException ignored) {
-            return false;
+            return null;
         }
     }
 
@@ -918,6 +1003,13 @@ final class PhoneWatchSelfUpdateCoordinator {
                                  boolean previewChannel,
                                  boolean phoneCached,
                                  boolean autoStart) throws JSONException {
+        return buildOfferJson(offer, previewChannel, phoneCached,
+                autoStart ? new Start(null, "", "", 0, "", false) : null);
+    }
+
+    static String buildOfferJson(WatchApkOffer offer, boolean previewChannel, boolean phoneCached,
+                                 Start start) throws JSONException {
+        if (!phoneCached) start = null;
         int maxCodePoints = MAX_OFFER_NOTES_CODE_POINTS;
         while (maxCodePoints >= 0) {
             String notesExcerpt = truncateCodePoints(offer.notes, maxCodePoints);
@@ -934,7 +1026,9 @@ final class PhoneWatchSelfUpdateCoordinator {
                     .put("url", offer.downloadUrl)
                     .put("notes", notesExcerpt)
                     .put("phoneCached", phoneCached)
-                    .put("autoStart", autoStart);
+                    .put("autoStart", start != null);
+            if (start != null && !start.requestId().isEmpty()) payload.put("requestId", start.requestId());
+            if (start != null && !start.phoneStart().isEmpty()) payload.put("phoneStart", start.phoneStart());
             String encoded = payload.toString();
             if (encoded.getBytes(StandardCharsets.UTF_8).length <= BandMessage.MAX_BYTES) {
                 return encoded;
@@ -984,7 +1078,7 @@ final class PhoneWatchSelfUpdateCoordinator {
         void onPercent(int percent);
     }
 
-    private File downloadAndVerifyWatchApk(WatchApkOffer offer, IntProgress progress) throws IOException {
+    private File downloadAndVerifyWatchApk(WatchApkOffer offer, Network wifi, IntProgress progress) throws IOException {
         if (context == null) throw new IOException("Context unavailable");
         File destFile = targetCacheFile(context, offer.versionCode, offer.sha256);
         if (destFile == null) throw new IOException("无效的手表缓存路径");
@@ -1007,7 +1101,7 @@ final class PhoneWatchSelfUpdateCoordinator {
         }
         File partFile = new File(dir, destFile.getName() + ".part");
         try {
-            downloadUrlToFile(offer.downloadUrl, partFile, offer.size, progress);
+            downloadUrlToFile(offer.downloadUrl, partFile, offer.size, wifi, progress);
             if (partFile.length() != offer.size) {
                 throw new IOException("手表更新包大小不匹配");
             }
@@ -1092,15 +1186,14 @@ final class PhoneWatchSelfUpdateCoordinator {
         throw new IOException("手表更新清单重定向过多");
     }
 
-    private static void downloadUrlToFile(String sourceUrl,
-                                          File targetFile,
-                                          long expectedSize,
-                                          IntProgress progress) throws IOException {
+    private void downloadUrlToFile(String sourceUrl, File targetFile, long expectedSize,
+                                   Network wifi, IntProgress progress) throws IOException {
         URL url = new URL(sourceUrl);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DOWNLOAD_TIMEOUT_SECONDS);
         for (int redirect = 0; redirect < 4; redirect++) {
             validateHttpsUrl(url);
-            HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+            if (wifi != null && !wifi.equals(unmeteredWifi())) throw new IOException("非计费 Wi-Fi 已断开");
+            HttpsURLConnection conn = (HttpsURLConnection) (wifi == null ? url.openConnection() : wifi.openConnection(url));
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12_000);
             conn.setReadTimeout(25_000);

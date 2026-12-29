@@ -122,6 +122,7 @@ public final class GenericKeyService extends Service {
     private void handleInteractiveWake(long eventNow, String wakeMarker, String wakeDetail) {
         if (!screenOn || screenOnSinceMs == 0L) screenOnSinceMs = eventNow;
         screenOn = true;
+        if (engine != null) engine.clearPriorityRanging();
         screenOffSinceMs = 0L;
         long sid = currentSessionId();
         FeedbackDiagnosticProbes.recordBleLifecycle(app, "GENERIC_KEY", sid, wakeMarker, wakeDetail);
@@ -295,6 +296,7 @@ public final class GenericKeyService extends Service {
             return false;
         }
         engine = new CarProximityEngine(TUNING);
+        engine.trackJourney(app.keyJourneys.begin(app.activeVehicleId()));
         pocket = new PocketDetector(this, main, runtime.charging::charging, this::scheduleNow,
                 () -> app.note("口袋补偿传感器降级", "1.5 秒内未收到接近传感器数据，继续普通测距", false));
         long now = SystemClock.elapsedRealtime();
@@ -455,6 +457,7 @@ public final class GenericKeyService extends Service {
                 || (engine.observed() != null && engine.observed().direction() == ControlDirection.LOCK);
         runtime.syncLocationForegroundForSuppression(this, app, NOTICE_ID, this::notification);
         var env = runtime.evaluateEnvironment(app, run.lock(), lockPending, nowCheck);
+        engine.recordGate(env.outcome(), runtime.arbiter.home(), app.washMode.blocked());
         if (env.outcome() == ProximityMonitorRuntime.GateOutcome.PAUSED_CHARGING) {
             pauseForEnvironment(env, true);
             return;
@@ -505,6 +508,7 @@ public final class GenericKeyService extends Service {
         long delay = GalaxyKeyPowerSavePolicy.tickIntervalMs(
                 activeRanging, awayIdle || interactiveAwayIdle || passiveStandby, runtime.arbiter.home(), connectedDwell);
         if (connectedDwell && activeRanging) delay = Math.min(delay, connectedRssi.currentPollIntervalMs());
+        if (activeRanging && connectedRssi != null) delay = connectedRssi.nextPollDelay(nowElapsed, delay);
         boolean probeConnected = connectedRssi != null && connectedRssi.probeMode() && connectedRssi.connected();
         long rssiRetryDelayMs = (connectedRssi != null && connectedRssi.probeMode() && !connectedRssi.autoConnect())
                 ? connectedRssi.remainingRetryDelayMs(nowElapsed) : -1L;
@@ -690,12 +694,12 @@ public final class GenericKeyService extends Service {
                         now);
                 boolean autoUnlockActive = run.unlock() && !app.washMode.blocked() && profiles.canUnlockAt(localNow);
                 boolean keepBalancedForUnlock = GalaxyKeyPowerSavePolicy.shouldKeepBalancedForScreenOffUnlock(
-                        screenOn, home, false, connectedDwell && !engine.guardWeakReturn(now), autoUnlockActive);
+                        screenOn, home, false, connectedDwell && !engine.hasWeakReturnEvidence(now), autoUnlockActive);
                 broadcast.update(now, home, home, awayIdle, keepBalancedForUnlock, screenOn, this::recordBroadcast);
                 broadcast.checkHealth(now, connectedRssi != null && connectedRssi.connected(),
                         home, screenOn, false, interactiveAwayIdle);
             }
-            updateConnectedRssi(btAdapter, now, liveGattAddress);
+            updateConnectedRssi(btAdapter, now, liveGattAddress, run.unlock() && profiles.canUnlockAt(localNow));
         }
 
         boolean inVehiclePresence = !btOff && (gattConnected || runtime.carAudioStableInCabin(now));
@@ -747,7 +751,8 @@ public final class GenericKeyService extends Service {
                 nowElapsedMs);
     }
 
-    private void updateConnectedRssi(BluetoothAdapter btAdapter, long now, String externalGattAddress) {
+    private void updateConnectedRssi(BluetoothAdapter btAdapter, long now, String externalGattAddress,
+                                     boolean unlockActive) {
         boolean bleRecentlySeen = lastBroadcastSampleAt >= 0L && (now - lastBroadcastSampleAt) <= BLE_PREFERRED_OVER_GATT_MS;
         boolean probing = externalGattAddress.isEmpty();
         String target = externalGattAddress;
@@ -830,10 +835,13 @@ public final class GenericKeyService extends Service {
                 || (engine.unlockConsumedForVisit()
                         && engine.activePolicy(run.lock() ? ControlDirection.LOCK : ControlDirection.UNLOCK).signalBand()
                                 == GalaxyProximityPolicy.Band.NEAR);
-        connectedRssi.setPollIntervalMs(runtime.cabin.rssiInterval(now,
-                runtime.arbiter.home() || connectedDwell || sustainedNearInCar,
-                connectedDwell && !runtime.arbiter.home() && !sustainedNearInCar && engine.guardWeakReturn(now)),
-                KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
+        boolean guarded = connectedDwell && !runtime.arbiter.home() && !sustainedNearInCar && engine.guardWeakReturn(now);
+        long priorityInterval = runtime.lockedReturnIntervalMs(app, engine, now,
+                connectedDwell && unlockActive && (!sustainedNearInCar || engine.trackingPriorityExit()));
+        connectedRssi.setPollIntervalMs(priorityInterval > 0 ? priorityInterval
+                : runtime.cabin.rssiInterval(now, runtime.arbiter.home() || connectedDwell || sustainedNearInCar, guarded),
+                priorityInterval > 0 ? KeyRuntimeHistory.FastReason.LOCKED_RETURN
+                        : KeyRuntimeHistory.fastReason(runtime.cabin.recovering(now), pending, motion, screenOn,
                         screenOffSinceMs, effectiveKeyConnectedSinceMs(), now));
         connectedRssi.update(btAdapter, now, true, () -> transport.isConnected(this, activeTarget));
     }
@@ -940,9 +948,7 @@ public final class GenericKeyService extends Service {
                         app, "GENERIC_KEY", sid, FeedbackDiagnosticProbes.isKeyguardLockedSafe(this));
             }
             if (!screenOn && connectedRssi != null && connectedRssi.connected()
-                    && connectedRssi.currentPollIntervalMs() > GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS
-                    && engine.hasUnlockApproachTrend(now)) {
-                connectedRssi.setPollIntervalMs(GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS);
+                    && connectedRssi.recheckApproach(engine, now)) {
                 scheduleNow();
             }
             runtime.observeVerifiedKeySample(engine, sample.rssi(), sample.atElapsedMs());
@@ -1261,6 +1267,7 @@ public final class GenericKeyService extends Service {
                 false,
                 allowInferredStaleUnlock);
 
+        engine.recordDispatch(direction, result.state());
         if ("waiting".equals(result.state())) {
             engine.setWaitingReason(result.note());
             return;
@@ -1633,6 +1640,7 @@ public final class GenericKeyService extends Service {
 
     @SuppressLint("MissingPermission")
     private void evaluateWash(long now, GenericKeyAutomation.CardState card) {
+        engine.recordGate(ProximityMonitorRuntime.GateOutcome.ACTIVE, false, true);
         BluetoothManager btManager = getSystemService(BluetoothManager.class);
         BluetoothAdapter btAdapter = btManager == null ? null : btManager.getAdapter();
         boolean canRange = app.genericKey.nearQuickNoticeEnabled() && !app.genericKey.noticeDismissed()
@@ -1649,7 +1657,7 @@ public final class GenericKeyService extends Service {
             } else {
                 broadcast.update(now, false, false, screenOn, this::recordBroadcast);
             }
-            updateConnectedRssi(btAdapter, now, liveGattAddress);
+            updateConnectedRssi(btAdapter, now, liveGattAddress, false);
         } else {
             broadcast.pause(GalaxyProximity.ScanState.PAUSED);
             stopConnectedRssi();

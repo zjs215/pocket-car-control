@@ -11,7 +11,8 @@ import java.util.IdentityHashMap;
 final class KeyRuntimeHistory {
     enum Mode {
         LOW("省电扫描"), BALANCED("平衡扫描"), FAST("快速扫描"), RANGE("测距连接"),
-        RSSI_FAST("500 毫秒测距"), RSSI_GUARDED("1 秒返车保护"), RSSI_IDLE("2 秒测距"), WAKE("测距唤醒锁");
+        RSSI_BURST("250 毫秒靠近确认"), RSSI_FAST("500 毫秒测距"), RSSI_GUARDED("1 秒返车保护"),
+        RSSI_IDLE("2 秒测距"), WAKE("测距唤醒锁");
         final String label;
         Mode(String label) { this.label = label; }
     }
@@ -20,6 +21,7 @@ final class KeyRuntimeHistory {
         RECENT_SCREEN("刚息屏，满 60 秒后可降频"),
         CONNECTION("新连接保护，连接满 15 秒后可降频"),
         MOTION("靠近、离开或重连复核，趋势和确认结束后可降频"),
+        LOCKED_RETURN("锁屏靠近优先，正在跟踪返车或解锁后的首次离车信号"),
         PENDING("等待动作或回读，处理结束后可降频"),
         RECOVERY("车机音频断开，恢复测距保护结束后可降频"),
         VERIFY("等待连接确认，稳定后可降频");
@@ -101,7 +103,8 @@ final class KeyRuntimeHistory {
     }
 
     synchronized void ranging(Object token, long interval, FastReason reason, long now) {
-        Mode mode = interval == GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS ? Mode.RSSI_FAST
+        Mode mode = interval == ConnectedRssiSchedule.APPROACH_INTERVAL_MS ? Mode.RSSI_BURST
+                : interval == GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS ? Mode.RSSI_FAST
                 : interval == GalaxyKeyPowerSavePolicy.GUARDED_CONNECTED_RSSI_INTERVAL_MS ? Mode.RSSI_GUARDED
                 : interval == GalaxyKeyPowerSavePolicy.DRIVING_CONNECTED_RSSI_INTERVAL_MS ? Mode.RSSI_IDLE : null;
         if (mode == Mode.RSSI_FAST) fastReasons.put(token, reason);
@@ -174,7 +177,9 @@ final class KeyRuntimeHistory {
         if (pause != null && now - pauseAt <= DAY) {
             out.append("\n最近一次暂停或异常（").append(elapsed(now - pauseAt)).append("前）\n").append(pause.hint);
         }
-        if (!fastReasons.isEmpty()) {
+        if (starts.containsKey(Mode.RSSI_BURST)) {
+            out.append("\n锁屏靠近确认中，短时使用 250 毫秒测距");
+        } else if (!fastReasons.isEmpty()) {
             out.append("\n500 毫秒快测已持续 ").append(elapsed(now - starts.get(Mode.RSSI_FAST)));
             for (FastReason reason : FastReason.values()) {
                 if (fastReasons.containsValue(reason)) out.append("\n").append(reason.hint);

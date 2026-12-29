@@ -22,10 +22,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                    WatchUpdateRequest watchUpdateRequest,
                    WatchUpdateProgress watchUpdateProgress) {
     record ThemeAssetRequest(String id, int version, Asset role, int index) {}
-    record WatchSelfUpdateHello(int bandCode, String platform, boolean canInstall) {}
-    record WatchUpdateRequest(String mode, String bandApp, int bandCode, long resumeOffset, long targetVersionCode) {}
+    record WatchSelfUpdateHello(int bandCode, String platform, boolean canInstall, boolean wifiOnly) {}
+    record WatchUpdateRequest(String mode, String bandApp, int bandCode, long resumeOffset, long targetVersionCode,
+                              String requestId, String targetSha, boolean wifiOnly) {}
     record WatchUpdateProgress(String state, int percent, int bandCode, boolean canInstall,
-                               String message, String targetVersion, long targetCode) {}
+                               String message, String targetVersion, long targetCode, String requestId) {}
 
     BandMessage(String id, String type, CarAction action, String token, ControlDirection direction,
                 String imageHash, int imageIndex, String brand, BandDisplay bandDisplay, boolean compactAck,
@@ -208,6 +209,8 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
             return null;
         }
 
+        String updateId = input.optString("requestId", "");
+        if (allowOptionalId && !updateId.isEmpty() && !ID.matcher(updateId).matches()) return null;
         CarAction action = CarAction.fromId(input.optString("action"));
         String token = input.optString("token");
         String controlVehicleId = "";
@@ -226,7 +229,11 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                         false, null, null, null, validBandApp, isLite, "", suHello, null, null);
             case WATCH_UPDATE_REQUEST_TYPE:
                 String mode = input.optString("mode", "").trim();
-                if (!"query_offer".equals(mode) && !"prepare_and_relay".equals(mode)) return null;
+                if (!"query_offer".equals(mode) && !"prepare_and_relay".equals(mode)
+                        && !"prepare_wifi".equals(mode) && !"set_preference".equals(mode)) return null;
+                String sha = input.optString("targetSha", "");
+                if (!sha.isEmpty() && !sha.matches("[0-9a-f]{64}")) return null;
+                boolean wifiOnly = "prepare_wifi".equals(mode) || "PHONE_WIFI".equals(input.optString("transferMode"));
                 String reqBandApp = input.optString("bandApp", "").trim();
                 if (!AppUpdater.isVersion(reqBandApp)) reqBandApp = "";
                 int reqCode = Math.max(0, input.optInt("bandCode", 0));
@@ -235,7 +242,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 long targetVc = Math.max(0L, input.optLong("targetVersionCode", 0L));
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
                         false, null, null, null, reqBandApp, false, "", null,
-                        new WatchUpdateRequest(mode, reqBandApp, reqCode, resumeOffset, targetVc), null);
+                        new WatchUpdateRequest(mode, reqBandApp, reqCode, resumeOffset, targetVc, updateId, sha, wifiOnly), null);
             case WATCH_UPDATE_PROGRESS_TYPE:
                 String state = input.optString("state", "").trim();
                 if (!UPDATE_PROGRESS_STATE.matcher(state).matches()) return null;
@@ -249,7 +256,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
                 long targetCode = Math.max(0L, input.optLong("targetCode", 0L));
                 return new BandMessage(id, type, null, "", null, "", -1, "", null, false,
                         false, null, null, null, "", false, "", null, null,
-                        new WatchUpdateProgress(state, pct, prgCode, canInstall, prgMsg, targetVer, targetCode));
+                        new WatchUpdateProgress(state, pct, prgCode, canInstall, prgMsg, targetVer, targetCode, updateId));
             case "refresh", OPEN_PHONE_FEATURE: return new BandMessage(id, type, null, "", null);
             case SWITCH_VEHICLE_FEATURE, CONFIRM_VEHICLE_SWITCH_FEATURE:
                 String targetVehicleId = input.optString("vehicleId", "").trim();
@@ -313,7 +320,7 @@ record BandMessage(String id, String type, CarAction action, String token, Contr
         int code = Math.max(0, input.optInt("bandCode", 0));
         String platform = input.optString("platform", "").trim();
         boolean canInstall = Boolean.TRUE.equals(su.opt("canInstall"));
-        return new WatchSelfUpdateHello(code, platform, canInstall);
+        return new WatchSelfUpdateHello(code, platform, canInstall, "PHONE_WIFI".equals(su.optString("transferMode")));
     }
 
     static JSONObject reply(String id, String status, String message) throws JSONException {

@@ -88,6 +88,7 @@ public final class GarageApp extends Application {
     LynkKeyAutomation lynkKey;
     GenericKeyAutomation genericKey;
     private SharedPreferences prefs;
+    final KeyJourneyHistory keyJourneys = new KeyJourneyHistory();
     private VehicleProfileStore vehicleProfiles;
     private WearDialConfig wearDialConfig;
     private CustomCarImageStore customCarImages;
@@ -203,7 +204,7 @@ public final class GarageApp extends Application {
                     @Override public WearDeviceMode wearDeviceMode() { return GarageApp.this.wearDeviceMode(); }
                     @Override public WearVersionTracker.Snapshot wearVersionSnapshot() { return GarageApp.this.wearVersionSnapshot(); }
                     @Override public boolean isCarControlBusy() {
-                        return actions != null && actions.controlPause() != ActionRouter.ControlPause.NONE;
+                        return actions == null || actions.busyForRelay();
                     }
                     @Override public void sendToWatchSpp(WearTransport.Session targetSession, String jsonFrame) {
                         if (targetSession == null || targetSession.transport() != ModuleRegistry.Wear.SPP) return;
@@ -1174,6 +1175,14 @@ public final class GarageApp extends Application {
         lynkKey.recheckMonitoring();
         genericKey.recheckMonitoring();
         changed();
+    }
+
+    boolean lockedApproachPriority() {
+        return prefs.getBoolean("bluetoothKey.lockedApproachPriority", true);
+    }
+
+    void setLockedApproachPriority(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.lockedApproachPriority", enabled).apply();
     }
 
     boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
