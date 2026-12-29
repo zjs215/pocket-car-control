@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "XPENG",
   "name": "小鹏汽车",
-  "version": 1,
-  "minPhoneVersionCode": 185,
+  "version": 2,
+  "minPhoneVersionCode": 203,
   "officialVersionName": "5.25.0",
   "packageName": "com.xiaopeng.mycarinfo",
   "provider": "com.xiaopeng.common.car.widget.provider.WidgetProviderWideV2",
@@ -11,10 +11,10 @@
   "certificate": "162fb40e0725bcfcc0932a4d6bcd9606973b6443ebe1d2fa84ae735867286ee7",
   "layout": "widget_wide_v2",
   "icon": {
-    "path": "xpeng/v1/icon.webp",
+    "path": "xpeng/v2/icon.webp",
     "sha256": "75bc590db8333b014d877630be4643c5947a69a3df2864136298d0bd11f5a433"
   },
-  "changeNotes": "新增小鹏汽车新版 4x2 车控小组件（WidgetProviderWideV2）试装适配：兼容标准/浅色/深色三套布局及纯电与超级增程续航回读，支持车锁、空调、极速降温、极速升温、智能除味、车窗、后备箱、哨兵模式、寻车九项车控，以及米家/小布语音与快捷磁贴。",
+  "changeNotes": "小鹏汽车 v2：新增 4x2 车控小组件（WidgetProviderWideV2）「钥匙启动」（ic_widget_ble_start 日夜双态）单点动作映射，支持十项车控与昼夜布局，严格隔离远程启动。",
   "fields": {
     "vehicleName": "plate_number",
     "login": "user_logout_wide_v2",
@@ -147,6 +147,15 @@
           "sentinel_close",
           "sentinel_close_light",
           "sentinel_close_night"
+        ]
+      },
+      {
+        "id": "engine",
+        "label": "钥匙启动",
+        "tap": [
+          "ble_start",
+          "ble_start_light",
+          "ble_start_night"
         ]
       },
       {
